@@ -4,7 +4,7 @@
 
 ## Запуск
 
-Для Windows x64 скачайте [Better Tools Starter](https://github.com/Xelgo/better-tools/releases/latest), распакуйте ZIP и запустите `Better Tools Starter.exe`. В разделе **Версии** нажмите **Проверить обновления** и установите IDE. Нужны Python 3.11 или новее и GitHub CLI с доступом к репозиторию.
+Для Windows x64 скачайте [Better Tools Starter](https://github.com/Xelgo/better-tools/releases/latest), распакуйте ZIP и запустите `Better Tools Starter.exe`. В разделе **Версии** нажмите **Проверить обновления** и установите IDE. Нужен Python 3.11 или новее с командой `py`. Начиная с версии 1.1.5 стартер скачивает IDE и обновления без входа в GitHub и без GitHub CLI.
 
 Для запуска из исходников после установки зависимостей откройте [starter/Start.cmd](starter/Start.cmd). Выберите рабочую область или создайте новую. В **Навигаторе** откройте проект из Git или импортируйте конфигурацию из базы.
 

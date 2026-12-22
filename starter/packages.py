@@ -1,5 +1,6 @@
 """Platform-specific release storage. Only the main process supplies the source directory."""
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -7,9 +8,10 @@ import platform
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
 VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
@@ -35,21 +37,39 @@ def resources(kind):
     return f"{product(kind)}.app/Contents/Resources/app" if SYSTEM == "mac" else "resources/app"
 
 
+class ReleaseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise ValueError("GitHub вернул небезопасную ссылку для скачивания.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def github(endpoint, output=None):
-    if not shutil.which("gh"):
-        raise ValueError("Для доступа к закрытым выпускам нужен GitHub CLI (gh). Можно выбрать папку с пакетами.")
-    args = ["gh", "api", "--hostname", "github.com", endpoint]
-    if output:
-        args.extend(["-H", "Accept: application/octet-stream"])
+    download = output is not None
+    request = Request(f"https://api.github.com/{endpoint}", headers={
+        "User-Agent": "Better-Tools-Starter",
+        "Accept": "application/octet-stream" if download else "application/vnd.github+json",
+    })
     try:
-        result = subprocess.run(args, stdout=output or subprocess.PIPE, stderr=subprocess.PIPE,
-                                timeout=600 if output else 25, env=dict(os.environ, GH_PROMPT_DISABLED="1"))
-    except subprocess.TimeoutExpired:
+        with build_opener(ReleaseRedirect()).open(request, timeout=60 if download else 25) as response:
+            if download:
+                shutil.copyfileobj(response, output, length=1024 * 1024)
+                return
+            releases = json.load(response)
+            if not isinstance(releases, list):
+                raise ValueError("GitHub вернул неверный список выпусков.")
+            return releases
+    except HTTPError as error:
+        error.close()
+        if error.code == 429 or (error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"):
+            raise ValueError("Исчерпан лимит запросов GitHub. Повторите позже или выберите «Из папки…».") from None
+        raise ValueError(f"Не удалось получить выпуск с GitHub (HTTP {error.code}). Повторите позже.") from None
+    except TimeoutError:
         raise ValueError("GitHub не ответил вовремя. Повторите попытку.") from None
-    if result.returncode:
-        raise ValueError("Не удалось получить выпуски. Проверьте сеть и доступ gh к Xelgo/better-tools.")
-    if not output:
-        return json.loads(result.stdout)
+    except (URLError, HTTPException, ConnectionError):
+        raise ValueError("Не удалось загрузить данные с GitHub. Проверьте сеть или выберите «Из папки…».") from None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ValueError("GitHub вернул неверный список выпусков.") from None
 
 
 def feed(folder):

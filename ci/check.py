@@ -35,6 +35,7 @@ def main():
         "ci",
         "tests",
         "starter/launcher.pyw",
+        "starter/packages.py",
         "starter/workspace.py",
     )
     scripts = [
