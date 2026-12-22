@@ -210,7 +210,7 @@ def exercise(root, pw, platform_version):
     ini.parent.mkdir(parents=True)
     ini.write_text(f'[Учебная]\nConnect=File="{db}";\nVersion={version}\n', "utf-8-sig")
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(root / "profile"), APPDATA=str(root), ONEC_NO_LSP="1")
-    subprocess.run([sys.executable, "-I", "workspace.py", "settings", area, "--hash-threads", "3"],
+    subprocess.run([sys.executable, "-I", "starter/workspace.py", "settings", area, "--hash-threads", "3"],
                    env=env, check=True, capture_output=True)
     proc = subprocess.Popen([sys.executable, "-B", "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py",
                              area, "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)

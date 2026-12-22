@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-APP = Path(__file__).resolve().parent / "ZCode/packages/desktop/one-c"
+APP = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"
 sys.path.insert(0, str(APP))
 CLI = APP / "xml_conversion.py"
 MD = "http://v8.1c.ru/8.3/MDClasses"

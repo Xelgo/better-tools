@@ -35,7 +35,7 @@ def build_app(app, kind, version):
         (app / "starter").mkdir()
         shutil.copyfile(BASE / "starter/native/legacy.cjs", app / main)
         shutil.copyfile(BASE / "starter/packages.py", app / "starter/packages.py")
-        shutil.copyfile(BASE / "workspace.py", app / "workspace.py")
+        shutil.copyfile(BASE / "starter/workspace.py", app / "starter/workspace.py")
         shared = app / READER.relative_to(BASE)
         shared.mkdir(parents=True)
         for name in ("workspace_mcp.py", "storage.py"):
@@ -77,7 +77,7 @@ def build(kind, version, output):
             with tempfile.TemporaryDirectory(dir=output.resolve()) as build_workspace:
                 subprocess.run([sys.executable, "-B", BASE / "ide-core/build.py", build_workspace,
                                 "--install", (root / resources(kind) / "one-c/native").resolve()], check=True)
-            subprocess.run([sys.executable, "-I", BASE / "launcher.pyw", "--prepare"], check=True)
+            subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", "--prepare"], check=True)
         shutil.copytree(BASE / "licenses", root / "licenses")
         notices = root / "licenses/ZCode"
         notices.mkdir()

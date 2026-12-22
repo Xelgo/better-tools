@@ -1,5 +1,5 @@
 // End-to-end starter checks. Use a disposable profile and intercept OS handoffs.
-const { _electron } = require("./ZCode/node_modules/playwright-core");
+const { _electron } = require("../ZCode/node_modules/playwright-core");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
@@ -9,7 +9,7 @@ const path = require("node:path");
 
 async function checkExecutable() {
   const prepare = () =>
-    execFileSync("py", ["-I", "-X", "utf8", "launcher.pyw", "--prepare"], {
+    execFileSync("py", ["-I", "-X", "utf8", "starter/launcher.pyw", "--prepare"], {
       encoding: "utf8",
       windowsHide: true,
     }).trim();
@@ -19,7 +19,7 @@ async function checkExecutable() {
   assert.equal(prepare(), executable);
   assert.equal((await fs.stat(executable)).mtimeMs, before.mtimeMs);
 
-  const { Data, NtExecutable, NtExecutableResource, Resource } = require("./ZCode/node_modules/resedit");
+  const { Data, NtExecutable, NtExecutableResource, Resource } = require("../ZCode/node_modules/resedit");
   const exe = NtExecutable.from(await fs.readFile(executable));
   const { entries } = NtExecutableResource.from(exe);
   const [info] = Resource.VersionInfo.fromEntries(entries);

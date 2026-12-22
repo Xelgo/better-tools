@@ -1,7 +1,7 @@
 """Integration check for the current 1C export and its document modules."""
 from pathlib import Path
 import sys
-sys.path.insert(0,str(Path(__file__).resolve().parent/'ZCode/packages/desktop/one-c'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ZCode/packages/desktop/one-c'))
 from metadata import Dump, plural
 
 dump = Dump(sys.argv[1] if len(sys.argv)>1 else r'E:\ForZCode\cf')

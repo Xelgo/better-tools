@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
 from workspace_mcp import client_config, reader_lock, settings
 
@@ -104,7 +104,7 @@ def main():
     if not running:
         with reader_lock(root):
             pass
-        subprocess.run([sys.executable, "-I", BASE / "launcher.pyw", root], check=True)
+        subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", root], check=True)
         deadline = time.monotonic() + 60
         while not ready(config, port):
             if time.monotonic() >= deadline:

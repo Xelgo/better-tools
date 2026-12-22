@@ -83,7 +83,7 @@ panelDock сохраняет для каждой перспективы расп
 
 Окно 1С использует стандартный заголовок Windows. Команды масштаба меняют размер содержимого без обращения к кнопкам заголовка ZCode. При отклонении от 100 % становится доступна команда «Фактический размер», после сброса она снова недоступна.
 
-После сборки выполнить `node check_menu.cjs` из корня better tools. В Windows проверить видимость сразу после запуска и после Alt, доступность команд отладки и открытие каждой панели. После смены фокуса и изменения масштаба меню должно оставаться русским. Выбор языка меню не должен записывать настройки профиля.
+После сборки выполнить `node tests/check_menu.cjs` из корня better tools. В Windows проверить видимость сразу после запуска и после Alt, доступность команд отладки и открытие каждой панели. После смены фокуса и изменения масштаба меню должно оставаться русским. Выбор языка меню не должен записывать настройки профиля.
 
 ## XML новых объектов и повторная выгрузка из 1С
 
@@ -249,7 +249,7 @@ The workspace picker, desktop shortcut, editor, integrated tools and system dial
 
 For the Windows source launcher, Task Manager should show “better tools” and the BT icon. The launcher prepares a separate `better tools.exe` next to the original Electron runtime. Reuse the prepared file for subsequent launches and refresh it when the runtime or icon changes. The workspace starter, IDE and embedded analyzer processes use the same executable. Leave the original Electron binary and 1C binaries unchanged.
 
-    Start.cmd → launcher.pyw → better tools.exe (starter) → better tools.exe (workspace)
+    starter/Start.cmd → starter/launcher.pyw → better tools.exe (starter) → better tools.exe (workspace)
 
 Verify the running image name, Windows version strings, embedded icon sizes and starter handoff with a disposable profile.
 
@@ -257,7 +257,7 @@ Verify the starter and the empty and connected workspaces with disposable profil
 
 Local desktop users can open a Designer XML dump in better tools from the host's File menu or with Ctrl+Alt+1. A local launcher can supply ZCODE_1C_ROOT on startup. No automatic import into conversations, uploads, remote connections or background writes.
 
-The desktop shortcut and Start.cmd open a standalone workspace starter. Closing it exits before starting the IDE. An explicit directory argument bypasses the picker. A directory containing Configuration.xml still opens directly with its existing profile. A new directory without that file starts empty and offers to attach a configuration, extension or external data processor. Until then, project actions are unavailable. The workspace directory remains the identity for projects, pins and layout, and may be separate from all source directories.
+The desktop shortcut and starter/Start.cmd open a standalone workspace starter. Closing it exits before starting the IDE. An explicit directory argument bypasses the picker. A directory containing Configuration.xml still opens directly with its existing profile. A new directory without that file starts empty and offers to attach a configuration, extension or external data processor. Until then, project actions are unavailable. The workspace directory remains the identity for projects, pins and layout, and may be separate from all source directories.
 
 The starter main process owns the local list in one-c/launcher.json under the profile. On first use, seed it from the saved workspace roots (legacy profiles use the first project). Adding a directory reuses its canonical path. Creating an area makes a new subdirectory without replacing an existing one. Renaming and pinning affect only the list. Filter by name or path, show pinned entries first, then recent launches. A missing directory stays removable and cannot launch. Opening the folder uses the system file manager.
 
@@ -273,7 +273,7 @@ Scope Electron's single-instance lock to the canonical workspace directory via Z
 
 В стартере при создании рабочей области автоматически назначается свободный порт на 127.0.0.1. В «Настроить» (F2) доступны включение MCP, ручной порт и копирование JSON для клиента Node.js. Пункт MCP в меню основной конфигурации отсутствует. Настройки применяются при следующем запуске. Для существующих областей порт назначается при первом обращении. Удаление из списка сохраняет настройки, удаление каталога через стартер очищает их.
 
-    стартер / workspace.py → workspace_mcp → профиль по каноническому пути → порт и состояние
+    стартер / starter/workspace.py → workspace_mcp → профиль по каноническому пути → порт и состояние
     окно / автономный запуск → локальный сервер области ← адаптер stdio с проверкой области
 
 Один порт закрепляется за одной областью профиля независимо от состава проектов. Занятый порт не заменять молча. Отключение MCP сохраняет номер, окно использует временный порт. CLI создаёт папку, задаёт порт, запускает IDE или автономный сервер и выдаёт JSON для клиента. Проверить пустую область, параллельный запуск, повторное открытие, занятый и некорректный порт, отключение и запрос list_projects.
@@ -316,7 +316,7 @@ The editor stays in the center. Drag the navigator, contextual inspector (proper
 
 Each edge contains ordered areas with independently draggable tabs. Start with BSL problems and applications sharing the first bottom area and databases in the second. Drop on a tab to insert beside it, in the middle of an area to join its tabs, or at either end along the edge to create a separate area. Drag the divider between areas to adjust their relative sizes. Only the selected open tab displays its tools and content. Closing a tab preserves its slot and reveals another open member. Applications and databases can close separately and the footer command restores them. Explicit reveal commands bring a tab forward. Keep existing panel nodes, search values and selections.
 
-The renderer converts version 1 edge lists into single-tab areas. Version 2 holds an ordered list of {tabs, active, weight} per edge. A panel ID occurs once across all areas, the selected ID belongs to its area, and weights are positive integers. The reader validates both versions. Check grouping, reordering inactive tabs, splitting, resizing, visibility, legacy restoration and restart in check_panels.py.
+The renderer converts version 1 edge lists into single-tab areas. Version 2 holds an ordered list of {tabs, active, weight} per edge. A panel ID occurs once across all areas, the selected ID belongs to its area, and weights are positive integers. The reader validates both versions. Check grouping, reordering inactive tabs, splitting, resizing, visibility, legacy restoration and restart in tests/check_panels.py.
 
 Inside forms, swap elements and data and move the pair above or below the preview. Inside the data page, swap the main tree with the secondary column and reorder standard and common attributes. In a role, switch the object rights inspector between the left and right of the permission matrix. Keep the proportions of these splits. Rearranging must preserve drafts, selections and document identity.
 
@@ -324,7 +324,7 @@ Inside forms, swap elements and data and move the pair above or below the previe
                                                     ↓ committed change
     next startup ← GET /api/layout ← profile file ← ordered POST /api/layout
 
-The local reader validates and atomically replaces a versioned snapshot per initial export root, independently of project registry revisions and pins. No source changes. Ignore missing or damaged settings and report save failures. Window resizing only constrains displayed dimensions. A new direct child of a dock with a stable ID and a leading title bar participates automatically. Retain existing order, append new panels on their default edge, and ignore obsolete IDs. Check drag preview, cancellation, reorder, resize, hide/reopen, reset, restart on a different port, separate roots and malformed data with check_panels.py.
+The local reader validates and atomically replaces a versioned snapshot per initial export root, independently of project registry revisions and pins. No source changes. Ignore missing or damaged settings and report save failures. Window resizing only constrains displayed dimensions. A new direct child of a dock with a stable ID and a leading title bar participates automatically. Retain existing order, append new panels on their default edge, and ignore obsolete IDs. Check drag preview, cancellation, reorder, resize, hide/reopen, reset, restart on a different port, separate roots and malformed data with tests/check_panels.py.
 
 ## Журнал событий IDE
 
@@ -784,7 +784,7 @@ reordering must select the named sibling, including when child names repeat in t
 
 При одинаковых входных байтах и цели результат повторяем вплоть до байта, независимо от имён каталогов и времени. Сохраняем идентификаторы, неизвестные узлы, комментарии, BSL и двоичные данные. Для смены версии исключаем служебный ConfigDumpInfo.xml. Блокируем смешанные или неизвестные версии и заведомо несовместимые значения. Исходники на месте не изменяем. Переход не меняет режим совместимости основной конфигурации и не запускает платформу.
 
-Проверить через check_xml_conversion.py повторяемость, отсутствие потерь при возврате к 2.20, конфликты, устаревшие планы и MCP. Сравнить с выгрузкой тех же объектов после импорта, применения и экспорта на 8.5 и 8.3 в изолированных файловых базах.
+Проверить через tests/check_xml_conversion.py повторяемость, отсутствие потерь при возврате к 2.20, конфликты, устаревшие планы и MCP. Сравнить с выгрузкой тех же объектов после импорта, применения и экспорта на 8.5 и 8.3 в изолированных файловых базах.
 
 ## Designer metadata creation and field editing
 
@@ -913,7 +913,7 @@ Expose launch, HTTP debug launch, Designer, configuration and extension transfer
 
 Владелец состояния синхронизации — Update. Для каждого адреса ИБ и имени расширения хранить поколение и актуальный ConfigDumpInfo вместе с SHA-256 файлов переданной версии. Сопоставлять записи по id, имени и configVersion, не вычислять суффиксы id. Вложенные записи без версии зависят от версии владельца. Состояние предыдущего формата проверять по общей контрольной сумме. Локальный ConfigDumpInfo из рабочего каталога не заменяет проверку базы.
 
-Параметр «Потоки SHA-256» задаётся при создании рабочей области или в её настройках (F2) и через workspace.py create/settings --hash-threads. Целое число от 1 до 32, по умолчанию 16. Настройка хранится в профиле по корню области независимо от включения MCP. При первом открытии переносится первое допустимое значение, отличное от 16, сначала из конфигураций, затем из расширений в порядке списка. Сохранённый выбор области всегда приоритетен. Проекты и мастер импорта больше не задают число потоков. При запуске Workspace получает единый лимит для каждого пула фонового кеша, импорта и синхронизации. Внешние обработки и отчёты в расчёте не участвуют.
+Параметр «Потоки SHA-256» задаётся при создании рабочей области или в её настройках (F2) и через starter/workspace.py create/settings --hash-threads. Целое число от 1 до 32, по умолчанию 16. Настройка хранится в профиле по корню области независимо от включения MCP. При первом открытии переносится первое допустимое значение, отличное от 16, сначала из конфигураций, затем из расширений в порядке списка. Сохранённый выбор области всегда приоритетен. Проекты и мастер импорта больше не задают число потоков. При запуске Workspace получает единый лимит для каждого пула фонового кеша, импорта и синхронизации. Внешние обработки и отчёты в расчёте не участвуют.
 
 ```text
 Стартер / CLI → настройки области → Workspace → SourceGuard → полный и выборочный расчёт SHA-256
@@ -1055,7 +1055,7 @@ Update → локальный индекс → сравнение с подтв�
 
 При импорте из информационной базы до запуска показывать ошибки ввода в мастере. Выгрузка и расчёт контрольных сумм идут без общей блокировки рабочей области. После запуска показывать этапы, коды и ошибки во вкладке «Процессы». При ошибке не менять состав проектов. После успеха обновлять дерево без перезагрузки окна и без переключения активной вкладки пользователя.
 
-В check_project_assistant.py проверить поиск базы, импорт в пустую область, совместный и отдельный импорт расширений, отказ всего импорта при конфликте имён, доступ к рабочей области во время выгрузки, ошибку команды и обновление дерева.
+В tests/check_project_assistant.py проверить поиск базы, импорт в пустую область, совместный и отдельный импорт расширений, отказ всего импорта при конфликте имён, доступ к рабочей области во время выгрузки, ошибку команды и обновление дерева.
 
 Показывать базу, проект, действие, длительность и выполнение по этапам. У обновления отдельно считать проверку ИБ, команды плана и чтение версий после загрузки. Для сравнения и расчёта контрольных сумм показывать число обработанных файлов. Не оценивать процент выполнения внешнего процесса по времени. Показать безопасное название команды и фактический код возврата каждого завершённого вызова, включая выгрузку версий. Ошибка по тексту ibcmd возможна и при коде 0. Для внутренних операций и сбоев запуска код не назначать. Не выводить строку подключения и аргументы аутентификации.
 
@@ -1210,7 +1210,7 @@ Resolve group backgrounds from literal colors and referenced Color entries in th
 
 For picture archives prefer the 100% PNG, then use the manifest to locate the equivalent density variant. Read bounded entries directly without extraction. Keep command metadata local to the active dump and refresh changed descriptors.
 
-Use generated controls in check_form_preview.py to verify independent group backgrounds, compact commands and a spreadsheet viewport, aligned options, collapsible sections, pages and grouped columns, headerless tables with hidden tabs, and calendars. Preserve access to overflow on narrow workspaces. No object names or generated identifiers may select a layout rule.
+Use generated controls in tests/check_form_preview.py to verify independent group backgrounds, compact commands and a spreadsheet viewport, aligned options, collapsible sections, pages and grouped columns, headerless tables with hidden tabs, and calendars. Preserve access to overflow on narrow workspaces. No object names or generated identifiers may select a layout rule.
 
 ## Compare and merge Designer metadata
 

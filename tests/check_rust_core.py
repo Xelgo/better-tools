@@ -9,7 +9,7 @@ import threading
 import time
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"))
 import bsl_service
 import incremental
 from attribute_removal import _FOLD

@@ -70,7 +70,7 @@ fn packages(args: &[&str]) -> Result<Value> {
     helper("starter/packages.py", args)
 }
 fn workspace(args: &[&str]) -> Result<Value> {
-    helper("workspace.py", args)
+    helper("starter/workspace.py", args)
 }
 
 pub struct App {

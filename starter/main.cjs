@@ -69,7 +69,7 @@ async function workspaceCommand(action, root, ...args) {
   try {
     const { stdout } = await execFile(
       process.platform === "win32" ? "py" : "python3",
-      ["-I", "-B", "-X", "utf8", path.resolve(__dirname, "../workspace.py"), action, root, ...args],
+      ["-I", "-B", "-X", "utf8", path.join(__dirname, "workspace.py"), action, root, ...args],
       { windowsHide: true, env: { ...process.env, ZCODE_DATA_BASE_DIR: profile } },
     );
     return JSON.parse(stdout);

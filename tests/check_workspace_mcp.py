@@ -14,7 +14,7 @@ def check(base):
     root = base / "Первая область"
     other = base / "Вторая"
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"))
-    cmd = [sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("workspace.py")]
+    cmd = [sys.executable, "-I", "-X", "utf8", Path(__file__).resolve().parents[1] / "starter/workspace.py"]
 
     def cli(*args, fail=False):
         result = subprocess.run([*cmd, *args], env=env, capture_output=True, encoding="utf8", timeout=15)

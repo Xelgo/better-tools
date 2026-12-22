@@ -1,6 +1,6 @@
 """Regenerate the offline Designer form catalog from a directory of platform plugins.
 
-Run from the workspace root. Review the JSON diff and run check_form_platform.py
+Run from the workspace root. Review the JSON diff and run tests/check_form_platform.py
 when changing either profile.
 """
 

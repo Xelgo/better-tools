@@ -1,10 +1,10 @@
-// node check_versions.cjs [directory with the 1.0.0 packages] [optional 1.0.1 starter directory]
+// node tests/check_versions.cjs [directory with the 1.0.0 packages] [optional 1.0.1 starter directory]
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
-const { choose, valid } = require("./starter/versions.cjs");
+const { choose, valid } = require("../starter/versions.cjs");
 
 const versions = { "2.0.0": "", "1.2.0": "", "1.10.0": "", "1.11.0": "" };
 assert.equal(choose("1.2.0", versions), "1.2.0");
@@ -18,7 +18,7 @@ assert(!valid("1.01.1"));
 console.log("Version selection OK");
 
 async function check(base, packages, update) {
-  const { _electron } = require("./ZCode/node_modules/playwright-core");
+  const { _electron } = require("../ZCode/node_modules/playwright-core");
   const starter = path.join(base, "starter");
   const profile = path.join(base, "profile");
   const root = path.join(base, "Область");

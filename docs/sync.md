@@ -23,12 +23,12 @@ IDE строит перечень добавленных и изменённых
 Из корня рабочей папки с Python 3.14, Edge, локальным Git и установленной платформой. Скрипты создают временные проекты и файловые базы.
 
 ```powershell
-py -3.14 -B check_merge.py
-py -3.14 -B check_applications.py
-py -3.14 -B check_applications.py 8.5.1.1529
-py -3.14 -B check_sync_ui.py
-py -3.14 -B check_incremental.py 8.3.27.2214
-py -3.14 -B check_incremental.py 8.5.1.1529
+py -3.14 -B tests/check_merge.py
+py -3.14 -B tests/check_applications.py
+py -3.14 -B tests/check_applications.py 8.5.1.1529
+py -3.14 -B tests/check_sync_ui.py
+py -3.14 -B tests/check_incremental.py 8.3.27.2214
+py -3.14 -B tests/check_incremental.py 8.5.1.1529
 ```
 
 Проверяются вложенный каталог Git, просмотр BSL, выбор свойства и отдельного объекта, блокировки, отказ при устаревшем сравнении, CF во временной базе, восстановление DT, расширение, изменения только на диске, внешняя правка конфигурации, отмена и повторное обновление. Серверная ИБ в этот прогон не входит.

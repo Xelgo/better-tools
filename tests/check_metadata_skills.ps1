@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Root,
-    [string]$Skills = "$PSScriptRoot/.tools/cc-1c-skills/.claude/skills"
+    [string]$Skills = "$PSScriptRoot/../.tools/cc-1c-skills/.claude/skills"
 )
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path -LiteralPath $Root).Path

@@ -26,7 +26,7 @@
 
 ## Состав расширенного прогона
 
-В столбце количества учтены владелец и все его вложенные элементы. Вызовы MCP можно повторить по [инструкции](docs/guide.md#одинаковые-действия-в-ide-и-mcp). Точный порядок и имена заданы в [сценарии](check_metadata_scenarios.py).
+В столбце количества учтены владелец и все его вложенные элементы. Вызовы MCP можно повторить по [инструкции](guide.md#одинаковые-действия-в-ide-и-mcp). Точный порядок и имена заданы в [сценарии](../tests/check_metadata_scenarios.py).
 
 | Вид | Идентификатор | В meta-compile | Количество | Вложенные виды |
 | --- | --- | --- | ---: | --- |
@@ -109,9 +109,9 @@
 ## Повторный прогон
 
 ```powershell
-py -B check_metadata_scenarios.py --all-forms
-py -B check_metadata_scenarios.py --all-forms --version 8.5.1.1529
-py -B check_metadata_scenarios.py --source "C:\Projects\Demo\cf"
+py -B tests/check_metadata_scenarios.py --all-forms
+py -B tests/check_metadata_scenarios.py --all-forms --version 8.5.1.1529
+py -B tests/check_metadata_scenarios.py --source "C:\Projects\Demo\cf"
 ```
 
-В режиме `--source` необходима выгрузка без тестовых объектов. Для каждого пути создаётся новая копия и отдельная база. Подробности установки и ограничения описаны в [руководстве](docs/guide.md#воспроизводимая-проверка).
+В режиме `--source` необходима выгрузка без тестовых объектов. Для каждого пути создаётся новая копия и отдельная база. Подробности установки и ограничения описаны в [руководстве](guide.md#воспроизводимая-проверка).

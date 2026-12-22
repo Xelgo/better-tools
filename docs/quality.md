@@ -1,6 +1,6 @@
 # Качество Better Tools IDE
 
-[История проверок](https://github.com/Xelgo/better-tools/actions/workflows/quality.yml) · [Конфигурация SonarQube](../sonar-project.properties)
+[История проверок](https://github.com/Xelgo/better-tools/actions/workflows/quality.yml) · [Конфигурация SonarQube](../ci/sonar-project.properties)
 
 ## Что проверяет GitHub
 
@@ -16,7 +16,7 @@ SonarQube Community Build 26.12 работает на временном сер�
 | Python, строки и ветви по coverage.py | ≥ 27% |
 | Строки загруженных сценариев интерфейса по c8 | ≥ 30% |
 
-Первые три условия применяет SonarQube. Последние два проверяет [ci/check.py](../ci/check.py) до сканирования. В Sonar учитываются сервер Python и веб-интерфейс в `ZCode/packages/desktop/one-c`, адаптер Electron в `src/main/oneC`, стартер, `launcher.pyw` и мост `bsl-electron`. Код импортированной основы ZCode за пределами этих модулей, зависимости редактора и графические ресурсы бренда исключены. LCOV собирается с открытой страницы управляемой формы через Chromium Profiler. Sonar учитывает и файлы без покрытия, поэтому процент отличается от отчёта c8.
+Первые три условия применяет SonarQube. Последние два проверяет [ci/check.py](../ci/check.py) до сканирования. В Sonar учитываются сервер Python и веб-интерфейс в `ZCode/packages/desktop/one-c`, адаптер Electron в `src/main/oneC`, стартер, `starter/launcher.pyw` и мост `bsl-electron`. Код импортированной основы ZCode за пределами этих модулей, зависимости редактора и графические ресурсы бренда исключены. LCOV собирается с открытой страницы управляемой формы через Chromium Profiler. Sonar учитывает и файлы без покрытия, поэтому процент отличается от отчёта c8.
 
 В каждом запуске GitHub Actions есть таблица в Summary. Артефакт `ide-quality-*` хранится 30 дней. В нём находятся `coverage.xml`, `lcov.info`, `sonar.md`, `sonar.json` с условиями, метриками и замечаниями. При сбое сценария формы сохраняется снимок экрана. Только push в main обновляет сводку и SVG в отдельной ветке `codex/quality-metrics`. В сводке есть ссылка на измеренный коммит. Если тесты прервались до анализа, она сохраняет последний доступный результат. Задание анализа имеет только право чтения. Публикацию выполняет отдельное задание без запуска кода из артефакта.
 

@@ -200,7 +200,7 @@ def main():
     password = configure()
     token = api("user_tokens/generate", password, post=True, name="runner")["token"]
     scan = subprocess.run(
-        [sys.argv[1], "-Dsonar.scanner.skipJreProvisioning=true"],
+        [sys.argv[1], "-Dproject.settings=ci/sonar-project.properties", "-Dsonar.scanner.skipJreProvisioning=true"],
         env=dict(os.environ, SONAR_TOKEN=token, SONAR_HOST_URL=HOST),
     )
     if Path(".scannerwork/report-task.txt").exists():

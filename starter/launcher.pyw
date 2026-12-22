@@ -51,7 +51,7 @@ def desktop_executable(repo):
 
 
 def main():
-    base = Path(__file__).resolve().parent
+    base = Path(__file__).resolve().parents[1]
     repo = base / "ZCode"
     folder = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else ""
     env = dict(os.environ, ZCODE_1C_ROOT=folder)
@@ -65,7 +65,7 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
-        print(desktop_executable(Path(__file__).resolve().parent / "ZCode"))
+        print(desktop_executable(Path(__file__).resolve().parents[1] / "ZCode"))
         sys.exit()
     try:
         main()

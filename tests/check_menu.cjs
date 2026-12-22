@@ -1,5 +1,5 @@
-// Run with node check_menu.cjs after building the desktop main process.
-const { _electron } = require("./ZCode/node_modules/playwright-core");
+// Run with node tests/check_menu.cjs after building the desktop main process.
+const { _electron } = require("../ZCode/node_modules/playwright-core");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");

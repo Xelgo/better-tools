@@ -11,7 +11,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 
-APP = Path(__file__).resolve().parent / "ZCode/packages/desktop/one-c"
+APP = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"
 sys.path[:0] = [str(APP), str(APP.parents[3] / ".tools")]
 from metadata import xml, object_path
 import standalone
@@ -701,7 +701,7 @@ def exercise(base, mode, version, platform_only=False, source=None, before_impor
                     "pwsh",
                     "-NoProfile",
                     "-File",
-                    APP.parents[3] / "check_metadata_skills.ps1",
+                    Path(__file__).with_name("check_metadata_skills.ps1"),
                     "-Root",
                     root,
                 ],

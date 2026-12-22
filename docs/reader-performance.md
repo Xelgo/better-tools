@@ -33,10 +33,10 @@
 
 ```powershell
 py -3.14 -B ide-core/build.py "$ws"
-py -3.14 -B check_rust_core.py "$ws" --inventory "$dump"
-node check_rust_search.cjs "$ws/.metadata/BetterTools/rust-core/tree_search.wasm"
-py -3.14 -B check_search_completion.py
-py -3.14 -B check_merge.py
+py -3.14 -B tests/check_rust_core.py "$ws" --inventory "$dump"
+node tests/check_rust_search.cjs "$ws/.metadata/BetterTools/rust-core/tree_search.wasm"
+py -3.14 -B tests/check_search_completion.py
+py -3.14 -B tests/check_merge.py
 ```
 
 Cargo и rustc собирают артефакты в рабочей области через `storage.runtime`.

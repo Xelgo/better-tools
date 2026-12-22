@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -19,6 +20,7 @@ def check_script(path):
 
 
 def main():
+    os.environ["COVERAGE_RCFILE"] = "ci/.coveragerc"
     REPORTS.mkdir(exist_ok=True)
     run(
         PYTHON,
@@ -31,9 +33,9 @@ def main():
         "pyw:python",
         IDE,
         "ci",
-        "tests/ide",
-        "launcher.pyw",
-        *Path().glob("check*.py"),
+        "tests",
+        "starter/launcher.pyw",
+        "starter/workspace.py",
     )
     scripts = [
         *IDE.glob("*.mjs"),
@@ -41,7 +43,7 @@ def main():
         *(IDE / "web").glob("*.js"),
         *Path("starter").glob("*.js"),
         *Path("starter").glob("*.cjs"),
-        *Path().glob("check*.cjs"),
+        *Path("tests").glob("check*.cjs"),
     ]
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(check_script, scripts))
@@ -61,7 +63,7 @@ def main():
         "-s",
         "tests/ide",
     )
-    run(PYTHON, "-m", "coverage", "run", "--append", "check_storage.py")
+    run(PYTHON, "-m", "coverage", "run", "--append", "tests/check_storage.py")
     run(PYTHON, "-m", "coverage", "xml")
     run(PYTHON, "-m", "coverage", "report", "--fail-under=27")
     run(

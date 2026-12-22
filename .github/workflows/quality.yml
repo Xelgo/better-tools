@@ -44,8 +44,8 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
-          python -B check_rust_core.py "$RUNNER_TEMP/reader-workspace"
-          node check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
+          python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
+          node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
       - name: Static checks, integration, browser and coverage
         run: python ci/check.py
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

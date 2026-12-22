@@ -1,5 +1,5 @@
 // Real desktop and OS process tree, isolated from running workspaces.
-const { _electron } = require("./ZCode/node_modules/playwright-core");
+const { _electron } = require("../ZCode/node_modules/playwright-core");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -30,7 +30,7 @@ async function check(tmp) {
       await fs.copyFile(path.join(process.argv[2] || "E:/ForZCode/cf", file), target);
     }
   }
-  const prepared = await execFile("py", ["-I", "-X", "utf8", "launcher.pyw", "--prepare"], { windowsHide: true });
+  const prepared = await execFile("py", ["-I", "-X", "utf8", "starter/launcher.pyw", "--prepare"], { windowsHide: true });
   const executablePath = prepared.stdout.trim();
   assert.equal(path.basename(executablePath), "better tools.exe");
   const app = await _electron.launch({

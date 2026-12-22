@@ -10,7 +10,7 @@ import tempfile
 import threading
 from unittest.mock import patch
 
-MODULE = Path(__file__).resolve().parent / "ZCode/packages/desktop/one-c"
+MODULE = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"
 sys.path.insert(0, str(MODULE))
 
 
