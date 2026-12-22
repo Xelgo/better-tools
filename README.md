@@ -6,11 +6,11 @@
 | Code smells | 66 |  |
 | Coverage (%) | 32.4 | ≥ 30 |
 | Line coverage (%) | 32.3 |  |
-| Condition coverage (%) | 32.8 |  |
+| Condition coverage (%) | 32.7 |  |
 | Duplicated lines (%) | 0.4 | ≤ 1 |
 | Duplicated blocks | 4 |  |
-| Lines of code | 57116 |  |
-| Cyclomatic complexity | 21896 |  |
-| Cognitive complexity | 23808 |  |
+| Lines of code | 57134 |  |
+| Cyclomatic complexity | 21899 |  |
+| Cognitive complexity | 23814 |  |
 
-[Commit eac9c602](https://github.com/Xelgo/better-tools/commit/eac9c60231b8c65d20109a57c6cd102edfe12a6d) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/51058883046)
+[Commit 88a0fc7a](https://github.com/Xelgo/better-tools/commit/88a0fc7ac62df826882176224266b23810f8aeb1) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/51103289339)
