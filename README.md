@@ -2,6 +2,8 @@
 
 Среда разработки для 1С:Предприятия. В Better Tools можно редактировать модули BSL, формы и метаданные, сравнивать исходники с информационной базой и запускать отладку.
 
+[Группа обсуждения в Telegram](https://t.me/BetterTools_1c)
+
 ## Запуск
 
 Для Windows x64 скачайте [Better Tools Starter](https://github.com/Xelgo/better-tools/releases/latest), распакуйте ZIP и запустите `Better Tools Starter.exe`. В разделе **Версии** нажмите **Проверить обновления** и установите IDE. Нужен Python 3.11 или новее с командой `py`. Начиная с версии 1.1.5 стартер скачивает IDE и обновления без входа в GitHub и без GitHub CLI.
