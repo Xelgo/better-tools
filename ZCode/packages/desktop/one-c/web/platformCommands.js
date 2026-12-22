@@ -1,0 +1,210 @@
+window.platformMenu = (e, app, helpers) => {
+  const { operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, configure } = helpers;
+  const cmd = (title, glyph, key, disabled = false) =>
+    [title, glyph, () => operation(app, key, title.replace("…", "")), disabled || busy(["update", "extension", "compare", "full"].includes(key) ? app : null)];
+  const key = app.owner;
+  menuAt(e, [
+    ["Запустить", "play", () => launch(app), busy()],
+    cmd("Отладка…", "bug", "debug"),
+    ["Назначить по умолчанию", "star", () => change({ op: "default", id: app.id }), appFor(key) === app],
+    [
+      "Удалить привязку…",
+      "unlink",
+      () =>
+        modal(
+          "Удалить привязку",
+          note(
+            "Отвязать «" +
+              app.base.name +
+              "» от проекта «" +
+              owner.label +
+              "»? Сама база и запись в списке запуска сохранятся.",
+          ),
+          "Отвязать",
+          () => change({ op: "unbind", id: app.id }),
+        ),
+    ],
+    ["Открыть свойства…", "settings", () => bind(app)],
+    null,
+    ["Запустить Конфигуратор", "panels-top-left", () => launch(app, "designer"), busy()],
+    null,
+    cmd("Автоматически", "refresh-cw", "update"),
+    cmd("Полное сравнение с базой", "git-compare", "compare"),
+    cmd("Полное обновление из проекта", "database", "full"),
+    cmd("Обновить расширение…", projectNode("extension"), "extension", !data.projects.some((p) => linkedExtension(p, key))),
+    ["Настроить обновляемые проекты…", "list-checks", () => configure(app)],
+    null,
+    cmd("Выгрузить конфигурацию в XML…", "folder-input", "import"),
+    cmd("Выгрузить расширение в XML…", projectNode("extension"), "importExtension"),
+    null,
+    cmd("Сохранить конфигурацию в файл…", "file-down", "cf"),
+    cmd("Выгрузить информационную базу…", "archive", "backup"),
+    cmd("Загрузить информационную базу…", "archive-restore", "restore"),
+    null,
+    [
+      "Администрирование…",
+      "shield-check",
+      () =>
+        menuAt(e, [
+          cmd("Проверка конфигурации…", "list-checks", "check"),
+          cmd("Проверка целостности базы…", "database", "integrity"),
+        ]),
+    ],
+    ["Изменить размещение приложения…", "map-pin", () => bind(app)],
+  ]);
+};
+
+window.platformCommand = (command) => {
+  const modes = {
+    cf: "cf",
+    backup: "backup",
+    restore: "restore",
+  };
+  const mode = modes[command];
+  const info = {
+    debug:
+      "Для файловой базы можно оставить адрес пустым. Для кластера укажите сервер отладки. Убедитесь, что модули проекта совпадают с базой.",
+    restore:
+      "Файл DT → база. Конфигурация и данные базы будут полностью заменены. Убедитесь, что есть резервная копия.",
+    backup: "База → новый файл DT вместе с данными.",
+    cf: "Конфигурация базы → новый файл CF.",
+    check: "Проверить логическую целостность конфигурации.",
+    integrity:
+      "Только тестирование без исправлений. Может потребоваться монопольный доступ.",
+  };
+  return { mode, description: info[command] };
+};
+
+function syncOperation(app, command, title, helpers) {
+  const { projects, current, details, linkedExtension, modal, note, select, val, run } = helpers;
+  const mode = command === "compare" || command === "full" ? command : "auto";
+  function start(target) {
+    const ids = target ? [target] : app.updates;
+    if (tabs.some((t) => (t.dirty || t.saving) && ids.includes(t.n.workspaceId)))
+      throw Error("Сначала сохраните изменения в выбранных проектах.");
+    const extension = target && target !== app.owner ? target : undefined;
+    return run(app, extension ? "extension" : "update", {
+      syncMode: mode,
+      extension,
+      fullTarget: mode === "full" && !extension ? app.owner : undefined,
+      confirm: mode === "compare" ? undefined : app.id,
+    });
+  }
+
+  if (command === "update") return start();
+  const extensions = projects.filter((p) => linkedExtension(p, app.owner));
+  if (command !== "extension" && !extensions.length) return start(app.owner);
+  const targets = extensions.map((p) => [p.id, "Расширение · " + p.label]);
+  if (command !== "extension") {
+    const owner = projects.find((p) => p.id === app.owner);
+    targets.unshift([owner.id, "Конфигурация · " + owner.label]);
+  }
+  const compare = mode === "compare";
+  const content = note(app.base.name + " · " + details(app.base)) +
+    select(compare ? "Что сравнить" : "Что обновить", "SyncTarget", targets, current.workspaceId);
+  const action = compare ? "Сравнить" : mode === "full" ? "Обновить полностью" : "Обновить";
+  modal(title, content, action, () => start(val("SyncTarget")));
+}
+
+window.platformOperation = (app, command, title, helpers) => {
+  if (["update", "extension", "compare", "full"].includes(command))
+    return syncOperation(app, command, title, helpers);
+
+  const { details, modal, note, select, field, val, run } = helpers;
+  const overwrite = command === "restore";
+  const { mode, description } = window.platformCommand(command);
+  let content = note(app.base.name + " · " + details(app.base)) + note(description);
+  const chooseEngine = app.base.kind === "file" && mode;
+  if (chooseEngine) content += select("Выполнить через", "Engine", [
+    ["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер (ibcmd)"],
+  ], app.base.useStandalone ? "ibcmd" : "designer");
+  if (command === "debug") content += debugTools.launchFields(app, field);
+  if (mode) content += field("Файл", "Target", "", mode);
+  if (overwrite)
+    content +=
+      '<label class="wsCheck warning"><input id="wsConfirm" required type="checkbox">Подтверждаю изменение базы «' +
+      esc(app.base.name) +
+      "»</label>";
+  modal(title, content, overwrite ? "Выполнить" : "Начать", async () => {
+    const target = mode ? val("Target") : "";
+    const debug = command === "debug" ? debugTools.options() : null;
+    await run(app, command, {
+      path: target,
+      engine: chooseEngine ? val("Engine") : undefined,
+      ...debug,
+      confirm: overwrite && $("wsConfirm").checked ? app.id : null,
+    });
+    if (debug) await debugTools.started(debug.debugSettings);
+  });
+};
+
+// Shared by application properties and the database import assistant.
+window.createPlatformLogin = (field, val, dialog) => {
+  const loginFields = () =>
+    '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
+    "Использовать автономный сервер (ibcmd) для выгрузки и загрузки</label>" +
+    '<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">Вход Windows (в том числе доменный)</label>' +
+    field("Пользователь 1С", "User", "", "", "По умолчанию") +
+    '<label class="wsField"><span>Пароль 1С</span><span class="wsInput">' +
+    '<input id="wsPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
+    '<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">Использовать сохранённый пароль</label>' +
+    '<p id="wsLoginHint">При привязке базы Windows зашифрует пароль для текущей учётной записи.</p>';
+
+  function loginControls(changed) {
+    const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
+    const password = $("wsPassword"), keep = $("wsKeepPassword");
+    let savedId, selected;
+    function show() {
+      const active = !engine.closest("label").hidden && engine.checked;
+      windows.closest("label").hidden = active || !selected;
+      const explicit = selected && (active || !windows.checked);
+      user.closest("label").hidden = !explicit;
+      password.closest("label").hidden = $("wsLoginHint").hidden = !explicit;
+      keep.closest("label").hidden = !explicit || !savedId;
+      password.disabled = keep.checked;
+      password.placeholder = keep.checked ? "Пароль сохранён" : "";
+    }
+    function resetSecret() {
+      password.value = "";
+      keep.checked = false;
+      savedId = undefined;
+      show();
+      changed();
+    }
+    engine.onchange = windows.onchange = keep.onchange = () => {
+      password.value = "";
+      show();
+      changed();
+    };
+    user.oninput = resetSecret;
+    password.oninput = changed;
+    return {
+      reset(entry, id) {
+        selected = !!entry;
+        engine.closest("label").hidden = entry?.kind !== "file";
+        engine.checked = entry?.useStandalone === true;
+        windows.checked = entry?.windowsAuth === true;
+        user.value = entry?.user || "";
+        password.value = "";
+        savedId = entry?.hasPassword && id;
+        keep.checked = !!savedId;
+        show();
+      },
+      resetSecret,
+      values() {
+        const useStandalone = !engine.closest("label").hidden && engine.checked;
+        const windowsAuth = !useStandalone && windows.checked;
+        const params = { useStandalone, windowsAuth, user: windowsAuth ? "" : val("User") };
+        if (selected && !windowsAuth) {
+          if (keep.checked) params.passwordFrom = savedId;
+          else params.password = password.value;
+        }
+        return params;
+      },
+    };
+  }
+  dialog.onclose = () => {
+    if (!dialog.open && $("wsPassword")) $("wsPassword").value = "";
+  };
+  return { loginFields, loginControls };
+};

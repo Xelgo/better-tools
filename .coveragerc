@@ -1,0 +1,11 @@
+[run]
+branch = True
+relative_files = True
+source = ZCode/packages/desktop/one-c
+data_file = reports/.coverage
+
+[xml]
+output = reports/coverage.xml
+
+[report]
+precision = 2

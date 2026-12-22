@@ -1,0 +1,891 @@
+"""1C launcher entries, native path selection and allow-listed platform commands."""
+
+from contextlib import ExitStack, contextmanager, nullcontext
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from uuid import uuid4
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# The isolated native path picker runs this file without sibling imports.
+if __name__ != "__main__":
+    from storage import temporary_directory, in_workspace, move_verified, project_data, process_env, replace_file
+    import client_auth
+    import reader_processes
+    from ibcmd_auth import check_windows_login
+
+
+def text(value):
+    if not isinstance(value, str) or not value.strip() or not value.isprintable() or '"' in value:
+        raise ValueError("Проверьте обязательные поля подключения")
+    return value.strip()
+
+
+def connection(row):
+    kind = row["kind"]
+    version = row.get("version", "")
+    if version and not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
+        raise ValueError("Неверная версия платформы")
+    base = dict(name=text(row["name"]), kind=kind, version=version)
+    if row.get("windowsAuth") is True and not (kind == "file" and row.get("useStandalone") is True):
+        base["windowsAuth"] = True
+    elif row.get("user"):
+        base["user"] = text(row["user"])
+    if kind == "file":
+        path = Path(text(row["folder"]))
+        if not path.is_absolute():
+            raise ValueError("Укажите полный путь к каталогу файловой базы")
+        base["folder"] = str(path)
+        if row.get("useStandalone") is True:
+            base["useStandalone"] = True
+    elif kind == "server":
+        server, ref = text(row["server"]), text(row["ref"])
+        if not re.fullmatch(r"[\w.-]+(?::\d{1,5})?", server) or any(x in ref for x in "/\\;="):
+            raise ValueError("Укажите сервер в формате хост[:порт] и имя базы")
+        base.update(server=server, ref=ref)
+    else:
+        raise ValueError("Выберите файловую или серверную базу")
+    return base
+
+
+def command_connection(row, body):
+    """Resolve a one-command override without changing the saved binding."""
+    base = connection(row)
+    transfer = body["command"] in ("update", "extension", "import", "importExtension", "cf", "backup", "restore")
+    eligible = base["kind"] == "file" and transfer
+    engine = body.get("engine", "ibcmd" if eligible and base.get("useStandalone") else "designer")
+    if engine == "designer":
+        base.pop("useStandalone", None)
+    elif engine == "ibcmd" and eligible:
+        base["useStandalone"] = True
+        base.pop("windowsAuth", None)
+    else:
+        raise ValueError("Неподдерживаемый режим команды платформы")
+    if base.get("user") and row.get("protectedPassword"):
+        base["protectedPassword"] = row["protectedPassword"]
+    return base
+
+
+def connections():
+    ini = Path(os.environ.get("APPDATA", Path.home())) / "1C/1CEStart/ibases.v8i"
+    try:
+        raw = ini.read_bytes()
+    except OSError:
+        return []
+    try:
+        content = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+    except UnicodeError:
+        content = raw.decode("cp1251", "replace")
+    rows = []
+    sections = re.split(r"(?m)^\[([^\r\n]+)\]\s*$", content)
+    for name, body in zip(sections[1::2], sections[2::2]):
+        lines = dict(re.findall(r"(?im)^(Connect|Version)=(.*)$", body))
+        values = {
+            m[1].lower(): m[2] if m[2] is not None else m[3].strip()
+            for m in re.finditer(
+                r'(?:^|;)\s*(File|Srvr|Ref)\s*=\s*(?:"([^"]*)"|([^;]*))', lines.get("Connect", ""), re.I
+            )
+        }
+        if not ("file" in values or ("srvr" in values and "ref" in values)):
+            continue
+        try:
+            rows.append(
+                connection(
+                    dict(
+                        name=name,
+                        kind="file" if "file" in values else "server",
+                        folder=values.get("file"),
+                        server=values.get("srvr"),
+                        ref=values.get("ref"),
+                        version=lines.get("Version", "").strip(),
+                    )
+                )
+            )
+        except ValueError:
+            continue
+    return rows
+
+
+def installed():
+    roots = [
+        Path(os.getenv(k, "C:/Program Files")) / "1cv8"
+        for k in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")
+    ]
+    found = {}
+    for root in roots:
+        for exe in root.glob("*/bin/1cv8.exe"):
+            version = exe.parent.parent.name
+            if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version):
+                found.setdefault(version, exe.parent)
+    return dict(sorted(found.items(), key=lambda pair: tuple(map(int, pair[0].split("."))), reverse=True))
+
+
+def choose_path(mode):
+    if mode not in ("folder", "backup", "cf", "restore", "processor"):
+        raise ValueError("Неизвестный режим выбора пути")
+    reply = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", __file__, mode], capture_output=True, creationflags=HIDDEN, env=process_env()
+    )
+    if reply.returncode:
+        raise ValueError("Не удалось открыть диалог выбора. Введите путь вручную.")
+    return dict(path=reply.stdout.decode("utf8").strip())
+
+
+def arguments(base):
+    args = ["/F", base["folder"]] if base["kind"] == "file" else ["/S", base["server"] + "\\" + base["ref"]]
+    if base.get("windowsAuth"):
+        args.append("/WA+")
+    elif base.get("user"):
+        args.extend(["/N", base["user"]])
+    return args
+
+
+def extension_name(path):
+    root = ET.parse(path / "Configuration.xml")
+    name = root.findtext("./{*}Configuration/{*}Properties/{*}Name", "")
+    if not re.fullmatch(r"[^\W\d]\w*", name):
+        raise ValueError("Не найдено имя расширения")
+    return name
+
+
+def update_targets(app, body):
+    if "fullTarget" in body:
+        if body.get("syncMode") != "full" or body["command"] != "update" or body["fullTarget"] != app["owner"]:
+            raise ValueError("Проверьте цель полного обновления")
+        return [app["owner"]]
+    if body["command"] == "extension":
+        return [body.get("extension")]
+    return [app["owner"]] if body.get("syncMode") == "compare" else app["updates"]
+
+
+def batch(app, projects, body, autonomous=False):
+    if autonomous:
+        # The isolated native path picker runs this module without sibling imports.
+        import standalone
+
+    cmd = body["command"]
+    sync = cmd in ("update", "extension")
+    mode = body.get("syncMode", "auto")
+    if mode != "auto" and (not sync or mode not in ("full", "compare")):
+        raise ValueError("Неизвестный режим обновления")
+    if (cmd == "restore" or (sync and mode != "compare")) and body.get("confirm") != app["id"]:
+        raise ValueError("Не подтверждена запись в выбранную базу")
+    if sync:
+        ids = update_targets(app, body)
+        allowed = [
+            p
+            for p in projects
+            if (p["kind"] == "extension" and p["owner"] == app["owner"])
+            or (cmd == "update" and p["id"] == app["owner"])
+        ]
+        plan = []
+        loaded = set()
+        for p in sorted(allowed, key=lambda x: bool(x["owner"])):
+            if p["id"] not in ids:
+                continue
+            path = Path(p["path"])
+            if path.resolve() != path or not (path / "Configuration.xml").is_file():
+                raise ValueError("Проверьте папку проекта " + p["label"])
+            config = ET.parse(path / "Configuration.xml")
+            is_extension = (
+                config.find("./{*}Configuration/{*}Properties/{*}ConfigurationExtensionPurpose") is not None
+            )
+            if bool(p["owner"]) != is_extension:
+                raise ValueError(
+                    "Вид проекта не совпадает с XML. Проверьте настройки проекта " + p["label"]
+                )
+            name = extension_name(path) if is_extension else ""
+            if name.casefold() in loaded:
+                raise ValueError("Повторяется имя расширения " + name)
+            loaded.add(name.casefold())
+            plan.append((name, path))
+        if not plan or len(loaded) != len(ids):
+            raise ValueError("Проверьте состав обновляемых проектов")
+        return plan
+    if cmd == "check":
+        return [("Проверка конфигурации", ["/CheckConfig", "-ConfigLogicalIntegrity"])]
+    if cmd == "integrity":
+        return [("Проверка базы без исправлений", ["/IBCheckAndRepair", "-LogIntegrity", "-TestOnly"])]
+    path = Path(text(body.get("path")))
+    if not path.is_absolute():
+        raise ValueError("Укажите полный путь")
+    if cmd in ("import", "importExtension"):
+        if path.exists() and (not path.is_dir() or any(path.iterdir())):
+            raise ValueError("Для импорта нужна новая или пустая папка")
+        name = ""
+        if cmd == "importExtension":
+            name = body.get("name", "")
+            if not re.fullmatch(r"[^\W\d]\w*", name):
+                raise ValueError("Укажите имя расширения в базе")
+        if autonomous:
+            args = standalone.export_args(path, extension=name)
+        else:
+            args = ["/DumpConfigToFiles", str(path)]
+            if name:
+                args.extend(["-Extension", name])
+        return [("Импорт в " + str(path), args)]
+    flag = {"backup": "/DumpIB", "cf": "/DumpCfg", "restore": "/RestoreIB"}.get(cmd)
+    if not flag or path.suffix.lower() != (".cf" if cmd == "cf" else ".dt"):
+        raise ValueError("Проверьте команду и расширение файла")
+    if cmd == "restore":
+        if not path.is_file():
+            raise ValueError("Файл DT не найден")
+    elif path.exists() or not path.parent.is_dir():
+        raise ValueError("Выберите новое имя файла в существующей папке")
+    if autonomous:
+        operation = {"backup": "dump", "restore": "restore", "cf": "save"}[cmd]
+        return [(str(path), ["config" if cmd == "cf" else "infobase", operation, path])]
+    return [(str(path), [flag, str(path)])]
+
+
+class Platform:
+    def __init__(self, guard=None, events=None, *, versions=None, on_debug_stop=None):
+        self.guard = guard or threading.RLock()
+        self.events = events
+        self.pending = {}
+        self.active = None
+        self.versions = installed() if versions is None else versions
+        self.sync_app = None
+        self.chain_id = uuid4().hex
+        self.merging = False
+        self.debug_session = None
+        self.on_debug_stop = on_debug_stop
+        self.updating = set()
+        self.update_ticket = None
+        self.review = None
+        self.question = None
+        self.closed = False
+        self.progress = dict(state="idle", message="")
+
+    def chain(self):
+        job = self.progress
+        info = {"chainId": self.chain_id}
+        if self.sync_app and not job.get("build"):
+            info["applicationId"] = self.sync_app["id"]
+            info["operation"] = self.sync_label
+        return dict(job, **info)
+
+    def busy(self):
+        return self.progress["state"] in ("running", "question")
+
+    def _event(self, level, message, details=""):
+        if self.events:
+            self.events.add(level, "1С", message, details)
+
+    def import_processor(self, source, destination, version=""):
+        from metadata import EXTERNAL_FORMATS, external_object
+        from standalone import command_output
+
+        # 高版本导出的 XML 可能无法由绑定应用的低版本平台重新加载。
+        folder = self.version_folder(version) if version else next(
+            (p for p in self.versions.values() if (p / "ibcmd.exe").is_file()), None
+        )
+        if not folder or not (folder / "ibcmd.exe").is_file():
+            raise ValueError("Для импорта .epf и .erf нужна платформа 1С с ibcmd. Можно выбрать XML-выгрузку.")
+        destination.mkdir(parents=True, exist_ok=True)
+        with temporary_directory(prefix="bt-epf-") as temp, temporary_directory(prefix="bt-import-") as staging:
+            db = Path(temp) / "db"
+            log = Path(temp) / "designer.log"
+            output = Path(staging) / (source.stem + ".xml")
+            for args in (
+                [folder / "ibcmd.exe", "infobase", "create", f"--db-path={db}", f"--data={temp}/data"],
+                [folder / "1cv8.exe", "DESIGNER", "/F", db, "/DisableStartupDialogs", "/DisableStartupMessages",
+                 "/DumpExternalDataProcessorOrReportToFiles", output, source, "/Out", log],
+            ):
+                try:
+                    result = reader_processes.run_batch(args, cwd=temp, capture_output=True, timeout=120)
+                except subprocess.TimeoutExpired:
+                    raise ValueError("Истекло время ожидания импорта внешнего объекта") from None
+                if result.returncode:
+                    details = log.read_text("utf-8-sig", errors="replace") if log.is_file() else command_output(result)
+                    raise ValueError("Не удалось импортировать внешний объект. " + details[-1200:])
+            if not output.is_file() or EXTERNAL_FORMATS[external_object(output).tag] != source.suffix.lower():
+                raise ValueError("1С не выгрузила внешнюю обработку или отчёт нужного вида")
+            target = destination / uuid4().hex
+            move_verified(Path(staging), target)
+            return target / output.name
+
+    @staticmethod
+    @contextmanager
+    def local_debug_server(folder):
+        # 按应用缓存会让断开的会话遗留 dbgs。服务随会话释放，并由 reader 兜底回收。
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        exe = folder / ("dbgs.exe" if os.name == "nt" else "dbgs")
+        proc = reader_processes.start_service(
+            [exe, "--addr=127.0.0.1", f"--port={port}", f"--ownerPID={os.getpid()}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(80):
+                if proc.poll() is not None:
+                    break
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
+                except OSError:
+                    time.sleep(0.05)
+                    continue
+                yield f"http://127.0.0.1:{port}"
+                return
+            raise ValueError("Не удалось запустить локальный сервер отладки")
+        finally:
+            reader_processes.stop_service(proc)
+
+    def version_folder(self, version):
+        folder = next(
+            (
+                d
+                for v, d in self.versions.items()
+                if not version or v == version or v.startswith(version + ".")
+            ),
+            None,
+        )
+        if not folder:
+            raise ValueError(
+                "Платформа "
+                + version
+                + " не найдена. Выберите установленную версию в свойствах приложения."
+            )
+        return folder
+
+    def platform_folder(self, base):
+        folder = self.version_folder(base["version"])
+        if base["kind"] == "file" and not (Path(base["folder"]) / "1Cv8.1CD").is_file():
+            raise ValueError("Файл 1Cv8.1CD не найден в каталоге базы")
+        return folder
+
+    def discard_review(self):
+        self.update_ticket = None
+        if self.review:
+            self.review.close()
+            self.review = None
+            if self.progress.get("review"):
+                self.progress = dict(state="idle", message="")
+
+    def _activity(self, title, total, previous=None, **context):
+        from process_log import ProcessLog
+
+        activity = ProcessLog(lambda data: self._running(data, **context), title, total, previous)
+        self.active = activity.control
+        return activity
+
+    def stop_operation(self, token):
+        with self.guard:
+            if self.progress["state"] != "running" or not self.active or self.active.token != token:
+                raise ValueError("Операция уже завершена или сменилась")
+            self.active.stop()
+            self.progress = dict(self.progress, stopping=True, message="Остановка операции…")
+            return self.progress
+
+    @staticmethod
+    def _cancelled(activity):
+        return {
+            "state": "cancelled",
+            "message": activity.title + " · Операция остановлена принудительно. "
+                       "Изменения могут быть записаны частично. Проверьте результат перед повторным запуском.",
+        }
+
+    def start(self, app, projects, body, update=None, *, publish=None):
+        base = update.base if update else command_connection(app["base"], body)
+        folder = self.platform_folder(base)
+        cmd = body["command"]
+        common = arguments(base)
+        if cmd in ("launch", "designer", "debug"):
+            self.sync_app = None
+            self.chain_id = uuid4().hex
+            exe = "1cv8.exe" if cmd == "designer" or not (folder / "1cv8c.exe").exists() else "1cv8c.exe"
+            args = [folder / exe, "DESIGNER" if cmd == "designer" else "ENTERPRISE", *common]
+            address = ""
+            if cmd == "debug":
+                address = body.get("debugUrl", "").strip()
+                if address and not re.fullmatch(r"https?://[\w.-]+:\d{1,5}", address):
+                    raise ValueError("Пример адреса сервера отладки — http://localhost:1550")
+                if self.debug_session and self.debug_session.active():
+                    raise ValueError("Сначала отключите активный отладчик")
+                if not address and (base["kind"] == "server" or body.get("attachOnly")):
+                    raise ValueError("Укажите адрес сервера отладки")
+                from debug_session import DebugSession
+                alias = body.get("debugAlias", "").strip() or base.get("ref", "DefAlias")
+                server = nullcontext(address) if address else self.local_debug_server(folder)
+                session = DebugSession(alias, app, projects, on_stop=self.on_debug_stop)
+                address = session.start(server, body["debugSettings"], body.get("debugPassword", ""))
+                args += ["/Debug", "-http", "/DebuggerURL", address]
+            if cmd == "debug" and body.get("attachOnly"):
+                self.debug_session = session
+                self.progress = dict(state="done", message=base["name"] + " · отладчик подключён " + address)
+                return self.progress
+            try:
+                client = client_auth.spawn(
+                    args, base, creationflags=getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+            except Exception:
+                if cmd == "debug":
+                    session.close()
+                raise
+            if cmd == "debug":
+                session.client = client
+                self.debug_session = session
+            self.progress = dict(
+                state="done", message=base["name"] + " · команда запуска передана платформе " + address
+            )
+            self._event("info", "Команда запуска передана платформе", args[1])
+        else:
+            plan = batch(app, projects, body, base.get("useStandalone", False))
+            if cmd in ("update", "extension") and update is None:
+                raise ValueError("Обновление требует проверки синхронизации")
+            self.sync_app = app if update else None
+            self.chain_id = uuid4().hex
+            if update:
+                self.sync_label = {"auto": "Обновление", "compare": "Сравнение", "full": "Полное обновление"}[update.mode]
+            self.updating = set(update_targets(app, body)) if update else set()
+            total = len(plan) if not update else 2 if update.mode == "compare" else 2 * len(plan) + 2
+            activity = self._activity(base["name"], total + (2 if publish else 0))
+            self.progress = {"state": "running", "message": base["name"] + " · подготовка", "process": activity.snapshot()}
+            try:
+                threading.Thread(target=in_workspace(self.execute), args=(folder, base, common, plan, update),
+                                 kwargs={"activity": activity, "publish": publish}, daemon=True).start()
+            except RuntimeError as exc:
+                self.updating = set()
+                self.progress = dict(state="error", message="Не удалось запустить команду · " + str(exc))
+                self._event("error", self.progress["message"])
+        return self.progress
+
+    def start_merge(self, view, selection, resume, writer, update_identities):
+        update = view.update
+        base = update.base
+        activity = self._activity(base["name"], 1)
+
+        def merge():
+            try:
+                groups, _ = selection
+                if update.connection_session:
+                    from platform_session import active_session
+
+                    session = active_session(base)
+                    if session is not update.connection_session or not session.alive():
+                        raise ValueError("Сеанс основной базы изменился. Повторите сравнение.")
+                if update.body.get("verifyReview"):
+                    update.verify_review(self.platform_folder(base), activity)
+                count = view.apply_selection(selection, activity, writer, update_identities)
+                if count:
+                    activity.merged_projects = sorted({key for key, _ in groups})
+                    activity.step(f"Перенесено файлов в проект · {count}")
+                if resume:
+                    update.accept_review()
+                    return batch(update.app, list(update.projects.values()), update.body, base.get("useStandalone"))
+            finally:
+                view.close()
+
+        # 接收决定后由队列独占临时目录，HTTP 请求只返回初始进度。
+        previous = self.progress
+        self.review = None
+        ticket, self.update_ticket = self.update_ticket, None
+        self.merging = True
+        self.updating = {p["id"] for p in update.projects.values()}
+        activity.step("Подготовка объединения")
+        initial = self.progress
+        try:
+            threading.Thread(target=in_workspace(self.execute), args=(None, base, None, [], update),
+                             kwargs={"merge": merge, "activity": activity}, daemon=True).start()
+        except RuntimeError as exc:
+            self.updating = set()
+            self.merging = False
+            self.review = view
+            self.update_ticket = ticket
+            self.progress = previous
+            raise ValueError("Не удалось запустить объединение · " + str(exc)) from exc
+        return initial
+
+    def start_transfer(self, title, total, operation, *, files_only=False):
+        def execute():
+            try:
+                revision = operation(activity)
+                if files_only:
+                    result = dict(state="done", message=title + " · Выгрузка завершена")
+                else:
+                    result = dict(state="done", message=title + " · Импорт завершён", workspaceRevision=revision)
+            except Exception as exc:
+                result = (self._cancelled(activity) if activity.control.stopped.is_set()
+                          else {"state": "error", "message": title + " · " + str(exc)})
+            result["process"] = activity.finish(result["state"])
+            self.drain_builds(result)
+
+        self.discard_review()
+        self.sync_app = None
+        self.chain_id = uuid4().hex
+        self.updating = set()
+        activity = self._activity(title, total)
+        initial = dict(state="running", message=title + " · Подготовка",
+                       process=activity.snapshot())
+        self.progress = initial
+        try:
+            threading.Thread(target=in_workspace(activity.control.run), args=(execute,), daemon=True).start()
+        except RuntimeError as exc:
+            self.updating = set()
+            self.progress = dict(state="error", message="Не удалось запустить операцию · " + str(exc))
+            raise ValueError(self.progress["message"]) from exc
+        return initial
+
+    def _running(self, process, build=False, **context):
+        self.progress = dict(state="running", message=process["title"] + " · " + process["steps"][-1]["title"],
+                             process=process, build=build, **context)
+
+    def answer_sessions(self, token, decision):
+        with self.guard:
+            question = self.question
+            if not question or question.data["token"] != token:
+                raise ValueError("Запрос устарел. Проверьте состояние обновления.")
+            if decision not in ("cancel", question.data["decision"]):
+                raise ValueError("Выберите доступное действие для сеансов.")
+            self.question = None
+            self.progress = {
+                "state": "running", "process": self.progress["process"],
+                "message": "Отмена обновления…" if decision == "cancel" else "Продолжение обновления…",
+            }
+            question.answer = decision
+            question.ready.set()
+            return self.progress
+
+    def ask_sessions(self, question, activity):
+        with self.guard:
+            if self.closed or activity.control.stopped.is_set():
+                return "cancel"
+            self.question = question
+            self.progress = {
+                "state": "question", "process": activity.snapshot(), "sessions": question.data,
+                "message": activity.title + " · Активные сеансы. Ожидается решение.",
+            }
+        question.ready.wait()
+        return question.answer
+
+    def _command(self, folder, base, common, title, flags, activity):
+        from process_log import PlatformFailure
+        from platform_session import active_session
+
+        session = active_session(base)
+        if session:
+            try:
+                output = session.execute(flags)
+            except PlatformFailure:
+                activity.returned(1)
+                raise
+            activity.returned(0)
+            return [title + (" — " + output[-2500:] if output else "")]
+        if base.get("useStandalone"):
+            import standalone
+
+            warnings = standalone.run(folder, base, *flags, on_return=activity.returned)
+            if warnings:
+                self._event("warning", "Предупреждения ibcmd", "\n".join(warnings))
+            return ["ibcmd · " + title, *warnings]
+        with temporary_directory(prefix="zcode-1c-") as tmp:
+            log = Path(tmp) / "designer.log"
+            args = [folder / "1cv8.exe", "DESIGNER", *common, "/DisableStartupDialogs",
+                    "/DisableStartupMessages", *flags, "/Out", log]
+            result = reader_processes.run_batch(args, client_base=base)
+            activity.returned(result.returncode)
+            output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
+            output = client_auth.redact(base, output)
+            if result.returncode:
+                check_windows_login(args, output)
+                raise PlatformFailure(f"{title} · код {result.returncode}. " + output[-2500:], output)
+            return [title + (" — " + output[-2500:] if output else "")]
+
+    def _plan_step(self, folder, base, common, title, flags, update, activity):
+        from base_sessions import (
+            SessionQuestion,
+            apply_flags,
+            diagnose,
+            supports_termination,
+        )
+        from process_log import PlatformFailure, command_name
+        from platform_session import active_session
+
+        session = active_session(base)
+        autonomous = base.get("useStandalone") and not session
+        apply = apply_flags(flags, autonomous) if update else None
+        action = title
+        expected = None
+        while True:
+            command = command_name(flags, autonomous)
+            activity.step(action, command.replace("1cv8 DESIGNER ", session.label + " · ", 1) if session else command)
+            try:
+                return self._command(folder, base, common, title, flags, activity)
+            except PlatformFailure as exc:
+                if not apply:
+                    raise
+                message, rows = diagnose(folder, base, exc, activity, for_apply=True)
+                if rows is None:
+                    raise ValueError(message) from exc
+            activity.close_step("question")
+            can_terminate = expected is None and supports_termination(folder, base)
+            if can_terminate:
+                expected = update.checkpoint(folder, base, activity)
+                activity.close_step("done")
+            question = SessionQuestion(base, title, rows, can_terminate)
+            decision = self.ask_sessions(question, activity)
+            if decision == "cancel":
+                return None
+            if expected is not None and update.checkpoint(folder, base, activity) != expected:
+                raise ValueError("За время ожидания база или проект изменились. Запустите обновление заново.")
+            # 授权仅用于本次应用。后续重试及下一项目均不继承强制结束会话参数。
+            flags = apply
+            action = title + " · Повторное применение"
+            if decision == "terminate":
+                flags = [*apply, "-SessionTerminate", "force"]
+                action = title + " · Завершение сеансов и применение"
+
+    def execute(self, folder, base, common, plan, update=None, *, merge=None, activity=None, publish=None):
+        if activity is None:
+            activity = self._activity(base["name"], 2 * len(plan) + 2 if update else len(plan))
+        activity.control.run(self._execute, folder, base, common, plan, update, merge, activity, publish)
+
+    def _execute(self, folder, base, common, plan, update, merge, activity, publish):
+        from base_sessions import diagnose
+        from process_log import PlatformFailure
+
+        completed = []
+        archives = None
+        scope = ExitStack()
+        try:
+            if update and update.connection:
+                from platform_session import session_scope
+
+                connection = update.connection.ensure(folder or self.platform_folder(base), base)
+                scope.enter_context(session_scope(connection))
+                if not merge:
+                    update.connection_session = connection
+            if merge:
+                plan = merge()
+                if plan is None:
+                    activity.control.commit()
+                    self.drain_builds(dict(state="done", process=activity.finish("done"),
+                                           message=base["name"] + " · Файлы проекта записаны. База не изменена."))
+                    return
+                folder = self.platform_folder(base)
+                common = arguments(base)
+            elif update and update.mode == "compare":
+                activity.total = activity.completed = 2
+                self.review = update.compare_only(folder, base, activity)
+                activity.control.commit()
+                if self.review:
+                    self.drain_builds(dict(state="review", review=self.review.token, process=activity.finish("review"),
+                                           message=base["name"] + " · Найдены различия. База не изменена."))
+                else:
+                    self.drain_builds(dict(state="done", process=activity.finish("done"), identical=True,
+                                           message=base["name"] + " · Различий нет"))
+                return
+            if update:
+                review = None if merge else update.before(folder, base, activity)
+                if review:
+                    self.review = review
+                    activity.control.commit()
+                    self.drain_builds(dict(state="review", review=review.token,
+                                           process=activity.finish("review"),
+                                           message=base["name"]+" · Требуется сравнение. База не изменена."))
+                    return
+                archives = temporary_directory(prefix="bt-update-", ignore_cleanup_errors=True)
+                plan = update.prepare(plan, Path(archives.name), activity)
+                activity.total = activity.completed = len(plan) + 2 if plan else 1
+                activity.done += 1
+                if not plan:
+                    completed.append("Нет изменений. Загрузка не требуется.")
+            with publish(folder, base, activity) if publish else nullcontext() as attach:
+                for title, flags in plan:
+                    report = self._plan_step(folder, base, common, title, flags, update, activity)
+                    if report is None:
+                        self.drain_builds({
+                            "state": "cancelled", "process": activity.finish("cancelled"),
+                            "message": base["name"] + " · Обновление отменено. Ранее выполненные шаги сохранены.",
+                        })
+                        return
+                    completed.extend(report)
+                    activity.done += 1
+            if update and plan:
+                update.after(folder, base, activity)
+            result = dict(state="done", message=base["name"] + " · Готово\n" + "\n".join(completed))
+            if attach:
+                activity.step("Подключение к Workspace")
+                result["workspaceRevision"] = attach()
+            else:
+                activity.control.commit()
+        except Exception as exc:
+            if activity.control.stopped.is_set():
+                if self.review:
+                    self.review.close()
+                    self.review = None
+                self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
+                return
+            try:
+                message, rows = diagnose(folder, base, exc, activity) if isinstance(exc, PlatformFailure) else (str(exc), [])
+            except reader_processes.OperationStopped:
+                self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
+                return
+            if activity.merged_projects:
+                completed.insert(0, "Выбранные изменения уже записаны в проект.")
+            result = {
+                "state": "error",
+                "message": base["name"] + " · " + message
+                + ("\nВыполнено ранее\n" + "\n".join(completed) if completed else ""),
+            }
+            if rows:
+                result["sessions"] = {"name": base["name"], "rows": rows}
+        finally:
+            try:
+                if archives:
+                    archives.cleanup()
+            finally:
+                scope.close()
+        result["process"] = activity.finish(result["state"])
+        self.drain_builds(result)
+
+    def enqueue_build(self, source, base):
+        with self.guard:
+            self.pending[source] = base
+            if not self.busy():
+                self.update_ticket = None
+                self.chain_id = uuid4().hex
+                self.sync_app = None
+                self.progress = dict(state="running", build=True, message="Сохранено · Сборка " + source.name)
+                try:
+                    threading.Thread(target=in_workspace(self.drain_builds), daemon=True).start()
+                except RuntimeError as exc:
+                    self.pending.pop(source)
+                    self.progress = dict(state="error", build=True, message="Не удалось запустить сборку · " + str(exc))
+                    self._event("error", self.progress["message"])
+            return self.progress
+
+    def drain_builds(self, previous=None):
+        # One outcome per command, including an early stop for comparison.
+        if previous and self.events:
+            self.events.platform(previous)
+        # 命令结束与取下一项必须在同一把锁下完成，避免保存请求丢失。
+        results = {}
+        process = previous.get("process") if previous else None
+        # 后续自动构建可能早于下一次轮询，保留已发布的工作区版本。
+        published = {"workspaceRevision": previous["workspaceRevision"]} if previous and "workspaceRevision" in previous else {}
+        while True:
+            with self.guard:
+                self.updating = set()
+                self.active = None
+                self.merging = False
+                if not self.pending:
+                    if not results:
+                        self.progress = previous
+                        return
+                    reports = list(results.values())
+                    if previous:
+                        reports.append(previous)
+                    reports.sort(key=lambda r: r["state"] not in ("error", "cancelled"))
+                    summary = dict(state=reports[0]["state"], build=reports[0] is not previous,
+                                   process=process, message="\n".join(r["message"] for r in reports), **published)
+                    if previous and previous.get("review"):
+                        summary.update(state="review", review=previous["review"])
+                    if previous and previous.get("sessions"):
+                        summary["sessions"] = previous["sessions"]
+                    self.progress = summary
+                    return
+                source = next(iter(self.pending))
+                base = self.pending.pop(source)
+                title = f"{base['name']} · Сборка {source.name}"
+                activity = self._activity(base["name"], 1, process, build=True, **published)
+                activity.step("Сборка " + source.name, "1cv8 DESIGNER /LoadExternalDataProcessorOrReportFromFiles")
+            try:
+                output = activity.control.run(self.build_external, source, base, activity.returned)
+                process = activity.finish("done")
+                if output:
+                    self._event("info", "Сборка завершена · " + source.name)
+                    results[source] = dict(state="done", message=f"{base['name']} · Собрано · {output}")
+            except reader_processes.OperationStopped:
+                process = activity.finish("cancelled")
+                results[source] = self._cancelled(activity)
+            except (ValueError, OSError, ET.ParseError, RuntimeError) as exc:
+                process = activity.finish("error")
+                self._event("error", "Ошибка сборки · " + source.name, str(exc))
+                with self.guard:
+                    if source not in self.pending:
+                        results[source] = dict(state="error", message=f"{title} · {exc}")
+
+    def build_external(self, source, base, on_return=None):
+        from metadata import EXTERNAL_FORMATS, external_object
+
+        base = command_connection(base, {"command": "build"})
+        folder = self.platform_folder(base)
+        if source.resolve(strict=True) != source or source.with_suffix("").resolve() != source.with_suffix(""):
+            raise ValueError("Изменился путь исходников")
+        suffix = EXTERNAL_FORMATS[external_object(source).tag]
+        target = project_data(source) / "bin"
+        if target.resolve() != target or target == source.with_suffix(""):
+            raise ValueError("Недопустимый каталог bin")
+        destination = target / (source.stem + suffix)
+        with temporary_directory(prefix="bt-build-") as tmp:
+            output = Path(tmp) / destination.name
+            log = Path(tmp) / "build.log"
+            args = [folder / "1cv8.exe", "DESIGNER", *arguments(base),
+                    "/DisableStartupDialogs", "/DisableStartupMessages",
+                    "/LoadExternalDataProcessorOrReportFromFiles", source, output, "/Out", log]
+            try:
+                process = reader_processes.run_batch(args, cwd=tmp, timeout=180, client_base=base)
+            except subprocess.TimeoutExpired:
+                raise ValueError("Истекло время ожидания сборки") from None
+            if on_return:
+                on_return(process.returncode)
+            if process.returncode or not output.is_file() or not output.stat().st_size:
+                details = client_auth.redact(base, log.read_text("utf-8-sig", errors="replace"))[-2500:] if log.is_file() else ""
+                check_windows_login(args, details)
+                raise ValueError(f"1С не создала {destination.name} · код {process.returncode} {details}")
+            with self.guard:
+                # 新保存已排队时丢弃旧产物，保留上次成功的文件。
+                if source in self.pending:
+                    return None
+                target.mkdir(parents=True, exist_ok=True)
+                if target.resolve() != target or destination.is_symlink():
+                    raise ValueError("Недопустимая ссылка в bin")
+                if self.active:
+                    self.active.commit()
+                replace_file(output, destination)
+                return destination
+
+    def close(self):
+        with self.guard:
+            self.closed = True
+            if self.question:
+                self.answer_sessions(self.question.data["token"], "cancel")
+        self.discard_review()
+        if self.debug_session:
+            self.debug_session.close()
+
+
+if __name__ == "__main__":
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    mode = sys.argv[1]
+    if mode == "folder":
+        print(filedialog.askdirectory(parent=root) or "")
+    elif mode == "processor":
+        print(filedialog.askopenfilename(parent=root, filetypes=[("Внешние обработки и отчёты 1С", "*.xml *.epf *.erf")]) or "")
+    elif mode == "restore":
+        print(filedialog.askopenfilename(parent=root, filetypes=[("Выгрузка базы", "*.dt")]) or "")
+    else:
+        ext = ".cf" if mode == "cf" else ".dt"
+        print(
+            filedialog.asksaveasfilename(
+                parent=root, defaultextension=ext, filetypes=[("Файл платформы", "*" + ext)]
+            )
+            or ""
+        )

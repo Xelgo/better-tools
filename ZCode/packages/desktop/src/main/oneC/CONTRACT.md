@@ -1,0 +1,364 @@
+# 1C workspace
+
+The optional Rust reader extension performs read-only, bounded scans, SHA-256 and comparison.
+The Python reader owns path policy, workspace storage, cancellation and merge permissions.
+The navigator worker owns the incremental search index, including its optional Wasm instance.
+Only the current revision may update the tree or complete a hint request. Load executables
+from the IDE distribution or an explicitly installed development build, never from a 1C project.
+
+workspace_mcp owns the profile's loopback port assignments keyed by canonical workspace root.
+It also stores the default-off keepMainConnection setting under the same workspace key.
+Starter and CLI request settings through the same Python entry point. The reader binds the
+saved port before opening the workspace. Explicit test ports remain transient. Generated
+stdio client configs pin requests to the workspace key, including after a port is reassigned.
+No project is needed to obtain the config or list projects. A process lock on the workspace
+key prevents launching a second managed reader if settings change while the first is running.
+
+The reader owns at most one persistent 1C connection, scoped to the primary configuration's
+default application and used by its update flow. The Designer and standalone server agents
+listen only on loopback with pinned workspace-owned host keys.
+The reader starts both transport and platform processes in its lifetime job. A generation
+belongs to the current session and can replace another read only while a configuration lock
+is established. Closing, replacing or losing the session discards its generation cache.
+
+panelDock owns three workspace layouts, including visibility. Development reads
+legacy layout.json. Only debug session transitions switch perspectives automatically.
+Only the 1C worker opts into larger status and numstat responses for large XML dumps. Keep the initial untracked scan bounded.
+The pushInfo read returns the current HEAD, branch and available push destinations without credentials.
+The HEAD dialog uses pushBranch with explicit confirmation, a checked destination and the expected
+HEAD. It may add a remote, but never commits, stages files or force-pushes. Before the first commit
+remoteAdd can save the configuration separately.
+For network targets pushBranch probes the effective push URL with Git. A missing target can
+return a creation offer without modifying the remote. The same operation with a matching offer
+rechecks the destination, then uses native push-to-create or the github.com API via authenticated
+gh. Visibility defaults to private for GitHub. Keep API credentials outside the renderer.
+
+The Git index panel owns the active selection, range anchor and tree expansion. A batch of paths
+is scoped to one project and validated before a single literal, NUL-delimited Git index command.
+Refresh both sections after each write. Unstaging preserves working files, including before HEAD exists.
+
+POST /api/git resolves the project ID in Workspace. A local worker uses ZCode Git
+services and fixed Git operations. Only the connection wizard accepts a destination
+root and a relative project folder. New repositories may supply origin, validated before copying and configured locally before publication. Existing repositories retain their remotes. The reader checks both and resolves the source
+from the registry. POST /api/git connect holds Workspace.writer until publication
+and registry update. A move requires confirmation of the exact source folder. Verify all files, retire the old path, restore it on registry failure and remove only verified entries after saving. Progress and cancellation use the live request ID outside
+the writer lock. All subsequent Git commands derive their cwd from the registry.
+
+The sandboxed workspace preload exposes oneCChooseFolder() without arguments. Only the current
+workspace main frame can invoke one-c:choose-folder. Electron owns the directory picker and
+parents it to that window. Return the selected path or an empty string on cancellation. The
+renderer only updates the field that initiated the request while its dialog remains open.
+Browser sessions and file pickers keep using POST /api/browse.
+
+Platform owns one HTTP debugger per workspace. The local editor sends launch options with
+the application command and uses authenticated same-origin POST /api/debug for snapshots,
+settings, execution and frame evaluation. The session and stop IDs fence commands.
+The reader sends a private pipe notification when an attached target first pauses.
+Electron restores and requests focus for the window that owns that reader. Browsers receive the
+debug snapshots without a window activation request.
+The sandboxed workspace preload sends only command availability and recording state to
+the window menu. Menu clicks return command IDs to the same editor. Panel placement
+belongs to panelDock. Only the current session's own live client process can be
+terminated by the terminate operation. Disconnect and workspace close leave that client running.
+The reader registers a local dbgs as a supervised service before attaching. One session owns
+that service until disconnect, termination, client exit or workspace close. Cleanup waits for
+its exit even on failed startup. Explicit server addresses never transfer process ownership.
+Debug expressions and evaluated values stay in memory. No debug operations are exposed via MCP.
+The editor requests context properties or collection pages with the same session, stop and
+frame as evaluation. It discards responses from earlier frames or selections. Value assignment
+uses the 1C debug server's modifyValue operation on the selected expression or property path.
+
+MCP list_projects returns configuration labels and safe application summaries. update_database
+requires projectName and confirm=true. Workspace resolves a unique binding and admits the same
+automatic update used by the desktop. Platform owns the current operation ID, progress and comparison.
+get_database_update reads the current operation and pages review rows. get_database_difference reads
+the two sides of a row using the review token. resolve_database_update consumes a matching decision
+once (cancel, project or update). Writes require explicit selection and confirmation. A new operation for the same application
+invalidates the previous operation ID. Neither polling nor a repeated start accepts a review.
+On a session question, report the block and allow cancellation without terminating other sessions.
+
+Workspace owns a background source guard for registered roots. A private file watcher reports relative
+paths, never commands. The reader coalesces changes and maintains local hashes independently of
+confirmed database snapshots. GET /api/source-changes?after=N returns a bounded sequence of scoped
+changes and a reset signal for missed history. The renderer applies updates only to the same project
+and document revision, retaining unsaved drafts and manual refresh. Loss of the watcher requires
+reconciliation. Closing the workspace stops the watcher and background scans.
+On Windows the watcher excludes last-access notifications at subscription time. SourceGuard
+coalesces queued work per project until a snapshot marker or the start of processing. A pending
+full reconciliation covers earlier paths in that batch. Changes during a scan belong to later work.
+
+workspace_mcp stores hashThreads (1–32, default 16) per workspace root in the profile.
+Starter and CLI use create/settings --hash-threads. On first use, prefer the first valid non-default
+configuration value, then an extension value. Workspace snapshots the limit at launch for SourceGuard
+and Update, including imports. Project and databaseImport requests cannot override it. Only the coordinator reports
+progress. A disposable profile cache keyed by the local root can reuse SHA-256 on Windows, Linux and macOS for
+unchanged single-link files. Cache publication never advances the confirmed database snapshot.
+Full updates, lock checkpoints and uncertain file identities require fresh reads.
+
+For listExtensions, databaseImport and bind, Workspace accepts a write-only base.password
+or base.passwordFrom (an existing application ID for the same kind, file path or
+server and ref, and 1C login). Windows authentication discards both fields.
+The workspace projection exposes only hasPassword. The registry holds a user-scoped
+DPAPI blob bound to the connection. The ibcmd runner sends a single UTF-8 line on stdin.
+For 1cv8 and 1cv8c, the reader passes /@ with an EFS-encrypted temporary command
+file containing /N, /WA- and /P. Failure to encrypt prevents launch with credentials.
+The file is removed at process exit or after 30 seconds, whichever happens first.
+The reader drains both pipes concurrently, aborting on unexpected interactive prompts.
+The Designer option base.windowsAuth requests /WA+ without explicit credentials.
+Changing the connection invalidates pending extension results in the assistant.
+
+POST /api/local-platform accepts a loopback server address with an optional cluster
+port. The response contains version, an exact build or an empty string. This lookup
+does not receive login data. The binding form discards stale replies and preserves
+saved versions, explicit four-part versions and manual selection.
+
+ScheduledJob uses the owner document and save endpoints. The reader resolves Ext/Schedule.xml from the registered descriptor and supplies its own revision and structured schedule. The modal edits a copy. Confirmation updates the object draft, cancellation discards the copy. Save validates support, values and both revisions and rolls back the schedule on descriptor failure. A property-only save leaves the schedule untouched.
+
+For FilterCriterion the reader resolves the project from path in POST /api/criterion-fields, checks the descriptor revision and returns eligible attribute references for the supplied type selection. The picker owns tentative checks until acceptance. The tab owns structure.types and structure.criterionContent through preview, undo and save. Only the current document can accept a response. The reader checks support and validates membership against saved object descriptors before publishing the criterion.
+
+EventSubscription documents expose source kinds and event signatures from the module registry. The read-only subscription-modules query uses the resolved project and returns writable server CommonModules registered in Configuration.xml. Passing a common module descriptor path restricts the same check to that module on confirmation. The renderer edits the subscription and BSL in their existing drafts. Each save retains its own permission and revision checks.
+
+TemplateType selects the fixed companion path and editor for CommonTemplate and Template. The local reader validates the descriptor, permission and resource revision at save. Monaco owns text and HTML drafts. The file dialog holds a selected file until confirmation. Create and save accept a template upload as an octet stream with a single JSON metadata line followed by the original bytes. The template-file endpoint returns only a matching resource at the requested revision. The client never chooses a destination on the server.
+
+CommonPicture uses the owner document and save endpoints. The renderer owns the picture draft in the object's undo history. The reader validates the registered owner, support, descriptor revision and separate resource revision before replacing Ext/Picture.xml and its fixed-name image or variant archive. Archive members never become filesystem paths. Reading and downloading an image are side-effect free.
+
+XDTOPackages/<name>/Ext/Package.bin is a managed XML document. The reader resolves only registered packages and local imports. The document endpoint returns the tree and a combined revision of the package and descriptor. Preview validates the draft and can return XSD without writing. Save checks support and both versions, synchronizes Namespace and targetNamespace and rolls back the package if descriptor publication fails. The renderer owns undo and redo and starts the XSD download.
+
+The exchange plan composition tab uses the existing document and save endpoints. The reader resolves ExchangePlans/<name>/Ext/Content.xml through the registered plan, exposes eligible objects and persisted AutoRecord values, and accepts only per-reference changes (Allow, Deny or null for exclusion). Check the owner, support and file revision before publication. Opening a missing composition has no side effects.
+
+The reader keeps workspace settings, pinned tabs and layout in the selected directory's .BetterTools, isolated by a profile-issued ID. The active workspace owns temporary files, logs, caches, builds and backups under .metadata/BetterTools. Child operations inherit the workspace context. Never use an attached source as a scratch directory. The profile index records workspace roots, IDs and registry snapshots for recovery and shared-source checks. Legacy data is copied before publishing an ID. Service files never participate in discovery or document resolution.
+
+Removal is scoped to a workspace project ID at a revision. Only explicit confirmation of the permanent deletion preview permits unlinking the validated files and removing the empty source directories after the registry commit. Never accept client-supplied removal paths or create a recovery copy. Retain the workspace directory and surviving project IDs. Removing an owner leaves dependent projects unbound.
+
+The reader admits creation and database exports through the workspace writer. The platform uses fixed commands and installed versions only. Wizard previews never register projects. New sources use new directories, while names, versions and optional bindings belong to the workspace registry.
+
+POST /api/workspace with databaseImport creates new projects only. importConfiguration defaults to true and requires label when selected. extensions contains only checked name/label pairs. A new configuration owns all selected extensions and binds the database by default. For extensions alone, require a nonempty selection. Workspace leaves owner empty when no configuration exists, infers a sole configuration and requires a valid configuration ID in owner when several exist. Reject unrelated owner IDs and do not create or replace application connections for this mode. Reject replacement IDs, missing selections and conflicting project labels (trimmed, case-insensitive) before starting Platform. Platform serializes the export with other commands and builds. The worker prepares a private registry copy outside the workspace lock. Only the workspace writer can publish it at the admitted revision. Progress reports workspaceRevision after publication. The renderer refreshes older workspace views from GET /api/workspace without replaying the import.
+
+The application menu uses databaseExport on POST /api/workspace. It accepts the saved application id,
+optional one-time engine, revision and targets containing name and absolute path. An empty name denotes
+the main configuration. The reader checks distinct, non-overlapping new or empty directories before
+starting Platform. All selected dumps are staged and verified in workspace scratch before publication.
+The operation does not register projects, change bindings or synchronization snapshots, or return a
+workspaceRevision. Use databaseImport in the project assistant for registration.
+
+listExtensions accepts a saved application id and optional engine in place of the wizard's base.
+Workspace admits one lookup under its guard, then waits outside both workspace locks for at most
+60 seconds. The wizard passes a requestId and can send cancelExtensionList with the same id.
+The result contains only extension names. Designer mode runs the selected platform's
+`DESIGNER /DumpDBCfgList -AllExtensions` and reads `/Out` from workspace scratch storage.
+It uses the same client authentication as other Designer commands. Standalone mode uses
+`ibcmd extension list`. Neither path exports configuration files or falls back to export.
+The renderer uses only the latest response for the open export dialog. For run commands import
+and importExtension, attach=true requests registration of the exported folder. The optional
+owner is a configuration project ID for an attached extension only. Workspace verifies the XML
+and publishes the new project once at the admitted revision after a successful Platform command.
+Progress carries workspaceRevision as for databaseImport. Omitting attach keeps the file-only export.
+
+Workspace publishes project registrations and update selections in one registry revision.
+A new application starts with its configuration and linked extensions. Existing applications
+add only newly registered extensions owned by their configuration to updates, preserving
+manual exclusions. Registration never starts an update or changes another configuration's selection.
+
+The local reader exposes guarded discovery of a directory or a new Git checkout. Discovery grants no document access. The workspace validates and registers selected Designer descriptors together at one revision. The canonical source path identifies a working copy. The descriptor UUID is metadata and may repeat across copies. Optional configuration links reference stable workspace project IDs and live only in the workspace profile.
+
+The selected directory identifies the workspace profile. A directory without Configuration.xml may have no projects. The reader registers the first attached project as main through the existing project command. The project kind (configuration, extension or external) is independent of address and owner. Extensions and external objects may link to a configuration. External document access is scoped to the registered XML and its same-stem directory. Explicit EPF/ERF import produces a separate source copy. Only registered sources can resolve document addresses.
+
+After a changed external save, the reader resolves the linked configuration's default application. Platform owns the serialized queue, publishes only current Designer builds to the workspace project's bin directory and reports progress separately from save success. The client cannot supply build paths or commands. External objects never participate in database updates.
+
+Panel positions and split sizes belong to the renderer. The reader accepts complete, validated layout snapshots through the same local request guard as pins. The initial root selects the profile file. Attached projects share it. Restoring a layout never opens a document, runs an application or edits project settings.
+The layout endpoint accepts version 1 lists of panel IDs and version 2 lists of tab areas per edge. Each area contains ordered tabs, an active member ID and a relative weight. The renderer upgrades legacy layouts on the next committed change.
+
+Workspace owns a bounded event journal in .metadata/BetterTools/logs under the root selected in the launcher, independent of .build, attached sources and the profile. Only the reader assigns IDs, timestamps and sources. Guarded POST /api/events accepts renderer warnings or exceptions. GET /api/events?after=<id> returns later records in ID order and the retention limit. Reads never log themselves. Platform reports command outcomes independently of progress polling. The renderer serializes reads and owns the selection, filters and export of a fixed snapshot. No client-supplied file path enters the reader.
+
+Electron main owns every native BSL Analyzer (Rust) process as a direct child of the workspace window's Electron process. Windows desktop runs the versioned Rust Node-API module in a dedicated Electron child per project. The blocking analyzer loop never runs in the main or renderer process. The reader owns one lazy LSP session per project. Its private stdio carries the initial URL followed by channel IDs and start, data or close frames. Neither renderer nor project can pass an executable or command arguments. Reader exit and window closure stop all analyzers. Standalone Python owns its children when launched without Electron. File discovery and search work independently of the analyzer.
+
+BSL diagnostics return the availability of a matching quick fix as a boolean. The reader keeps code actions, edits and absolute URIs private. The renderer filters reports by qualified document address and never applies actions from the Problems tree.
+
+For Ext/Predefined.xml the local document API accepts a missing file only under a supported descriptor. Its revision includes the owner. The desktop tab submits structured rows on save. The reader validates hierarchy, identity and support and builds Designer XML from the persisted nodes and the owner's schema. Opening a tab never creates a file.
+
+The reader projects Designer spreadsheet templates by file revision. Desktop sheet drafts use the same local save boundary as metadata, with validated cell and layout changes only. The template descriptor owns support for its entire spreadsheet. Preview and editing do not run template code or call the platform.
+
+The local reader owns Designer support permissions and admits writes and diagnostics. Confirmed rule edits in Ext/ParentConfigurations.bin may change only the user-mode byte of each selected rule. A separate confirmed enableEditing command on the same revision-checked endpoint can transition a locked delivery to Normal/File after the reader builds or verifies the supplier CF via a temporary 1C database. For this transition the reader uses the configuration's local UUID from Configuration.xml, enables editing with support only for that root and locks all other mapped objects. A missing or supplier-prohibited root blocks the transition. Return the resulting modes to refresh open documents and the tree. Preserve UUID mappings, provider rules and default policies. File presence alone does not establish a verified baseline. Keep an original copy under Workspace/.metadata/BetterTools/projects/<key>/support. On success refresh the originating project's tree, permissions and diagnostics in place. Keep document drafts, revisions and undo history in the renderer.
+
+Monaco owns the draft. Completion, signature, hover and diagnostics can read the current buffer through the existing loopback boundary. An explicit project check lists and diagnoses BSL files inside the export using the same session. Open models own their live results. Closed modules are read from disk for the check only. The query builder edits the draft only. No query execution or connection to a database.
+
+The query model owns statement boundaries, union branches, selection expressions and references to selected fields. The dialog owns navigation and a snapshot of the insertion range and model revision. Visual import must succeed for the whole batch before replacing the editable text. Cancel or an unchanged confirmation leaves the model untouched. Apply checks the model identity and revision and records one undoable edit.
+
+Only one local metadata window can own the child reader. Reopening focuses it. Only switching the initial workspace folder requires closing that window. Additional project roots attach in place. The sandboxed page accesses XML and BSL via the reader, with no agent bridge. Failed reads leave the export untouched.
+
+Drafts stay in the renderer. The local service accepts explicit same-origin saves of supported properties, sibling order and BSL at a specified file revision. When the page vetoes closing or reloading, the desktop shell asks whether to discard unsaved drafts. Cancelling preserves the page and the local service.
+
+The creation wizard requests the reader's Designer kind catalog and configuration revision. Only explicit creation can register a top-level object. Structural previews and ordinary saves share the reader's validation and generation path. Draft additions and type changes belong to the object tab until saved.
+
+The initial root identifies the local workspace. The reader resolves linked project IDs, owns application settings and routes all document access to registered dumps. The UI presents sibling roots in one navigator. Application commands are explicit and scoped to the chosen configuration or a linked extension. Unbinding never deletes a database. The reader accepts no arbitrary executable or command line.
+
+The role editor requests projected permissions and sends explicit draft deltas. Only the reader may resolve Roles/<name>/Ext/Rights.xml and commit on behalf of its owning descriptor. Never change a database or support policy while editing a role.
+
+The metadata catalog defines the ordered subsystem member kinds. The reader supplies project-scoped synonyms on demand. A subsystem tab submits direct references in structure.subsystemContent on the existing revision-checked save path. The reader validates additions against Configuration.xml and retains unchanged references from the original descriptor, including unresolved ones. The subsystem filter continues to include descendants.
+
+Comparison and merge use the existing local workspace writer. A preview returns scoped selection IDs, metadata paths and values. The reader resolves both sides and enforces support again on apply. Platform preflights every update target, exposes pending review through progress, and records the observed post-update database version only after success. Desktop review cannot change the bound application, target set or source paths.
+
+Workspace admits each database review token once and returns initial progress immediately. Platform owns
+the review until cleanup, verifies selected files, commits through the workspace writer and resumes only
+an explicitly confirmed update. Desktop-initiated updates assume exclusive database use until upload
+and reuse the reviewed index without a second query or local inventory. For MCP-initiated reviews,
+verify the database versions and project hashes again before accepting a delayed user decision.
+Process snapshots report mergedProjects after commit, including on subsequent failures. Refresh clean
+views once per merge without dropping drafts or replaying the command on refresh.
+For newly added managed forms and common modules, resolve the UUID from the incoming descriptor
+after validating its kind and name. Apply local support rules and bind the descriptor, form layout
+when applicable, optional module and separable owner reference to one selection.
+Only Platform may mark an export as a database source. The reader exposes both support modes by UUID.
+Protected files accept an explicit, exact incoming copy only. Same-delivery rule changes are selected by
+server-owned IDs, linked to affected files and committed with their backups. Never accept client module
+text for these files, auto-apply protected changes or overwrite the supplier archive. A delta may reuse
+unchanged rules only after checking the saved hash.
+
+The stdio metadata adapter uses the local reader's main configuration catalog, create and document
+operations. XML is generated only by the reader. Validation owns only disposable databases.
+The module list includes writable form module slots when Designer omits the empty file.
+Opening a slot is read-only. The first save checks the registered owner and the missing-file
+revision. Code search and the language server continue to enumerate physical files only.
+The registry accepts an optional boolean base.useStandalone on file bindings. Platform resolves
+each XML, CF or DT transfer from this preference (default Designer) and an optional one-command
+engine override. The database import wizard uses the selected connection for discovery and export.
+On Windows each workspace reader owns a kill-on-close job. All batch Designer and ibcmd
+commands inherit it at process creation. A failed job assignment blocks batch launches.
+Closing the Electron input pipe prevents new commands and stops active batch processes
+before the reader cleans up temporary files.
+Reader exit also stops remaining workers and their descendants, including on abnormal exit.
+Only interactive Designer, Enterprise and debug client launches request breakaway.
+
+Workspace admits concurrent sync chains for distinct database addresses. Each Platform owns one
+chain and its review, session question and stop token. A merge writing shared project files is
+exclusive with other users of those files. SourceGuard owns the independent background cache chain.
+GET /api/progress includes chains with stable chainId, per-chain process and state. The top-level
+fields remain the default projection for single-operation clients. Selection is local to the panel.
+A stop targets one current worker token, never the selected index, application name or title.
+Discard interrupted cache results and keep watching files.
+
+Platform publishes the latest batch or build as an optional process snapshot in
+the existing progress response. It includes completed stages, total stages and timed steps,
+with safe operation names and actual return codes where available. The local renderer displays
+the snapshot without replaying commands or accepting late polls from an older job.
+Platform assigns a fresh stopToken per running operation, including queued builds. The desktop
+sends stopOperation with that token. Kill the matching batch process immediately, including writes. Stop does not
+roll back completed work, terminate interactive clients or close the workspace. A cancelled operation
+cannot continue into another stage. Ignore stale poll responses and reject obsolete stop tokens.
+On exclusive access failures show the native 1C session report for the failed application.
+Designer contention is an error only. Never infer sessions from OS processes, close windows,
+or automatically rerun an update. Offline ibcmd has no standalone server session endpoint.
+For active sessions blocking an apply, Platform retains its queue slot and publishes a single-use
+question through progress. The workspace sessionDecision operation accepts the question token
+and an explicit cancel, terminate or retry decision only. Direct file access (Designer or offline
+ibcmd) only allows immediate retry of the blocked apply or cancel, without additional probes,
+including clients started with debugging. Only a supported client/server Designer apply may request
+termination after revalidating database and source snapshots. Later attempts do not inherit permission.
+Update owns the per-workspace database and extension snapshot of generation, ConfigDumpInfo and source digests.
+Database imports and attached XML exports bracket each export with generation reads for that target.
+Only stable generations can accompany the exported index and source digests. A changed generation
+aborts registration. An unavailable generation retains index-based verification. File-only exports
+never seed synchronization. Reusing the snapshot requires matching configuration identity. Guard selective exports with a second
+version check and restrict comparison to requested paths. Publish review for incoming differences
+even when the local project is unchanged. Only explicit selection and confirmation in the review
+authorize the backup and merge writer. Cancellation leaves files and synchronization snapshots intact.
+For automatic selective review the reader reports local file changes outside the incoming scope
+in outgoing. These display-only entries have no selection ID or database text. They cannot trigger
+review on their own. Resolve ZIP contents again after confirmation from current project hashes.
+Prepare temporary ZIPs only
+after preflight for all targets. Existing independently versioned modules and top-level descriptors
+with unchanged object identity and child membership may use partial ZIPs. A new top-level object
+requires its registration in Configuration.xml, descriptor and new files under its own directory.
+Verify added UUIDs and names against the returned index before advancing the snapshot.
+Partial updates include changed or newly added root application, session and external connection
+modules under Ext. Match the indexed configuration name, allow its version to change and verify
+new module names in the returned index. Other changed projects use full ZIPs. Show the reason
+in the ZIP preparation step, using only relative source paths. Skip unchanged targets. Keep import and apply separate.
+The application menu starts auto with the binding's configured projects. The click supplies the
+application ID as confirmation. Sync actions omit the engine override. Full update can explicitly
+target the owner alone via fullTarget or a linked extension via the extension command. Neither changes
+the binding. A review still requires a separate decision.
+For update and extension commands, syncMode defaults to auto. Full mode keeps the same confirmation
+and conflict checks but always sends complete ZIPs. Compare mode exports only the owner or selected
+extension and can never import, apply, resume an update or advance a snapshot.
+Never advance the snapshot on cancellation or failure, or accept archive paths from clients.
+Both engines share confirmation, target validation and the Update preflight, review and postflight
+for configuration and extension changes. A client never supplies executable paths or flags.
+
+
+Main-project UI actions for test loading and BSL search share the MCP reader endpoints.
+A test load must never select or change an attached application.
+
+The reader returns scoped version stamps for registered XML paths under the writer lock. A local
+renderer watches loaded metadata only. Rereading a branch is a projection update, never navigation
+or an implicit save. Drafts and module editor models remain renderer-owned.
+
+Catalog object forms accept named fields through the existing create and save operations.
+The reader owns bindings, IDs, authorization and revision checks. No client supplies XML.
+
+A managed form binding names the button, command and handler in its own module. The reader
+checks both revisions and derives both paths. UI and MCP use the same save operation.
+Only explicit handler creation can append a client procedure. Rebinding keeps existing code.
+
+The reader also owns event signatures and command definitions without buttons. The desktop
+owns drag selection and sibling order drafts. MCP reorder uses the same XML permutation rules.
+
+The renderer owns multi-selection and mixed values. A group edit produces a single changes map.
+MCP addresses elements by snapshot refs at the same revision and uses the same editor constraints.
+
+The reader resolves scoped event targets from a saved form ref at the requested revision.
+The UI shows signatures and handler links in the property palette. Module-only handlers
+are authored in a Monaco draft using local signature data. No database action is involved.
+
+For a new linked extension, Workspace resolves the selected saved configuration and reads
+CompatibilityMode. Project creation sets ConfigurationExtensionCompatibilityMode in the staged
+extension only. Configuration root fields share the regular property draft and revision guard.
+The reader distinguishes extension properties from inherited read-only fields and validates
+the available interface modes against the XML format on save.
+
+A shared owner-to-module registry drives creation, lazy tabs, and first-save checks.
+Resolve only fixed module paths on registered descriptors and respect support and revision.
+Missing modules are empty drafts. No file is created by reading or navigating.
+
+The reader uses one module signature catalog for BSL diagnostics and editor handler lists.
+Implicit callbacks are determined from the qualified module path and the analyzed source.
+
+### Live metadata drafts and form control removal
+- The selected form attribute owns the XML reference. A projected member of its declared object is read-only and opens its descriptor only on explicit navigation. The form draft stores attribute, attributeType, renameAttribute and removeAttribute operations in formSteps. An optional table name scopes a column to a value table or tree. The reader checks the declared object, support, names and data paths before writing. Renaming updates form data paths and UseAlways fields in the same XML patch. It leaves BSL unchanged.
+- Structural previews update the navigator and an open form's owner attributes immediately. Undo, redo, discard and save keep them consistent. Preserve independent form edits.
+- Delete and the form element context menu remove selected controls in the form draft. Undo and redo work before save. Both the editor and MCP remove_form_elements use a revision-checked XML patch that preserves owner attributes, form data, commands and module code. Reject protected nodes, invalid selections and implicit subtree deletion.
+
+### Add bound form controls
+- In the managed form designer, the Elements toolbar, Insert key and context menu open a dialog for the data path, element name, title, kind and container. Dragging a form or owner attribute from the upper right pane to the outline or preview creates a bound control at the indicated position.
+- Keep additions, existing edits, order and removal in one undoable draft. Validate the data path, name, container, support and revision on the reader before writing. Preview may resolve the owner's unsaved structure. Save must resolve paths against persisted metadata. MCP add_form_element uses the same placement rules. Test with temporary files only.
+
+### Review before removing object attributes
+- Only user-defined Attribute nodes of an editable owner or tabular section are eligible. Both the navigator and object card offer Delete and a context action, separate from removing a visual control.
+- Before confirmation, search the project's XML and BSL, including locked modules. Highlight qualified references, form bindings and possible name matches with paths, line numbers and excerpts. Include open editor changes. No silent truncation or permission to delete on incomplete scans. Show an explicit warning even for zero matches. Cancellation leaves the object unchanged.
+- Confirmation stages only the chosen attribute in the local draft. Support undo, redo, discard and revision-checked save. Revalidate references before commit. Never remove dependent fields, code or rights automatically. MCP must review first and supply a matching review token and explicit confirmation.
+- Exercise using temporary XML and BSL files only.
+
+### Folder comparison performance and top-level object removal
+- Compare inventories and file contents with bounded concurrent I/O, progress and deterministic change order. Size and timestamps alone never prove equality. Preserve all existing supplier restrictions, selection rules and stale-file checks. Measure against the same inputs without applying changes.
+- Offer top-level metadata object deletion from the navigator with a mandatory dependency review. Resolve direct and composite types, including tabular attributes, by metadata kind and owner. Include form, BSL, UUID and possible name matches. Exclude the object's own files and registration from external dependencies. Reject stale confirmation, protected objects, unsafe paths and conflicting edits. Archive removed sources locally with the original registration and restore on publication failure. Keep unrelated objects and their references unchanged. MCP follows the same review and explicit confirmation workflow.
+
+### BSL module merge review
+
+The module gear in comparison opens read-only project and incoming sources around an editable result with aligned differences, navigation and per-block transfer. Keep direct two-pane preview. Offer skip, take incoming, prefer project, prefer incoming and manual modes. Priorities keep conflicting routines and top-level code from the preferred file and import unique routines from the other when safe. No common ancestor text is assumed. A module decision is staged per comparison until explicit Apply. Locked files remain read-only. Incoming deletions remain explicit file removals.
+
+The merge request may include moduleResults, a list of {index, text} for distinct selected writable BSL additions or modifications. Validate against the same snapshot and support rules, preserve BOM and line endings and commit alongside selected XML changes with the existing rollback. Cancel discards staged results. Verify with disposable sources without platform or database operations.
+
+The review advertises `moduleMerge: true` to the desktop client. A client with a legacy server cannot stage module overrides.
+
+```text
+Comparison token + row -> checked source pair -> module dialog
+  center revision -> alignment worker -> only matching revision renders
+  Cancel -> discard editor state
+  OK -> comparison drafts keyed by row -> selected results on Apply
+  Apply -> verify token, support and hashes -> commit files or roll back
+```
+
+### Designer XML conversion
+
+The local reader owns ordered XML profiles, source inventory, conversion, conflict reporting and publication. The metadata catalog exposes xmlVersion and conversionTargets. The MCP tool convert_xml_sources uses POST /api/convert-xml on the main configuration. Supply targetVersion to preview a plan, then the matching revision to publish a copy under Workspace/.metadata/BetterTools/projects/<key>. The client cannot choose the destination. Recheck input and output hashes before publication. Reject stale plans, unsupported versions, incompatible values and overwrites. The CLI shares these rules and accepts an explicit new destination outside the source tree. No database access or in-place migration.
+

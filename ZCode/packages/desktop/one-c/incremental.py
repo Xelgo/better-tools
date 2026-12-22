@@ -1,0 +1,382 @@
+"""Per-component version index and immutable ZIP input for one 1C update."""
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from hashlib import sha256
+from xml.etree import ElementTree as ET
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from form_resources import picture_paths, safe_file, valid_form
+from metadata import xml
+from module_slots import ROOT_MODULES, SLOTS
+from object_kinds import LABELS, plural
+from reader_core import core
+from storage import checked
+
+
+@dataclass(frozen=True)
+class FullPlan:
+    reason: str
+
+
+@dataclass
+class PartialPlan:
+    files: list[str]
+    existing: set[str]
+    added: dict[str, str]
+    new_modules: set[str] = field(default_factory=set)
+
+
+def version_entries(text):
+    if core and isinstance(text, str):
+        rows = core.versions(text)
+        if rows is not None:
+            yield from rows
+            return
+    root = ET.fromstring(text)
+    entries = root.find("{*}ConfigVersions")
+    if entries is None or root.tag.split("}")[-1] != "ConfigDumpInfo":
+        raise ValueError("Платформа не вернула версии конфигурации")
+    for item in entries:
+        children = None
+        if len(item):
+            children = {child.get("id"): child.get("name") for child in item.iterfind(".//{*}Metadata")}
+        yield item.get("name"), item.get("id"), item.get("configVersion"), children
+
+
+class VersionIndex:
+    def __init__(self, text):
+        self.text = text
+        self.rows = {}
+        self.modules = {}
+        self.descriptors = {}
+        self.configuration = None
+        self.forms = {}
+        self.children = {}
+        root_modules = {}
+        values = []
+        for name, uid, version, children in version_entries(text):
+            if not name or not uid or not version or uid in self.rows:
+                raise ValueError("Неполная или повторная запись версии метаданных")
+            self.rows[uid] = (name, version)
+            if children is not None:
+                self.children[uid] = children
+            values.append((name, uid, version))
+            parts = name.split(".")
+            if len(parts) == 2 and parts[0] == "Configuration":
+                self.configuration = (uid, name)
+            if len(parts) == 4 and parts[2] == "Form":
+                self.forms[f"{plural(parts[0])}/{parts[1]}/Forms/{parts[3]}"] = uid
+            if len(parts) == 2 and parts[0] == "CommonForm":
+                self.forms[f"CommonForms/{parts[1]}"] = uid
+            if len(parts) == 2 and parts[0] in LABELS and parts[0] != "Configuration":
+                self.descriptors[f"{plural(parts[0])}/{parts[1]}.xml"] = uid
+            if len(parts) == 3 and parts[0] == "Configuration" and parts[2] in ROOT_MODULES.values():
+                root_modules[name] = uid
+            elif len(parts) == 3 and parts[2] in SLOTS.get(parts[0], ()):
+                kind, obj, slot = parts
+                self.modules[f"{plural(kind)}/{obj}/Ext/{slot}.bsl"] = uid
+        # 根模块位于 Ext，版本 ID 独立于配置 UUID，且索引行的顺序不固定。
+        if self.configuration:
+            for rel, slot in ROOT_MODULES.items():
+                uid = root_modules.get(self.configuration[1] + "." + slot)
+                if uid:
+                    self.modules[rel] = uid
+        # Preserve the previous fingerprint for workspaces created before per-object sync.
+        self.version = sha256(json.dumps(sorted(values)).encode()).hexdigest() if values else "empty"
+
+    @classmethod
+    def read(cls, directory):
+        return cls((directory / "ConfigDumpInfo.xml").read_text("utf-8-sig"))
+
+    def differences(self, other):
+        return {key for key in self.rows.keys() | other.rows.keys()
+                if self.rows.get(key) != other.rows.get(key) or self.children.get(key) != other.children.get(key)}
+
+    def removed_from(self, other):
+        return bool(self.rows.keys() - other.rows.keys()) or any(
+            children.keys() - other.children.get(uid, {}).keys() for uid, children in self.children.items()
+        )
+
+    def same_descriptor(self, root, rel):
+        uid = self.descriptors.get(rel)
+        if not uid:
+            return False
+        descriptor = xml(checked(root / rel))
+        if len(descriptor) != 1 or descriptor[0].get("uuid") != uid:
+            return False
+        obj = descriptor[0]
+        name = self.rows[uid][0]
+        if name != obj.tag + "." + obj.findtext("Properties/Name", ""):
+            return False
+        children = {}
+        pending = [(obj, name)]
+        while pending:
+            parent, prefix = pending.pop()
+            for child in parent.findall("ChildObjects/*"):
+                if not child.get("uuid"):
+                    # Referenced forms and templates have their own descriptors.
+                    if child.tag not in ("Form", "Template") or not child.text:
+                        return False
+                    linked = f"{rel[:-4]}/{plural(child.tag)}/{child.text}.xml"
+                    if not checked(root / linked).is_file():
+                        return False
+                    continue
+                full = prefix + "." + child.tag + "." + child.findtext("Properties/Name", "")
+                children[child.get("uuid")] = full
+                pending.append((child, full))
+        return children == self.children.get(uid, {})
+
+    def register_new(self, root, rel, name, plan):
+        descriptor = xml(checked(root / rel))
+        if len(descriptor) != 1:
+            return False
+        obj = descriptor[0]
+        uid = obj.get("uuid")
+        if not uid or uid in self.rows or uid in plan.added:
+            return False
+        kind, expected = name.split(".")[-2:]
+        if obj.tag != kind or obj.findtext("Properties/Name") != expected:
+            return False
+        plan.added[uid] = name
+        return True
+
+    def new_objects(self, root, previous, added, plan):
+        # 新对象需要同时提交配置中的注册项和对象文件，不能仅凭新增路径判定整库加载。
+        cfg = xml(checked(root / "Configuration.xml")).find("Configuration")
+        if cfg is None:
+            return None
+        uid = cfg.get("uuid")
+        if self.rows.get(uid, (None,))[0] != "Configuration." + cfg.findtext("Properties/Name", ""):
+            return None
+        plan.existing.add(uid)
+        registered = {}
+        for child in cfg.findall("ChildObjects/*"):
+            if child.tag not in LABELS or not child.text:
+                continue
+            name = child.text.strip()
+            path = f"{plural(child.tag)}/{name}.xml"
+            if path in registered:
+                return None
+            registered[path] = child.tag + "." + name
+        if (self.descriptors.keys() & previous.keys()) - registered.keys():
+            return None
+        new = registered.keys() - previous.keys()
+        if not new or not new <= added or new & self.descriptors.keys():
+            return None
+        for rel in new:
+            if not self.register_new(root, rel, registered[rel], plan):
+                return None
+        return {rel[:-4] for rel in new}
+
+    def new_forms(self, root, pending, changed, plan):
+        forms = set()
+        for rel in sorted(pending):
+            parts = rel.split("/")
+            if len(parts) != 4 or parts[2] != "Forms" or not rel.endswith(".xml"):
+                continue
+            owner = "/".join(parts[:2]) + ".xml"
+            if owner not in changed or owner not in self.descriptors:
+                return FullPlan("не подтверждён владелец новой формы " + rel)
+            if rel[:-4] + "/Ext/Form.xml" not in pending:
+                return FullPlan("нет разметки новой формы " + rel)
+            obj = xml(checked(root / owner))[0]
+            form = parts[3][:-4]
+            if form not in [child.text for child in obj.findall("ChildObjects/Form")]:
+                return FullPlan("у владельца не зарегистрирована форма " + rel)
+            name = self.rows[self.descriptors[owner]][0] + ".Form." + form
+            if not self.register_new(root, rel, name, plan):
+                return FullPlan("не подтверждены имя или UUID новой формы " + rel)
+            forms.update([rel, rel[:-4] + "/Ext/Form.xml", rel[:-4] + "/Ext/Form/Module.bsl"])
+        unknown = pending - forms
+        if unknown:
+            return FullPlan("не удалось сопоставить новый файл с объектом · " + min(unknown))
+
+    def expand_forms(self, root, added, changed, current, plan):
+        selected = set()
+        if not self.forms:
+            return selected
+        by_name = {name: uid for uid, (name, _) in self.rows.items()}
+        for prefix, uid in self.forms.items():
+            descriptor = prefix + ".xml"
+            layout = prefix + "/Ext/Form.xml"
+            module = prefix + "/Ext/Form/Module.bsl"
+            group = {descriptor, layout, module}
+            if not (group & changed or module in added):
+                continue
+            if descriptor not in current or layout not in current:
+                return FullPlan("нет описания или разметки формы " + prefix)
+            obj = xml(checked(root / descriptor))[0]
+            name = self.rows[uid][0]
+            if obj.get("uuid") != uid or obj.tag + "." + obj.findtext("Properties/Name", "") != ".".join(name.split(".")[-2:]):
+                return FullPlan("изменено имя или UUID формы " + descriptor)
+            resource = by_name.get(name + ".Form")
+            if not resource:
+                return FullPlan("в индексе базы нет разметки формы " + layout)
+            plan.existing.update([uid, resource])
+            selected.update(group & current.keys())
+            changed.difference_update(group)
+            added.discard(module)
+        return selected
+
+    def partial(self, root, previous, current) -> PartialPlan | None:
+        """Return only an eligible partial upload. Use plan() for the full ZIP reason."""
+        result = self.plan(root, previous, current)
+        return result if isinstance(result, PartialPlan) else None
+
+    def plan(self, root, previous, current) -> PartialPlan | FullPlan:
+        removed = previous.keys() - current.keys()
+        if removed:
+            return FullPlan("удалён файл " + min(removed))
+        added = current.keys() - previous.keys()
+        changed = {k for k in previous if current[k] != previous[k]}
+        plan = PartialPlan([], set(), {})
+        forms = self.expand_forms(root, added, changed, current, plan) if added or changed else set()
+        if isinstance(forms, FullPlan):
+            return forms
+        plan.files = sorted(added | changed | forms)
+        if len(subprocess.list2cmdline(plan.files)) > 24000:
+            return FullPlan("список файлов превышает лимит в 24 000 символов")
+        # 1С 部分加载根模块时也会更新配置本身的版本，不能误判为其他对象被修改。
+        roots = (added | changed) & ROOT_MODULES.keys()
+        if roots and self.configuration:
+            plan.existing.add(self.configuration[0])
+            for rel in sorted(roots):
+                if rel in self.modules:
+                    plan.existing.add(self.modules[rel])
+                elif rel in added:
+                    plan.new_modules.add(rel)
+                else:
+                    return FullPlan("в индексе базы нет версии модуля " + rel)
+            added -= roots
+            changed -= roots
+        if added and "Configuration.xml" in changed:
+            folders = self.new_objects(root, previous, added, plan)
+            if not folders:
+                return FullPlan("не удалось подтвердить регистрацию новых объектов в Configuration.xml")
+            changed.remove("Configuration.xml")
+            added = {rel for rel in added if "/".join(rel.split("/")[:2]).removesuffix(".xml") not in folders}
+        if added:
+            fallback = self.new_forms(root, added, changed, plan)
+            if fallback:
+                return fallback
+        for rel in sorted(changed):
+            if rel in self.modules:
+                plan.existing.add(self.modules[rel])
+                owner = rel.split("/Ext/")[0] + ".xml"
+                if owner in self.descriptors:
+                    plan.existing.add(self.descriptors[owner])
+            elif self.same_descriptor(root, rel):
+                plan.existing.add(self.descriptors[rel])
+            elif rel in self.descriptors:
+                return FullPlan("изменено имя, UUID или состав объекта " + rel)
+            else:
+                return FullPlan("частичная загрузка не поддерживается для " + rel)
+        return plan
+
+    def verify_partial(self, plan, result):
+        new_ids = set()
+        for rel in plan.new_modules:
+            uid = result.modules.get(rel)
+            if not uid or uid in self.rows:
+                raise ValueError("Платформа не подтвердила добавление модуля · " + rel)
+            new_ids.add(uid)
+        for uid, name in plan.added.items():
+            if result.rows.get(uid, (None,))[0] != name:
+                raise ValueError("Платформа не подтвердила добавление объекта · " + name)
+        added = set(plan.added.values())
+        for key in self.differences(result) - new_ids:
+            if key in result.rows:
+                name = result.rows[key][0]
+                if key in plan.existing and self.rows[key][0] == name:
+                    continue
+                if key not in self.rows and (key in plan.added or name.rpartition(".")[0] in added
+                                             or ".".join(name.split(".")[:2]) in added):
+                    continue
+            raise ValueError("Во время частичной загрузки в базе изменились другие объекты. Повторите сравнение.")
+
+
+def package(root, path, selected, hashes, activity):
+    """Hash the same stream that goes to 1C. Never add files by walking the ZIP input directory."""
+    with ZipFile(path, "x", compression=ZIP_DEFLATED, compresslevel=3) as archive:
+        write_inputs(root, selected, hashes, activity, lambda rel: archive.open(rel, "w", force_zip64=True), "ZIP")
+
+
+def write_inputs(root, selected, hashes, activity, open_target, kind):
+    for number, rel in enumerate(selected, 1):
+        digest = sha256()
+        with checked(root / rel).open("rb") as source, open_target(rel) as dest:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                activity.control.check()
+                digest.update(chunk)
+                dest.write(chunk)
+        if digest.hexdigest() != hashes[rel]:
+            raise ValueError(f"При подготовке {kind} файл изменился. Повторите обновление · {rel}")
+        activity.files(number, len(selected))
+
+
+def extension_pictures(root, name, files, hashes, activity):
+    """Resolve only the borrowed layouts that this archive will import."""
+    pictures = set()
+    for rel in files:
+        if not rel.endswith("/Ext/Form.xml") or rel.startswith("Ext/") or not valid_form(rel):
+            continue
+        activity.control.check()
+        required = picture_paths(checked(root / rel).read_bytes(), rel, borrowed_only=True)
+        missing = sorted(p for p in required if p not in hashes or not safe_file(root, p).is_file())
+        if missing:
+            form = rel.removesuffix("/Ext/Form.xml")
+            items = ", ".join(p.removeprefix(form + "/Ext/Form/") for p in missing[:8])
+            raise ValueError(
+                f"Расширение «{name}» · Для заимствованной формы {form} не хватает картинок в ZIP "
+                f"({len(missing)}). В основной конфигурации повторите «Добавить в расширение» для этой формы. "
+                + items + ("…" if len(missing) > 8 else "")
+            )
+        pictures.update(required)
+    return pictures
+
+
+def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, agent=False):
+    partial = isinstance(plan, PartialPlan)
+    files = plan.files if partial else sorted(hashes)
+    mode = "только изменения" if partial else "полная загрузка"
+    reason = "" if partial else " · " + plan.reason
+    kind = "XML" if agent else "ZIP"
+    activity.step(f"{label} · Подготовка {kind} · {mode}" + reason)
+    pictures = extension_pictures(root, name, files, hashes, activity) if name else set()
+    # Picture files travel in the archive alongside their layout, not as independent metadata objects.
+    selected = files
+    if partial and pictures:
+        selected = sorted(set(files) | pictures)
+        files = [rel for rel in files if rel not in pictures]
+    if agent:
+        staging = path.with_suffix("")
+        staging.mkdir()
+
+        def open_target(rel):
+            target = checked(staging / rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            return target.open("xb")
+
+        write_inputs(root, selected, hashes, activity, open_target, kind)
+    else:
+        package(root, path, selected, hashes, activity)
+    title = f"{label} · Импорт {kind} · {mode} · файлов {len(selected)}"
+    if autonomous:
+        opts = ["--extension=" + name] if name else []
+        args = (["files", *opts, "--partial", "--archive=" + str(path), *files]
+                if partial else [*opts, path])
+        load = ["config", "import", *args]
+        apply = ["config", "apply", *opts, "--force"]
+    else:
+        opts = ["-Extension", name] if name else []
+        # 1С 将 -Archive 解释为目录名，必须在其前面传入空的目录参数。
+        load = (["/LoadConfigFromFiles", staging, *opts] if agent
+                else ["/LoadConfigFromFiles", "", "-Archive", path, *opts])
+        if partial:
+            listing = path.with_suffix(".txt")
+            listing.write_text("\n".join(files), encoding="utf-8-sig")
+            load.extend(["-listFile", listing, "-Format", "Hierarchical", "-partial"])
+        apply = ["/UpdateDBCfg", *opts]
+    return [(title, load), (label + " · Применение к базе", apply)]

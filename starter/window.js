@@ -1,0 +1,406 @@
+const $ = (selector) => document.querySelector(selector);
+const list = $("#list");
+const search = $("#search");
+const edit = $("#edit");
+const deletion = $("#deletion");
+const deleteFolder = $("#deleteFolder");
+let entries = [];
+let selected, parentFolder, creating;
+let pathSeparator = "\\";
+let pending = false;
+let savedSettings;
+let info = { versions: [], releases: [] };
+const manager = $("#versions");
+
+function fillVersions(preferred = "") {
+  const versions = new Set(info.versions);
+  if (preferred) versions.add(preferred);
+  const latest = info.versions[0];
+  const label = latest ? "Последняя (" + latest + ")" : info.packaged ? "Последняя установленная" : "Из исходников";
+  const select = $("#ideVersion");
+  select.replaceChildren(new Option(label, ""));
+  for (const v of versions) select.add(new Option(v, v));
+  select.value = preferred;
+}
+
+function packageRow(name, status, action, title, kind, version) {
+  const row = document.createElement("div");
+  row.className = "package";
+  const caption = document.createElement("strong");
+  caption.textContent = name;
+  const note = document.createElement("span");
+  note.textContent = status;
+  row.append(caption, note);
+  if (action) {
+    const button = document.createElement("button");
+    button.className = action;
+    button.textContent = title;
+    button.onclick = () => manage(action, { kind, version });
+    row.append(button);
+  }
+  return row;
+}
+
+function displayPackages() {
+  $("#installPath").value = $("#installPath").title = info.directory;
+  $("#source").textContent = info.source;
+  const container = $("#packages");
+  container.replaceChildren();
+  for (const v of info.versions) {
+    const row = packageRow("IDE " + v, "Установлена", "uninstall", "Удалить", "ide", v);
+    row.title = info.paths[v];
+    container.append(row);
+  }
+  const local = info.source !== "";
+  for (const { kind, version } of info.releases) {
+    if (kind === "ide" && !info.versions.includes(version))
+      container.append(packageRow("IDE " + version, "", "install", local ? "Установить" : "Скачать", kind, version));
+  }
+  if (!container.children.length) {
+    const hint = document.createElement("p");
+    hint.textContent = "IDE не установлена. Проверьте обновления или выберите папку с пакетами.";
+    container.append(hint);
+  }
+  const next = info.releases.find(r => r.kind === "starter");
+  const name = info.packaged ? "Стартер " + info.starterVersion : "Стартер из исходников";
+  const row = info.update
+    ? packageRow(name, "Готова " + info.update, "restart", "Перезапустить")
+    : packageRow(name, "", next && "install", "Обновить до " + next?.version, "starter", next?.version);
+  $("#starterUpdate").replaceChildren(...row.childNodes);
+}
+
+function showManager(result) {
+  info = result.info;
+  if (result.entries) {
+    entries = result.entries;
+    search.value = "";
+    render(result.selected);
+  }
+  if (!result.entries) render();
+  displayPackages();
+  $("#progress").textContent = "";
+  $("#versions .error").textContent = "";
+  if (!manager.open) manager.showModal();
+}
+
+async function manage(action, data) {
+  if (pending) return;
+  pending = true;
+  $("#versions .error").textContent = "";
+  const progress = $("#progress");
+  progress.textContent = ({
+    online: "Проверяем выпуски на GitHub…", uninstall: "Удаляем IDE…",
+    install: info.source ? "Проверяем и устанавливаем пакет…" : "Скачиваем и проверяем пакет…",
+  })[action] || "";
+  manager.ariaBusy = "true";
+  for (const b of manager.querySelectorAll("button")) b.disabled = true;
+  try {
+    const result = await window.starter.command(action, data);
+    progress.textContent = "";
+    if (result.error) throw Error(result.error);
+    if (result.info) {
+      info = result.info;
+      render();
+      displayPackages();
+      if (edit.open) fillVersions($("#ideVersion").value);
+      if (result.refreshed && !info.releases.length) progress.textContent = "Доступных выпусков нет.";
+      if (action === "directory") progress.textContent = "Установленные версии остались на прежних местах.";
+    }
+  } catch (error) {
+    progress.textContent = "";
+    $("#versions .error").textContent = error.message;
+  } finally {
+    pending = false;
+    manager.ariaBusy = "false";
+    for (const b of manager.querySelectorAll("button")) b.disabled = false;
+  }
+}
+
+window.starter.onManage(showManager);
+manager.oncancel = event => { if (pending) event.preventDefault(); };
+$("#done").onclick = () => manager.close();
+for (const action of ["online", "local", "directory"]) $("#" + action).onclick = () => manage(action);
+$("#manager").onclick = $("#editVersions").onclick = () => command("manager");
+
+function lastLaunch(timestamp) {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString())
+    return date.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === yesterday.toDateString()) return "Вчера";
+  return date.toLocaleDateString("ru", {
+    day: "numeric",
+    month: "short",
+    year: date.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
+  });
+}
+
+function select(row) {
+  const previous = $(".selected");
+  previous?.classList.remove("selected");
+  previous?.setAttribute("aria-selected", "false");
+  selected = row?.dataset.path;
+  for (const button of document.querySelectorAll("footer button")) button.disabled = !row;
+  if (row) {
+    row.classList.add("selected");
+    row.setAttribute("aria-selected", "true");
+    list.setAttribute("aria-activedescendant", row.id);
+    row.scrollIntoView({ block: "nearest" });
+  } else {
+    list.removeAttribute("aria-activedescendant");
+  }
+  $("#error").textContent = "";
+}
+
+function showVersion(badge, preferred) {
+  const version = preferred ? info.resolved[preferred] : info.versions[0];
+  if (version) {
+    badge.textContent = "IDE " + version;
+    badge.title = preferred && preferred !== version
+      ? "Выбрана IDE " + preferred + " · Запустится IDE " + version
+      : info.paths[version];
+  } else if (!preferred && info.sourceVersion) {
+    badge.textContent = "IDE " + info.sourceVersion + " dev";
+    badge.title = "Сборка из исходников";
+  } else {
+    badge.textContent = "Нет IDE";
+    badge.classList.add("missing");
+    badge.title = "Установить IDE можно в разделе «Версии»";
+  }
+}
+
+function render(preferred = selected) {
+  const term = search.value.toLowerCase().trim();
+  const results = entries.filter((item) => (item.name + " " + item.path).toLowerCase().includes(term));
+  results.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastUsed - a.lastUsed);
+  list.replaceChildren();
+  let active;
+  results.forEach((item, index) => {
+    const row = $("#row").content.firstElementChild.cloneNode(true);
+    row.id = "workspace-" + index;
+    row.dataset.path = item.path;
+    row.setAttribute("aria-selected", "false");
+    const avatar = row.querySelector(".avatar");
+    const words = item.name.split(/[\s_.-]+/).filter(Boolean);
+    avatar.textContent = (
+      words.length > 1 ? words[0][0] + words[1][0] : item.name.slice(0, 2)
+    ).toUpperCase();
+    avatar.dataset.color = [...item.path].reduce((sum, c) => sum + c.codePointAt(0), 0) % 5;
+    row.querySelector("strong").textContent = item.name;
+    if (!item.pinned) row.querySelector("svg").remove();
+    row.querySelector(".path").textContent = item.path;
+    showVersion(row.querySelector(".ideBadge"), item.ideVersion);
+    row.title = item.name + "\n" + item.path;
+    const time = row.querySelector("time");
+    time.textContent = lastLaunch(item.lastUsed);
+    if (item.lastUsed) time.title = "Последний запуск " + new Date(item.lastUsed).toLocaleString("ru");
+    row.onclick = () => {
+      list.focus();
+      select(row);
+    };
+    row.ondblclick = () => command("launch");
+    list.append(row);
+    if (item.path === preferred) active = row;
+  });
+  $("#empty").hidden = results.length > 0;
+  $("#empty strong").textContent = term ? "Ничего не найдено" : "Пока нет рабочих областей";
+  $("#empty span").textContent = term
+    ? "Измените название или путь в поиске."
+    : "Создайте новую область или добавьте существующую папку.";
+  select(active || list.firstElementChild);
+}
+
+async function command(action, values = {}) {
+  if (pending) return;
+  pending = true;
+  const modal = $("dialog[open]");
+  const error = modal ? modal.querySelector(".error") : $("#error");
+  error.textContent = "";
+  try {
+    const path = selected;
+    const result = await window.starter.command(action, { path, ...values });
+    if (result.error) {
+      error.textContent = result.error;
+      return;
+    }
+    if (result.parent && action === "list") parentFolder = result.parent;
+    if (result.separator) pathSeparator = result.separator;
+    if (result.info) info = result.info;
+    if (result.manage) return showManager(result);
+    if (action === "readSettings") {
+      if (selected !== path) return;
+      savedSettings = result.settings;
+      openEditor(false);
+      return;
+    }
+    if (action === "copyMcp") {
+      $("#copyMcp").textContent = "JSON скопирован";
+      $("#copyMcp").dataset.copied = "";
+      return;
+    }
+    if (action === "choose") {
+      if (result.parent) {
+        $("#parent").value = result.parent;
+        preview();
+      }
+      return;
+    }
+    if (result.entries) {
+      entries = result.entries;
+      if (result.selected) search.value = "";
+      modal?.close();
+      render(result.selected);
+      if (action !== "list") list.focus();
+    }
+  } catch (err) {
+    error.textContent = err.message;
+  } finally {
+    pending = false;
+  }
+}
+
+function preview() {
+  const folder = $("#parent")
+    .value.trim()
+    .replace(/[\\/]+$/, "");
+  $("#preview").textContent = folder + pathSeparator + $("#name").value.trim();
+}
+
+function showEditor(create) {
+  if (pending) return;
+  if (!create) return command("readSettings");
+  openEditor(true);
+}
+
+function updateMcp() {
+  const enabled = $("#mcpEnabled").checked;
+  const port = $("#mcpPort");
+  port.required = !creating;
+  const changed = !creating && (port.valueAsNumber !== savedSettings.port || enabled !== savedSettings.enabled);
+  const copy = $("#copyMcp");
+  copy.hidden = creating;
+  copy.disabled = changed || !enabled;
+  copy.textContent = "Скопировать JSON для MCP";
+  delete copy.dataset.copied;
+  $("#mcpHint").textContent = creating
+    ? "Оставьте порт пустым для автоматического выбора."
+    : changed
+      ? "Сохраните настройки и перезапустите рабочую область."
+      : "Локальный порт для MCP-клиента с Node.js. Клиент может читать и изменять файлы проекта.";
+}
+
+function openEditor(create) {
+  creating = create;
+  const item = entries.find((entry) => entry.path === selected);
+  $("#heading").textContent = create ? "Новая рабочая область" : "Настройки рабочей области";
+  $("#name").value = create ? "" : item.name;
+  fillVersions(create ? "" : item.ideVersion);
+  $("#pin").checked = !create && item.pinned;
+  $("#hashThreads").value = create ? 16 : savedSettings.hashThreads;
+  $("#keepMainConnection").checked = !create && savedSettings.keepMainConnection === true;
+  $("#mcpEnabled").checked = create || savedSettings.enabled;
+  $("#mcpPort").value = create ? "" : savedSettings.port;
+  updateMcp();
+  $("#location").hidden = !create;
+  $("#preferences").hidden = create;
+  $("#current").textContent = create ? "" : item.path;
+  $("#parent").value = parentFolder;
+  $("#save").textContent = create ? "Создать" : "Сохранить";
+  edit.querySelector(".error").textContent = "";
+  preview();
+  edit.showModal();
+  $("#name").select();
+}
+
+function updateDeletion() {
+  const permanent = deleteFolder.checked;
+  $("#question").textContent = permanent ? "Удалить рабочую область?" : "Удалить из списка?";
+  $("#deletionHint").textContent = permanent
+    ? "Папка и всё её содержимое будут удалены безвозвратно. Репозитории и исходники вне этой папки сохранятся."
+    : "Папка, проекты и настройки IDE сохранятся. Область можно будет добавить снова.";
+  $("#confirm").textContent = permanent ? "Удалить навсегда" : "Удалить из списка";
+  deletion.querySelector(".error").textContent = "";
+}
+
+$("#create").onclick = () => showEditor(true);
+$("#settings").onclick = () => showEditor(false);
+$("#remove").onclick = () => {
+  const item = entries.find((entry) => entry.path === selected);
+  $("#target").textContent = item.name;
+  $("#targetPath").textContent = item.path;
+  deleteFolder.checked = false;
+  updateDeletion();
+  deletion.showModal();
+};
+deleteFolder.onchange = updateDeletion;
+deletion.oncancel = (event) => {
+  if (pending) event.preventDefault();
+};
+for (const button of document.querySelectorAll(".cancel")) {
+  button.onclick = () => button.closest("dialog").close();
+}
+$("#name").oninput = $("#parent").oninput = preview;
+$("#mcpEnabled").onchange = $("#mcpPort").oninput = updateMcp;
+$("#copyMcp").onclick = () => command("copyMcp");
+$("form").onsubmit = (event) => {
+  event.preventDefault();
+  return command(creating ? "create" : "settings", {
+    name: $("#name").value,
+    parent: $("#parent").value,
+    ideVersion: $("#ideVersion").value,
+    pinned: $("#pin").checked,
+    hashThreads: $("#hashThreads").value,
+    keepMainConnection: $("#keepMainConnection").checked,
+    port: $("#mcpPort").value,
+    enabled: $("#mcpEnabled").checked,
+  });
+};
+$("#confirm").onclick = async (event) => {
+  const button = event.currentTarget;
+  const label = button.textContent;
+  const controls = deletion.querySelectorAll("input, button");
+  for (const control of controls) control.disabled = true;
+  button.textContent = "Удаление…";
+  try {
+    await command("remove", { deleteFolder: deleteFolder.checked });
+  } finally {
+    button.textContent = label;
+    for (const control of controls) control.disabled = false;
+  }
+};
+for (const id of ["add", "choose", "folder", "launch"]) {
+  $("#" + id).onclick = () => command(id);
+}
+
+search.oninput = () => render();
+document.addEventListener("keydown", (event) => {
+  if ($("dialog[open]") || pending || event.isComposing) return;
+  const active = $(".selected");
+  if (event.ctrlKey && event.code === "KeyF") {
+    search.focus();
+    search.select();
+  } else if (event.ctrlKey && event.code === "KeyN") {
+    showEditor(true);
+  } else if (event.key === "Escape") {
+    search.value = "";
+    render();
+    list.focus();
+  } else if (active && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+    const next = event.key === "ArrowDown" ? active.nextElementSibling : active.previousElementSibling;
+    if (next) select(next);
+  } else if (active && event.key === "Enter" && event.target.tagName !== "BUTTON") {
+    void command("launch");
+  } else if (active && event.key === "F2") {
+    showEditor(false);
+  } else if (active && event.key === "Delete" && event.target !== search) {
+    $("#remove").click();
+  } else return;
+  event.preventDefault();
+});
+
+select(null);
+// command 在窗口内处理失败；首次加载不阻塞事件注册。
+void command("list");

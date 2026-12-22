@@ -1,0 +1,93 @@
+#supportButton {
+  color: var(--accent);
+  font-size: var(--control);
+}
+.supportIcon {
+  --top-face: #fff19a;
+  --left-face: #ffcf26;
+  --right-face: #efa30a;
+  --edge: #bf8205;
+  --lock: #273950;
+  width: 16px;
+  height: 16px;
+  stroke: none;
+  stroke-width: 1;
+}
+.supportIcon.rule2 {
+  --top-face: #e4e8ed;
+  --left-face: #bcc5ce;
+  --right-face: #919daa;
+  --edge: #788594;
+}
+.dark .supportIcon {--lock: #f1f5fb}
+.row .supportIcon {margin-left: -3px}
+#supportDialog {
+  width: min(1100px, 96vw);
+  max-height: 94vh;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 16px 60px #13223d33;
+  font-size: var(--control);
+}
+#supportDialog::backdrop {background: #081e354a}
+#supportDialog .bar, #supportSummary, .supportTools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  min-height: 43px;
+  border-bottom: 1px solid var(--line);
+}
+#supportDialog .bar:last-child {border-top: 1px solid var(--line); border-bottom: 0}
+#supportSummary {padding-block: 14px; background: var(--sidebg); flex-wrap: wrap}
+#supplierInfo {color: var(--muted); margin-top: 4px}
+#supportState, #supportChanges:enabled {color: var(--accent)}
+#supplierSource {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#supplierSource.missing {color: var(--dirty)}
+#supportDialog .search {margin: 0; flex: 1; min-width: 140px}
+#supportDialog .search input {width: 100%}
+.supportTools {flex-wrap: wrap}
+.supportTools label {white-space: nowrap}
+#supportDialog select {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px;
+  max-width: 100%;
+  min-width: 0;
+  cursor: pointer;
+}
+#supportDialog select:disabled {color: var(--muted); cursor: default}
+#supportRows {height: clamp(150px, min(52vh, 94vh - 402px), 650px); overflow: auto; scrollbar-gutter: stable}
+.supportLine {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(150px, 23%) minmax(235px, 32%);
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 2px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.supportLine > button {color: var(--fg); overflow: hidden; text-align: left}
+.supportLine button span {text-overflow: ellipsis; overflow: hidden}
+.supportLine > span, #supportNote {color: var(--muted)}
+.supportLine .advisory {color: var(--dirty)}
+.supportLine:hover, .supportLine:focus-within {background: var(--hover)}
+.supportLine.edited {box-shadow: inset 3px 0 var(--dirty); background: var(--active)}
+.supportHead {background: var(--sidebg)}
+#supportNote {padding: 10px 16px; overflow-wrap: anywhere}
+#supportSave, #supportEnable {color: var(--bg); background: var(--accent); padding-inline: 12px}
+#supportSave:disabled {opacity: .55}
+@media(max-width:780px) {
+  .supportLine {grid-template-columns: 1fr 1fr}
+  .supportLine > span, .supportHead b:nth-child(2) {display:none}
+  #supportDialog .bar, #supportSummary {flex-wrap:wrap; height:auto}
+}

@@ -1,0 +1,334 @@
+"""Bindings in managed form XML and its own client module."""
+import re
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from creation import owner_chain, validate_name
+from metadata import xml
+from properties import _spans
+from form_events import CALL_TYPES, available, target as event_target, describe_events
+from extension_forms import original
+
+
+DECL = re.compile(r"(?im)^[ \t]*(?:(?:Асинх|Async)\s+)?(Процедура|Procedure|Функция|Function)\s+(\w+)\s*\(")
+PROCEDURE = re.compile(
+    r"(?im)^[ \t]*&(НаКлиенте|AtClient|НаСервере|AtServer|НаСервереБезКонтекста|AtServerNoContext"
+    r"|НаКлиентеНаСервереБезКонтекста|AtClientAtServerNoContext)"
+    r"[ \t]*(?://[^\n]*)?\r?\n(?:[ \t]*(?://[^\n]*)?\r?\n)*"
+    r"[ \t]*(?:Процедура|Procedure)\s+(\w+)\s*\(([^()]*)\)"
+)
+
+
+def procedures(text):
+    for context, name, args in PROCEDURE.findall(text):
+        key = context.lower()
+        execution = ("НаСервере" if key in ("насервере", "atserver") else
+                     "НаСервереБезКонтекста" if key in ("насерверебезконтекста", "atservernocontext") else
+                     "НаКлиенте")
+        yield dict(name=name, context=execution,
+                   count=len(args.split(",")) if args.strip() else 0)
+
+
+def signatures(source):
+    methods = list(procedures((source or b"").decode("utf-8-sig")))
+    return dict(methods=methods, handlers=[m["name"] for m in methods
+                if m["context"] == "НаКлиенте" and m["count"] == 1])
+
+
+def module(dump, rel):
+    relative = (Path(rel).parent / "Form/Module.bsl").as_posix()
+    path = dump.path(relative)
+    if path != dump.root / relative or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
+        raise ValueError("Недопустимый путь модуля формы")
+    return relative, path, path.read_bytes() if path.exists() else None
+
+
+def buttons(root):
+    return (n for section in root if section.tag in ("AutoCommandBar", "ChildItems") for n in section.iter("Button"))
+
+
+def borrowed_items(root):
+    base = root.find("BaseForm")
+    if base is None:
+        return set()
+    keys = {(item.tag, item.get("id")) for item in base.iter() if item.get("id")}
+    return {root} | {item for item in root.iter() if (item.tag, item.get("id")) in keys}
+
+
+def describe(dump, rel, raw, revision, original_form=None):
+    _, _, source = module(dump, rel)
+    root = xml(raw)
+    events = describe_events(root, original_form)
+    inherited = borrowed_items(root)
+    prefix = ""
+    if inherited:
+        prefix = xml(dump.path("Configuration.xml")).findtext("Configuration/Properties/NamePrefix", "")
+        # A missing callType on a borrowed event round-trips through Designer as Before.
+        for event in events["events"]:
+            for binding in event["bindings"]:
+                binding["callType"] = binding["callType"] or "before"
+    for ref, target in events["eventTargets"].items():
+        target["borrowed"] = bool(inherited and event_target(root, ref) in inherited)
+        if target["borrowed"]:
+            for rows in target["bindings"].values():
+                for binding in rows:
+                    binding["callType"] = binding["callType"] or "before"
+    return dict(
+        moduleRevision=revision(source) if source is not None else "missing",
+        borrowed=bool(inherited), extensionPrefix=prefix, **signatures(source), **events,
+        commands=[dict(name=c.get("name"), handler=c.findtext("Action", ""))
+                  for c in root.findall("Commands/Command")],
+        buttons=[dict(name=b.get("name"), command=b.findtext("CommandName", ""))
+                 for b in buttons(root) if b.get("name")],
+    )
+
+
+GENERATIONS = {"client": "НаКлиенте", "server": "НаСервере", "serverNoContext": "НаСервереБезКонтекста"}
+
+
+def handler_source(source, name, create, context, args, generation=None, *, empty_body=False):
+    if generation is not None and (not isinstance(generation, str) or generation not in GENERATIONS
+                                   or context != "НаКлиенте" and GENERATIONS[generation] != context):
+        raise ValueError("Недоступный вариант создания обработчика для этого события")
+    helper_context = GENERATIONS.get(generation) if context == "НаКлиенте" and generation != "client" else None
+    text = (source or b"").decode("utf-8-sig")
+    names = [s for _, s in DECL.findall(text)]
+    declared = [s for s in names if s.casefold() == name.casefold()]
+    if helper_context and (declared or create is not True):
+        raise ValueError("Для создания пары укажите имя новой клиентской процедуры")
+    if declared:
+        count = len(args.split(",")) if args else 0
+        if len(declared) != 1 or not any(m["name"] == declared[0] and m["context"] == context and
+                                        m["count"] == count for m in procedures(text)):
+            raise ValueError(f"Нужна процедура &{context} с параметрами ({args})")
+        return source
+    if create is not True:
+        raise ValueError("Обработчик не найден. Выберите процедуру или разрешите её создание.")
+    nl = "\n" if "\n" in text and "\r\n" not in text else "\r\n"
+    call = helper = ""
+    if helper_context:
+        helper = validate_name(name + helper_context)
+        if any(s.casefold() == helper.casefold() for s in names):
+            raise ValueError("Имя серверной процедуры уже занято · " + helper)
+        if not empty_body:
+            call = helper + "();"
+    block = nl.join(["&" + context, f"Процедура {name}({args})", "\t" + call, "КонецПроцедуры", ""])
+    if helper:
+        block += nl.join(["", "&" + helper_context, f"Процедура {helper}()", "\t", "КонецПроцедуры", ""])
+    return (source or b"\xef\xbb\xbf") + ((nl * 2 if text else "") + block).encode()
+
+
+def event_slot(root, item, event, handler, call_type):
+    """Match the selected hook, keeping other hooks of the same event intact."""
+    inherited = item in borrowed_items(root)
+    if len(item.findall("Events")) > 1:
+        raise ValueError("Обнаружено несколько секций событий")
+    current = {}
+    for node in item.findall(f"Events/Event[@name='{event}']"):
+        mode = node.get("callType", "")
+        if len(node) or node.attrib.keys() - {"name", "callType"} or mode and mode not in CALL_TYPES:
+            raise ValueError("Составной обработчик нельзя заменить")
+        if inherited:
+            mode = mode or "Before"
+        if mode in current:
+            raise ValueError("Для события уже есть несколько привязок одного типа")
+        current[mode] = node
+    if inherited:
+        if not handler and call_type is None and len(current) > 1:
+            raise ValueError("Уточните режим вызова обработчика, чтобы снять привязку")
+        if not handler and call_type is None and len(current) == 1:
+            mode = next(iter(current))
+        else:
+            mode = next((k for k, v in CALL_TYPES.items() if v == (call_type or "after")), None)
+        if not mode:
+            raise ValueError("Недоступный режим вызова обработчика")
+        if handler and {"Before", "Override"} <= current.keys() | {mode}:
+            raise ValueError("Для одного события нельзя одновременно выбрать «Перед» и «Вместо»")
+    else:
+        if call_type or len(current) > 1:
+            raise ValueError("Режим перехвата доступен только для заимствованных событий")
+        mode = next(iter(current), "")
+    existing = current.get(mode)
+    if not handler and existing is None:
+        raise ValueError("Обработчик не назначен")
+    attribute = f' callType="{mode}"' if mode else ""
+    return existing, f'<Event name="{event}"{attribute}>{handler}</Event>', mode
+
+
+def bind(raw, button, command, handler, title, event=None, before_button=None, event_ref="0",
+         call_type=None, original_form=None):
+    root = xml(raw)
+    if root.tag != "Form":
+        raise ValueError("Нужна управляемая форма")
+    refs = {root: "0"}
+    for parent in root.iter():
+        for i, item in enumerate(parent):
+            refs[item] = refs[parent] + "." + str(i)
+    edits = []
+
+    def insert(parent, content, before=()):
+        child = next((c for c in parent if c.tag in before), None)
+        target = child if child is not None else parent
+        ref = refs[target]
+        start, end = _spans(raw, {ref}, whole=True)[ref]
+        value = b"\r\n\t" + content.encode()
+        if child is not None:
+            edits.append((start, start, value))
+        elif raw[end-2:end] == b"/>":
+            edits.append((end-2, end, b">" + value + b"</" + parent.tag.encode() + b">"))
+        else:
+            offset = raw.rindex(b"</" + parent.tag.encode(), start, end)
+            edits.append((offset, offset, value))
+
+    def assign(parent, tag, value, before):
+        nodes = parent.findall(tag)
+        if not nodes:
+            insert(parent, f"<{tag}>{value}</{tag}>", before)
+            return
+        if len(nodes) != 1 or nodes[0].attrib or len(nodes[0]):
+            raise ValueError("Составная привязка доступна только для просмотра")
+        if nodes[0].text != value:
+            ref = refs[nodes[0]]
+            start, end, prefix, suffix = _spans(raw, {ref})[ref]
+            edits.append((start, end, prefix + value.encode() + suffix))
+
+    def named(nodes, name):
+        matches = [x for x in nodes if x.get("name", "").casefold() == name.casefold()]
+        if len(matches) > 1 or matches and matches[0].get("name") != name:
+            raise ValueError("Уточните имя с учётом регистра — " + name)
+        return matches[0] if matches else None
+
+    def apply():
+        result = raw
+        for start, end, content in sorted(edits, key=lambda e: e[0], reverse=True):
+            result = result[:start] + content + result[end:]
+        xml(result)
+        return result
+
+    if event:
+        item = event_target(root, event_ref)
+        parent = item.find("Events")
+        current, fragment, mode = event_slot(root, item, event, handler, call_type)
+        if current is not None:
+            if handler and current.text == handler:
+                return raw
+            ref = refs[parent if not handler and len(parent)==1 else current]
+            start, end = _spans(raw, {ref}, whole=True)[ref]
+            edits.append((start, end, fragment.encode() if handler else b""))
+        elif parent is None:
+            insert(item, "<Events>" + fragment + "</Events>", ("ChildItems","Attributes","Commands","Parameters","CommandInterface","BaseForm"))
+        else:
+            order = [e["event"] for e in available(root, item, original_form)]
+            later = set(order[order.index(event)+1:])
+            anchor = next((c for c in parent if c.get("name") in later or (
+                c.get("name") == event and mode != "After" and c.get("callType") == "After")), None)
+            if anchor is None:
+                insert(parent, fragment)
+            else:
+                ref = refs[anchor]
+                at = _spans(raw, {ref}, whole=True)[ref][0]
+                edits.append((at, at, fragment.encode()))
+        return apply()
+
+    index = max((int(n.get("id")) for n in root.iter() if n.get("id", "").isdigit()), default=0) + 1
+    cmd = named(root.findall("Commands/Command"), command)
+    if cmd is None:
+        fragment = (f'<Command name="{command}" id="{index}"><Title><v8:item><v8:lang>ru</v8:lang>'
+                    f'<v8:content>{escape(title or command)}</v8:content></v8:item></Title>'
+                    f'<Action>{handler}</Action></Command>')
+        commands = root.find("Commands")
+        if commands is None:
+            insert(root, "<Commands>" + fragment + "</Commands>", ("CommandInterface", "Parameters", "BaseForm"))
+        else:
+            insert(commands, fragment)
+    else:
+        assign(cmd, "Action", handler, ("FunctionalOptions", "Representation", "ModifiesSavedData",
+                                        "CurrentRowUse", "AssociatedTableElementId"))
+    if not button:
+        return apply()
+    target = "Form.Command." + command
+    btn = named(buttons(root), button)
+    if btn is None:
+        used = {n.get("name", "").casefold() for g in root if g.tag in ("ChildItems","AutoCommandBar") for n in g.iter()}
+        if {button.casefold(), (button+"РасширеннаяПодсказка").casefold()} & used:
+            raise ValueError("Имя элемента уже занято")
+        fragment = (f'<Button name="{button}" id="{index+1}"><Type>UsualButton</Type>'
+                    f'<CommandName>{target}</CommandName>'
+                    f'<ExtendedTooltip name="{button}РасширеннаяПодсказка" id="{index+2}"/></Button>')
+        items = root.find("ChildItems")
+        if items is None:
+            insert(root, "<ChildItems>" + fragment + "</ChildItems>",
+                   ("Attributes", "Commands", "Parameters", "CommandInterface","BaseForm"))
+        else:
+            if before_button:
+                anchor = named(items, before_button)
+                if anchor is None:
+                    raise ValueError("Позиция кнопки изменилась")
+                ref = refs[anchor]
+                start = _spans(raw, {ref}, whole=True)[ref][0]
+                edits.append((start, start, fragment.encode()))
+            else:
+                insert(items, fragment)
+    else:
+        assign(btn, "CommandName", target, ("Parameter", "ExtendedTooltip", "Events"))
+    return apply()
+
+
+def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
+    parts = Path(rel).parts
+    if (dump.external or len(parts) < 4 or parts[-2:] != ("Ext", "Form.xml")
+            or parts[-4] not in ("Forms", "CommonForms") or not isinstance(binding, dict)):
+        raise ValueError("Нужна управляемая форма конфигурации")
+    owner_chain(dump, "/".join(parts[:-2]) + ".xml")
+    event = binding.get("event")
+    event_ref = binding.get("elementRef","0")
+    call_type = binding.get("callType")
+    if call_type is not None and call_type not in CALL_TYPES.values():
+        raise ValueError("Недоступный режим вызова обработчика")
+    handler = "" if event and binding.get("handler") == "" else validate_name(binding.get("handler"))
+    button = command = None
+    context, args = "НаКлиенте", "Команда"
+    source = None
+    if event:
+        root = xml(raw)
+        item = event_target(root,event_ref)
+        source = original(dump, rel) if root.find("BaseForm") is not None else None
+        signature = next((e for e in available(root, item, source) if e["event"] == event), None)
+        if not signature:
+            raise ValueError("Событие недоступно для этой формы")
+        context, args = signature["context"], signature["args"]
+    else:
+        if call_type:
+            raise ValueError("Режим перехвата недоступен для действия команды")
+        command = validate_name(binding.get("command"))
+        if "button" in binding:
+            button = validate_name(binding["button"])
+    title = binding.get("title", "")
+    if not isinstance(title, str) or len(title) > 255:
+        raise ValueError("Недопустимый заголовок команды")
+    address, path, old = module(dump, rel)
+    if binding.get("moduleRevision") != (revision(old) if old is not None else "missing"):
+        raise ValueError("Модуль формы изменился. Повторите привязку.")
+    updated = handler_source(old, handler, binding.get("createHandler"), context, args,
+                             binding.get("generation"), empty_body=call_type == "instead") if handler else old
+    if not dump.permission(address, old, data)[0]:
+        raise ValueError("Модуль формы заблокирован правилами поддержки")
+    projected = bind(raw, button, command, handler, title, event, binding.get("before"), event_ref,
+                     call_type, source)
+    result = document(dump, rel, projected)
+    commit(dump, address, path, old, updated, data, conflict)
+    try:
+        if (path.read_bytes() if path.exists() else None) != updated:
+            raise ValueError("Модуль формы изменился")
+        commit(dump, rel, dump.path(rel), raw, projected, data, conflict)
+    except Exception:
+        if old != updated and path.read_bytes() == updated:
+            if old is None:
+                path.unlink()
+            else:
+                commit(dump, address, path, updated, old, data, conflict)
+        raise
+    result["bindingInfo"]["moduleRevision"] = revision(updated) if updated is not None else "missing"
+    result["bindingInfo"].update(signatures(updated))
+    return result
+

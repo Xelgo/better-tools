@@ -1,0 +1,104 @@
+use aho_corasick::AhoCorasick;
+use pyo3::prelude::*;
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+
+#[pyclass(frozen)]
+pub struct UsageFilter {
+    fold: [u8; 256],
+    matcher: AhoCorasick,
+}
+
+#[pymethods]
+impl UsageFilter {
+    #[new]
+    fn new(fold: &[u8], patterns: Vec<Vec<u8>>) -> PyResult<Self> {
+        let fold = fold
+            .try_into()
+            .map_err(|_| pyo3::exceptions::PyValueError::new_err("Invalid fold table"))?;
+        let matcher = AhoCorasick::new(patterns)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        Ok(Self { fold, matcher })
+    }
+
+    fn contains(&self, py: Python<'_>, raw: &[u8]) -> bool {
+        py.detach(|| {
+            let data: Vec<_> = raw.iter().map(|&b| self.fold[b as usize]).collect();
+            self.matcher.is_match(&data)
+        })
+    }
+}
+
+#[pyfunction]
+pub fn modules(
+    py: Python<'_>,
+    root: PathBuf,
+    excluded: HashSet<String>,
+    locked: HashSet<PathBuf>,
+    forms: bool,
+) -> PyResult<Vec<String>> {
+    py.detach(move || {
+        let mut folders = vec![root];
+        let mut paths = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if kind.is_symlink() {
+                    continue;
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if entry.metadata()?.file_attributes() & 0x400 != 0 {
+                        continue;
+                    }
+                }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if kind.is_dir() {
+                    if !excluded.contains(&name.to_lowercase()) && !locked.contains(&entry.path()) {
+                        folders.push(entry.path());
+                    }
+                } else if kind.is_file()
+                    && (name.to_ascii_lowercase().ends_with(".bsl")
+                        || (forms && name == "Form.xml"))
+                {
+                    paths.push(entry.path().to_string_lossy().into_owned());
+                }
+            }
+        }
+        Ok(paths)
+    })
+}
+
+// The reader has already performed universal newline translation and full
+// Unicode casefold. Casefold never introduces a line break.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split([
+        '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ])
+}
+
+#[pyfunction]
+pub fn code_matches(
+    py: Python<'_>,
+    original: &str,
+    folded: &str,
+    needle: &str,
+    count: usize,
+) -> Vec<(usize, String)> {
+    py.detach(|| {
+        if !folded.contains(needle) {
+            return Vec::new();
+        }
+        lines(folded)
+            .zip(lines(original))
+            .enumerate()
+            .filter(|(_, (line, _))| line.contains(needle))
+            .take(count)
+            .map(|(i, (_, line))| (i + 1, line.to_owned()))
+            .collect()
+    })
+}

@@ -1,0 +1,394 @@
+window.formElementsDraft = (() => {
+  const containers = new Set(["UsualGroup", "Page", "Table"]);
+  const button = $("addFormElement");
+  const owner = (t) => (t.n.kind === "Form" ? t.n.parent?.parent : null);
+
+  // Read the shared navigator branch, including attributes added after the form was opened.
+  function paths(t) {
+    const result = new Map(
+      Object.entries(t.doc.formPaths || {}).filter(([, item]) => !item.member),
+    );
+    function members(obj, prefix, table = "") {
+      for (const child of formObjectFields(obj)) {
+        const key = prefix + "." + child.label;
+        if (child.extensionOrigin && !Object.hasOwn(t.doc.formPaths || {}, key)) continue;
+        const collection = child.kind === "TabularSection";
+        result.set(key, {
+          title: child.synonym || child.label,
+          table,
+          kind: collection ? "Table" : child.dataType === "Булево" ? "CheckBoxField" : "InputField",
+        });
+        if (collection) members(child, key, key);
+      }
+    }
+    for (const attr of t.doc.nodes) {
+      if (attr.kind !== "Attribute" || attr.parent !== "0") continue;
+      members(formAttributeSource(t, attr), attr.name);
+    }
+    return result;
+  }
+
+  function snapshot(t) {
+    return {
+      doc: t.doc,
+      structure: t.structure,
+      ref: t.ref,
+      changes: { ...t.changes },
+      orders: t.orders,
+      removed: t.removed,
+      multi: t.multi,
+      anchor: t.anchor,
+      openFields: new Set(t.openFields),
+      collapsed: new Set(t.collapsed),
+    };
+  }
+  function restore(t, state) {
+    t.formMember = null;
+    t.orders = state.orders;
+    t.removed = state.removed;
+    t.multi = state.multi;
+    t.anchor = state.anchor;
+    t.openFields = new Set(state.openFields);
+    t.collapsed = new Set(state.collapsed);
+  }
+
+  async function preview(t, operation) {
+    if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
+      throw Error("Форма занята или недоступна для изменения");
+    const before = snapshot(t);
+    const { purpose, move, attribute, attributeType, removeAttribute, renameAttribute } = operation;
+    const step = { changes: before.changes, orders: t.orders, removed: t.removed, ...operation };
+    const structure = { formSteps: [...(t.structure?.formSteps || []), step] };
+    const card = tabs.find((tab) => tab.mode === "object" && tab.n === owner(t));
+    const ownerDraft = card?.structure;
+    const doc = await metadataTools.post("preview", {
+      path: t.path,
+      revision: t.revision,
+      structure,
+      ownerDraft,
+    });
+    if (
+      active !== t ||
+      t.doc !== before.doc ||
+      t.orders !== before.orders ||
+      t.removed !== before.removed ||
+      JSON.stringify(t.changes) !== JSON.stringify(before.changes) ||
+      ownerDraft !== card?.structure
+    )
+      throw Error("Форма изменилась. Повторите действие.");
+    step.previewRevision = doc.previewRevision;
+    // 跨组移动后所有位置地址都可能变化。使用表单内唯一的元素名称恢复选择。
+    const controls = new Map(doc.nodes.filter(n => n.orderGroup).map(n => [n.name, n]));
+    let selected;
+    if (move) selected = move.names.map(name => controls.get(name));
+    else if (attribute || attributeType || renameAttribute || removeAttribute) {
+      const table = (attribute || attributeType || renameAttribute)?.table;
+      const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
+      selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
+        : removeAttribute && !root ? doc.nodes[0] : root];
+    } else selected = [purpose ? doc.nodes[0] : controls.get(doc.addedElement)];
+    if (selected.some(n => !n)) throw Error("Элемент не найден в предпросмотре");
+    const node = selected[0];
+    if (operation.element?.kind === "PictureDecoration")
+      (t.pages.newPictures ??= new Set()).add(node.name);
+    const after = {
+      doc,
+      structure,
+      ref: node.id,
+      changes: {},
+      orders: {},
+      removed: [],
+      multi: selected.length > 1 ? new Set(selected.map(n => n.id)) : null,
+      anchor: node.id,
+      openFields: new Set(before.openFields),
+      collapsed: before.collapsed,
+    };
+    if (node.kind === "Column") after.openFields.add(node.parent);
+    if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.id);
+    t.history.push({ structure: true, before, after });
+    t.redo = [];
+    metadataTools.restore(t, after);
+    if (attribute || renameAttribute) {
+      t.dataPane = "Реквизиты";
+      t.dataQuery = "";
+    }
+    t.leftPane = "elements";
+    t.outlineQuery = $("filterOutline").value = "";
+    t.propQuery = $("filterProps").value = "";
+    mark(t);
+    paintDocument(t, true);
+    if (move) status("Перемещено элементов — " + selected.length + " · Ctrl+S");
+    else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · Ctrl+S");
+    else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
+    else if (attributeType) {
+      const missing = doc.nodes.flatMap(n => n.props)
+        .filter(p => p.key === "DataPath" && p.value.startsWith(node.name + ".") &&
+          Object.hasOwn(before.doc.formPaths, p.value) && !Object.hasOwn(doc.formPaths, p.value));
+      if (missing.length) status("У нового типа нет поля «" + missing[0].value + "». Проверьте привязки на форме.", true);
+      else status("Изменён тип реквизита «" + node.name + "» · Ctrl+S");
+    }
+    else if (attribute) status("Перетащите реквизит на форму или нажмите «Добавить элемент» · Ctrl+S");
+    else status(purpose ? "Изменён тип формы · Ctrl+S" : "Добавлен элемент «" + node.name + "» · Ctrl+S");
+  }
+  async function change(t, operation) {
+    if (t.previewing) throw Error("Подождите завершения предыдущей операции");
+    t.previewing = preview(t, operation);
+    try {
+      await t.previewing;
+    } finally {
+      t.previewing = null;
+    }
+  }
+
+  function placement(t, target, after = false, inside = false, parents = containers) {
+    if (!target || target.id === "0") return {};
+    if (inside) return { parent: target.name };
+    const parent = t.byId.get(target.parent);
+    if (!target.orderGroup || !(parent?.id === "0" || parents.has(parent?.kind))) return {};
+    const siblings = ordered(
+      t,
+      t.doc.nodes.filter((n) => n.orderGroup === target.orderGroup),
+      "id",
+    ).filter((n) => !t.removed.includes(n.id));
+    const next = siblings[siblings.indexOf(target) + Number(after)];
+    return { parent: parent.id === "0" ? "" : parent.name, before: next?.name };
+  }
+
+  $("addFormAttribute").onclick = () => metadataTools.add(active, "Attribute");
+
+  function changeAttribute(t, spec, editing) {
+    return change(t, editing ? { attributeType: spec } : { attribute: spec });
+  }
+
+  function renameAttribute(t, node) {
+    const table = node.kind === "Column" ? t.byId.get(node.parent).name : undefined;
+    projects.modal("Переименовать " + (table ? "колонку" : "реквизит формы"),
+      '<label class="wsField"><span>Имя</span><span class="wsInput"><input id="formAttributeName" required maxlength="80"></span></label>' +
+      '<p>Пути к данным на форме обновятся. Обращения в модуле нужно проверить отдельно.</p>',
+      "Переименовать", async () => {
+        const newName = $("formAttributeName").value.trim();
+        if (newName !== node.name) await change(t, { renameAttribute: { name: node.name, table, newName } });
+      });
+    $("formAttributeName").value = node.name;
+    $("formAttributeName").select();
+  }
+
+  function open(t, selected) {
+    if (active !== t || button.hidden || button.disabled || t.saving || t.previewing) return;
+    const current = t.byId.get(t.ref);
+    const kinds = t.doc.formElementKinds;
+    if (!kinds || t.formMember || current?.kind === "Attribute" || current?.kind === "Column")
+      return openByPath(t);
+    const inside = !!kinds[current?.kind]?.length;
+    const parent = inside ? current : current?.orderGroup && t.byId.get(current.parent);
+    const host = parent || t.byId.get("0");
+    const allowed = kinds[host.kind];
+    if (!allowed?.length || host.support === 0)
+      return status("В выбранную группу нельзя добавить элемент.", true);
+    const place = placement(t, current, true, inside, new Set(Object.keys(kinds)));
+    const byPath = host.id === "0" || containers.has(host.kind)
+      ? kind => openByPath(t, () => open(t, kind)) : null;
+    const tables = t.doc.nodes.filter(n => n.kind === "Table" && !t.removed.includes(n.id)).map(n => n.name);
+    window.chooseFormElementKind(allowed, spec => change(t, { element: {...spec, ...place} }), byPath, selected, tables);
+  }
+
+  function openByPath(t, back) {
+    const choices = paths(t);
+    const current = t.byId.get(t.ref);
+    const place = placement(t, current, true, containers.has(current?.kind));
+    const field = (label, id, attrs = "") =>
+      '<label class="wsField"><span>' +
+      label +
+      '</span><span class="wsInput"><input autocomplete="off" id="' +
+      id +
+      '" ' +
+      attrs +
+      "></span></label>";
+    const select = (label, id) =>
+      '<label class="wsField"><span>' + label + '</span><select id="' + id + '"></select></label>';
+    const value = (id) => $(id).value.trim();
+    projects.modal(
+      "Добавить элемент",
+      '<div id="newElementEditor"><div class="wsField"><label for="newDataPath">Путь к данным</label>' +
+        '<div class="wsInput"><input required autocomplete="off" id="newDataPath" placeholder="Выберите или введите путь">' +
+        '<button type="button" id="chooseDataPath" aria-label="Выбрать путь к данным" aria-controls="newPathOptions" aria-expanded="false">' +
+        icon("chevron-down") +
+        "</button></div></div>" +
+        '<select hidden size="6" id="newPathOptions" aria-label="Доступные пути к данным"></select>' +
+        select("Вид элемента", "newElementKind") +
+        field("Имя", "newElementName", 'maxlength="80" placeholder="Автоматически"') +
+        field("Заголовок", "newElementTitle", 'placeholder="По реквизиту"') +
+        select("Расположение", "newElementParent") +
+        "</div>",
+      "Добавить",
+      async () => {
+        const parent = value("newElementParent");
+        const element = {
+          dataPath: value("newElementKind") === "UsualGroup" ? "" : value("newDataPath"),
+          name: value("newElementName"),
+          title: value("newElementTitle"),
+          kind: value("newElementKind"),
+          parent,
+          before: parent === (place.parent || "") ? place.before : undefined,
+        };
+        await change(t, { element });
+      },
+      back,
+    );
+    const options = $("newPathOptions");
+    const picker = $("chooseDataPath");
+    const parent = $("newElementParent");
+    parent.add(new Option("Форма", ""));
+    for (const node of t.doc.nodes)
+      if (containers.has(node.kind) && node.support && node.orderGroup && !t.removed.includes(node.id))
+        parent.add(new Option(node.name, node.name));
+    parent.value = place.parent || "";
+    const input = $("newDataPath");
+    const kind = $("newElementKind");
+    if (t.formMember && choices.has(t.formMember.path)) input.value = t.formMember.path;
+    else if (current?.kind === "Column") {
+      const path = t.byId.get(current.parent)?.name + "." + current.name;
+      if (choices.has(path)) input.value = path;
+    } else if (current?.kind === "Attribute" && current.parent === "0" && choices.has(current.name))
+      input.value = current.name;
+    kind.onchange = () => {
+      const group = kind.value === "UsualGroup";
+      $("wsError").textContent = "";
+      for (const option of parent.options) {
+        const table = t.doc.nodes.some(n => n.kind === "Table" && n.name === option.value);
+        option.disabled = group && table;
+      }
+      input.closest(".wsField").hidden = group;
+      input.disabled = group;
+      $("newElementName").required = group;
+      if (!group) {
+        const previous = kind.value;
+        sync();
+        kind.value = previous;
+        return;
+      }
+      display(false);
+      $("newElementName").placeholder = "Имя группы";
+      $("newElementTitle").placeholder = "По имени группы";
+      if (t.doc.nodes.some(n => n.name === parent.value && n.kind === "Table")) parent.value = "";
+      $("newElementName").focus();
+    };
+    function sync() {
+      $("wsError").textContent = "";
+      const entry = choices.get(input.value.trim());
+      kind.replaceChildren(new Option("Автоматически", ""));
+      if (entry?.kind === "Table") kind.add(new Option("Таблица", "Table"));
+      else {
+        kind.add(new Option("Поле ввода", "InputField"));
+        kind.add(new Option("Поле надписи", "LabelField"));
+        if (!entry || entry.kind === "CheckBoxField")
+          kind.add(new Option("Поле флажка", "CheckBoxField"));
+      }
+      kind.add(new Option("Обычная группа", "UsualGroup"));
+      $("newElementName").placeholder = entry ? input.value.split(".").at(-1) : "Автоматически";
+      $("newElementTitle").placeholder = entry?.title || "По реквизиту";
+      if (entry?.table) {
+        const table = t.doc.nodes.find(
+          (n) =>
+            n.kind === "Table" &&
+            !t.removed.includes(n.id) &&
+            formProp(t, n, "DataPath") === entry.table,
+        );
+        if (table) parent.value = table.name;
+      } else if (entry && t.doc.nodes.some((n) => n.kind === "Table" && n.name === parent.value))
+        parent.value = "";
+    }
+    function display(show, search = "") {
+      picker.setAttribute("aria-expanded", String(show));
+      options.hidden = !show;
+      if (!show) return;
+      options.replaceChildren();
+      for (const [path, info] of choices) {
+        if (!normalized(path + " " + info.title).includes(normalized(search))) continue;
+        const label =
+          info.title && info.title !== path.split(".").at(-1) ? path + " · " + info.title : path;
+        options.add(new Option(label, path, false, input.value === path));
+      }
+      if (!options.length) {
+        const empty = new Option("Нет подходящих реквизитов", "");
+        empty.disabled = true;
+        options.add(empty);
+      }
+    }
+    function choose() {
+      if (!options.value) return;
+      input.value = options.value;
+      display(false);
+      sync();
+      input.focus();
+    }
+    picker.onclick = () => {
+      display(options.hidden);
+      input.focus();
+      input.select();
+    };
+    options.onclick = (e) => {
+      if (e.target.tagName === "OPTION") choose();
+    };
+    options.onkeydown = input.onkeydown = (e) => {
+      if (e.key === "Escape" && !options.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        display(false);
+        input.focus();
+      } else if (e.key === "ArrowDown" && e.target === input) {
+        e.preventDefault();
+        if (options.hidden) display(true);
+        if (options.selectedIndex === -1) options.selectedIndex = 0;
+        options.focus();
+      } else if (e.key === "Enter" && !options.hidden && options.value) {
+        e.preventDefault();
+        choose();
+      }
+    };
+    input.oninput = () => {
+      sync();
+      display(!choices.has(input.value.trim()), input.value.trim());
+    };
+    $("newElementEditor").oninput = () => {
+      $("wsError").textContent = "";
+    };
+    $("newElementEditor").onfocusin = (e) => {
+      if (![options, input, picker].includes(e.target)) display(false);
+    };
+    sync();
+    input.focus();
+  }
+
+  function drop(t, dataPath, target, after, inside) {
+    const position = placement(t, target, after, inside);
+    change(t, { element: { dataPath, ...position } }).catch((err) => status(err.message, true));
+  }
+  function move(t, refs, source, target, after, inside) {
+    const names = [source.name, ...[...refs].filter(id => id !== source.id).map(id => t.byId.get(id).name)];
+    const position = placement(t, target, after, inside);
+    change(t, { move: { names, ...position } }).catch((err) => status(err.message, true));
+  }
+  button.onclick = () => open(active);
+  document.addEventListener("keydown", (e) => {
+    if (
+      active?.mode !== "form" ||
+      !active.ready ||
+      e.key !== "Insert" ||
+      e.repeat ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.shiftKey ||
+      e.metaKey ||
+      document.querySelector("dialog[open]") ||
+      e.target.closest("input,textarea,select,[contenteditable]")
+    )
+      return;
+    e.preventDefault();
+    $("context").hidden = true;
+    open(active);
+  });
+  return { open, restore, drop, move, paths, changeAttribute, renameAttribute,
+    removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
+    changePurpose: (t, purpose) => change(t, { purpose }) };
+})();

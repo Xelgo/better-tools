@@ -1,0 +1,11 @@
+{
+  "name": "superpowers",
+  "version": "5.1.0",
+  "description": "Planning, TDD, debugging, and delivery workflows for coding agents.",
+  "author": {
+    "name": "Jesse Vincent",
+    "email": "jesse@fsck.com"
+  },
+  "license": "MIT",
+  "skills": "skills"
+}

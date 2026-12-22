@@ -1,0 +1,1230 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>better tools</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="brand/better-tools.svg" type="image/svg+xml" />
+    <link href="ide.css" rel="stylesheet" />
+    <link href="projects.css" rel="stylesheet" />
+    <link href="processes.css" rel="stylesheet" />
+    <link href="git.css" rel="stylesheet" />
+    <link href="debugger.css" rel="stylesheet" />
+    <link href="eventLog.css" rel="stylesheet" />
+    <link href="projectAssistant.css" rel="stylesheet" />
+    <link href="workspace.css" rel="stylesheet" />
+    <link href="objectEditor.css" rel="stylesheet" />
+    <link href="scheduledJobs.css" rel="stylesheet" />
+    <link href="pictures.css" rel="stylesheet" />
+    <link href="objectData.css" rel="stylesheet" />
+    <link href="tabs.css" rel="stylesheet" />
+    <link href="query.css" rel="stylesheet" />
+    <link href="diagnostics.css" rel="stylesheet" />
+    <link href="format.css" rel="stylesheet" />
+    <link href="support.css" rel="stylesheet" />
+    <link href="merge.css" rel="stylesheet" />
+    <link href="moduleMerge.css" rel="stylesheet" />
+    <link href="metadata.css" rel="stylesheet" />
+    <link href="formElementKinds.css" rel="stylesheet" />
+    <link href="dataTypes.css" rel="stylesheet" />
+    <link href="attributeRemoval.css" rel="stylesheet" />
+    <link href="sheet.css" rel="stylesheet" />
+    <link href="rights.css" rel="stylesheet" />
+    <link href="predefined.css" rel="stylesheet" />
+    <link href="exchange.css" rel="stylesheet" />
+    <link href="xdto.css" rel="stylesheet" />
+    <link href="panels.css" rel="stylesheet" />
+    <link href="syntaxHelp.css" rel="stylesheet" />
+  </head>
+  <body>
+    <header>
+      <button id="sidebar" title="Панель метаданных (Ctrl+B)" data-icon="panel-left"></button>
+      <b class="brand"><img src="brand/better-tools.svg" width="28" height="28" alt="" />better <span>tools</span></b>
+      <span class="sep"></span><span id="name">Открытие рабочей области…</span
+      ><span id="version"></span>
+      <button id="supportButton" disabled title="Настроить поддержку конфигурации"></button>
+      <div class="fill"></div>
+      <button id="dbgMenuButton" popovertarget="dbgMenu" hidden>Отладка</button>
+      <div id="perspective" role="group" aria-label="Перспектива">
+        <button value="development" title="Разработка" aria-label="Разработка" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" fill="#f6faff" stroke="#90a6b9" stroke-width="1.2"/>
+            <path d="M5 9h2.5v6.5M18.5 8.5h-5a3.5 3.5 0 0 0 0 7h5" stroke="#d9232a" stroke-width="2.2"/>
+          </svg>
+        </button>
+        <button value="debug" title="Отладка" aria-label="Отладка" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor">
+            <path d="m9 5-2-2m8 2 2-2M7 10 3 7m14 3 4-3M6 14H2m16 0h4M7 17l-4 3m14-3 4 3"/>
+            <path d="M8 9a4 4 0 0 1 8 0" fill="#62cfb5"/>
+            <rect x="6" y="9" width="12" height="12" rx="5" fill="#32b698"/>
+            <path d="M12 10v10M7 11h10"/>
+          </svg>
+        </button>
+        <button value="git" title="Гит" aria-label="Гит" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="1.3">
+            <path d="M2 18V5a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11Z" fill="#ffd56c" stroke="#bf821d"/>
+            <path d="M2 18 4 9h18l-2 10H3Z" fill="#ffe597" stroke="#bf821d"/>
+            <rect x="6" y="11" width="17" height="11" rx="2" fill="#3070b5" stroke="var(--bg)"/>
+            <path d="M13 14h-3v5h3v-2h-1m3 2v-5m2 0h4m-2 0v5" stroke="#fff" stroke-width="1.2"/>
+          </svg>
+        </button>
+      </div>
+      <button id="undoDraft" disabled title="Отменить правку" data-icon="undo-2"></button>
+      <button id="redoDraft" disabled title="Повторить" data-icon="redo-2"></button>
+      <button id="save" disabled title="Сохранить текущую вкладку (Ctrl+S)">
+        <span data-icon="save"></span>Сохранить
+      </button>
+      <button
+        id="panelToggle"
+        title="Свойства или структура модуля (F4)"
+        data-icon="panel-right"
+      ></button>
+      <button id="syntaxButton" data-icon="book-open" title="Синтакс-помощник (Ctrl+F1)" aria-label="Синтакс-помощник"></button>
+      <button id="theme" data-icon="moon" title="Сменить тему"></button>
+    </header>
+    <div id="gitBar" class="gitRow" hidden>
+      <select id="gitProject" aria-label="Проект Git"></select>
+      <button id="gitConnect" hidden>Подключить к Git…</button>
+      <button id="gitRefresh" title="Обновить состояние Git" data-icon="refresh-cw"></button>
+      <select id="gitBranch" aria-label="Переключить ветку"></select>
+      <button id="gitCreate" title="Создать ветку">Новая ветка…</button>
+      <select id="gitAction" aria-label="Операции Git">
+        <option value="">Операции Git…</option>
+        <optgroup label="Обмен">
+          <option value="fetch">Получить изменения (fetch)</option>
+          <option value="pull">Получить и обновить (pull --ff-only)</option>
+          <option value="push">Отправить ветку (push)</option>
+          <option value="pushBranch">Отправить в указанную ветку…</option>
+          <option value="remoteAdd">Добавить удалённый репозиторий…</option>
+        </optgroup>
+        <optgroup label="Спрятанные изменения">
+          <option value="stash">Спрятать изменения (stash)</option>
+          <option value="stashApply">Применить сохранённые…</option>
+          <option value="stashDrop">Удалить сохранённые…</option>
+        </optgroup>
+        <optgroup label="Ветки и коммиты">
+          <option value="deleteBranch">Удалить ветку…</option>
+          <option value="merge">Слить (merge)…</option>
+          <option value="mergeAbort">Отменить слияние</option>
+          <option value="rebase">Перебазировать (rebase)…</option>
+          <option value="rebaseContinue">Продолжить перебазирование</option>
+          <option value="rebaseAbort">Отменить перебазирование</option>
+          <option value="reset">Сбросить ветку и индекс (reset --mixed)…</option>
+        </optgroup>
+        <optgroup label="Рабочие файлы">
+          <option value="patch">Сохранить патч от HEAD</option>
+          <option value="apply">Применить патч…</option>
+          <option value="ignore">Добавить файл в .gitignore</option>
+          <option value="sync">Синхронизировать рабочую область</option>
+          <option value="disconnect">Отключить Git для проекта</option>
+        </optgroup>
+      </select>
+      <select id="gitPanels" aria-label="Показать панель Git">
+        <option value="">Панели…</option>
+        <option value="gitChanges">Изменения</option>
+        <option value="gitHistory">История</option>
+        <option value="gitDiff">Сравнение</option>
+      </select>
+      <span id="gitStatus" role="status"></span>
+    </div>
+    <main>
+      <div data-dock-edge="top"><div class="dock"></div><div class="dockGrip"></div></div>
+      <div id="middle">
+        <div data-dock-edge="left">
+          <div class="dock">
+            <aside id="navigator">
+              <div class="bar">
+                <b>Навигатор</b>
+                <button id="addProject" title="Подключить проект" aria-label="Подключить проект" data-icon="folder-plus"></button>
+                <div class="fill"></div>
+                <button id="createObject" title="Создать объект метаданных" aria-label="Создать объект метаданных" data-icon="plus"></button>
+                <button id="config" title="Свойства конфигурации" data-icon="settings-2"></button>
+                <button id="subsystems" title="Отбор по подсистемам" data-icon="list-filter"></button>
+                <button id="collapse" title="Свернуть все" data-icon="fold-vertical"></button>
+                <button id="reload" title="Перечитать выгрузку" data-icon="refresh-cw"></button>
+              </div>
+              <div class="search">
+                <span data-icon="search"></span
+                ><input
+                  id="filter"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls="treeHints"
+                  aria-keyshortcuts="Control+Space"
+                  title="Тип.Имя · Подсказки по метаданным (Ctrl+Space)"
+                  spellcheck="false"
+                  autocomplete="off"
+                  placeholder="Найти объект"
+                  aria-label="Найти объект"
+                /><kbd>Ctrl P</kbd><button id="clear" title="Очистить" data-icon="x" hidden></button>
+              </div>
+              <div id="treeHints" role="listbox" aria-label="Подсказки по метаданным" popover="manual"></div>
+              <button id="clearSub" hidden></button>
+              <div id="projectAssistant" hidden></div>
+              <div id="tree" role="tree" aria-label="Метаданные" tabindex="0"></div>
+              <div class="foot" id="total"></div>
+            </aside>
+          </div>
+          <div id="grip" class="dockGrip"></div>
+        </div>
+        <section>
+          <div id="tabBar">
+            <button id="gitDiffTab" aria-controls="gitDiff" aria-pressed="false" hidden>
+              <span data-icon="git-compare"></span>Сравнение Git
+            </button>
+            <div id="tabs" role="tablist" aria-label="Документы">
+              <div id="pinnedTabs" class="tabLane"></div>
+              <div id="looseTabs" class="tabLane"></div>
+            </div>
+            <button id="tabListButton" data-icon="chevron-down" title="Все открытые вкладки" aria-label="Все открытые вкладки" aria-haspopup="dialog" aria-expanded="false"></button>
+            <button id="tabActions" data-icon="ellipsis" title="Действия с вкладками" aria-label="Действия с вкладками" aria-haspopup="menu" aria-expanded="false"></button>
+          </div>
+          <div id="gitDiff" class="gitBody" role="region" aria-label="Сравнение Git" hidden>
+            <div class="gitRow">
+              <input id="gitPath" placeholder="Файл проекта" aria-label="Путь от корня проекта">
+              <select id="gitSource" aria-label="Версия для сравнения или замены">
+                <option value="HEAD">HEAD</option>
+                <option value=":index">Индекс</option>
+                <option value=":staged">Индекс относительно HEAD</option>
+                <option value="HEAD~1">Предыдущая ревизия</option>
+                <option value="custom">Ветка, метка или коммит…</option>
+                <option value="file">Другой файл…</option>
+              </select>
+              <input id="gitRef" list="gitRefs" placeholder="Ссылка или хеш" aria-label="Ссылка или хеш" hidden>
+              <datalist id="gitRefs"></datalist>
+              <button id="gitCompare">Сравнить</button>
+              <button id="gitRestore">Заменить…</button>
+            </div>
+            <div id="gitConflict" class="gitRow" hidden>
+              Конфликт
+              <button id="gitOurs">Взять нашу версию</button>
+              <button id="gitTheirs">Взять другую версию</button>
+              <span>Проверьте результат и добавьте файл в индекс.</span>
+            </div>
+            <div id="gitHint">
+              <span data-icon="git-compare"></span>
+              <strong id="gitHintTitle"></strong>
+              <span id="gitHintText"></span>
+              <div class="gitRow">
+                <button id="gitShowChanges"><span data-icon="list"></span>Изменения</button>
+                <button id="gitShowHistory"><span data-icon="history"></span>История</button>
+              </div>
+            </div>
+            <pre id="gitPatch" tabindex="0"></pre>
+          </div>
+          <div id="tools">
+            <div id="crumbs"></div>
+            <div class="fill"></div>
+            <button
+              id="locate"
+              title="Показать в дереве (Ctrl+Alt+T)"
+              data-icon="locate-fixed"
+            ></button>
+            <button id="formEvents" hidden>События…</button>
+            <button id="bindCommand" hidden>Привязать команду…</button>
+            <button id="placeFormFields" hidden>Добавить поля…</button>
+            <button id="formPurpose" hidden>Тип формы…</button>
+            <button id="formDescriptor" hidden>Описание</button>
+            <button id="raw" hidden>XML</button>
+            <select id="methods" aria-label="Перейти к процедуре или функции" title="Перейти к процедуре или функции" hidden></select>
+            <button id="find" title="Найти (Ctrl+F)" data-icon="search"></button>
+          </div>
+          <div id="work">
+            <div id="editor"></div>
+            <div id="rights" hidden></div>
+            <div id="exchange" hidden></div>
+            <div id="xdto" hidden></div>
+            <div id="predefined" hidden>
+              <div class="preBar">
+                <button id="preAdd" title="Добавить элемент (Insert)"><span data-icon="circle-plus"></span>Элемент</button>
+                <button id="preGroup" title="Добавить группу (Ctrl+Insert)"><span data-icon="folder-plus"></span>Группа</button>
+                <span class="sep"></span>
+                <button id="preEdit" title="Изменить (F2)" data-icon="pencil"></button>
+                <button id="preDelete" title="Удалить (Delete)" data-icon="trash-2"></button>
+                <span class="fill"></span>
+                <span id="preCount"></span>
+                <button id="preExpand" title="Развернуть все" data-icon="unfold-vertical"></button>
+                <button id="preCollapse" title="Свернуть все" data-icon="fold-vertical"></button>
+              </div>
+              <label class="preFind"><span data-icon="search"></span>
+                <input id="preSearch" type="search" placeholder="Поиск по имени, коду и наименованию" aria-label="Поиск в предопределённых данных"/>
+                <kbd>Ctrl F</kbd>
+              </label>
+              <div id="preGrid" tabindex="0" role="treegrid" aria-label="Предопределённые данные">
+                <div class="preLine preHead" role="row">
+                  <span role="columnheader">Имя</span><span role="columnheader">Код</span><span role="columnheader">Наименование</span>
+                </div>
+                <div id="preRows" role="rowgroup"></div>
+                <div id="preEmpty"></div>
+              </div>
+            </div>
+            <div id="dcs" hidden style="flex:1;min-width:0;min-height:0"></div>
+            <div id="sheet" hidden>
+              <div class="sheetBar">
+                <select id="sheetArea" aria-label="Перейти к области"></select>
+                <button id="sheetRename" title="Переименовать область" data-icon="pencil"></button>
+                <span class="sep"></span>
+                <input id="sheetSize" type="number" title="Размер шрифта" aria-label="Размер шрифта" min="1" max="200"/>
+                <button id="sheetBold" data-icon="bold" title="Полужирный"></button>
+                <button id="sheetItalic" data-icon="italic" title="Курсив"></button>
+                <button id="sheetUnderline" data-icon="underline" title="Подчёркнутый"></button>
+                <span class="sep"></span>
+                <button id="sheetLeft" data-icon="align-left" title="Слева"></button>
+                <button id="sheetCenter" data-icon="align-center" title="По центру"></button>
+                <button id="sheetRight" data-icon="align-right" title="Справа"></button>
+                <button id="sheetWrap" data-icon="wrap-text" title="Переносить текст"></button>
+                <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
+                <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
+                <button id="sheetProps" data-icon="table-properties" title="Размеры и расшифровка"></button>
+                <div class="fill"></div>
+                <input id="sheetSearch" type="search" placeholder="Найти в макете" aria-label="Найти в макете"/>
+                <button id="sheetNext" data-icon="arrow-down" title="Найти далее (Enter)"></button>
+                <select id="sheetZoom" aria-label="Масштаб">
+                  <option value="fit">По ширине</option><option value="whole">Весь макет</option>
+                  <option value="50">50%</option>
+                  <option value="65">65%</option><option value="75">75%</option>
+                  <option value="85">85%</option><option value="100">100%</option>
+                  <option value="125">125%</option><option value="150">150%</option><option value="200">200%</option>
+                </select>
+              </div>
+              <div class="sheetBar">
+                <output id="sheetAddress"></output>
+                <select id="sheetType" aria-label="Заполнение">
+                  <option value="Text">Текст</option><option value="Parameter">Параметр</option>
+                  <option value="Template">Шаблон</option>
+                </select>
+                <textarea id="sheetValue" aria-label="Значение ячейки" rows="1" spellcheck="false"></textarea>
+                <span id="sheetLock" hidden></span>
+              </div>
+              <div id="sheetViewport" tabindex="0" aria-label="Табличный документ">
+                <div id="sheetGrid" role="grid"></div>
+              </div>
+            </div>
+            <div id="structure" hidden>
+              <div id="objectPage" hidden></div>
+              <div id="elementsPane">
+              <div class="outlineBar">
+                <b id="outlineTitle">Состав</b>
+                <input
+                  id="filterOutline"
+                  type="search"
+                  placeholder="Найти в составе"
+                  aria-label="Найти в составе"
+                />
+                <button id="addField" title="Добавить в состав объекта" aria-label="Добавить в состав объекта" data-icon="plus" hidden></button>
+                <button id="addFormElement" hidden title="Добавить элемент… (Insert)" aria-label="Добавить элемент" data-icon="plus"></button>
+                <button id="removeAttribute" hidden title="Удалить реквизит объекта… (Delete)" aria-label="Удалить реквизит объекта" data-icon="trash-2"></button>
+                <button id="removeFormElement" hidden title="Удалить с формы (Delete)" aria-label="Удалить с формы" data-icon="trash-2"></button>
+                <button id="moveUp" title="Переместить выше" data-icon="arrow-up"></button>
+                <button id="moveDown" title="Переместить ниже" data-icon="arrow-down"></button>
+                <button id="changedFormOnly" hidden title="Показать только изменённые объекты" aria-label="Показать только изменённые объекты" aria-pressed="false" data-icon="list-filter"></button>
+                <button id="refreshExtensionForm" hidden title="Обновить форму" aria-label="Обновить форму" data-icon="refresh-cw"></button>
+                <button id="sortFields" title="По алфавиту" aria-pressed="false" data-icon="arrow-down-a-z" hidden></button>
+                <button id="foldOutline" title="Свернуть группы" data-icon="fold-vertical"></button>
+                <button
+                  id="layoutToggle"
+                  title="Свернуть или развернуть состав формы"
+                  data-icon="panel-top"
+                ></button>
+              </div>
+              <div id="extensionFormStatus" role="status" hidden></div>
+              <div id="outline"></div>
+              <div class="formStrip" id="elementTabs" role="tablist" aria-label="Структура формы">
+                <button role="tab" data-pane="elements"><span data-icon="list-tree"></span>Элементы</button>
+                <button role="tab" data-pane="interface"><span data-icon="panels-top-left"></span>Командный интерфейс</button>
+              </div>
+              </div>
+              <div id="fieldsDivider" class="fieldsHandle" role="separator" aria-label="Ширина реквизитов" aria-orientation="vertical" tabindex="0" hidden></div>
+              <div id="objectOtherFields" hidden>
+                <div id="standardArea" class="fieldsArea">
+                  <button id="standardToggle" class="fieldsTitle" aria-expanded="true" aria-controls="standardTree">
+                    <span data-icon="chevron-down"></span>Стандартные реквизиты
+                  </button>
+                  <div id="standardTree" aria-label="Стандартные реквизиты"></div>
+                </div>
+                <div id="commonDivider" class="fieldsHandle" role="separator" aria-label="Высота стандартных реквизитов" aria-orientation="horizontal" tabindex="0"></div>
+                <div id="commonArea" class="fieldsArea">
+                  <button id="commonToggle" class="fieldsTitle" aria-expanded="true" aria-controls="commonList">
+                    <span data-icon="chevron-down"></span>Общие реквизиты
+                  </button>
+                  <div id="commonList" aria-label="Общие реквизиты"></div>
+                </div>
+              </div>
+              <div id="formDivider" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ширина дерева элементов"></div>
+              <div id="dataPane">
+                <div class="outlineBar">
+                  <b id="dataTitle">Реквизиты</b>
+                  <button id="addFormAttribute" hidden data-icon="plus" title="Добавить реквизит формы…" aria-label="Добавить реквизит формы"></button>
+                  <button id="editFormAttribute" hidden data-icon="pencil" title="Изменить тип реквизита формы…" aria-label="Изменить тип реквизита формы"></button>
+                  <input id="dataFilter" type="search" placeholder="Найти по имени или типу" aria-label="Фильтр данных формы"/>
+                  <button id="formProperties" data-icon="settings-2" title="Свойства выделенного элемента (F4)"></button>
+                </div>
+                <div id="formData"></div>
+                <div class="formStrip" id="dataTabs" role="tablist" aria-label="Данные формы">
+                  <button role="tab" data-pane="Реквизиты"><span data-kind-icon="Attribute"></span>Реквизиты</button>
+                  <button role="tab" data-pane="Команды"><span data-kind-icon="Command"></span>Команды</button>
+                  <button role="tab" data-pane="Параметры"><span data-kind-icon="Parameter"></span>Параметры</button>
+                </div>
+              </div>
+            </div>
+            <div id="splitter" hidden></div>
+            <div id="preview" hidden></div>
+            <div id="notice" hidden></div>
+          </div>
+          <div id="objectModes" hidden>
+            <div id="objectTabs" class="formStrip" role="tablist" aria-label="Разделы объекта"></div>
+            <label title="Все разделы" id="objectMore"><span data-icon="chevrons-right"></span>
+              <select id="objectSections" aria-label="Все разделы объекта"></select>
+            </label>
+          </div>
+          <div id="formModes" class="formStrip" role="tablist" aria-label="Режим формы" hidden>
+            <button id="formDesign" role="tab"><span data-kind-icon="Form"></span>Форма</button>
+            <button id="formModule" role="tab"><span data-kind-icon="bsl"></span>Модуль</button>
+          </div>
+        </section>
+        <div data-dock-edge="right">
+          <div id="inspectorGrip" class="dockGrip"></div>
+            <div class="dock">
+              <div id="dbgWatchPanel" class="wsColumn dbgPanel" role="region" aria-label="Табло" hidden>
+                <div class="wsBar"><strong>Табло</strong><div class="fill"></div>
+                  <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+                </div>
+                <form id="dbgWatch">
+                  <input id="dbgExpression" aria-label="Выражение" placeholder="Выражение BSL" autocomplete="off">
+                  <button title="Вычисляется при каждой остановке. Вызовы могут изменить данные.">Добавить</button>
+                </form>
+                <div class="dbgBody" data-debug="watch"></div>
+              </div>
+              <div id="dbgCollections" class="wsColumn dbgPanel" role="region" aria-label="Просмотр коллекций" hidden>
+                <div class="wsBar"><strong>Просмотр коллекций</strong><div class="fill"></div>
+                  <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+                </div>
+                <div class="dbgBody" data-debug="collections"></div>
+              </div>
+              <div id="inspector" hidden>
+              <div class="bar">
+                <b id="panelTitle">Свойства</b>
+                <div class="fill"></div>
+                <button id="foldMethods" title="Свернуть все группы" data-icon="fold-vertical" hidden></button>
+                <button id="changedPropsOnly" title="Показать только изменённые свойства"
+                  aria-label="Показать только изменённые свойства" data-icon="filter" aria-pressed="false" hidden></button>
+                <button
+                  id="sortProps"
+                  title="По алфавиту или по группам"
+                  data-icon="arrow-down-a-z"
+                ></button>
+                <button id="closePanel" title="Скрыть панель" data-icon="x"></button>
+              </div>
+              <div id="subject"></div>
+              <div class="search">
+                <span data-icon="search"></span
+                ><input
+                  type="search"
+                  id="filterProps"
+                  placeholder="Найти свойство"
+                  aria-label="Фильтр панели"
+                />
+              </div>
+              <div id="palette"></div>
+              <div id="propHelp"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-dock-edge="bottom">
+        <div id="wsResize" class="dockGrip"></div>
+        <div class="dock">
+          <div id="problems" role="region" aria-label="Проблемы BSL" hidden>
+            <div class="problemTools">
+              <b>Проблемы BSL</b>
+              <span id="problemTotal"></span>
+              <button id="checkProject" disabled>Проверить проект</button>
+              <span id="projectProgress">Открытые модули</span>
+              <div class="fill"></div>
+              <label class="search">
+                <span data-icon="search"></span>
+                <input type="search" id="problemSearch" placeholder="Поиск…" aria-label="Поиск по проблемам" />
+              </label>
+              <button id="problemGroup" title="Группировать по критичности" aria-pressed="true" data-icon="layers"></button>
+              <button id="problemFold" title="Свернуть всё" data-icon="list-collapse"></button>
+              <button id="problemFilter" title="Настройки отбора" aria-haspopup="dialog">
+                <span data-icon="filter"></span><span id="problemScope">Текущий проект</span>
+              </button>
+              <button id="closeProblems" title="Закрыть (Ctrl+Shift+M)" data-icon="x"></button>
+            </div>
+            <div class="problemColumns"><span>Описание</span><span>Положение</span><span>Код проверки</span></div>
+            <div id="problemList"></div>
+          </div>
+          <div id="wsPanel" class="wsColumn" hidden>
+            <div class="wsBar"><strong>Приложения</strong><span id="wsOwner"></span>
+              <div class="fill"></div>
+              <button id="wsLaunch" title="Запустить приложение по умолчанию" data-icon="play"></button>
+              <button id="wsDebug" title="Запустить с отладкой" data-icon="bug"></button>
+              <button id="wsAdd" title="Привязать базу" data-icon="plus"></button>
+              <button id="wsCloseApps" title="Скрыть приложения" data-icon="x"></button>
+            </div>
+            <div id="wsApps" class="wsList"></div>
+          </div>
+          <div id="processes" class="wsColumn" role="region" aria-label="Процессы" hidden>
+            <div class="wsBar"><strong>Процессы</strong>
+              <div class="fill"></div>
+              <button id="processMessages" title="Открыть сообщения платформы" hidden><span data-icon="logs"></span>Сообщения</button>
+              <button id="closeProcesses" title="Скрыть процессы" aria-label="Скрыть процессы" data-icon="x"></button>
+            </div>
+            <div id="processEmpty">Нет запущенных процессов</div>
+            <div id="processBody" hidden>
+              <div id="processChains" role="group" aria-label="Операции"></div>
+              <div id="processDetails" hidden>
+                <div id="processSummary">
+                  <div class="processLine">
+                    <progress id="processBar" aria-label="Выполнение по этапам"></progress>
+                    <span id="processCount"></span>
+                  </div>
+                  <div id="processError" hidden></div>
+                  <button id="processSessions" hidden></button>
+                </div>
+                <div id="processHistory" tabindex="0" aria-label="Этапы и коды возврата">
+                  <div class="processRow processHead"><span>Этап и команда</span><span>Время</span><span>Код возврата</span></div>
+                  <div id="processSteps"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="dbgTargets" class="wsColumn dbgPanel" role="region" aria-label="Предметы отладки" hidden>
+            <div class="wsBar"><strong>Предметы отладки</strong><div class="fill"></div>
+              <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="dbgBody" data-debug="targets"></div>
+          </div>
+          <div id="dbgPoints" class="wsColumn dbgPanel" role="region" aria-label="Точки останова" hidden>
+            <div class="wsBar"><strong>Точки останова</strong><div class="fill"></div>
+              <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="dbgBody" data-debug="points"></div>
+          </div>
+          <div id="dbgStack" class="wsColumn dbgPanel" role="region" aria-label="Стек вызовов" hidden>
+            <div class="wsBar"><strong>Стек вызовов</strong><div class="fill"></div>
+              <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="dbgBody" data-debug="stack"></div>
+          </div>
+          <div id="dbgLocals" class="wsColumn dbgPanel" role="region" aria-label="Локальные переменные" hidden>
+            <div class="wsBar"><strong>Локальные переменные</strong><div class="fill"></div>
+              <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="dbgBody" data-debug="locals"></div>
+          </div>
+          <div id="dbgMeasurePanel" class="wsColumn dbgPanel" role="region" aria-label="Замеры" hidden>
+            <div class="wsBar"><strong>Замеры</strong><div class="fill"></div>
+              <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="dbgBody" data-debug="measure"></div>
+          </div>
+          <div id="gitChanges" class="wsColumn gitPanel" role="region" aria-label="Изменения Git" hidden>
+            <div class="wsBar"><strong>Изменения Git</strong><div class="fill"></div>
+              <button id="gitListView" data-icon="list" aria-label="Список" title="Список" aria-pressed="true"></button>
+              <button id="gitTreeView" data-icon="folder-tree" aria-label="Дерево" title="Дерево" aria-pressed="false"></button>
+              <button class="gitClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="gitBody">
+              <div id="gitSummary"></div>
+              <div id="gitFiles"></div>
+              <textarea id="gitMessage" rows="3" placeholder="Сообщение коммита" aria-label="Сообщение коммита"></textarea>
+              <div class="gitRow gitCommitActions">
+                <button id="gitPushHead" title="Отправить текущую ветку (push HEAD)"><span data-icon="cloud-upload"></span>Отправить HEAD…</button>
+                <button id="gitCommit">Зафиксировать индекс</button>
+              </div>
+            </div>
+          </div>
+          <div id="gitHistory" class="wsColumn gitPanel" role="region" aria-label="История Git" hidden>
+            <div class="wsBar"><strong>История Git</strong><div class="fill"></div>
+              <button class="gitClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
+            </div>
+            <div class="gitBody">
+              <input id="gitSearch" type="search" placeholder="Найти в последних 100 коммитах" aria-label="Поиск в истории">
+              <div id="gitCommits"></div>
+            </div>
+          </div>
+          <div id="journal" class="wsColumn" role="region" aria-label="Журнал событий" hidden>
+            <div class="wsBar"><strong>Журнал событий</strong>
+              <div class="fill"></div>
+              <button id="eventExport" title="Сохранить за период…" aria-label="Сохранить за период" aria-haspopup="dialog" disabled>
+                <i data-icon="download"></i><span>Сохранить за период…</span>
+              </button>
+              <button id="closeJournal" title="Скрыть журнал" aria-label="Скрыть журнал" data-icon="x"></button>
+            </div>
+            <div class="eventTools">
+              <label class="search"><i data-icon="search"></i>
+                <input id="eventSearch" type="search" placeholder="Поиск…" aria-label="Поиск по сообщениям, источникам и подробностям" />
+              </label>
+              <select id="eventLevel" aria-label="Уровень события">
+                <option value="">Все уровни</option>
+                <option value="error">Ошибки</option>
+                <option value="warning">Предупреждения</option>
+                <option value="info">Информация</option>
+              </select>
+              <span id="eventCount"></span>
+            </div>
+            <div id="eventWarning" role="alert" hidden></div>
+            <div class="eventBody">
+              <div id="eventList">
+                <div class="eventColumns"><span>Дата и время</span><span>Сообщение</span><span>Источник</span></div>
+                <div id="eventRows"></div>
+                <div id="eventEmpty" role="status">Загрузка журнала…</div>
+                <button id="eventMore" hidden>Показать ещё</button>
+              </div>
+              <div id="eventDetails" role="region" aria-label="Подробности события" hidden>
+                <div class="eventHeading">
+                  <strong id="eventSeverity"></strong>
+                  <div class="fill"></div>
+                  <button id="eventCopy" title="Скопировать событие" aria-label="Скопировать событие" data-icon="copy"></button>
+                  <button id="eventBack" title="Закрыть подробности" aria-label="Закрыть подробности" data-icon="x"></button>
+                </div>
+                <div id="eventMeta"></div>
+                <div id="eventMessage"></div>
+                <pre id="eventStack" hidden></pre>
+              </div>
+            </div>
+          </div>
+          <div id="wsBasesPanel" class="wsColumn" hidden>
+            <div class="wsBar"><strong>Информационные базы</strong>
+              <input id="wsSearch" type="search" placeholder="Найти базу" aria-label="Найти базу">
+              <button id="wsRefresh" title="Перечитать список информационных баз" data-icon="refresh-cw"></button>
+              <button id="wsClose" title="Скрыть информационные базы" data-icon="x"></button>
+            </div>
+            <div id="wsBases" class="wsList"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+    <div id="dbgMenu" popover>
+      <button id="dbgStart">Запуск…</button>
+      <button id="dbgContinue">Продолжить <kbd>F5</kbd></button>
+      <button id="dbgStep">Шаг через <kbd>F10</kbd></button>
+      <button id="dbgIn">Шаг в <kbd>F11</kbd></button>
+      <button id="dbgOut">Шаг из <kbd>Shift+F11</kbd></button>
+      <hr>
+      <button id="dbgMeasure">Начать замер</button>
+      <button id="dbgDisconnect">Отключить</button>
+      <button id="dbgTerminate">Завершить</button>
+      <hr>
+      <button id="dbgShowTargets" aria-controls="dbgTargets">Предметы отладки</button>
+      <button id="dbgShowPoints" aria-controls="dbgPoints">Точки останова</button>
+      <button id="dbgShowStack" aria-controls="dbgStack">Стек вызовов</button>
+      <button id="dbgShowLocals" aria-controls="dbgLocals">Локальные переменные</button>
+      <button id="dbgShowWatch" aria-controls="dbgWatchPanel">Табло</button>
+      <button id="dbgShowCollections" aria-controls="dbgCollections">Просмотр коллекций</button>
+      <button id="dbgShowMeasure" aria-controls="dbgMeasurePanel">Замеры</button>
+      <hr>
+      <button id="dbgSettings">Настройки отладки…</button>
+    </div>
+    <div id="panelMenu" popover></div>
+    <div id="panelPreview" hidden></div>
+    <dialog id="eventDialog" aria-labelledby="eventHeading">
+      <form id="eventForm">
+        <div class="eventHeading"><strong id="eventHeading">Сохранить журнал событий</strong>
+          <div class="fill"></div><button type="button" id="eventDismiss" aria-label="Закрыть" data-icon="x"></button>
+        </div>
+        <label>Период
+          <select id="eventPeriod">
+            <option value="all">Весь журнал</option>
+            <option value="hour">Последний час</option>
+            <option value="today">Сегодня</option>
+            <option value="week">Последние 7 дней</option>
+            <option value="custom">Свой период</option>
+          </select>
+        </label>
+        <div class="eventDates">
+          <label>Начало<input type="datetime-local" id="eventFrom" required /></label>
+          <label>Конец (включительно)<input type="datetime-local" id="eventTo" required /></label>
+        </div>
+        <label>Формат файла
+          <select id="eventFormat">
+            <option value="log">Текстовый журнал (.log)</option>
+            <option value="json">Структурированные данные (.json)</option>
+          </select>
+        </label>
+        <label id="eventFiltered"><input type="checkbox" id="eventUseFilters" />Учитывать фильтры панели</label>
+        <div id="eventRetention" hidden></div>
+        <div class="eventActions">
+          <span id="eventSummary" role="status"></span>
+          <button type="button" id="eventCancel">Отмена</button>
+          <button type="submit" id="eventSave"><i data-icon="download"></i>Сохранить</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="problemDialog" aria-labelledby="problemHeading">
+      <form id="problemSettings">
+        <div class="bar"><strong id="problemHeading">Настройки отбора</strong>
+          <div class="fill"></div><button id="problemDismiss" type="button" title="Закрыть" data-icon="x"></button>
+        </div>
+        <div class="problemOptions">
+          <label><input type="checkbox" id="problemAll" />Показывать все</label>
+          <fieldset id="problemChoices">
+            <details open>
+              <summary>Область возникновения</summary>
+              <div class="problemGrid">
+                <label><input type="radio" name="scope" value="all" />Все проекты</label>
+                <label><input type="radio" name="scope" value="project" checked />Текущий проект</label>
+                <label><input type="radio" name="scope" value="object" />Текущий объект</label>
+                <label><input type="radio" name="scope" value="element" />Текущий элемент</label>
+                <label><input type="radio" name="scope" value="subsystems" />Фильтр по подсистемам</label>
+                <button type="button" id="problemSubsystems">Выбрать подсистемы</button>
+              </div>
+            </details>
+            <details open>
+              <summary>Критичность</summary>
+              <div class="problemGrid" id="problemLevels"></div>
+            </details>
+            <details open>
+              <summary>Тип</summary>
+              <div class="problemGrid" id="problemTypes"></div>
+            </details>
+            <label title="Ошибки BSL Analyzer в модулях конфигурации">
+              <input type="checkbox" id="problemConfigErrors" checked />
+              <span data-icon="circle-x" class="problem1"></span>Показывать ошибки конфигурации
+            </label>
+          </fieldset>
+          <label><input type="checkbox" id="problemQuick" />Показывать проблемы только с быстрыми исправлениями</label>
+        </div>
+        <div class="bar">
+          <button id="problemDefaults" type="button">Восстановить значения по умолчанию</button>
+          <div class="fill"></div>
+          <button id="problemApply" type="submit">ОК</button>
+          <button id="problemCancel" type="button">Отмена</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="wsMenu" role="menu" hidden></div>
+    <dialog id="sessionQuestion" aria-labelledby="sessionHeading" aria-describedby="sessionPrompt sessionWarning">
+      <div class="wsBar">
+        <span data-icon="users"></span><strong id="sessionHeading"></strong>
+      </div>
+      <div class="sessionContent">
+        <p id="sessionPrompt"></p>
+        <div id="sessionProject"></div>
+        <ol id="sessionClients" class="sessionRows"></ol>
+        <div id="sessionNotice"><span data-icon="triangle-alert"></span><span id="sessionWarning"></span></div>
+        <div id="sessionError" role="alert"></div>
+      </div>
+      <div class="wsFoot">
+        <button id="sessionApply" type="button"></button>
+        <button id="sessionCancel" type="button" autofocus>Отмена</button>
+      </div>
+    </dialog>
+    <dialog id="wsDialog" aria-labelledby="wsTitle">
+      <form id="wsForm">
+        <div class="wsBar"><strong id="wsTitle"></strong></div>
+        <div id="wsFields"></div>
+        <div id="wsError" role="alert"></div>
+        <div class="wsFoot"><button id="wsBack" type="button" hidden>Назад</button>
+          <button id="wsApply" type="submit">Сохранить</button>
+          <button id="wsCancel" type="button">Отмена</button></div>
+      </form>
+    </dialog>
+    <footer>
+      <button id="applications" aria-controls="wsPanel wsBasesPanel" aria-expanded="false"><span data-icon="database"></span>Приложения</button>
+      <button id="toggleDebug" aria-controls="dbgTargets" aria-expanded="false" title="Предметы отладки"><span data-icon="bug"></span><span id="dbgStatus" role="status">Нет подключения</span></button>
+      <button id="toggleProcesses" aria-controls="processes" aria-expanded="false" title="Показать процессы">
+        <i data-icon="list-checks"></i>Процессы<span id="wsProgress" hidden></span>
+      </button>
+      <button id="toggleProblems" title="Проблемы BSL (Ctrl+Shift+M)" aria-controls="problems" aria-expanded="false">
+        Проблемы <i data-icon="circle-x" class="problem1"></i><b id="problemErrors">0</b>
+        <i data-icon="triangle-alert" class="problem2"></i><b id="problemWarnings">0</b>
+      </button>
+      <button id="toggleJournal" aria-controls="journal" aria-expanded="false" title="Журнал событий и ошибок">
+        <i data-icon="logs"></i>Журнал
+      </button>
+      <span id="status" role="status">Локальная выгрузка</span>
+      <div class="fill"></div>
+      <span id="bslStatus" hidden></span><span id="position"></span><span id="language"></span><span>UTF-8</span>
+    </footer>
+    <dialog id="metadataDialog" aria-labelledby="metadataTitle">
+      <form id="metadataForm">
+        <div class="metadataHead"><span id="metadataIcon"></span><div>
+          <strong id="metadataTitle"></strong><div id="metadataProject"></div>
+        </div><button type="button" id="metadataClose" aria-label="Закрыть" data-icon="x"></button></div>
+        <div class="metadataInputs">
+          <label>Вид<select id="metadataKind"></select></label>
+          <fieldset class="purposeOptions" id="metadataPurpose" hidden></fieldset>
+          <label hidden class="purposeDefault"><input id="metadataDefault" type="checkbox">Назначить форму основной</label>
+          <label>Имя<input id="metadataName" required maxlength="80" autocomplete="off" spellcheck="false"></label>
+          <label>Синоним<input id="metadataSynonym" autocomplete="off"></label>
+          <label>Комментарий<textarea id="metadataComment" rows="2"></textarea></label>
+          <label hidden>Тип макета<select id="metadataTemplate"></select></label>
+          <label hidden>Загрузить из файла<input id="metadataTemplateFile" type="file"></label>
+          <fieldset id="metadataFields" class="catalogFields" hidden></fieldset>
+          <label>Объект<input id="metadataReference" list="metadataReferences" autocomplete="off"></label>
+          <datalist id="metadataReferences"></datalist>
+        </div>
+        <div id="metadataTypeEditor" hidden role="group" aria-label="Тип данных">
+          <label><input type="checkbox" id="metadataCompound">Составной тип данных</label>
+          <input type="search" id="metadataSearch" autocomplete="off" spellcheck="false"
+                 placeholder="Поиск (Ctrl+Alt+M)" aria-label="Поиск типа данных" aria-controls="metadataTypes">
+          <div id="metadataTypes" role="group" aria-label="Типы данных"></div>
+          <small id="metadataModeHint" hidden>Для новых типов выберите «Расширяемое». При обратной выгрузке 1С может заменить «Проверять, подключать» на «Проверять, не подключать».</small>
+          <div class="typeOptions">
+            <fieldset id="metadataString">
+              <label>Длина<input id="metadataLength" type="number" required min="1" max="1024"></label>
+              <select id="metadataAllowedLength" aria-label="Допустимая длина">
+                <option value="Variable">Переменная</option><option value="Fixed">Фиксированная</option>
+              </select>
+              <label><input type="checkbox" id="metadataUnlimited">Неограниченная</label>
+            </fieldset>
+            <fieldset id="metadataNumber">
+              <label>Длина<input id="metadataDigits" type="number" min="1" max="38" required></label>
+              <label>Точность<input id="metadataFraction" type="number" min="0" max="38" required></label>
+              <label><input type="checkbox" id="metadataNonnegative">Неотрицательное</label>
+            </fieldset>
+            <fieldset id="metadataDate">
+              <label>Состав даты<select id="metadataFractions">
+                <option value="Date">Дата</option><option value="Time">Время</option><option value="DateTime">Дата и время</option>
+              </select></label>
+            </fieldset>
+          </div>
+        </div>
+        <div id="metadataHint"></div>
+        <div id="metadataError" role="alert"></div>
+        <div class="metadataFoot">
+          <button type="button" id="metadataSupport" hidden>Правила поддержки</button>
+          <button type="submit" id="metadataDone">Готово</button>
+          <button type="button" id="metadataCancel">Отмена</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="criterionDialog" aria-labelledby="criterionTitle">
+      <div class="metadataHead">
+        <strong id="criterionTitle">Состав критерия отбора</strong>
+        <button id="criterionClose" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div class="subsystemEditor">
+        <div class="subSearchBar">
+          <span data-icon="search"></span>
+          <input type="search" id="criterionSearch" placeholder="Поиск по объекту, полю или типу (Ctrl+Alt+M)" aria-label="Поиск реквизита">
+          <small id="criterionCount" role="status"></small>
+        </div>
+        <div class="subTree" id="criterionTree" aria-label="Доступные реквизиты"></div>
+        <div role="alert" id="criterionError"></div>
+      </div>
+      <div class="metadataFoot">
+        <button id="criterionClear">Снять все</button>
+        <button id="criterionDone">ОК</button>
+        <button id="criterionCancel">Отмена</button>
+      </div>
+    </dialog>
+    <dialog id="templateDialog" aria-labelledby="templateTitle">
+      <div class="metadataHead">
+        <span id="templateIcon"></span>
+        <div><strong id="templateTitle"></strong><div id="templateName"></div></div>
+        <button type="button" id="templateClose" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div class="templateBody">
+        <div id="templateInfo" aria-live="polite"></div>
+        <input type="file" id="templateFile" aria-label="Файл макета" hidden>
+        <div class="templateActions">
+          <button id="templateLoad"><span data-icon="folder-open"></span>Загрузить из файла</button>
+          <button id="templateExport"><span data-icon="download"></span>Выгрузить в файл</button>
+        </div>
+        <div id="templateError" role="alert"></div>
+      </div>
+      <div class="metadataFoot">
+        <button id="templateOK">ОК</button>
+        <button id="templateCancel">Отмена</button>
+      </div>
+    </dialog>
+    <dialog id="preDialog" aria-labelledby="preTitle" class="preModal">
+      <form id="preForm">
+        <b id="preTitle"></b>
+        <label>Имя<input id="preName" required maxlength="80" autocomplete="off" spellcheck="false"/></label>
+        <label>Код<input id="preCode" autocomplete="off"/></label>
+        <label>Наименование<input id="preDescription" autocomplete="off"/></label>
+        <label>Родитель<select id="preParent"></select></label>
+        <label>Тип значения<select id="preType"></select></label>
+        <label>Вид счёта<select id="preAccount"><option value="Active">Активный</option><option value="Passive">Пассивный</option><option value="ActivePassive">Активный/пассивный</option></select></label>
+        <label>Порядок<input id="preOrder"/></label>
+        <label>Забалансовый<input id="preOffBalance" type="checkbox"/></label>
+        <div id="preError" role="alert"></div>
+        <div class="preButtons"><button type="button" id="preCancel">Отмена</button><button id="preApply" type="submit">Применить</button></div>
+      </form>
+    </dialog>
+    <dialog id="preRemoval" class="preModal" aria-labelledby="preQuestion">
+      <p id="preQuestion"></p>
+      <div class="preButtons"><button id="preKeep" autofocus>Отмена</button><button id="preConfirm">Удалить</button></div>
+    </dialog>
+    <dialog id="sheetDialog" aria-labelledby="sheetHeading">
+      <form id="sheetProperties">
+        <b id="sheetHeading"></b>
+        <label>Имя области<input id="sheetName" required pattern="[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*"/></label>
+        <label>Высота строки<input id="sheetHeight" type="number" min="1" max="6000" placeholder="Авто"/></label>
+        <label>Ширина колонки<input id="sheetWidth" type="number" min="1" max="6000"/></label>
+        <label>Расшифровка<input id="sheetDetail"/></label>
+        <div><button type="button" id="sheetCancel">Отмена</button><button type="submit">Применить</button></div>
+      </form>
+    </dialog>
+    <dialog id="mergeDialog" aria-labelledby="mergeTitle">
+      <div class="mergeBar">
+        <span data-icon="git-compare"></span><b id="mergeTitle">Сравнение и объединение</b>
+        <span id="mergeCount"></span><div class="fill"></div>
+        <button id="mergeExpand" title="Развернуть всё" data-icon="list-tree"></button>
+        <button id="mergeCollapse" title="Свернуть всё" data-icon="fold-vertical"></button>
+        <input type="search" id="mergeSearch" placeholder="Найти объект или свойство" aria-label="Поиск в различиях" />
+        <select id="mergeFilter" aria-label="Отбор различий">
+          <option value="">Все различия</option><option value="edit">Изменённые</option>
+          <option value="add">Только в источнике</option><option value="remove">Только в проекте</option>
+          <option value="outgoing" hidden>В базу</option>
+          <option value="locked">Только чтение</option><option value="selected">Выбранные</option>
+        </select>
+      </div>
+      <div id="mergeWarning" hidden></div>
+      <div class="mergeRow mergeHead"><b>Объект</b><b>Рабочий каталог</b><b id="mergeSource"></b><b>Действие</b></div>
+      <div id="mergeRows"></div>
+      <div id="mergePreview" hidden>
+        <div class="mergeBar"><span id="mergeFile"></span><div class="fill"></div>
+          <button id="mergeHide" title="Закрыть просмотр" data-icon="x"></button></div>
+        <div id="mergeDiff"></div>
+      </div>
+      <div id="mergeMessage" role="status"></div>
+      <div class="mergeBar">
+        <button id="mergePrev" title="Назад" data-icon="chevron-left"></button><span id="mergePage"></span>
+        <button id="mergeNext" title="Далее" data-icon="chevron-right"></button>
+        <span id="mergeSelected"></span><div class="fill"></div>
+        <button id="mergeCancel">Отмена</button><button id="mergeApply">Применить к проекту</button>
+        <button id="mergeResume">Обновить базу</button>
+      </div>
+    </dialog>
+    <dialog id="supportDialog" aria-labelledby="supportTitle">
+      <div class="bar">
+        <span data-icon="shield-check"></span><b id="supportTitle">Поддержка конфигурации</b>
+        <div class="fill"></div><button id="supportClose" data-icon="x" title="Закрыть"></button>
+      </div>
+      <div id="supportSummary">
+        <div><b id="supplierName"></b><div id="supplierInfo"></div></div>
+        <div class="fill"></div>
+        <span id="supportState"></span>
+        <button id="supportEnable" hidden>Включить возможность изменения</button>
+        <button id="supplierCompare">Сравнить с типовой…</button>
+      </div>
+      <div id="supplierSource" hidden></div>
+      <div id="supportContent">
+        <div class="supportTools">
+          <div class="search"><span data-icon="search"></span>
+            <input id="supportSearch" type="search" placeholder="Найти объект или UUID" aria-label="Поиск правил" />
+          </div>
+          <select id="supportFilter" aria-label="Отбор правил"></select>
+          <label><input type="checkbox" id="supportChildren"/> С подчинёнными</label>
+        </div>
+        <div class="supportLine supportHead"><b>Объект</b><b>Правило поставщика</b><b>Правило поддержки</b></div>
+        <div id="supportRows"></div>
+        <div class="supportTools">
+          <button id="supportPrev" data-icon="chevron-left" title="Предыдущая страница"></button>
+          <span id="supportPage"></span>
+          <button id="supportNext" data-icon="chevron-right" title="Следующая страница"></button>
+          <div class="fill"></div>
+          <select id="supportBatch" aria-label="Правило для всех найденных объектов"></select>
+        </div>
+      </div>
+      <div id="supportNote" role="status"></div>
+      <div class="bar">
+        <button id="supportUndo" data-icon="undo-2" title="Отменить последнее действие"></button>
+        <button id="supportReset">Сбросить</button>
+        <button id="supportChanges"></button>
+        <div class="fill"></div>
+        <button id="supportCancel">Отмена</button>
+        <button id="supportSave">Сохранить правила</button>
+      </div>
+    </dialog>
+    <dialog id="subDialog">
+      <div class="bar">
+        <b>Отбор по подсистемам</b>
+        <div class="fill"></div>
+        <button id="cancelSub" data-icon="x" title="Закрыть"></button>
+      </div>
+      <div class="search">
+        <span data-icon="search"></span
+        ><input id="subSearch" aria-label="Найти подсистему" placeholder="Найти подсистему" type="search" />
+      </div>
+      <div id="subList"></div>
+      <div class="bar">
+        <button id="resetSub">Очистить</button>
+        <div class="fill"></div>
+        <button id="applySub">Применить</button>
+      </div>
+    </dialog>
+    <dialog id="formatDialog" aria-labelledby="formatHeading">
+      <div class="formatBar">
+        <span data-icon="braces"></span><strong id="formatHeading">Конструктор форматной строки</strong>
+        <button id="formatClose" data-icon="x" aria-label="Закрыть"></button>
+      </div>
+      <div class="formatBody">
+        <div id="formatLocale"></div>
+        <div id="formatTabs" role="tablist" aria-label="Тип значения">
+          <button role="tab" data-type="number" aria-controls="formatNumbers">Число</button>
+          <button role="tab" data-type="date" aria-controls="formatDates">Дата</button>
+          <button role="tab" data-type="bool" aria-controls="formatBools">Булево</button>
+        </div>
+        <div id="formatPanels">
+          <div role="tabpanel" id="formatNumbers"></div>
+          <div role="tabpanel" id="formatDates" hidden></div>
+          <div role="tabpanel" id="formatBools" hidden></div>
+          <fieldset><legend>Пример</legend>
+            <div class="formatExample">
+              <input id="formatNumber" aria-label="Пример числа" inputmode="decimal">
+              <div id="formatDateBox" class="formatValue" hidden>
+                <input id="formatDate" aria-label="Пример даты" type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59:59" step="1">
+                <button id="formatEmptyDate" data-icon="x" title="Очистить дату" aria-label="Очистить дату"></button>
+              </div>
+              <select id="formatBool" aria-label="Пример булева значения" hidden>
+                <option value="true">Истина</option><option value="false">Ложь</option>
+              </select>
+              <span data-icon="arrow-right"></span>
+              <output id="formatResult" aria-label="Результат"></output>
+            </div>
+          </fieldset>
+        </div>
+        <div class="formatCaption">
+          <label for="formatText">Форматная строка</label>
+          <button id="formatCopy" data-icon="copy" title="Скопировать строку" aria-label="Скопировать строку"></button>
+        </div>
+        <textarea id="formatText" rows="2" spellcheck="false" placeholder="Выберите параметры или введите строку"></textarea>
+        <div id="formatMessage" role="status"></div>
+      </div>
+      <div class="formatActions">
+        <button id="formatApply" title="Применить (Ctrl+Enter)">ОК</button>
+        <button id="formatCancel">Отмена</button>
+        <button id="formatHelp" title="Справка (F1)">Справка</button>
+      </div>
+      <dialog id="formatHelpDialog" aria-label="Справка по форматной строке">
+        <div class="formatBar"><strong>Справка по форматной строке</strong><button data-icon="x" aria-label="Закрыть справку"></button></div>
+        <div class="formatBody">
+          <p>Параметры всех вкладок входят в одну строку. Флажок включает параметр. Снять флажок и оставить пустое значение — разные действия. Например, без ЧН ноль скрыт, а при ЧН= он виден.</p>
+          <p>Разделяйте параметры точкой с запятой. Значение с пробелами или специальными символами заключайте в одинарные или двойные кавычки. Внутреннюю кавычку того же вида удвойте. В модуле внешние кавычки добавятся автоматически.</p>
+          <code>Л=ru_RU; ЧДЦ=2; ЧФ='Ч руб.'; ДФ='дд ММММ гггг ''г.'''; БЛ=Нет; БИ=Да</code>
+          <dl id="formatReference"></dl>
+          <p>В полях ввода платформа игнорирует ЧН и ДП. Для ДЛФ подходят Д, В и ДВ. В ДФ используйте числовые месяцы и дни.</p>
+          <p>Пример использует региональные данные браузера. Язык по умолчанию — русский. Настройки базы могут отличаться.</p>
+          <p>Ctrl+Enter применяет строку в черновике. Esc закрывает окно без изменений.</p>
+        </div>
+      </dialog>
+    </dialog>
+    <dialog id="queryDialog" aria-labelledby="queryHeading">
+      <div class="qbar qtitle"><span data-icon="database"></span><strong id="queryHeading">Конструктор запроса</strong>
+        <span id="querySourceFile"></span><div class="fill"></div>
+        <button id="queryClose" data-icon="x" title="Закрыть"></button>
+      </div>
+      <div id="queryTabs" class="qbar">
+        <button id="querySourcesTab" data-page="sources">Таблицы и поля</button>
+        <button data-page="joins">Связи</button>
+        <button data-page="group">Группировка</button>
+        <button id="queryWhereTab" data-page="where">Условия</button>
+        <button data-page="extra">Дополнительно</button>
+        <button data-page="union">Объединения/Псевдонимы</button>
+        <button data-page="order">Порядок</button>
+        <button data-page="totals">Итоги</button>
+        <button data-page="index">Индекс</button>
+        <button data-page="builder">Построитель</button>
+        <button data-page="batch">Пакет запросов</button>
+      </div>
+      <div id="queryBranches" class="qbar"></div>
+      <div id="queryWorkspace">
+      <div id="queryRail"></div>
+      <div id="queryVisual">
+        <div class="qpage" data-section="sources">
+          <div class="qcol">
+            <div class="qbar"><b>База данных</b><button id="queryAlphabet" title="Сортировать по имени">А–Я</button><button id="queryRefresh" title="Сбросить поиск и свернуть дерево">↻</button><div class="fill"></div><button id="queryAddSource" title="Добавить таблицу" data-icon="plus"></button></div>
+            <input type="search" id="querySearch" placeholder="Найти таблицу" aria-label="Найти таблицу">
+            <div id="queryCatalog" class="qlist"></div>
+          </div>
+          <div class="qtransfer" id="querySourceActions"></div>
+          <div class="qcol">
+            <div class="qbar"><b>Таблицы</b><div class="fill"></div><button id="queryExternal" title="Внешний источник или временная таблица">+Т</button>
+            <button id="queryNested" title="Вложенный запрос">+З</button>
+            <button id="queryRename" title="Изменить таблицу и псевдоним">✎</button>
+            <button id="queryUnused" title="Удалить неиспользуемые таблицы" data-icon="list-minus"></button>
+            <button id="queryParams" title="Параметры виртуальной таблицы">ƒ</button>
+            <button id="queryDeleteSource" title="Удалить таблицу" data-icon="trash-2"></button></div>
+            <div id="queryTables" class="qlist"></div>
+            <div class="qbar"><b>Поля таблицы</b><div class="fill"></div>
+              <button id="queryAddAll">Все</button><button id="queryAddField" title="Добавить поле" data-icon="arrow-right"></button>
+            </div>
+            <div id="queryFields" class="qlist"></div>
+          </div>
+          <div class="qtransfer" id="queryFieldActions"></div>
+          <div class="qcol">
+            <div class="qbar"><b>Поля</b><div class="fill"></div><button id="queryEditField" title="Редактор выражения">✎</button><button id="queryRemoveField" title="Удалить поле">×</button><button id="queryExpression" title="Произвольное выражение"><span data-icon="plus"></span>Выражение</button></div>
+            <div id="querySelected" class="qlist"></div>
+          </div>
+        </div>
+        <div class="qpage qsingle" data-section="joins" hidden><div class="qbar"><b>Соединения таблиц</b></div><div id="queryJoins"></div></div>
+        <div class="qpage qsingle" data-section="where" hidden>
+          <div id="queryWhereFields" class="qlist"></div><div class="qcriteria">
+          <div class="qbar"><b>Отбор записей</b></div>
+          <div class="qbar qcondition">
+            <select id="queryOperand" aria-label="Поле"></select>
+            <select id="queryCompare" aria-label="Оператор"><option>=</option><option>&lt;&gt;</option><option>&gt;</option><option>&lt;</option><option>&gt;=</option><option>&lt;=</option><option>ПОДОБНО</option><option>В</option><option>В ИЕРАРХИИ</option><option>МЕЖДУ</option><option>ССЫЛКА</option><option>ЕСТЬ NULL</option><option>ЕСТЬ НЕ NULL</option></select>
+            <input id="queryValue" placeholder="&amp;Параметр или выражение" aria-label="Значение отбора">
+            <button id="queryAddFilter"><span data-icon="plus"></span>Добавить</button>
+          </div>
+          <div id="queryCriteria"></div>
+          <label>ГДЕ<textarea id="queryWhere" spellcheck="false" placeholder="Условие отбора"></textarea></label>
+          <label>ИМЕЮЩИЕ<textarea id="queryHaving" spellcheck="false" placeholder="Условие после группировки"></textarea></label>
+        </div>
+        </div>
+        <div class="qpage qsingle" data-section="group" hidden><div class="qbar"><b>Поля группировки и агрегатные функции</b></div><div id="queryGroups"></div></div>
+        <div class="qpage qsingle" data-section="order" hidden><div class="qbar"><b>Порядок сортировки</b></div><div id="queryOrder"></div></div>
+        <div class="qpage qsingle" data-section="extra" hidden>
+          <div class="qsettings">
+            <fieldset><legend>Выборка записей</legend>
+              <label><input type="checkbox" id="queryLimit"> Первые <input type="number" min="1" max="999999999" id="queryTop" placeholder="Все"></label>
+              <label><input id="queryDistinct" type="checkbox">Без повторяющихся</label>
+              <label><input id="queryAllowed" type="checkbox">Разрешённые</label>
+            </fieldset>
+            <fieldset id="queryModes"><legend>Тип запроса</legend></fieldset>
+          </div>
+          <div id="queryLocks"></div>
+        </div>
+        <div class="qpage qsingle" data-section="union" id="queryUnion" hidden></div>
+        <div class="qpage qsingle" data-section="index" id="queryIndex" hidden></div>
+        <div class="qpage qsingle" data-section="totals" id="queryTotals" hidden></div>
+        <div class="qpage qsingle" data-section="builder" id="queryReport" hidden></div>
+        <div class="qpage qsingle" data-section="batch" id="queryBatch" hidden></div>
+      </div></div>
+      <div class="qbar qcodebar"><b>Текст запроса</b><span id="queryMessage" role="status"></span><div class="fill"></div>
+        <button id="queryParse" hidden>Разобрать текст</button>
+        <button id="queryExpand" data-icon="maximize-2" title="Развернуть или свернуть текст запроса"></button>
+      </div>
+      <textarea id="queryText" spellcheck="false" aria-label="Текст запроса"></textarea>
+      <div class="qbar qbottom"><button id="queryPreview">Запрос</button><span id="queryHint"></span><div class="fill"></div>
+        <button id="queryBack">‹ Назад</button><button id="queryNext">Далее ›</button>
+        <button id="queryApply">ОК</button><button id="queryCancel">Отмена</button><button id="queryHelp">Справка</button>
+      </div>
+      <dialog id="querySub"></dialog>
+    </dialog>
+    <dialog id="attributeReview" aria-labelledby="attributeHeading">
+      <header><b id="attributeHeading">Удаление реквизита</b><button id="attributeClose" title="Закрыть" data-icon="x"></button></header>
+      <section>
+        <strong id="attributeName"></strong>
+        <p id="attributeProgress" role="status"></p>
+        <div id="attributeList" aria-label="Места использования"></div>
+        <div id="attributePaging" hidden>
+          <button id="attributePrev" title="Предыдущая страница" data-icon="chevron-left"></button>
+          <span id="attributePage"></span>
+          <button id="attributeNext" title="Следующая страница" data-icon="chevron-right"></button>
+        </div>
+        <div id="attributeWarning" hidden></div>
+        <p id="attributeError" role="alert" hidden></p>
+      </section>
+      <footer><button id="attributeCancel" autofocus>Отмена</button><button id="attributeConfirm" disabled>Удалить реквизит</button></footer>
+    </dialog>
+    <div id="context" hidden></div>
+    <div id="tabMenu" class="tabPopup" role="menu" aria-label="Действия с вкладками" hidden></div>
+    <div id="tabList" class="tabPopup" role="dialog" aria-label="Открытые вкладки" hidden>
+      <div class="search"><span data-icon="search"></span>
+        <input id="tabSearch" type="search" placeholder="Найти вкладку" aria-label="Найти вкладку" />
+      </div>
+      <div id="tabResults"></div>
+    </div>
+    <script src="vendor/vscode-oniguruma/release/main.js"></script>
+    <script src="vendor/vscode-textmate/release/main.js"></script>
+    <script src="vendor/monaco-editor/min/vs/loader.js"></script>
+    <dialog id="syntaxDialog" aria-labelledby="syntaxTitle">
+      <div class="syntaxBar">
+        <strong id="syntaxTitle">Синтакс-помощник</strong>
+        <select id="syntaxVersion" aria-label="Версия платформы 1С"></select>
+        <button id="syntaxClose" data-icon="x" aria-label="Закрыть" title="Закрыть (Esc)"></button>
+      </div>
+      <div class="syntaxBody">
+        <div class="syntaxNav">
+          <input type="search" id="syntaxQuery" aria-label="Поиск по справке" placeholder="Поиск по имени или разделу" />
+          <select id="syntaxSection" aria-label="Раздел справки"></select>
+          <div id="syntaxCount" role="status"></div>
+          <div id="syntaxResults">
+            <div id="syntaxTree" role="tree" aria-label="Содержание справки"></div>
+            <button id="syntaxMore" hidden>Показать ещё</button>
+          </div>
+        </div>
+        <div class="syntaxView">
+          <div id="syntaxPath"></div>
+          <article id="syntaxArticle" tabindex="0"></article>
+        </div>
+      </div>
+    </dialog>
+    <script src="icons.js"></script>
+    <script src="syntaxHelp.js"></script>
+    <script src="bslContext.js"></script>
+    <script src="bslLiteral.js"></script>
+    <script src="formatModel.js"></script>
+    <script src="formatEditor.js"></script>
+    <script src="queryModel.js"></script>
+    <script src="querySyntax.js"></script>
+    <script src="queryCompletion.js"></script>
+    <script src="queryHints.js"></script>
+    <script src="queryControls.js"></script>
+    <script src="queryPages.js"></script>
+    <script src="querySources.js"></script>
+    <script src="query.js"></script>
+    <script src="moduleEvents.js"></script>
+    <script src="moduleBorrow.js"></script>
+    <script src="subscriptions.js"></script>
+    <script src="editor.js"></script>
+    <script src="problemRules.js"></script>
+    <script src="problemView.js"></script>
+    <script src="diagnostics.js"></script>
+    <script src="oneCColors.js"></script>
+    <script src="formSizing.js"></script>
+    <script src="formPreviewFields.js"></script>
+    <script src="formPopupGroups.js"></script>
+    <script src="form.js"></script>
+    <script src="formCommon.js"></script>
+    <script src="formSelection.js"></script>
+    <script src="formPropertyGroups.js"></script>
+    <script src="formBindings.js"></script>
+    <script src="formDrag.js"></script>
+    <script src="formElementKinds.js"></script>
+    <script src="formElements.js"></script>
+    <script src="formRemoval.js"></script>
+    <script src="formPanels.js"></script>
+    <script src="objectEditor.js"></script>
+    <script src="scheduledJobs.js"></script>
+    <script src="httpService.js"></script>
+    <script src="pictures.js"></script>
+    <script src="subsystemEditor.js"></script>
+    <script src="criterionEditor.js"></script>
+    <script src="objectData.js"></script>
+    <script src="catalogFormFields.js"></script>
+    <script src="dataTypes.js"></script>
+    <script src="metadata.js"></script>
+    <script src="templates.js"></script>
+    <script src="attributeRemoval.js"></script>
+    <script src="palette.js"></script>
+    <script src="treeSearch.js"></script>
+    <script src="treeActions.js"></script>
+    <script src="tabs.js"></script>
+    <script src="support.js"></script>
+    <script src="dcs.js"></script>
+    <script src="sheet.js"></script>
+    <script src="rights.js"></script>
+    <script src="predefined.js"></script>
+    <script src="exchange.js"></script>
+    <script src="xdto.js"></script>
+    <script src="dataEditors.js"></script>
+    <script src="projectAssistant.js"></script>
+    <script src="platformCommands.js"></script>
+    <script src="gitIndex.js"></script>
+    <script src="gitPush.js"></script>
+    <script src="git.js"></script>
+    <script src="gitConnect.js"></script>
+    <script src="debugValues.js"></script>
+    <script src="debugger.js"></script>
+    <script src="processes.js"></script>
+    <script src="merge.js"></script>
+    <script src="mainProjectActions.js"></script>
+    <script src="workspaceActions.js"></script>
+    <script src="projects.js"></script>
+    <script src="metadataWatch.js"></script>
+    <script src="moduleMerge.js"></script>
+    <script src="panels.js"></script>
+    <script src="eventLog.js"></script>
+    <script src="ide.js"></script>
+  </body>
+</html>

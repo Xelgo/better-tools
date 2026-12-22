@@ -1,0 +1,384 @@
+use crate::catalog::{self, directory, Catalog};
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    cmp::Reverse,
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const VERSION: &str = env!("BT_VERSION");
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+fn parse(s: &str) -> Option<[u32; 3]> {
+    let mut parts = s.split('.');
+    let mut numbers = [0; 3];
+    for n in &mut numbers {
+        let p = parts.next()?;
+        if p.len() > 9
+            || p.is_empty()
+            || !p.bytes().all(|b| b.is_ascii_digit())
+            || (p.len() > 1 && p.starts_with('0'))
+        {
+            return None;
+        }
+        *n = p.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
+    if let Some(want) = parse(preferred) {
+        if let Some(v) = versions.iter().rev().find(|v| parse(v) >= Some(want)) {
+            return Some(*v);
+        }
+    }
+    versions.first().copied()
+}
+
+fn helper(script: &str, args: &[&str]) -> Result<Value> {
+    let bin = env::current_exe()?;
+    let dir = bin.parent().context("Нет каталога приложения")?;
+    let base = if cfg!(target_os = "macos") {
+        dir.join("../Resources/app")
+    } else {
+        dir.join("resources/app")
+    };
+    let mut cmd = Command::new(if cfg!(windows) { "py" } else { "python3" });
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let result = cmd
+        .args(["-I", "-B", "-X", "utf8"])
+        .arg(base.join(script))
+        .args(args)
+        .current_dir(&base)
+        .output()
+        .context("Проверьте установку Python 3.11 или новее")?;
+    ensure!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr).trim()
+    );
+    Ok(serde_json::from_slice(&result.stdout)?)
+}
+fn packages(args: &[&str]) -> Result<Value> {
+    helper("starter/packages.py", args)
+}
+fn workspace(args: &[&str]) -> Result<Value> {
+    helper("workspace.py", args)
+}
+
+pub struct App {
+    cat: Catalog,
+    apps: Value,
+    source: String,
+    releases: Vec<Value>,
+    pub pending: Option<PathBuf>,
+    pub exit: bool,
+    clipboard: Option<arboard::Clipboard>,
+}
+impl App {
+    pub fn new(home: PathBuf) -> Result<Self> {
+        Ok(Self {
+            cat: Catalog::load(home)?,
+            apps: packages(&["list"])?,
+            source: String::new(),
+            releases: vec![],
+            pending: None,
+            exit: false,
+            clipboard: None,
+        })
+    }
+    pub fn update(&self) -> Option<&str> {
+        if parse(text(&self.apps["update"])) > parse(VERSION) {
+            self.apps["starterPath"].as_str()
+        } else {
+            None
+        }
+    }
+    fn versions(&self) -> Vec<&str> {
+        let mut vs: Vec<_> = self.apps["ide"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        vs.sort_by_key(|v| Reverse(parse(v)));
+        vs
+    }
+    fn info(&self) -> Value {
+        let versions = self.versions();
+        let mut resolved = json!({});
+        let mut paths = json!({});
+        for v in &versions {
+            paths[*v] = json!(Path::new(text(&self.apps["ide"][*v])).parent());
+        }
+        for row in &self.cat.entries {
+            let pref = text(&row["ideVersion"]);
+            if !pref.is_empty() {
+                resolved[pref] = json!(choose(pref, &versions));
+            }
+        }
+        let update = self.update().map(|_| &self.apps["update"]);
+        json!({"packaged":true,"starterVersion":VERSION,"directory":self.apps["directory"],
+            "source":self.source,"versions":versions,"resolved":resolved,"paths":paths,
+            "releases":self.releases,"update":update})
+    }
+    fn list(&self, selected: Option<&Path>) -> Value {
+        json!({"entries":self.cat.entries,"selected":selected,"info":self.info(),
+            "parent":dirs::document_dir().or_else(dirs::home_dir),"separator":std::path::MAIN_SEPARATOR})
+    }
+    fn ide(&self, row: &Value) -> Option<PathBuf> {
+        let v = choose(text(&row["ideVersion"]), &self.versions())?;
+        Some(PathBuf::from(self.apps["ide"][v].as_str()?))
+    }
+    pub fn launch(&mut self, p: &Path) -> Result<Value> {
+        let root = directory(p)?;
+        self.apps = packages(&["list"])?;
+        let mut next = self.cat.entries.clone();
+        let mut item = if let Some(i) = self.cat.index(&root) {
+            next.remove(i)
+        } else {
+            catalog::entry(&root, "")
+        };
+        let Some(exe) = self.ide(&item) else {
+            self.cat.add(&root, "")?;
+            self.pending = Some(root.clone());
+            let mut result = self.list(Some(&root));
+            result["manage"] = json!(true);
+            return Ok(result);
+        };
+        let dir = exe.parent().context("Не найден каталог IDE")?;
+        let id = catalog::hash(&root);
+        Command::new(&exe)
+            .current_dir(dir)
+            .env("ZCODE_1C_ROOT", &root)
+            .env(
+                "ZCODE_DESKTOP_USER_DATA_DIR",
+                self.cat.home.join("windows").join(&id[..24]),
+            )
+            .spawn()?;
+        item["lastUsed"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
+        next.insert(0, item);
+        self.cat.save(next, || Ok(()))?;
+        self.exit = true;
+        Ok(json!({}))
+    }
+    pub fn run(&mut self, action: &str, d: &Value) -> Result<Value> {
+        let path = Path::new(text(&d["path"]));
+        let root = text(&d["path"]);
+        let version = text(&d["ideVersion"]);
+        let name = text(&d["name"]).trim();
+        if matches!(action, "settings" | "create") {
+            ensure!(
+                !name.is_empty() && name.chars().count() <= 120,
+                "Введите название до 120 символов."
+            );
+            ensure!(
+                version.is_empty() || parse(version).is_some(),
+                "Некорректная версия IDE."
+            );
+        }
+        match action {
+            "list" => {
+                let mut result = self.list(self.pending.as_deref());
+                result["manage"] = json!(self.pending.take().is_some());
+                return Ok(result);
+            }
+            "manager" => {
+                self.apps = packages(&["list"])?;
+                return Ok(json!({"info":self.info(),"manage":true}));
+            }
+            "directory" => self.apps = packages(&["directory", text(&d["picked"])])?,
+            "local" | "online" => {
+                let source = if action == "online" {
+                    ""
+                } else {
+                    text(&d["picked"])
+                };
+                let feed = packages(&["catalog", source])?;
+                self.releases = feed
+                    .as_array()
+                    .context("Некорректный каталог")?
+                    .iter()
+                    .filter(|r| {
+                        let v = parse(text(&r["version"]));
+                        r["kind"] == "ide"
+                            || v > parse(VERSION).max(parse(text(&self.apps["update"])))
+                    })
+                    .cloned()
+                    .collect();
+                self.releases
+                    .sort_by_key(|r| Reverse(parse(text(&r["version"]))));
+                self.source = source.into();
+                return Ok(json!({"info":self.info(),"refreshed":true}));
+            }
+            "install" => {
+                let r = self
+                    .releases
+                    .iter()
+                    .find(|r| r["kind"] == d["kind"] && r["version"] == d["version"])
+                    .context("Обновите список версий.")?;
+                self.apps = packages(&[
+                    "install",
+                    &self.source,
+                    text(&r["kind"]),
+                    text(&r["version"]),
+                    text(&r["digest"]),
+                ])?;
+                if r["kind"] == "starter" {
+                    self.releases.retain(|r| r["kind"] == "ide");
+                }
+            }
+            "uninstall" => self.apps = packages(&["remove", text(&d["version"])])?,
+            "restart" => {
+                let exe = self.update().context("Нет обновления")?;
+                let child = Command::new(exe)
+                    .arg("--after-update")
+                    .env_remove("ZCODE_1C_ROOT")
+                    .spawn()?;
+                drop(child);
+                self.exit = true;
+                return Ok(json!({}));
+            }
+            "choose" => return Ok(json!({"parent":d["picked"]})),
+            "add" => {
+                let dir = directory(Path::new(text(&d["picked"])))?;
+                self.cat.add(&dir, "")?;
+                return Ok(self.list(Some(&dir)));
+            }
+            "create" => {
+                ensure!(
+                    Path::new(name).file_name().is_some_and(|s| s == name)
+                        && !name
+                            .chars()
+                            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+                        && !name.ends_with('.'),
+                    "Укажите допустимое имя новой папки."
+                );
+                let dir = directory(Path::new(text(&d["parent"]).trim()))?.join(name);
+                let mut args = vec![
+                    "create",
+                    dir.to_str().context("Некорректный путь")?,
+                    "--hash-threads",
+                    text(&d["hashThreads"]),
+                ];
+                if !text(&d["port"]).is_empty() {
+                    args.extend(["--port", text(&d["port"])]);
+                }
+                if d["enabled"] == false {
+                    args.push("--disable");
+                }
+                if d["keepMainConnection"] == true {
+                    args.push("--keep-main-connection");
+                }
+                workspace(&args)?;
+                self.cat.add(&dir, version)?;
+                return Ok(self.list(Some(&dir)));
+            }
+            _ => {
+                let index = self.cat.index(path).context("Выберите рабочую область.")?;
+                match action {
+                    "launch" => return self.launch(path),
+                    "readSettings" => {
+                        return Ok(json!({"settings":workspace(&["settings",root])?}))
+                    }
+                    "settings" => {
+                        workspace(&[
+                            "settings",
+                            root,
+                            "--port",
+                            text(&d["port"]),
+                            if d["enabled"] == true {
+                                "--enable"
+                            } else {
+                                "--disable"
+                            },
+                            "--hash-threads",
+                            text(&d["hashThreads"]),
+                            if d["keepMainConnection"] == true {
+                                "--keep-main-connection"
+                            } else {
+                                "--no-keep-main-connection"
+                            },
+                        ])?;
+                        let mut next = self.cat.entries.clone();
+                        next[index]["name"] = json!(name);
+                        next[index]["pinned"] = json!(d["pinned"] == true);
+                        next[index]["ideVersion"] = json!(version);
+                        self.cat.save(next, || Ok(()))?;
+                        return Ok(self.list(Some(path)));
+                    }
+                    "copyMcp" => {
+                        self.apps = packages(&["list"])?;
+                        let exe = self
+                            .ide(&self.cat.entries[index])
+                            .context("Сначала установите IDE.")?;
+                        let mut config = workspace(&["config", root])?;
+                        let script = if cfg!(target_os = "macos") {
+                            "../Resources/app/one-c/mcp.mjs"
+                        } else {
+                            "resources/app/one-c/mcp.mjs"
+                        };
+                        config["mcpServers"]["better-tools"]["args"][0] =
+                            json!(dunce::canonicalize(exe.parent().unwrap().join(script))?);
+                        let mut cb = arboard::Clipboard::new()?;
+                        cb.set_text(serde_json::to_string_pretty(&config)?)?;
+                        self.clipboard = Some(cb);
+                        return Ok(json!({}));
+                    }
+                    "folder" => {
+                        let open = if cfg!(windows) {
+                            "explorer.exe"
+                        } else if cfg!(target_os = "macos") {
+                            "open"
+                        } else {
+                            "xdg-open"
+                        };
+                        Command::new(open).arg(directory(path)?).spawn()?;
+                        return Ok(json!({}));
+                    }
+                    "remove" => {
+                        let mut next = self.cat.entries.clone();
+                        next.remove(index);
+                        let home = self.cat.home.clone();
+                        self.cat.save(next, || {
+                            if d["deleteFolder"] == true {
+                                catalog::delete(path, &home, &self.apps)?;
+                                workspace(&["settings", root, "--forget"])?;
+                            }
+                            Ok(())
+                        })?;
+                        return Ok(self.list(None));
+                    }
+                    _ => bail!("Неизвестная команда."),
+                }
+            }
+        }
+        Ok(json!({"info":self.info()}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fallback() {
+        let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
+        for (requested, want) in [
+            ("1.2.0", "1.2.0"),
+            ("1.3.0", "1.10.0"),
+            ("3.0.0", "2.0.0"),
+            ("", "2.0.0"),
+        ] {
+            assert_eq!(choose(requested, &vs), Some(want));
+        }
+        assert_eq!(choose("1.2.0", &[]), None);
+        assert!(parse("01.2.3").is_none());
+    }
+}

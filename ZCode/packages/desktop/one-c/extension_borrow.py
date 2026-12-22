@@ -1,0 +1,561 @@
+"""Plan adoption from the linked Designer dump. Only the extension is a write target."""
+
+import re
+from hashlib import sha256
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import creation
+import module_slots
+from data_types import ALL_GROUPS
+from designer_xml import formatted
+from metadata import indexed, xml
+from metadata_merge import CONFIG, commit, read, validate_structure
+from object_kinds import KINDS, object_path
+from properties import _spans
+from storage import checked
+
+FORMS = {"Form", "CommonForm"}
+FIELDS = {"Attribute", "TabularSection", "Dimension", "Resource", "AddressingAttribute",
+          "AccountingFlag", "ExtDimensionAccountingFlag", "Column", "EnumValue"}
+GATES = {
+    "InformationRegister": {"InformationRegisterPeriodicity", "WriteMode"},
+    "CommonModule": {"Global", "ClientManagedApplication", "Server", "ExternalConnection",
+                     "ClientOrdinaryApplication", "ServerCall"},
+    "Catalog": {"CodeLength", "CodeType", "CodeAllowedLength"},
+    "ChartOfCharacteristicTypes": {"CodeLength", "CodeAllowedLength"},
+}
+CONTAINERS = {"Catalog", "ChartOfCharacteristicTypes"}
+STALE = "Состав метаданных изменился. Обновите дерево и повторите заимствование."
+
+
+def field_chain(obj, wanted, parent="0.0", *, members_only=True):
+    for child, ref in indexed(obj, parent, "ChildObjects"):
+        if members_only and child.tag not in FIELDS:
+            continue
+        if ref == wanted:
+            return [(child, ref)]
+        if (not members_only or child.tag == "TabularSection") and wanted.startswith(ref + "."):
+            return [(child, ref), *field_chain(child, wanted, ref, members_only=members_only)]
+    raise ValueError(STALE)
+
+
+def object_name(obj):
+    return creation.validate_name(obj.findtext("Properties/Name"))
+
+
+def adoption_id(obj):
+    return str(UUID(obj.get("uuid", "")))
+
+
+def verify_adoption(target, source):
+    if (target.tag != source.tag or object_name(target) != object_name(source)
+            or target.findtext("Properties/ObjectBelonging") != "Adopted"
+            or target.findtext("Properties/ExtendedConfigurationObject", "").lower() != adoption_id(source)):
+        raise ValueError("В расширении уже есть другой объект с именем " + object_name(source))
+
+
+def sort_key(parent, kind):
+    if parent == "Configuration":
+        order = list(KINDS)
+    else:
+        order = [*creation.CHILDREN.get(parent, []), "Form", "Template", "Command"]
+        if parent == "Document":
+            order = ["Attribute", "Form", "TabularSection", "Template", "Command"]
+    return order.index(kind) if kind in order else -1
+
+
+def insert_child(raw, parent, ref, kind, content):
+    children = parent.find("ChildObjects")
+    if children is None:
+        raise ValueError("В расширении нет списка дочерних объектов")
+    key = sort_key(parent.tag, kind)
+    before = next((i for i, child in enumerate(children) if sort_key(parent.tag, child.tag) > key), None)
+    return creation.insert(raw, ref + "." + str(list(parent).index(children)), content, before)
+
+
+def reference(text):
+    kind, sep, name = text.removeprefix("cfg:").partition(".")
+    if sep and "." not in name:
+        kind = ALL_GROUPS.get(kind, kind)
+        if kind in KINDS:
+            return kind, creation.validate_name(name)
+
+
+def references(obj):
+    for element in obj.findall("Properties/Type/*"):
+        if element.tag in ("Type", "TypeSet") and (element.text or "").startswith("cfg:"):
+            pair = reference(element.text)
+            if pair:
+                yield pair
+
+
+class Descriptor:
+    """Source indices and verbatim property spans preserve namespaces and type qualifiers."""
+
+    def __init__(self, raw):
+        root = xml(raw)
+        if root.tag != "MetaDataObject" or len(root) != 1:
+            raise ValueError("Не найдено описание объекта конфигурации")
+        self.obj = root[0]
+        self.raw = raw
+        self.spans = None
+
+    def properties(self, obj, ref, names):
+        if self.spans is None:
+            refs = set()
+
+            def collect(node, key):
+                refs.update(k for _, k in indexed(node, key, "Properties"))
+                for child, child_ref in indexed(node, key, "ChildObjects"):
+                    if child.tag in FIELDS:
+                        collect(child, child_ref)
+
+            collect(self.obj, "0.0")
+            self.spans = _spans(self.raw, refs, whole=True)
+        for prop, key in indexed(obj, ref, "Properties"):
+            if prop.tag in names and (prop.tag != "Owners" or len(prop)):
+                start, end = self.spans[key]
+                yield re.sub(r">\s+<", "><", self.raw[start:end].decode("utf-8"))
+
+    def owner_properties(self, shell=False):
+        obj = self.obj
+        names = set(GATES.get(obj.tag, ()))
+        if obj.tag in CONTAINERS:
+            if shell or obj.findtext("Properties/CodeLength") == "0":
+                names.clear()
+            if not shell:
+                names.update({"Owners", "DescriptionLength"})
+                if obj.findtext("Properties/Hierarchical") == "true":
+                    names.update({"Hierarchical", "HierarchyType"})
+        return names
+
+    def fragment(self, obj, ref, property_state, shell=False):
+        kind, name = obj.tag, object_name(obj)
+        info = ""
+        extra = ""
+        names = self.owner_properties(shell) if ref == "0.0" else set()
+        if kind in FORMS:
+            if obj.findtext("Properties/FormType", "Managed") != "Managed":
+                raise ValueError("В расширение можно добавить только управляемую форму")
+            if property_state:
+                info = ("<InternalInfo><xr:PropertyState><xr:Property>Form</xr:Property>"
+                        "<xr:State>Extended</xr:State></xr:PropertyState></InternalInfo>")
+            extra = "<FormType>Managed</FormType>"
+        elif kind == "TabularSection":
+            info = creation.internal(self.obj.tag, object_name(self.obj) + "." + name, True)
+        elif ref == "0.0":
+            info = creation.internal(kind, name)
+            if kind == "Document":
+                extra = "<RegisterRecords/>"
+            if kind == "Subsystem":
+                extra = "<Content/>"
+        if kind in creation.TYPED or kind in ("StyleItem", "AccountingFlag", "ExtDimensionAccountingFlag"):
+            names.add("Type")
+        if names:
+            extra += "".join(self.properties(obj, ref, names))
+        kids = "<ChildObjects/>" if kind == "TabularSection" or (
+            ref == "0.0" and kind not in FORMS
+            and (obj.find("ChildObjects") is not None or kind in creation.CONTAINERS)) else ""
+        return formatted(
+            f'<{kind} uuid="{uuid4()}">{info or "<InternalInfo/>"}<Properties>'
+            f'<ObjectBelonging>Adopted</ObjectBelonging><Name>{name}</Name><Comment/>'
+            f'<ExtendedConfigurationObject>{adoption_id(obj)}</ExtendedConfigurationObject>'
+            f'{extra}</Properties>{kids}</{kind}>', ref.count("."),
+        )
+
+
+class BorrowPlan:
+    def __init__(self, source, target):
+        self.source = source
+        self.target = target
+        self.inputs = {}
+        self.original = {}
+        self.files = {}
+        self.descriptors = {}
+        self.adopted = set()
+        base = xml(self.input(CONFIG))[0]
+        cfg = self.current(CONFIG)
+        root = xml(cfg)
+        if (source.root == target.root or base.tag != "Configuration"
+                or base.find("Properties/ConfigurationExtensionPurpose") is not None
+                or root[0].tag != "Configuration"
+                or root[0].find("Properties/ConfigurationExtensionPurpose") is None):
+            raise ValueError("Ожидаются основная конфигурация и её расширение")
+        self.names = {(c.tag, c.text) for c in base.findall("ChildObjects/*")}
+        self.property_state = tuple(map(int, root.get("version", "2.20").split("."))) >= (2, 19)
+        self.header = re.match(rb".*?<MetaDataObject\b[^>]*>", cfg, re.S).group()
+        self.line = b"\r\n" if b"\r\n" in cfg else b"\n"
+
+    def input(self, rel):
+        if rel not in self.inputs:
+            self.inputs[rel] = checked(self.source.root / rel).read_bytes()
+        return self.inputs[rel]
+
+    def current(self, rel):
+        if rel not in self.original:
+            self.original[rel] = read(self.target.root, rel)
+        return self.files.get(rel, self.original[rel])
+
+    def descriptor(self, rel):
+        if rel not in self.descriptors:
+            doc = Descriptor(self.input(rel))
+            if object_path(doc.obj.tag, object_name(doc.obj)) != "/".join(rel.split("/")[-2:]):
+                raise ValueError(STALE)
+            self.descriptors[rel] = doc
+        return self.descriptors[rel]
+
+    def dependency(self, kind, name):
+        if (kind, name) not in self.names:
+            raise ValueError(f"Зависимость отсутствует в основной конфигурации: {kind}.{name}")
+        return self.ensure(object_path(kind, name), shell=True)
+
+    def ensure(self, rel, shell=False):
+        if rel in self.adopted:
+            return rel
+        doc = self.descriptor(rel)
+        obj = doc.obj
+        kind, name = obj.tag, object_name(obj)
+        owner = CONFIG
+        if len(Path(rel).parts) > 2:
+            owner = self.ensure(rel.rsplit("/", 2)[0] + ".xml")
+            if not any(e.text == name for e in self.descriptor(owner).obj.findall("ChildObjects/" + kind)):
+                raise ValueError(STALE)
+        elif (kind, name) not in self.names:
+            raise ValueError(STALE)
+        raw = self.current(rel)
+        parent_raw = self.current(owner)
+        parent = xml(parent_raw)[0]
+        registered = any((item.text or "").casefold() == name.casefold()
+                         for item in parent.findall("ChildObjects/" + kind))
+        if registered != (raw is not None):
+            raise ValueError("Нарушена регистрация объекта расширения: " + name)
+        if raw is not None:
+            verify_adoption(xml(raw)[0], obj)
+        else:
+            folder = checked(self.target.root / rel[:-4])
+            if folder.exists() and any(folder.iterdir()):
+                raise ValueError("Каталог объекта уже содержит файлы: " + name)
+            content = doc.fragment(obj, "0.0", self.property_state, shell).replace("\r\n", "\n").encode()
+            self.files[rel] = (self.header + self.line + b"\t" + content.replace(b"\n", self.line)
+                               + self.line + b"</MetaDataObject>")
+            self.files[owner] = insert_child(parent_raw, parent, "0.0", kind, f"<{kind}>{name}</{kind}>")
+        self.adopted.add(rel)
+        if raw is None:
+            for pair in references(obj):
+                self.dependency(*pair)
+            if kind in CONTAINERS and not shell:
+                for item in obj.findall("Properties/Owners/Item"):
+                    pair = reference(item.text or "")
+                    if pair:
+                        self.dependency(*pair)
+        return rel
+
+    def field(self, rel, chain):
+        doc = self.descriptor(rel)
+        parent = xml(self.current(rel))[0]
+        ref = "0.0"
+        for obj, source_ref in chain:
+            name, uid = object_name(obj), adoption_id(obj)
+            matches = [(c, key) for c, key in indexed(parent, ref, "ChildObjects") if c.tag == obj.tag
+                       and (c.findtext("Properties/Name", "").casefold() == name.casefold()
+                            or c.findtext("Properties/ExtendedConfigurationObject", "").lower() == uid)]
+            if matches:
+                if len(matches) != 1:
+                    raise ValueError("Повторяющийся реквизит расширения: " + name)
+                parent, ref = matches[0]
+                verify_adoption(parent, obj)
+                continue
+            part = doc.fragment(obj, source_ref, self.property_state)
+            raw = insert_child(self.current(rel), parent, ref, obj.tag, part)
+            self.files[rel] = raw
+            parent, ref = next((c, key) for c, key in all_fields(xml(raw)[0])
+                               if c.findtext("Properties/ExtendedConfigurationObject", "").lower() == uid)
+            for pair in references(obj):
+                self.dependency(*pair)
+        return ref
+
+    def form_owner(self, rel, doc):
+        # Справочник мог уже попасть в расширение как тип ссылки без свойств владельца.
+        # Связанные поля формы требуют свойств, определяющих стандартные реквизиты.
+        raw = self.current(rel)
+        parent = xml(raw)[0]
+        required = doc.owner_properties()
+        if parent.tag in ("Document", "Task", "BusinessProcess"):
+            required.update({"NumberType", "NumberLength", "NumberAllowedLength"})
+        props = parent.find("Properties")
+        missing = required.difference(c.tag for c in props)
+        if not missing:
+            return
+        parts = "".join(doc.properties(doc.obj, "0.0", missing))
+        if not parts:
+            return
+        anchor = next((i for i, child in enumerate(props) if child.tag == "RegisterRecords"), None)
+        key = "0.0." + str(list(parent).index(props))
+        self.files[rel] = creation.insert(raw, key, formatted(parts, 3), anchor)
+        if "Owners" in missing:
+            for item in doc.obj.findall("Properties/Owners/Item"):
+                pair = reference(item.text or "")
+                if pair:
+                    self.dependency(*pair)
+
+    def form_fields(self, rel, paths, all_members):
+        doc = self.descriptor(rel)
+        self.form_owner(rel, doc)
+        for obj, ref in indexed(doc.obj, "0.0", "ChildObjects"):
+            if obj.tag not in FIELDS or obj.tag == "EnumValue":
+                continue
+            name = object_name(obj).casefold()
+            remaining = {p[1:] for p in paths if p and p[0] == name}
+            if not all_members and not remaining:
+                continue
+            chain = [(obj, ref)]
+            self.field(rel, chain)
+            if obj.tag == "TabularSection":
+                # cfe-borrow §5.3：表单关联整张表，单列命令则只走 field()。
+                for column, key in indexed(obj, ref, "ChildObjects"):
+                    if column.tag == "Attribute":
+                        self.field(rel, [*chain, (column, key)])
+            elif any(remaining):
+                for kind, dependency in references(obj):
+                    self.form_fields(self.dependency(kind, dependency), remaining, False)
+
+    def enum_values(self, projected):
+        # 设计期引用精确到枚举值，仅加入实际使用的值，保留源顺序。
+        values = {}
+        for node in xml(projected).find("BaseForm").iter("Value"):
+            if node.get("{http://www.w3.org/2001/XMLSchema-instance}type") != "xr:DesignTimeRef":
+                continue
+            match = re.fullmatch(r"Enum\.(\w+)\.EnumValue\.(\w+)", node.text or "")
+            if match:
+                values.setdefault(match[1], set()).add(match[2])
+        for name, pending in values.items():
+            path = self.dependency("Enum", name)
+            for member, ref in indexed(self.descriptor(path).obj, "0.0", "ChildObjects"):
+                if member.tag == "EnumValue" and object_name(member) in pending:
+                    self.field(path, [(member, ref)])
+                    pending.remove(object_name(member))
+            if pending:
+                raise ValueError("Не найдены значения перечисления " + name + ": " + ", ".join(sorted(pending)))
+
+    def form(self, rel, mode, attribute, updating=False):
+        from extension_forms import borrowed_form_xml, form_attribute_paths, form_dependencies
+
+        body = rel[:-4] + "/Ext/Form.xml"
+        source = self.source.path(body)
+        data = xml(self.input(body))
+        existing = self.current(body)
+        if self.original[rel] is None and existing is not None:
+            raise ValueError("Каталог формы уже существует")
+        if updating:
+            from extension_forms import refresh
+
+            projected = refresh(source, existing)
+            mode = "Form" if any(a.findtext("MainAttribute") == "true" for a in
+                                 xml(projected).findall("BaseForm/Attributes/Attribute")) else ""
+        else:
+            projected = borrowed_form_xml(source, mode, existing, attribute)
+        self.files[body] = projected
+        self.enum_values(projected)
+        for kind, name in sorted(form_dependencies(projected)):
+            self.dependency(kind, name)
+        if mode:
+            main = next((a for a in data.findall("Attributes/Attribute")
+                         if a.findtext("MainAttribute") == "true"), None)
+            if main is not None:
+                paths = {tuple(p.casefold().split(".")) for p in form_attribute_paths(source)}
+                value = main.findtext("Type/Type", "")
+                if value == "cfg:ConstantsSet":
+                    for kind, name in sorted(self.names):
+                        if kind == "Constant" and (mode == "All" or (name.casefold(),) in paths):
+                            self.dependency(kind, name)
+                else:
+                    pair = reference(main.findtext("Settings/MainTable", "") or value)
+                    if pair:
+                        self.form_fields(self.dependency(*pair), paths, mode == "All")
+        if existing is None:
+            module = body[:-4] + "/Module.bsl"
+            if self.current(module) is None:
+                self.files[module] = b"\xef\xbb\xbf"
+        from form_resources import picture_paths, safe_file
+
+        for item in sorted(picture_paths(projected, body)):
+            if self.current(item) is not None:
+                continue
+            if not safe_file(self.source.root, item).is_file():
+                raise ValueError("Не найдена картинка исходной формы · " + item)
+            self.files[item] = self.input(item)
+
+    def module(self, rel):
+        if rel.startswith("Ext/"):
+            if rel not in module_slots.ROOT_MODULES:
+                raise ValueError("Неизвестный модуль конфигурации")
+            self.input(rel)
+        else:
+            owner, obj, command = module_slots.module_owner(self.source, rel)
+            self.ensure(owner)
+            doc = self.descriptor(owner)
+            if adoption_id(obj) != adoption_id(doc.obj):
+                raise ValueError(STALE)
+            if command:
+                match = next(((child, ref) for child, ref in indexed(doc.obj, "0.0", "ChildObjects")
+                              if child.tag == "Command" and object_name(child) == command), None)
+                if not match:
+                    raise ValueError(STALE)
+                self.field(owner, [match])
+            elif obj.tag in FORMS and self.current(owner[:-4] + "/Ext/Form.xml") is None:
+                self.form(owner, "", "")
+        if self.current(rel) is None:
+            self.files[rel] = b"\xef\xbb\xbf"
+        return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
+
+    def publish(self):
+        # 先验证整个变更集，再从子文件到 Configuration.xml 提交，复用合并的版本检查和回滚。
+        writes = {}
+        for rel in sorted(self.files, key=lambda r: -r.count("/")):
+            new, old = self.files[rel], self.original[rel]
+            if new == old:
+                continue
+            if rel.endswith(".xml"):
+                xml(new)
+            if old is not None and not self.target.permission(rel, old)[0]:
+                raise ValueError("Изменение расширения запрещено правилами поддержки")
+            writes[self.target.root / rel] = (old, new)
+        if not writes:
+            return []
+        validate_structure(self.target.root, writes)
+        if any(checked(self.source.root / rel).read_bytes() != raw for rel, raw in self.inputs.items()):
+            raise ValueError(STALE)
+        if any(read(self.target.root, rel) != raw for rel, raw in self.original.items()):
+            raise ValueError(STALE)
+        commit(writes, uuid4().hex)
+        return [p.relative_to(self.target.root).as_posix() for p in writes]
+
+
+def all_fields(obj):
+    for child, ref in indexed(obj, "0.0", "ChildObjects"):
+        yield child, ref
+        if child.tag == "TabularSection":
+            yield from indexed(child, ref, "ChildObjects")
+
+
+def borrow(source, extension, rel, body):
+    if rel.endswith(".bsl") and body.get("kind") == "bsl":
+        plan = BorrowPlan(source, extension)
+        prefix = plan.module(rel)
+        changed = plan.publish()
+        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed)
+    parts = rel.removesuffix(".xml").split("/")
+    if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
+            or not all(creation.NAME.fullmatch(p) for p in parts)):
+        raise ValueError("Ожидается путь к объекту основной конфигурации")
+    plan = BorrowPlan(source, extension)
+    doc = plan.descriptor(rel)
+    obj = doc.obj
+    if len(parts) == 2 and (obj.tag not in KINDS or obj.tag == "Language"):
+        raise ValueError("Этот вид объекта нельзя добавить в расширение")
+    if len(parts) > 2 and obj.tag != "Form":
+        raise ValueError("Выберите форму объекта")
+    ref = body.get("ref", "")
+    chain = field_chain(obj, ref) if ref else []
+    chosen = chain[-1][0] if chain else obj
+    if (chosen.tag, object_name(chosen)) != (body["kind"], body["name"]):
+        raise ValueError(STALE)
+    mode = body.get("mainAttribute", "")
+    attribute = body.get("formAttribute", "")
+    if (mode or attribute) and chosen.tag not in FORMS:
+        raise ValueError("Выберите форму")
+    if attribute:
+        creation.validate_name(attribute)
+    plan.ensure(rel)
+    result_ref = plan.field(rel, chain) if chain else ""
+    if chosen.tag in FORMS:
+        plan.form(rel, mode, attribute)
+    changed = plan.publish()
+    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed)
+
+
+def form_stamp(dump, body):
+    def stat(project, path):
+        try:
+            info = project.path(path).stat()
+            return (info.st_ino, info.st_mtime_ns, info.st_size)
+        except (OSError, ValueError):
+            return None
+
+    paths = [body, body.removesuffix("/Ext/Form.xml") + ".xml", body[:-4] + "/Module.bsl"]
+    if "/Forms/" in body:
+        paths.append(body.partition("/Forms/")[0] + ".xml")
+    state = [getattr(dump, "base_configuration", None), getattr(dump, "base_prefix", None)]
+    for project in (dump, getattr(dump, "base_dump", None)):
+        if project is not None:
+            state.extend(stat(project, path) for path in paths)
+    return sha256(repr(state).encode()).hexdigest()
+
+
+def refresh_form(source, extension, body, request):
+    if not re.fullmatch(r"(?:\w+/\w+/)*\w+/\w+/Ext/Form\.xml", body):
+        raise ValueError("Выберите управляемую форму расширения")
+    descriptor = body.removesuffix("/Ext/Form.xml") + ".xml"
+    stamp = form_stamp(extension, body)
+    plan = BorrowPlan(source, extension)
+    existing = plan.current(body)
+    raw = plan.current(descriptor)
+    if not raw or not existing or xml(raw)[0].tag not in FORMS or xml(existing).find("BaseForm") is None:
+        raise ValueError("Обновление доступно только для заимствованной формы")
+    if request.get("stamp") != stamp or request.get("formRevision") != sha256(existing).hexdigest():
+        raise ValueError("Форма или её оригинал изменились. Перечитайте форму перед обновлением.")
+    plan.ensure(descriptor)
+    plan.form(descriptor, "", "", updating=True)
+    if form_stamp(extension, body) != stamp:
+        raise ValueError(STALE)
+    changed = plan.publish()
+    return dict(path=body, paths=changed, updated=bool(changed))
+
+
+def original_location(extension, rel, request):
+    """Follow adopted metadata by UUID through each owner, resolving fresh XML refs."""
+    source = extension.base_dump
+    parts = rel.removesuffix(".xml").split("/")
+    if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
+            or not all(creation.NAME.fullmatch(p) for p in parts)):
+        raise ValueError("Выберите заимствованный объект расширения")
+    ext = xml(extension.path(CONFIG))[0]
+    origin = xml(source.path(CONFIG))[0]
+    if (ext.find("Properties/ConfigurationExtensionPurpose") is None
+            or origin.find("Properties/ConfigurationExtensionPurpose") is not None):
+        raise ValueError("Неверная привязка расширения к основной конфигурации")
+    for index in range(0, len(parts), 2):
+        path = "/".join(parts[:index + 2]) + ".xml"
+        name = creation.validate_name(parts[index + 1])
+        for dump, owner in ((extension, ext), (source, origin)):
+            if not any(item.text == name and object_path(item.tag, name) == "/".join(parts[index:index+2]) + ".xml"
+                       for item in owner.findall("ChildObjects/*")):
+                raise ValueError("Объект не зарегистрирован у владельца: " + name)
+        try:
+            ext = xml(extension.path(path))[0]
+            origin = xml(source.path(path))[0]
+        except (OSError, IndexError, ValueError) as error:
+            raise ValueError("Не удалось прочитать описание объекта или его оригинала: " + name) from error
+        if object_path(ext.tag, object_name(ext)) != "/".join(parts[index:index + 2]) + ".xml":
+            raise ValueError(STALE)
+        if (ext.findtext("Properties/ObjectBelonging") != "Adopted" or ext.tag != origin.tag
+                or object_name(origin) != name
+                or ext.findtext("Properties/ExtendedConfigurationObject", "").lower() != adoption_id(origin)):
+            raise ValueError("Не подтверждена связь с оригиналом по UUID: " + name)
+    ref = request.get("ref", "")
+    original_ref = "0.0"
+    if ref:
+        for ext, _ in field_chain(ext, ref, members_only=False):
+            uid = ext.findtext("Properties/ExtendedConfigurationObject", "").lower()
+            if ext.findtext("Properties/ObjectBelonging") != "Adopted" or not uid:
+                raise ValueError("Выбран собственный реквизит расширения")
+            matches = [(node, key) for node, key in indexed(origin, original_ref, "ChildObjects")
+                       if node.tag == ext.tag and node.get("uuid", "").lower() == uid]
+            if len(matches) != 1:
+                raise ValueError("Не найден однозначный оригинал реквизита по UUID: " + object_name(ext))
+            origin, original_ref = matches[0]
+    if (ext.tag, object_name(ext)) != (request["kind"], request["name"]):
+        raise ValueError(STALE)
+    return dict(path=rel, ref=original_ref if ref else "", name=object_name(origin), kind=origin.tag,
+                uuid=adoption_id(origin))

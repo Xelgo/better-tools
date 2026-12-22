@@ -1,0 +1,387 @@
+#metadataDialog,
+#criterionDialog,
+#templateDialog {
+  padding: 0;
+  width: min(506px, 94vw);
+  max-height: 92vh;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 14px 56px #091c3730;
+}
+#metadataDialog::backdrop,
+#criterionDialog::backdrop,
+#templateDialog::backdrop {
+  background: #081e3544;
+}
+.metadataHead,
+.metadataFoot {
+  display: flex;
+  align-items: center;
+  padding: 14px 20px;
+  gap: 12px;
+}
+.metadataHead {
+  border-bottom: 1px solid var(--line);
+}
+#metadataIcon,
+#templateIcon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--active);
+  color: var(--accent);
+}
+#metadataIcon svg {
+  width: 21px;
+  height: 21px;
+}
+#metadataProject,
+#templateName,
+#metadataHint {
+  color: var(--muted);
+  font-size: var(--control);
+  overflow-wrap: anywhere;
+}
+#metadataProject {
+  margin-top: 3px;
+}
+.metadataInputs {
+  padding: 18px 20px 10px;
+  display: grid;
+  gap: 10px;
+}
+.metadataInputs label {
+  display: grid;
+  grid-template-columns: min(26vw, 108px) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.metadataInputs :is(input, textarea, select),
+.registerPicker input {
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  color: inherit;
+  padding: 5px 7px;
+  resize: vertical;
+}
+.metadataInputs :focus,
+.registerPicker input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+#metadataHint,
+#metadataError:not(:empty) {
+  padding: 4px 20px 12px;
+}
+#metadataError,
+#criterionError,
+#templateError {
+  color: light-dark(#ae2424, #ffaba7);
+  overflow-wrap: anywhere;
+}
+.metadataFoot {
+  justify-content: flex-end;
+  background: var(--sidebg);
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+.metadataFoot button {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  padding: 6px 16px;
+}
+#metadataDone,
+#criterionDone,
+#templateOK {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+}
+#metadataTemplateFile::file-selector-button,
+.templateActions button {
+  background: var(--sidebg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+#metadataTemplateFile::file-selector-button:hover,
+.templateActions button:enabled:hover {
+  background: var(--hover);
+}
+#templateDialog { width: min(426px, 94vw); }
+#templateClose { margin-left: auto; }
+#templateIcon { flex-shrink: 0; }
+.templateBody { padding: 16px 20px; overflow-wrap: anywhere; }
+.templateActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.templateActions button { flex: 1; justify-content: center; }
+#templateError:not(:empty) { margin-top: 12px; }
+.metadataFoot button:hover {
+  filter: brightness(0.92);
+}
+#metadataSupport {
+  margin-right: auto;
+  color: var(--accent);
+  padding-inline: 6px;
+}
+#createObject,
+#addField,
+.objectData #outline .fieldLine button[data-add] {
+  color: var(--accent);
+}
+.objectData #outline .fieldLine button[data-add] {
+  margin-left: auto;
+  margin-right: 4px;
+}
+.objectData #outline .fieldLine button[data-add] svg {
+  width: 14px;
+  height: 14px;
+}
+#criterionDialog {width: min(800px, 95vw)}
+#criterionDialog[open] {display:flex; flex-direction:column; height:min(720px, 90vh)}
+#criterionClose {margin-left:auto}
+#criterionClear {margin-right:auto}
+#criterionDialog .subsystemEditor {padding:12px; min-height:0; grid-template-rows:auto minmax(0,1fr) auto}
+#criterionTree small {margin-left:auto}
+#criterionDialog .metadataFoot {padding:10px; gap:6px; flex-wrap:wrap}
+.property .formatProperty button:is(.typeChoice, .qualifierChoice, .criterionChoice) {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  justify-content: space-between;
+  overflow: hidden;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+.registerPicker {
+  display: flex;
+  gap: 6px;
+  margin: 5px 0;
+}
+.registerPicker button {
+  color: var(--accent);
+}
+@container (max-width:325px) {
+  .objectData .outlineBar #outlineTitle {
+    display: none;
+  }
+  .objectData .outlineBar {
+    gap: 1px;
+    padding-inline: 3px;
+  }
+}
+
+.purposeOptions {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px 8px;
+}
+.purposeOptions legend {padding: 0 5px; color: var(--muted)}
+.purposeOptions label, .metadataInputs .purposeDefault {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.purposeOptions label:hover {background: var(--hover)}
+.purposeOptions label:has(:checked) {background: var(--active); color: var(--accent)}
+.purposeOptions input[type=radio], .metadataInputs .purposeDefault input {
+  margin: 0;
+  width: auto;
+  flex: none;
+  accent-color: var(--accent);
+}
+.catalogFields {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 10px;
+  max-height: 170px;
+  overflow: auto;
+}
+:is(#metadataFields, #additionalFields) label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+:is(#metadataFields, #additionalFields) input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  flex: none;
+}
+
+.bindingInfo {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--control);
+  margin: 6px 0;
+}
+.bindingOptions {
+  margin: 3px 0 8px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 7px 12px;
+}
+.bindingOptions legend {
+  padding: 0 5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.bindingOptions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  cursor: pointer;
+}
+.bindingOptions label:has(:disabled) {color: var(--muted); cursor: default}
+#wsFields .bindingOptions input {margin: 0; padding: 0; flex: none; width: auto; accent-color: var(--accent)}
+#wsDialog:has(#bindOptions):not(:has(#bindMethod)) {width:min(94vw, 480px)}
+#wsDialog:has(#wsFields > #bindCallType) {width:min(94vw, 390px)}
+.bindingCheck, .commandActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+}
+.commandActions button {
+  color: var(--accent);
+  font-size: var(--control);
+}
+.commandActions button:disabled {
+  color: var(--muted);
+}
+.withForm :is(#preview,#outline,#formData) [draggable="true"] { cursor: grab; }
+.withForm #formData [data-form-path], .withForm #formData [data-form-path] button[data-field] { cursor: grab; }
+.withForm #formData [data-form-path]:active { cursor: grabbing; }
+.withForm [data-form-drop="before"] { box-shadow: inset 0 3px var(--accent) !important; }
+.withForm [data-form-drop="after"] { box-shadow: inset 0 -3px var(--accent) !important; }
+.withForm [data-form-drop="left"] { box-shadow: inset 3px 0 var(--accent) !important; }
+.withForm [data-form-drop="right"] { box-shadow: inset -3px 0 var(--accent) !important; }
+.withForm [data-form-drop="inside"] { outline: 2px dashed var(--accent); outline-offset: -3px; }
+
+.dataRow .formActionLink {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  color: var(--accent);
+}
+.dataRow .formActionLink:hover { text-decoration: underline; }
+.dataRow .formActionLink svg { flex-shrink: 0; }
+
+#palette .eventProperty {
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+}
+#palette .inheritedProperty label {color: light-dark(#926322, #cfad72)}
+#palette .changedProperty label {color: var(--fg)}
+#changedPropsOnly[aria-pressed="true"] {background: var(--active); color: var(--accent)}
+.eventBindings {min-width: 0; padding: 2px 3px}
+.eventBinding + .eventBinding {margin-top: 2px}
+.callTypeMark {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.callTypeMark::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: light-dark(#25814a, #7acb88);
+}
+.eventBinding:not([data-call-type="instead"]) .callTypeMark::after {
+  content: "";
+  height: 11px;
+  width: 1px;
+  background: var(--fg);
+}
+.eventBinding[data-call-type="after"] .callTypeMark {flex-direction: row-reverse}
+#palette .eventBinding button:disabled {opacity: .38}
+#palette .eventBinding select {margin:0; padding:3px; font-size:var(--control); text-overflow:ellipsis}
+#palette {container-type: inline-size}
+@container (max-width: 540px) {
+  #palette .eventProperty.boundEvent {grid-template-columns: minmax(0,1fr)}
+  #palette .eventProperty.boundEvent > label {padding-block:4px; border-right:none; white-space:normal; overflow-wrap:anywhere}
+  .boundEvent .eventBindings {padding:0 6px 5px 12px}
+}
+@container (max-width: 310px) {
+  #palette .eventProperty {grid-template-columns: minmax(0,1fr)}
+  #palette .eventProperty > label {padding-block:4px; border-right:none}
+  .eventBindings {padding:0 6px 5px 12px}
+}
+#palette .eventProperty > label {
+  display: block;
+  align-self: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.eventPicker {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.eventPicker select { flex: 1; min-width: 0; }
+#palette .eventPicker button {
+  flex: none;
+  color: var(--accent);
+  padding: 3px;
+  width: 23px;
+}
+#palette .eventPicker svg {width: 14px; height: 14px;}
+.eventModuleTitle { color: var(--muted); margin-bottom: 10px; }
+#wsFields :is(#moduleEventSearch,#moduleEventList) {
+  display: block;
+  color: var(--fg);
+  font: inherit;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin-bottom: 10px;
+  padding: 6px;
+}
+#wsFields #moduleEventList { height: 232px; padding: 0; }
+#wsFields #newPathOptions { height: 150px; padding: 0; }
+#newPathOptions option { padding: 4px 8px; }
+#chooseDataPath { padding: 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
+#chooseDataPath:hover { color: var(--accent); background: var(--active); }
+#moduleEventList option {padding: 5px 8px;}
+#moduleEventList option:checked {background: var(--active);color: var(--accent);}
+#eventSignature {font-family: Consolas, monospace; overflow-wrap:anywhere; line-height:1.5;}
+
+
+.paper :is(.horizontal,.commandbar,.buttonGroup) > .growAcross {
+  flex: 1 1 var(--requested-width,auto);
+}
+:is(.paper,.paper .vertical,.paper .stackGroup) > .growAcross {
+  width: 100% !important;
+  align-self: stretch;
+}
+:is(.paper,.paper .vertical) > .growDown { flex-grow: 1; }
+.paper .horizontal > .growDown { align-self: stretch; height: auto !important; }
+

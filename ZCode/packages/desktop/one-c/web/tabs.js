@@ -1,0 +1,488 @@
+function ownerTab(t) {
+  return t?.formTab || t?.objectTab || t;
+}
+
+window.createTabBar = function createTabBar(closeOwners) {
+  const strip = $("tabs"),
+    fixed = $("pinnedTabs"),
+    normal = $("looseTabs");
+  const menu = $("tabMenu"),
+    list = $("tabList"),
+    search = $("tabSearch"),
+    results = $("tabResults");
+  const actions = $("tabActions"),
+    listButton = $("tabListButton");
+  const recent = [];
+  const tabIcon = t => nodeIcon(t.mode === "object" || t.mode === "form" ? t.n : t.mode, "tabType");
+  const documents = () => tabs.filter((t) => ownerTab(t) === t);
+  const dirty = (t) => tabs.some((v) => v.dirty && ownerTab(v) === t);
+  const saving = (t) => tabs.some((v) => v.saving && ownerTab(v) === t);
+  const current = () => ownerTab(active);
+  // 快速切换模块时 Monaco 释放尚未执行的单词高亮任务，该任务取消并非文件加载失败。
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    if (
+      reason?.name === "Canceled" &&
+      reason.message === "Canceled" &&
+      reason.stack?.includes("/vendor/monaco-editor/") &&
+      reason.stack.includes(".dispose (")
+    ) event.preventDefault();
+  });
+  const buttonAt = (t) => [...strip.querySelectorAll(".tab")].find((b) => b.doc === t);
+  let savingPins = Promise.resolve();
+  let drag = null;
+  let lastFocus;
+  function persist() {
+    const pins = documents()
+      .filter((t) => t.pinned)
+      .map((t) => ({ path: t.n.path, mode: t.mode }));
+    // Keep updates ordered when several tabs are pinned in quick succession.
+    savingPins = savingPins
+      .then(async () => {
+        const r = await fetch("/api/pins", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
+          body: JSON.stringify({ pins }),
+          keepalive: true,
+        });
+        // 读完响应，释放与面板保存共享的 keepalive 配额。
+        await r.text();
+        if (!r.ok) throw Error();
+      })
+      .catch(() => status("Не удалось сохранить закреплённые вкладки в .BetterTools", true));
+  }
+  async function restorePins(pins) {
+    for (const { path, mode } of pins) {
+      try {
+        const n = await resolveFileNode(path);
+        if (!n) continue;
+        if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await expand(n);
+        if (mode === "form" && !n.children?.some((c) => c.kind === "xml")) continue;
+        const draft = getDraft(n, mode);
+        if (draft) {
+          const owner = ownerTab(draft);
+          if (!owner.pinned && draft.objectTab) owner.lastView = draft;
+          owner.pinned = true;
+        }
+      } catch {
+        /* A file or its parent may have vanished since the previous export. */
+      }
+    }
+    if (!documents().length) return false;
+    if (!active) await switchTo(documents()[0]);
+    else draw();
+    return true;
+  }
+  function dismiss(restoreFocus = false) {
+    menu.hidden = list.hidden = true;
+    actions.setAttribute("aria-expanded", "false");
+    listButton.setAttribute("aria-expanded", "false");
+    menu.replaceChildren();
+    results.replaceChildren();
+    if (restoreFocus && lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
+    lastFocus = null;
+  }
+  function place(p, x, y) {
+    p.hidden = false;
+    p.style.left = Math.max(6, Math.min(x, innerWidth - p.offsetWidth - 6)) + "px";
+    p.style.top = Math.max(6, Math.min(y, innerHeight - p.offsetHeight - 6)) + "px";
+  }
+  function draw() {
+    const focused = document.activeElement.closest(".tab")?.doc;
+    const a = fixed.scrollLeft,
+      b = normal.scrollLeft;
+    fixed.replaceChildren();
+    normal.replaceChildren();
+    documents().forEach((t, i) => {
+      const el = document.createElement("div"),
+        pin = t.pinned,
+        selected = current() === t && $("gitDiff").hidden;
+      el.doc = t;
+      el.className =
+        "tab" + (pin ? " pinned" : "") + (selected ? " active" : "") + (dirty(t) ? " dirty" : "");
+      el.title = t.title + "\n" + projects.displayPath(t.path);
+      el.draggable = true;
+      el.dataset.index = i;
+      el.tabIndex = current() === t ? 0 : -1;
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", String(selected));
+      el.setAttribute(
+        "aria-label",
+        t.title + (dirty(t) ? ", есть изменения" : "") + (pin ? ", закреплена" : ""),
+      );
+      const label = pin ? "Открепить" : "Закрепить";
+      el.innerHTML =
+        '<button class="tabPin" tabindex="-1" title="' +
+        label +
+        '" aria-label="' +
+        label +
+        '">' +
+        (pin ? "" : tabIcon(t)) +
+        icon(pin ? "pin-off" : "pin", "pinAction") +
+        (pin ? icon("pin", "pinMark") : "") +
+        "</button><span>" +
+        esc(documents().some(other=>other.title===t.title && other.n.workspaceId!==t.n.workspaceId) ?
+          t.title+" · "+projects.forPath(t.path).project.label : t.title) +
+        "</span>" +
+        (pin
+          ? ""
+          : '<button class="tabClose" tabindex="-1" title="Закрыть" aria-label="Закрыть">' +
+            icon("x") +
+            "</button>");
+      (pin ? fixed : normal).append(el);
+    });
+    fixed.hidden = !fixed.childElementCount;
+    normal.hidden = !normal.childElementCount;
+    fixed.scrollLeft = a;
+    normal.scrollLeft = b;
+    listButton.disabled = !tabs.length;
+    actions.disabled = !tabs.length && !recent.length;
+    const el = buttonAt(current());
+    if (focused) el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!list.hidden) listResults();
+  }
+  function move(t, index) {
+    const other = documents().filter((n) => n !== t);
+    const boundary = other.filter((n) => n.pinned).length;
+    const pos = t.pinned ? Math.min(index, boundary) : Math.max(index, boundary);
+    tabs.splice(tabs.indexOf(t), 1);
+    tabs.splice(other[pos] ? tabs.indexOf(other[pos]) : tabs.length, 0, t);
+  }
+  function pinTab(t) {
+    t.pinned = !t.pinned;
+    move(t, documents().filter((n) => n !== t && n.pinned).length);
+    draw();
+    persist();
+    buttonAt(t)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function close(group, preferred) {
+    if (!group.length || group.some((t) => !tabs.includes(t))) return;
+    if (group.some(saving)) {
+      status("Дождитесь завершения сохранения", true);
+      return;
+    }
+    const pending = group.filter(dirty);
+    if (pending.length) {
+      const question =
+        "Закрыть без сохранения изменений?\n\n" +
+        pending
+          .slice(0, 5)
+          .map((t) => "«" + t.title + "»")
+          .join("\n") +
+        (pending.length > 5 ? "\nЕщё вкладок: " + (pending.length - 5) : "");
+      if (!confirm(question)) return;
+    }
+    const docs = documents(),
+      index = docs.indexOf(current());
+    const keep = (t) => !group.includes(t);
+    const next =
+      preferred || docs.slice(index + 1).find(keep) || docs.slice(0, index).reverse().find(keep);
+    // History stores the file locator and view only. Discarded text is never recovered.
+    for (const t of group) {
+      const view = t.lastView || t;
+      recent.push({
+        n: view.n,
+        mode: view.mode,
+        idx: docs.indexOf(t),
+        pinned: t.pinned,
+        key: t.key,
+      });
+    }
+    if (recent.length > 30) recent.splice(0, recent.length - 30);
+    closeOwners(group, next);
+    if (group.some((t) => t.pinned)) persist();
+  }
+  function restore() {
+    const prev = recent.pop();
+    if (!prev) return;
+    const existing = documents().find((t) => t.key === prev.key);
+    if (existing) {
+      activate(existing.lastView || existing, true);
+      return;
+    }
+    const view = getDraft(prev.n, prev.mode);
+    if (!view) return;
+    const t = ownerTab(view);
+    t.pinned = prev.pinned;
+    move(t, prev.idx);
+    if (t.pinned) persist();
+    activate(view, true);
+  }
+  function switchTo(t) {
+    if (!t || !tabs.includes(t)) return;
+    dismiss();
+    return activate(t.lastView || t, true);
+  }
+  function openMenu(t, x, y, trigger) {
+    dismiss();
+    lastFocus = trigger;
+    const docs = documents(),
+      i = docs.indexOf(t);
+    const available = docs.filter((n) => !n.pinned);
+    const title = document.createElement("div");
+    title.className = "tabMenuTitle";
+    title.textContent = t?.title || "Вкладки";
+    title.title = t?.path || "";
+    menu.append(title);
+    function add(id, name, glyph, run, disabled = false, key = "") {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.disabled = disabled;
+      b.dataset.command = id;
+      b.setAttribute("role", "menuitem");
+      b.innerHTML =
+        icon(glyph) + "<span>" + name + "</span>" + (key ? "<kbd>" + key + "</kbd>" : "");
+      b.onclick = () => {
+        dismiss();
+        run();
+      };
+      menu.append(b);
+    }
+    if (t) {
+      add("pin", t.pinned ? "Открепить" : "Закрепить", t.pinned ? "pin-off" : "pin", () =>
+        pinTab(t),
+      );
+      add("locate", "Показать в дереве", "locate-fixed", () => locate(t.n), t.n === configuration);
+      menu.append(document.createElement("hr"));
+      add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), "Ctrl+W");
+      function group(id, name, glyph, targets) {
+        add(
+          id,
+          name,
+          glyph,
+          () => close(targets, id === "saved" || targets.includes(t) ? null : t),
+          !targets.length || targets.some(saving),
+        );
+      }
+      group(
+        "others",
+        "Закрыть другие",
+        "layers-2",
+        available.filter((n) => n !== t),
+      );
+      group(
+        "left",
+        "Закрыть слева",
+        "arrow-left-to-line",
+        docs.slice(0, i).filter((n) => !n.pinned),
+      );
+      group(
+        "right",
+        "Закрыть справа",
+        "arrow-right-to-line",
+        docs.slice(i + 1).filter((n) => !n.pinned),
+      );
+      group(
+        "saved",
+        "Закрыть сохранённые",
+        "check-check",
+        available.filter((n) => !dirty(n)),
+      );
+      group(
+        "all",
+        available.length === docs.length ? "Закрыть все" : "Закрыть все незакреплённые",
+        "list-x",
+        available,
+      );
+      menu.append(document.createElement("hr"));
+    }
+    add(
+      "restore",
+      "Вернуть закрытую вкладку",
+      "rotate-ccw",
+      restore,
+      !recent.length,
+      "Ctrl+Shift+T",
+    );
+    actions.setAttribute("aria-expanded", "true");
+    place(menu, x, y);
+    menu.querySelector("button:enabled")?.focus({ preventScroll: true });
+  }
+  function listResults() {
+    const q = normalized(search.value);
+    results.replaceChildren();
+    for (const t of documents()) {
+      if (!normalized(t.title + " " + t.path).includes(q)) continue;
+      const b = document.createElement("button");
+      b.title = t.path;
+      b.classList.toggle("current", t === current());
+      b.innerHTML =
+        (t.pinned ? icon("pin") : tabIcon(t)) +
+        "<span>" +
+        esc(t.title) +
+        "</span>" +
+        (dirty(t) ? icon("circle-dot", "changed") : "") +
+        (t === current() ? icon("check") : "");
+      b.onclick = () => switchTo(t);
+      results.append(b);
+    }
+    if (!results.children.length) results.textContent = "Вкладки не найдены";
+  }
+
+  actions.onclick = () => {
+    if (!menu.hidden) {
+      dismiss();
+      return;
+    }
+    const r = actions.getBoundingClientRect();
+    openMenu(current(), r.right - 326, r.bottom + 5, actions);
+  };
+  listButton.onclick = () => {
+    if (!list.hidden) {
+      dismiss();
+      return;
+    }
+    dismiss();
+    lastFocus = listButton;
+    listButton.setAttribute("aria-expanded", "true");
+    search.value = "";
+    listResults();
+    const r = listButton.getBoundingClientRect();
+    place(list, r.right - 380, r.bottom + 5);
+    search.focus();
+  };
+  search.oninput = listResults;
+  strip.oncontextmenu = (e) => {
+    e.preventDefault();
+    const el = e.target.closest(".tab");
+    if (el || current() || recent.length) openMenu(el?.doc || current(), e.clientX, e.clientY, el);
+  };
+  strip.onclick = (e) => {
+    const el = e.target.closest(".tab");
+    if (!el) return;
+    if (e.target.closest(".tabPin")) pinTab(el.doc);
+    else if (e.target.closest(".tabClose")) close([el.doc]);
+    else switchTo(el.doc);
+  };
+  strip.onmousedown = (e) => {
+    if (e.button === 1) e.preventDefault();
+  };
+  strip.onauxclick = (e) => {
+    const el = e.target.closest(".tab");
+    if (e.button === 1 && el) {
+      e.preventDefault();
+      close([el.doc]);
+    }
+  };
+  strip.onwheel = (e) => {
+    const lane = e.target.closest(".tabLane");
+    if (!lane || lane.scrollWidth <= lane.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY))
+      return;
+    e.preventDefault();
+    lane.scrollLeft += e.deltaY;
+  };
+  function clearDrop() {
+    strip.querySelectorAll("[data-edge]").forEach((el) => delete el.dataset.edge);
+  }
+  strip.ondragstart = (e) => {
+    const el = e.target.closest(".tab");
+    if (!el) return;
+    drag = el.doc;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("application/x-zcode-tab", el.dataset.index);
+  };
+  strip.ondragover = (e) => {
+    const el = e.target.closest(".tab");
+    clearDrop();
+    if (!drag || !el || !!drag.pinned !== !!el.doc.pinned) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = el.getBoundingClientRect();
+    el.dataset.edge = e.clientX < rect.left + rect.width / 2 ? "left" : "right";
+  };
+  strip.ondrop = (e) => {
+    const el = e.target.closest("[data-edge]");
+    if (!el || !drag) return;
+    e.preventDefault();
+    if (drag !== el.doc) {
+      const idx = documents()
+        .filter((t) => t !== drag)
+        .indexOf(el.doc);
+      move(drag, idx + Number(el.dataset.edge === "right"));
+      if (drag.pinned) persist();
+      draw();
+    }
+    clearDrop();
+    drag = null;
+  };
+  strip.ondragend = () => {
+    drag = null;
+    clearDrop();
+  };
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!e.target.closest(".tabPopup,#tabListButton,#tabActions")) dismiss();
+    },
+    true,
+  );
+  window.addEventListener("blur", () => dismiss());
+  window.addEventListener("resize", () => dismiss());
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (document.querySelector("dialog[open]")) return;
+      const shortcut = e.ctrlKey || e.metaKey;
+      const docs = documents(),
+        idx = docs.indexOf(current());
+      let run;
+      if (!list.hidden || !menu.hidden) {
+        const popup = list.hidden ? menu : list;
+        const items = [...popup.querySelectorAll("button:enabled")];
+        const start = items.indexOf(document.activeElement);
+        if (e.key === "Escape") run = () => dismiss(true);
+        else if (["ArrowUp", "ArrowDown"].includes(e.key))
+          run = () => {
+            const n = e.key === "ArrowDown" ? start + 1 : start < 0 ? items.length - 1 : start - 1;
+            items[(n + items.length) % items.length]?.focus();
+          };
+        else if (e.key === "Enter" && e.target === search) run = () => items[0]?.click();
+        else if (e.key === "Tab") dismiss();
+        else if (!shortcut) return;
+      }
+      if (shortcut && !e.altKey) {
+        if (!e.shiftKey && ["KeyW", "F4"].includes(e.code))
+          run = () => {
+            dismiss();
+            if (!$("gitDiff").hidden) {
+              if (current()) switchTo(current());
+            } else if (current()) close([current()]);
+          };
+        if (e.shiftKey && e.code === "KeyT")
+          run = () => {
+            dismiss();
+            restore();
+          };
+        if (e.code === "Tab" && docs.length)
+          run = () => switchTo(docs[(idx + (e.shiftKey ? -1 : 1) + docs.length) % docs.length]);
+      }
+      if (e.target.matches(".tab")) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight")
+          run = () =>
+            switchTo(docs[(idx + (e.key === "ArrowLeft" ? -1 : 1) + docs.length) % docs.length]);
+        if (e.key === "Home" || e.key === "End")
+          run = () => switchTo(e.key === "Home" ? docs[0] : docs.at(-1));
+        if (e.key === "Delete") run = () => close([e.target.doc]);
+        if (e.key === "Enter" || e.key === " ") run = () => switchTo(e.target.doc);
+      }
+      if (run) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        run();
+      }
+    },
+    true,
+  );
+  function forgetProject(id, reopening = false) {
+    for (let i = recent.length - 1; i >= 0; i--)
+      if (recent[i].n.workspaceId === id) recent.splice(i, 1);
+    const group = documents().filter((t) => t.n.workspaceId === id);
+    if (group.length) {
+      // 原地重读期间保留固定标签，不要把暂时关闭的状态写回工作区。
+      closeOwners(group, reopening ? null : documents().find((t) => t.n.workspaceId !== id));
+      if (!reopening) persist();
+    } else draw();
+  }
+  return { draw, restorePins, forgetProject };
+};

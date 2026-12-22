@@ -1,0 +1,56 @@
+import { app, BrowserWindow, Menu, dialog } from "electron";
+import { resolve, join } from "node:path";
+import { createHash } from "node:crypto";
+import { oneCDebugMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
+
+app.setName(workspaceBrand.name);
+app.setAppUserModelId(workspaceBrand.appId);
+const profile = process.env.ZCODE_DATA_BASE_DIR ||= join(app.getPath("appData"), "BetterTools");
+let root = process.env.ZCODE_1C_ROOT || process.argv[1];
+if (root && !root.startsWith("-")) {
+  root = resolve(root);
+  const id = createHash("sha256").update(root.toLowerCase()).digest("hex").slice(0, 24);
+  app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/windows", id));
+} else {
+  root = undefined;
+  app.setPath("userData", join(profile, "one-c/direct"));
+}
+
+function rebuildMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: "Файл", submenu: [{ label: "Закрыть окно", role: "close" }] },
+    { label: "Правка", submenu: [
+      { label: "Отменить", role: "undo" }, { label: "Повторить", role: "redo" },
+      { type: "separator" }, { label: "Вырезать", role: "cut" }, { label: "Копировать", role: "copy" },
+      { label: "Вставить", role: "paste" }, { label: "Выделить всё", role: "selectAll" },
+    ] },
+    { label: "Вид", submenu: [
+      { label: "Увеличить масштаб", role: "zoomIn" }, { label: "Уменьшить масштаб", role: "zoomOut" },
+      { label: "Фактический размер", role: "resetZoom" }, { label: "На весь экран", role: "togglefullscreen" },
+    ] },
+    oneCDebugMenu(),
+    { label: "Окно", submenu: [
+      { label: "Свернуть", role: "minimize" }, { label: "Развернуть", role: "zoom" },
+    ] },
+    { label: "Справка", submenu: [{ label: "О программе", role: "about" }] },
+  ]));
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win?.isMinimized()) win.restore();
+    win?.focus();
+  });
+  app.on("window-all-closed", () => app.quit());
+  app.whenReady().then(async () => {
+    rebuildMenu();
+    await showOneCWindow(root, rebuildMenu);
+    if (!BrowserWindow.getAllWindows().length) app.quit();
+  }).catch(error => {
+    dialog.showErrorBox(app.name, error.message);
+    app.quit();
+  });
+}

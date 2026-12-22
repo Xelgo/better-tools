@@ -1,0 +1,173 @@
+.moduleAction {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.moduleGear {
+  color: var(--accent);
+  padding: 4px;
+}
+#moduleMerge {
+  padding: 0;
+  width: 98vw;
+  max-width: 98vw;
+  height: 96vh;
+  max-height: 96vh;
+  color: var(--fg);
+  background: var(--bg);
+  font-size: var(--control);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 18px 60px #13223d33;
+}
+#moduleMerge[open] {
+  display: flex;
+  flex-direction: column;
+}
+#moduleMerge::backdrop {
+  background: #081e354a;
+}
+#moduleMerge .mergeBar {
+  padding: 7px 12px;
+}
+#moduleMerge .mergeBar:last-child {
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+#moduleMerge button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#moduleMerge button[hidden] {
+  display: none;
+}
+#moduleMerge .moduleTools {
+  background: var(--sidebg);
+  gap: 4px;
+}
+#moduleMode {
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  max-width: 100%;
+}
+#moduleCounter {
+  min-width: 112px;
+  text-align: center;
+}
+#moduleCounter,
+#moduleHint,
+#modulePath {
+  color: var(--muted);
+}
+#modulePath,
+.moduleColumns > div > b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#modulePath {
+  max-width: 65%;
+}
+#moduleTakeLeft,
+#moduleTakeRight {
+  color: var(--accent);
+  padding-inline: 9px;
+}
+#moduleOK {
+  background: var(--accent);
+  color: var(--bg);
+  padding-inline: 24px;
+}
+.moduleColumns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-height: 180px;
+  flex: 1;
+}
+.moduleColumns > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.moduleColumns > div + div {
+  border-left: 1px solid var(--line);
+}
+.moduleColumns > div > b {
+  display: block;
+  height: 36px;
+  line-height: 19px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.moduleColumns > div:nth-child(2) > b {
+  background: var(--active);
+  color: var(--accent);
+}
+.moduleColumns > div > b svg {
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.moduleColumns > div > div {
+  flex: 1;
+  min-height: 0;
+}
+#moduleMerge .moduleChanged {
+  background: color-mix(in srgb, var(--tree-rose) 13%, transparent);
+}
+#moduleMerge .moduleGap {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    var(--line) 4px,
+    var(--line) 5px
+  );
+}
+#moduleMerge .moduleCurrent {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.moduleMiddle {
+  position: relative;
+}
+#moduleResult {
+  margin-inline: 20px;
+}
+.moduleMiddle aside {
+  position: absolute;
+  top: 36px;
+  bottom: 0;
+  width: 20px;
+  background: var(--sidebg);
+  overflow: hidden;
+}
+#moduleLeftArrows {
+  left: 0;
+  border-right: 1px solid var(--line);
+}
+#moduleRightArrows {
+  right: 0;
+  border-left: 1px solid var(--line);
+}
+.moduleMiddle aside button {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 20px;
+  padding: 1px;
+  border-radius: 2px;
+  justify-content: center;
+  color: var(--accent);
+  background: var(--active);
+}
+.moduleMiddle aside button.picked,
+.moduleMiddle aside button:hover {
+  background: var(--accent);
+  color: var(--bg);
+}

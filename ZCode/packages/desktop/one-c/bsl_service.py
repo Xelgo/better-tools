@@ -1,0 +1,435 @@
+"""One LSP client per project, over Electron channels or standalone stdio."""
+from concurrent.futures import Future
+from pathlib import Path
+import json
+import os
+import stat
+import subprocess
+from storage import in_workspace, temporary_directory, process_env, workspace_service_dirs
+from reader_core import core
+import threading
+import tomllib
+import weakref
+
+EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
+RUST_VERSION = '0.4.10'
+
+
+def command():
+    override = os.environ.get('ONEC_BSL_ANALYZER')
+    home = Path(os.getenv('LOCALAPPDATA') or Path.home())
+    install = home / 'BetterTools' / 'bsl-analyzer' / ('v' + RUST_VERSION)
+    file = Path(override) if override else install / 'bsl-analyzer-app.exe'
+    return [str(file.resolve()), 'lsp', '--mode', 'stdio'] if file.is_file() else []
+
+
+def analyzer_environment():
+    # 大型配置启动时并行读取会造成磁盘访问峰值。只限制本次分析器进程。
+    env = os.environ.copy()
+    workers = str(min(4, os.cpu_count() or 1))
+    env.setdefault('BSL_VFS_READERS', '2')
+    env.setdefault('BSL_LSP_WORKERS', workers)
+    env.setdefault('RAYON_NUM_THREADS', workers)
+    return env
+
+
+def _candidates(root, locked, forms):
+    if core:
+        yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
+        return
+    folders = [root]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                # Do not follow symlinks or Windows directory junctions.
+                if entry.is_symlink() or (os.name == 'nt' and
+                        entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name.lower() not in EXCLUDED_DIRS and entry.path not in locked:
+                        folders.append(entry.path)
+                elif (entry.name.lower().endswith('.bsl') or (forms and entry.name == 'Form.xml')) and entry.is_file():
+                    yield entry.path
+
+
+def project_files(dump, *, include_form_slots=False):
+    support = dump.support
+    if support.locked or support.error:
+        return
+    root = dump.source_root
+    if not root.is_dir() or root.resolve() != root:
+        return
+    locked = support.locked_folders(root)
+    for candidate in _candidates(root, locked, include_form_slots and not dump.external):
+        module = Path(candidate).relative_to(dump.root)
+        if module.name == "Form.xml":
+            # 空的表单模块在平台导出中没有文件。只给模块列表补上可写槽位，搜索仍读取实际文件。
+            form = module
+            if len(form.parts) < 4 or form.parts[-4] not in ("Forms", "CommonForms") or form.parts[-2] != "Ext":
+                continue
+            module = form.with_suffix("") / "Module.bsl"
+            path = dump.root / module
+            descriptor = (dump.root / form.parents[1]).with_suffix(".xml")
+            if path.exists() or path.resolve() != path or not descriptor.is_file():
+                continue
+        rel = module.as_posix()
+        if dump.permission(rel, support=support)[0]:
+            yield rel
+
+
+def search_code(dump, query, case_sensitive, limit):
+    normalize = (lambda s: s) if case_sensitive else str.casefold
+    needle = normalize(query)
+    matches = []
+    for rel in sorted(project_files(dump)):
+        source = dump.path(rel).read_text("utf-8-sig")
+        if core:
+            lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
+        else:
+            lines = ((i, line) for i, line in enumerate(source.splitlines(), 1) if needle in normalize(line))
+        for number, line in lines:
+            if len(matches) == limit:
+                return dict(results=matches, truncated=True)
+            matches.append(dict(modulePath=rel, line=number, text=line))
+    return dict(results=matches, truncated=False)
+
+
+class LanguageServer:
+    def __init__(self, dump, analyzer_host=None):
+        self.dump = dump
+        self.analyzer_host = analyzer_host
+        self.base_dump = getattr(dump, "base_dump", None)
+        self.analysis_dir = None
+        self.loaded = threading.Event()
+        self.closed = False
+        self.writer = threading.Lock()
+        self.requests = threading.Lock()
+        self.documents = weakref.WeakValueDictionary()
+        self.lifecycle = threading.Lock()
+        self.pending = {}
+        self.serial = 0
+        self.versions = {}
+        self.reports = {}
+        self.document_serial = 0
+        self.pull = False
+        self.process = None
+        self.state = 'idle'
+        self.version = ''
+        self.diagnostics = False
+        self.quick_fixes = False
+
+    def status(self):
+        with self.lifecycle:
+            if self.state == 'idle' and not self.closed:
+                self.state = 'starting'
+                threading.Thread(target=in_workspace(self._start), daemon=True).start()
+        return dict(state=self.state, version=self.version, diagnostics=self.diagnostics)
+
+    def _analysis_root(self):
+        folder = self.dump.source_root
+        if not folder.is_dir() or folder.resolve() != folder:
+            raise ValueError("Недоступна папка модулей")
+        base = self.base_dump.source_root if self.base_dump is not None else folder
+        if self.base_dump is not None and (not base.is_dir() or base.resolve() != base):
+            raise ValueError("Недоступна основная конфигурация")
+
+        # 直接打开配置时，创建扩展的临时数据库也在源码目录下。Rust 的文件监听器
+        # 会被这些事件阻塞，即使状态仍为 ready 也无法响应补全请求。
+        excluded = [
+            path for path in workspace_service_dirs()
+            if path.is_relative_to(base) or path.is_relative_to(folder)
+        ]
+        if self.base_dump is None and not excluded:
+            return folder
+
+        self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
+        root = Path(self.analysis_dir.name).resolve()
+
+        def quoted(path):
+            return json.dumps(path.as_posix(), ensure_ascii=False)
+
+        config = folder / "bsl-analyzer.toml"
+        settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
+        settings += f"[source]\nroot = {quoted(base)}\n"
+        if self.base_dump is not None:
+            settings += (
+                f'extensions = [{{ name = "extension", path = {quoted(folder)}, scope = "InfoBase" }}]\n'
+                "externals = []\n"
+            )
+        if excluded:
+            # extends 会整组替换数组。直接打开时保留项目原有的相对排除目录。
+            if self.base_dump is None and config.is_file():
+                source = tomllib.loads(config.read_text("utf-8-sig")).get("source", {})
+                entries = source.get("exclude", [])
+                if not isinstance(entries, list):
+                    raise ValueError("Ожидается список путей в source.exclude")
+                for entry in entries:
+                    if not isinstance(entry, str) or not entry.strip() or Path(entry).anchor:
+                        raise ValueError("Неверный путь в source.exclude")
+                    excluded.append(folder / entry)
+            # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
+            paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
+            settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
+        (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
+        return root
+
+    def _start(self):
+        # Electron 自己加载 Rust 模块，不依赖独立版的可执行文件。
+        args = [] if self.analyzer_host else command()
+        if (not self.analyzer_host and not args) or os.environ.get('ONEC_NO_LSP'):
+            self.state = 'missing'
+            return
+        try:
+            with self.lifecycle:
+                if self.closed:
+                    return
+                folder = self._analysis_root()
+                if self.analyzer_host:
+                    self.process = self.analyzer_host.open(RUST_VERSION)
+                else:
+                    self.process = subprocess.Popen(
+                        args, cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            threading.Thread(target=self._read, daemon=True).start()
+            uri = folder.as_uri()
+            capabilities = dict(workspace=dict(workspaceFolders=True),
+                textDocument=dict(diagnostic=dict(dynamicRegistration=False),
+                    publishDiagnostics=dict(versionSupport=True),
+                    codeAction=dict(codeActionLiteralSupport=dict(codeActionKind=dict(valueSet=['quickfix']))),
+                    completion=dict(completionItem=dict(snippetSupport=True,
+                    documentationFormat=['markdown', 'plaintext'])),
+                    hover=dict(contentFormat=['markdown','plaintext']),
+                    signatureHelp=dict(signatureInformation=dict(parameterInformation=dict(labelOffsetSupport=True)))))
+            reply = self._request('initialize', dict(processId=os.getpid(), rootUri=uri,
+                workspaceFolders=[dict(uri=uri, name=folder.name)],
+                clientInfo=dict(name='better tools',version='1'), capabilities=capabilities), 180)
+            self.version = (reply.get('serverInfo') or {}).get('version', '')
+            self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
+            self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
+            self._send(method='initialized',params={})
+            self.diagnostics = True
+            if not self.loaded.wait(300):
+                raise RuntimeError('BSL Analyzer loading timed out')
+            with self.lifecycle:
+                if not self.closed and self.state == 'starting':
+                    self.state = 'ready'
+        except (OSError, ValueError, RuntimeError, AttributeError):
+            self.close()
+
+    def close(self):
+        with self.lifecycle:
+            if self.closed:
+                return
+            self.closed = True
+            self.state = 'failed'
+            self.loaded.set()
+            process = self.process
+        try:
+            if process and process.poll() is None:
+                if self.analyzer_host:
+                    process.close()
+                    return
+                try:
+                    with self.writer:
+                        process.stdin.close()
+                    process.wait(timeout=2)
+                except (OSError,subprocess.TimeoutExpired):
+                    process.kill()
+                    process.wait()
+        finally:
+            if self.analysis_dir:
+                self.analysis_dir.cleanup()
+
+    def _send(self, **payload):
+        wire = json.dumps(dict(jsonrpc='2.0', **payload),ensure_ascii=False).encode()
+        with self.writer:
+            if self.closed:
+                raise RuntimeError('BSL session closed')
+            data = b'Content-Length: %d\r\n\r\n' % len(wire) + wire
+            if self.analyzer_host:
+                self.process.send(data)
+                return
+            self.process.stdin.write(data)
+            self.process.stdin.flush()
+
+    def _read(self):
+        pipe = self.process.stdout
+        try:
+            while True:
+                headers = {}
+                while line := pipe.readline().strip():
+                    key, value = line.split(b':',1)
+                    headers[key.lower()] = value.strip()
+                if b'content-length' not in headers:
+                    break
+                msg = json.loads(pipe.read(int(headers[b'content-length'])))
+                if 'id' not in msg:
+                    if msg.get('method') == 'textDocument/publishDiagnostics':
+                        params = msg['params']
+                        key = (params['uri'], params.get('version'))
+                        with self.requests:
+                            pending = self.reports.get(key)
+                            if pending is not None:
+                                if pending.done():
+                                    self.reports[key] = pending = Future()
+                                pending.set_result(params['diagnostics'])
+                    elif msg.get('method') == '$/progress':
+                        params = msg.get('params', {})
+                        if params.get('token') == 'bslAnalyzer/Loading' and params.get('value', {}).get('kind') == 'end':
+                            self.loaded.set()
+                    continue
+                if 'method' in msg:
+                    method = msg['method']
+                    if method == 'workspace/configuration':
+                        self._send(id=msg['id'],result=[{} for _ in msg['params']['items']])
+                    elif method in ('window/workDoneProgress/create','client/registerCapability','window/showMessageRequest'):
+                        self._send(id=msg['id'],result=None)
+                    else:
+                        self._send(id=msg['id'],error=dict(code=-32601,message='Unsupported request'))
+                    continue
+                future = self.pending.pop(msg['id'], None)
+                if future:
+                    if 'error' in msg:
+                        future.set_exception(RuntimeError(msg['error'].get('message','LSP error')))
+                    else:
+                        future.set_result(msg.get('result'))
+        except (ValueError, OSError, RuntimeError):
+            pass
+        finally:
+            self.state = 'failed'
+            self.loaded.set()
+            for future in list(self.pending.values()) + list(self.reports.values()):
+                if not future.done():
+                    future.set_exception(RuntimeError('BSL Analyzer closed'))
+
+    def _request(self, method, params, timeout=6):
+        with self.requests:
+            self.serial += 1
+            key = self.serial
+            self.pending[key] = future = Future()
+        try:
+            self._send(id=key,method=method,params=params)
+            return future.result(timeout)
+        except TimeoutError:
+            self._send(method='$/cancelRequest',params=dict(id=key))
+            raise
+        finally:
+            self.pending.pop(key,None)
+
+    def _sync(self, uri, text):
+        version, previous = self.versions.get(uri, (0, None))
+        if text == previous:
+            return
+        opened = version != 0
+        # 关闭再打开同一路径时不能复用旧版本号，否则迟到的诊断可能覆盖新草稿。
+        with self.requests:
+            self.reports.pop((uri, version), None)
+            self.document_serial += 1
+            version = self.document_serial
+            if not self.pull:
+                self.reports[uri, version] = Future()
+        doc = dict(uri=uri, version=version)
+        if not opened:
+            self._send(method='textDocument/didOpen', params=dict(
+                textDocument=dict(**doc, languageId='bsl', text=text)))
+        else:
+            self._send(method='textDocument/didChange', params=dict(
+                textDocument=doc, contentChanges=[dict(text=text)]))
+        self.versions[uri] = (version, text)
+
+    def _close_document(self, uri):
+        previous = self.versions.pop(uri, None)
+        if previous:
+            with self.requests:
+                self.reports.pop((uri, previous[0]), None)
+            self._send(method='textDocument/didClose', params=dict(textDocument=dict(uri=uri)))
+
+    def _fixable(self, uri, items):
+        if not items or not self.quick_fixes:
+            return set()
+        end = max((item['range']['end'] for item in items), key=lambda p: (p['line'], p['character']))
+        try:
+            actions = self._request('textDocument/codeAction', dict(
+                textDocument=dict(uri=uri), range=dict(start=dict(line=0, character=0), end=end),
+                context=dict(only=['quickfix'], diagnostics=items)))
+        except (RuntimeError, TimeoutError):
+            # A missing code action must not invalidate the diagnostic report.
+            return set()
+        return {self._key(d) for action in actions or []
+                if action.get('kind') == 'quickfix' and not action.get('disabled')
+                for d in (action.get('diagnostics') or [])}
+
+    @staticmethod
+    def _key(d):
+        start, end = d['range']['start'], d['range']['end']
+        return (d.get('code'), start['line'], start['character'], end['line'], end['character'])
+
+    def _diagnose(self, uri, rel, text):
+        from module_slots import filter_diagnostics
+        if self.pull:
+            report = self._request('textDocument/diagnostic', dict(textDocument=dict(uri=uri)), 60)
+            items = report.get('items') if isinstance(report, dict) else None
+        else:
+            version, _ = self.versions[uri]
+            items = self.reports[uri, version].result(60)
+        if not isinstance(items, list):
+            raise RuntimeError('Incomplete diagnostic report')
+        # Do not send related document URIs or code actions to the renderer.
+        items = filter_diagnostics(rel, text, items, self.dump)
+        fixes = self._fixable(uri, items)
+        return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
+                                quickFix=self._key(d) in fixes) for d in items])
+
+    def assist(self, body):
+        action = body['action']
+        if action == 'status':
+            return self.status()
+        if self.state != 'ready':
+            return dict(state=self.state)
+        if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
+            return dict(state='unsupported')
+        if action == 'projectFiles':
+            return dict(paths=sorted(project_files(self.dump)))
+        path = self.dump.path(body['path'])
+        if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
+                or path.suffix.lower() != '.bsl'):
+            raise ValueError('Неверный запрос редактора')
+        if not path.is_file():
+            from module_slots import missing
+            missing(self.dump,body['path'])
+        uri = path.as_uri()
+        if action in ('diagnostic','checkFile') and not self.dump.permission(path.relative_to(self.dump.root))[0]:
+            return dict(skipped=True,items=[])
+        # Serialize the open/change/request/close sequence per file. A project
+        # check must not hold up completion in an unrelated editor.
+        with self.requests:
+            lock = self.documents.setdefault(uri, threading.Lock())
+        with lock:
+            if action == 'close':
+                self._close_document(uri)
+                return {}
+            if action == 'checkFile':
+                # 临时打开磁盘文件，绝不覆盖活动草稿。
+                if uri in self.versions:
+                    return dict(open=True)
+                text=path.read_text(encoding='utf-8-sig')
+                self._sync(uri, text)
+                try:
+                    return self._diagnose(uri,body['path'],text)
+                finally:
+                    self._close_document(uri)
+            text = body['text']
+            if not isinstance(text,str):
+                raise ValueError('Неверный текст модуля')
+            if action == 'diagnostic':
+                self._sync(uri, text)
+                return self._diagnose(uri,body['path'],text)
+            line, char = body['line'], body['character']
+            if not all(isinstance(n,int) and n>=0 for n in (line,char)):
+                raise ValueError('Неверная позиция')
+            self._sync(uri, text)
+            params = dict(textDocument=dict(uri=uri), position=dict(line=line,character=char))
+            if action == 'completion':
+                params['context']=dict(triggerKind=1)
+            return dict(result=self._request('textDocument/'+action,params))

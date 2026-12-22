@@ -1,0 +1,42 @@
+#wsDialog:has(#formElementKinds) {
+  width: min(94vw, 485px);
+}
+#wsFields #formElementKinds {
+  display: block;
+  max-height: 48vh;
+  padding: 3px;
+}
+#formElementKinds option {
+  padding: 5px 9px;
+  border-radius: 3px;
+}
+#wsFields #formElementKinds:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+#formElementKinds option:checked {
+  background: linear-gradient(#1768b7, #1768b7);
+  color: white;
+}
+#formElementKinds option:not(:checked):hover {
+  background: var(--hover);
+}
+.formKindActions {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+}
+#formElementHelp {
+  margin-left: auto;
+}
+#elementByPath,
+#formElementHelp[aria-expanded="true"] {
+  color: var(--accent);
+}
+#wsFields #formKindInfo {
+  margin: 4px 0 0;
+  padding: 9px 10px;
+  border-radius: 4px;
+  background: var(--sidebg);
+  color: var(--fg);
+}

@@ -1,0 +1,490 @@
+"""Projection of a managed form into an extension. No file writes here."""
+
+from pathlib import Path
+from uuid import UUID
+import re
+from xml.dom import minidom
+from xml.etree.ElementTree import ParseError
+
+from data_types import ALL_GROUPS
+from metadata import Dump, xml, localized, type_summary
+from properties import inspect_xml
+
+
+def _main(root):
+    return next((a for a in root.findall("Attributes/Attribute") if a.findtext("MainAttribute") == "true"), None)
+
+
+def form_attribute_paths(source: Path) -> set[str]:
+    """Logical object paths. The caller resolves only real metadata members."""
+    root = xml(source)
+    main = _main(root)
+    if main is None:
+        return set()
+    name = main.get("name", "")
+    paths = set()
+    for e in root.iter():
+        if not (e.tag.endswith("DataPath") or e.tag in ("Field", "field", "Selection")):
+            continue
+        value = (e.text or "").strip()
+        if value.startswith(name + "."):
+            paths.add(value[len(name) + 1:])
+    for table in root.iter("Table"):
+        if table.findtext("DataPath") == name:
+            prefix = "Items." + table.get("name", "") + ".CurrentData."
+            paths.update(e.text[len(prefix):] for e in root.iter("DataPath") if (e.text or "").startswith(prefix))
+    settings = main.find("Settings")
+    if settings is not None:
+        for section in ("Selection", "ListSettings"):
+            for field in settings.findall(f".//{section}//field"):
+                if field.text:
+                    paths.add(field.text.removeprefix(name + "."))
+        query = settings.findtext("QueryText", "")
+        owner = settings.findtext("MainTable", "").partition(".")[2]
+        if query and owner:
+            # 限于动态列表主表自己的别名，连接的表可能有同名字段。
+            query = re.sub(r'//[^\n]*|"(?:[^"]|"")*"', " ", query)
+            aliases = re.findall(r"\b\w+\." + re.escape(owner) + r"\s+(?:КАК|AS)\s+(\w+)", query, re.I)
+            for alias in aliases or [owner]:
+                paths.update(re.findall(r"\b" + re.escape(alias) + r"\.(\w+)", query, re.I))
+    return {path for path in paths if all(segment.isidentifier() for segment in path.split("."))}
+
+
+def form_dependencies(raw: bytes) -> set[tuple[str, str]]:
+    result = set()
+    root = xml(raw)
+    base = root.find('BaseForm')
+    for node in (base if base is not None else root).iter():
+        value = (node.text or "").strip()
+        if node.tag == "Ref" and value.startswith("CommonPicture."):
+            result.add(("CommonPicture", value.partition(".")[2]))
+        elif value.startswith("style:") and value[6:].isidentifier():
+            result.add(("StyleItem", value[6:]))
+        elif node.tag in ("Type", "TypeSet") and value.startswith("cfg:"):
+            kind, _, name = value[4:].partition(".")
+            if kind in ALL_GROUPS and name.isidentifier():
+                result.add((ALL_GROUPS[kind], name))
+        elif node.tag == "MainTable":
+            kind, _, name = value.partition(".")
+            if kind.isidentifier() and name.isidentifier():
+                result.add((kind, name))
+    return result
+
+
+# DOM keeps the source QName prefixes and namespace declarations, including prefixes
+# occurring only inside typed values. Do not shift indents in multiline query strings.
+def _children(parent, tag=None):
+    return [n for n in parent.childNodes if n.nodeType == n.ELEMENT_NODE and (not tag or n.tagName == tag)]
+
+
+def _text(node):
+    return "".join(n.data for n in node.childNodes if n.nodeType in (n.TEXT_NODE, n.CDATA_SECTION_NODE)).strip()
+
+
+def _section(parent, tag):
+    return next(iter(_children(parent, tag)), None)
+
+
+def _clean(node):
+    for child in list(node.childNodes):
+        # ibcmd 也会在空容器内部保留一个换行缩进节点，不能把它当作表单变更。
+        if child.nodeType == child.TEXT_NODE and not child.data.strip() and (
+                len(node.childNodes) > 1 or node.tagName in (
+                    "Attributes", "Commands", "ChildItems", "AutoCommandBar", "Columns", "Parameters", "CommandSet")):
+            node.removeChild(child)
+        elif child.nodeType == child.ELEMENT_NODE:
+            _clean(child)
+
+
+def _controls(root):
+    return {(n.tagName, n.getAttribute("id")): n for part in _children(root)
+            if part.tagName in ("AutoCommandBar", "ChildItems")
+            for n in [part, *part.getElementsByTagName("*")] if n.hasAttribute("id")}
+
+
+def _linked(path, selected, tables):
+    value = _text(path)
+    first, _, rest = value.partition(".")
+    return first in selected or first == "Items" and rest.partition(".")[0] in tables
+
+
+LINKS = {"ChoiceParameterLinks", "TypeLink", "LinkByType"}
+
+
+def _project(form, mode, attribute, previous):
+    attrs = _section(form, "Attributes")
+    if attrs is None:
+        attrs = form.appendChild(form.ownerDocument.createElement("Attributes"))
+    fields = _children(attrs, "Attribute")
+    by_name = {n.getAttribute("name"): n for n in fields}
+    main = next((key for key, n in by_name.items() if any(_text(e) == "true" for e in _children(n, "MainAttribute"))), "")
+    if attribute and attribute not in by_name:
+        raise ValueError("Реквизит отсутствует в основной форме")
+    selected = previous.intersection(by_name)
+    if attribute:
+        selected.add(attribute)
+    if mode and main:
+        selected.add(main)
+        if not attribute:
+            selected.update(_text(n).partition(".")[0] for n in form.getElementsByTagName("*")
+                            if n.tagName.endswith("DataPath") and _text(n).partition(".")[0] in by_name)
+    tables = {n.getAttribute("name") for n in form.getElementsByTagName("Table")
+              if any(_text(p) in selected for p in _children(n, "DataPath"))}
+    main_tables = {n.getAttribute("name") for n in form.getElementsByTagName("Table")
+                   if main and main in selected and any(_text(p) == main for p in _children(n, "DataPath"))}
+    index = 1000001
+    for node in fields:
+        if node.getAttribute("name") in selected:
+            node.setAttribute("id", str(index))
+            index += 1
+        else:
+            attrs.removeChild(node)
+    for child in _children(form):
+        if child.tagName in ("Commands", "Parameters", "CommandInterface", "Events"):
+            form.removeChild(child)
+    for group in _children(form):
+        if group.tagName not in ("AutoCommandBar", "ChildItems"):
+            continue
+        for node in list(group.getElementsByTagName("*")):
+            tag = node.tagName
+            if tag == "CommandName":
+                while node.firstChild:
+                    node.removeChild(node.firstChild)
+                node.appendChild(form.ownerDocument.createTextNode("0"))
+            elif (tag == "Events" or tag == "CommandSet" and node.parentNode.getAttribute("name") not in main_tables
+                  or tag.endswith("DataPath") and not node.prefix and not _linked(node, selected, tables)):
+                node.parentNode.removeChild(node)
+            elif tag in LINKS:
+                if any(not _linked(path, selected, tables) for path in node.getElementsByTagName("xr:DataPath")):
+                    node.parentNode.removeChild(node)
+
+
+def _merge(form, working):
+    base = _section(working, "BaseForm")
+    if base is None:
+        raise ValueError("Нельзя заменить собственную форму расширения заимствованной")
+    attrs, before = (_section(part, "Attributes") for part in (working, base))
+    if attrs is None or before is None:
+        raise ValueError("Нет секции реквизитов заимствованной формы")
+
+    def names(section):
+        return {e.getAttribute("name").casefold() for e in _children(section, "Attribute")}
+
+    adopted = names(before)
+    additions = [n for n in _children(_section(form, "Attributes"), "Attribute")
+                 if n.getAttribute("name").casefold() not in adopted]
+    if not additions:
+        return False
+    occupied = names(attrs)
+    if any(n.getAttribute("name").casefold() in occupied for n in additions):
+        raise ValueError("Одноимённый реквизит уже добавлен в расширении")
+    # 保留两个版本的独立编辑，只向两边补缺少的数据绑定。
+    for key, value in form.attributes.items():
+        if key.startswith("xmlns"):
+            if working.hasAttribute(key) and working.getAttribute(key) != value:
+                raise ValueError("Изменилось пространство имён исходной формы")
+            working.setAttribute(key, value)
+    last = max([1000000] + [int(n.getAttribute("id")) for part in (attrs, before)
+                            for n in _children(part, "Attribute")])
+    for index, n in enumerate(additions, last + 1):
+        n.setAttribute("id", str(index))
+        for section in (attrs, before):
+            section.insertBefore(n.cloneNode(True), _section(section, "ConditionalAppearance"))
+    original = _controls(base)
+    current = _controls(working)
+    for key, node in _controls(form).items():
+        bindings = [p for p in _children(node) if p.tagName.endswith("DataPath")
+                    or p.tagName == "CommandSet" or p.tagName in LINKS]
+        if not bindings:
+            continue
+        if key not in original or node.getAttribute("name") != original[key].getAttribute("name"):
+            raise ValueError("Состав основной формы изменился. Проверьте заимствованные элементы.")
+        for path in bindings:
+            if _section(original[key], path.tagName):
+                continue
+            following = _children(node)[_children(node).index(path)+1:]
+            for dest in (original[key], current.get(key)):
+                if dest is not None and not _section(dest, path.tagName):
+                    anchor = next((n for n in _children(dest) if any(n.tagName == f.tagName for f in following)), None)
+                    dest.insertBefore(path.cloneNode(True), anchor)
+    return True
+
+
+def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "") -> bytes:
+    if mode not in ("", "Form", "All"):
+        raise ValueError("Неизвестный режим заимствования формы")
+    raw = source.read_bytes()
+    if b"<!DOCTYPE" in raw or existing is not None and b"<!DOCTYPE" in existing:
+        raise ValueError("Поддерживается XML формы без DTD")
+    doc = minidom.parseString(raw)
+    form = doc.documentElement
+    if form.tagName != "Form" or _section(form, "BaseForm"):
+        raise ValueError("Требуется управляемая форма основной конфигурации")
+    dest = minidom.parseString(existing).documentElement if existing is not None else None
+    previous = set()
+    if dest is not None:
+        base = _section(dest, "BaseForm")
+        attrs = _section(base, "Attributes") if base else None
+        if attrs:
+            previous.update(n.getAttribute("name") for n in _children(attrs, "Attribute"))
+    _project(form, mode, form_attribute, previous)
+    if dest is not None:
+        if not _merge(form, dest):
+            return existing
+        form = dest
+    else:
+        base = doc.createElement("BaseForm")
+        base.setAttribute("version", form.getAttribute("version"))
+        for node in _children(form):
+            base.appendChild(node.cloneNode(True))
+        form.appendChild(base)
+    _clean(form)
+    return b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>\r\n' + form.toprettyxml(
+        indent="\t", newl="\r\n", encoding="utf-8").rstrip()
+
+
+def original(dump, rel):
+    """The folder alone is not identity. A replacement form may have the same path."""
+    folder = getattr(dump, "base_configuration", None)
+    if not folder or dump.external or not rel.endswith("/Ext/Form.xml"):
+        return None
+    try:
+        base = getattr(dump, "base_dump", None)
+        if base is None or base.root != Path(folder):
+            base = Dump(folder)
+        desc = rel.removesuffix("/Ext/Form.xml") + ".xml"
+        own, source = (xml(project.path(desc))[0] for project in (dump, base))
+        if (own.tag not in ("Form", "CommonForm") or own.tag != source.tag
+                or own.findtext("Properties/ObjectBelonging") != "Adopted"
+                or own.findtext("Properties/Name") != source.findtext("Properties/Name")
+                or UUID(own.findtext("Properties/ExtendedConfigurationObject", "")) != UUID(source.get("uuid", ""))):
+            return None
+        raw = base.path(rel).read_bytes()
+        if b"<!DOCTYPE" in raw or b"<BaseForm" in raw or xml(raw).tag != "Form":
+            return None
+        return base, raw
+    except (IndexError, OSError, ValueError, ParseError, LookupError):
+        return None
+
+
+def base_attributes(dump, rel, root, source=..., nodes=None):
+    """Expose inherited fields as a read-only palette, never as editable draft nodes."""
+    if root.find("BaseForm") is None:
+        return []
+    source = original(dump, rel) if source is ... else source
+    if source is None:
+        return []
+    taken = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
+    if nodes is None:
+        nodes = inspect_xml(source[1])["nodes"]
+    result = []
+    for node in nodes:
+        if node["parent"] != "0" or node["kind"] != "Attribute" or node["name"].casefold() in taken:
+            continue
+        key = "source-" + node["id"]
+        props = [dict(id=key + "@" + p["id"], key=p["key"], label=p["label"], value=p["value"],
+                      group=p["group"], kind="readonly") for p in node["props"]]
+        result.append(dict(id=key, name=node["name"], kind=node["kind"], parent="0", support=0,
+                           props=props, extensionOrigin="source"))
+    return result
+
+
+def _project_links(nodes, original, base):
+    """Show original read-only links omitted by Designer without writing them to the extension."""
+    def identity(node):
+        ident = next((p["value"] for p in node["props"] if p["key"] == "ID"), None)
+        return node["kind"], ident
+
+    source = {identity(n): n for n in original}
+    snapshot = _controls_by_id(base)
+    for node in nodes:
+        if node.get("extensionOrigin") != "borrowed":
+            continue
+        key = identity(node)
+        old, src = snapshot.get(key), source.get(key)
+        if old is None or src is None or old.get("name") != src["name"]:
+            continue
+        for field in src["props"]:
+            name = field["key"]
+            if not (name.endswith("DataPath") or name == "CommandName") or not field["value"]:
+                continue
+            missing = "0" if name == "CommandName" else ""
+            if old.findtext(name, "") != missing:
+                continue
+            prop = next((p for p in node["props"] if p["key"] == name), None)
+            if not prop:
+                if missing:
+                    continue
+                prop = dict(field, id=node["id"] + "@" + name, implicit=True)
+                node["props"].append(prop)
+            elif prop["value"] != missing:
+                continue
+            prop.update(kind="readonly", value=field["value"], inheritedLink=True)
+
+
+def describe(dump, rel, raw, doc):
+    if b"<BaseForm" not in raw:
+        return
+    root = xml(raw)
+    base = root.find("BaseForm")
+    if base is None:
+        return
+    doc.pop("documentPurpose", None)
+    source = original(dump, rel)
+    fields = inspect_xml(source[1])["nodes"] if source else []
+    doc["baseFormAttributes"] = base_attributes(dump, rel, root, source, fields)
+    inherited = {(e.tag, e.get("id")) for e in base.iter() if e.get("id")}
+    for node in doc["nodes"]:
+        item = root
+        for pos in node["id"].split(".")[1:]:
+            item = item[int(pos)]
+        if item is root:
+            node["extensionOrigin"] = "extension"
+        elif item.get("id"):
+            node["extensionOrigin"] = "borrowed" if (item.tag, item.get("id")) in inherited else "own"
+    if source is not None or adopted(dump, rel):
+        from extension_form_merge import describe_changes
+        doc["extensionForm"] = describe_changes(raw, source[1] if source else None, doc["nodes"])
+        if fields:
+            _project_links(doc["nodes"], fields, base)
+    return source
+
+
+def refresh(source: Path, existing: bytes) -> bytes:
+    from extension_form_merge import refresh as merge
+    return merge(source, existing)
+
+
+def adopted(dump, rel):
+    if not getattr(dump, "base_configuration", None):
+        return False
+    try:
+        path = rel.removesuffix("/Ext/Form.xml") + ".xml"
+        props = xml(dump.path(path))[0]
+        return props.tag in ("Form", "CommonForm") and props.findtext("Properties/ObjectBelonging") == "Adopted"
+    except (OSError, ValueError, IndexError, ParseError, LookupError):
+        return False
+
+
+def _controls_by_id(root):
+    return {(e.tag, e.get("id")): e for section in root if section.tag in ("ChildItems", "AutoCommandBar")
+            for e in section.iter() if e.get("id")}
+
+
+def _overlay(root, original_root):
+    # 借用的 XML 省略未引入的数据路径并以 0 取代命令名。只在渲染副本的末尾追加，
+    # 不插入到既有子节点之前，确保调色板的地址和拖放目标仍是扩展文件内的位置。
+    snapshot = root.find("BaseForm")
+    baseline = _controls_by_id(snapshot)
+    original_controls = _controls_by_id(original_root)
+    for key, node in _controls_by_id(root).items():
+        base = baseline.get(key)
+        src = original_controls.get(key)
+        if base is None or src is None or base.get("name") != src.get("name"):
+            continue
+        for prop in src:
+            if prop.tag == "CommandName":
+                current = node.find(prop.tag)
+                if current is not None and current.text == base.findtext(prop.tag) == "0":
+                    current.text = prop.text
+            elif (prop.tag.endswith("DataPath") or prop.tag in ("CommandSet", "Picture", "Title")):
+                if node.find(prop.tag) is None and base.find(prop.tag) is None:
+                    node.append(prop)
+    for section, tag in (("Attributes", "Attribute"), ("Commands", "Command"), ("Parameters", "Parameter")):
+        src = original_root.find(section)
+        if src is None:
+            continue
+        current = root.find(section)
+        if current is None:
+            root.append(src)
+            continue
+        taken = {n.get("name") for e in (root, snapshot) for n in e.findall(section + "/" + tag)}
+        current.extend(n for n in src.findall(tag) if n.get("name") not in taken)
+    for key in ("CommandInterface", "CommandSet"):
+        src = original_root.find(key)
+        if root.find(key) is None and src is not None and snapshot.find(key) is None:
+            root.append(src)
+    snapshot.clear()
+
+
+class Preview:
+    """Resolve display-only assets and metadata through a verified source, preserving local edits."""
+
+    def __init__(self, dump, source, root):
+        self.dump, self.base = dump, source[0]
+        _overlay(root, xml(source[1]))
+
+    def preview_object(self, ref, kind):
+        own = self.dump.preview_object(ref, kind)
+        if own is not None and own.findtext("Properties/ObjectBelonging") != "Adopted":
+            return own
+        base = self.base.preview_object(ref, kind)
+        if own is None:
+            return base
+        if base is None or own.findtext("Properties/ExtendedConfigurationObject", "").lower() != base.get("uuid", "").lower():
+            return own
+        target, source = own.find("Properties"), base.find("Properties")
+        if target is not None and source is not None:
+            for p in source:
+                if target.find(p.tag) is None:
+                    target.append(p)
+        children = own.find("ChildObjects")
+        if children is not None:
+            used = {n.findtext("Properties/Name") for n in children}
+            children.extend(n for n in base.findall("ChildObjects/*") if n.findtext("Properties/Name") not in used)
+        return own
+
+    def preview_properties(self, ref, kind):
+        obj = self.preview_object(ref, kind)
+        return obj.find("Properties") if obj is not None else None
+
+    def preview_picture(self, ref):
+        return self.dump.preview_picture(ref) or self.base.preview_picture(ref)
+
+    def preview_colors(self, refs):
+        return self.base.preview_colors(refs) | self.dump.preview_colors(refs)
+
+    def important_commands(self):
+        extra = {row[0]: row for row in self.dump.important_commands()}
+        for row in self.base.important_commands():
+            yield extra.pop(row[0], row)
+        yield from extra.values()
+
+    def owner(self, rel):
+        path = rel[:-4] if rel.endswith(".xml") else rel
+        for dump in (self.base, self.dump):
+            try:
+                file = dump.path(path + ".xml")
+                if file.is_file():
+                    return xml(file)
+            except (OSError, ValueError, ParseError, LookupError):
+                continue
+        return None
+
+    def inline_picture(self, rel, name, filename):
+        import base64
+        from metadata import PICTURE_TYPES
+        from form_resources import picture_path, safe_file
+        ext = Path(filename).suffix[1:].lower()
+        if ext not in PICTURE_TYPES:
+            return None
+        try:
+            item = picture_path(rel, name, filename)
+        except ValueError:
+            return None
+        for dump in (self.dump, self.base):
+            try:
+                path = safe_file(dump.root, item)
+                if path.stat().st_size <= 256 * 1024:
+                    return "data:image/" + PICTURE_TYPES[ext] + ";base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+            except (OSError, ValueError):
+                continue
+        return None
+
+
+def preview_attributes(attributes):
+    return [dict(name=name, main=attr.findtext("MainAttribute") == "true", synonym=localized(attr, "Title"),
+                 required=attr.findtext("FillCheck") == "ShowError", dataType=type_summary(attr),
+                 length=attr.findtext("Type/StringQualifiers/Length", ""),
+                 digits=attr.findtext("Type/NumberQualifiers/Digits", ""))
+            for name, attr in attributes.items()]

@@ -1,0 +1,196 @@
+#tabBar,
+#tabs,
+.tabLane {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 41px;
+}
+#tabBar {
+  flex: none;
+  padding-right: 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebg);
+  user-select: none;
+}
+#tabs {
+  flex: 1;
+  box-shadow: none;
+  margin-right: 4px;
+  overflow: hidden;
+}
+.tabLane {
+  height: 100%;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+#looseTabs {
+  flex: 1;
+}
+#pinnedTabs {
+  max-width: 45%;
+  flex: none;
+  box-shadow: 1px 0 var(--line);
+}
+#pinnedTabs:has(+ [hidden]) {
+  max-width: 100%;
+}
+#tabs .tab {
+  min-width: 0;
+  max-width: min(265px, 100%);
+  font-size: var(--control);
+  gap: 6px;
+  padding: 0 8px;
+  position: relative;
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+}
+#tabs .tab.pinned {
+  max-width: 200px;
+  padding-right: 12px;
+}
+#tabs .pinMark {
+  fill: currentColor;
+  transform: rotate(30deg);
+}
+#tabs .tab:hover {
+  background: var(--hover);
+}
+#tabs .tab.active {
+  border-bottom-color: var(--bg);
+  background: var(--bg);
+}
+#tabs .tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+#tabs .tab[data-edge="left"] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+#tabs .tab[data-edge="right"] {
+  box-shadow: inset -3px 0 var(--accent);
+}
+.tab .tabPin,
+.tab .tabClose {
+  flex: none;
+  padding: 4px;
+  position: relative;
+}
+#tabs .tabPin svg {
+  height: 15px;
+  width: 15px;
+}
+#tabs .tabPin .pinAction,
+#tabs .tabPin:hover :is(.pinMark, .tabType),
+#tabs .tab:not(.pinned):is(.active, :hover) .tabType {
+  display: none;
+}
+#tabs .tabPin:hover .pinAction,
+#tabs .tab:not(.pinned):is(.active, :hover) .pinAction {
+  display: block;
+}
+#tabs .pinMark,
+#tabs .tabPin:hover,
+#tabBar > button[aria-expanded="true"] {
+  color: var(--accent);
+}
+#tabs button:hover,
+#tabBar > button[aria-expanded="true"] {
+  background: var(--active);
+}
+#tabs .tabClose:hover {
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+}
+#tabBar > button {
+  flex: none;
+  padding: 6px;
+}
+.tabPopup {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 12px);
+  padding: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 9px;
+  box-shadow:
+    0 8px 30px #12223c29,
+    0 1px 4px #12223c14;
+  color: var(--fg);
+  font-size: var(--control);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#tabMenu {
+  width: 326px;
+}
+.tabPopup button {
+  width: 100%;
+  padding: 7px 10px;
+  color: var(--fg);
+  text-align: left;
+  gap: 10px;
+}
+.tabPopup button:focus-visible {
+  outline: none;
+  background: var(--hover);
+}
+.tabPopup button:enabled:hover {
+  background: var(--active);
+}
+.tabPopup button svg {
+  color: var(--muted);
+  width: 15px;
+  height: 15px;
+}
+.tabPopup .current,
+.tabPopup .current svg {
+  color: var(--accent);
+}
+.tabPopup button span,
+.tabMenuTitle {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.tabPopup kbd {
+  margin-left: auto;
+  padding: 0;
+  background: none;
+}
+.tabMenuTitle {
+  flex: none;
+  padding: 6px 10px 9px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.tabPopup hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  margin: 4px 0;
+}
+#tabList {
+  width: 380px;
+}
+#tabList .search {
+  flex: none;
+  margin: 5px;
+}
+#tabResults {
+  max-height: min(50vh, 440px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 3px;
+}
+#tabResults span {
+  flex: 1;
+}
+#tabResults .changed {
+  color: var(--dirty);
+}

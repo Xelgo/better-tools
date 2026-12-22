@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-label="better tools">
+  <defs>
+    <linearGradient id="graphite" x2=".7" y2="1">
+      <stop stop-color="#23314B"/>
+      <stop offset="1" stop-color="#101520"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".3" y1="0" x2=".65" y2="1">
+      <stop stop-color="#61ACFF"/>
+      <stop offset="1" stop-color="#397BFF"/>
+    </linearGradient>
+    <linearGradient id="mint" x1=".25" y1="0" x2=".6" y2="1">
+      <stop stop-color="#65FFE1"/>
+      <stop offset="1" stop-color="#38E8C6"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="29" fill="url(#graphite)" stroke="#33415A" stroke-width="2"/>
+  <g transform="translate(10 0) skewX(-9)">
+    <path fill="url(#blue)" fill-rule="evenodd" d="M20 31H49C63 31 71 37 71 48Q71 59 62 63Q73 67 73 78C73 91 63 97 49 97H20ZM37 45V57H48Q55 57 55 51Q55 45 48 45ZM37 70V83H49Q56 83 56 76.5Q56 70 49 70Z"/>
+    <path fill="url(#mint)" d="M68 31H111V47H98V97H81V47H77Q76 36 68 31Z"/>
+  </g>
+</svg>

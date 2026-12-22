@@ -1,0 +1,588 @@
+window.createMerge = ({ post, modal, field, select, note, val, progress, refreshProjects }) => {
+  const dialog = $("mergeDialog"),
+    list = $("mergeRows"),
+    search = $("mergeSearch"),
+    filter = $("mergeFilter");
+  const message = (value) => {
+    $("mergeMessage").textContent = value;
+  };
+  const dirty = () => tabs.some((t) => t.saving || t.dirty) || supportEditor.dirty();
+  let current,
+    diff,
+    request = 0,
+    pending = false,
+    page = 0;
+  const moduleDrafts = new Map();
+  const selected = new Set(),
+    collapsed = new Set();
+  const size = 180;
+  const labels = { add: "Добавить", remove: "Удалить", edit: "Заменить" };
+
+  function choose(node, supplier = false) {
+    const id = node.project.id;
+    const options = [
+      ["folder", "Папка с исходниками"],
+      ...(node.project.gitRoot ? [["git", "Коммит Git"]] : []),
+    ];
+    const hasCF = supplier && node.data.delivery.storeMode === "File";
+    if (hasCF) options.unshift(["cf", "Файл поставщика из проекта"]);
+    modal(
+      supplier ? "Сравнить с типовой конфигурацией" : "Сравнить и объединить",
+      note(node.label + " · " + node.project.path) +
+        select("Источник", "CompareSource", options, options[0][0]) +
+        '<div id="compareFolder">' +
+        field("Каталог XML", "CompareFolder", "", "folder", "Папка с Configuration.xml") +
+        "</div>" +
+        '<div id="compareGit" hidden>' +
+        select("Коммит", "CommitList", [["", "Чтение истории…"]], "") +
+        field("Хеш коммита", "Commit", "", "", "Можно ввести свой хеш") +
+        "</div>" +
+        '<p id="compareCF" hidden>Файл CF будет выгружен во временной базе. Это может занять несколько минут.</p>' +
+        (supplier
+          ? note(
+              "Выберите оригинал поставщика. При наличии поддержки сверим название, поставщика и версию.",
+            )
+          : ""),
+      "Сравнить",
+      async () => {
+        const source = val("CompareSource");
+        const info = document.createElement("p");
+        info.setAttribute("role", "status");
+        info.textContent = source === "folder" ? "Проверка каталогов…" : "Подготовка источника…";
+        $("wsFields").append(info);
+        let waiting = false;
+        const timer = setInterval(async () => {
+          if (waiting) return;
+          waiting = true;
+          try {
+            const { done, total } = await api("compare-progress");
+            if (total === 0) info.textContent = "Чтение списков файлов…";
+            else if (total)
+              info.textContent =
+                "Сравнение метаданных · " +
+                done.toLocaleString("ru") +
+                " из " +
+                total.toLocaleString("ru") +
+                " файлов · " +
+                Math.floor((100 * done) / total) +
+                " %";
+          } catch {
+            // Progress is optional. The compare request reports any errors.
+          } finally {
+            waiting = false;
+          }
+        }, 400);
+        let result;
+        try {
+          result = await post({
+            op: "compare",
+            id,
+            supplier,
+            source,
+            path: val("CompareFolder"),
+            commit: val("Commit"),
+          });
+        } finally {
+          clearInterval(timer);
+          info.remove();
+        }
+        show(result);
+      },
+    );
+    const source = $("wsCompareSource"),
+      commits = $("wsCommitList");
+    commits.onchange = () => {
+      $("wsCommit").value = commits.value;
+    };
+    source.onchange = async () => {
+      $("compareGit").hidden = source.value !== "git";
+      $("compareFolder").hidden = source.value !== "folder";
+      $("compareCF").hidden = source.value !== "cf";
+      $("wsError").textContent = "";
+      if (source.value !== "git" || commits.dataset.loaded) return;
+      try {
+        const data = await post({ op: "commits", id });
+        if (!commits.isConnected) return;
+        commits.replaceChildren(
+          ...data.commits.map(
+            ([hash, date, subject]) =>
+              new Option(hash.slice(0, 8) + " · " + date + " · " + subject, hash),
+          ),
+        );
+        commits.dataset.loaded = "1";
+        if (!$("wsCommit").value) commits.onchange();
+      } catch (e) {
+        if (source.isConnected && source.value === "git") $("wsError").textContent = e.message;
+      }
+    };
+    source.onchange();
+  }
+
+  function createPreviewEditor() {
+    const view = monaco.editor.createDiffEditor($("mergeDiff"), {
+      automaticLayout: true,
+      readOnly: true,
+      renderSideBySide: true,
+      renderSideBySideInlineBreakpoint: 620,
+      ignoreTrimWhitespace: false,
+      minimap: { enabled: false },
+      scrollBeyondLastLine: false,
+      originalEditable: false,
+      enableSplitViewResizing: true,
+      contextmenu: false,
+    });
+    view.onDidUpdateDiff(() => {
+      const change = view.getLineChanges()?.[0];
+      if (change)
+        view.getModifiedEditor().revealLineInCenter(Math.max(1, change.modifiedStartLineNumber));
+    });
+    return view;
+  }
+
+  function hidePreview() {
+    ++request;
+    // Monaco 0.52 的全局悬浮提示工厂引用比较编辑器的服务。销毁它会使主编辑器的菜单和补全失效。
+    // 窗口内复用同一个比较编辑器，每次只解绑并释放本次预览的文本模型。
+    const pair = diff?.getModel();
+    if (pair) {
+      diff.setModel(null);
+      pair.original.dispose();
+      pair.modified.dispose();
+    }
+    $("mergePreview").hidden = true;
+  }
+
+  async function preview(row, el) {
+    hidePreview();
+    list.querySelector(".picked")?.classList.remove("picked");
+    el.classList.add("picked");
+    if (row.outgoing) {
+      message(
+        row.file +
+          " · Файл изменён в проекте. Для просмотра версии базы запустите полное сравнение.",
+      );
+      return;
+    }
+    const seq = request;
+    message("Чтение различий…");
+    try {
+      const [pair] = await Promise.all([
+        post({ op: "difference", token: current.token, index: row.id }),
+        window.editorReady,
+      ]);
+      if (seq !== request) return;
+      $("mergePreview").hidden = false;
+      $("mergeFile").textContent = row.file + "   ·   " + row.path.at(-1);
+      const lang = row.file.endsWith(".bsl")
+        ? "bsl"
+        : row.file.endsWith(".xml")
+          ? "xml"
+          : "plaintext";
+      diff ??= createPreviewEditor();
+      diff.setModel({
+        original: monaco.editor.createModel(pair.left, lang),
+        modified: monaco.editor.createModel(pair.right, lang),
+      });
+      el.scrollIntoView({ block: "nearest" });
+      message(
+        row.locked
+          ? row.reason || "Только просмотр. Проверьте правила поддержки и тип файла."
+          : row.exact
+            ? "Можно принять файл из базы целиком. Ручное объединение недоступно."
+            : "",
+      );
+    } catch (e) {
+      if (seq === request) message(e.message);
+    }
+  }
+
+  function selectChange(id, checked) {
+    for (const member of current.rows[id].linked || [id]) {
+      if (checked) selected.add(member);
+      else selected.delete(member);
+    }
+  }
+
+  async function configureModule(row) {
+    if (!current.moduleMerge)
+      return message("Перезапустите окно проекта, чтобы включить объединение модулей.");
+    hidePreview();
+    const seq = request;
+    message("Чтение модуля…");
+    try {
+      const [pair] = await Promise.all([
+        post({ op: "difference", token: current.token, index: row.id }),
+        window.editorReady,
+      ]);
+      if (seq !== request || pending || !dialog.open) return;
+      message("");
+      const draft = moduleDrafts.get(row.id);
+      window.openModuleMerge({
+        pair,
+        row,
+        source: current.title,
+        mode: selected.has(row.id) ? draft?.mode || "right" : "skip",
+        draft,
+        accept(result) {
+          selectChange(row.id, result.mode !== "skip");
+          if (result.text === undefined) moduleDrafts.delete(row.id);
+          else moduleDrafts.set(row.id, result);
+          paint(false);
+        },
+      });
+    } catch (e) {
+      if (seq === request) message(e.message);
+    }
+  }
+
+  function paint(reset = true) {
+    if (reset) {
+      page = 0;
+      list.scrollTop = 0;
+    }
+    const q = search.value.toLowerCase().trim(),
+      mode = filter.value;
+    const rows = current.rows.filter(
+      (r) =>
+        (!q || r.key.includes(q)) &&
+        (!mode ||
+          mode === r.kind ||
+          (mode === "selected" && selected.has(r.id)) ||
+          (mode === "outgoing" && r.fromProject) ||
+          (mode === "locked" && r.locked && !r.outgoing)),
+    );
+    const root = { children: new Map(), items: [] };
+    for (const row of rows) {
+      let parent = root;
+      for (const part of row.path.slice(0, -1)) {
+        if (!parent.children.has(part))
+          parent.children.set(part, {
+            label: part,
+            children: new Map(),
+            items: [],
+            key: (parent.key || "") + "/" + part,
+            ids: [],
+          });
+        parent = parent.children.get(part);
+        if (!row.locked) parent.ids.push(row.id);
+      }
+      parent.items.push(row);
+    }
+    const visible = [];
+    function visit(node, depth) {
+      for (const group of node.children.values()) {
+        visible.push({ group, depth });
+        if (!collapsed.has(group.key)) visit(group, depth + 1);
+      }
+      for (const row of node.items) visible.push({ row, depth });
+    }
+    visit(root, 0);
+    const pages = Math.max(1, Math.ceil(visible.length / size));
+    page = Math.min(page, pages - 1);
+    $("mergeCount").textContent =
+      rows.length.toLocaleString("ru") + " из " + current.rows.length.toLocaleString("ru");
+    $("mergeSelected").textContent = "Выбрано · " + selected.size;
+    $("mergePage").textContent = page + 1 + " / " + pages;
+    $("mergePrev").disabled = !page;
+    $("mergeNext").disabled = page === pages - 1;
+    $("mergeApply").disabled = selected.size === 0;
+    $("mergeResume").textContent = selected.size
+      ? "Применить и обновить базу…"
+      : "Обновить из проекта…";
+    const fragment = document.createDocumentFragment();
+    for (const { group, row, depth } of visible.slice(page * size, page * size + size)) {
+      const el = document.createElement("div");
+      el.className = "mergeRow " + (row ? "leaf " + row.kind : "branch");
+      const name = group?.label ?? row.path.at(-1);
+      const ids = group?.ids ?? (row.locked ? [] : [row.id]);
+      const count = ids.reduce((n, id) => n + Number(selected.has(id)), 0);
+      const glyph = group
+        ? collapsed.has(group.key)
+          ? "chevron-right"
+          : "chevron-down"
+        : row.outgoing
+          ? "arrow-right"
+          : row.locked
+            ? "lock"
+            : row.file.endsWith(".bsl")
+              ? { kind: "bsl" }
+              : "file-diff";
+      const action =
+        row?.fromProject && !count
+          ? "В базу"
+          : row?.locked
+            ? "Только чтение"
+            : count
+              ? row?.exact && row.kind !== "remove"
+                ? "Взять из базы"
+                : moduleDrafts.get(row?.id)?.label || labels[row?.kind]
+              : "Оставить";
+      el.innerHTML =
+        '<div class="mergeLabel"><input type="checkbox"><button type="button">' +
+        icon(glyph) +
+        "<span>" +
+        esc(name) +
+        "</span></button></div><span>" +
+        esc(row?.left) +
+        "</span><span>" +
+        esc(row?.right) +
+        "</span><span>" +
+        esc(row ? action : "") +
+        "</span>";
+      el.firstElementChild.style.paddingLeft = depth * 15 + "px";
+      const box = el.querySelector("input");
+      box.disabled = !ids.length;
+      box.checked = count > 0 && count === ids.length;
+      box.indeterminate = count > 0 && count < ids.length;
+      box.setAttribute("aria-label", "Принять · " + name);
+      if (row?.linked)
+        box.title = row.linked.some((i) => current.rows[i].rule)
+          ? "Правило поддержки и изменения объекта переносятся вместе"
+          : "Описание, содержимое и ссылка на объект выбираются вместе";
+      box.onchange = () => {
+        for (const id of ids) selectChange(id, box.checked);
+        paint(false);
+      };
+      const button = el.querySelector("button");
+      button.title = group ? name : row.path.join(" › ") + "\n" + row.file;
+      button.onclick = () => {
+        if (row) return preview(row, el);
+        if (!collapsed.delete(group.key)) collapsed.add(group.key);
+        paint(false);
+      };
+      if (row) {
+        el.children[1].title = row.left;
+        el.children[2].title = row.right;
+        if (row.modes) {
+          row.modes.forEach((mode, i) => {
+            const cell = el.children[i + 1];
+            const badge = document.createElement("small");
+            badge.className = "mergeMode";
+            badge.textContent = mode;
+            cell.title += " · " + mode;
+            cell.append(badge);
+          });
+        }
+        if (row.reason) el.children[3].title = row.reason;
+        if (!row.outgoing && /\.bsl$/i.test(row.file)) {
+          const gear = document.createElement("button");
+          gear.className = "moduleGear";
+          gear.title = "Настроить объединение модуля · " + row.path.join(" › ");
+          gear.setAttribute("aria-label", gear.title);
+          gear.innerHTML = icon("settings");
+          gear.onclick = () => configureModule(row);
+          const cell = el.children[3];
+          cell.className = "moduleAction";
+          cell.prepend(gear);
+        }
+        if (row.origin) {
+          const badge = document.createElement("small");
+          badge.textContent = row.origin;
+          badge.title = "Изменён файл относительно последней синхронизации";
+          badge.className = row.origin === "Обе стороны" ? "mergeConflict" : "";
+          el.firstElementChild.append(badge);
+        }
+      }
+      fragment.append(el);
+    }
+    if (!visible.length)
+      fragment.append(current.rows.length ? "Нет совпадений" : "Различий в исходниках нет");
+    list.replaceChildren(fragment);
+    $("mergeCollapse").onclick = () => {
+      for (const group of root.children.values())
+        for (const child of group.children.values()) collapsed.add(child.key);
+      paint();
+    };
+  }
+
+  function show(value) {
+    // 局部导出没有这些文件的数据库文本，不能把提示行加入合并选择或请求差异。
+    const outgoing = (value.outgoing || []).map((row) => ({
+      ...row,
+      outgoing: true,
+      locked: true,
+      origin: "Проект",
+      left: { edit: "Изменён", add: "Удалён", remove: "Добавлен" }[row.kind],
+      right: row.kind === "remove" ? "Нет файла" : "Без изменений",
+    }));
+    current = { ...value, rows: [...value.rows, ...outgoing] };
+    const localFiles = new Set();
+    for (const row of current.rows) {
+      // 平台有时会附带未变更的模块。保留可用的差异预览，按来源统一标记发送方向。
+      row.fromProject = value.database && row.origin === "Проект";
+      if (row.fromProject) localFiles.add(JSON.stringify([row.path[0], row.file]));
+      row.key = (
+        row.path.join(" ") +
+        " " +
+        row.file +
+        " " +
+        row.left +
+        " " +
+        row.right +
+        " " +
+        row.origin +
+        " " +
+        (row.modes || []).join(" ")
+      ).toLowerCase();
+    }
+    filter.querySelector('[value="outgoing"]').hidden = !localFiles.size;
+    selected.clear();
+    moduleDrafts.clear();
+    collapsed.clear();
+    search.value = filter.value = "";
+    $("mergeSource").textContent = $("mergeSource").title = value.title;
+    $("mergeWarning").hidden = !value.database;
+    $("mergeWarning").textContent = [
+      ...value.alerts,
+      ...(localFiles.size ? [`Изменено только в проекте · файлов ${localFiles.size}`] : []),
+      "Загрузка остановлена. Отметьте изменения, которые хотите перенести из базы в проект. При обновлении базы остальные различия будут заменены версией проекта.",
+    ].join(" · ");
+    $("mergeResume").hidden = !value.database;
+    message(
+      value.rows.length
+        ? "Нажмите на строку для просмотра. Шестерёнка открывает объединение модуля. Флажок включает изменение в результат."
+        : "",
+    );
+    paint();
+    dialog.showModal();
+    search.focus();
+  }
+
+  async function finish(action) {
+    if (pending) return;
+    const resume = action === "resume",
+      cancel = action === "cancel";
+    if (!cancel) {
+      if (dirty())
+        return message(
+          "Сохраните или закройте изменённые документы и правила поддержки перед объединением.",
+        );
+      const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
+      const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
+      const summary =
+        "Применить изменения к проекту? Выбрано " +
+        selected.size +
+        ", файлов к удалению " +
+        deleted +
+        "." +
+        (rules ? "\nПравил поддержки к изменению · " + rules : "");
+      if (
+        !confirm(
+          (selected.size ? summary + "\n" : "") +
+            (resume
+              ? "Обновить «" +
+                current.title +
+                "» из проекта? Неотмеченные изменения базы будут потеряны."
+              : "База останется без изменений."),
+        )
+      )
+        return;
+    }
+    pending = true;
+    dialog.inert = true;
+    message(cancel ? "" : current.fromProcess ? "Передача в очередь…" : "Проверка изменений…");
+    try {
+      const data = await post({
+        op: cancel ? "cancelMerge" : "merge",
+        token: current.token,
+        confirm: true,
+        selected: [...selected],
+        moduleResults: cancel
+          ? []
+          : [...moduleDrafts]
+              .filter(([index]) => selected.has(index))
+              .map(([index, { text }]) => ({ index, text })),
+        resume,
+        application: current.application,
+      });
+      hidePreview();
+      moduleDrafts.clear();
+      dialog.close();
+      const fromProcess = current.fromProcess;
+      current = null;
+      list.replaceChildren();
+      // Electron 会拦截页面重载，合并写入文件后也必须立即接收后续任务的状态。
+      if (fromProcess) progress(data.progress || { state: "idle", message: "" }, !cancel);
+      else if (data.count) reopen("Объединено файлов · " + data.count);
+    } catch (e) {
+      if (dialog.open) message(e.message);
+      else status(e.message, true);
+    } finally {
+      pending = false;
+      dialog.inert = false;
+    }
+  }
+
+  search.oninput = filter.onchange = () => {
+    collapsed.clear();
+    paint();
+  };
+  $("mergeExpand").onclick = () => {
+    collapsed.clear();
+    paint();
+  };
+  $("mergePrev").onclick = () => {
+    page--;
+    list.scrollTop = 0;
+    paint(false);
+  };
+  $("mergeNext").onclick = () => {
+    page++;
+    list.scrollTop = 0;
+    paint(false);
+  };
+  $("mergeHide").onclick = hidePreview;
+  $("mergeApply").onclick = () => finish("apply");
+  $("mergeResume").onclick = () => finish("resume");
+  $("mergeCancel").onclick = () => finish("cancel");
+  dialog.oncancel = (e) => {
+    e.preventDefault();
+    return finish("cancel");
+  };
+  async function openReview(token) {
+    if (!dialog.open) show({ ...(await post({ op: "review", token })), fromProcess: true });
+  }
+  const refreshing = new Set();
+  const refreshed = new Set();
+  async function refreshMerged(process) {
+    if (!process?.mergedProjects || refreshed.has(process.started)) return;
+    refreshed.add(process.started);
+    // 后台合并期间用户可继续编辑，不能在刷新项目时关闭新产生的草稿。
+    const ids = process.mergedProjects.filter(
+      (id) => !tabs.some((t) => t.n.workspaceId === id && (t.dirty || t.saving)),
+    );
+    if (!ids.length || supportEditor.dirty()) return;
+    const views = captureViews(tabs.filter((t) => ids.includes(t.n.workspaceId)));
+    for (const id of ids) refreshing.add(id);
+    try {
+      await refreshProjects(ids);
+    } finally {
+      for (const id of ids) refreshing.delete(id);
+    }
+    if (views.length) await supportEditor.restore({ views });
+  }
+  function captureViews(documents) {
+    return documents.map((t) => ({
+      path: t.n.path,
+      mode: t.mode,
+      pinned: t.pinned,
+      active: t === active,
+      ref: t.ref,
+    }));
+  }
+  function reopen(notice) {
+    try {
+      sessionStorage.setItem(
+        "oneC.support.tabs",
+        JSON.stringify({
+          views: captureViews(tabs),
+          message: notice,
+        }),
+      );
+    } catch {
+      /* Pinned documents still reopen. */
+    }
+    location.reload();
+  }
+  return { choose, openReview, reopen, refreshMerged, refreshing: (id) => refreshing.has(id) };
+};

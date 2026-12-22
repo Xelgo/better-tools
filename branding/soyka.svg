@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-label="Сойка">
+  <defs>
+    <linearGradient id="base" x1=".1" x2=".8" y2="1">
+      <stop stop-color="#146ADC"/><stop offset="1" stop-color="#102E89"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#20C8FC"/><stop offset="1" stop-color="#76FFF2"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#base)"/>
+  <path fill="#091F54" d="M84 42 115 61 84 67Z"/>
+  <path fill="#F3FBFF" d="M29 18 72 28Q96 33 96 56L86 60Q86 93 44 106L52 78 64 54Z"/>
+  <path fill="#092050" d="M55 45 89 57 70 67Z"/>
+  <circle cx="78" cy="44" r="5.5" fill="#092050"/>
+  <path fill="url(#wing)" d="M14 101 49 47Q54 40 61 47L74 60 45 91Z"/>
+  <path fill="#104098" d="M34 70 49 84 43 90 29 77ZM45 53 61 71 55 77 40 61Z"/>
+</svg>

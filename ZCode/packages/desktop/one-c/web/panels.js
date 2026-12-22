@@ -1,0 +1,647 @@
+// Placement is independent of visibility. A panel keeps its slot while closed.
+window.panelDock = {
+  isActive: panel => !panel.hidden && !panel.classList.contains("dockInactive"),
+  bindApplications(onOpen) {
+    const apps = $("wsPanel"), bases = $("wsBasesPanel"), toggle = $("applications");
+    function update(focus) {
+      toggle.setAttribute("aria-expanded", String(!apps.hidden || !bases.hidden));
+      panelDock.refresh?.(focus);
+      editor?.layout();
+    }
+    function showPanel(show = true, focus = apps.id) {
+      apps.hidden = bases.hidden = !show;
+      update(show ? focus : null);
+      if (show) onOpen();
+    }
+    for (const [button, panel] of [[$("wsClose"), bases], [$("wsCloseApps"), apps]]) {
+      button.onclick = () => {
+        panel.hidden = true;
+        update();
+      };
+    }
+    toggle.onclick = () => {
+      if (apps.hidden && bases.hidden) {
+        showPanel(true, null);
+        if (!panelDock.isActive(apps) && !panelDock.isActive(bases)) panelDock.refresh?.(apps.id);
+      } else if (apps.hidden) showPanel();
+      else if (bases.hidden) showPanel(true, bases.id);
+      else if (panelDock.together?.(apps, bases))
+        showPanel(!panelDock.isActive(apps) && !panelDock.isActive(bases));
+      else if (!panelDock.isActive(apps)) showPanel();
+      else if (!panelDock.isActive(bases)) showPanel(true, bases.id);
+      else showPanel(false);
+    };
+    return showPanel;
+  },
+};
+
+window.initPanels = function initPanels(saved) {
+  const main = document.querySelector("main");
+  const menu = $("panelMenu"), preview = $("panelPreview");
+  const labels = {left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу"};
+  const edges = Object.keys(labels);
+  const vertical = edge => edge === "left" || edge === "right";
+  const dock = edge => main.querySelector('[data-dock-edge="' + edge + '"] .dock');
+  const areaFor = id => ({tabs: [id], active: id, weight: 1000});
+  const panels = edges.flatMap(edge => Array.from(dock(edge).children));
+  const defaults = {
+    version: 2,
+    docks: Object.fromEntries(edges.map(edge => [edge, Array.from(dock(edge).children, el => areaFor(el.id))])),
+    sizes: {},
+    flipped: [],
+  };
+  const bottom = defaults.docks.bottom;
+  const apps = bottom.find(area => area.active === "wsPanel");
+  apps.tabs.unshift("problems");
+  const extraTabs = ["processes", "journal"];
+  apps.tabs.push(...extraTabs);
+  defaults.docks.bottom = bottom.filter(area => !["problems", ...extraTabs].includes(area.active));
+  const splits = {
+    form: ["structure", "elementsPane", "formDivider", "--elements", false],
+    preview: ["work", "structure", "splitter", "--above", true],
+    fields: ["structure", "elementsPane", "fieldsDivider", "--fieldsWidth", false],
+    common: ["objectOtherFields", "standardArea", "commonDivider", "--standardHeight", true],
+    role: ["rights", "roleGrid", "roleDivider", "--roleGridWidth", false],
+  };
+  const visible = () => panels.filter(panel => !panel.hidden).map(panel => panel.id);
+  defaults.visible = visible();
+  function normalize(layout, debug = false) {
+    // Resolve only original dock children, including the old debugger's saved position.
+    const registered = new Set(panels.map(panel => panel.id));
+    for (const edge of edges) {
+      const areas = layout.docks[edge];
+      layout.docks[edge] = layout.version === 1 ? areas.map(areaFor) : areas;
+      for (const area of layout.docks[edge]) {
+        area.tabs = area.tabs.map(id => id === "debugPanel" ? "dbgTargets" : id).filter(id => registered.delete(id));
+        if (!area.tabs.includes(area.active)) area.active = area.tabs[0];
+      }
+      layout.docks[edge] = layout.docks[edge].filter(area => area.tabs.length);
+    }
+    layout.version = 2;
+    const savedApps = Object.values(layout.docks).flat().find(area => area.tabs.includes("wsPanel"));
+    if (savedApps) {
+      for (const id of extraTabs) if (registered.delete(id)) savedApps.tabs.push(id);
+    }
+    if (debug && registered.has("dbgCollections")) {
+      const bottom = layout.docks.bottom;
+      const oldWatch = bottom.at(-1);
+      // 旧调试透视的默认监视区需要迁移，用户移动过的布局保留原位置。
+      if (oldWatch?.tabs.length === 1 && oldWatch.active === "dbgWatchPanel" &&
+          bottom.at(-2)?.active === "dbgLocals") {
+        layout.docks.right.push(bottom.pop());
+      }
+      for (const edge of ["left", "right"]) {
+        const areas = layout.docks[edge];
+        const index = areas.findIndex((area) => area.tabs.includes("dbgWatchPanel"));
+        if (index >= 0) {
+          areas.splice(index + 1, 0, areaFor("dbgCollections"));
+          registered.delete("dbgCollections");
+          break;
+        }
+      }
+    }
+    for (const id of registered) layout.docks[$(id).closest("[data-dock-edge]").dataset.dockEdge].push(areaFor(id));
+    layout.visible = (layout.visible ?? visible()).filter(id => panels.includes($(id)));
+    return layout;
+  }
+  function preset(left, bottom, sizes, right = []) {
+    const groups = list => list.map(([id, ...others]) => ({...areaFor(id), tabs: [id, ...others]}));
+    return normalize({
+      version: 2, sizes, flipped: [], visible: [...left, ...bottom, ...right].flat(),
+      docks: {left: groups(left), bottom: groups(bottom), top: [], right: groups(right)},
+    });
+  }
+  const presets = {
+    development: defaults,
+    debug: preset(
+      [["dbgTargets"], ["dbgPoints"]], [["dbgStack", "dbgMeasurePanel"], ["dbgLocals"]],
+      {left: 335, bottom: 245, right: 415}, [["dbgWatchPanel"], ["dbgCollections"]],
+    ),
+    git: preset([["gitChanges"]], [["gitHistory"]], {left: 355, bottom: 230}),
+  };
+  const {perspectives = {}, ...development} = saved || structuredClone(defaults);
+  const layouts = {
+    development: normalize(development),
+    debug: perspectives.debug ? normalize(perspectives.debug, true) : structuredClone(presets.debug),
+    git: perspectives.git ? normalize(perspectives.git) : structuredClone(presets.git),
+  };
+  let perspective = "development", layout = layouts.development;
+  const inspector = {debug: layouts.debug.visible.includes("inspector"), git: layouts.git.visible.includes("inspector")};
+  if (saved?.visible) inspector.development = saved.visible.includes("inspector");
+  panelDock.bslInspector = () => inspector[perspective];
+  panelDock.rememberInspector = visible => { inspector[perspective] = visible; };
+  const areaOf = id => Object.values(layout.docks).flat().find(area => area.tabs.includes(id));
+  const selected = area => !$(area.active).hidden ? area.active : area.tabs.find(id => !$(id).hidden);
+  const tabs = new Map();
+  let saving = Promise.resolve();
+
+  function save() {
+    layout.visible = visible();
+    const {development, ...perspectives} = layouts;
+    const body = JSON.stringify({...development, perspectives});
+    saving = saving.then(async () => {
+      const response = await fetch("/api/layout", {
+        method: "POST", keepalive: true, body,
+        headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
+      });
+      // 只检查状态码会让未读响应占用页面的 keepalive 配额，后续保存会在发出前失败。
+      const result = await response.json();
+      if (!response.ok || !result.saved) throw Error();
+    }).catch(() => status("Не удалось сохранить расположение панелей", true));
+  }
+
+  function size(key, value) {
+    const split = splits[key];
+    const target = split ? $(split[0]) : dock(key).parentElement;
+    const property = split ? split[3] : "--size";
+    if (value == null) target.style.removeProperty(property);
+    else target.style.setProperty(property, value + (split ? "%" : "px"));
+  }
+
+  function renderDocks() {
+    for (const edge of edges) {
+      const host = dock(edge);
+      host.querySelectorAll(".areaGrip").forEach(grip => grip.remove());
+      let previous, index = 0;
+      for (const area of layout.docks[edge]) {
+        const active = selected(area);
+        if (area.tabs.includes("processes"))
+          $("toggleProcesses").setAttribute("aria-expanded", String(active === "processes"));
+        if (area.tabs.includes("journal"))
+          $("toggleJournal").setAttribute("aria-expanded", String(active === "journal"));
+        if (area.tabs.includes("dbgTargets"))
+          $("toggleDebug").setAttribute("aria-expanded", String(active === "dbgTargets"));
+        const strip = $(active || area.active).firstElementChild.querySelector(".dockTabs");
+        strip.parentElement.classList.toggle("grouped", area.tabs.filter(id => !$(id).hidden).length > 1);
+        for (const [i, id] of area.tabs.entries()) {
+          const panel = $(id), tab = tabs.get(id);
+          panel.classList.toggle("dockInactive", id !== active);
+          panel.style.flexGrow = area.weight;
+          if (host.children[index] !== panel) host.insertBefore(panel, host.children[index] || null);
+          index++;
+          tab.hidden = panel.hidden;
+          tab.setAttribute("aria-selected", String(id === active));
+          tab.tabIndex = id === active ? 0 : -1;
+          if (strip.children[i] !== tab) strip.insertBefore(tab, strip.children[i] || null);
+        }
+        if (!active) continue;
+        if (previous) {
+          $(active).before(areaSeparator(edge, previous, area));
+          index++;
+        }
+        previous = area;
+      }
+    }
+  }
+
+  function restore() {
+    for (const panel of panels) panel.hidden = !layout.visible.includes(panel.id);
+    $("applications").setAttribute("aria-expanded", String(!$("wsPanel").hidden || !$("wsBasesPanel").hidden));
+    $("toggleProblems").setAttribute("aria-expanded", String(!$("problems").hidden));
+    if (active?.ready && active.mode === "bsl") {
+      active.panelClosed = $("inspector").hidden;
+      if (!active.panelClosed) paintPalette(active);
+    }
+    $("panelToggle").classList.toggle("pressed", !$("inspector").hidden);
+    renderDocks();
+    for (const edge of edges) {
+      size(edge, layout.sizes[edge]);
+    }
+    for (const [key, [parent]] of Object.entries(splits)) {
+      $(parent).classList.toggle("flip-" + key, layout.flipped.includes(key));
+      size(key, layout.sizes[key]);
+    }
+  }
+
+  // Capture only the handle. Moving the actual node is deferred until release.
+  function gesture(handle, start) {
+    handle.addEventListener("pointerdown", down => {
+      if (down.button !== 0 || !down.isPrimary) return;
+      const action = start(down);
+      if (!action) return;
+      const ctrl = new AbortController();
+      const options = {signal: ctrl.signal};
+      const capture = down.target.closest(".panelHandle") || handle;
+      capture.setPointerCapture(down.pointerId);
+      function end(cancelled) {
+        ctrl.abort();
+        if (capture.hasPointerCapture(down.pointerId)) capture.releasePointerCapture(down.pointerId);
+        action.end(cancelled);
+      }
+      handle.addEventListener("pointermove", e => {
+        if (e.pointerId === down.pointerId) action.move(e);
+      }, options);
+      handle.addEventListener("pointerup", e => {
+        if (e.pointerId === down.pointerId) end(false);
+      }, options);
+      handle.addEventListener("lostpointercapture", () => end(true), options);
+      window.addEventListener("blur", () => end(true), options);
+      window.addEventListener("keydown", e => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          end(true);
+        }
+      }, {capture: true, signal: ctrl.signal});
+    });
+  }
+
+  function separator(key, handle, first, horizontal, reversed, label) {
+    const dimension = horizontal ? "height" : "width";
+    const coord = horizontal ? "clientY" : "clientX";
+    const split = splits[key];
+    const scale = () => split ? 100 / $(split[0]).getBoundingClientRect()[dimension] : 1;
+    const current = () => first.getBoundingClientRect()[dimension] * scale();
+    const clamp = value => {
+      const min = split ? 22 : horizontal ? 140 : 240;
+      const max = split ? (key === "preview" ? 75 : 78) :
+        horizontal ? main.clientHeight / 2 : main.clientWidth - 325;
+      return Math.round(Math.max(min, Math.min(max, value)));
+    };
+    function commit(value) {
+      if (value == null) delete layout.sizes[key];
+      else layout.sizes[key] = value;
+      size(key, value);
+      save();
+    }
+    handle.tabIndex = 0;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
+    if (label) handle.setAttribute("aria-label", label);
+    gesture(handle, down => {
+      const origin = current(), factor = scale() * (reversed() ? -1 : 1);
+      let next;
+      return {
+        move(e) {
+          next = clamp(origin + (e[coord] - down[coord]) * factor);
+          size(key, next);
+        },
+        end(cancelled) {
+          if (cancelled) size(key, layout.sizes[key]);
+          else if (next != null) commit(next);
+        },
+      };
+    });
+    handle.onkeydown = e => {
+      const keys = horizontal ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+      if (!keys.includes(e.key)) return;
+      e.preventDefault();
+      const delta = (split ? 3 : 16) * ((e.key === keys[0]) === reversed() ? 1 : -1);
+      commit(clamp(current() + delta));
+    };
+    handle.ondblclick = () => commit(null);
+  }
+
+  function areaSeparator(edge, first, second) {
+    const grip = document.createElement("div");
+    grip.className = "areaGrip";
+    const column = vertical(edge);
+    grip.tabIndex = 0;
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-label", "Размер соседних областей");
+    grip.setAttribute("aria-orientation", column ? "horizontal" : "vertical");
+    const a = $(selected(first)), b = $(selected(second));
+    const length = column ? "height" : "width";
+    const coord = column ? "clientY" : "clientX";
+    function resize() {
+      const origin = a.getBoundingClientRect()[length];
+      const span = origin + b.getBoundingClientRect()[length];
+      const sum = first.weight + second.weight;
+      const min = parseFloat(getComputedStyle(a)[column ? "minHeight" : "minWidth"]);
+      const max = span - parseFloat(getComputedStyle(b)[column ? "minHeight" : "minWidth"]);
+      let weight = first.weight;
+      function draw(value) {
+        a.style.flexGrow = value;
+        b.style.flexGrow = sum - value;
+      }
+      return {
+        adjust(delta) {
+          if (max <= min) return;
+          const size = Math.min(max, Math.max(min, origin + delta));
+          weight = Math.max(1, Math.min(sum - 1, Math.round(sum * size / span)));
+          draw(weight);
+        },
+        end(cancelled) {
+          if (cancelled) return draw(first.weight);
+          if (weight === first.weight) return;
+          first.weight = weight;
+          second.weight = sum - weight;
+          save();
+        },
+      };
+    }
+    gesture(grip, down => {
+      const action = resize();
+      return {move: e => action.adjust(e[coord] - down[coord]), end: action.end};
+    });
+    grip.onkeydown = e => {
+      const keys = column ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+      if (!keys.includes(e.key)) return;
+      e.preventDefault();
+      const action = resize();
+      action.adjust(e.key === keys[0] ? -16 : 16);
+      action.end(false);
+    };
+    return grip;
+  }
+
+  function openMenu(button, choices) {
+    menu.replaceChildren();
+    function option(label, glyph, apply) {
+      const item = document.createElement("button");
+      item.innerHTML = icon(glyph);
+      item.append(label);
+      item.onclick = () => {
+        menu.hidePopover();
+        apply();
+        button.focus({preventScroll: true});
+      };
+      menu.append(item);
+    }
+    for (const choice of choices) option(...choice);
+    option("Сбросить расположение панелей", "rotate-ccw", () => {
+      layout = layouts[perspective] = structuredClone(presets[perspective]);
+      inspector[perspective] = layout.visible.includes("inspector");
+      restore();
+      save();
+    });
+    const rect = button.getBoundingClientRect();
+    menu.showPopover();
+    menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - menu.offsetWidth)) + "px";
+    menu.style.top = Math.max(0, Math.min(rect.bottom, innerHeight - menu.offsetHeight)) + "px";
+    menu.firstChild.focus();
+  }
+
+  function movable(bar, title, choices, destination, wholeBar = false) {
+    const button = document.createElement("button");
+    button.className = "panelHandle";
+    button.innerHTML = icon("grip-vertical");
+    button.title = "Перетащите панель или выберите расположение";
+    button.setAttribute("aria-label", "Переместить панель «" + title + "»");
+    button.setAttribute("aria-controls", menu.id);
+    bar.prepend(button);
+    if (wholeBar) bar.classList.add("panelBar");
+    draggable(wholeBar ? bar : button, button, destination, () => openMenu(button, choices()));
+  }
+
+  function draggable(handle, button, destination, click) {
+    let dragged = false;
+    button.onclick = e => {
+      if (!dragged || !e.detail) click();
+    };
+    gesture(handle, down => {
+      const onButton = button.contains(down.target);
+      if (!onButton && down.target.closest("button, input, select, label, a")) return;
+      dragged = false;
+      let drop;
+      return {
+        move(e) {
+          if (!dragged && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 5) return;
+          dragged = true;
+          document.body.classList.add("movingPanel");
+          drop = destination(e.clientX, e.clientY);
+          preview.hidden = !drop;
+          if (drop) {
+            preview.dataset.label = drop.label || "";
+            for (const prop of ["left", "top", "width", "height"])
+              preview.style[prop] = drop.rect[prop] + "px";
+          }
+        },
+        end(cancelled) {
+          preview.hidden = true;
+          document.body.classList.remove("movingPanel");
+          if (cancelled) return;
+          if (drop) drop.apply();
+        },
+      };
+    });
+  }
+  // 隐藏表示面板已关闭，非活动标签只隐藏内容，保留原有搜索和编辑状态。
+  function refreshPanels(id) {
+    const area = id && areaOf(id);
+    const changed = area && !$(id).hidden && area.active !== id;
+    if (changed) area.active = id;
+    renderDocks();
+    if (changed || visible().join() !== layout.visible.join()) save();
+  }
+
+  function activate(id) {
+    refreshPanels(id);
+    tabs.get(id).focus({preventScroll: true});
+    tabs.get(id).scrollIntoView({block: "nearest", inline: "nearest"});
+  }
+
+  function place(id, edge, {target, join, after = false, anchor} = {}) {
+    const source = areaOf(id);
+    const oldIndex = source.tabs.indexOf(id);
+    source.tabs.splice(oldIndex, 1);
+    if (source.active === id) source.active = source.tabs[oldIndex] || source.tabs.at(-1);
+    if (join) {
+      const index = anchor ? target.tabs.indexOf(anchor) + Number(after) : target.tabs.length;
+      target.tabs.splice(index, 0, id);
+      target.active = id;
+    } else {
+      const areas = layout.docks[edge];
+      const index = target ? areas.indexOf(target) + Number(after) : areas.length;
+      const area = areaFor(id);
+      if (!source.tabs.length) area.weight = source.weight;
+      areas.splice(index, 0, area);
+    }
+    for (const key of edges) layout.docks[key] = layout.docks[key].filter(area => area.tabs.length);
+    renderDocks();
+    tabs.get(id).scrollIntoView({block: "nearest", inline: "nearest"});
+    save();
+  }
+
+  function dockTarget(id, x, y) {
+    const bounds = main.getBoundingClientRect();
+    if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+    const hit = document.elementFromPoint(x, y);
+    const panel = hit?.closest(".dock > .panel");
+    if (panel) {
+      const edge = panel.closest("[data-dock-edge]").dataset.dockEdge;
+      const target = areaOf(panel.id);
+      const tab = hit.closest(".dockTab");
+      const rect = panel.getBoundingClientRect();
+      if (tab) {
+        const anchor = tab.dataset.panel;
+        if (anchor === id) return;
+        const mark = tab.getBoundingClientRect();
+        const after = x >= mark.left + mark.width / 2;
+        mark.x = (after ? mark.right : mark.left) - 2;
+        mark.width = 4;
+        return {rect: mark, apply: () => place(id, edge, {target, join: true, after, anchor})};
+      }
+      const column = vertical(edge);
+      const ratio = column ? (y - rect.top) / rect.height : (x - rect.left) / rect.width;
+      if (hit.closest(".panelBar") || (ratio >= 0.28 && ratio <= 0.72)) {
+        if (target.tabs.includes(id)) return;
+        return {rect, label: "Добавить вкладку", apply: () => place(id, edge, {target, join: true})};
+      }
+      if (panel.id === id && target.tabs.length === 1) return;
+      const after = ratio > 0.5;
+      if (column) {
+        rect.height /= 2;
+        if (after) rect.y += rect.height;
+      } else {
+        rect.width /= 2;
+        if (after) rect.x += rect.width;
+      }
+      return {rect, label: "Отдельная область", apply: () => place(id, edge, {target, after})};
+    }
+    const distances = {
+      left: (x - bounds.left) / bounds.width, right: (bounds.right - x) / bounds.width,
+      top: (y - bounds.top) / bounds.height, bottom: (bounds.bottom - y) / bounds.height,
+    };
+    const edge = hit?.closest("[data-dock-edge]")?.dataset.dockEdge ||
+      edges.reduce((a, b) => distances[a] < distances[b] ? a : b, "left");
+    if (distances[edge] > 0.23 && !hit?.closest("[data-dock-edge]")) return;
+    const column = vertical(edge);
+    const rect = dock(edge).getBoundingClientRect();
+    if (!rect.width) {
+      const area = (column ? $("middle") : main).getBoundingClientRect();
+      const thickness = layout.sizes[edge] || (column ? area.width / 4 : area.height / 4);
+      rect.width = column ? Math.min(area.width - 325, thickness) : area.width;
+      rect.height = column ? area.height : Math.min(area.height / 2, thickness);
+      rect.x = edge === "right" ? area.right - rect.width : area.left;
+      rect.y = edge === "bottom" ? area.bottom - rect.height : area.top;
+    } else {
+      const count = layout.docks[edge].filter(selected).length + 1;
+      if (column) {
+        rect.height /= count;
+        rect.y += (count - 1) * rect.height;
+      } else {
+        rect.width /= count;
+        rect.x += (count - 1) * rect.width;
+      }
+    }
+    return {rect, label: labels[edge], apply: () => place(id, edge)};
+  }
+
+  for (const edge of edges) {
+    const frame = dock(edge).parentElement;
+    separator(edge, frame.querySelector(".dockGrip"), frame, !vertical(edge),
+      () => edge === "bottom" || edge === "right", "Размер панелей · " + labels[edge]);
+  }
+  for (const panel of panels) {
+    const id = panel.id, bar = panel.firstElementChild;
+    const heading = bar.firstElementChild;
+    const title = id === "inspector" ? "Свойства / Структура модуля" : heading.textContent;
+    panel.classList.add("panel");
+    const strip = document.createElement("div");
+    strip.className = "dockTabs";
+    strip.setAttribute("role", "tablist");
+    strip.setAttribute("aria-label", "Панели");
+    const tab = document.createElement("button");
+    tab.className = "dockTab";
+    tab.dataset.panel = id;
+    tab.title = title + " · Перетащите вкладку для перемещения";
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", id);
+    heading.before(strip);
+    tab.append(heading);
+    strip.append(tab);
+    tabs.set(id, tab);
+    const destination = (x, y) => dockTarget(id, x, y);
+    draggable(tab, tab, destination, () => activate(id));
+    tab.onkeydown = e => {
+      const ids = areaOf(id).tabs.filter(key => !$(key).hidden);
+      const offset = ids.indexOf(id);
+      const target = {ArrowLeft: (offset + ids.length - 1) % ids.length,
+        ArrowRight: (offset + 1) % ids.length, Home: 0, End: ids.length - 1}[e.key];
+      if (target === undefined) return;
+      e.preventDefault();
+      activate(ids[target]);
+    };
+    movable(bar, title, () => {
+      const choices = edges.map(edge => [labels[edge], "panel-" + edge, () => place(id, edge)]);
+      for (const edge of edges) {
+        for (const area of layout.docks[edge]) {
+          const other = selected(area);
+          if (other && !area.tabs.includes(id)) choices.push([
+            "Во вкладки с «" + tabs.get(other).textContent + "»", "panels-top-left",
+            () => place(id, edge, {target: area, join: true}),
+          ]);
+        }
+      }
+      return choices;
+    }, destination, true);
+  }
+  restore();
+  panelDock.refresh = refreshPanels;
+  panelDock.show = (id, open = true) => {
+    $(id).hidden = !open;
+    refreshPanels(open ? id : null);
+    if (open) tabs.get(id).scrollIntoView({block: "nearest", inline: "nearest"});
+    editor?.layout();
+  };
+  panelDock.switchTo = name => {
+    if (perspective === name || !Object.hasOwn(layouts, name)) return;
+    layout.visible = visible();
+    perspective = name;
+    for (const button of $("perspective").children)
+      button.setAttribute("aria-pressed", String(button.value === name));
+    layout = layouts[name];
+    $("gitBar").hidden = $("gitDiffTab").hidden = name !== "git";
+    gitTools.showComparison(name === "git");
+    restore();
+    editor?.layout();
+    if (name === "git") gitTools.open();
+  };
+  for (const button of $("perspective").children)
+    button.onclick = () => panelDock.switchTo(button.value);
+  panelDock.together = (a, b) => areaOf(a.id) === areaOf(b.id);
+
+  function bindSplit(key) {
+    const [, first, handle, , horizontal] = splits[key];
+    separator(key, $(handle), $(first), horizontal, () => layout.flipped.includes(key),
+      key === "preview" ? "Высота состава формы" : null);
+  }
+  for (const key of Object.keys(splits)) if (key !== "role") bindSplit(key);
+  function flip(key) {
+    const index = layout.flipped.indexOf(key);
+    if (index < 0) layout.flipped.push(key);
+    else layout.flipped.splice(index, 1);
+    $(splits[key][0]).classList.toggle("flip-" + key, index < 0);
+    save();
+  }
+
+  function paired(bar, title, pair, sibling) {
+    const isForm = () => $("work").classList.contains("withForm");
+    movable(bar, title, () => {
+      const key = pair();
+      const choices = [[key === "common" ? "Поменять реквизиты местами" : "Поменять колонки местами",
+        key === "common" ? "arrow-up-down" : "arrow-left-right", () => flip(key)]];
+      if (isForm()) choices.push([layout.flipped.includes("preview") ? "Состав над формой" : "Состав под формой",
+        "panel-top", () => flip("preview")]);
+      if (key === "common") choices.push(["Поменять колонки местами", "arrow-left-right", () => flip("fields")]);
+      return choices;
+    }, (x, y) => {
+      const hit = document.elementFromPoint(x, y);
+      if (isForm() && $("preview").contains(hit))
+        return {rect: $("preview").getBoundingClientRect(), apply: () => flip("preview")};
+      if (pair() === "common" && $("elementsPane").contains(hit))
+        return {rect: $("elementsPane").getBoundingClientRect(), apply: () => flip("fields")};
+      const target = sibling();
+      if (target.contains(hit)) return {rect: target.getBoundingClientRect(), apply: () => flip(pair())};
+    });
+  }
+  paired($("elementsPane").firstElementChild, "Состав",
+    () => $("structure").classList.contains("objectData") ? "fields" : "form",
+    () => $("structure").classList.contains("objectData") ? $("objectOtherFields") : $("dataPane"));
+  paired($("dataPane").firstElementChild, "Данные формы", () => "form", () => $("elementsPane"));
+  // The role editor rebuilds its table on tab changes and the title on selection.
+  window.bindRolePanels = bar => {
+    if (!bar) return bindSplit("role");
+    paired(bar, "Права объекта", () => "role", () => $("roleGrid"));
+  };
+  for (const name of ["standard", "common"]) {
+    const toggle = $(name + "Toggle");
+    const bar = document.createElement("div");
+    bar.className = "fieldHeading";
+    toggle.before(bar);
+    bar.append(toggle);
+    paired(bar, toggle.textContent.trim(), () => "common",
+      () => $(name === "standard" ? "commonArea" : "standardArea"));
+  }
+};

@@ -1,0 +1,53 @@
+"""Package the Rust starter for the host OS without an Electron distribution."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+
+from packages import ARCH, SYSTEM, executable, product
+
+BASE = Path(__file__).resolve().parents[1]
+CRATE = BASE / "starter/native"
+
+
+def toolchain():
+    env = os.environ.copy()
+    if os.name == "nt" and not shutil.which("cargo"):
+        tools = Path(os.environ["LOCALAPPDATA"]) / "BetterTools/build-bsl-0410"
+        if (tools / "rust/bin/cargo.exe").is_file():
+            env.update(PATH=os.pathsep.join([str(tools / "rust/bin"), str(tools / "mingw64/bin"), env["PATH"]]),
+                       CARGO_HOME=str(tools / "cargo"))
+    return env
+
+
+def build_native(root, version):
+    env = toolchain()
+    env["BT_VERSION"] = version
+    target = Path(env.get("CARGO_TARGET_DIR", CRATE / "target")).resolve()
+    env["CARGO_TARGET_DIR"] = str(target)
+    cargo = shutil.which("cargo", path=env["PATH"])
+    if not cargo:
+        raise RuntimeError("Установите Rust и Cargo для сборки стартера.")
+    subprocess.run([cargo, "build", "--locked", "--release", "--jobs", "4"], cwd=CRATE, env=env, check=True)
+    release = target / "release"
+    exe = root / executable("starter")
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(release / ("bt-starter.exe" if SYSTEM == "win" else "bt-starter"), exe)
+    if SYSTEM == "win":
+        # GNU uses a loader DLL. The MSVC target statically links the same loader.
+        if b"webview2loader.dll" in exe.read_bytes().lower():
+            loaders = list(release.glob(f"build/webview2-com-sys-*/out/{ARCH}/WebView2Loader.dll"))
+            if not loaders:
+                raise RuntimeError("WebView2Loader.dll not found")
+            shutil.copy(max(loaders, key=lambda p: p.stat().st_mtime), root)
+    elif SYSTEM == "mac":
+        name = product("starter")
+        info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
+                    CFBundleIdentifier="com.bettertools.starter", CFBundleShortVersionString=version,
+                    CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True)
+        (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))
+        subprocess.run(["codesign", "--force", "--sign", "-", exe.parents[2]], check=True)
+    print(f"Starter executable: {exe.stat().st_size:,} bytes")

@@ -1,0 +1,55 @@
+#predefined {
+  position:absolute; inset:0; display:flex; flex-direction:column; min-width:0;
+  background:var(--bg); font-size:var(--control);
+}
+.preBar, .preFind, .preButtons {display:flex; align-items:center; gap:6px}
+.preBar {flex-wrap:wrap; padding:5px 10px; border-bottom:1px solid var(--line)}
+.preBar button {color:var(--fg)}
+#preAdd svg {color:var(--green)}
+#preGroup svg {color:var(--dirty)}
+#preDelete:not(:disabled):hover {color:#d94848}
+#preCount {color:var(--muted); font-size:var(--caption); padding-inline:6px}
+.preFind {
+  margin:9px 12px; padding:5px 9px; border:1px solid var(--line);
+  border-radius:5px; color:var(--muted); cursor:text;
+}
+.preFind:focus-within {border-color:var(--accent)}
+#preSearch {flex:1; min-width:0; color:var(--fg); background:none; border:none; outline:none}
+#preGrid {
+  flex:1; min-height:0; overflow:auto; scroll-padding-top:30px; outline:none;
+  border-top:1px solid var(--line); user-select:none;
+}
+.preLine {
+  display:grid; grid-template-columns:minmax(260px, 40%) minmax(96px, 14%) 1fr;
+  min-width:570px; align-items:center; height:26px;
+}
+.preLine > span {padding:0 12px}
+.preLine span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.preLine > span:first-child {display:flex; align-items:center; gap:6px; padding-left:calc(10px + var(--indent,0) * 18px)}
+.preHead {position:sticky; top:0; height:30px; font-weight:600; background:var(--sidebg); border-bottom:1px solid var(--line)}
+.preHead span+span {border-left:1px solid var(--line)}
+.preArrow {display:inline-flex; align-items:center; width:15px; flex:none; color:var(--muted)}
+.preArrow:not(:empty) {cursor:pointer}
+#preRows .preLine:hover {background:var(--hover)}
+#preRows .preLine[aria-selected=true] {background:var(--active)}
+#preGrid:focus-visible [aria-selected=true] {outline:1px solid var(--accent); outline-offset:-1px}
+#preEmpty {margin:52px 20px; color:var(--muted); text-align:center}
+.preModal {
+  width:min(460px,95vw); padding:20px; border:1px solid var(--line); border-radius:9px;
+  color:var(--fg); background:var(--bg); box-shadow:0 14px 44px #0002;
+}
+.preModal::backdrop {background:#12233555}
+#preForm {display:grid; grid-template-columns:minmax(0,1fr); gap:13px}
+#preForm label {display:grid; grid-template-columns:112px minmax(0,1fr); align-items:center; gap:12px; font-size:var(--control)}
+#preForm :is(input,select) {
+  border:1px solid var(--line); border-radius:4px; padding:6px; background:var(--bg);
+  min-width:0; outline-color:var(--accent);
+}
+#preForm input[type=checkbox] {justify-self:start}
+#preError {color:#dc5050; font-size:var(--control)}
+#preError:empty {display:none}
+.preButtons {justify-content:flex-end; margin-top:5px}
+.preButtons button {padding:6px 14px}
+#preApply {background:#1768b7; color:white}
+#preConfirm {background:#ba3333; color:white}
+#preQuestion {margin:0 0 18px; overflow-wrap:anywhere}

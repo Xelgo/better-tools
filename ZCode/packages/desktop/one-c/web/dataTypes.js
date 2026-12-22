@@ -1,0 +1,222 @@
+// The dialog owns the selection until OK. Filtering only changes visible rows.
+window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, objectOnly = false, adopted = false) => {
+  const field = key => $("metadata" + key);
+  const tree = field("Types"), search = field("Search"), compound = field("Compound");
+  const labels = { ...schema.typeLabels };
+  const groups = { ...schema.typeGroups };
+  const folders = new Set(["DefinedType", "Characteristic"]);
+  const enums = formAttribute ? schema.systemEnums : {};
+  if (formAttribute) {
+    for (const [key, label] of Object.entries(schema.formTypeLabels)) {
+      labels[key] = label;
+      if (key === "StandardPeriod") labels.SystemEnums = "Системные перечисления";
+    }
+    Object.assign(groups, schema.formTypeGroups);
+    for (const key of Object.keys(schema.formTypeGroups)) folders.add(key);
+    folders.add("SystemEnums");
+  }
+  const keys = objectOnly ? Object.keys(schema.formTypeGroups).filter(k => /Object$|RecordManager$/.test(k))
+    : numeric ? ["decimal"] : Object.keys(labels);
+  const keyOf = item => [item.type, item.reference].filter(Boolean).join(".");
+  const selected = new Set(initial.map(keyOf));
+  const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
+  const modeNames = { Extend:"＋ Расширяемое", Check:"✓✓ Проверять, не подключать", Notify:"✓ Проверять, подключать" };
+  field("Dialog").classList.toggle("adoptedType", adopted);
+  field("ModeHint").hidden = !adopted;
+  const expanded = new Set(initial.filter(item => item.reference).map(item => item.type));
+  if (initial.some(item => enums[item.type])) expanded.add("SystemEnums");
+  const collapsedSearch = new Set();
+  let current = focusType || [...selected][0] || "string";
+  const options = { string: field("String"), decimal: field("Number"), dateTime: field("Date") };
+  const string = initial.find(v => v.type === "string");
+  const number = initial.find(v => v.type === "decimal");
+  const unlimited = field("Unlimited"), length = field("Length"), allowed = field("AllowedLength");
+  search.value = "";
+  compound.checked = selected.size > 1 || (adopted && !numeric);
+  compound.disabled = numeric || objectOnly || adopted;
+  length.value = string?.length || 10;
+  allowed.value = string?.allowedLength || "Variable";
+  unlimited.checked = string?.length === 0;
+  unlimited.onchange = () => {
+    length.disabled = allowed.disabled = unlimited.checked;
+  };
+  unlimited.onchange();
+  field("Digits").value = number?.digits ?? 15;
+  field("Fraction").value = number?.fraction ?? 2;
+  field("Nonnegative").checked = number?.sign === "Nonnegative";
+  field("Fractions").value = initial.find(v => v.type === "dateTime")?.fractions || "DateTime";
+
+  function read() {
+    if (!selected.size) throw Error("Выберите хотя бы один тип данных");
+    const entries = Array.from(selected, key => {
+      const [type, reference] = key.split(".");
+      if (type === "string") {
+        if (!unlimited.checked && !length.validity.valid) throw Error("Укажите длину строки от 1 до 1024");
+        return { type, length: unlimited.checked ? 0 : length.valueAsNumber,
+          allowedLength: unlimited.checked ? "Variable" : allowed.value };
+      }
+      if (type === "decimal") {
+        const digits = field("Digits"), fraction = field("Fraction");
+        if (!digits.validity.valid || !fraction.validity.valid || fraction.valueAsNumber > digits.valueAsNumber)
+          throw Error("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа");
+        return { type, digits: digits.valueAsNumber, fraction: fraction.valueAsNumber,
+          sign: field("Nonnegative").checked ? "Nonnegative" : "Any" };
+      }
+      if (type === "dateTime") return { type, fractions: field("Fractions").value };
+      return reference ? { type, reference } : { type };
+    });
+    if (adopted) for (const entry of entries) entry.mode = modes.get(keyOf(entry)) || "Extend";
+    return entries;
+  }
+
+  function refresh() {
+    for (const [key, panel] of Object.entries(options)) {
+      panel.hidden = panel.disabled = key !== current || !selected.has(key);
+    }
+    for (const row of tree.querySelectorAll("[data-type]")) {
+      const key = row.dataset.type;
+      row.classList.toggle("current", key === current);
+      const input = row.querySelector("input");
+      if (input) input.checked = selected.has(key);
+      if (adopted && input) {
+        let mode = row.querySelector(".typeMode");
+        if (!input.checked) mode?.remove();
+        else if (!mode) {
+          mode = document.createElement("select");
+          mode.className = "typeMode";
+          mode.setAttribute("aria-label", "Режим · " + input.getAttribute("aria-label"));
+          for (const [value, label] of Object.entries(modeNames)) mode.add(new Option(label, value));
+          mode.value = modes.get(key) || "Extend";
+          mode.title = modeNames[mode.value];
+          row.append(mode);
+        }
+      }
+    }
+  }
+
+  function row(type, title, name = "", open = false) {
+    const key = esc(name ? type + "." + name : type);
+    const folder = !name && folders.has(type);
+    const branch = !name && (folder || groups[type]);
+    const label = esc(title);
+    const glyph = nodeIcon(groups[type] || (enums[type] ? "Enum" : type));
+    const twist = branch ? '<button type="button" data-toggle="' + type + '" aria-expanded="' + open +
+      '" aria-label="' + (open ? "Свернуть " : "Развернуть ") + label + '">' +
+      icon(open ? "circle-minus" : "circle-plus") + '</button>' : '<i></i>';
+    const check = folder ? "" : '<input type="checkbox" value="' + key + '" aria-label="' +
+      (name ? esc(labels[type]) + "." : "") + label + '">';
+    return '<div class="typeRow' + (name || enums[type] ? " child" : "") + '" data-type="' + key + '">' +
+      twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
+  }
+  function render() {
+    const query = normalized(search.value);
+    const rows = [];
+    for (const type of keys) {
+      const label = labels[type];
+      const match = normalized(label).includes(query);
+      const open = query ? !collapsedSearch.has(type) : expanded.has(type);
+      if (type === "SystemEnums") {
+        const items = Object.entries(enums).filter(([, text]) => match || normalized(text).includes(query));
+        if (match || items.length) rows.push(row(type, label, "", open));
+        if (open) for (const [key, text] of items) rows.push(row(key, text));
+        continue;
+      }
+      let names = [];
+      if (groups[type] && (open || query)) {
+        names = projects.objects(groups[type]).map(n => n.label);
+        for (const item of initial) {
+          if (item.type === type && item.reference && !names.includes(item.reference)) names.push(item.reference);
+        }
+        if (!match) names = names.filter(n => normalized(label + "." + n).includes(query));
+      }
+      if (!match && !names.length) continue;
+      rows.push(row(type, label, "", open));
+      if (!open) continue;
+      for (const name of names) rows.push(row(type, name, name));
+      if (groups[type] && open && !names.length) rows.push('<div class="typeEmpty">Нет объектов</div>');
+    }
+    tree.innerHTML = rows.join("") || '<div class="typeEmpty">Ничего не найдено</div>';
+    refresh();
+  }
+  function focus() {
+    const row = tree.querySelector(".current");
+    (row?.querySelector("input") || tree.querySelector("input") || search).focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }
+  function choose(key, checked) {
+    current = key;
+    if (!compound.checked) selected.clear();
+    if (checked || !compound.checked) {
+      const [type, name] = key.split(".");
+      if (name) expanded.add(type);
+      if (enums[type]) expanded.add("SystemEnums");
+      // A whole reference family already covers every individual member.
+      if (groups[type]) {
+        if (name) selected.delete(type);
+        else for (const item of selected) if (item.startsWith(type + ".")) selected.delete(item);
+      }
+      selected.add(key);
+    } else selected.delete(key);
+    refresh();
+  }
+  tree.onchange = e => {
+    if (e.target.matches(".typeMode")) {
+      modes.set(e.target.closest("[data-type]").dataset.type, e.target.value);
+      e.target.title = modeNames[e.target.value];
+    } else choose(e.target.value, e.target.checked);
+  };
+  tree.onclick = e => {
+    const row = e.target.closest("[data-type]");
+    if (!row || e.target.closest("input, select")) return;
+    const key = row.dataset.type;
+    if (e.target.closest("button") || folders.has(key)) {
+      const state = normalized(search.value) ? collapsedSearch : expanded;
+      if (state.has(key)) state.delete(key);
+      else state.add(key);
+      render();
+      tree.querySelector('[data-toggle="' + key + '"]')?.focus({ preventScroll: true });
+    } else {
+      choose(key, true);
+      row.querySelector("input").focus({ preventScroll: true });
+    }
+  };
+  compound.onchange = () => {
+    if (!compound.checked && selected.size) choose(selected.has(current) ? current : [...selected][0], true);
+  };
+  search.oninput = () => {
+    collapsedSearch.clear();
+    render();
+    tree.scrollTop = 0;
+    if (!search.value) tree.querySelector(".current")?.scrollIntoView({ block: "nearest" });
+  };
+  tree.onkeydown = e => {
+    const row = e.target.closest("[data-type]");
+    if (!row || e.target.matches("select")) return;
+    const twist = row.querySelector("button");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const next = e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+      (next?.querySelector("input") || next?.querySelector("button"))?.focus();
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      if (twist && (twist.ariaExpanded === "true") === (e.key === "ArrowLeft")) twist.click();
+    } else if (e.key === "Enter" && e.target.matches("input")) choose(e.target.value, true);
+    else return;
+    e.preventDefault();
+  };
+  search.onkeydown = e => {
+    if (!["ArrowDown", "Enter"].includes(e.key)) return;
+    e.preventDefault();
+    const first = tree.querySelector(".child input") || tree.querySelector("input");
+    first?.focus();
+    if (first && e.key === "Enter") choose(first.value, true);
+  };
+  render();
+  return { read, focus };
+};
+
+$("metadataDialog").addEventListener("keydown", e => {
+  if (e.ctrlKey && e.altKey && e.code === "KeyM" && !$("metadataTypeEditor").hidden) {
+    e.preventDefault();
+    $("metadataSearch").focus();
+    $("metadataSearch").select();
+  }
+});

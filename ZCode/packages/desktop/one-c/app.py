@@ -1,0 +1,938 @@
+"""Local editor for 1C Designer XML exports. Python 3.11+."""
+import argparse
+import codecs
+from contextlib import nullcontext
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import threading
+from urllib.parse import urlsplit, parse_qs, unquote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from metadata import Dump, ET, Support
+import spreadsheet
+import templates
+import dcs
+import predefined
+import exchange
+import filter_criterion
+import pictures
+import scheduled_jobs
+import xdto
+import rights
+import creation
+import xml_conversion
+import managed_forms
+import form_commands
+import form_controls
+import form_elements
+import extension_forms
+import extension_fields
+from extension_borrow import form_stamp
+import attribute_removal
+import object_removal
+import module_slots
+import subscriptions
+import standalone
+from projects import Workspace, qualify
+from sources import configuration_descriptor
+from storage import (checked, project_data, publication_dir, publish_new, root_key, temporary_directory,
+                     workspace_scope, write_json)
+import syntax_help
+from platform1c import choose_path
+from properties import inspect_xml
+from bsl_service import project_files, search_code
+from bsl_host import ElectronHost
+from reader_core import SEARCH_WASM
+import reader_processes
+import git_workspace
+import workspace_mcp
+
+WEB = Path(__file__).resolve().parent / 'web'
+mimetypes.add_type('application/wasm', '.wasm')
+mimetypes.add_type('text/javascript', '.js')
+mimetypes.add_type('image/svg+xml', '.svg')
+
+
+class Conflict(ValueError):
+    pass
+
+
+def revision(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def metadata_stamp(dump, rel):
+    file = dump.path(rel)
+    if file.suffix.lower() not in (".xml", ".bsl"):
+        raise ValueError("Ожидается описание метаданных XML или модуль BSL")
+    try:
+        info = file.stat()
+    except FileNotFoundError:
+        return None
+    # 原子替换可能保留大小和时间戳，文件标识也要参与版本判断。
+    stamp = f"{info.st_ino}:{info.st_mtime_ns}:{info.st_size}"
+    if rel.endswith("/Ext/Form.xml"):
+        return form_stamp(dump, rel)
+    if not dump.external and scheduled_jobs.matches(rel):
+        stamp += "/" + str(metadata_stamp(dump, rel[:-4] + "/Ext/Schedule.xml"))
+    return stamp
+
+
+def valid_pin(rel,workspace):
+    try:
+        dump,rel,_=workspace.resolve(rel)
+        path = dump.path(rel)
+        return path.is_file() or any(
+            module.matches(path) and dump.path(module.owner_path(rel)).is_file()
+            for module in (rights, predefined, exchange)
+        )
+    except (OSError, ValueError, ET.ParseError):
+        return False
+
+
+PIN_MODES = ('form','object','bsl','xml','sheet','dcs','predefined','rights','exchange','xdto','plaintext','html')
+MAX_PINS = 512
+
+
+def pin_record(entry):
+    if not isinstance(entry, dict) or entry.get("mode") not in PIN_MODES:
+        raise ValueError("Неизвестный тип вкладки")
+    rel = entry.get("path")
+    if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        raise ValueError("Нужен путь внутри выгрузки")
+    return {"path": rel, "mode": entry["mode"]}
+
+
+def read_pins(workspace):
+    try:
+        records = json.loads(checked(workspace.file.with_name("tabs.json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    if not isinstance(records, list):
+        return []
+    pins = []
+    # 单条损坏的记录不能让其余已固定的标签页消失，恢复时逐条校验且不回写。
+    for entry in records[:MAX_PINS]:
+        try:
+            pin = pin_record(entry)
+        except ValueError:
+            continue
+        if valid_pin(pin["path"], workspace):
+            pins.append(pin)
+    return pins
+
+
+def write_pins(workspace, records):
+    if not isinstance(records, list) or len(records) > MAX_PINS:
+        raise ValueError("Недопустимый список вкладок")
+    pins = [pin for pin in map(pin_record, records) if valid_pin(pin["path"], workspace)]
+    write_json(workspace.file.with_name("tabs.json"), pins)
+    return {"count": len(pins)}
+
+
+def validate_layout(data, nested=False):
+    edges = {'top', 'bottom', 'left', 'right'}
+    splits = {'form', 'preview', 'fields', 'common', 'role'}
+    optional = {'visible'} if nested else {'visible', 'perspectives'}
+    if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
+            or type(data['version']) is not int or data['version'] not in (1, 2)):
+        raise ValueError('Неизвестный формат расположения панелей')
+    docks, sizes, flipped = data['docks'], data['sizes'], data['flipped']
+    if (not isinstance(docks, dict) or set(docks) != edges
+            or any(not isinstance(ids, list) for ids in docks.values())):
+        raise ValueError('Неверное расположение панелей')
+    panels = [key for ids in docks.values() for key in ids]
+    if data['version'] == 2:
+        areas = panels
+        panels = []
+        for area in areas:
+            if (not isinstance(area, dict) or set(area) != {'tabs', 'active', 'weight'}
+                    or not isinstance(area['tabs'], list) or area['active'] not in area['tabs']
+                    or type(area['weight']) is not int or not 1 <= area['weight'] <= 1000000):
+                raise ValueError('Неверная группа панелей')
+            panels.extend(area['tabs'])
+    if (not 1 <= len(panels) <= 128
+            or any(not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key)
+                   for key in panels)
+            or len(set(panels)) != len(panels)):
+        raise ValueError('Неверный состав панелей')
+    visible = data.get('visible', [])
+    if not isinstance(visible, list) or len(visible) > 128 or any(
+            not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) for key in visible):
+        raise ValueError('Неверная видимость панелей')
+    if not nested:
+        perspectives = data.get('perspectives', {})
+        if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:
+            raise ValueError('Неизвестная перспектива')
+        for layout in perspectives.values():
+            validate_layout(layout, nested=True)
+    if (not isinstance(sizes, dict) or not sizes.keys() <= edges | splits
+            or any(type(v) is not int or not (22 <= v <= 78 if k in splits else 1 <= v <= 32768)
+                   for k, v in sizes.items())):
+        raise ValueError('Неверные размеры панелей')
+    if (not isinstance(flipped, list) or not set(flipped) <= splits
+            or len(set(flipped)) != len(flipped)):
+        raise ValueError('Неверный порядок панелей')
+    return data
+
+
+def read_layout(workspace):
+    try:
+        return validate_layout(json.loads(checked(workspace.file.with_name('layout.json')).read_text('utf8')))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def document(dump, rel, raw):
+    data=dump.support
+    mode,uid=dump.permission(rel,raw,data)
+    doc = dict(revision=revision(raw),support=mode,supportId=uid)
+    if rel.lower().endswith('.bsl'):
+        doc['text'] = raw.decode('utf-8-sig')
+        doc['moduleEvents'] = module_slots.events(rel)
+    elif spreadsheet.is_template(Path(rel)):
+        schema = dcs.read(raw)
+        if schema is None:
+            doc['sheet'] = spreadsheet.project(raw)
+            doc['sheet']['styleColors'] = dump.preview_colors(
+                fmt[key] for fmt in doc['sheet']['formats']
+                for key in ('textColor', 'backColor', 'borderColor') if key in fmt)
+        else:
+            doc['schema'] = schema
+    else:
+        doc.update(inspect_xml(raw))
+        data.annotate(doc['nodes'],mode)
+        if not dump.external and doc['nodes'][0]['kind'] == 'EventSubscription':
+            doc['subscriptionTypes'] = subscriptions.source_types()
+        if not dump.external and doc['nodes'][0]['kind'] == 'WebService':
+            doc['webService'] = xdto.PackageIndex(dump).service_options(doc['nodes'][0]['props'])
+        if not dump.external and doc['nodes'][0]['kind'] == 'CommonPicture' and pictures.matches(rel):
+            doc['picture'] = pictures.read(dump, rel)
+        if not dump.external and doc['nodes'][0]['kind'] == 'ScheduledJob' and scheduled_jobs.matches(rel):
+            doc['schedule'] = scheduled_jobs.read(dump, rel)
+        if not dump.external and 'Form' in creation.SEPARATE.get(doc['nodes'][0]['kind'], ()):
+            doc['formSlots'] = managed_forms.default_slots(creation.xml(raw)[0])
+        if rel.replace('\\','/').endswith('/Ext/Form.xml'):
+            doc['stamp'] = metadata_stamp(dump, rel)
+            doc['canRemoveFormItems'] = True
+            doc['formPaths'] = form_elements.paths(dump, rel, raw)
+            doc['formElementKinds'] = form_controls.KINDS
+            if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
+                doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
+            source = extension_forms.describe(dump, rel, raw, doc)
+            doc['layout'] = dump.form(rel, raw, source=source)
+            extension_fields.annotate(dump, source, raw, doc)
+            if not dump.external:
+                doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
+        elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
+            doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))
+    return doc
+
+
+def save_support(dump, body, folder=None):
+    data=dump.support
+    path=dump.support_path
+    conflict='Правила поддержки изменились на диске. Перечитайте выгрузку.'
+    if data.revision!=body.get('revision'):
+        raise Conflict(conflict)
+    enable=body.get('action')=='enableEditing'
+    if enable:
+        if set(body)!={'revision','action'} or folder is None or dump.external:
+            raise ValueError('Включение изменений выполняется отдельно от настройки правил поставки')
+        def configuration_id():
+            cfg,_=configuration_descriptor(dump.root)
+            return cfg.get('uuid','').lower()
+
+        root_id=configuration_id()
+        updated=data.enable_editing(root_id)
+    else:
+        if set(body) - {'revision','changes','locked'} or ('locked' in body and body['locked'] is not data.locked):
+            raise ValueError('Редактор правил не меняет состояние конфигурации и место хранения поставщика')
+        updated=data.rewrite(body.get('changes'))
+    if path.resolve()!=path or path.stat().st_nlink!=1 or path.read_bytes()!=data.raw:
+        raise Conflict(conflict)
+    if updated==data.raw:
+        return data.summary()
+    validated=Support(updated)
+    backup=checked(project_data(dump.root)/'support'/(data.revision+'.bin'))
+    backup.parent.mkdir(parents=True,exist_ok=True)
+    if not backup.exists():
+        with backup.open('xb') as f:
+            f.write(data.raw)
+            f.flush()
+            os.fsync(f.fileno())
+    if backup.read_bytes()!=data.raw:
+        raise ValueError('Не удалось проверить резервную копию поддержки')
+    if enable:
+        cf=checked(path.parent/'ParentConfigurations'/(data.name+'.cf'))
+        def prepare(file):
+            standalone.prepare_supplier(folder,dump.root,data,file)
+            if configuration_id()!=root_id:
+                raise Conflict('Во время проверки поставки изменилась конфигурация. Перечитайте выгрузку.')
+
+        if data.store_mode=='Self':
+            if cf.exists():
+                raise ValueError('Файл поставщика уже существует. Перезапись запрещена: '+str(cf))
+            with temporary_directory(prefix="bt-delivery-") as staging:
+                built=Path(staging)/cf.name
+                prepare(built)
+                checked(cf).parent.mkdir(exist_ok=True)
+                # Publish only if absent. Roll back just the file created here.
+                publish_new(built, cf)
+                published = cf.stat()
+                try:
+                    replace_support(path,data,updated,conflict)
+                except BaseException:
+                    if cf.exists() and os.path.samestat(cf.stat(), published):
+                        cf.unlink()
+                    raise
+        else:
+            if not cf.is_file():
+                raise ValueError('Не найден файл поставщика: '+str(cf))
+            # ibcmd 读取 CF 可能更新访问时间，只有文件标识、大小和修改时间参与冲突检测。
+            def supplier_stamp():
+                info=checked(cf).stat()
+                return info.st_ino,info.st_size,info.st_mtime_ns
+            stamp=supplier_stamp()
+            prepare(cf)
+            if supplier_stamp()!=stamp:
+                raise Conflict('Файл поставщика изменился. Повторите операцию.')
+            replace_support(path,data,updated,conflict)
+    else:
+        replace_support(path,data,updated,conflict)
+    result=dict(**validated.summary(),backup=str(backup))
+    if enable:
+        # 大型配置可能有十万条规则。只返回已解锁的记录，其余已映射对象仍是只读。
+        result['editableModes']={uid:mode for uid in validated.rules if (mode:=validated.mode(uid))}
+    return result
+
+
+def replace_support(path,data,updated,conflict):
+    with tempfile.NamedTemporaryFile(dir=publication_dir(path),prefix='.zcode-',delete=False) as f:
+        tmp=Path(f.name)
+    try:
+        with tmp.open('wb') as f:
+            f.write(updated)
+            f.flush()
+            os.fsync(f.fileno())
+        shutil.copymode(path,tmp)
+        if path.resolve()!=path or path.stat().st_nlink!=1 or path.read_bytes()!=data.raw or tmp.read_bytes()!=updated:
+            raise Conflict(conflict)
+        os.replace(tmp,path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def commit(dump, rel, path, raw, updated, data, conflict, owner=None, *, resolve=None):
+    resolve = resolve or dump.path
+    if raw == updated:
+        return
+    if raw is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=publication_dir(path), prefix='.zcode-', delete=False) as temp:
+        tmp = Path(temp.name)
+    try:
+        with tmp.open('wb') as file:
+            file.write(updated)
+            file.flush()
+            os.fsync(file.fileno())
+        if dump.support is not data or resolve(rel) != path:
+            raise Conflict(conflict)
+        if owner and (owner.owner.resolve() != owner.owner or owner.owner.read_bytes() != owner.source):
+            raise Conflict(conflict)
+        if raw is None:
+            # Publish the complete first version only if another writer has not created it.
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                raise Conflict(conflict) from None
+        else:
+            shutil.copymode(path, tmp)
+            def verify_target():
+                if (dump.support is not data or resolve(rel) != path or path.read_bytes() != raw
+                        or (owner and (owner.owner.resolve() != owner.owner or owner.owner.read_bytes() != owner.source))):
+                    raise Conflict(conflict)
+            creation.replace_checked(tmp, path, verify_target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def encode_text(raw, text, *, empty_eol="\n"):
+    raw.decode("utf-8-sig")
+    # Monaco uses one EOL per model. Retain the file's existing convention.
+    eol = '\r\n' if b'\r\n' in raw else '\r' if b'\r' in raw and b'\n' not in raw else '\n'
+    if raw in (b"", codecs.BOM_UTF8):
+        eol = empty_eol
+    text = text.replace('\r\n','\n').replace('\r','\n').replace('\n',eol)
+    return (codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b'') + text.encode('utf-8')
+
+
+def save(dump, body, preview=False):
+    rel = body.get('path')
+    if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
+        raise ValueError('Нужен относительный путь к существующему файлу')
+    removals = body.get('removeFormItems', [])
+    if 'removeFormItems' in body and (
+            preview or not rel.endswith('/Ext/Form.xml') or not isinstance(removals, list)
+            or not removals or not all(isinstance(v, str) for v in removals)
+            or len(set(removals)) != len(removals)
+            or 'formFields' in body or 'bindCommand' in body):
+        raise ValueError("Укажите элементы одной управляемой формы")
+    path = dump.path(rel)
+    conflict = 'Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.'
+    if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
+                               or body.get('structure') or set(body) - {'path', 'revision', 'changes', 'orders', 'structure', 'schedule'}):
+        raise ValueError("Выберите регламентное задание")
+    resource = templates.resource(dump, rel)
+    if resource:
+        binary = resource.kind in templates.FILES
+        key = "templateFile" if binary else "text"
+        if preview or set(body) != {"path", "revision", key}:
+            raise ValueError("Неверные данные макета")
+        if not resource.mode:
+            raise ValueError(resource.support.error or "Макет не редактируется по правилам поддержки")
+        if resource.revision(resource.raw) != body["revision"]:
+            raise Conflict("Макет изменён на диске. Откройте его заново перед заменой." if binary else conflict)
+        if binary:
+            updated = body[key]
+            templates.validate(resource.kind, updated)
+        else:
+            if not isinstance(body[key], str) or "\0" in body[key]:
+                raise ValueError("Некорректный текст макета")
+            updated = encode_text(resource.raw if resource.raw is not None else codecs.BOM_UTF8, body[key])
+        commit(dump, rel, resource.path, resource.raw, updated, resource.support, conflict, resource)
+        return resource.document(updated)
+    if "templateFile" in body:
+        raise ValueError("Укажите файл макета")
+    if 'picture' in body and (preview or dump.external or not pictures.matches(rel) or body.get('structure')):
+        raise ValueError("Выберите общую картинку")
+    if xdto.matches(Path(rel)):
+        package = xdto.Package(dump, rel)
+        if body.get("revision") != package.revision:
+            raise Conflict(conflict)
+        if preview:
+            return package.check(body["changes"], body.get("export") is True)
+        return package.save(body["changes"], commit, conflict)
+    if rights.matches(Path(rel)) or predefined.matches(path) or exchange.matches(Path(rel)):
+        if preview or body.get('structure'):
+            raise ValueError('Требуется описание объекта')
+        if exchange.matches(Path(rel)):
+            model = exchange.ExchangeContent(dump, rel)
+        elif rights.matches(Path(rel)):
+            model = rights.Rights(dump, rel)
+        else:
+            model = predefined.Predefined(dump, rel)
+        if not model.mode:
+            raise ValueError(model.support.error or 'Объект не редактируется по правилам поддержки')
+        raw = model.raw
+        if body.get('revision') != model.revision(raw):
+            raise Conflict(conflict)
+        if raw is not None and path.stat().st_nlink != 1:
+            raise ValueError('Файл является ссылкой')
+        result = model.patch(body['changes']['rows'] if isinstance(model, predefined.Predefined) else body['changes'])
+        commit(dump, rel, path, raw, model.raw, model.support, conflict, model)
+        return result
+    if not path.exists() and rel.endswith(".bsl") and not preview:
+        expected = module_slots.missing(dump, rel)
+        if expected != body.get("revision"):
+            raise Conflict(conflict)
+        data = dump.support
+        if not dump.permission(rel, None, data)[0]:
+            raise ValueError("Модуль недоступен по правилам поддержки")
+        text = body.get("text")
+        if not isinstance(text, str) or "\x00" in text:
+            raise ValueError("Некорректный текст модуля")
+        updated = encode_text(codecs.BOM_UTF8, text, empty_eol="\r\n")
+        commit(dump, rel, path, None, updated, data, conflict)
+        return document(dump, rel, updated)
+    if not path.is_file() or path != dump.root / rel or path.stat().st_nlink != 1:
+        raise ValueError('Файл отсутствует или является ссылкой')
+    raw = path.read_bytes()
+    data=dump.support
+    mode,_=dump.permission(rel,raw,data)
+    if not mode:
+        raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+    if body.get('revision') != revision(raw):
+        raise Conflict(conflict)
+    if 'bindCommand' in body:
+        if preview or set(body) - {"path", "revision", "bindCommand"}:
+            raise ValueError("Сначала сохраните форму")
+        result = form_commands.save(dump, rel, raw, body["bindCommand"], data, revision, document, commit, conflict)
+        result["stamp"] = metadata_stamp(dump, rel)
+        return result
+    added_name = None
+    if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
+        if "formFields" in body:
+            raise ValueError("Сначала сохраните изменения формы")
+        projected, added_name, available = form_elements.project(
+            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode)
+        if preview:
+            result = document(dump, rel, projected)
+            result.update(revision=revision(raw), previewRevision=result["revision"],
+                          formPaths=available, addedElement=added_name)
+            return result
+    elif 'formFields' in body:
+        parts = Path(rel).parts
+        if (preview or body.get('structure') or body.get('orders') or body.get('changes')
+                or len(parts) != 6 or parts[0] != "Catalogs" or parts[2] != "Forms"
+                or parts[-2:] != ("Ext", "Form.xml")):
+            raise ValueError("Требуется сохранённая форма элемента справочника")
+        descriptor = "/".join(parts[:4]) + ".xml"
+        creation.owner_chain(dump, descriptor)
+        owner = creation.xml(dump.path("Catalogs/" + parts[1] + ".xml"))[0]
+        projected = managed_forms.place_fields(raw, owner, body["formFields"])
+    elif preview or body.get('structure'):
+        if path.suffix.lower()!='.xml' or spreadsheet.is_template(path):
+            raise ValueError('Требуется описание объекта')
+        projected=creation.project(dump,raw,body['structure'],data,mode,rel,verify=not preview)
+        if preview:
+            result=document(dump,rel,projected)
+            result['revision']=revision(raw)
+            if body.get("includeChildren") and rel != "Configuration.xml":
+                result["draftChildren"] = dump.children(rel, projected)
+                if body.get("includeOriginal"):
+                    result["originalChildren"] = dump.children(rel, raw)
+            return result
+    else:
+        projected=raw
+    if path.suffix.lower() == '.bsl':
+        text = body.get('text')
+        if not isinstance(text, str) or '\x00' in text:
+            raise ValueError('Некорректный текст модуля')
+        # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
+        updated = encode_text(raw, text, empty_eol="\r\n")
+    elif spreadsheet.is_template(path):
+        writer = dcs if dcs.read(raw) is not None else spreadsheet
+        updated = writer.patch(raw, body.get('changes'))
+    else:
+        updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
+                                                  data, mode, removals)
+    # Re-read the projected model before committing, including the form layout.
+    result = document(dump, rel, updated)
+    if added_name:
+        result['addedElement'] = added_name
+    # 同一份 XML 同时生成属性和导航节点，避免重排后用旧位置打开相邻的字段。
+    if "nodes" in result and "layout" not in result and rel != "Configuration.xml":
+        result["children"] = dump.children(rel, updated)
+    if 'schedule' in body:
+        result['schedule'] = scheduled_jobs.publish(dump, rel, raw, updated, body['schedule'], data, commit, Conflict, conflict)
+        result["children"] = dump.children(rel, updated)
+    elif 'picture' in body:
+        result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
+    else:
+        commit(dump, rel, path, raw, updated, data, conflict)
+        if "layout" in result:
+            # document() 在提交前验证 XML，提交后文件标识已经改变。
+            result["stamp"] = metadata_stamp(dump, rel)
+    return result
+
+
+class Handler(BaseHTTPRequestHandler):
+    def handle(self):
+        with workspace_scope(self.server.workspace):
+            super().handle()
+
+    def log_message(self,*args):
+        pass
+
+    def local(self):
+        if 'X-Better-Tools-Workspace' in self.headers and (
+                not self.server.mcp_enabled or self.headers['X-Better-Tools-Workspace'] != self.server.workspace_key):
+            return False
+        return (self.headers.get('Host') == f'127.0.0.1:{self.server.server_port}'
+                and self.headers.get('Sec-Fetch-Site') not in ('cross-site','same-site'))
+
+    def failure(self, exc, status=400, message=None):
+        route = urlsplit(self.path).path
+        message = message or str(exc)
+        if route.startswith('/api/') and route not in ('/api/events', '/api/debug'):
+            self.server.workspace.events.failure(route, status, exc, message)
+        self.reply({'error': message}, status)
+
+    def api(self,path,rel):
+        workspace=self.server.workspace
+        if path=='/api/workspace':
+            return workspace.view()
+        if path=='/api/mcp':
+            if not self.server.mcp_enabled:
+                raise ValueError("MCP отключён в настройках рабочей области.")
+            return workspace_mcp.client_config(Path(workspace.state["workspacePath"]), self.server.server_port)
+        if path=='/api/compare-progress':
+            return workspace.compare_progress or {}
+        if path=='/api/progress':
+            return workspace.progress()
+        if path=='/api/pins':
+            return read_pins(workspace)
+        if path=='/api/layout':
+            return read_layout(workspace)
+        dump,rel,scope=workspace.resolve(rel or 'Configuration.xml')
+        result=self.query(dump,path,rel)
+        if path in ('/api/text','/api/metadata','/api/support'):
+            return result
+        return qualify(result,scope)
+
+    def query(self,dump,path,rel):
+        if path=='/api/metadata':
+            return creation.catalog(dump)
+        if path=='/api/modules':
+            return sorted(project_files(dump, include_form_slots=True))
+        if path=='/api/subscription-modules':
+            return subscriptions.modules(dump, rel)
+        if path=='/api/job-modules':
+            return subscriptions.modules(dump, rel, writable=False)
+        if path=='/api/tree':
+            stamp = metadata_stamp(dump, rel)
+            return dict(dump.tree(), stamp=stamp)
+        if path=='/api/branch':
+            return dict(stamp=metadata_stamp(dump, rel), children=dump.children(rel))
+        if path=='/api/support':
+            return dump.support_details()
+        if path=='/api/subsystems':
+            return dump.subsystems()
+        if path=='/api/common-attributes':
+            return dump.common_attributes(rel)
+        if path.startswith('/api/relations/'):
+            return dump.relations(rel,path.removeprefix('/api/relations/'))
+        if path=='/api/children':
+            return dump.children(rel)
+        if path=='/api/form':
+            return dump.form(rel)
+        if path=='/api/text':
+            return dump.path(rel).read_text(encoding='utf-8-sig')
+        if path=='/api/rights-fields':
+            return rights.fields(dump,rel)
+        if path=='/api/document':
+            resource = templates.resource(dump, rel)
+            if resource:
+                return resource.document(resource.raw)
+            if xdto.matches(Path(rel)):
+                return xdto.Package(dump, rel).document()
+            if rights.matches(Path(rel)):
+                return rights.Rights(dump,rel).document()
+            if predefined.matches(Path(rel)):
+                return predefined.Predefined(dump, rel).document()
+            if exchange.matches(Path(rel)):
+                return exchange.ExchangeContent(dump, rel).document()
+            if rel.endswith(".bsl") and not dump.path(rel).exists():
+                key = module_slots.missing(dump, rel)
+                return dict(document(dump,rel,b""),revision=key,missing=True)
+            return document(dump,rel,dump.path(rel).read_bytes())
+        raise ValueError('Нет такого запроса')
+
+    def do_POST(self):
+        upload = (self.path in ("/api/create", "/api/save")
+                  and self.headers.get_content_type() == "application/octet-stream")
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+                or self.headers.get('Origin') != 'http://' + self.headers['Host']
+                or self.headers.get('X-1C-Editor') != '1'
+                or not upload and self.headers.get_content_type() != 'application/json'):
+            self.send_error(403)
+            return
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if self.path == '/api/events' and size > 64 * 1024:
+                raise ValueError('Слишком большая запись журнала')
+            if upload:
+                body = templates.upload(self.rfile, size)
+            else:
+                if not 0 < size <= 32*1024*1024:
+                    raise ValueError('Размер запроса вне допустимых пределов (до 32 МБ)')
+                body=json.loads(self.rfile.read(size))
+            if not isinstance(body,dict):
+                raise ValueError('Неверный формат запроса')
+            workspace=self.server.workspace
+            if self.path == '/api/git':
+                if body.get("op") in ("connectProgress", "cancelConnect"):
+                    transfer = workspace.git_transfer
+                    self.reply(transfer.poll(body) if transfer else {})
+                    return
+                with self.server.writer:
+                    result = git_workspace.execute(workspace, body)
+                self.reply(result)
+                return
+            if self.path == '/api/debug':
+                session = workspace.platform.debug_session
+                if not session or session.done.is_set():
+                    if body.get('op') != 'state':
+                        raise ValueError('Нет подключения к серверу отладки')
+                    self.reply({})
+                else:
+                    self.reply(session.command(body))
+                return
+            if self.path == '/api/events':
+                workspace.events.renderer(body)
+                self.reply({'accepted': True})
+                return
+            if self.path=='/api/discover':
+                self.reply(workspace.discover(body))
+                return
+            if self.path == '/api/local-platform':
+                from server_platform import local_version
+                self.reply(dict(version=local_version(body["server"])))
+                return
+            if self.path=='/api/browse':
+                self.reply(choose_path(body['mode']))
+                return
+            if self.path == '/api/criterion-fields':
+                dump, rel, _ = workspace.resolve(body["path"])
+                if dump.external or not re.fullmatch(r"FilterCriteria/\w+\.xml", rel):
+                    raise ValueError("Выберите критерий отбора")
+                creation.owner_chain(dump, rel)
+                if revision(dump.path(rel).read_bytes()) != body["revision"]:
+                    raise Conflict("Критерий отбора изменён на диске. Обновите вкладку.")
+                cfg = creation.xml(dump.path("Configuration.xml"))[0]
+                refs = body.get("refs")
+                if refs is not None and (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)):
+                    raise ValueError("Укажите список реквизитов")
+                self.reply(filter_criterion.candidates(dump, cfg, body["types"], None if refs is None else set(refs)))
+                return
+            if self.path in ('/api/attribute-usage', '/api/object-usage'):
+                dump, body["path"], scope = workspace.resolve(body["path"])
+                payload = attribute_removal.review(dump, body, creation.project,
+                                                   object_removal.ObjectTarget if self.path == '/api/object-usage' else None)
+                self.reply(qualify(payload, scope))
+                return
+            if self.path=='/api/search':
+                dump, _, _ = workspace.resolve('Configuration.xml')
+                query = body.get("query")
+                limit = body.get("limit", 100)
+                if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
+                    raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
+                self.reply(search_code(dump, query, body.get("caseSensitive"), limit))
+                return
+            if self.path == '/api/syntax-help':
+                self.reply(syntax_help.request(workspace.platform, body))
+                return
+            if self.path=='/api/bsl':
+                try:
+                    dump,body['path'],scope=workspace.resolve(body.get('path','Configuration.xml'))
+                    language=workspace.language(dump)
+                    if body.get('action')!='close':
+                        language.status()
+                    result=language.assist(body)
+                    self.reply(qualify(result,scope) if body.get('action')=='projectFiles' else result)
+                except (RuntimeError, OSError) as exc:
+                    self.failure(exc, 503, 'Сервер BSL не ответил')
+                return
+            # 取消不写入项目，不能在合并写锁后面等待。
+            if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
+                self.reply(workspace.change(body))
+                return
+            with self.server.writer:
+                if self.path == '/api/metadata-stamps':
+                    paths = body.get("paths")
+                    if not isinstance(paths, list) or len(paths) > 128:
+                        raise ValueError("Ожидается до 128 путей метаданных")
+                    payload = {}
+                    for address in paths:
+                        dump, rel, _ = workspace.resolve(address)
+                        payload[address] = metadata_stamp(dump, rel)
+                elif self.path == '/api/workspace':
+                    payload=workspace.change(body)
+                elif self.path == '/api/pins':
+                    payload=write_pins(workspace,body.get('pins'))
+                elif self.path == '/api/layout':
+                    write_json(workspace.file.with_name('layout.json'), validate_layout(body))
+                    payload={'saved': True}
+                else:
+                    address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
+                    dump,body['path'],scope=workspace.resolve(address)
+                    project=scope[1:-1] if scope else 'main'
+                    if self.path!='/api/preview' and workspace.busy(project):
+                        raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
+                    if self.path == '/api/convert-xml':
+                        if scope or dump.external or body['path'] != 'Configuration.xml' or not any(
+                                p["id"] == "main" and p["kind"] == "configuration" for p in workspace.state["projects"]):
+                            raise ValueError("Выберите основную конфигурацию")
+                        payload = xml_conversion.convert(dump.root, body["targetVersion"], revision=body.get("revision"))
+                    elif self.path == '/api/validate':
+                        if scope or dump.external or workspace.busy() or not any(
+                                p["id"]=="main" and p["kind"]=="configuration" for p in workspace.state["projects"]):
+                            raise ValueError("Выберите свободную основную конфигурацию")
+                        folder = workspace.platform.version_folder(body.get("version", ""))
+                        payload = standalone.validate(folder, dump.root)
+                    elif self.path == '/api/remove-object':
+                        payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
+                    elif self.path == '/api/create':
+                        if dump.external:
+                            raise ValueError('Для создания объекта выберите конфигурацию или расширение')
+                        payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
+                    elif self.path == '/api/support':
+                        # 路径仅用于定位项目，不能作为规则字段传给严格校验器。
+                        if dump.external or body.pop('path') != 'Configuration.xml':
+                            raise ValueError('Для изменения поддержки выберите конфигурацию')
+                        folder=None
+                        if body.get('action')=='enableEditing':
+                            if workspace.busy():
+                                raise Conflict('Дождитесь завершения команды платформы 1С.')
+                            folder=workspace.platform.version_folder('')
+                        payload=save_support(dump,body,folder)
+                    elif dump.external and self.path == '/api/save':
+                        # 提交和登记新版本共用发布锁，防止旧构建在两步之间覆盖输出。
+                        with workspace.guard:
+                            payload = save(dump, body)
+                            if payload['revision'] != body['revision']:
+                                build = workspace.build_external(project)
+                                if build:
+                                    payload['build'] = build
+                    else:
+                        payload=save(dump,body,self.path=='/api/preview')
+                    qualify(payload,scope)
+                workspace.events.completed(self.path, body, payload)
+            self.reply(payload)
+        except Conflict as exc:
+            self.failure(exc, 409)
+        except (OSError,ValueError,IndexError,TypeError,KeyError,AttributeError,ET.ParseError) as exc:
+            self.failure(exc)
+        except Exception as exc:
+            self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
+
+    def do_GET(self):
+        if not self.local():
+            self.send_error(403)
+            return
+        url=urlsplit(self.path)
+        path=unquote(url.path)
+        try:
+            if path == '/tree_search.wasm':
+                if os.getenv("BT_DISABLE_RUST") == "1" or not SEARCH_WASM.is_file():
+                    self.reply(b"", 204, "application/wasm")
+                else:
+                    self.reply(SEARCH_WASM.read_bytes(), 200, "application/wasm")
+                return
+            if path.startswith('/api/'):
+                if path == '/api/source-changes':
+                    guard = self.server.workspace.sources
+                    params = parse_qs(url.query)
+                    after = int(params.get('after', ['0'])[0])
+                    token = params.get('token', [''])[0]
+                    changes = guard.changes(after, token) if guard else dict(
+                        polling=True, revision=0, token='', paths=[], roots=[])
+                    self.reply(dict(changes, platformRunning=self.server.workspace.busy()))
+                    return
+                if path == '/api/events':
+                    after = int(parse_qs(url.query).get('after', ['0'])[0])
+                    self.reply(self.server.workspace.events.read(after))
+                    return
+                rel = parse_qs(url.query).get('path',[''])[0]
+                if path == "/api/template-file":
+                    with self.server.writer:
+                        dump, rel, _ = self.server.workspace.resolve(rel)
+                        resource = templates.resource(dump, rel)
+                        if not resource or resource.kind not in templates.FILES or resource.raw is None:
+                            raise ValueError("Нет файла макета")
+                        if resource.revision(resource.raw) != parse_qs(url.query).get("revision", [""])[0]:
+                            raise Conflict("Макет изменён на диске. Откройте его заново.")
+                    self.reply(resource.raw, 200, "application/octet-stream")
+                    return
+                # Windows 读取描述文件时禁止替换。读写同一份元数据须在同一个锁内完成。
+                if path == '/api/subsystem-synonyms':
+                    with self.server.writer:
+                        dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
+                    payload = dump.subsystem_synonyms(self.server.writer)
+                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/layout','/api/modules'):
+                    payload = self.api(path,rel)
+                else:
+                    with self.server.writer:
+                        payload = self.api(path,rel)
+                self.reply(payload)
+            else:
+                file=(WEB/(path[1:] or 'index.html')).resolve()
+                if not file.is_relative_to(WEB) or not file.is_file():
+                    self.send_error(404)
+                    return
+                self.reply(file.read_bytes(),200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
+        except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
+            self.failure(exc)
+        except Exception as exc:
+            self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
+
+    def reply(self,payload,status=200,mime='application/json; charset=utf-8'):
+        data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
+        try:
+            self.send_response(status)
+            self.send_header('Content-Type',mime)
+            self.send_header('Cache-Control','max-age=86400' if self.path.startswith('/vendor/') else 'no-store')
+            self.send_header('Content-Length',str(len(data)))
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Cross-Origin-Resource-Policy','same-origin')
+            self.send_header('X-Frame-Options','DENY')
+            self.end_headers()
+            self.wfile.write(data)
+        except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):
+            pass
+
+
+class WorkspaceServer(ThreadingHTTPServer):
+    # Windows 的 SO_REUSEADDR 允许第二个进程抢占正在监听的端口。
+    allow_reuse_address = os.name != "nt"
+
+
+def run(root,port=None,stdio_parent=False,electron_bsl=False):
+    dump=Dump(root)
+    enabled = True
+    managed = port is None or electron_bsl
+    if managed:
+        options = workspace_mcp.settings(dump.root)
+        enabled = options["enabled"]
+        if not enabled and not electron_bsl:
+            raise ValueError("MCP отключён в настройках рабочей области.")
+        port = options["port"] if enabled else 0
+    try:
+        server = WorkspaceServer(('127.0.0.1',port),Handler)
+    except OSError as exc:
+        raise ValueError(f"Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).") from exc
+    with server, workspace_mcp.reader_lock(dump.root) if managed else nullcontext():
+        server.workspace_key = root_key(dump.root)
+        server.mcp_enabled = enabled
+        host = ElectronHost() if electron_bsl else None
+        server.workspace=Workspace(dump, analyzer_host=host)
+        server.writer=server.workspace.writer
+        server.workspace.start_guard()
+        server.workspace.start_main_connection()
+        if stdio_parent or host:
+            # py.exe 是启动器。父进程关闭管道后由实际运行的 Python 结束服务。
+            def watch_parent():
+                try:
+                    if host:
+                        host.serve()
+                    else:
+                        sys.stdin.buffer.read(1)
+                finally:
+                    try:
+                        reader_processes.stop_batches()
+                    finally:
+                        server.shutdown()
+            threading.Thread(target=watch_parent, daemon=True).start()
+        print(f'http://127.0.0.1:{server.server_port}/',flush=True)
+        try:
+            server.serve_forever()
+        finally:
+            try:
+                reader_processes.stop_batches()
+            finally:
+                server.workspace.close()
+
+
+if __name__=='__main__':
+    reader_processes.bind_reader_lifetime()
+    parser=argparse.ArgumentParser()
+    parser.add_argument('root',type=Path)
+    parser.add_argument('--port',type=int)
+    parser.add_argument('--stdio-parent',action='store_true')
+    parser.add_argument('--electron-bsl',action='store_true')
+    a=parser.parse_args()
+    try:
+        run(a.root,a.port,a.stdio_parent,a.electron_bsl)
+    except ValueError as exc:
+        if a.electron_bsl:
+            print(f"error: {exc}", flush=True)
+        parser.error(str(exc))

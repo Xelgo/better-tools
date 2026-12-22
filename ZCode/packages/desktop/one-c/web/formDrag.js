@@ -1,0 +1,173 @@
+window.formDrag = (() => {
+  let drag, marker;
+
+  function prepare(t) {
+    for (const el of $("outline").querySelectorAll("[data-ref]"))
+      el.draggable = !!t.byId.get(el.dataset.ref)?.orderGroup;
+    if (t.dataPane === "Команды" && t.doc.bindingInfo)
+      for (const el of $("formData").querySelectorAll("[data-field]")) {
+        el.draggable = true;
+        el.title = "Перетащите на форму для создания кнопки";
+      }
+  }
+  function clear() {
+    if (marker) delete marker.dataset.formDrop;
+    marker = null;
+  }
+  function finish() {
+    clear();
+    drag = null;
+  }
+  function targetOf(e) {
+    const el = e.target.closest("[data-ref],[data-control],[data-field]");
+    if (!el) return {};
+    const ref = el.dataset.ref || el.dataset.control || el.dataset.field;
+    return { el, node: active.byId.get(ref) };
+  }
+  function start(e) {
+    finish();
+    if (active?.mode !== "form") return;
+    const path = e.target.closest("[data-form-path]")?.dataset.formPath;
+    if (path && active.support && !active.saving && !active.previewing) {
+      drag = { t: active, doc: active.doc, path, info: formElementsDraft.paths(active).get(path) };
+      e.dataTransfer.effectAllowed = "copy";
+      e.dataTransfer.setData("application/x-better-tools-path", path);
+      return;
+    }
+    const { node } = targetOf(e);
+    if (!node || !node.support || active.saving || active.previewing || (!node.orderGroup && node.kind !== "Command")) {
+      e.preventDefault();
+      return;
+    }
+    const refs = active.multi?.has(node.id) ? new Set(active.multi) : new Set([node.id]);
+    if (
+      [...refs].some(
+        (id) =>
+          active.byId.get(id)?.orderGroup !== node.orderGroup || !active.byId.get(id)?.support,
+      )
+    ) {
+      status("Можно перетащить вместе только доступные элементы одной группы.", true);
+      e.preventDefault();
+      return;
+    }
+    drag = { t: active, node, refs };
+    e.dataTransfer.effectAllowed = node.kind === "Command" ? "copy" : "move";
+    e.dataTransfer.setData("application/x-better-tools-item", node.id);
+  }
+
+  function layoutContainer(node) {
+    if (!node || !["Form", "UsualGroup", "Page"].includes(node.kind)) return false;
+    // 嵌套在表格或命令栏内的组不能与表单正文交换控件。也不能移入自身的子树。
+    for (let parent = node; parent; parent = active.byId.get(parent.parent)) {
+      if (drag.refs.has(parent.id) || !parent.support ||
+          !["Form", "UsualGroup", "Page", "Pages"].includes(parent.kind)) return false;
+    }
+    return true;
+  }
+
+  function destination(e) {
+    clear();
+    if (!drag || active !== drag.t || active.saving || active.previewing) return;
+    if (drag.path ? active.doc !== drag.doc : active.byId.get(drag.node.id) !== drag.node) return;
+    const command = drag.node?.kind === "Command";
+    const { el, node } = targetOf(e);
+    const moving = !drag.path && !command;
+    if (moving && (!node?.support || drag.refs.has(node.id))) return;
+    if (command && node?.parent && node.parent !== "0") return;
+    let inside =
+      drag.path &&
+      (!node ||
+        node.id === "0" ||
+        ["UsualGroup", "Page"].includes(node.kind) ||
+        (node.kind === "Table" && drag.info?.table));
+    if (drag.path && node && !inside && (!node.orderGroup || !node.support)) return;
+    let anchor = el || e.currentTarget;
+    if (command && !node?.orderGroup) anchor = e.currentTarget;
+    const rect = anchor.getBoundingClientRect();
+    const horizontal = anchor.parentElement?.classList.contains("horizontal");
+    const fraction = horizontal ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top) / rect.height;
+    const after = fraction >= 0.5;
+    let reparent = false;
+    if (moving) {
+      // 组的中部表示放入组内，边缘仍保留同级排序。根节点和页签没有可插入的相邻位置。
+      inside = drag.node.kind !== "Page" && layoutContainer(node) &&
+        (node.kind !== "UsualGroup" || (fraction >= 0.25 && fraction <= 0.75));
+      const parent = inside ? node : active.byId.get(node.parent);
+      if (!inside && !node.orderGroup) return;
+      reparent = parent?.id !== drag.node.parent;
+      if (reparent && (drag.node.kind === "Page" ||
+          !layoutContainer(active.byId.get(drag.node.parent)) || !layoutContainer(parent))) return;
+      if (!inside && !reparent && node.orderGroup !== drag.node.orderGroup) return;
+    }
+    marker = anchor;
+    marker.dataset.formDrop =
+      inside || (command && !node?.orderGroup)
+        ? "inside"
+        : horizontal
+          ? after
+            ? "right"
+            : "left"
+          : after
+            ? "after"
+            : "before";
+    e.preventDefault();
+    e.dataTransfer.dropEffect = command || drag.path ? "copy" : "move";
+    return { node, after, command, inside, reparent };
+  }
+  function drop(e) {
+    const where = destination(e);
+    const state = drag;
+    finish();
+    if (!where) return;
+    const { t, node, refs } = state;
+    const { node: target, after, command } = where;
+    if (state.path) {
+      formElementsDraft.drop(t, state.path, target, after, where.inside);
+      return;
+    }
+    if (command) {
+      const items = t.doc.layout.children;
+      const index = items.findIndex((n) => n.ref === target?.id);
+      const before = index < 0 ? "" : items[index + Number(after)]?.name;
+      formBindings.launch(t, "place", node.name, before);
+      return;
+    }
+    if (where.reparent) {
+      formElementsDraft.move(t, refs, node, target, after, where.inside);
+      return;
+    }
+    const original = t.doc.nodes.filter((n) => n.orderGroup === node.orderGroup);
+    const current = ordered(t, original, "id");
+    const list = current.filter((n) => !refs.has(n.id));
+    const index = where.inside ? list.length : list.indexOf(target) + Number(after);
+    list.splice(index, 0, ...current.filter((n) => refs.has(n.id)));
+    const next = { ...t.orders };
+    for (const [index, item] of list.entries()) {
+      const slot = original[index].id;
+      if (!item.support && slot !== item.id)
+        return status("Перемещение запрещено правилами поддержки.", true);
+      if (slot === item.id) delete next[item.id];
+      else next[item.id] = slot;
+    }
+    if (list.every((n) => next[n.id] === t.orders[n.id])) return;
+    t.multi = refs.size > 1 ? refs : null;
+    t.anchor = t.ref = node.id;
+    t.history.push({ orders: next, previous: t.orders, ref: t.ref, selection: t.multi });
+    t.redo = [];
+    t.orders = next;
+    mark(t);
+    paintDocument(t, true);
+  }
+  for (const id of ["outline", "preview", "formData"]) {
+    const host = $(id);
+    host.addEventListener("dragstart", start);
+    host.addEventListener("dragend", finish);
+    if (id === "formData") continue;
+    host.addEventListener("dragover", destination);
+    host.addEventListener("dragleave", (e) => {
+      if (!host.contains(e.relatedTarget)) clear();
+    });
+    host.addEventListener("drop", drop);
+  }
+  return { prepare };
+})();

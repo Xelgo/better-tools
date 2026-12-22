@@ -1,0 +1,336 @@
+#tree .row.projectSection[aria-expanded="true"] {
+  position: sticky;
+  top: var(--tree-row-height);
+  background: var(--sidebg);
+  z-index: 1;
+  box-shadow: 0 1px var(--line);
+}
+#tree .row.projectSection.selected {
+  background: var(--active);
+}
+#tree .row {
+  scroll-margin-top: calc(2 * var(--tree-row-height));
+}
+#tree .projectRow {
+  z-index: 2;
+  font-weight: 600;
+  background: var(--sidebg);
+  gap: 5px;
+}
+#tree .projectRow:hover {
+  background: var(--hover);
+}
+#tree .projectRow.selected {
+  background: var(--active);
+}
+#tree .projectRow .label {
+  flex: 0 1 auto;
+}
+#tree .projectRow small {
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.removeProject {
+  flex: none;
+  padding: 4px;
+  color: var(--muted);
+}
+.removeProject:hover, .removeProject:focus-visible {
+  color: light-dark(#b42318, #ff9788);
+}
+#wsDialog:has(.wsRemoval) #wsTitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wsRemoval .wsCheck {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  cursor: pointer;
+}
+#wsDeleteSources {
+  appearance: none;
+  border-radius: 12px;
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  background: var(--muted);
+  cursor: pointer;
+  flex: none;
+  margin: 0;
+}
+#wsDeleteSources::before {
+  content: "";
+  display: block;
+  background: white;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+#wsDeleteSources:checked::before {
+  transform: translateX(14px);
+}
+#wsDeleteSources:checked,
+#wsDialog:has(#wsDeleteSources:checked) #wsApply {
+  background: #b42318;
+}
+#wsDialog:has(#wsDeleteSources:checked) #wsSourceHint {
+  white-space: pre-line;
+  color: light-dark(#ac3427, #ff9788);
+}
+#wsDialog:has(.wsRemoval) #wsApply:disabled {
+  opacity: 0.5;
+}
+#tree .projectRow .wsBound {
+  color: var(--accent);
+  max-width: 56%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.projectRow .Workspace,
+#addProject,
+#applications[aria-expanded="true"],
+#wsLaunch {
+  color: var(--accent);
+}
+.projectRow .Extension,
+#wsDebug {
+  color: var(--green);
+}
+.wsColumn {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.wsBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--sidebg);
+  border-bottom: 1px solid var(--line);
+  min-height: 34px;
+}
+.wsBar strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.wsBar button {
+  padding: 4px;
+}
+.wsBar svg,
+.wsList svg,
+#wsMenu svg {
+  width: 15px;
+  height: 15px;
+}
+#wsOwner,
+.wsList small,
+.wsList strong,
+.wsList span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#wsOwner,
+.wsList small {
+  color: var(--muted);
+}
+#wsSearch,
+#wsFields input:not([type="checkbox"]),
+#wsFields select {
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  min-width: 0;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+  flex: 1;
+  width: 100%;
+}
+#wsSearch {
+  margin-left: auto;
+  padding: 3px 7px;
+  max-width: 330px;
+}
+.wsList {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 3px 5px;
+}
+.wsList button {
+  display: flex;
+  width: 100%;
+  height: 28px;
+  text-align: left;
+  color: var(--fg);
+  padding: 3px 8px;
+}
+.wsList button:focus {
+  background: var(--active);
+  outline: none;
+}
+.wsList button svg:first-child {
+  color: var(--accent);
+}
+.wsList button svg:last-child:not(:first-child) {
+  padding: 2px;
+  width: 23px;
+  height: 23px;
+}
+.wsList small {
+  margin-left: auto;
+  font-size: var(--caption);
+}
+.wsStar {
+  color: var(--dirty);
+  fill: currentColor;
+}
+.wsList p,
+#wsFields p {
+  color: var(--muted);
+  margin: 6px 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#wsMenu,
+#wsOwnerDialog,
+#wsDialog {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 10px 36px #10233e33;
+}
+#wsMenu {
+  position: fixed;
+  z-index: 3500;
+  max-height: 92vh;
+  overflow: auto;
+  padding: 4px;
+  min-width: 235px;
+  font-size: var(--control);
+}
+#wsMenu button {
+  display: flex;
+  width: 100%;
+  padding: 5px 9px;
+  color: var(--fg);
+  gap: 9px;
+}
+#wsMenu hr {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  margin: 4px;
+}
+#wsOwnerDialog,
+#wsDialog {
+  width: min(94vw, 535px);
+  max-height: 92vh;
+  padding: 0;
+}
+#wsOwnerDialog::backdrop,
+#wsDialog::backdrop {
+  background: #081e3544;
+}
+#wsDialog .wsBar {
+  padding: 14px 18px;
+}
+#wsFields {
+  padding: 12px 18px;
+}
+#wsFields p {
+  margin: 5px 0 11px;
+}
+#wsFields pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 52vh;
+  overflow: auto;
+}
+.wsField {
+  display: grid;
+  grid-template-columns: 125px minmax(0, 1fr);
+  align-items: center;
+  margin: 9px 0;
+  gap: 8px;
+}
+.wsCheck,
+.wsFoot,
+.wsInput {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.wsCheck {
+  margin: 9px 0;
+  overflow-wrap: anywhere;
+}
+.wsFoot {
+  border-top: 1px solid var(--line);
+  justify-content: flex-end;
+  padding: 12px 18px;
+  background: var(--sidebg);
+}
+.wsFoot button {
+  padding: 6px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+#wsOwnerDialog .wsFoot button:first-child,
+#wsApply {
+  background: #1768b7;
+  color: white;
+}
+#wsError:not(:empty) {
+  padding: 0 18px 12px;
+  overflow-wrap: anywhere;
+}
+#wsError,
+.wsMissing,
+#wsDialog .warning,
+#wsProgress.warning {
+  color: light-dark(#ac3427, #ff9788);
+}
+#wsProgress {
+  color: var(--accent);
+}
+#applications,
+#wsProgress {
+  height: 22px;
+  flex: none;
+}
+#status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1050px) {
+  #applications span,
+  #wsOwner {
+    display: none;
+  }
+  .wsBar {
+    gap: 2px;
+  }
+}
+
+#wsHits button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: 5px;
+  margin-top: 4px;
+}

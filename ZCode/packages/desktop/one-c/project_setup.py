@@ -1,0 +1,371 @@
+"""Create new Designer projects or export an infobase without modifying it."""
+
+from contextlib import contextmanager
+from pathlib import Path
+import re
+import subprocess
+from storage import checked, is_service_path, temporary_directory, move_verified
+from uuid import uuid4
+from xml.sax.saxutils import escape
+
+from process_log import PlatformFailure
+from ibcmd_auth import check_windows_login
+from creation import validate_name
+from platform1c import arguments
+import client_auth
+import reader_processes
+from platform_session import active_session
+from sources import directory, identify
+import standalone
+
+
+EXTERNAL = {
+    "processor": ("ExternalDataProcessor", "c3831ec8-d8d5-4f93-8a22-f9bfae07327f"),
+    "report": ("ExternalReport", "e41aff26-25cf-4bb6-b6c1-3f478a75f374"),
+}
+
+
+def destination(parent, name):
+    if (not name or not name.isprintable() or name.rstrip(". ") != name
+            or re.search(r'[<>:"/\\|?*]', name) or name.lower() == ".git"):
+        raise ValueError("Укажите допустимое имя папки проекта")
+    target = directory(parent) / name
+    if target.exists() or target.is_symlink():
+        raise ValueError("Папка уже существует. Выберите другое имя проекта или расположение.")
+    return target
+
+
+# 大型配置导出可能持续数小时。默认等待平台完成或用户取消，短查询单独指定超时。
+def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
+    session = active_session(base) if base else None
+    if session:
+        start = args.index("/DisableStartupMessages") + 1
+        end = args.index("/Out", start)
+        try:
+            output = session.execute(args[start:end], timeout)
+        except PlatformFailure:
+            if on_return:
+                on_return(1)
+            raise
+        if log:
+            log.write_text(output, encoding="utf-8-sig")
+        if on_return:
+            on_return(0)
+        return
+    try:
+        result = reader_processes.run_batch(args, cwd=cwd, capture_output=True, timeout=timeout, client_base=base)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"Превышено время ожидания платформы 1С ({timeout} с). Запрос остановлен.") from None
+    if on_return:
+        on_return(result.returncode)
+    if result.returncode:
+        details = log.read_text("utf-8-sig", errors="replace") if log and log.is_file() else standalone.command_output(result)
+        details = client_auth.redact(base, details)
+        check_windows_login(args, details)
+        raise PlatformFailure("Ошибка 1С. " + details[-1400:], details)
+
+
+def run_local_ibcmd(exe, tmp, *args):
+    timeout = None if args[:2] == ("config", "export") else 600
+    run([exe, *args, f"--db-path={tmp}/db", f"--data={tmp}/data"], tmp, timeout=timeout)
+
+
+def export(folder, base, output, *, index=False, extension="", on_return=None):
+    if base.get("useStandalone") and not active_session(base):
+        return standalone.export(folder, base, output, index, extension=extension, on_return=on_return)
+    options = []
+    if index:
+        options = ["-ConfigDumpInfoOnly"]
+    elif extension:
+        options = ["-Extension", extension]
+    with temporary_directory(prefix="bt-designer-") as tmp:
+        log = Path(tmp) / "designer.log"
+        run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+             "/DisableStartupMessages", "/DumpConfigToFiles", output, *options, "/Out", log], tmp, log, on_return, base=base)
+
+
+def extension_changes(folder, base, output, name, previous, on_return=None):
+    output.mkdir(parents=True)
+    (output / "ConfigDumpInfo.xml").write_text(previous, "utf-8-sig")
+    changes = output / "changes.txt"
+    log = output / "designer.log"
+    run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+         "/DisableStartupMessages", "/DumpConfigToFiles", output, "-GetChanges", changes,
+         "-Extension", name, "/Out", log], output, log, on_return, base=base)
+    return changes.read_text("utf-8-sig").strip() if changes.is_file() else None
+
+
+def generation_id(folder, base, name, activity, label, *, timeout=None):
+    session = active_session(base)
+    autonomous = base.get("useStandalone") and not session
+    # На файловой ИБ оба локальных агента держат проверенную блокировку конфигурирования.
+    if session and base["kind"] == "file" and session.alive() and name in session.generations:
+        return session.generations[name]
+    command = "ibcmd config generation-id" if autonomous else "1cv8 DESIGNER /GetConfigGenerationID"
+    if session:
+        command = session.label + " · config generation-id"
+    if name:
+        command += " --extension" if autonomous else " -Extension"
+    if activity:
+        activity.step(label + " · Поколение", command)
+    callback = activity.returned if activity else None
+    try:
+        if autonomous:
+            opts = ["--extension=" + name] if name else []
+            result = standalone.run(folder, base, "config", "generation-id", *opts, on_return=callback, timeout=timeout)
+        else:
+            with temporary_directory(prefix="bt-generation-") as tmp:
+                log = Path(tmp) / "designer.log"
+                opts = ["-Extension", name] if name else []
+                # 结果写到 /Out，额外的位置参数会让平台忽略后面的扩展名。
+                run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+                     "/DisableStartupMessages", "/GetConfigGenerationID", *opts, "/Out", log], tmp, log, callback,
+                    base=base, timeout=timeout or 600)
+                result = log.read_text("utf-8-sig") if log.exists() else ""
+    except PlatformFailure as error:
+        if re.search("неизвестн.*(команд|параметр)|unknown (command|option)|unrecognized option", error.output, re.I):
+            return None
+        raise
+    value = result.strip()
+    if not re.fullmatch(r"[a-fA-F0-9]{40}", value):
+        if session:
+            session.generations.pop(name, None)
+        return None
+    value = value.lower()
+    if session:
+        session.generations[name] = value
+    return value
+
+
+@contextmanager
+def import_generation(folder, base, name, activity):
+    # 导出期间数据库可能被其他会话更新，不能把旧文件与导出后的新代次配对。
+    label = name or "Основная конфигурация"
+    before = generation_id(folder, base, name, activity, label)
+    yield before
+    if before and generation_id(folder, base, name, activity, label + " · Сверка") != before:
+        raise ValueError(f"Во время выгрузки изменились данные в базе · {label}. Повторите импорт.")
+
+
+def export_delta(folder, base, output, name, previous, callback):
+    with temporary_directory(prefix="bt-delta-") as tmp:
+        log = Path(tmp) / "designer.log"
+        if base.get("useStandalone") and not active_session(base):
+            # ibcmd 要求输出目录为空，基线索引必须放在目录外。
+            baseline = Path(tmp) / "ConfigDumpInfo.xml"
+            baseline.write_text(previous, "utf-8-sig")
+            opts = ["--extension=" + name] if name else []
+            standalone.run(folder, base, "config", "export", *opts, "--base=" + str(baseline), output,
+                           on_return=callback)
+        else:
+            output.mkdir()
+            (output / "ConfigDumpInfo.xml").write_text(previous, "utf-8-sig")
+            opts = ["-Extension", name] if name else []
+            run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs", "/DisableStartupMessages",
+                 "/DumpConfigToFiles", output, "-update", *opts, "/Out", log], tmp, log, callback, base=base)
+
+
+EXTENSION_TIMEOUT = 60
+
+
+def list_extensions(platform, base):
+    folder = platform.platform_folder(base)
+    if base.get("useStandalone"):
+        try:
+            return standalone.run(folder, base, "extension", "list", timeout=EXTENSION_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"1С не вернула список расширений за {EXTENSION_TIMEOUT} с. Запрос остановлен.") from None
+    # Read extension names directly from Designer to avoid a separate connection per request.
+    with temporary_directory(prefix="bt-ext-") as tmp:
+        log = Path(tmp) / "designer.log"
+        run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+             "/DisableStartupMessages", "/DumpDBCfgList", "-AllExtensions", "/Out", log],
+            tmp, log, base=base, timeout=EXTENSION_TIMEOUT)
+        try:
+            lines = log.read_text("utf-8-sig").splitlines()
+        except (FileNotFoundError, UnicodeError):
+            raise ValueError("Не удалось прочитать ответ 1С со списком расширений") from None
+        return sorted(name for line in lines if (name := line.strip()))
+
+
+def external_xml(kind, name):
+    tag, class_id = EXTERNAL[kind]
+    return f"""<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"
+ xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.20">
+ <{tag} uuid="{uuid4()}">
+  <InternalInfo>
+   <xr:ContainedObject><xr:ClassId>{class_id}</xr:ClassId><xr:ObjectId>{uuid4()}</xr:ObjectId></xr:ContainedObject>
+   <xr:GeneratedType name="{tag}Object.{name}" category="Object">
+    <xr:TypeId>{uuid4()}</xr:TypeId><xr:ValueId>{uuid4()}</xr:ValueId>
+   </xr:GeneratedType>
+  </InternalInfo>
+  <Properties><Name>{name}</Name><Synonym/><Comment/><DefaultForm/><AuxiliaryForm/></Properties>
+  <ChildObjects/>
+ </{tag}>
+</MetaDataObject>"""
+
+
+def new_project(platform, body, target, *, compatibility=None):
+    kind, name = body["kind"], validate_name(body["name"])
+    folder = platform.version_folder(body["version"])
+    if kind not in ("configuration", "extension", *EXTERNAL):
+        raise ValueError("Выберите вид проекта")
+    values = dict(Name=name, Comment=escape(body["comment"]), Synonym="")
+    if body["synonym"]:
+        values["Synonym"] = ("<v8:item><v8:lang>ru</v8:lang><v8:content>" +
+                             escape(body["synonym"]) + "</v8:content></v8:item>")
+    if kind == "extension":
+        values["NamePrefix"] = validate_name(body["prefix"])
+        if compatibility:
+            from configuration_fields import compatibility_modes
+            if compatibility not in compatibility_modes(folder.parent.name.startswith("8.5.")):
+                raise ValueError("Режим совместимости базовой конфигурации недоступен в выбранной платформе")
+            values["ConfigurationExtensionCompatibilityMode"] = compatibility
+
+    with temporary_directory(prefix="bt-project-") as staging:
+        output = Path(staging) / "src"
+        if kind in EXTERNAL:
+            output.mkdir()
+            file = output / (name + ".xml")
+            raw = external_xml(kind, name)
+            module = output / name / "Ext/ObjectModule.bsl"
+            module.parent.mkdir(parents=True)
+            module.write_text("", "utf-8-sig")
+        else:
+            with temporary_directory(prefix="bt-new-") as tmp:
+                exe = folder / "ibcmd.exe"
+                run_local_ibcmd(exe, tmp, "infobase", "create")
+                extra = []
+                if kind == "extension":
+                    run_local_ibcmd(exe, tmp, "extension", "create", "--name=" + name, "--name-prefix=" + values["NamePrefix"])
+                    extra = ["--extension=" + name]
+                run_local_ibcmd(exe, tmp, "config", "export", *extra, output)
+            file = output / "Configuration.xml"
+            raw = file.read_text("utf-8-sig")
+            # The empty database index refers to the original name and revisions.
+            (output / "ConfigDumpInfo.xml").unlink(missing_ok=True)
+
+        for key, value in values.items():
+            raw, count = re.subn(fr"<{key}(?:\s*/>|>.*?</{key}>)", lambda _: f"<{key}>{value}</{key}>",
+                                 raw, count=1, flags=re.S)
+            if not count:
+                raise ValueError("В выгрузке платформы нет свойства " + key)
+        file.write_text(raw, "utf-8-sig")
+        source = identify(output, file if kind in EXTERNAL else output)
+        if source["name"] != name or source["kind"] != ("external" if kind in EXTERNAL else kind):
+            raise ValueError("Проверьте вид и имя созданного проекта")
+        move_verified(output, target)
+        return source
+
+
+def export_object(folder, base, output, path, name, activity):
+    autonomous = base.get("useStandalone")
+    command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
+    if name:
+        activity.step("Выгрузка расширения · " + name, command + (" --extension" if autonomous else " -Extension"))
+    else:
+        activity.step("Выгрузка конфигурации", command)
+    export(folder, base, path, extension=name, on_return=activity.returned)
+    source = identify(output, path)
+    if source["kind"] != ("extension" if name else "configuration") or (name and source["name"] != name):
+        raise ValueError("Не удалось проверить выгрузку из базы")
+    activity.done += 1
+    return source
+
+
+def check_export_path(path):
+    if (not path.is_absolute() or path == path.parent or is_service_path(path)
+            or any(part.lower() == ".git" or part.endswith((" ", ".")) or not part.isprintable()
+                   or re.search(r'[<>:"/\\|?*]', part) for part in path.parts[1:])):
+        raise ValueError(f"Укажите полный путь к папке XML вне служебных каталогов · {path}")
+    checked(path)
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        raise ValueError(f"Выберите новую или пустую папку XML · {path}")
+    if any(parent.exists() and not parent.is_dir() for parent in path.parents):
+        raise ValueError(f"Проверьте родительскую папку · {path}")
+
+
+def export_paths(rows):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Выберите основную конфигурацию или расширение")
+    paths, names = {}, set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("path"), str):
+            raise ValueError("Укажите папку для каждого объекта")
+        name = "" if row.get("name") == "" else validate_name(row.get("name"))
+        if name.casefold() in names:
+            raise ValueError("Объект выбран повторно")
+        names.add(name.casefold())
+        path = Path(row["path"].strip())
+        check_export_path(path)
+        if any(path.is_relative_to(other) or other.is_relative_to(path) for other in paths.values()):
+            raise ValueError("Папки выгрузки не должны совпадать или находиться одна внутри другой")
+        paths[name] = path
+    return paths
+
+
+def export_xml(folder, base, paths, activity):
+    # До проверки всей партии и подтверждения записи пользовательские папки не меняются.
+    with temporary_directory(prefix="bt-export-") as staging:
+        output = Path(staging)
+        for index, name in enumerate(paths):
+            export_object(folder, base, output, output / str(index), name, activity)
+        for target in paths.values():
+            check_export_path(target)
+        activity.control.commit()
+        for index, target in enumerate(paths.values()):
+            activity.step("Запись XML · " + str(target))
+            check_export_path(target)
+            source = output / str(index)
+            if target.exists():
+                for child in list(source.iterdir()):
+                    move_verified(child, target / child.name)
+            else:
+                move_verified(source, target)
+            activity.done += 1
+
+
+def export_projects(folder, base, parent, paths, activity):
+    with temporary_directory(prefix="bt-import-") as staging:
+        output = Path(staging) / "src"
+        output.mkdir()
+        sources = []
+        generations = {}
+        for name, target in paths.items():
+            path = output / target.relative_to(parent)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with import_generation(folder, base, name, activity) as generation:
+                sources.append(export_object(folder, base, output, path, name, activity))
+            generations[name] = generation
+        activity.step("Подключение проектов")
+        # 独立扩展可能有多个目标目录，整批校验成功后再发布。
+        staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
+        for child in staged:
+            destination(parent, child.name)
+        moved = []
+        try:
+            for child in staged:
+                move_verified(child, parent / child.name)
+                moved.append(child)
+        except (OSError, ValueError):
+            for child in reversed(moved):
+                move_verified(parent / child.name, child)
+            raise
+        return sources, generations
+
+
+def export_supplier(platform, root, output, version):
+    """Only the attached single-supplier CF can be loaded here, always into a new database."""
+    from metadata import Dump
+
+    rules = Dump(root).support
+    if rules.store_mode != "File" or not rules.name.isidentifier() or rules.error:
+        raise ValueError("Нет отдельной поставки. Выберите папку типовой конфигурации или коммит.")
+    source = checked(root/"Ext/ParentConfigurations"/(rules.name+".cf"))
+    if not source.is_file() or not source.stat().st_size:
+        raise ValueError("Файл поставщика не найден")
+    exe = platform.version_folder(version)/"ibcmd.exe"
+    with temporary_directory(prefix="bt-supplier-") as tmp:
+        run_local_ibcmd(exe, tmp, "infobase", "create")
+        run_local_ibcmd(exe, tmp, "config", "load", source)
+        run_local_ibcmd(exe, tmp, "config", "export", output)

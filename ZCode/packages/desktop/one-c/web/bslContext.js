@@ -1,0 +1,475 @@
+// Local Designer metadata is available while BSL Analyzer builds its project index.
+window.bslContext = (() => {
+  const models = new WeakMap();
+  const key = s => (s || "").toLowerCase();
+  const rpc = async (body, keepalive = false) => {
+    try {
+      if (!body.path && configuration) body.path=configuration.path;
+      const response = await fetch("/api/bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
+      if (response.ok) return await response.json();
+    } catch { /* The local reader can disappear while closing the window. */ }
+    return {};
+  };
+  // 每个项目有独立的语言服务，切换项目时不能把上一个服务的就绪状态套到新项目。
+  const servers = new Map();
+  const rootOf = path => projects.forPath(path)?.cfg?.path;
+  const serverFor = path => servers.get(rootOf(path));
+  const engineName = "BSL Analyzer (Rust)";
+  function showServer() {
+    const info = active && serverFor(active.path);
+    if (!info) return;
+    const badge = $("bslStatus");
+    badge.dataset.state = info.state;
+    if (info.state === "ready") {
+      badge.textContent = engineName + " " + (info.version || "");
+      badge.title = "Ctrl+Пробел — подсказки";
+    } else if (info.state === "starting") {
+      badge.textContent = engineName + " · запуск…";
+      badge.title = "";
+    } else {
+      badge.textContent = engineName + " · локальные подсказки";
+      badge.title = info.state === "missing" ? engineName + " не найден или отключён" : "Не удалось запустить " + engineName;
+    }
+  }
+  async function start(path, info) {
+    do {
+      if (servers.get(path) !== info) return "closed";
+      const result = await rpc({action:"status", path});
+      if (servers.get(path) !== info) return "closed";
+      Object.assign(info, result, {state: result.state || "failed"});
+      if (info.state === "starting") await new Promise(resolve => setTimeout(resolve, 1200));
+    } while (info.state === "starting");
+    showServer();
+    return info.state === "ready" && !info.diagnostics ? "unsupported" : info.state;
+  }
+  function resetProject(path) {
+    servers.delete(rootOf(path));
+    clearPreview();
+  }
+  function ensureStarted(path = configuration.path) {
+    const problems = $("toggleProblems");
+    if (!window.bslDiagnostics && problems) {
+      problems.disabled = true;
+      problems.textContent = "Диагностика недоступна";
+      problems.title = "Не удалось загрузить диагностику BSL. Перечитайте выгрузку.";
+    }
+    const root = rootOf(path);
+    if (!root) return Promise.resolve("failed");
+    if (!servers.has(root)) {
+      const info = {state:"starting"};
+      servers.set(root, info);
+      info.ready = start(root, info);
+    }
+    showServer();
+    return servers.get(root).ready;
+  }
+  // 重新加载页面时 Monaco 不触发 dispose，旧草稿不能留在同一个语言服务中。
+  window.addEventListener("pagehide", () => {
+    for (const t of tabs) if (t.mode === "bsl" && t.model && t.support !== 0 && serverFor(t.path)?.state === "ready")
+      void rpc({action:"close",path:t.path}, true);
+  });
+  function attach(t) {
+    models.set(t.model,t);
+    if (t.support === 0) {
+      window.bslDiagnostics?.detach(t);
+      return;
+    }
+    ensureStarted(t.path);
+    if (window.bslDiagnostics) {
+      window.bslDiagnostics.attach(t);
+    } else {
+      // 没有诊断面板时，补全等请求仍可能打开语言服务文档。
+      t.model.onWillDispose(() => {
+        if (serverFor(t.path)?.state === "ready") void rpc({action:"close",path:t.path});
+      });
+    }
+  }
+  async function request(action,model,pos,token) {
+    const t=models.get(model);
+    const server=t && serverFor(t.path);
+    if (!t || t.support === 0 || server?.state !== "ready" || token.isCancellationRequested) return;
+    const version=model.getVersionId();
+    const {result}=await rpc({action,path:t.path,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
+    if (t.support && server===serverFor(t.path) && !model.isDisposed() && version===model.getVersionId() && !token.isCancellationRequested) return result;
+  }
+  function group(type) {
+    return projects.group(type);
+  }
+  function children(owner) {
+    return (owner?.children || []).filter(g=>["Attribute","Resource","Dimension","TabularSection","EnumValue"].includes(g.type)).flatMap(g=>g.children);
+  }
+  function standard(type) {
+    const base=["Ссылка","ПометкаУдаления","ВерсияДанных"];
+    if (type==="Document") return [...base,"Дата","Номер","Проведен"];
+    if (type==="Catalog") return [...base,"Код","Наименование"];
+    if (type==="Enum") return ["Ссылка","Порядок"];
+    if (type==="InformationRegister") return ["Период","Регистратор","НомерСтроки","Активность"];
+    if (type.endsWith("Register")) return ["Период","Регистратор","НомерСтроки","Активность",...(type==="AccumulationRegister"?["ВидДвижения"]:[])];
+    return [];
+  }
+  const exported = /^[ \t]*(?:Асинх\s+|Async\s+)?(Функция|Процедура|Function|Procedure)\s+([\p{L}_][\p{L}\d_]*)\s*\(((?:[^()"/]|\/(?!\/)|"(?:""|[^"])*"|\/\/[^\n]*)*)\)\s*(Экспорт|Export)(?![\p{L}\d_])/dgimu;
+  const openModel = module => tabs.find(t=>t.path===module.path && t.mode==="bsl")?.model;
+  async function moduleText(module) {
+    // 借用对象可能只有模块槽位而没有文件。document 能区分合法空模块和读取失败。
+    if (module.parent?.extensionOrigin==="borrowed") return (await api("document",module.path)).text;
+    return api("text",module.path);
+  }
+  async function exportsOf(module) {
+    if(!module) return [];
+    const text=openModel(module)?.getValue() ?? await moduleText(module);
+    const methods=[];
+    for (const hit of text.matchAll(exported)) {
+      const args=hit[3].replace(/\/\/[^\n]*/g,"").replace(/\s+/g," ").trim();
+      methods.push({label:hit[2],detail:hit[1]+" "+hit[2]+"("+args+") Экспорт",args,
+        procedure:/^(Процедура|Procedure)$/i.test(hit[1])});
+    }
+    return methods;
+  }
+  const memberPattern=/([\p{L}\d_]+(?:\s*\.\s*[\p{L}\d_]+)*)\s*\.\s*$/u;
+  const receiver = before => memberPattern.exec(before)?.[1].split(/\s*\.\s*/).map(key) || [];
+  function methodOwner(chain) {
+    if (chain.length===1) {
+      const obj=group("CommonModule").find(n=>key(n.label)===chain[0]);
+      if (obj) return {obj,file:"Module"};
+    } else if (chain.length===2) {
+      const collection=Object.keys(bslCollections).find(c=>key(c)===chain[0]);
+      const obj=collection && group(bslCollections[collection]).find(n=>key(n.label)===chain[1]);
+      if (obj) return {obj,file:"ManagerModule"};
+    }
+  }
+  function originalObject(obj) {
+    if (obj.extensionOrigin!=="borrowed") return;
+    const project=projects.forPath(obj.path)?.project;
+    if (project?.kind!=="extension" || !project.owner) return;
+    const base=projects.nodes.find(n=>n.workspaceId===project.owner);
+    if (!base || base.error || !projects.isConfiguration(base)) return;
+    return projects.objects(obj.kind,base).find(n=>key(n.label)===key(obj.label));
+  }
+  async function* modulesOf(obj,file) {
+    // 树中同名的借用对象会遮住主配置对象，但扩展只覆盖自己声明的导出方法。
+    for (const source of [obj,originalObject(obj)]) {
+      if (!source) continue;
+      const nodes=await expandMetadata(source);
+      const module=nodes.find(n=>n.kind==="bsl" && n.path.endsWith("/"+file+".bsl"));
+      if (module) yield module;
+    }
+  }
+
+  // Monaco 的 Ctrl 悬停需要已注册的目标模型。仅保留一个临时预览，点击时才打开正式草稿。
+  let preview;
+  function clearPreview() {
+    preview?.model.dispose();
+    preview=undefined;
+  }
+  function localDefinitions(model,name) {
+    return bslOutline(model).methods
+      .filter(item=>item.kind!=="Область" && key(item.name)===key(name))
+      .map(({line,column,name})=>({
+        uri:model.uri,
+        range:new monaco.Range(line,column,line,column+name.length),
+      }));
+  }
+  function exportLocation(model,name) {
+    for (const hit of model.getValue().matchAll(exported)) {
+      if (key(hit[2])!==key(name)) continue;
+      const {lineNumber,column}=model.getPositionAt(hit.indices[2][0]);
+      return {uri:model.uri,range:new monaco.Range(lineNumber,column,lineNumber,column+hit[2].length)};
+    }
+  }
+  async function definition(model,pos,token) {
+    const word=model.getWordAtPosition(pos);
+    if (!word) return [];
+    const before=model.getLineContent(pos.lineNumber).slice(0,word.startColumn-1);
+    if (!bslCodePrefix(before)) return [];
+    const member = before.trimEnd().endsWith(".");
+    if (!member) {
+      const local = localDefinitions(model,word.word);
+      if (local.length) return local;
+    }
+    const chain=receiver(before);
+    const tab=models.get(model);
+    if (chain.length===1 && (["этотобъект","thisobject"].includes(chain[0]) ||
+        (tab?.formTab && ["этаформа","thisform"].includes(chain[0]))))
+      return localDefinitions(model,word.word);
+    const owner=methodOwner(chain);
+    const version=model.getVersionId();
+    const project=tab && projects.forPath(tab.path);
+    const baseId=project?.project.owner;
+    const stale=()=>token.isCancellationRequested || editor.getModel()!==model ||
+      project?.project.owner!==baseId ||
+      model.isDisposed() || model.getVersionId()!==version;
+    try {
+      if (!owner) {
+        const variable = member ? chain[0] : key(word.word);
+        const expression = variable && chain.length <= 1 &&
+          lastAssignment(model, pos.lineNumber, before, variable);
+        const type = expression && /^(?:Новый|New)\s+([\p{L}_][\p{L}\d_]*)/iu.exec(expression)?.[1];
+        const name = !member && type ? type : word.word;
+        const constructor = !member && (type || /(?:^|[^\p{L}\d_])(?:Новый|New)\s+$/iu.test(before));
+        const kind = member ? "" : constructor ? "type" : "global";
+        const help = await syntaxHelp.definition(name, member ? type || variable : "", kind);
+        if (!help || stale()) return [];
+        clearPreview();
+        const target = monaco.editor.createModel(help.text, "plaintext");
+        preview = {help, model:target};
+        return [{uri:target.uri, range:target.getFullModelRange()}];
+      }
+      for await (const module of modulesOf(owner.obj,owner.file)) {
+        if (stale()) return [];
+        let target=openModel(module) ?? (preview?.module===module ? preview.model : undefined);
+        if (!target) {
+          const text=await moduleText(module);
+          if (stale()) return [];
+          if (!text) continue;
+          clearPreview();
+          target=monaco.editor.createModel(text,"plaintext");
+          preview={module,model:target};
+        }
+        const location=exportLocation(target,word.word);
+        if (location) return [location];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+  async function openDefinition(source,uri,selection) {
+    const target=monaco.editor.getModel(uri);
+    if (source!==editor || !target || target===source.getModel() || !selection) return false;
+    if (target === preview?.model && preview.help) {
+      await syntaxHelp.open(preview.help.text, preview.help.version, preview.help.kind);
+      return true;
+    }
+    const module=target===preview?.model ? preview.module : models.get(target)?.n;
+    if (!module) return false;
+    const pos=monaco.Range.isIRange(selection) ? monaco.Range.getStartPosition(selection) : selection;
+    const name=target.getWordAtPosition(pos)?.word;
+    if (!name) return false;
+    const tab=await show(module);
+    if (active!==tab || !tab?.ready) return true;
+    // 悬停后文件可能已改变，按实际打开的版本重新定位。
+    const location=exportLocation(tab.model,name);
+    if (location) jumpLine(location.range.startLineNumber,location.range.startColumn);
+    else status("Не найдено определение «"+name+"»",true);
+    return true;
+  }
+  const selectionTypes = {
+    Catalog: "СправочникВыборка",
+    Document: "ДокументВыборка",
+    DocumentJournal: "ЖурналДокументовВыборка",
+    InformationRegister: "РегистрСведенийВыборка",
+    AccumulationRegister: "РегистрНакопленияВыборка",
+    AccountingRegister: "РегистрБухгалтерииВыборка",
+    CalculationRegister: "РегистрРасчетаВыборка",
+    ChartOfAccounts: "ПланСчетовВыборка",
+    ChartOfCharacteristicTypes: "ПланВидовХарактеристикВыборка",
+    ChartOfCalculationTypes: "ПланВидовРасчетаВыборка",
+    ExchangePlan: "ПланОбменаВыборка",
+    BusinessProcess: "БизнесПроцессВыборка",
+    Task: "ЗадачаВыборка",
+  };
+  const hierarchical = new Set(["Catalog","ChartOfAccounts","ChartOfCharacteristicTypes"]);
+  const scopeBoundary = /^\s*(?:(?:Асинх|Async)\s+)?(?:Процедура|Функция|КонецПроцедуры|КонецФункции|Procedure|Function|EndProcedure|EndFunction)(?![\p{L}\d_])/iu;
+  const selectionCall = /^([\p{L}_]+)\s*\.\s*([\p{L}\d_]+)\s*\.\s*(Выбрать(?:Иерархически|ПоСсылкам|ПоРегистратору)?)\s*\(/iu;
+
+  function lastAssignment(model, line, before, variable) {
+    const tail = [];
+    for (; line > 0; line--) {
+      const text = before ?? model.getLineContent(line);
+      before = null;
+      if (scopeBoundary.test(text)) return;
+      const code = bslCodeLine(text);
+      const matches = [...code.matchAll(bslAssignment)];
+      for (const match of matches.reverse()) {
+        if (key(match[1]) !== variable) continue;
+        return [code.slice(match.index + match[0].length), ...tail.reverse()].join(" ").split(";", 1)[0].trim();
+      }
+      if (code.includes(";")) tail.length = 0;
+      tail.push(code.split(";", 1)[0]);
+    }
+  }
+  // 分析器只返回通用的“СправочникВыборка”，需要用当前作用域最后一次赋值找回具体元数据。
+  function selectionOwner(model, line, before, variable) {
+    const expr = lastAssignment(model, line, before, variable);
+    if (!expr) return;
+    const call = selectionCall.exec(expr);
+    if (!call) return;
+    let depth = 1;
+    for (let i = call[0].length; i < expr.length; i++) {
+      if (expr[i] === "(") depth++;
+      if (expr[i] === ")" && --depth === 0 && i !== expr.length - 1) return;
+    }
+    if (depth) return;
+    const collection = Object.keys(bslCollections).find(c => key(c) === key(call[1]));
+    const kind = bslCollections[collection];
+    if (!selectionTypes[kind]) return;
+    const method = key(call[3]);
+    if (method === "выбратьиерархически" && !hierarchical.has(kind)) return;
+    if (method === "выбратьпорегистратору" && !kind.endsWith("Register")) return;
+    if (method === "выбратьпоссылкам" && (kind.endsWith("Register") || kind === "DocumentJournal")) return;
+    return group(kind).find(n => key(n.label) === key(call[2]));
+  }
+  async function selectionMembers(obj, add) {
+    const k = monaco.languages.CompletionItemKind;
+    const kind = obj.kind;
+    const detail = selectionTypes[kind] + "." + obj.label;
+    add("Следующий", k.Method, detail + " · Булево", "", "01_");
+    if (!kind.endsWith("Register")) add("ПолучитьОбъект", k.Method, detail, "", "02_");
+    if (kind === "InformationRegister") add("ПолучитьМенеджерЗаписи", k.Method, detail, "", "02_");
+    if (hierarchical.has(kind)) add("УровеньВВыборке", k.Method, detail + " · Число", "", "02_");
+    const fields = standard(kind);
+    if (kind === "Catalog") fields.push("Родитель","Владелец","ЭтоГруппа","Предопределенный","ИмяПредопределенныхДанных");
+    for (const name of fields) add(name, k.Property, detail);
+    await expandMetadata(obj);
+    for (const field of children(obj)) add(field.label, k.Field, field.dataType || field.tip || detail);
+  }
+  async function members(t,before,add,model,line) {
+    const k=monaco.languages.CompletionItemKind;
+    const chain=receiver(before);
+    if(!chain.length && before.trimEnd().endsWith(".")) return;
+    const [first,second]=chain;
+    if (chain.length === 1) {
+      const source = selectionOwner(model, line, before.replace(memberPattern, ""), first);
+      if (source) return selectionMembers(source, add);
+    }
+    const methods=async (obj,file)=>{
+      const seen=new Set();
+      for await (const module of modulesOf(obj,file)) {
+        for (const method of await exportsOf(module)) {
+          const name=key(method.label);
+          if (seen.has(name)) continue;
+          seen.add(name);
+          add(method.label,k.Method,method.detail,method.args);
+        }
+      }
+    };
+    const target=methodOwner(chain);
+    if (target) {
+      await methods(target.obj,target.file);
+      if (target.obj.kind==="Enum") for (const v of children(target.obj)) add(v.label,k.EnumMember,target.obj.label);
+      return;
+    }
+    const form=t.formTab;
+    const owner=form ? (form.n.kind==="Form"?form.n.parent?.parent:null) : t.n.parent;
+    const isObject=/\/(ObjectModule|RecordSetModule|ValueManagerModule)\.bsl$/i.test(t.path);
+    const isForm=form && ["этаформа","этотобъект","thisobject","thisform"].includes(first);
+    if (form && (isForm || ["элементы","elements","команды"].includes(first) || !first)) {
+      const doc=form.doc || await api("document",form.path);
+      const elements=["элементы","elements"].includes(first) || (isForm && second==="элементы");
+      const commands=first==="команды" || (isForm && second==="команды");
+      for (const n of doc.nodes) {
+        if((elements && n.group==="Элементы") || (commands && n.kind==="Command") ||
+          (!elements && !commands && n.kind==="Attribute" && n.parent==="0"))
+          add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || n.group);
+      }
+      if (!elements && !commands) for(const label of ["Элементы","Команды","Параметры","Модифицированность"]) add(label,k.Property,"Форма");
+    }
+    if (!owner || (!form && !isObject)) return;
+    const own = isObject ? ["этотобъект","thisobject","ссылка"].includes(first) :
+      ["объект","object","запись","наборзаписей"].includes(first);
+    if (first && !own && !(isForm && second==="объект")) return;
+    if (form && !first) return;
+    let data=owner;
+    for (const name of chain.slice(isForm?2:1)) {
+      data=children(data).find(n=>key(n.label)===name);
+      if(!data) return;
+    }
+    if (data===owner) {
+      for(const name of standard(owner.kind)) add(name,k.Property,owner.label);
+      if(own && first!=="ссылка") await methods(owner,"ObjectModule");
+    }
+    for(const n of children(data)) add(n.label,k.Field,n.dataType || n.tip || n.label);
+  }
+  async function expandMetadata(obj) {
+    if (obj.children) return obj.children;
+    const project=projects.forPath(obj.path);
+    const revision=project?.data.delivery.revision;
+    obj.pending ??= api("branch",obj.path).finally(()=>obj.pending=null);
+    const branch = await obj.pending;
+    if (!obj.children) {
+      if (revision!==project?.data.delivery.revision) return expandMetadata(obj);
+      obj.children = link(branch.children,obj);
+      obj.stamp = branch.stamp;
+    }
+    return obj.children;
+  }
+  const markup=d=>({value:typeof d==="string"?d:d?.value || "",isTrusted:false,supportHtml:false});
+  function prioritizeVariables(model, line, column, word, suggestions, range) {
+    const { moduleScope, routines } = bslOutline(model);
+    const local = routines.find(scope => scope.line <= line && line < scope.end);
+    // 分析器可能漏掉模块正文的隐式变量。合并完成后按作用域覆盖同名模块和模板。
+    function include(scope, priority) {
+      for (const [id, variable] of scope.variables) {
+        const {name, kind} = variable;
+        if (variable.line > line || (variable.line === line && variable.column >= column)) continue;
+        if (local && scope === moduleScope && kind === "Присваивание") continue;
+        const old = suggestions.get(id);
+        const typed = old?.kind === monaco.languages.CompletionItemKind.Variable;
+        // Monaco 先比较大小写匹配分数，再比较 sortText。匹配用输入的大小写，插入用声明的拼写。
+        const filterText = word && id.startsWith(key(word)) ? word + name.slice(word.length) : name;
+        suggestions.set(id, {
+          label: name, insertText: name, filterText, kind: monaco.languages.CompletionItemKind.Variable,
+          detail: (typed && old.detail) || (kind === "Параметр" ? kind : "Переменная") + " · " + variable.line,
+          documentation: typed ? old.documentation : undefined, sortText: priority + id, range,
+        });
+      }
+    }
+    include(moduleScope, "!1_");
+    if (local) include(local, "!0_");
+  }
+  async function complete(model,position,context,token) {
+    const t=models.get(model);
+    const version=model.getVersionId();
+    const {startColumn,word}=model.getWordUntilPosition(position);
+    const before=model.getLineContent(position.lineNumber).slice(0,startColumn-1);
+    const dot=before.trimEnd().endsWith(".");
+    const local=bslCompletions(model,position).suggestions;
+    if (!t || !bslCodePrefix(before)) return {suggestions:local};
+    const range=new monaco.Range(position.lineNumber,startColumn,position.lineNumber,position.column);
+    const kinds=monaco.languages.CompletionItemKind;
+    const suggestions=new Map(local.map(v=>[key(v.label),v]));
+    function add(label,kind,detail,args,priority="10_") {
+      if (!label) return;
+      const entry={label,kind,detail,range,insertText:label,sortText:priority+label};
+      if (args!=null) {
+        entry.insertText=label+(args?"($0)":"()");
+        entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
+        if(args) entry.command={id:"editor.action.triggerParameterHints",title:"Параметры"};
+      }
+      suggestions.set(key(label),entry);
+    }
+    const response=request("completion",model,position,token);
+    if(!dot) {
+      for(const n of group("CommonModule")) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,"Общий модуль");
+    }
+    try {await members(t,before,add,model,position.lineNumber);} catch { /* Incomplete export: keep server results. */ }
+    const result=await response;
+    if (model.isDisposed() || model.getVersionId()!==version || token.isCancellationRequested) return {suggestions:[]};
+    const mapping={2:kinds.Method,3:kinds.Function,4:kinds.Constructor,5:kinds.Field,6:kinds.Variable,7:kinds.Class,9:kinds.Module,10:kinds.Property,13:kinds.Enum,14:kinds.Keyword,15:kinds.Snippet,20:kinds.EnumMember,21:kinds.Constant};
+    for (const item of result?.items || result || []) {
+      const name=key(item.label);
+      if (suggestions.get(name)?.kind===kinds.Snippet) continue;
+      const entry={label:item.label,kind:mapping[item.kind]??kinds.Text,detail:item.detail,
+        documentation:markup(item.documentation),insertText:item.textEdit?.newText ?? item.insertText ?? item.label,
+        filterText:item.filterText,sortText:item.sortText || "20_"+item.label,range};
+      if(item.insertTextFormat===2) entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
+      if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:"Параметры"};
+      suggestions.set(name,entry);
+    }
+    if (!dot) prioritizeVariables(model, position.lineNumber, startColumn, word, suggestions, range);
+    return {suggestions:Array.from(suggestions.values()),incomplete:!dot};
+  }
+  async function hover(model,pos,token) {
+    const answer=await request("hover",model,pos,token);
+    if(!answer?.contents) return;
+    return {contents:[answer.contents].flat().map(markup)};
+  }
+  async function signature(model,pos,token) {
+    const answer=await request("signatureHelp",model,pos,token);
+    if(!answer?.signatures?.length) return;
+    return {dispose(){},value:{activeSignature:answer.activeSignature??0,activeParameter:answer.activeParameter??0,
+      signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
+        parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
+  }
+  return {attach,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+})();

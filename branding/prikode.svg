@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-label="ПриКоде">
+  <defs>
+    <linearGradient id="base" x1=".2" x2=".8" y2="1">
+      <stop stop-color="#9F6CFF"/><stop offset=".55" stop-color="#713CEC"/><stop offset="1" stop-color="#4622B7"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#base)"/>
+  <path fill="#fff" d="M26 96V27H94V62L74 53V45H46V96Z"/>
+  <path fill="#ABFFEF" d="M57 55 108 78 86 84 80 106Z"/>
+</svg>

@@ -1,0 +1,772 @@
+"""Designer descriptors and structural edits. Only the reader builds XML."""
+
+import hashlib
+import templates
+import managed_forms
+import attribute_removal
+import filter_criterion
+from data_types import ENUM_NAMES, FORM_GROUPS, FORM_NAMES, GROUPS, PRIMITIVES, REFS, adopted_description, description as typed
+from designer_xml import ext_xml, formatted, namespaces
+from metadata import NAME as NAME, TYPE_NAMES, validate_name
+from module_slots import SLOTS
+from object_kinds import KINDS
+from xml_profiles import PROFILES, VERSIONS, active
+import re
+import shutil
+from storage import temporary_directory, publish_new, replace_file
+import time
+from pathlib import Path
+from uuid import NAMESPACE_OID, uuid4, uuid5
+from xml.sax.saxutils import escape
+
+from metadata import GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
+from properties import _spans, inspect_xml, patch_xml
+from xml_schema import REGISTERS, SECTIONS, initial_xml
+
+REFERENCE = "Object Ref Selection List Manager"
+REGISTER = "Record Manager Selection List RecordSet RecordKey"
+GENERATED = {
+    **dict.fromkeys(["Catalog", "Document", "Task", "ExchangePlan"], REFERENCE),
+    "BusinessProcess": REFERENCE + " RoutePointRef",
+    "ChartOfAccounts": REFERENCE + " ExtDimensionTypes ExtDimensionTypesRow",
+    "ChartOfCharacteristicTypes": "Object Ref Selection List Characteristic Manager",
+    "ChartOfCalculationTypes": REFERENCE + " DisplacingCalculationTypes DisplacingCalculationTypesRow "
+    "BaseCalculationTypes BaseCalculationTypesRow LeadingCalculationTypes LeadingCalculationTypesRow",
+    "InformationRegister": REGISTER + " RecordManager",
+    "AccumulationRegister": REGISTER,
+    "AccountingRegister": "Record ExtDimensions RecordSet RecordKey Selection List Manager",
+    "CalculationRegister": REGISTER + " Recalcs",
+    "DocumentJournal": "Selection List Manager",
+    "Sequence": "Record Manager RecordSet",
+    "Enum": "Ref Manager List",
+    "Constant": "Manager ValueManager ValueKey",
+    "FilterCriterion": "Manager List",
+    "Report": "Object Manager",
+    "DataProcessor": "Object Manager",
+    "SettingsStorage": "Manager",
+    "WSReference": "Manager",
+    "IntegrationService": "Manager",
+    "DefinedType": "DefinedType",
+    "ExternalDataSource": "Manager TablesManager CubesManager",
+}
+CHILDREN = {
+    **dict.fromkeys(SECTIONS, ("Attribute", "TabularSection")),
+    **dict.fromkeys(REGISTERS, ("Dimension", "Resource", "Attribute")),
+    "TabularSection": ["Attribute"],
+    "Enum": ["EnumValue"],
+    "Sequence": ["Dimension"],
+    "DocumentJournal": ["Column"],
+    "Task": ["Attribute", "AddressingAttribute", "TabularSection"],
+    "ChartOfAccounts": ["Attribute", "AccountingFlag", "ExtDimensionAccountingFlag", "TabularSection"],
+}
+EMBEDDED = {
+    **CHILDREN,
+    "HTTPService": ["URLTemplate"],
+    "URLTemplate": ["Method"],
+    "WebService": ["Operation"],
+    "Operation": ["Parameter"],
+    "IntegrationService": ["IntegrationServiceChannel"],
+    "ExternalDataSource": ["Function"],
+    "Table": ["Field"],
+    "DimensionTable": ["Field"],
+    "Cube": ["Dimension", "Resource"],
+    "Recalculation": ["Dimension"],
+}
+SEPARATE = {
+    "Subsystem": ["Subsystem"],
+    "ExternalDataSource": ["Table", "Cube"],
+    "CalculationRegister": ["Recalculation"],
+    "Cube": ["DimensionTable"],
+}
+for owner_kind in (
+    SECTIONS
+    | REGISTERS
+    | {"DocumentJournal", "Enum", "FilterCriterion", "SettingsStorage", "Table", "DimensionTable", "Cube"}
+):
+    files = SEPARATE.setdefault(owner_kind, [])
+    files.append("Form")
+    if owner_kind != "FilterCriterion":
+        files.append("Template")
+    if owner_kind != "SettingsStorage":
+        EMBEDDED[owner_kind] = [*EMBEDDED.get(owner_kind, []), "Command"]
+
+NESTED_TYPES = {
+    "Table": (
+        "ExternalDataSourceTable",
+        "Manager Object Ref List Record RecordSet RecordKey RecordManager",
+    ),
+    "Cube": (
+        "ExternalDataSourceCube",
+        "Manager List RecordSet Record RecordKey RecordManager DimensionTables",
+    ),
+    "DimensionTable": ("ExternalDataSourceCubeDimensionTable", "Manager Object Ref List"),
+    "Recalculation": ("Recalculation", "Record Manager RecordSet"),
+    "IntegrationServiceChannel": ("IntegrationServiceChannel", "Manager"),
+}
+CONTAINERS = set(EMBEDDED) | set(
+    [
+        "Subsystem",
+        "FilterCriterion",
+        "SettingsStorage",
+        "WebService",
+        "HTTPService",
+        "IntegrationService",
+        "ExternalDataSource",
+    ]
+)
+TYPED = set(
+    [
+        "FilterCriterion",
+        "Attribute",
+        "Field",
+        "Dimension",
+        "Resource",
+        "AddressingAttribute",
+        "ChartOfCharacteristicTypes",
+        "Constant",
+        "SessionParameter",
+        "CommonAttribute",
+        "DefinedType",
+    ]
+)
+
+
+def internal(kind, name, table=False):
+    parts = [f"<xr:ThisNode>{uuid4()}</xr:ThisNode>"] if kind == "ExchangePlan" and not table else []
+    if kind in NESTED_TYPES and not table:
+        kind, categories = NESTED_TYPES[kind]
+    else:
+        categories = "TabularSection TabularSectionRow" if table else GENERATED.get(kind, "")
+    for role in categories.split():
+        prefix = (
+            role
+            if role in ("DefinedType", "Characteristic")
+            or role.endswith(("CalculationTypes", "CalculationTypesRow"))
+            else kind + role
+        )
+        if role == "DimensionTables":
+            prefix = "ExternalDataSourceCubeDimensionsTablesManager"
+        if role == "Recalcs":
+            prefix = "RecalculationsManager"
+        parts.append(
+            f'<xr:GeneratedType name="{prefix}.{name}" category="{role}">'
+            f"<xr:TypeId>{uuid4()}</xr:TypeId><xr:ValueId>{uuid4()}</xr:ValueId></xr:GeneratedType>"
+        )
+    return "<InternalInfo>" + "".join(parts) + "</InternalInfo>" if parts else ""
+
+
+def properties(spec):
+    name = validate_name(spec.get("name"))
+
+    def text(key):
+        s = spec.get(key, "")
+        if not isinstance(s, str) or len(s) > 65535:
+            raise ValueError("Некорректное текстовое свойство")
+        return escape(s)
+
+    synonym = text("synonym")
+    item = f"<v8:item><v8:lang>ru</v8:lang><v8:content>{synonym}</v8:content></v8:item>" if synonym else ""
+    return f"<Name>{name}</Name><Synonym>{item}</Synonym><Comment>{text('comment')}</Comment>"
+
+
+def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", owner_kind=None, in_section=False):
+    kind = spec["kind"]
+    props = properties(spec)
+    name = spec["name"]
+    info = ""
+    if kind in NESTED_TYPES:
+        info = internal(kind, ".".join((*ancestors, name)))
+    elif owner is None:
+        info = internal(kind, name)
+    elif kind == "TabularSection":
+        info = internal(owner.tag, owner.findtext("Properties/Name") + "." + name, True)
+    tag = owner.tag if owner is not None else owner_kind
+    type_xml = ""
+    if tag == "Cube" and kind == "Dimension":
+        tables = [e.text for e in owner.findall("ChildObjects/DimensionTable")]
+        table = spec.get("reference") or (tables[0] if len(tables) == 1 else None)
+        if not table or table not in tables:
+            raise ValueError("Выберите таблицу измерения куба")
+        ref = ".".join((*ancestors, validate_name(table)))
+        type_xml = f"<Type><v8:Type>cfg:ExternalDataSourceCubeDimensionTableRef.{ref}</v8:Type></Type>"
+    elif tag == "Recalculation" and kind == "Dimension":
+        dimension = validate_name(spec.get("reference") or name)
+        props += f"<RegisterDimension>CalculationRegister.{validate_name(ancestors[0])}.Dimension.{dimension}</RegisterDimension>"
+    elif kind in ("AccountingFlag", "ExtDimensionAccountingFlag"):
+        type_xml = typed(dict(type="boolean"), cfg)
+    elif kind == "Function":
+        type_xml = typed(dict(type="string", length=10), cfg)
+    elif kind in TYPED:
+        type_xml = typed(spec, cfg, kind == "Resource" and tag not in ("InformationRegister", "Cube"))
+    if kind in ("Template", "CommonTemplate"):
+        template = spec.get("templateType", "SpreadsheetDocument")
+        if template not in templates.TYPES:
+            raise ValueError("Неизвестный вид макета")
+        props += f"<TemplateType>{template}</TemplateType>"
+    else:
+        props += initial_xml(kind, name, tag, version=version, in_section=in_section, type_xml=type_xml)
+    kids = "<ChildObjects/>" if kind in CONTAINERS else ""
+    return f'<{kind} uuid="{uid or uuid4()}">{info}<Properties>{props}</Properties>{kids}</{kind}>'
+
+
+def descriptor(raw, spec, ancestors=(), owner_kind=None):
+    root = xml(raw)
+    cfg = root[0]
+    header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
+    if not header or cfg.tag != "Configuration":
+        raise ValueError("Нужна выгрузка XML Конфигуратора")
+    content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
+                                 version=root.get("version", "2.20")), 1)
+    line = b"\r\n" if b"\r\n" in raw else b"\n"
+    data = (
+        header.group()
+        + line
+        + b"\t"
+        + content.replace("\r\n", "\n").encode().replace(b"\n", line)
+        + line
+        + b"</MetaDataObject>"
+    )
+    node = inspect_xml(data)["nodes"][0]
+    if spec.get("properties"):
+        data = patch_xml(data, property_changes(node, spec["properties"]))
+    return data
+
+
+def property_changes(node, properties):
+    if not isinstance(properties, dict):
+        raise ValueError("Нужен набор свойств")
+    keys = {p["key"].lower(): p["id"] for p in node["props"]}
+    changes = {}
+    for key, value in properties.items():
+        if key.lower() not in keys or not isinstance(value, str):
+            raise ValueError("Недопустимое свойство " + key)
+        changes[keys[key.lower()]] = value
+    return changes
+
+
+def available(raw):
+    version = xml(raw).get("version")
+    excluded = {kind for p in PROFILES[len(active(version)):] for kind in p.kinds}
+    return {k: v for k, v in KINDS.items() if k not in excluded}
+
+
+def catalog(dump):
+    raw = dump.path(dump.external or "Configuration.xml").read_bytes()
+    root = xml(raw)
+    cfg, version = root[0], root.get("version")
+    convertible = (version in VERSIONS and not dump.external
+                   and cfg.find("Properties/ConfigurationExtensionPurpose") is None)
+    groups = {k: LABELS[k] for kinds in EMBEDDED.values() for k in kinds}
+    return dict(
+        kinds=available(raw),
+        xmlVersion=version,
+        conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
+        templateTypes=templates.TYPES,
+        templateFiles=templates.FILES,
+        subsystemKinds=[dict(kind=k, label=LABELS[k], general=k in GENERAL) for k in SUBSYSTEM_KINDS],
+        folders={plural(kind): kind for kind in KINDS},
+        moduleLabels=MODULES,
+        children=EMBEDDED,
+        descriptors=SEPARATE,
+        formPurposes=managed_forms.PURPOSES,
+        catalogFormFields=True,
+        fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
+        groups=groups,
+        typed=[] if dump.external else sorted(TYPED),
+        refs=REFS,
+        typeGroups=GROUPS,
+        typeLabels={key: TYPE_NAMES[key] for key in (*PRIMITIVES, *GROUPS, "AnyIBRef")},
+        formTypeGroups=FORM_GROUPS,
+        formTypeLabels={**{key: TYPE_NAMES[key] for key in FORM_GROUPS},
+                        **{("GenericReportObject" if key == "ReportObject" else key): label
+                           for key, label in FORM_NAMES.items()}},
+        systemEnums=ENUM_NAMES,
+        revision=hashlib.sha256(raw).hexdigest(),
+        prefix=cfg.findtext("Properties/NamePrefix", ""),
+        support=dump.support.mode(cfg.get("uuid", "").lower()),
+    )
+
+
+def insert(raw, path, content, before=None, *, container="ChildObjects"):
+    target = path if before is None else f"{path}.{before}"
+    start, end = _spans(raw, {target}, whole=True)[target]
+    indent = b"\t" * path.count(".")
+    line = b"\r\n" if b"\r\n" in raw else b"\n"
+    encoded = content.replace("\r\n", "\n").encode().replace(b"\n", line)
+    if before is not None:
+        return raw[:start] + encoded + line + indent + b"\t" + raw[start:]
+    if raw[end - 2 : end] == b"/>":
+        return (
+            raw[: end - 2]
+            + b">"
+            + line
+            + indent
+            + b"\t"
+            + encoded
+            + line
+            + indent
+            + b"</" + container.encode() + b">"
+            + raw[end:]
+        )
+    pos = raw.rindex(b"</", start, end)
+    tail = raw[start:pos]
+    padding = b"\t" if tail.endswith(line + indent) else line + indent + b"\t"
+    return raw[:pos] + padding + encoded + line + indent + raw[pos:]
+
+
+def companion(spec, version, owner, ancestors=()):
+    kind = spec["kind"]
+    template = spec.get("templateType")
+    if "templateFile" in spec:
+        if kind not in ("Template", "CommonTemplate"):
+            raise ValueError("Файл доступен только для макета")
+        templates.validate(template, spec["templateFile"])
+        return templates.FILES[template], spec["templateFile"]
+    if kind == "XDTOPackage":
+        ns = "urn:bt:" + spec["name"]
+        return "Package.bin", (
+            f'<package xmlns="http://v8.1c.ru/8.1/xdto" targetNamespace="{ns}" '
+            'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>'
+        ).encode("utf-8-sig")
+    if kind == "Role" and spec.get("createRights"):
+        from rights import empty
+
+        return "Rights.xml", empty(version)
+    if kind in ("Form", "CommonForm"):
+        return "Form.xml", managed_forms.build(spec, owner, version, ancestors)
+    if kind in ("Template", "CommonTemplate"):
+        if spec.get("templateType") == "TextDocument":
+            return "Template.txt", "\r\n".encode("utf-8-sig")
+        if template in templates.SCHEMES:
+            return None
+        if template in templates.FILES:
+            return "Template.bin", b""
+        if template == "DataCompositionAppearanceTemplate":
+            return "Template.xml", (
+                '<AppearanceTemplate xmlns="http://v8.1c.ru/8.1/data-composition-system/appearance-template"/>'
+            ).encode("utf-8-sig")
+        if spec.get("templateType") == "HTMLDocument":
+            return "Template.xml", ext_xml("Help", "http://v8.1c.ru/8.3/xcf/extrnprops", "xs xsi",
+                                           "<Page>ru</Page>", version, versioned=True)
+        if spec.get("templateType") == "DataCompositionSchema":
+            styles = namespaces("pal style sys web win", version)
+            return "Template.xml", ext_xml(
+                "DataCompositionSchema", "http://v8.1c.ru/8.1/data-composition-system/schema",
+                "dcscom dcscor dcsset v8 v8ui xs xsi",
+                "<dataSource><name>ИсточникДанных1</name><dataSourceType>Local</dataSourceType></dataSource>"
+                '<dataSet xsi:type="DataSetQuery"><name>НаборДанных1</name>'
+                "<dataSource>ИсточникДанных1</dataSource><query>ВЫБРАТЬ 1 КАК Значение</query></dataSet>"
+                f"<settingsVariant><dcsset:name>Основной</dcsset:name><dcsset:settings{styles}/></settingsVariant>",
+                version,
+            )
+        return "Template.xml", ext_xml(
+            "document", "http://v8.1c.ru/8.2/data/spreadsheet", "pal style v8 v8ui xs xsi",
+            "<columns><size>10</size></columns><rowsItem><index>0</index><row><empty>true</empty></row></rowsItem>"
+            "<templateMode>true</templateMode><height>10</height><vgRows>10</vgRows>", version,
+        )
+
+
+def owner_chain(dump, rel):
+    parts = Path(rel).with_suffix("").parts
+    if len(parts) < 2 or len(parts) % 2 or not rel.endswith(".xml"):
+        raise ValueError("Нужен объект метаданных")
+    ancestor = "Configuration.xml"
+    for i in range(0, len(parts), 2):
+        name = validate_name(parts[i + 1])
+        parent = xml(dump.path(ancestor))[0]
+        if not any(plural(e.tag) == parts[i] and e.text == name for e in parent.findall("ChildObjects/*")):
+            raise ValueError("Владелец не зарегистрирован")
+        ancestor = "/".join(parts[: i + 2]) + ".xml"
+    return parts[1::2]
+
+
+def replace_checked(source, target, verify, release=None):
+    # Windows 上后台读取会短暂阻止原子替换。每次重试前重新检查版本和权限。
+    # 用整数毫秒标识重试阶段，避免用浮点秒数判断最后一次重试。
+    delays_ms = (0, 20, 50, 100, 200, 400, 800, 1600, 2000)
+    for delay_ms in delays_ms:
+        if delay_ms:
+            time.sleep(delay_ms / 1000)
+        verify()
+        try:
+            replace_file(source, target)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or delay_ms == delays_ms[-1]:
+                raise
+            if delay_ms == 400 and release and target.name == "Configuration.xml":
+                release()
+
+
+def create(dump, body, conflict, release=None):
+    owner = body.get("path", "Configuration.xml")
+    top = owner == "Configuration.xml"
+    cfgfile = dump.path(owner)
+    raw = cfgfile.read_bytes()
+    data = dump.support
+    message = "Конфигурация изменилась. Откройте мастер заново."
+    if hashlib.sha256(raw).hexdigest() != body.get("revision"):
+        raise conflict(message)
+    if (
+        cfgfile != dump.root / owner
+        or cfgfile.stat().st_nlink != 1
+        or not dump.permission(owner, raw, data)[0]
+    ):
+        raise ValueError("Изменение конфигурации запрещено")
+    root = xml(raw)
+    cfg = root[0]
+    ancestors = () if top else owner_chain(dump, owner)
+    if not top and (
+        ancestors[-1] != cfg.findtext("Properties/Name") or Path(owner).parent.name != plural(cfg.tag)
+    ):
+        raise ValueError("Путь не соответствует владельцу")
+    kind = body.get("kind")
+    if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
+        raise ValueError("Поля доступны для формы элемента справочника")
+    allowed = available(raw) if top else SEPARATE.get(cfg.tag, ())
+    if kind not in allowed:
+        raise ValueError("Недопустимый вид метаданных для этого владельца")
+    name = validate_name(body.get("name"))
+    rel = ("" if top else owner[:-4] + "/") + object_path(kind, name)
+    dst = dump.path(rel)
+    folder = dst.with_suffix("")
+    if dst != dump.root / rel or dst.exists() or folder.exists() or folder.is_symlink():
+        raise ValueError("Файл или каталог объекта уже существует")
+    children = cfg.find("ChildObjects")
+    if children is None:
+        raise ValueError("Нет списка объектов конфигурации")
+    if any((e.text or "").strip().casefold() == name.casefold() for e in children.findall(kind)):
+        raise ValueError("Объект с таким именем уже существует")
+    header = raw if top else dump.path("Configuration.xml").read_bytes()
+    descriptor_bytes = descriptor(header, body, ancestors, None if top else cfg.tag)
+    # 独立文件的引用放在 Designer 的稳定位置，不打乱同类对象的手工顺序。
+    order = (
+        {k: i for i, k in enumerate(KINDS)}
+        if top
+        else {
+            "Form": 1,
+            "Template": 2,
+            "Command": 4,
+            "Recalculation": 0,
+            "DimensionTable": 0,
+        }
+    )
+    if cfg.tag == "Document":
+        order["TabularSection"] = 2
+        order["Template"] = 3
+    if cfg.tag == "Task":
+        order["AddressingAttribute"] = 3
+    if cfg.tag in ("Table", "Cube", "DimensionTable"):
+        order["Template"] = 5
+    same = [i for i, e in enumerate(children) if e.tag == kind]
+    index = (
+        same[-1] + 1
+        if same
+        else next(
+            (i for i, e in enumerate(children) if order.get(e.tag, -1) > order.get(kind, -1)), len(children)
+        )
+    )
+    updated = insert(
+        raw,
+        "0.0." + str(list(cfg).index(children)),
+        f"<{kind}>{name}</{kind}>",
+        index if index < len(children) else None,
+    )
+    if body.get("setAsDefault"):
+        updated = managed_forms.set_default(updated, body, ancestors)
+    xml(updated)
+    uid = xml(descriptor_bytes)[0].get("uuid")
+    extra = companion(body, root.get("version"), cfg, ancestors)
+    # 先发布独立文件，最后替换父描述。失败时只撤回本次创建且内容未变化的文件。
+    with temporary_directory(prefix="bt-create-") as scratch:
+        tmp = Path(scratch) / "owner"
+        tmp.write_bytes(updated)
+        shutil.copymode(cfgfile, tmp)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dump.path(rel) != dst or folder.exists():
+            raise conflict(message)
+        published = {}
+        created_dirs = []
+        try:
+            files = {dst: descriptor_bytes}
+            # Designer 省略空的表单模块，首次保存时由已有的虚拟模块路径创建。
+            modules = () if kind in ("Form", "CommonForm") else SLOTS.get(kind, ())
+            if extra or modules:
+                for directory in (folder, folder / "Ext"):
+                    directory.mkdir()
+                    created_dirs.append(directory)
+                ext = folder / "Ext"
+                if extra:
+                    files[ext / extra[0]] = extra[1]
+                for module in modules:
+                    files[ext / (module + ".bsl")] = b"\xef\xbb\xbf"
+                if kind in ("Template", "CommonTemplate") and body.get("templateType") == "HTMLDocument":
+                    (ext / "Template").mkdir()
+                    created_dirs.append(ext / "Template")
+                    files[ext / "Template/ru.html"] = (
+                        '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN">'
+                        '<html><head><meta charset="utf-8"></meta></head><body></body></html>'.encode("utf-8-sig")
+                    )
+            for i, (target, content) in enumerate(files.items()):
+                stage = tmp.with_name(str(i))
+                stage.write_bytes(content)
+                publish_new(stage, target)
+                stage.unlink()
+                published[target] = content
+
+            def verify_owner():
+                if (
+                    dump.support is not data
+                    or cfgfile.resolve() != cfgfile
+                    or cfgfile.stat().st_nlink != 1
+                    or cfgfile.read_bytes() != raw
+                    or tmp.read_bytes() != updated
+                    or any(p.resolve() != p or p.read_bytes() != content for p, content in files.items())
+                ):
+                    raise conflict(message)
+
+            replace_checked(tmp, cfgfile, verify_owner, release)
+        except BaseException:
+            for path, content in published.items():
+                if path.resolve() == path and path.is_file() and path.read_bytes() == content:
+                    path.unlink()
+            for directory in reversed(created_dirs):
+                if directory.is_dir() and not any(directory.iterdir()):
+                    directory.rmdir()
+            raise
+    return dict(
+        revision=hashlib.sha256(updated).hexdigest(),
+        item=node(name, kind, path=rel, top=top, support=data.mode(uid), supportId=uid),
+        general=kind in GENERAL,
+        group=LABELS[kind],
+    )
+
+
+def project(dump, raw, draft, data, mode, rel="", verify=False):
+    if not isinstance(draft, dict) or not isinstance(draft.get("attributeSteps", []), list):
+        raise ValueError("Некорректная структура изменений")
+    for step in draft.get("attributeSteps", []):
+        if not isinstance(step, dict):
+            raise ValueError("Нет подтверждения удаления")
+        if step.get("draft"):
+            raw = project_fields(dump, raw, step["draft"], data, mode, rel)
+        target = attribute_removal.Target(dump, rel, raw, step, data, mode)
+        raw = target.remove(dump, step, verify)
+    return project_fields(dump, raw, draft, data, mode, rel)
+
+
+def patch_subsystem(raw, owner, cfg, prop, refs):
+    known = {f"{e.tag}.{e.text.strip()}" for e in cfg.findall("ChildObjects/*")
+             if e.tag in SUBSYSTEM_KINDS and e.text and e.text.strip()}
+    return patch_members(raw, owner, prop, refs, known)
+
+
+def patch_members(raw, owner, prop, refs, known=None):
+    content = owner.find("Properties/Content")
+    if (content is None or not prop or content.attrib or (content.text or "").strip()
+            or any(e.tag != "Item" or len(e) or not (e.text or "").strip() for e in content)):
+        raise ValueError("Неподдерживаемый формат состава")
+    if (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)
+            or len({r.casefold() for r in refs}) != len(refs)):
+        raise ValueError("Нужен список уникальных ссылок для состава")
+    base = prop["id"]
+    existing = [item.text.strip() for item in content]
+    added = set(refs) - set(existing)
+    if known is not None and added - known:
+        raise ValueError("Объект отсутствует в конфигурации или недоступен для включения в подсистему")
+    # 部分导出的引用可能是 UUID。原有条目直接复用原始字节，只有新增条目才生成 XML。
+    # 保留已有重复引用的相对位置；一个复选框控制该引用的全部原始条目。
+    selected = set(refs)
+    keep = [f"{base}.{i}" for i, ref in enumerate(existing) if ref in selected]
+    spans = _spans(raw, {base, *keep}, whole=True)
+    start, end = spans[base]
+    line = b"\r\n" if b"\r\n" in raw else b"\n"
+    indent = line + b"\t" * base.count(".")
+    items = [raw[slice(*spans[key])] for key in keep]
+    ns = "" if b"xmlns:xr=" in raw[:start] else ' xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"'
+    if b"xmlns:xsi=" not in raw[:start]:
+        ns += ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+    items.extend(f'<xr:Item{ns} xsi:type="xr:MDObjectRef">{escape(ref)}</xr:Item>'.encode()
+                 for ref in refs if ref in added)
+    replacement = b"<Content/>"
+    if items:
+        prefix = indent + b"\t"
+        replacement = b"<Content>" + prefix + prefix.join(items) + indent + b"</Content>"
+    return raw[:start] + replacement + raw[end:]
+
+
+def patch_type_state(raw, root, ref, mode, updates):
+    owner = root
+    for index in ref.split(".")[1:]:
+        owner = owner[int(index)]
+    internal = owner.find("InternalInfo")
+    state = ("<xr:PropertyState><xr:Property>Type</xr:Property>"
+             f"<xr:State>{mode}</xr:State></xr:PropertyState>") if mode != "Check" else ""
+    if internal is None:
+        return insert(raw, ref, formatted("<InternalInfo>" + state + "</InternalInfo>", ref.count(".") + 1),
+                      before=0) if state else raw
+    path = f"{ref}.{list(owner).index(internal)}"
+    for i, child in enumerate(internal):
+        if child.tag == "PropertyState" and child.findtext("Property") == "Type":
+            if not state and len(internal) == 1 and not internal.attrib:
+                updates[path] = "<InternalInfo/>"
+            else:
+                updates[f"{path}.{i}"] = state
+            return raw
+    return insert(raw, path, formatted(state, path.count(".") + 1), container="InternalInfo") if state else raw
+
+
+def project_fields(dump, raw, draft, data, mode, rel):
+    """Append in the preview so existing positional property IDs remain valid."""
+    if not isinstance(draft, dict):
+        raise ValueError("Некорректная структура изменений")
+    additions = draft.get("add", [])
+    types = draft.get("types", {})
+    if not isinstance(additions, list) or not isinstance(types, dict):
+        raise ValueError("Некорректная структура изменений")
+    nodes = inspect_xml(raw)["nodes"]
+    root = xml(raw)
+    owner = root[0]
+    if root.tag != "MetaDataObject" or owner.tag not in KINDS and owner.tag not in NESTED_TYPES:
+        raise ValueError("Требуется описание объекта конфигурации")
+    cfg = xml(dump.path("Configuration.xml"))[0]
+    data.annotate(nodes, mode)
+    writable = {n["id"] for n in nodes if n["support"]}
+    criterion = owner.tag == "FilterCriterion"
+    if "criterionContent" in draft or (criterion and types):
+        if not criterion or "0.0" not in writable or dump.external:
+            raise ValueError("Изменение критерия отбора недоступно")
+        owner_chain(dump, rel)
+        props = owner.find("Properties")
+        # 旧描述没有类型或组成时只追加缺失节点，避免已有属性的位置标识发生偏移。
+        missing = [f"<{key}/>" for key in ("Type", "Content") if props.find(key) is None]
+        if missing:
+            raw = insert(raw, "0.0." + str(list(owner).index(props)), "\n\t\t\t".join(missing))
+    parents = {"0.0": owner}
+
+    def container(parent, ref):
+        child = parent.find("ChildObjects")
+        if child is None:
+            raise ValueError("В описании объекта нет ChildObjects")
+        return child, ref + "." + str(list(parent).index(child))
+
+    if additions:
+        children, base = container(owner, "0.0")
+        for i, item in enumerate(children):
+            if item.tag in EMBEDDED:
+                parents[f"{base}.{i}"] = item
+    pending = {}
+    initial_properties = {}
+    for spec in additions:
+        if not isinstance(spec, dict):
+            raise ValueError("Неверное описание поля")
+        ref = spec.get("parent")
+        parent = parents.get(ref)
+        kind = spec.get("kind")
+        if parent is None or ref not in writable or kind not in EMBEDDED.get(parent.tag, []):
+            raise ValueError("Нельзя добавить такое поле в выбранный объект")
+        children, base = container(parent, ref)
+        name = validate_name(spec.get("name"))
+        reserved = {"ссылка", "пометкаудаления", "версияданных"} if parent.tag in SECTIONS else set()
+        if parent.tag == "TabularSection":
+            reserved.add("номерстроки")
+        if parent.tag in REGISTERS:
+            reserved.update(("регистратор", "номерстроки", "активность", "период", "виддвижения"))
+        if parent.tag in {"Document", "Task", "BusinessProcess"}:
+            reserved.update(("номер", "дата", "проведен"))
+        if parent.tag == "Catalog":
+            reserved.update(
+                ("код", "наименование", "родитель", "владелец", "этогруппа", "предопределенный")
+            )
+        if name.casefold() in reserved or any(
+            e.findtext("Properties/Name", "").casefold() == name.casefold() for e in children
+        ):
+            raise ValueError("Имя уже занято в этом объекте")
+        # A draft keeps its UUID across repeated preview requests and final save.
+        token = spec.get("token")
+        uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
+        content = fragment(spec, cfg, owner, uid, Path(rel).with_suffix("").parts[1::2] if rel else (),
+                           version=root.get("version", "2.20"), in_section=parent.tag == "TabularSection")
+        entry = xml(('<root xmlns:v8="v8" xmlns:xr="xr" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+                     + content + "</root>").encode())[0]
+        item_id = f"{base}.{len(children)}"
+        children.append(entry)
+        if spec.get("properties"):
+            initial_properties[item_id] = spec["properties"]
+        if kind in EMBEDDED:
+            parents[item_id] = entry
+            writable.add(item_id)
+        pending.setdefault(base, []).append(formatted(content, base.count(".") + 1))
+    for base, items in pending.items():
+        raw = insert(raw, base, ("\r\n" + "\t" * (base.count(".") + 1)).join(items))
+    if initial_properties:
+        changes = {}
+        for entry in inspect_xml(raw)["nodes"]:
+            if entry["id"] in initial_properties:
+                changes.update(property_changes(entry, initial_properties[entry["id"]]))
+        raw = patch_xml(raw, changes)
+    if types or "registers" in draft:
+        nodes = inspect_xml(raw)["nodes"]
+        data.annotate(nodes, mode)
+        by_id = {n["id"]: n for n in nodes}
+        updates = {}
+        type_states = {}
+        for ref, spec in types.items():
+            item = by_id.get(ref)
+            if not item or item["kind"] not in TYPED or not item["support"] or not isinstance(spec, dict):
+                raise ValueError("Тип недоступен для изменения")
+            prop = next((p for p in item["props"] if p["key"] == "Type"), None)
+            if not prop:
+                raise ValueError("У объекта нет свойства «Тип»")
+            numeric = item["kind"] == "Resource" and owner.tag != "InformationRegister"
+            if prop.get("adopted"):
+                updates[prop["id"]], type_states[ref] = adopted_description(spec, prop["types"], cfg, numeric)
+            else:
+                updates[prop["id"]] = typed(spec, cfg, numeric)
+        if "registers" in draft:
+            refs = draft["registers"]
+            if owner.tag != "Document" or not isinstance(refs, list) or len(set(refs)) != len(refs):
+                raise ValueError("Неверный список регистров")
+            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in REGISTERS}
+            if not set(refs) <= known:
+                raise ValueError("Регистр отсутствует в конфигурации")
+            prop = next((p for p in nodes[0]["props"] if p["key"] == "RegisterRecords"), None)
+            if not prop:
+                raise ValueError("В документе нет свойства «Движения»")
+            # 导出按寄存器 UUID 排序，与选择顺序和寄存器类型无关。
+            def register_uuid(ref):
+                path = object_path(*ref.split(".", 1))
+                return xml(dump.path(path))[0].get("uuid", "").lower()
+
+            items = "".join(f'<xr:Item xsi:type="xr:MDObjectRef">{escape(r)}</xr:Item>'
+                            for r in sorted(refs, key=register_uuid))
+            updates[prop["id"]] = "<RegisterRecords>" + items + "</RegisterRecords>"
+        # 先替换 Type，再补 InternalInfo，避免新增节点造成原始 XML 位置标识偏移。
+        spans = _spans(raw, updates, whole=True)
+        for ref, (start, end) in sorted(spans.items(), key=lambda pair: pair[1], reverse=True):
+            raw = raw[:start] + formatted(updates[ref], ref.count(".")).encode() + raw[end:]
+        if type_states:
+            root = xml(raw)
+            states = {}
+            for ref in sorted(type_states, key=len, reverse=True):
+                raw = patch_type_state(raw, root, ref, type_states[ref], states)
+            spans = _spans(raw, states, whole=True)
+            for ref, (start, end) in sorted(spans.items(), key=lambda pair: pair[1], reverse=True):
+                raw = raw[:start] + formatted(states[ref], ref.count(".")).encode() + raw[end:]
+    if criterion and (types or "criterionContent" in draft):
+        owner = xml(raw)[0]
+        refs = draft.get("criterionContent", [e.text for e in owner.findall("Properties/Content/Item")])
+        filter_criterion.validate(dump, cfg, owner, refs)
+        if "criterionContent" in draft:
+            prop = next(p for p in inspect_xml(raw)["nodes"][0]["props"] if p["key"] == "Content")
+            raw = patch_members(raw, owner, prop, refs)
+    if "subsystemContent" in draft:
+        if owner.tag != "Subsystem" or "0.0" not in writable or dump.external:
+            raise ValueError("Состав подсистемы недоступен для изменения")
+        prop = next((p for p in nodes[0]["props"] if p["key"] == "Content"), None)
+        raw = patch_subsystem(raw, owner, cfg, prop, draft["subsystemContent"])
+    if "forms" in draft:
+        if "Form" not in SEPARATE.get(owner.tag, ()) or "0.0" not in writable or dump.external:
+            raise ValueError("Настройки форм недоступны для изменения")
+        raw = managed_forms.patch_forms(raw, draft["forms"], owner_chain(dump, rel))
+    return raw

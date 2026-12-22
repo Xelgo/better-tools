@@ -1,0 +1,377 @@
+"""One debugger per desktop workspace. Only the listener consumes server events."""
+
+from contextlib import ExitStack
+from subprocess import TimeoutExpired
+from threading import Condition, Event, RLock, Thread
+from uuid import uuid4
+
+from debug_http import DebugHTTP, decode, values
+from debug_modules import Modules
+
+
+def target_info(node):
+    return {
+        "id": node.findtext("id"),
+        "kind": node.findtext("targetType", ""),
+        "user": node.findtext("userName", ""),
+        "number": node.findtext("seanceNo", ""),
+    }
+
+
+def matches(target, types, users):
+    return target["kind"] in types and (not users or target["user"].casefold() in users)
+
+
+class DebugSession:
+    def __init__(self, alias, app, projects, *, on_stop=None):
+        self.alias = alias
+        self.resources = ExitStack()
+        self.modules = Modules(app["owner"], projects)
+        self.client = None
+        self.application = app["base"]["name"]
+        self.on_stop = on_stop
+        self.lock = RLock()
+        self.calculated = Condition(self.lock)
+        self.pending = {}
+        self.done = Event()
+        self.targets = {}
+        self.connected = set()
+        self.excluded = set()
+        self.stops = {}
+        self.error = ""
+        self.monitor_error = ""
+        self.listener_error = ""
+        self.measure_id = ""
+        self.recording = False
+        self.rows = {}
+        self.version = 0
+
+    def start(self, server, settings, password):
+        try:
+            address = self.resources.enter_context(server)
+            self.http = DebugHTTP(address, self.alias)
+            self.http.attach(password)
+            # 仅在注册成功后才需要断开，先断开再释放本会话启动的服务器。
+            self.resources.callback(self.detach)
+            self.http.initial()
+            self.configure(settings)
+            if settings.get("measure"):
+                self.measure(True)
+            self.discover()
+            Thread(target=self.listen, daemon=True, name="1C debug events").start()
+            Thread(target=self.monitor, daemon=True, name="1C debug targets").start()
+            return address
+        except Exception:
+            self.close()
+            raise
+
+    def configure(self, settings):
+        types = settings["types"]
+        if not types or not all(isinstance(t, str) and t.isalnum() for t in types):
+            raise ValueError("Выберите типы предметов отладки")
+        users = {u.strip().casefold() for u in settings["users"] if u.strip()}
+        points = self.modules.points(settings["points"])
+        self.http.breakpoints(points)
+        self.http.errors(bool(settings["errors"]), settings["texts"])
+        # A type-only subscription must never attach another user's session.
+        self.http.auto([] if users else types)
+        self.types, self.users = types, users
+        self.settings = settings
+        excluded = [
+            uid for uid in self.connected if uid in self.targets and not self.accept(self.targets[uid])
+        ]
+        self.http.connect_targets(excluded, False)
+        for uid in excluded:
+            self.connected.discard(uid)
+            self.stops.pop(uid, None)
+
+    def accept(self, target):
+        return matches(target, self.types, self.users)
+
+    def discover(self):
+        items = self.http.send("getDbgTargets").findall("id")
+        available = {node.findtext("id"): target_info(node) for node in items}
+        self.targets = {uid: t for uid, t in available.items() if uid and self.accept(t)}
+        self.connected.intersection_update(available)
+        self.excluded.intersection_update(available)
+        for uid in self.stops.keys() - self.targets.keys():
+            self.stops.pop(uid)
+        pending = self.targets.keys() - self.connected - self.excluded
+        if pending:
+            self.http.connect_targets(pending, True)
+            self.connected.update(pending)
+
+    def monitor(self):
+        while not self.done.wait(0.35 if self.users else 2):
+            try:
+                with self.lock:
+                    if not self.active():
+                        return
+                    self.discover()
+                    self.monitor_error = ""
+            except ValueError as exc:
+                with self.lock:
+                    self.monitor_error = str(exc)
+
+    def listen(self):
+        while not self.done.is_set():
+            try:
+                reply = self.http.send("pingDebugUIParams")
+                with self.lock:
+                    if self.done.is_set():
+                        return
+                    self.listener_error = ""
+                    for event in reply.findall("result"):
+                        self.event(event)
+                if not len(reply):
+                    self.done.wait(0.08)
+            except (ValueError, OSError, AttributeError, KeyError, ArithmeticError) as exc:
+                if not self.done.is_set():
+                    with self.lock:
+                        self.listener_error = str(exc)
+                    self.done.wait(1)
+
+    def event(self, event):
+        command = event.findtext("cmdID")
+        if command == "exprEvaluated":
+            result = event.find("evalExprResBaseData")
+            ticket = result.findtext("expressionResultID")
+            if ticket in self.pending:
+                self.pending[ticket] = result
+                self.calculated.notify_all()
+            return
+        if command == "measureResultProcessing":
+            for report in event.findall("measure"):
+                self.report(report)
+            return
+        node = event.find("targetID")
+        if node is None:
+            return
+        target = target_info(node)
+        uid = target["id"]
+        if command == "targetQuit":
+            self.connected.discard(uid)
+            self.targets.pop(uid, None)
+            self.stops.pop(uid, None)
+            return
+        if uid in self.excluded or not self.accept(target):
+            if command in ("targetStarted", "callStackFormed"):
+                self.http.connect_targets([uid], False)
+            return
+        self.connected.add(uid)
+        self.targets[uid] = target
+        if command == "callStackFormed":
+            frames = []
+            for row in event.findall("callStack"):
+                module = row.find("moduleID")
+                frames.append(
+                    {
+                        "name": decode(row.findtext("presentation")),
+                        "line": int(row.findtext("lineNo", "0")),
+                        "path": self.modules.resolve(module) if module is not None else "",
+                    }
+                )
+            if frames:
+                # The wire stack starts at the caller. Evaluation levels count from the callee.
+                frames.reverse()
+                newly_stopped = uid not in self.stops
+                self.stops[uid] = {"id": str(uuid4()), "frames": frames, "error": ""}
+                if newly_stopped and self.on_stop:
+                    self.on_stop()
+        elif command in ("rteProcessing", "rteBPConditionProcessing"):
+            message = event.findtext(".//descr") or event.findtext(".//message", "Ошибка 1С")
+            if uid in self.stops:
+                self.stops[uid]["error"] = message
+            else:
+                self.error = message
+
+    def measure(self, enable):
+        if enable == self.recording:
+            return
+        uid = str(uuid4()) if enable else ""
+        self.http.measure(uid)
+        if enable:
+            self.measure_id = uid
+            self.rows.clear()
+            self.version += 1
+        self.recording = enable
+
+    def report(self, report):
+        if not self.measure_id or report.findtext("sessionID") != self.measure_id:
+            return
+        target = target_info(report.find("targetID"))
+        if not self.accept(target):
+            return
+        frequency = int(report.findtext("performanceFrequency", "0"))
+        if frequency <= 0:
+            return
+        for module in report.findall("moduleData"):
+            mid = module.find("moduleID")
+            path = self.modules.resolve(mid)
+            name = path or (mid.findtext("objectID", "") + " · " + mid.findtext("propertyID", ""))
+            lines = module.findall("lineInfo")
+            source = self.modules.source(path, {int(line.findtext("lineNo")) for line in lines})
+            for line in lines:
+                number = int(line.findtext("lineNo"))
+                key = (name, number, target["kind"])
+                row = self.rows.setdefault(
+                    key,
+                    {
+                        "name": name,
+                        "path": path,
+                        "line": number,
+                        "kind": target["kind"],
+                        "code": source.get(number, ""),
+                        "count": 0,
+                        "pure": 0,
+                        "total": 0,
+                        "calls": 0,
+                    },
+                )
+                row["count"] += int(line.findtext("frequency", "0"))
+                row["pure"] += int(line.findtext("pureDurability", "0")) / frequency
+                row["total"] += int(line.findtext("durability", "0")) / frequency
+                row["calls"] += int(line.findtext("serverCallSignal", "0"))
+        self.version += 1
+
+    def evaluate(self, uid, stop, frame, expression, path, view, offset):
+        # 1С может вернуть результат прямо в ответе или отдельным событием.
+        ticket = str(uuid4())
+        self.pending[ticket] = None
+        try:
+            result = self.http.evaluate(uid, frame, expression, path, ticket, view, offset)
+            if result is None:
+                self.calculated.wait_for(
+                    lambda: (
+                        self.pending[ticket] is not None
+                        or self.done.is_set()
+                        or self.stops.get(uid) is not stop
+                    ),
+                    timeout=6,
+                )
+                result = self.pending[ticket]
+            if self.done.is_set() or self.stops.get(uid) is not stop:
+                raise ValueError("Остановка уже неактуальна")
+            if result is None or result.findtext("expressionResultID") != ticket:
+                raise ValueError("Нет результата вычисления от 1С")
+            return values(result, expression, path, view, offset)
+        finally:
+            self.pending.pop(ticket)
+
+    def command(self, body):
+        with self.lock:
+            op = body["op"]
+            if op == "state" and not self.active():
+                return {}
+            if self.done.is_set() or (op != "state" and body.get("session") != self.http.uid):
+                raise ValueError("Сеанс отладки изменился")
+            if op == "terminate":
+                if not self.can_terminate():
+                    raise ValueError("У сеанса нет работающего клиента, запущенного отладчиком")
+                try:
+                    self.client.terminate()
+                    self.client.wait(timeout=5)
+                except (OSError, TimeoutExpired) as exc:
+                    raise ValueError("Не удалось завершить клиент 1С") from exc
+            if op in ("disconnect", "terminate"):
+                self.close()
+                return {}
+            if op == "configure":
+                self.configure(body["settings"])
+                self.discover()
+            elif op == "target":
+                uid = body["target"]
+                if uid not in self.targets:
+                    raise ValueError("Предмет отладки больше не доступен")
+                enable = body["enabled"] is True
+                self.http.connect_targets([uid], enable)
+                if enable:
+                    self.excluded.discard(uid)
+                    self.connected.add(uid)
+                else:
+                    self.excluded.add(uid)
+                    self.connected.discard(uid)
+                    self.stops.pop(uid, None)
+                    self.calculated.notify_all()
+            elif op == "points":
+                self.http.breakpoints(self.modules.points(body["points"]))
+                self.settings["points"] = body["points"]
+            elif op == "measure":
+                self.measure(body["enabled"] is True)
+            elif op in ("Step", "StepIn", "StepOut", "Continue", "evaluate", "modify"):
+                uid = body["target"]
+                stop = self.stops.get(uid)
+                if not stop or body.get("stop") != stop["id"]:
+                    raise ValueError("Остановка уже неактуальна")
+                if op in ("evaluate", "modify"):
+                    frame = body["frame"]
+                    if type(frame) is not int or not 0 <= frame < len(stop["frames"]):
+                        raise ValueError("Выберите кадр стека")
+                    expression = body.get("expression")
+                    path = body.get("path", [])
+                    if expression is not None and (not isinstance(expression, str) or not expression.strip()):
+                        raise ValueError("Укажите выражение BSL")
+                    if not isinstance(path, list) or any(
+                        not (isinstance(segment, str) and segment or type(segment) is int and segment >= 0)
+                        for segment in path
+                    ):
+                        raise ValueError("Недопустимый путь к значению")
+                    if op == "modify":
+                        new_expression = body.get("newExpression")
+                        if expression is None or not isinstance(new_expression, str) or not new_expression.strip():
+                            raise ValueError("Укажите выражение для нового значения")
+                        self.http.modify(uid, frame, expression, path, new_expression)
+                        return {"modified": True}
+                    view = body.get("view", "context" if expression is None else "none")
+                    offset = body.get("offset", 0)
+                    if view not in ("none", "context", "collection", "enum") or type(offset) is not int or offset < 0:
+                        raise ValueError("Недопустимый режим просмотра значения")
+                    if expression is None and (path or view != "context"):
+                        raise ValueError("Укажите выражение BSL")
+                    return self.evaluate(uid, stop, frame, expression, path, view, offset)
+                self.http.step(uid, op)
+                self.error = ""
+                self.stops.pop(uid)
+                self.calculated.notify_all()
+            elif op != "state":
+                raise ValueError("Неизвестная команда отладчика")
+            result = {
+                "session": self.http.uid,
+                "address": self.http.address,
+                "application": self.application,
+                "targets": [dict(t, connected=uid in self.connected) for uid, t in self.targets.items()],
+                "stops": dict(self.stops),
+                "error": self.listener_error or self.monitor_error or self.error,
+                "recording": self.recording,
+                "canTerminate": self.can_terminate(),
+                "version": self.version,
+            }
+            if body.get("version") != self.version or body.get("session") != self.http.uid:
+                result["rows"] = [dict(row) for row in self.rows.values()]
+            if body.get("session") != self.http.uid:
+                result["settings"] = self.settings.copy()
+            return result
+
+    def can_terminate(self):
+        return self.client is not None and self.client.poll() is None
+
+    def active(self):
+        # 客户端可能在界面停止轮询后退出。新会话也要等上一个会话释放完毕。
+        with self.lock:
+            if self.client is not None and self.client.poll() is not None:
+                self.close()
+            return not self.done.is_set()
+
+    def detach(self):
+        try:
+            self.http.send("detachDebugUI")
+        except ValueError:
+            pass
+
+    def close(self):
+        with self.lock:
+            if self.done.is_set():
+                return
+            self.done.set()
+            self.calculated.notify_all()
+            self.resources.close()

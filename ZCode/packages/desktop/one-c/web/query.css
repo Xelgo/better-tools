@@ -1,0 +1,775 @@
+#bslStatus {
+  color: var(--muted);
+  margin-right: 12px;
+  white-space: nowrap;
+}
+#bslStatus:before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--dirty);
+}
+#bslStatus[data-state="ready"]:before {
+  background: var(--green);
+}
+#queryDialog {
+  width: min(1270px, 96vw);
+  height: min(860px, 93vh);
+  min-height: 380px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 75px #071b392b;
+  padding: 0;
+  color: var(--fg);
+  background: var(--bg);
+  font-size: var(--control);
+  overflow: hidden;
+}
+#queryDialog[open],
+.qcol {
+  display: flex;
+  flex-direction: column;
+}
+#queryDialog::backdrop {
+  background: #0b1d3659;
+}
+#queryDialog :is(input:not([type="checkbox"]), select, textarea) {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  min-width: 0;
+  padding: 5px 8px;
+  font: inherit;
+}
+#queryDialog :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid var(--accent);
+}
+#queryDialog label,
+.qbar,
+.qline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.qbar {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  min-height: 38px;
+  white-space: nowrap;
+}
+.qbar b,
+.qbar strong {
+  font-weight: 600;
+}
+.qbar button {
+  padding: 5px;
+  color: var(--accent);
+}
+.qtitle {
+  font-size: 1rem;
+  height: 48px;
+  gap: 10px;
+}
+.qtitle svg,
+.qcol .qlist svg {
+  color: var(--accent);
+}
+#querySourceFile,
+#queryHint,
+#queryMessage,
+.qempty,
+.qline small {
+  font-size: var(--caption);
+  color: var(--muted);
+}
+#querySourceFile,
+#queryMessage,
+.qline small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#queryTabs {
+  padding: 0 14px;
+  gap: 10px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#queryTabs button {
+  padding: 10px 6px;
+  border-radius: 0;
+  color: var(--muted);
+  height: 40px;
+}
+#queryTabs button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+#queryTabs input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+#queryTop {
+  width: 72px;
+}
+#queryVisual {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.qpage {
+  display: grid;
+  grid-template-columns: 27% 29% 44%;
+  min-height: 0;
+  flex: 1;
+}
+.qcol {
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+.qcol:last-child {
+  border: none;
+}
+.qcol .qbar,
+.qcodebar,
+.qsingle > .qbar:first-child {
+  background: var(--sidebg);
+}
+.qcol .qbar {
+  height: 40px;
+}
+#querySearch {
+  margin: 8px 10px 4px;
+}
+.qlist,
+.qsingle {
+  overflow: auto;
+  scrollbar-width: thin;
+  min-height: 0;
+  padding: 5px 6px;
+  flex: 1;
+}
+#queryTables {
+  flex: 0 1 28%;
+  border-bottom: 1px solid var(--line);
+  min-height: 44px;
+}
+.qsingle {
+  display: block;
+  padding: 0;
+}
+.qlist > button,
+.qlist summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 100%;
+  width: max-content;
+  color: var(--fg);
+  padding: 5px 7px;
+  text-align: left;
+}
+.qlist > button.chosen {
+  background: var(--active);
+  color: var(--accent);
+}
+.qlist summary {
+  cursor: pointer;
+  list-style: none;
+}
+.qlist summary:hover {
+  background: var(--hover);
+}
+.qlist details[open] summary svg:first-child {
+  transform: rotate(90deg);
+}
+.qlist details > button {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  padding: 5px 8px 5px 28px;
+  color: var(--fg);
+}
+.qlist details > button.chosen {
+  background: var(--active);
+}
+.qempty {
+  padding: 14px 12px;
+  line-height: 1.55;
+}
+.qline {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.qline button {
+  padding: 4px;
+}
+.qline span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.qline input {
+  flex: 1;
+  width: 0;
+}
+.qline .expr {
+  flex: 1.65;
+}
+.qline input.alias {
+  max-width: 28%;
+}
+.qline .buttons {
+  display: flex;
+  gap: 1px;
+}
+.qsingle .qline,
+.qcondition {
+  padding: 10px 16px;
+}
+.qsingle .qline span {
+  flex: 0 1 28%;
+}
+.qcondition :is(input, select:first-child) {
+  flex: 1;
+}
+#queryDialog .qsingle > label {
+  display: block;
+  padding: 8px 16px;
+  color: var(--accent);
+  font-weight: 600;
+}
+#queryDialog .qsingle textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  height: 76px;
+  resize: vertical;
+  font:
+    1rem Consolas,
+    monospace;
+}
+#queryDialog #queryText {
+  resize: none;
+  flex: 0 1 25%;
+  min-height: 66px;
+  border: 0;
+  border-radius: 0;
+  padding: 10px 15px;
+  font:
+    1rem/1.45 Consolas,
+    monospace;
+  color: var(--fg);
+  tab-size: 4;
+  white-space: pre;
+}
+#queryDialog.expanded :is(#queryVisual, #queryTabs) {
+  display: none;
+}
+#queryDialog.expanded #queryText {
+  flex: 1;
+}
+.qcodebar {
+  border-top: 1px solid var(--line);
+}
+#queryMessage {
+  margin-left: 12px;
+}
+.qbottom {
+  border-top: 1px solid var(--line);
+  padding: 9px 16px;
+  border-bottom: 0;
+}
+.qbottom button {
+  padding: 7px 14px;
+}
+#queryApply {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+#queryApply:disabled {
+  opacity: 0.45;
+}
+#queryDialog {
+  width: min(1560px, 96vw);
+  height: min(980px, 94vh);
+}
+#queryDialog [hidden] {
+  display: none !important;
+}
+#queryWorkspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+#queryVisual {
+  min-width: 0;
+}
+#queryRail {
+  display: flex;
+  flex-direction: column;
+  order: 1;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#queryRail button {
+  writing-mode: vertical-rl;
+  padding: 12px 6px;
+  min-height: max-content;
+}
+#queryBranches {
+  overflow: auto;
+}
+#queryDialog.expanded :is(#queryWorkspace, #queryBranches, #queryNext, #queryBack) {
+  display: none;
+}
+#queryDialog .chosen {
+  color: var(--accent);
+  background: var(--active);
+}
+#queryDialog .drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+#queryDialog #queryText {
+  flex-basis: 18%;
+}
+#queryDialog.expanded #queryText {
+  flex: 1;
+}
+#queryTabs {
+  gap: 6px;
+}
+.qpage {
+  grid-template-columns: minmax(0, 30fr) 32px minmax(0, 31fr) 32px minmax(0, 39fr);
+}
+.qcol .qbar {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 4px 8px;
+}
+.qtransfer {
+  display: flex;
+  flex-direction: column;
+  padding: 48px 3px 0;
+  gap: 6px;
+  border-right: 1px solid var(--line);
+  background: var(--sidebg);
+}
+.qtransfer button {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--accent);
+  height: 24px;
+  font-size: 17px;
+}
+#queryDialog button:hover:enabled {
+  background: var(--hover);
+  color: var(--accent);
+}
+.qline span {
+  min-width: 0;
+}
+#queryDialog .qline input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+#queryTables > button {
+  width: 100%;
+  white-space: nowrap;
+}
+#queryTables small {
+  margin-left: auto;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#querySelected .qline {
+  padding: 2px 4px;
+  gap: 4px;
+}
+#querySelected .qline:not(:focus-within, :hover) :is(.alias, small, .buttons) {
+  display: none;
+}
+#querySelected .qline input {
+  padding: 3px;
+  border-color: transparent;
+  background: transparent;
+  text-overflow: ellipsis;
+}
+#querySelected .qline:hover input,
+#querySelected .qline:focus-within input {
+  background: var(--bg);
+  border-color: var(--line);
+}
+#querySelected .qline:not(:focus-within, :hover)::before {
+  content: "–";
+  padding: 0 3px 0 5px;
+  color: var(--accent);
+}
+.predicate select[aria-label="Левое выражение"] {
+  flex: 1;
+  min-width: 95px;
+}
+.predicate select[aria-label="Сравнение"] {
+  width: 100px;
+}
+.predicate label {
+  color: var(--muted);
+}
+.joinPair label {
+  white-space: nowrap;
+}
+.builderField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+.builderField button {
+  flex: 1;
+  text-align: left;
+}
+.builderField input:not([type="checkbox"]) {
+  min-width: 60px;
+}
+#queryDialog .qline input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.qref {
+  display: flex;
+  align-items: center;
+}
+.qref button {
+  padding: 5px 7px;
+  white-space: nowrap;
+}
+.qref button:first-child {
+  font-size: 17px;
+  line-height: 15px;
+  color: var(--accent);
+}
+.qref button:nth-child(2) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  text-align: left;
+  gap: 6px;
+}
+.qnested {
+  margin-left: 15px;
+  border-left: 1px solid var(--line);
+  overflow: visible;
+}
+#queryGroups {
+  display: flex;
+  flex-direction: column;
+  min-height: 85%;
+  height: 100%;
+}
+#queryGroups > .dual {
+  flex: 1;
+  min-height: 370px;
+}
+#queryGroups > .dual > .qlist {
+  flex: 0 0 36%;
+  border-right: 1px solid var(--line);
+}
+.qgroupRight {
+  display: grid;
+  grid-template-rows: 3fr 2fr;
+  flex: 1;
+  min-width: 0;
+}
+.qgroupRight .dual {
+  min-height: 0;
+}
+#queryGroups .qline {
+  padding: 3px 6px;
+}
+#queryGroups .qline select {
+  padding: 3px;
+}
+#queryGroups .qline span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.joinPair select[aria-label="Сравнение"] {
+  flex: 0 0 62px;
+}
+.qsingle .qline {
+  padding: 6px 10px;
+}
+.qsingle .qline span {
+  flex: 1;
+}
+.qline select {
+  max-width: 42%;
+}
+.joinPair select {
+  flex: 1;
+}
+.joinSuggestions {
+  flex-wrap: wrap;
+  color: var(--accent);
+}
+.joinRow {
+  border-bottom: 6px solid var(--sidebg);
+}
+.qsettings {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+}
+.qsettings fieldset {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-width: 225px;
+}
+.qsettings legend {
+  font-weight: 600;
+  color: var(--accent);
+}
+.qsettings label {
+  min-height: 27px;
+}
+#queryModes {
+  flex: 1;
+}
+#queryModes input:not([type="radio"]) {
+  width: 100%;
+  margin-top: 6px;
+}
+#queryDialog :is(input[type="radio"], input[type="checkbox"]) {
+  accent-color: var(--accent);
+}
+.qsingle:is(#queryUnion, #queryIndex, #queryBatch, #queryReport, [data-section="where"]),
+.dual {
+  display: flex;
+  min-width: 0;
+}
+.dual {
+  flex: 1;
+  min-height: 210px;
+}
+#queryReport {
+  flex-direction: column;
+}
+#queryLocks .dual {
+  height: 310px;
+}
+.dual .qcol {
+  flex: 1;
+}
+.dual .qline > button,
+.qpanel .qline > button {
+  flex: 1;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.qpanel {
+  min-width: 265px;
+}
+.qpanel .qline {
+  white-space: nowrap;
+}
+.qpanel .qbar {
+  min-height: 42px;
+}
+.qpanel .buttons {
+  display: flex;
+}
+#queryBatch .qpanel {
+  width: 100%;
+}
+#queryUnion table {
+  width: 100%;
+  border-collapse: collapse;
+}
+#queryUnion :is(th, td) {
+  text-align: left;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  padding: 4px;
+}
+#queryUnion th {
+  background: var(--sidebg);
+  padding: 8px;
+}
+#queryUnion td input {
+  width: 100%;
+  min-width: 145px;
+  border-color: transparent;
+}
+#queryUnion td:first-child input {
+  font-weight: bold;
+  color: var(--accent);
+}
+#queryUnion td:last-child {
+  width: 92px;
+}
+#queryWhereFields {
+  flex: 0 0 24%;
+  border-right: 1px solid var(--line);
+}
+#queryWhereFields details {
+  padding: 0;
+}
+.qcriteria {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.qcriteria > label {
+  display: block !important;
+  padding: 12px;
+}
+.qcriteria .qbar,
+#queryReport .qbar,
+#queryGroups .qbar {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#querySub {
+  width: min(640px, 85vw);
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 20px 70px #10203033;
+}
+#querySub::backdrop {
+  background: #0b1d3640;
+}
+#querySub textarea,
+#querySub select {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+#querySub > b {
+  display: block;
+  margin-top: 12px;
+}
+#querySub .qbar {
+  white-space: normal;
+}
+#querySub .qbar:last-child {
+  border: 0;
+}
+.queryHints {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(380px, 94vw);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 8px 28px #071b3930;
+  font-size: var(--control);
+}
+.queryHints .qbar,
+.qhDetail {
+  background: var(--sidebg);
+}
+.queryHints small,
+.qhList summary {
+  color: var(--muted);
+  font-size: var(--caption);
+}
+.qhFilters {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+}
+.qhFilters button {
+  flex: 1;
+  padding: 5px 6px;
+  font-size: var(--caption);
+}
+.qhFilters button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--active);
+  font-weight: 600;
+}
+.qhList {
+  overflow: auto;
+  scrollbar-width: thin;
+  max-height: min(255px, 30vh);
+  overscroll-behavior: contain;
+}
+.qhList summary {
+  cursor: pointer;
+  padding: 6px 10px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.qhList button {
+  width: 100%;
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+  padding: 5px 10px 5px 26px;
+}
+.qhList button svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 4px 0 -18px;
+  vertical-align: middle;
+}
+.qhList button[aria-selected="true"] {
+  color: var(--accent);
+  background: var(--active);
+}
+.qhSignature, .qhDetail {
+  font-family: Consolas, monospace;
+  border-top: 1px solid var(--line);
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.qhSignature strong {
+  color: var(--accent);
+}
+@media (max-width: 1100px) {
+  #queryHint {
+    display: none;
+  }
+  .qline {
+    gap: 3px;
+    padding: 4px;
+  }
+  .qline .buttons button {
+    padding: 2px;
+  }
+  .qbar {
+    padding: 4px 6px;
+  }
+}
+@media (max-height: 640px) {
+  #queryDialog .qbar {
+    min-height: 30px;
+    height: 32px;
+  }
+  #queryDialog #queryText {
+    flex-basis: 18%;
+  }
+}

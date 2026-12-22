@@ -1,0 +1,117 @@
+"""1C module paths relative to Ext. Empty modules may be omitted by Designer."""
+from pathlib import Path
+
+ROOT_MODULES = {f"Ext/{slot}.bsl": slot for slot in (
+    "OrdinaryApplicationModule", "ManagedApplicationModule", "SessionModule", "ExternalConnectionModule",
+)}
+PAIRS = ("ObjectModule", "ManagerModule")
+SLOTS = {
+    **dict.fromkeys(("Catalog", "Document", "Report", "DataProcessor", "BusinessProcess", "Task",
+                     "ExchangePlan", "ChartOfAccounts", "ChartOfCharacteristicTypes", "ChartOfCalculationTypes"), PAIRS),
+    **dict.fromkeys(("InformationRegister", "AccumulationRegister", "CalculationRegister", "AccountingRegister"),
+                    ("RecordSetModule", "ManagerModule")),
+    **dict.fromkeys(("Enum", "DocumentJournal", "FilterCriterion", "SettingsStorage"), ("ManagerModule",)),
+    **dict.fromkeys(("HTTPService", "WebService", "CommonModule", "Bot", "IntegrationService", "WebSocketClient"), ("Module",)),
+    "Constant": ("ValueManagerModule", "ManagerModule"),
+    "Sequence": ("RecordSetModule",),
+    "Recalculation": ("RecordSetModule",),
+    "CommonCommand": ("CommandModule",),
+    "Command": ("CommandModule",),
+    "CommonForm": ("Form/Module",),
+    "Form": ("Form/Module",),
+}
+
+
+def module_owner(dump, rel):
+    """Resolve a module only under a registered owner, including inline commands."""
+    from creation import owner_chain, validate_name
+    from metadata import xml, plural
+
+    parts = Path(rel).parts
+    if dump.external or len(parts) < 4 or rel != Path(rel).as_posix() or not rel.endswith(".bsl"):
+        raise ValueError("Недопустимый путь модуля")
+    depth = 3 if parts[-3:] == ("Ext","Form","Module.bsl") else 2
+    if parts[-depth] != "Ext":
+        raise ValueError("Ожидается модуль в Ext")
+    owner = parts[:-depth]
+    stem = "/".join(parts[1-depth:])[:-4]
+    inline = len(owner) >= 4 and owner[-2] == "Commands"
+    base = "/".join(owner[:-2] if inline else owner) + ".xml"
+    owner_chain(dump, base)
+    descriptor = dump.path(base)
+    obj = xml(descriptor)[0]
+    if descriptor != dump.root / base or plural(obj.tag) != Path(base).parent.name or obj.findtext("Properties/Name") != descriptor.stem:
+        raise ValueError("Неверный владелец модуля")
+    kind = obj.tag
+    name = None
+    if inline:
+        name = validate_name(owner[-1])
+        if not any(c.findtext("Properties/Name") == name for c in obj.findall("ChildObjects/Command")):
+            raise ValueError("Команда отсутствует")
+        kind = "Command"
+    if stem not in SLOTS.get(kind, ()) or dump.path(rel) != dump.root / rel:
+        raise ValueError("У этого объекта нет такого модуля")
+    return base, obj, name
+
+
+def missing(dump, rel):
+    _, obj, _ = module_owner(dump, rel)
+    return "missing:" + str(obj.get("uuid"))
+
+
+# The installed 1C 8.3.27.2214 syntax assistant supplies module types, RU/EN names and parameters.
+def _registry():
+    import json
+    from metadata import plural
+    source=json.loads(Path(__file__).with_name("module_signatures.json").read_text(encoding="utf8"))
+    events=[dict(name=name,args=args,alias=alias) for name,args,alias in source["signatures"]]
+    result={}
+    for kind, modules in SLOTS.items():
+        for stem in modules:
+            owner=kind+stem.removesuffix("Module")
+            result[(plural(kind),stem+".bsl")]=[events[i] for i in source["owners"].get(owner,())]
+    return result
+
+
+REGISTRY = _registry()
+
+
+def events(rel):
+    parts=Path(rel).parts
+    if len(parts)<4 or parts[-2]!="Ext":
+        return []
+    return REGISTRY.get((parts[-4],parts[-1]), [])
+
+
+def filter_diagnostics(rel, text, items, dump):
+    import re
+    from metadata import xml
+    if not any(d.get("code")=="UnusedLocalMethod" for d in items):
+        return items
+    callbacks={name.casefold():len(row["args"].split(",")) if row["args"] else 0
+               for row in events(rel) for name in (row["name"],row["alias"])}
+    if Path(rel).parts[-3:]==("Ext","Form","Module.bsl"):
+        form=Path(rel).parent.with_suffix(".xml")
+        try:
+            root=xml(dump.path(form.as_posix()))
+            for tag in ("Events/Event","Commands/Command/Action"):
+                for event in root.findall(".//"+tag):
+                    if event.text:
+                        callbacks[event.text.strip().casefold()]=None
+        except (ValueError,OSError,SyntaxError):
+            pass
+    if not callbacks:
+        return items
+    lines=text.splitlines()
+    def is_callback(item):
+        if item.get("code")!="UnusedLocalMethod":
+            return False
+        n=item["range"]["start"]["line"]
+        declaration=" ".join(line.split("//",1)[0] for line in lines[n:n+20])
+        match=re.match(r"\s*(?:Процедура|Procedure)\s+(\w+)\s*\(([^()]*)\)",declaration,re.I)
+        if not match or match[1].casefold() not in callbacks:
+            return False
+        count=callbacks[match[1].casefold()]
+        return count is None or count==(len(match[2].split(",")) if match[2].strip() else 0)
+    return [item for item in items if not is_callback(item)]
+

@@ -1,0 +1,311 @@
+.dbgPanel .dockTab {
+  flex-shrink: 0;
+}
+.dbgPanel .dockTabs {
+  max-width: calc(100% - 58px);
+}
+#perspective {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding-inline: 7px;
+  border-inline: 1px solid var(--line);
+}
+#perspective button {
+  padding: 5px;
+  color: var(--fg);
+}
+#perspective svg {
+  width: 20px;
+  height: 20px;
+}
+#perspective [aria-pressed="true"] {
+  background: var(--active);
+  box-shadow: inset 0 -2px var(--accent);
+}
+#perspective [value="debug"] {
+  color: color-mix(in srgb, var(--green) 60%, var(--fg));
+}
+#dbgMenu {
+  margin: 0;
+  inset: auto;
+  padding: 4px;
+  max-height: calc(100vh - 56px);
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: 0 5px 20px #0002;
+}
+#dbgMenu button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  color: inherit;
+}
+#dbgMenu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 3px;
+}
+#dbgMenu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#toggleDebug {
+  min-width: 0;
+  max-width: 22vw;
+}
+#toggleDebug.paused,
+#dbgMenu #dbgMeasure.recording {
+  color: var(--tree-rose);
+}
+#dbgWatch,
+.dbgInfo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.dbgBody button {
+  white-space: nowrap;
+  padding: 3px 7px;
+}
+.dbgInfo label {
+  white-space: nowrap;
+}
+#dbgStatus,
+.dbgInfo,
+.dbgEmpty {
+  color: var(--muted);
+}
+#dbgStatus {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  margin: 0;
+}
+#dbgStatus.warning,
+.dbgBody .warning {
+  color: var(--tree-rose);
+}
+.dbgEmpty {
+  margin: 15px;
+}
+.dbgBody {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.dbgBody table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 13px;
+}
+.dbgBody tr:hover {
+  background: var(--hover);
+}
+.dbgBody .dbgSelected {
+  background: var(--active);
+}
+.dbgBody .dbgName {
+  padding-inline-start: calc(7px + min(8em, var(--dbg-depth) * 12px));
+}
+.dbgName button {
+  margin-inline-end: 3px;
+  color: var(--accent);
+}
+.dbgRowActions {
+  white-space: nowrap;
+}
+[data-debug="watch"] tr[data-value-row],
+[data-debug="locals"] tr[data-value-row] {
+  cursor: default;
+}
+[data-debug="collections"] .dbgInfo {
+  position: sticky;
+  left: 0;
+}
+[data-debug="collections"] :is(th, td) {
+  min-width: 3em;
+}
+[data-debug="collections"] [data-collection-more] {
+  margin: 6px 10px;
+}
+.dbgEdit {
+  display: grid;
+  gap: 6px;
+}
+.dbgEdit textarea {
+  resize: vertical;
+  padding: 6px 8px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.dbgFullValue {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#dbgPrint table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  text-align: left;
+}
+#dbgPrint :is(td, th) {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media print {
+  body:has(#wsDialog[open] #dbgPrint) {
+    height: auto;
+    overflow: visible;
+    background: white;
+    color: black;
+    display: block;
+  }
+  body:has(#wsDialog[open] #dbgPrint) > :not(#wsDialog),
+  #wsDialog:has(#dbgPrint) :is(.wsBar, .wsFoot, #wsError),
+  #wsDialog:has(#dbgPrint)::backdrop {
+    display: none;
+  }
+  #wsDialog[open]:has(#dbgPrint),
+  #wsDialog[open]:has(#dbgPrint) #wsFields {
+    position: static;
+    width: auto;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    box-shadow: none;
+    border: none;
+    background: white;
+    color: black;
+  }
+  #dbgPrint :is(td, th) {
+    border-color: #777;
+  }
+}
+.dbgBody :is(td, th) {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 10px;
+  max-width: 48vw;
+  overflow-wrap: anywhere;
+}
+.dbgBody th {
+  position: sticky;
+  top: 0;
+  background: var(--sidebg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dbgBody tr[data-line] td {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dbgBody tr[data-line] td:is(:first-child, :nth-child(3)) {
+  min-width: 14em;
+  max-width: 34em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dbgBody tr[data-line] button {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dbgBody .dbgLink {
+  padding-inline: 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  user-select: text;
+}
+.dbgBody .dbgLink:disabled {
+  color: var(--fg);
+  opacity: 1;
+}
+.dbgBody td,
+.dbgInfo {
+  user-select: text;
+}
+#dbgWatch input {
+  flex: 1;
+  min-width: 0;
+}
+.dbgBody [data-condition] {
+  width: 100%;
+  min-width: 10em;
+}
+.dbgFields {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+}
+.dbgFields fieldset {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  min-width: 0;
+}
+.dbgFields fieldset div {
+  max-height: min(20vh, 160px);
+  overflow: auto;
+}
+.dbgFields label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 2px;
+}
+.dbgFields label:has(input:not([type])) {
+  display: grid;
+}
+.dbgFields input:not([type]),
+#dbgWatch input,
+.dbgBody input:not([type]) {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: 4px;
+}
+.dbgDot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 8px;
+  background: #e33b41;
+}
+.dbgDot.blue {
+  background: #267bf3;
+}
+.monaco-editor .dbgPlain {
+  background: radial-gradient(circle, #e33b41 39%, transparent 43%) center no-repeat;
+}
+.monaco-editor .dbgConditional {
+  background: radial-gradient(circle, #267bf3 39%, transparent 43%) center no-repeat;
+}
+.monaco-editor .dbgOff {
+  opacity: 0.38;
+}
+.monaco-editor .dbgCurrent {
+  background: #ffcc3845;
+}
+.monaco-editor .dbgArrow {
+  border-left: 4px solid #e7a219;
+}

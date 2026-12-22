@@ -1,0 +1,810 @@
+// 1C 的格式化字符串用 </> 逐层结束样式，不是 HTML。预览链接只参与控件选择。
+function renderFormattedTitle(caption, text, cssColor) {
+  caption.classList.add("formattedTitle");
+  let parent = caption;
+  let start = 0;
+  const tags =
+    /<(\/|b|i|u|font|fontsize|color|bgcolor|link|fontstyle|colorstyle|bgcolorstyle)(?:\s([^<>]*))?>/gi;
+  for (const match of text.matchAll(tags)) {
+    const tag = match[1].toLowerCase();
+    const value = match[2]?.trim() || "";
+    if (match.index > start) parent.append(text.slice(start, match.index));
+    start = match.index + match[0].length;
+    if (tag === "/") {
+      if (parent !== caption) parent = parent.parentElement;
+      continue;
+    }
+    // 命名样式引用也占一层，未解析时继承外层样式，避免 </> 提前关闭链接。
+    const span = document.createElement("span");
+    if (tag === "link") {
+      span.className = "form-link";
+      span.title = value;
+    } else if (tag === "font") span.style.fontFamily = value;
+    else if (tag === "fontsize" && Number(value) > 0) span.style.fontSize = Number(value) + "pt";
+    else if (tag === "color" || tag === "colorstyle")
+      span.style.color = cssColor(value) || (tag === "color" ? value : "");
+    else if (tag === "bgcolor" || tag === "bgcolorstyle")
+      span.style.backgroundColor = cssColor(value) || (tag === "bgcolor" ? value : "");
+    else if (tag === "b") span.style.fontWeight = "bold";
+    else if (tag === "i") span.style.fontStyle = "italic";
+    else if (tag === "u") span.style.textDecoration = "underline";
+    parent.append(span);
+    parent = span;
+  }
+  if (start < text.length) parent.append(text.slice(start));
+}
+
+window.renderForm = function renderForm(root, n, state = {}, fields = []) {
+  state.pages ??= {};
+  state.openMenus ??= {};
+  const pageSelectors = new Map();
+  const controls = new Map();
+  const owner = n.kind === "Form" ? n.parent?.parent : n;
+  const captions = {
+    Number: "Номер",
+    Date: "Дата",
+    Description: "Наименование",
+    Code: "Код",
+    Ref: "Ссылка",
+    Presentation: "Представление",
+    LineNumber: "N",
+    DeletionMark: "Пометка удаления",
+    Posted: "Проведён",
+    Parent: "Родитель",
+    Owner: "Владелец",
+    Add: "Добавить",
+    Create: "Создать",
+    Change: "Изменить",
+    Delete: "Удалить",
+    MoveUp: "Вверх",
+    MoveDown: "Вниз",
+    Copy: "Скопировать",
+    Refresh: "Обновить",
+    Find: "Найти",
+    Close: "Закрыть",
+    Select: "Выбрать",
+    WriteAndClose: "Записать и закрыть",
+    Cancel: "Отмена",
+    Help: "Справка",
+    ShowInList: "Показать в списке",
+    PostAndClose: "Провести и закрыть",
+    Post: "Провести",
+    Save: "Записать",
+    Write: "Записать",
+    SaveAndClose: "Записать и закрыть",
+  };
+  const attributes = new Map();
+  function indexAttributes(parent, prefix) {
+    for (const section of parent?.children || []) {
+      if (!["Attribute", "TabularSection", "Resource", "Dimension", "StandardAttribute"].includes(section.type))
+        continue;
+      for (const field of section.children) {
+        const key = prefix + "." + (field.dataName || field.label);
+        attributes.set(key, field);
+        if (field.kind === "TabularSection") {
+          attributes.set(key + ".LineNumber", { synonym: captions.LineNumber });
+          indexAttributes(field, key);
+        }
+      }
+    }
+  }
+  const main = fields.find((field) => field.main);
+  for (const field of fields) {
+    if (field.owner) indexAttributes(field.owner, field.name);
+  }
+  if (main?.owner) {
+    for (const [key, field] of Object.entries(root.standard || {}))
+      attributes.set(main.name + "." + key, {...attributes.get(main.name + "." + key), ...field});
+  }
+  for (const [key, synonym] of Object.entries(root.columnTitles || {}))
+    attributes.set(key, { synonym });
+  state.sections ??= {};
+  for (const field of fields) attributes.set(field.name, field);
+  const documentForm = main?.dataType?.startsWith("ДокументОбъект.");
+  const catalogForm = main?.dataType?.startsWith("СправочникОбъект.");
+  const cssColor = ref => window.oneCColors.css(ref, root.styleColors);
+  function paintColors(el, x) {
+    if (x.BackColor) el.style.background = cssColor(x.BackColor);
+    if (x.TextColor) el.style.color = cssColor(x.TextColor);
+    if (x.BorderColor) el.style.borderColor = cssColor(x.BorderColor);
+  }
+  function paintTitle(el, x) {
+    const text = cssColor(x.TitleTextColor);
+    const back = cssColor(x.TitleBackColor);
+    if (text) el.style.color = text;
+    if (back) el.style.background = back;
+  }
+  function paintCaption(el, x) {
+    paintColors(el, x);
+    paintTitle(el, x);
+  }
+  function bind(el, x) {
+    if (x.ref) {
+      controls.set(x.ref, el);
+      el.dataset.control = x.ref;
+      if (active?.mode === "form" && active.byId?.get(x.ref)?.orderGroup) el.draggable = true;
+    }
+    el.title = [x.name, x.data].filter(Boolean).join(" · ");
+    if (x.Enabled === "false") el.classList.add("disabled-control");
+    return el;
+  }
+  const make = (cls, text) => {
+    const e = document.createElement("div");
+    e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  };
+  function words(s) {
+    return s
+      .replace(/([а-яёa-z0-9])([А-ЯЁA-Z])(?=[а-яёa-z])/g, (_, a, b) => a + " " + b.toLowerCase())
+      .replace(/([а-яёa-z0-9])([А-ЯЁA-Z])/g, "$1 $2")
+      .replace(/([А-ЯЁA-Z]+)([А-ЯЁA-Z][а-яёa-z])/g, "$1 $2");
+  }
+  function title(x) {
+    if (x.title) return x.title;
+    if (x.kind === "Button")
+      return standardCommand(x) && Object.hasOwn(captions, x.cmd) ? captions[x.cmd] : words(x.cmd && x.cmd !== "0" ? x.cmd : x.name);
+    const field = attributes.get(x.data);
+    if (field?.synonym) return field.synonym;
+    const key = x.data?.split(".").pop();
+    if (main?.owner && x.data === main.name + "." + key &&
+        (Object.hasOwn(root.standard || {}, key) || ["Code", "Description", "Date", "Number", "Ref", "Parent", "Owner", "Posted", "DeletionMark"].includes(key)))
+      return captions[key] || words(key);
+    return words(key || x.name);
+  }
+  const visible = (x) => x.Visible !== "false";
+  function compose(list, inMenu = false, inline = false) {
+    return list
+      .filter(visible)
+      .map((item) => render(item, inMenu, inline))
+      .filter(Boolean);
+  }
+  function picture(x, fallback) {
+    const source = root.pictures?.[x.picture];
+    if (source) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = source;
+      return img;
+    }
+    const glyph = x.picture?.startsWith("StdPicture.") && Object.hasOwn(knownPictures, x.picture.split(".").pop())
+      ? knownPictures[x.picture.split(".").pop()]
+      : fallback;
+    if (!glyph) return;
+    const glyphBox = make("glyph");
+    if (glyph === "arrow-up" || glyph === "arrow-down") {
+      glyphBox.classList.add("moveArrow", glyph);
+      glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8 8 2.5 13 8H10V13.5H6V8Z" fill="#43b5ed" stroke="#307bb4" stroke-linejoin="round"/><path d="M5 7.5 8 4.2 11 7.5M7 8V13" fill="none" stroke="#88d6fb"/></svg>';
+      return glyphBox;
+    }
+    if (Object.hasOwn(documentPictures, glyph)) {
+      glyphBox.dataset.picture = glyph;
+      glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true">' + documentPictures[glyph] + '</svg>';
+    } else glyphBox.innerHTML = icon(glyph);
+    return glyphBox;
+  }
+  const documentPictures = {
+    "show-in-list": '<rect x="3.5" y="1.5" width="9" height="13" rx=".7" stroke="#7997ae" fill="#e7f2fc"/><path d="M4 4h8M4 7h8M4 10h8M4 13h8" stroke="#86a9c6"/>',
+    "data-history": '<path d="M2 12l1-4 7-7 3 3-7 7Z" fill="#339969" stroke="#236247"/><path d="M2 12l1-4 3 3Z" fill="#ffdc9e"/><circle cx="11.5" cy="11.5" r="3.7" fill="white" stroke="#4c6682"/><path d="M11.5 9v2.5h2" stroke="#4c6682" fill="none"/>',
+    save: '<path fill="#76a3d5" stroke="#456d96" d="M1.5 1.5H13L14.5 3v11.5h-13Z"/><path fill="white" d="M4 2h8v5H4zM3 9h10v5H3z"/><path stroke="#a6c1dc" d="M5 3.5h6M5 5.5h6"/><path fill="#536778" d="M9 10h2v4H9z"/>',
+    "file-check": '<path fill="#fff" stroke="#8496a4" d="M1.5.5h8l3 3v11h-11Z"/><path stroke="#91b4d1" d="M3 4.5h4M3 6.5h5M3 8.5h4M3 10.5h6"/><path fill="#35c580" stroke="#159857" d="M6 1h4l2 3 2-1-1 5-5-1 2-1Z"/><path fill="#ffd664" stroke="#aa8a42" d="M8.5 11.5h6v3h-6z"/>',
+  };
+  const knownPictures = {
+    MoveUp: "arrow-up",
+    MoveDown: "arrow-down",
+    Write: "save",
+    Post: "file-check",
+    Refresh: "refresh-cw",
+    DataHistory: "data-history",
+    ShowInList: "show-in-list",
+    Print: "printer",
+    OpenFile: "folder-open",
+    InputFieldCalendar: "calendar-days",
+    InputFieldSelect: "ellipsis",
+    SendMessage: "send",
+    ChooseValue: "list-check",
+    CreateFolder: "folder-plus",
+    SaveFile: "save",
+    ReportSettings: "settings",
+    InputOnBasis: "files",
+    Report: "file-chart-column",
+  };
+  // 自定义命令可能与标准命令同名，只有平台命令使用内置图标。
+  const standardCommand = (x) => x.CommandName?.includes(".StandardCommand.");
+  const commandIcons = {
+    ShowInList: knownPictures.ShowInList,
+    MoveUp: knownPictures.MoveUp,
+    MoveDown: knownPictures.MoveDown,
+    Help: "circle-help",
+    Find: "search",
+    FindNext: "search-check",
+    ExpandAllGroups: "list-start",
+    CollapseAllGroups: "list-end",
+    Print: "printer",
+    Preview: "file-search",
+    SaveVariant: "save",
+    Close: "x",
+    Create: "circle-plus",
+    Choose: "list-check",
+    Copy: "copy-plus",
+    Change: "pencil",
+    Refresh: "refresh-cw",
+  };
+  function command(label, glyph, primary = false) {
+    const el = make("cmd" + (primary ? " primary" : ""), glyph ? "" : label);
+    if (glyph) {
+      el.append(picture({}, glyph));
+      el.title = label;
+      el.setAttribute("aria-label", label);
+    }
+    return el;
+  }
+  function button(x, menu = false) {
+    const label = title(x);
+    const mode =
+      x.Representation && x.Representation !== "Auto" ? x.Representation : x.commandRepresentation;
+    const glyph = standardCommand(x) && Object.hasOwn(commandIcons, x.cmd) ? commandIcons[x.cmd] : null;
+    const showImage =
+      mode !== "Text" &&
+      (x.picture ||
+        mode === "Picture" ||
+        (glyph && !["Choose", "Create", "Close"].includes(x.cmd)));
+    const img = showImage && picture(x, glyph || "image");
+    const text =
+      menu ||
+      !img ||
+      ["PictureAndText", "TextPicture"].includes(mode) ||
+      (x.kind === "Popup" && mode !== "Picture");
+    const el = command(text ? label : "", null, x.DefaultButton === "true");
+    paintCaption(el, x);
+    if (x.ButtonImportance) el.dataset.importance = x.ButtonImportance;
+    if (x.Type?.endsWith("Hyperlink")) el.classList.add("form-link");
+    if (standardCommand(x) && x.cmd === "Help" && !menu && !x.picture && (!mode || mode === "Auto"))
+      el.textContent = "?";
+    else if (img) el.prepend(img);
+    if (x.kind === "Popup") el.append(" ▾");
+    el.setAttribute("aria-label", label);
+    return el;
+  }
+  function dropdown(x, entries, more = false, inMenu = false) {
+    const el = document.createElement("details");
+    el.className = "preview-menu" + (more ? " moreCommands" : "");
+    const summary = document.createElement("summary");
+    summary.className = "cmd";
+    if (more) summary.textContent = "Еще ▾";
+    else {
+      summary.append(...button(x, inMenu).childNodes);
+      paintCaption(summary, x);
+      summary.setAttribute("aria-label", title(x));
+    }
+    const menu = make("preview-options");
+    menu.append(...entries);
+    el.append(summary, menu);
+    if (x.ref) {
+      el.open = !!state.openMenus[x.ref];
+      el.ontoggle = () => {
+        if (pane.contains(el)) state.openMenus[x.ref] = el.open;
+      };
+    }
+    return el;
+  }
+  function searchBox() {
+    const box = make("input search-placeholder");
+    box.append(make("inputHint", "Поиск (Ctrl+F)"));
+    box.append(make("chooser", "×"));
+    return box;
+  }
+  function commandLine(items, source, auto = false, host = {}) {
+    const line = make("commandbar");
+    const isForm = source === "Form";
+    const listSource = source === "list" && root.listSources?.[host.data];
+    const documentList = listSource?.kind === "Document" && !!listSource.source;
+    const extra = [],
+      existing = new Set(host.excluded || []);
+    let help, search, searchControl, formGroup, rowGroup, globalGroup;
+    const importantButtons = () => {
+      const actions = source === "list" ? listSource?.globalCommands : root.globalCommands;
+      return (actions || []).filter((action) => !existing.has(action.CommandName)).map((action) => button(action));
+    };
+    const onlyExtra = (x) =>
+      x.LocationInCommandBar === "InAdditionalSubmenu" ||
+      (["Popup", "ButtonGroup"].includes(x.kind) && x.children.some(visible) &&
+        x.children.filter(visible).every(onlyExtra));
+    function addItem(x, target) {
+      if (!visible(x) || x.RepresentationInContextMenu === "OnlyInContextMenu") return;
+      if (x.kind === "ButtonGroup") {
+        const group = bind(make(x.Representation === "Compact" ? "compact" : "buttonGroup"), x);
+        // 自动填充关闭时，组仍可独立指定命令来源。先收集显式命令，再补全缺项。
+        if (x.CommandSource === "FormCommandPanelGlobalCommands" && !globalGroup) {
+          globalGroup = group;
+          if (!x.children.length) group.append(...importantButtons());
+        }
+        if (x.CommandSource === "Form") formGroup ??= group;
+        if (x.CommandSource === "Item." + host.name) rowGroup ??= group;
+        for (const child of x.children) addItem(child, group);
+        if (group.children.length || group === formGroup || group === rowGroup) target.append(group);
+        return;
+      }
+      if (x.kind === "SearchStringAddition") {
+        search = bind(searchBox(), x);
+        return;
+      }
+      if (x.kind === "SearchControlAddition") {
+        searchControl = x;
+        return;
+      }
+      if (x.kind === "Popup" && !x.children.some(visible)) return;
+      const additional =
+        onlyExtra(x) ||
+        ((!x.LocationInCommandBar || x.LocationInCommandBar === "Auto") &&
+          standardCommand(x) && (["CustomizeForm", "OutputList"].includes(x.cmd) ||
+            (source === "table" && x.cmd === "Delete")));
+      const el = render(x, additional);
+      if (!el) return;
+      // 列表中没有可见命令的占位菜单不应挤占自动命令的空间。
+      if (source === "list" && el.classList.contains("iconMenu")) return;
+      if (standardCommand(x)) existing.add(x.cmd);
+      if (additional) extra.push(el);
+      else if (standardCommand(x) && x.cmd === "Help") help = el;
+      else target.append(el);
+      if (x.kind === "Button" && x.LocationInCommandBar === "InCommandBarAndInAdditionalSubmenu") {
+        const copy = button(x, true);
+        copy.dataset.control = x.ref;
+        extra.push(copy);
+      }
+    }
+    for (const x of items) addItem(x, line);
+    // 显式的图片菜单可以是动态填充的空组。平台将自动命令放在这些菜单之前。
+    const dynamicMenu = [...line.children].find((el) => el.matches(".preview-menu.iconMenu"));
+    const formTarget = formGroup || (isForm && (auto || host.kind === "CommandBar") && line);
+    if (formTarget && (documentForm || catalogForm)) {
+      if (isForm && formGroup && !globalGroup) {
+        formGroup.append(...importantButtons());
+        if (dynamicMenu && formGroup.parentElement === line &&
+            (dynamicMenu.compareDocumentPosition(formGroup) & Node.DOCUMENT_POSITION_FOLLOWING))
+          dynamicMenu.before(formGroup);
+      }
+      const post = documentForm && (root.posting ?? n.posting);
+      const ops = [post ? "PostAndClose" : "WriteAndClose", "Write", ...(post ? ["Post"] : [])];
+      let basis;
+      if (documentForm && !existing.has("InputOnBasis")) {
+        basis = command("Создать на основании ▾");
+        if (dynamicMenu && formTarget === line) {
+          if (globalGroup?.parentElement === line) dynamicMenu.before(globalGroup);
+          dynamicMenu.before(basis);
+        } else if (globalGroup && formTarget.contains(globalGroup)) globalGroup.before(basis);
+        else if (formTarget === line) formTarget.prepend(basis);
+        else formTarget.append(basis);
+      }
+      if (isForm && auto && !formGroup && !globalGroup) {
+        // 平台图片操作跟随标准命令，其余全局命令放在创建命令后面。
+        const icons = [], actions = [];
+        for (const action of root.globalCommands || []) {
+          if (existing.has(action.CommandName)) continue;
+          (action.Representation === "Picture" ? icons : actions).push(button(action));
+        }
+        if (basis) basis.after(...actions);
+        else formTarget.prepend(...actions);
+        formTarget.prepend(...icons);
+      }
+      // 隐藏的显式按钮也代表作者已安排该命令，自动填充不能重新显示它。
+      const declaresList = items => items.some(item =>
+        item.CommandName === "Form.StandardCommand.ShowInList" || (item.children?.length && declaresList(item.children)));
+      if (isForm && auto && root.hasDefaultList && !existing.has("ShowInList") && !declaresList(items)) {
+        const list = command(captions.ShowInList, commandIcons.ShowInList);
+        list.classList.add("commandSection");
+        formTarget.prepend(list);
+      }
+      formTarget.prepend(
+        ...ops.filter((k) => !existing.has(k)).map((k) => {
+          const action = command(captions[k], null, k === ops[0]);
+          if (k === "Post") action.classList.add("commandSection");
+          return action;
+        }),
+      );
+    }
+    if (host.kind === "Table" && host.ReadOnly !== "true") {
+      const list = source === "list";
+      // 表格的自动命令由自身的 CommandSet 决定，与对象的全局标准命令开关无关。
+      const standard = [];
+      if (auto && host.ChangeRowSet !== "false" && !existing.has("Add") && !existing.has("Create"))
+        standard.push(command(list ? "Создать" : "Добавить", documentList ? "file-plus" : null, list && !documentList));
+      if (auto && documentList && host.ChoiceMode !== "true" && !existing.has("InputOnBasis") && !existing.has("CreateBasedOn")) {
+        const basis = command("Создать на основании ▾");
+        if (globalGroup?.parentElement === line) globalGroup.after(basis);
+        else standard.push(basis);
+      }
+      if (!list && host.ChangeRowOrder !== "false" && (auto || rowGroup)) {
+        const moves = make("compact");
+        for (const key of ["MoveUp", "MoveDown"])
+          if (!existing.has(key)) moves.append(command(captions[key], commandIcons[key]));
+        if (moves.children.length) {
+          if (rowGroup) rowGroup.prepend(moves);
+          else standard.push(moves);
+        }
+      }
+      // 自动填充的标准操作排在用户按钮之前。显式命令源保留其分组位置。
+      line.prepend(...standard);
+    }
+    if (auto && documentList && !existing.has("SetDateInterval")) {
+      const period = command("Установить период", "calendar-days");
+      period.append(" ▾");
+      line.append(period);
+    }
+    for (const group of [formGroup, rowGroup]) if (group && !group.children.length) group.remove();
+    if (
+      host.kind === "Table" && host.SearchStringAddition?.Visible !== "false" &&
+      (host.SearchStringLocation === "CommandBar" ||
+        (auto && (host.SearchStringLocation || "Auto") === "Auto"))
+    )
+      search ??= bind(searchBox(), host.SearchStringAddition || {});
+    if (search) line.append(search);
+    if (host.SearchControlLocation === "CommandBar" || (source === "list" && search && host.SearchControlLocation !== "None"))
+      searchControl ??= host.SearchControlAddition || (host.SearchControlLocation === "CommandBar" && {});
+    if (searchControl && visible(searchControl) && !existing.has("Find")) {
+      const control = command("Управление поиском", "search");
+      control.append(" ▾");
+      line.append(bind(control, searchControl));
+    }
+    if (!line.children.length && !extra.length && !help) return null;
+    if (extra.length || auto || source || help) {
+      line.append(dropdown({ ref: host.ref && host.ref + "-more" }, extra, true));
+    }
+    if (help) line.append(help);
+    else if (isForm && auto && !existing.has("Help")) {
+      const hint = command("?");
+      hint.classList.add("autoHelp");
+      line.append(hint);
+    }
+    if (isForm && auto) line.classList.add("autoFormBar");
+    return line;
+  }
+  function toolbar(x, host) {
+    if (x.CommandBarLocation === "None" || !x.barRef || (!x.bar.length && !x.autofill)) return;
+    const source =
+      x === root
+        ? "Form"
+        : attributes.get(x.data)?.dataType === "ДинамическийСписок"
+          ? "list"
+          : "table";
+    const tools = commandLine(x.bar, source, x.autofill, x);
+    if (tools) host.append(bind(tools, { ref: x.barRef }));
+  }
+  const pendingPages = [];
+  function fitPages() {
+    formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
+    formSizing.fitRows(pane);
+    formSizing.alignRows(pane);
+    // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
+    const sizes = pendingPages.splice(0).map(({ el, body, sheets }) =>
+      ({ el, body, sheets, height: body.offsetHeight }));
+    for (const { el, body, sheets, height } of sizes) {
+      el.classList.remove("measuringPages");
+      for (const sheet of sheets) {
+        sheet.style.minHeight = height + "px";
+        if (sheet !== body) sheet.remove();
+      }
+    }
+  }
+  function pages(x, kids) {
+    if (!kids.length) return;
+    const el = make("pages");
+    const nav = make("pagebar");
+    const tabless = x.PagesRepresentation === "None";
+    const autoSize = kids.length > 1 && !tabless && !Number(x.Height);
+    const sheets = [];
+    let body;
+    nav.hidden = tabless;
+    const selected = kids.find((p) => p.ref === state.pages[x.ref]) || kids[0];
+    kids.forEach((p) => {
+      const tab = bind(document.createElement("button"), p);
+      paintTitle(tab, p);
+      tab.textContent = title(p);
+      if (p.picture) tab.prepend(picture(p, "image"));
+      const sheet = make(tabless ? "sheet tabless" : "sheet");
+      paintColors(sheet, p);
+      const fill = () => {
+        appendBody(sheet, p);
+        alignFields(sheet);
+      };
+      if (autoSize || p === selected) fill();
+      if (autoSize) sheets.push(sheet);
+      if (p === selected) {
+        body = sheet;
+        tab.classList.add("current");
+        state.pages[x.ref] = p.ref;
+      }
+      const select = () => {
+        if (tab.classList.contains("current")) return;
+        nav.querySelector(".current")?.classList.remove("current");
+        tab.classList.add("current");
+        state.pages[x.ref] = p.ref;
+        if (!autoSize && !sheet.hasChildNodes()) fill();
+        body.replaceWith(sheet);
+        body = sheet;
+        fitPages();
+      };
+      pageSelectors.set(p.ref, select);
+      tab.onclick = select;
+      nav.append(tab);
+    });
+    if (["TabsOnLeftHorizontal", "TabsOnRightHorizontal"].includes(x.PagesRepresentation))
+      el.classList.add("sideTabs");
+    if (["TabsOnBottom", "TabsOnRightHorizontal"].includes(x.PagesRepresentation))
+      el.append(body, nav);
+    else el.append(nav, body);
+    if (autoSize) {
+      el.classList.add("measuringPages");
+      for (const sheet of sheets) if (sheet !== body) el.append(sheet);
+      pendingPages.push({ el, body, sheets });
+    }
+    return el;
+  }
+
+  const { table, inputField, calendar } = window.formPreviewFields({
+    root, main, attributes, documentForm, catalogForm, controls,
+    make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
+    textWidth: text => Math.ceil(measure.measureText(text).width),
+  });
+  function hasTip(x) {
+    return x.ToolTipRepresentation === "Button" && (x.hasExtendedTooltip || x.ToolTip?.trim());
+  }
+  // 页签和窗口的标题不参与内容区的分组或间隔计算。
+  function appendBody(container, x) {
+    if (x.Group?.includes("Horizontal")) {
+      const content = group({
+        Group: x.Group, ChildItemsWidth: x.ChildItemsWidth,
+        HorizontalSpacing: x.HorizontalSpacing, VerticalSpacing: x.VerticalSpacing,
+        HorizontalAlign: x.HorizontalAlign, VerticalAlign: x.VerticalAlign,
+      }, x.children.filter(visible));
+      if (content) container.append(content);
+    } else {
+      formSizing.spacing(container, x);
+      container.append(...compose(x.children));
+    }
+  }
+  function group(x, kids) {
+    if (x.Behavior === "PopUp") return popupGroup(x, kids);
+    const horizontal = (x.Group || "HorizontalIfPossible").includes("Horizontal");
+    const items = compose(kids, false, horizontal && kids.length > 1);
+    const collapsible = x.Behavior === "Collapsible";
+    // Representation 只控制分隔方式，标题可独立显示。空占位组不占布局空间。
+    const heading = x.ShowTitle !== "false" && x.title;
+    if (!items.length && !x.BackColor) return;
+    const content = make(horizontal ? "horizontal" : "vertical");
+    formSizing.spacing(content, x);
+    // 非联合组保留自己的选择和拖放节点，布局尺寸由父网格统一分配。
+    if (x.United === "false" && !heading && !collapsible && x.Representation !== "StrongSeparation")
+      content.classList.add("sharedGrid");
+    content.append(...items);
+    if (horizontal) {
+      if (x.Group === "HorizontalIfPossible" || !x.Group) content.classList.add("canWrap");
+      if (x.ChildItemsWidth === "Equal") content.classList.add("equalColumns");
+      formSizing.sizeColumns(x, items);
+      const weights = { LeftWide: 1.5, LeftWidest: 2, LeftNarrow: 0.67, LeftNarrowest: 0.5 };
+      if (Object.hasOwn(weights, x.ChildItemsWidth) && items.length > 1) {
+        content.classList.add("weightedColumns");
+        items[0].style.flexGrow = weights[x.ChildItemsWidth];
+      }
+      if (x.HorizontalAlign === "Right") content.classList.add("alignEnd");
+      if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
+      // 静态文字与按钮先按内容排版，避免旁边的弹性间隔把它们压成多行。
+      if (x.HorizontalStretch !== "true" && items.every((i) =>
+        i.matches(".picture,.caption,.cmd") && !i.classList.contains("growAcross")))
+        content.classList.add("legendRow");
+    }
+    let result = content;
+    if (heading) {
+      result = make("framed");
+      if (x.Representation === "None") result.classList.add("plainGroup");
+      const label = make("legend", x.title);
+      if (collapsible) {
+        const toggle = document.createElement("button");
+        paintTitle(toggle, x);
+        toggle.className = "sectionToggle";
+        toggle.textContent = x.title;
+        result.expandSection = (open) => {
+          state.sections[x.ref] = open;
+          content.hidden = !open;
+          toggle.setAttribute("aria-expanded", String(open));
+        };
+        toggle.onclick = () => result.expandSection(content.hidden);
+        // 设计器默认展示折叠组内的控件，运行时的折叠设置不应遮住设计内容。
+        result.expandSection(state.sections[x.ref] ?? true);
+        label.replaceChildren(toggle);
+        result.classList.add("collapsible");
+        if (x.ShowLeftMargin !== "false") content.classList.add("indentSection");
+      }
+      paintTitle(label, x);
+      if (hasTip(x)) label.classList.add("withTip");
+      result.append(label, content);
+    }
+    if (x.BackColor) result.classList.add("tinted");
+    paintColors(result, x);
+    if (x.Representation === "StrongSeparation") result.classList.add("strongGroup");
+    if (x.ThroughAlign === "DontUse") result.classList.add("independentLabels");
+    if (x.ThroughAlign === "Use") result.classList.add("throughAlign");
+    if (x.VerticalAlign === "Bottom" && !horizontal) content.classList.add("alignBottom");
+    if (x.VerticalAlign === "Center" && horizontal) content.classList.add("alignMiddle");
+    return result;
+  }
+  function render(x, inMenu = false, inline = false) {
+    const kids = x.children.filter(visible),
+      kind = x.kind,
+      label = title(x);
+    let el;
+    if (kind === "Pages") {
+      el = pages(x, kids);
+    } else if (kind === "Table") {
+      el = table(x, kids);
+    } else if (kind === "Popup" && kids.length) {
+      const entries = compose(kids, true);
+      if (!entries.length && x.Representation !== "Picture") return;
+      el = dropdown(x, entries, false, inMenu);
+      if (!entries.length) el.classList.add("iconMenu");
+    } else if (["Button", "Popup", "Hyperlink"].includes(kind)) {
+      el = button(x, inMenu);
+    } else if (kind === "CommandBar") {
+      el = commandLine(kids, x.CommandSource, false, x);
+      if (el) paintColors(el, x);
+    } else if (kind === "ButtonGroup") {
+      if (!kids.length) return;
+      el = make("buttonGroup");
+      el.append(...compose(kids, inMenu));
+    } else if (kind === "SpreadSheetDocumentField") {
+      el = make("spreadsheet");
+      paintColors(el, x);
+      const height = Number(x.Height) || 12;
+      el.style.height = height * 25 + 9 + "px";
+      if (Number(x.Width) > 0 && x.HorizontalStretch === "false")
+        el.style.width = Number(x.Width) * 10 + "px";
+      const sheet = make("sheetArea");
+      if (x.VerticalScrollBar === "true") sheet.style.height = "125%";
+      if (x.HorizontalScrollBar === "true") sheet.style.width = "110%";
+      sheet.append(make("sheetCursor"));
+      el.append(sheet);
+    } else if (kind === "CalendarField") {
+      el = calendar(x);
+      paintColors(el, x);
+    } else if (kind === "UsualGroup" || kind === "Page" || kids.length) {
+      el = group(x, kids);
+    } else if (kind === "LabelDecoration" || kind === "LabelField") {
+      // 横排中的空装饰即使没有指定宽度，也会保留相邻控件之间的间隔。
+      if (!inline && kind === "LabelDecoration" && !x.title && !Number(x.Width) && !Number(x.Height) &&
+          !Number(x.MinWidth) && x.HorizontalStretch !== "true" && x.VerticalStretch !== "true") return;
+      el = make("caption");
+      paintCaption(el, x);
+      if (kind === "LabelField") {
+        if (x.TitleLocation !== "None") el.textContent = label.replace(/:$/, "") + ":";
+        else {
+          el.classList.add("valueOnly");
+          // 设计时绑定值为空。定长字符串按字符数占位，引用和可变文本使用剩余宽度。
+          const field = attributes.get(x.data);
+          const length = Number(field?.length);
+          if (!Number(x.Width) && x.HorizontalStretch !== "true" && (length || x.HorizontalStretch === "false"))
+            el.style.width = formSizing.constrain(length || x.MaxWidth, x.MinWidth, x.MaxWidth) * 10 + "px";
+          else if (!Number(x.Width) || x.HorizontalStretch === "true")
+            el.classList.add("growAcross");
+          if (field?.dataType === "ФорматированнаяСтрока" && x.HorizontalStretch !== "false")
+            el.classList.add("formattedValue");
+          if (x.Hiperlink === "true") el.classList.add("form-link");
+        }
+      }
+      else if (!x.title) el.classList.add("emptyDecoration");
+      else if (x.formattedTitle) {
+        renderFormattedTitle(el, label, cssColor);
+        if (Number(x.Width) > 0 && x.HorizontalStretch !== "true")
+          el.style.width = Number(x.Width) * 10 + 4 + "px";
+      } else el.textContent = label;
+    } else if (kind.includes("Picture")) {
+      el = make("picture", x.NonselectedPictureText);
+      paintColors(el, x);
+      if (x.picture || (kind === "PictureDecoration" && state.newPictures?.has(x.name))) el.append(picture(x, "image"));
+      if (Number(x.Width)) el.style.width = Number(x.Width) * 10 + "px";
+      if (Number(x.Height)) el.style.height = Number(x.Height) * 25 + "px";
+      if (x.NonselectedPictureText) el.classList.add("photo");
+    } else if (kind === "CheckBoxField") {
+      el = make(
+        "check" + (x.CheckBoxType === "Switcher" ? " switcher" : ""),
+        x.TitleLocation === "None" ? "" : label,
+      );
+      paintCaption(el, x);
+      if (x.TitleLocation === "Left" || x.TitleLocation === "Auto")
+        el.classList.add(x.TitleLocation === "Left" ? "leftCheck" : "autoCheck");
+    } else if (kind === "RadioButtonField") {
+      el = make("options");
+      paintColors(el, x);
+      const choices = x.choices?.filter(Boolean);
+      if (x.TitleLocation !== "None" && choices?.length) {
+        const caption = make("caption", label + ":");
+        paintTitle(caption, x);
+        el.append(caption);
+      }
+      for (const choice of choices?.length ? choices : [label]) el.append(make("radio", choice));
+      if (Number(x.ColumnsCount) > 1)
+        el.style.gridTemplateColumns = "repeat(" + Number(x.ColumnsCount) + ",auto)";
+      if (x.RadioButtonType === "Tumbler") el.classList.add("tumbler");
+    } else if (kind === "SearchStringAddition") {
+      el = make("input search-placeholder", "Поиск");
+    } else if (kind === "ViewStatusAddition") {
+      el = make("viewStatus");
+      el.append(make("filterTag", "Состояние просмотра"));
+    } else if (kind.endsWith("Addition")) {
+      el = make("cmd", kind === "SearchControlAddition" ? "Управление поиском ▾" : label);
+      paintCaption(el, x);
+    } else {
+      el = inputField(x, label);
+    }
+    if (!el) return;
+    if (x.font && (kind === "Button" || kind === "LabelDecoration" || kind === "LabelField")) {
+      const font = x.font;
+      if (font.faceName) el.style.fontFamily = font.faceName;
+      if (Number(font.height) > 0) el.style.fontSize = Number(font.height) + "pt";
+      if (font.bold === "true") el.style.fontWeight = "bold";
+      if (font.italic === "true") el.style.fontStyle = "italic";
+      if (font.underline === "true") el.style.textDecorationLine = "underline";
+      if (font.strikeout === "true") el.style.textDecorationLine += " line-through";
+    }
+    if (kind === "Button" && x.Type === "UsualButton") el.classList.add("usualButton");
+    if (hasTip(x) && !el.classList.contains("framed"))
+      el.classList.add("withTip");
+    if (x.HorizontalLocation === "Right") el.classList.add("rightDock");
+    if (x.GroupHorizontalAlign === "Right") el.classList.add("alignGroupRight");
+    if (x.Hyperlink === "true") el.classList.add("form-link");
+    formSizing.apply(el,x);
+    return bind(el, x);
+  }
+  const measure = document.createElement("canvas").getContext("2d");
+  measure.font = '13px "Segoe UI", sans-serif';
+  const alignFields = container => formSizing.alignFields(container, measure);
+  const pane = make("paper");
+  paintColors(pane, root);
+  pane.fitPages = fitPages;
+  const { popupGroup, dismissGroups } = window.formPopupGroups({
+    pane, make, title, paintTitle, group, alignFields, fitPages,
+  });
+  const head = bind(make("formHead"), root);
+  paintTitle(head, root);
+  head.title = root.title || words(owner?.label || n.label);
+  if (root.title) head.textContent = root.title;
+  pane.append(head);
+  if (root.CommandBarLocation !== "Bottom") toolbar(root, pane);
+  appendBody(pane, root);
+  if (root.CommandBarLocation === "Bottom") toolbar(root, pane);
+  alignFields(pane);
+  if (Number(root.Height)>0) pane.style.minHeight=Number(root.Height)*26+"px";
+  if (Number(root.Width) > 0)
+    pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * 10 + 22) + "px");
+  else if (documentForm && pane.querySelector(":scope > .horizontal .boundedField") &&
+      !pane.querySelector(".field:not(.boundedField,.fixed-size,.stacked),.pages,.spreadsheet,.calendar"))
+    pane.classList.add("boundedForm");
+  else if (pane.querySelector(":scope > .horizontal:not(.canWrap,.equalColumns) > .stacked"))
+    pane.classList.add("fitFields");
+  else if (
+    !pane.querySelector(".grid,.spreadsheet,.pages,.calendar,.collapsible,.equalColumns") &&
+    pane.querySelectorAll(".field").length <= 10
+  )
+    pane.style.setProperty("--design-width", "668px");
+  else if (pane.querySelector(".horizontal > .commandbar + .stretchRow"))
+    pane.style.setProperty("--design-width", "1080px");
+  if (pane.children.length === 1) pane.append(make("caption", "В форме нет видимых элементов."));
+  pane.revealControl = (ref, fromOutline) => {
+    // A lazy page can itself contain tabs. Activate its ancestors outside-in.
+    let key = "";
+    for (const index of String(ref).split(".")) {
+      key += (key ? "." : "") + index;
+      pageSelectors.get(key)?.();
+      const ancestor = controls.get(key);
+      if (ancestor?.showGroup && pane.contains(ancestor) && (key !== ref || fromOutline))
+        ancestor.showGroup();
+      if (key !== ref && ancestor?.expandSection) ancestor.expandSection(true);
+    }
+    const match = controls.get(ref);
+    dismissGroups(match);
+    if (!match || !pane.contains(match)) return null;
+    for (let p = match.parentElement; p && p !== pane; p = p.parentElement)
+      if (p.tagName === "DETAILS") p.open = true;
+    return match;
+  };
+  return pane;
+};

@@ -1,0 +1,33 @@
+# Local Better Tools profiles, downloaded tools and generated workspaces
+/.profile/
+/.tools/
+/ide-core/target/
+.build/
+.metadata/BetterTools/
+node_modules/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.venv/
+*.log
+/Screen Recording *.mp4
+
+# Local settings and database files
+.env
+.env.local
+.env.*.local
+*.1CD
+*.1cd
+*.dt
+*.pfx
+*.p12
+*.key
+*.pem
+
+# IDE quality reports
+/reports/
+/.scannerwork/
+
+# Local recording and benchmarking utilities
+/benchmark/

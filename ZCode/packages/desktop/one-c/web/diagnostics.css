@@ -1,0 +1,346 @@
+#problems {
+  container-type: inline-size;
+  --problem-columns: minmax(0, 1fr) 7.5rem clamp(12rem, 22vw, 28rem);
+  display: flex;
+  flex-direction: column;
+  height: clamp(185px, 34vh, 420px);
+  border-top: 1px solid var(--line);
+  font-size: var(--control);
+}
+#toggleProblems {
+  height: 100%;
+  gap: 5px;
+  color: var(--fg);
+}
+#toggleProblems[aria-expanded="true"],
+#problemGroup[aria-pressed="true"] {
+  background: var(--active);
+  color: var(--accent);
+}
+.problemTools,
+.problemColumns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--sidebg);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.problemTools b {
+  font-weight: 600;
+}
+.problemTools .search {
+  margin: 0;
+  flex: 0 1 24em;
+  min-width: 7em;
+  height: 28px;
+}
+#problemTotal {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  padding: 0 8px 0 0;
+  border-right: 1px solid var(--line);
+}
+#checkProject:enabled,
+#problemSubsystems:enabled {
+  color: var(--accent);
+}
+#projectProgress,
+#problemList span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#projectProgress,
+#problemList p,
+#problemList small {
+  color: var(--muted);
+}
+.problemColumns,
+#problemList .problemEntry {
+  display: grid;
+  grid-template-columns: var(--problem-columns);
+  padding: 0;
+  gap: 0;
+}
+.problemColumns {
+  font-size: var(--caption);
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+}
+.problemColumns span {
+  padding: 4px 12px;
+}
+.problemColumns {
+  padding-right: var(--problem-scrollbar, 0);
+}
+.problemColumns span + span,
+.problemEntry > span + span {
+  border-left: 1px solid var(--line);
+}
+#problemList {
+  flex: 1;
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+#problemList button {
+  width: 100%;
+  height: 25px;
+  border-radius: 0;
+  text-align: left;
+  color: var(--fg);
+  padding: 0 10px 0 calc(8px + var(--indent) * 18px);
+  gap: 5px;
+}
+#problemList .project {
+  background: var(--sidebg);
+  font-weight: 600;
+}
+#problemList button:hover {
+  background: var(--hover);
+}
+#problemList button:focus {
+  background: var(--active);
+}
+#problemList small {
+  font-size: inherit;
+  font-weight: 400;
+}
+#problemList p {
+  padding: 0 14px;
+}
+.problemBranch .disclosure {
+  width: 14px;
+  color: var(--muted);
+}
+.problemBranch.object svg:not(.disclosure) {
+  color: var(--green);
+}
+.problemEntry > span {
+  padding: 0 12px;
+  line-height: 25px;
+  color: var(--muted);
+}
+.problemEntry > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: calc(27px + var(--indent) * 18px);
+  color: var(--fg);
+}
+#problemList svg,
+#problemDialog svg {
+  width: 15px;
+  height: 15px;
+}
+.problem1,
+.rule-BLOCKER,
+.rule-CRITICAL,
+.rule-integrity {
+  color: #be3038;
+}
+.dark :is(.problem1, .rule-BLOCKER, .rule-CRITICAL, .rule-integrity) {
+  color: #ff8580;
+}
+.problem2,
+.rule-MAJOR,
+.rule-warning,
+.rule-security,
+.projectIcon,
+.fixIcon {
+  color: var(--tree-rose);
+}
+.rule-MINOR,
+.rule-spelling {
+  color: var(--green);
+}
+.rule-INFO {
+  color: var(--muted);
+}
+.rule-portability,
+.rule-interface {
+  color: var(--tree-purple);
+}
+.rule-performance,
+.rule-coding,
+.rule-library {
+  color: var(--accent);
+}
+
+#problemDialog {
+  width: min(650px, 95vw);
+  max-height: 94vh;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0;
+  font-size: var(--control);
+  box-shadow: 0 12px 48px #13223d29;
+}
+#problemDialog::backdrop {
+  background: #081e3544;
+}
+#problemSettings {
+  display: flex;
+  max-height: 93vh;
+  flex-direction: column;
+}
+#problemSettings .bar {
+  padding: 0 14px;
+  gap: 6px;
+  flex: none;
+}
+#problemSettings .bar:first-child {
+  border-bottom: 1px solid var(--line);
+  font-size: 1rem;
+}
+#problemSettings .bar:last-child {
+  border-top: 1px solid var(--line);
+  background: var(--sidebg);
+  height: 50px;
+}
+.problemOptions {
+  padding: 10px 18px 14px;
+  overflow-y: auto;
+}
+#problemChoices {
+  margin: 6px 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+#problemChoices:disabled {
+  opacity: 0.55;
+}
+.problemOptions details {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.problemOptions summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.problemGrid {
+  display: grid;
+  grid-template-columns: 56% 44%;
+  align-items: center;
+  padding: 2px 0 0 14px;
+}
+.problemOptions label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  cursor: pointer;
+}
+.problemOptions input {
+  margin: 0 2px 0 0;
+  accent-color: var(--accent);
+}
+#problemSubsystems {
+  justify-self: start;
+  padding: 3px 6px;
+}
+#problemApply,
+#problemCancel,
+#problemSubsystems {
+  border: 1px solid var(--line);
+  min-width: 76px;
+  justify-content: center;
+  color: var(--fg);
+}
+#problemApply {
+  background: #1768b7;
+  color: white;
+  border-color: transparent;
+}
+#problemApply:enabled:hover {
+  filter: brightness(1.1);
+}
+#problemDefaults {
+  color: var(--accent);
+  white-space: normal;
+  text-align: left;
+}
+@container (max-width: 1050px) {
+  .problemTools .search {
+    flex-basis: 12em;
+  }
+  .problemColumns,
+  .problemEntry {
+    --problem-columns: minmax(0, 1fr) 7rem 15rem;
+  }
+}
+@container (max-width: 860px) {
+  #problemScope {
+    display: none;
+  }
+  .problemTools .search {
+    flex-basis: 9em;
+  }
+  #projectProgress {
+    max-width: max(8em, 100cqw - 600px);
+  }
+  .problemColumns,
+  .problemEntry {
+    --problem-columns: minmax(0, 1fr) 7rem 11rem;
+  }
+}
+@container (max-width: 710px) {
+  .problemTools .fill {
+    display: none;
+  }
+  #problems .problemTools .search {
+    flex: 1 0 calc(100% - 138px);
+    height: 25px;
+  }
+  .problemTools button {
+    padding: 4px;
+  }
+  .problemTools #projectProgress {
+    flex: 1;
+    max-width: none;
+  }
+  .problemColumns,
+  .problemEntry {
+    --problem-columns: minmax(0, 1fr) 6.5rem 10rem;
+  }
+  .problemColumns span,
+  .problemEntry > span {
+    padding-inline: 6px;
+  }
+  #problemList .problemBranch {
+    padding-left: calc(4px + var(--indent) * 12px);
+  }
+  .problemEntry > span:first-child {
+    padding-left: calc(6px + var(--indent) * 12px);
+  }
+}
+@container (max-width: 410px) {
+  .problemColumns span {
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .problemTools #projectProgress {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .problemTools #checkProject {
+    padding-inline: 0;
+  }
+}
+@media (max-width: 640px) {
+  .problemGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (min-width: 641px) {
+  #problemLevels {
+    grid-template-rows: repeat(3, auto);
+    grid-auto-flow: column;
+  }
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-label="Срез">
+  <defs>
+    <linearGradient id="base" x2=".5" y2="1">
+      <stop stop-color="#183961"/><stop offset="1" stop-color="#0B1938"/>
+    </linearGradient>
+    <linearGradient id="slice" x2=".9" y2=".3">
+      <stop stop-color="#ADFFF3"/><stop offset="1" stop-color="#24E3E1"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#base)"/>
+  <path fill="#4080FF" d="M20 68 64 90 108 68V82L64 104 20 82Z"/>
+  <path fill="#54B6FF" d="M20 47 64 69 108 47V61L64 83 20 61Z"/>
+  <path fill="url(#slice)" d="M14 37 58 15 102 37 58 59Z"/>
+</svg>

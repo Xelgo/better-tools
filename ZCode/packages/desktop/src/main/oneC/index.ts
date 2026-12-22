@@ -1,0 +1,182 @@
+import { app, BrowserWindow, dialog } from "electron";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { createBslHost } from "./bslHost.js";
+import type { OneCWorkspace } from "./contract.js";
+
+export const workspaceBrand = {
+  name: "better tools",
+  appId: "BetterTools.Desktop",
+  icon: join(app.getAppPath(), "one-c", "web", "brand", "better-tools.png"),
+};
+
+let current: BrowserWindow | undefined;
+export function isOneCWindow(win: BrowserWindow) {
+  return current === win;
+}
+
+type DebugMenuState = {
+  connected: boolean;
+  paused: boolean;
+  recording: boolean;
+  canTerminate: boolean;
+};
+let debugMenuState: DebugMenuState | undefined;
+
+export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
+  const { connected, paused, recording, canTerminate } = debugMenuState ?? {};
+  const command = (id: string, label: string, enabled = true, accelerator?: string) => ({
+    label,
+    enabled: !!debugMenuState && enabled,
+    accelerator,
+    click: () => current?.webContents.send("one-c:debug-command", id),
+  });
+  return {
+    label: "Отладка",
+    submenu: [
+      command("dbgStart", "Запуск…", !connected),
+      command("dbgContinue", "Продолжить", !!paused, "F5"),
+      command("dbgStep", "Шаг через", !!paused, "F10"),
+      command("dbgIn", "Шаг в", !!paused, "F11"),
+      command("dbgOut", "Шаг из", !!paused, "Shift+F11"),
+      { type: "separator" },
+      command("dbgMeasure", recording ? "Завершить замер" : "Начать замер", !!connected),
+      command("dbgDisconnect", "Отключить", !!connected),
+      command("dbgTerminate", "Завершить", !!canTerminate),
+      { type: "separator" },
+      command("dbgShowTargets", "Предметы отладки"),
+      command("dbgShowPoints", "Точки останова"),
+      command("dbgShowStack", "Стек вызовов"),
+      command("dbgShowLocals", "Локальные переменные"),
+      command("dbgShowWatch", "Табло"),
+      command("dbgShowCollections", "Просмотр коллекций"),
+      command("dbgShowMeasure", "Замеры"),
+      { type: "separator" },
+      command("dbgSettings", "Настройки отладки…"),
+    ],
+  };
+}
+
+export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?: () => void) {
+  if (current) {
+    current.show();
+    current.focus();
+    return;
+  }
+  const folder =
+    root ||
+    (
+      await dialog.showOpenDialog({
+        title: "better tools — выберите папку рабочей области",
+        properties: ["openDirectory"],
+      })
+    ).filePaths[0];
+  if (!folder || current) return;
+
+  const win = new BrowserWindow({
+    title: workspaceBrand.name,
+    icon: workspaceBrand.icon,
+    width: 1480,
+    height: 940,
+    minWidth: 850,
+    minHeight: 520,
+    autoHideMenuBar: false,
+    backgroundColor: "#f6f7f9",
+    webPreferences: {
+      preload: join(import.meta.dirname, "../preload/oneCDebug.cjs"),
+      additionalArguments: refreshMenu ? ["--one-c-debug-menu"] : [],
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      partition: "one-c-local",
+    },
+  });
+  current = win;
+  win.on("focus", () => win.flashFrame(false));
+  if (refreshMenu) {
+    win.webContents.ipc.on("one-c:debug-state", (event, state: DebugMenuState) => {
+      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+      debugMenuState = state;
+      refreshMenu();
+    });
+  }
+  win.webContents.on("will-prevent-unload", (event) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: "warning",
+      title: workspaceBrand.name,
+      message: "Остались несохранённые изменения",
+      detail:
+        "Чтобы сохранить правки, вернитесь в редактор и нажмите Ctrl+S в изменённых вкладках.",
+      buttons: ["Вернуться в редактор", "Отбросить изменения"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice === 1) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
+  const script = join(app.getAppPath(), "one-c", "app.py");
+  const reader = spawn(
+    process.platform === "win32" ? "py" : "python3",
+    ["-I", "-X", "utf8", script, "--electron-bsl", folder],
+    {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, ONEC_NODE: process.execPath },
+    },
+  );
+  const analyzers = createBslHost(
+    reader.stdin,
+    join(app.getAppPath(), "one-c"),
+    join(folder, ".metadata", "BetterTools", "tmp"),
+  );
+  const fail = (message?: unknown) => {
+    analyzers.close();
+    if (!win.isDestroyed()) {
+      win.destroy();
+      dialog.showErrorBox(
+        workspaceBrand.name,
+        typeof message === "string"
+          ? message
+          : "Не удалось запустить модуль чтения XML. Проверьте Python и путь к выгрузке.",
+      );
+    }
+  };
+  win.once("closed", () => {
+    current = undefined;
+    debugMenuState = undefined;
+    analyzers.close();
+    reader.stdin.end();
+  });
+  reader.once("error", fail);
+  reader.once("exit", fail);
+  const lines = createInterface({ input: reader.stdout });
+  lines.once("line", (url) => {
+    if (url.startsWith("error: ")) return fail(url.slice(7));
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return fail();
+    lines.on("line", (line) => {
+      if (line !== "debug stopped") {
+        analyzers.receive(line);
+      } else if (current === win && !win.isDestroyed() && !win.isFocused()) {
+        if (win.isMinimized()) win.restore();
+        if (!win.isVisible()) win.show();
+        if (process.platform === "darwin") app.focus({ steal: true });
+        win.focus();
+        if (!win.isFocused()) win.flashFrame(true);
+      }
+    });
+    if (win.isDestroyed()) return;
+    // Tk 的独立进程没有编辑器作为父窗口，目录对话框可能被编辑器遮住。
+    win.webContents.ipc.handle("one-c:choose-folder", async (event) => {
+      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url)
+        throw new Error("Выбор папки доступен только в окне рабочей области");
+      const result = await dialog.showOpenDialog(win, {
+        title: "Выберите папку",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      return result.canceled ? "" : result.filePaths[0] ?? "";
+    });
+    void win.loadURL(url).catch(fail);
+  });
+}

@@ -1,0 +1,299 @@
+.wsChoices,
+.wsShortcuts {
+  display: grid;
+  gap: 4px;
+}
+#projectAssistant {
+  overflow: auto;
+  padding: 0 12px 16px;
+  flex: 1;
+  align-content: start;
+  font-size: var(--control);
+  gap: 2px;
+}
+#projectAssistant button {
+  padding: 4px;
+  line-height: 1.25;
+}
+#projectAssistant p {
+  margin: 6px 4px;
+}
+.wsChoices button,
+.wsShortcuts button,
+.wsSelectionBar button {
+  padding: 6px 8px;
+  color: var(--accent);
+  text-align: left;
+  white-space: normal;
+  line-height: 1.35;
+}
+.wsChoices button svg {
+  flex: none;
+}
+.wsChoices button[aria-pressed="true"] {
+  background: var(--active);
+}
+.wsChoices hr,
+.wsWizard hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  width: 100%;
+}
+#wsFields .wsShortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+#wsDialog:has(.wsWizard) {
+  width: min(94vw, 780px);
+}
+#wsForm {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+}
+#wsFields {
+  overflow: auto;
+  min-height: 0;
+}
+#wsError {
+  max-height: 20vh;
+  overflow: auto;
+}
+.wsWizard .wsField {
+  grid-template-columns: 165px minmax(0, 1fr);
+}
+.wsWizard .wsCheck {
+  margin-left: 173px;
+}
+.wsWizard #wsDestination {
+  margin-left: 173px;
+}
+.wsSelectionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+.wsSelectionBar strong {
+  margin-right: auto;
+}
+.wsCandidate,
+.wsColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.wsColumns {
+  color: var(--muted);
+  font-size: var(--control);
+  padding: 4px 0;
+}
+.wsCandidate > label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.wsCandidate small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--caption);
+}
+.wsCandidate:has(:disabled[type="checkbox"]) {
+  color: var(--muted);
+}
+.wsBasePicker {
+  position: relative;
+}
+#wsOwnerDialog .wsBar strong {
+  white-space: normal;
+}
+.wsOwnerList {
+  max-height: 52vh;
+  overflow: auto;
+  padding: 8px;
+}
+.wsOwnerList label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.wsOwnerList label:hover,
+.wsOwnerList label:has(:checked) {
+  background: var(--active);
+}
+.wsOwnerList small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  font-size: var(--control);
+}
+#wsOwnerDialog button:disabled,
+#wsDialog:has(.wsDatabase) #wsApply:disabled {
+  opacity: 0.5;
+}
+#wsFields .wsBasePicker input {
+  padding-right: 34px;
+}
+#wsShowBases {
+  position: absolute;
+  right: 2px;
+}
+#wsBaseOptions {
+  position: absolute;
+  inset: calc(100% + 3px) 0 auto;
+  z-index: 2;
+  max-height: min(32vh, 260px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 5px 15px #081e3526;
+}
+#wsBaseOptions [role="option"] {
+  padding: 6px;
+  cursor: pointer;
+}
+#wsBaseOptions [aria-selected="true"],
+#wsBaseOptions [role="option"]:hover {
+  background: var(--active);
+}
+#wsConnection summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 5px;
+}
+#wsConnectionInfo {
+  margin-left: 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.wsDatabase > .wsCheck {
+  margin-left: 0;
+}
+.wsDatabase .wsCheck:has(#wsImportConfiguration) {
+  font-weight: 600;
+}
+#wsFields .wsDatabase input[aria-invalid="true"] {
+  border-color: light-dark(#ac3427, #ff9788);
+}
+#wsDialog .wsDatabase .warning {
+  overflow-wrap: anywhere;
+  font-size: var(--control);
+}
+#wsLabelError {
+  margin-left: 173px;
+}
+.wsExportBase {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.wsExportBase small {
+  font-size: var(--control);
+  color: var(--muted);
+}
+.wsExport #wsExtensions th:first-child {
+  width: 34%;
+}
+.wsExport #wsExtensions .wsInput input {
+  min-width: 0;
+}
+#wsExtensions table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+#wsExtensions th,
+#wsExtensions td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+#wsExtensions th {
+  background: var(--sidebg);
+  font-size: var(--control);
+}
+.wsDatabase .wsSelectionBar strong {
+  margin-right: 6px;
+}
+.wsDatabase #wsCount {
+  margin-right: auto;
+  color: var(--muted);
+}
+#wsExtensions label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+#wsFields #wsExtensions input:disabled,
+#wsFields .wsDatabase #wsLabel:disabled {
+  color: var(--muted);
+  background: var(--sidebg);
+}
+#wsCandidates {
+  max-height: 44vh;
+  overflow: auto;
+}
+#wsGitChoices {
+  min-height: 25vh;
+  align-content: start;
+}
+#wsBack {
+  margin-right: auto;
+}
+#wsForm[inert] #wsApply {
+  cursor: progress;
+}
+#wsForm[inert] #wsCancel,
+#wsForm[inert] #wsBack {
+  opacity: 0.5;
+}
+@media (max-width: 700px) {
+  .wsColumns {
+    display: none;
+  }
+  .wsCandidate,
+  .wsWizard .wsField {
+    grid-template-columns: 1fr;
+  }
+  .wsWizard .wsCheck,
+  #wsLabelError,
+  .wsWizard #wsDestination {
+    margin-left: 0;
+  }
+}
+@media (max-height: 660px) {
+  #wsDialog .wsBar,
+  #wsDialog .wsFoot {
+    padding-block: 8px;
+  }
+  #wsDialog #wsFields {
+    padding-block: 4px;
+  }
+  #wsDialog .wsWizard :is(.wsField, .wsCheck, p) {
+    margin-block: 5px;
+  }
+  #wsFields .wsWizard :is(input:not([type="checkbox"]), select) {
+    padding-block: 4px;
+  }
+  .wsCandidate {
+    padding-block: 5px;
+  }
+  #wsCandidates {
+    max-height: 42vh;
+  }
+}

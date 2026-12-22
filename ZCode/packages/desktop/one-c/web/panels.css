@@ -1,0 +1,218 @@
+main {
+  flex-direction: column;
+  min-width: 0;
+}
+#middle {
+  display: flex;
+  flex: 1;
+  min-height: min(230px, 45%);
+}
+[data-dock-edge], .dock {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+[data-dock-edge]:not(:has(> .dock > :not([hidden], .areaGrip, .dockInactive))) {
+  display: none;
+}
+[data-dock-edge="left"] { width: var(--size, var(--side)); }
+[data-dock-edge="right"] { width: var(--size, var(--panel)); }
+#middle > [data-dock-edge] {
+  max-width: calc(100% - 325px);
+  min-width: min(240px, 29%);
+  flex-shrink: 1;
+}
+#middle > section {
+  flex: 1 0 min(325px, 40%);
+  overflow: hidden;
+}
+main > [data-dock-edge] {
+  flex-direction: column;
+  height: var(--size, clamp(160px, 24vh, 320px));
+  max-height: 50%;
+  min-height: min(140px, 25%);
+}
+.dock {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  background: var(--bg);
+}
+#middle .dock { flex-direction: column; }
+.dock > .panel {
+  flex: 1 0 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.dock > :is(#problems, .wsColumn) {
+  height: auto;
+  max-height: none;
+  background: var(--bg);
+  font-size: var(--control);
+  border: 0;
+}
+#middle .dock > .panel { min-height: 180px; }
+#middle .dock > #inspector { min-height: 235px; }
+main > [data-dock-edge] .dock > .panel { min-width: 285px; }
+main > [data-dock-edge]:has(:is(#inspector, #problems):not([hidden], .dockInactive)) { min-height: min(230px, 27%); }
+main > [data-dock-edge] .dock > :is(#inspector, #problems) { min-height: 205px; }
+main > [data-dock-edge] .dock > aside { min-height: 170px; }
+#middle .dock > #problems { min-height: 240px; }
+#propHelp { max-height: 25%; overflow: auto; }
+.dock .panelBar {
+  flex: none;
+  padding-inline: 5px;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+.dock .dockInactive { display: none !important; }
+.dockTabs {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: calc(100% - 28px);
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.dock .dockTab {
+  min-width: min(5em, 100%);
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: var(--control);
+  border-radius: 3px 3px 0 0;
+  cursor: grab;
+  touch-action: none;
+}
+.dock .dockTab[aria-selected="true"] {
+  color: var(--fg);
+  background: var(--bg);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.dock .dockTab > :is(b, strong) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 500;
+}
+.areaGrip {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  touch-action: none;
+  background: linear-gradient(to right, transparent 2px, var(--line) 2px 3px, transparent 3px);
+}
+#middle .areaGrip {
+  cursor: row-resize;
+  background: linear-gradient(transparent 2px, var(--line) 2px 3px, transparent 3px);
+}
+.dock .areaGrip:is(:hover, :active, :focus-visible) { background: var(--accent); }
+.dock .panelBar :is(input, select, label) { cursor: auto; }
+.dock .wsBar, .dock .problemTools { flex-wrap: wrap; gap: 4px; }
+.dock #wsSearch { min-width: 90px; }
+@container (width < 570px) {
+  .dock :is(#inspector, #navigator) .bar.grouped {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 4px;
+  }
+  .dock .bar.grouped .dockTabs {
+    flex-basis: calc(100% - 28px);
+  }
+}
+@container (width < 660px) {
+  .problemTools .search { flex: 1 0 110px; }
+  #problemScope { display: none; }
+  #problemList .problemEntry, #problems .problemColumns {
+    grid-template-columns: minmax(0, 1fr) 7em;
+  }
+  .problemColumns span:last-child, .problemEntry > span:last-child { display: none; }
+  .problemEntry > span:first-child { padding-left: calc(8px + var(--indent) * 8px); }
+  .problemColumns span, .problemEntry > span { padding-inline: 4px; }
+}
+@container (width < 320px) {
+  .dock .bar button { padding-inline: 3px; }
+  .dock #wsOwner { max-width: 30%; }
+}
+.dockGrip {
+  flex: none;
+  width: 4px;
+  position: relative;
+  touch-action: none;
+  background: linear-gradient(to right, transparent 1px, var(--line) 1px 2px, transparent 2px);
+  cursor: col-resize;
+}
+main > [data-dock-edge] .dockGrip {
+  width: auto;
+  height: 4px;
+  cursor: row-resize;
+  background: linear-gradient(transparent 1px, var(--line) 1px 2px, transparent 2px);
+}
+[data-dock-edge] .dockGrip:is(:hover, :focus-visible, :active) {
+  background: var(--accent);
+  opacity: .6;
+}
+.panelBar .panelHandle, .outlineBar .panelHandle, .fieldHeading .panelHandle {
+  flex: none;
+  padding: 4px 0;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+.panelHandle:hover { color: var(--accent); }
+#panelMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: 0 5px 20px #0002;
+  font-size: var(--control);
+}
+#panelMenu button { display: flex; width: 100%; color: inherit; }
+#panelMenu button:last-child { border-top: 1px solid var(--line); border-radius: 0; }
+#panelPreview {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  display: grid;
+  place-items: center;
+}
+#panelPreview:not([data-label=""])::before {
+  content: attr(data-label);
+  padding: 4px 9px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-size: var(--control);
+  font-weight: 600;
+  color: var(--fg);
+}
+.movingPanel, .movingPanel * { cursor: grabbing !important; user-select: none; }
+
+/* Document panes only change visual order within their own editor. */
+#work.withForm.flip-preview #preview,
+#work.withForm #structure.flip-form #dataPane,
+#structure.objectData.flip-fields #objectOtherFields,
+#objectOtherFields.flip-common #commonArea { order: -1; }
+#work.withForm.flip-preview #structure,
+#work.withForm #structure.flip-form #elementsPane,
+#structure.objectData.flip-fields #elementsPane,
+#objectOtherFields.flip-common #standardArea { order: 1; }
+#work:not(.withForm) #structure:not(.objectData) .panelHandle { display: none; }
+.fieldHeading { display: flex; background: var(--fieldsBg); }
+.fieldHeading .fieldsTitle { flex: 1; overflow: hidden; }
+.fieldHeading .panelHandle { padding-inline: 2px; }
+.fieldsArea.folded > .fieldHeading { display: flex; }
+@container (width < 340px) {
+  .objectData .outlineBar b { display: none; }
+  .objectData .outlineBar { overflow-x: auto; scrollbar-width: thin; }
+}

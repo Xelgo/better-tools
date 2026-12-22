@@ -1,0 +1,377 @@
+window.attributeRemoval = (() => {
+  const dialog = $("attributeReview"),
+    confirm = $("attributeConfirm"),
+    cancel = $("attributeCancel");
+  const button = $("removeAttribute"),
+    limit = 80;
+  let request = 0,
+    committing = false;
+
+  function available(node) {
+    return node?.kind === "Attribute" && !!node.support;
+  }
+  function object(n) {
+    return !!(n?.top && !isForm(n) && n.path && n.support && projects.forPath(n.path)?.schema?.kinds?.[n.kind]);
+  }
+  function formOwner(n) {
+    return n.kind === "Form" ? n.parent?.parent : projects.forPath(n.path)?.cfg;
+  }
+  function formAction(n) {
+    if (!n?.path || !isForm(n) || !n.support || n.exists === false) return;
+    const project = projects.forPath(n.path);
+    const owner = formOwner(n);
+    if (!owner?.support || !project || project.project.kind === "external") return;
+    if (n.kind === "CommonForm" ? !n.top || !project.schema.kinds.CommonForm :
+      !project.schema.descriptors[owner.kind]?.includes("Form")) return;
+    return ["Удалить форму…", "trash-2", () => fromTree(n), false, "Del"];
+  }
+  function belongs(tab, n) {
+    return tab.path === n.path || tab.path.startsWith(n.path.slice(0, -4) + "/");
+  }
+  function checkClean(n) {
+    const cfg = formOwner(n);
+    if (
+      tabs.some(
+        (s) => (belongs(s, n) || s.path === cfg.path) && (s.dirty || s.saving || s.previewing),
+      )
+    )
+      throw Error(isForm(n) ? "Сохраните или отмените правки формы и её владельца." :
+        "Сохраните или отмените правки объекта и конфигурации перед удалением.");
+  }
+  function formSelectionAfterRemoval(n) {
+    const owner = formOwner(n);
+    const card = tabs.find(t => t.mode === "object" && t.path === owner.path);
+    const forms = n.parent.children.filter(c => c.kind === n.kind);
+    if (card === active && card?.sortForms) forms.sort((a, b) => a.label.localeCompare(b.label, "ru", {numeric:true}));
+    const index = forms.indexOf(n);
+    const neighbor = forms[index + 1] || forms[index - 1];
+    return {owner, card, neighbor, fallback: n.kind === "Form" ? owner : n.parent.parent};
+  }
+  async function afterFormRemoval(n, project, next, backup) {
+    const {owner, card, neighbor, fallback} = next;
+    if (card && n.kind === "Form") card.selectedForm = neighbor?.path;
+    owner.stamp = "";
+    const message = "Форма перемещена в архив · " + backup;
+    try {
+      await window.refreshBorrowedMetadata(project, [owner.path]);
+    } catch (err) {
+      // The archive already succeeded. Do not offer to submit the same deletion again.
+      n.parent.children = n.parent.children.filter(c => c.path !== n.path);
+      locate(fallback);
+      status(message + " · Обновите навигатор. " + err.message, true);
+      return;
+    }
+    const adjacent = neighbor && walkTree(project.children, c => c.path === neighbor.path);
+    const target = adjacent || fallback;
+    projects.focus(target);
+    locate(target);
+    status(message);
+  }
+  async function archive(t, report) {
+    const n = t.n,
+      project = projects.forPath(n.path);
+    checkClean(n);
+    const next = isForm(n) && formSelectionAfterRemoval(n);
+    $("attributeProgress").textContent = "Повторная проверка ссылок и архивирование…";
+    const result = await metadataTools.post("remove-object", {
+      path: t.path,
+      revision: t.revision,
+      reviewToken: report.reviewToken,
+      confirmed: true,
+    });
+    const closed = new Set(tabs.filter((s) => belongs(s, n)).map(ownerTab));
+    if (closed.size)
+      closeOwners(
+        [...closed],
+        next?.card || tabs.find((s) => !closed.has(ownerTab(s))),
+      );
+    if (next) return afterFormRemoval(n, project, next, result.backup);
+    const index = n.parent.children.indexOf(n);
+    if (index >= 0) n.parent.children.splice(index, 1);
+    selected = n.parent;
+    project.cfg.stamp = "";
+    paint();
+    status("Объект перемещён в архив · " + result.backup);
+  }
+  function toolbar(t) {
+    button.hidden = t.mode !== "object" || t.objectPage !== "Данные";
+    button.disabled = !available(t.byId.get(t.ref));
+  }
+
+  function drafts(t) {
+    const project = projects.forPath(t.path);
+    const values = [];
+    for (const tab of tabs) {
+      if (!tab.dirty || tab === t || projects.forPath(tab.path) !== project) continue;
+      const file = tab.path.replace(/^@[^/]+\//, "");
+      if (tab.mode === "bsl") values.push({ file, text: tab.model.getValue() });
+      else {
+        const lines = Object.values(tab.changes || {}).map((v) =>
+          typeof v === "string" ? v : JSON.stringify(v),
+        );
+        for (const step of tab.structure?.formSteps || []) {
+          if (step.element) lines.push(step.element.dataPath);
+        }
+        for (const item of [
+          ...(tab.structure?.add || []),
+          ...Object.values(tab.structure?.types || {}),
+        ])
+          if (item.reference) lines.push(item.reference);
+        if (lines.length) values.push({ file, text: lines.join("\n") });
+      }
+    }
+    return values;
+  }
+
+  function close() {
+    if (committing) return;
+    ++request;
+    dialog.close();
+    $("attributeList").replaceChildren();
+    confirm.onclick = $("attributeNext").onclick = $("attributePrev").onclick = null;
+  }
+  cancel.onclick = $("attributeClose").onclick = close;
+  dialog.oncancel = (e) => {
+    e.preventDefault();
+    close();
+  };
+
+  async function visit(row) {
+    if (committing) return;
+    close();
+    try {
+      const bsl = row.path.toLowerCase().endsWith(".bsl");
+      const mode = bsl ? "bsl" : "xml";
+      const draft = tabs.find((t) => t.path === row.path && (row.draft || t.mode === mode));
+      if (draft) await activate(draft);
+      else {
+        const node = await resolveFileNode(row.path);
+        if (!node) {
+          const project = projects.forPath(row.path);
+          await show(
+            {
+              kind: mode,
+              path: row.path,
+              parent: project,
+              label: row.path.split("/").at(-1),
+              workspaceId: project.workspaceId,
+            },
+            mode,
+          );
+        } else await show(node, mode);
+      }
+      if (active?.path === row.path && active.model) jumpLine(row.line, row.column);
+    } catch (err) {
+      status(err.message, true);
+    }
+  }
+
+  function render(report, offset) {
+    const list = $("attributeList");
+    list.replaceChildren();
+    list.scrollTop = 0;
+    for (const row of report.results) {
+      const item = document.createElement("button");
+      const category = document.createElement("span");
+      category.textContent = (row.draft ? "Черновик · " : "") + row.kind;
+      if (row.kind === "По имени") category.className = "possible";
+      const excerpt = document.createElement("code");
+      excerpt.textContent = row.text;
+      if (row.attribute) category.textContent += " · " + row.attribute;
+      item.append(category, "   " + row.path + " · " + row.line + ":" + row.column, excerpt);
+      item.title = "Перейти к месту использования";
+      item.onclick = () => visit(row);
+      list.append(item);
+    }
+    $("attributeProgress").textContent =
+      "Проверено файлов XML и BSL — " +
+      report.files.toLocaleString("ru") +
+      (report.total
+        ? ". Совпадений — " + report.total + ", из них только по имени — " + report.possible + "."
+        : ". Совпадений не найдено.");
+    if (report.typed)
+      $("attributeProgress").textContent += " Ссылок в типах реквизитов — " + report.typed + ".";
+    $("attributePaging").hidden = report.total <= limit;
+    $("attributePrev").disabled = offset === 0;
+    $("attributeNext").disabled = offset + limit >= report.total;
+    $("attributePage").textContent =
+      offset + 1 + "–" + (offset + report.results.length) + " из " + report.total;
+  }
+
+  function review(t, ref, whole = false) {
+    const node = whole ? t.n : t?.byId?.get(ref);
+    if (
+      (!whole && (!available(node) || t.mode !== "object" || active !== t)) ||
+      t.saving ||
+      t.previewing ||
+      dialog.open
+    )
+      return;
+    const form = whole && isForm(node);
+    const extension = form && projects.forPath(node.path)?.project.kind === "extension";
+    $("attributeHeading").textContent = form ? "Удаление формы" : whole
+      ? "Удаление объекта конфигурации"
+      : "Удаление реквизита";
+    confirm.textContent = form ? "Удалить форму" : whole ? "Удалить объект" : "Удалить реквизит";
+    const serial = ++request;
+    const doc = t.doc;
+    const parent = t.byId?.get(node.parent);
+    const name = whole
+      ? t.n.label
+      : t.n.label + "." + (parent?.kind === "TabularSection" ? parent.name + "." : "") + node.name;
+    const { attributeSteps = [], ...draft } = t.structure || {};
+    const step = {
+      ref,
+      changes: { ...t.changes },
+      orders: t.orders,
+      draft: Object.keys(draft).length ? draft : undefined,
+    };
+    const other = drafts(t);
+    const warning = $("attributeWarning"),
+      error = $("attributeError");
+    $("attributeName").textContent = whole ? ((form ? formOwner(node) : node.parent).label + " · " + name) : name;
+    $("attributeProgress").textContent =
+      "Проверяю формы, модули, права и другие файлы конфигурации…";
+    warning.hidden = error.hidden = $("attributePaging").hidden = true;
+    $("attributeList").replaceChildren();
+    confirm.disabled = true;
+    dialog.showModal();
+    cancel.focus();
+    function fail(err) {
+      if (serial !== request) return;
+      confirm.disabled = true;
+      $("attributeProgress").textContent = "Удаление не выполнено.";
+      error.hidden = false;
+      error.textContent = err.message;
+    }
+    async function load(offset = 0, reviewToken) {
+      confirm.disabled = true;
+      $("attributeNext").disabled = $("attributePrev").disabled = true;
+      try {
+        const body = reviewToken
+          ? { reviewToken }
+          : {
+              revision: t.revision,
+              ref,
+              structure: t.structure,
+              changes: step.changes,
+              orders: step.orders,
+              drafts: other,
+            };
+        const report = await metadataTools.post(whole ? "object-usage" : "attribute-usage", {
+          ...body,
+          path: t.path,
+          limit,
+          offset,
+        });
+        if (serial !== request) return;
+        render(report, offset);
+        $("attributeNext").onclick = () => load(offset + limit, report.reviewToken);
+        $("attributePrev").onclick = () => load(offset - limit, report.reviewToken);
+        warning.hidden = false;
+        warning.textContent = form
+          ? "Удалить форму «" + name + "»" + (extension ? " из расширения" : "") + "? " +
+            (extension && node.extensionOrigin === "borrowed" ? "Оригинал в основной конфигурации останется без изменений. " : "") +
+            "Форма, её модуль, ресурсы и копия описания владельца будут сохранены в архиве Removed рабочей области. Ссылки в других файлах останутся."
+          : whole
+          ? "Точно удалить объект «" +
+            t.n.label +
+            "» из конфигурации? Его файлы и копия Configuration.xml будут сохранены в архиве Removed рабочей области. Ссылки в других объектах останутся."
+          : "Точно удалить реквизит «" +
+            node.name +
+            "»? " +
+            (report.total
+              ? "Ссылки останутся в коде и метаданных. Проверьте их перед сохранением. "
+              : "") +
+            "Изменение можно отменить до сохранения объекта.";
+        confirm.disabled = false;
+        confirm.onclick = async () => {
+          if (committing || serial !== request) return;
+          committing = confirm.disabled = cancel.disabled = $("attributeClose").disabled = true;
+          try {
+            if (
+              (!whole && active !== t) ||
+              t.doc !== doc ||
+              t.orders !== step.orders ||
+              JSON.stringify(t.changes || {}) !== JSON.stringify(step.changes) ||
+              JSON.stringify(drafts(t)) !== JSON.stringify(other)
+            )
+              throw Error("Вкладки изменились. Повторите проверку.");
+            if (whole) {
+              await archive(t, report);
+              committing = false;
+              close();
+              return;
+            }
+            const entry = { ...step, reviewToken: report.reviewToken, confirmed: true };
+            t.previewing = metadataTools.removeAttribute(t, {
+              attributeSteps: [...attributeSteps, entry],
+            });
+            await t.previewing;
+            committing = false;
+            close();
+            status(
+              "Реквизит «" +
+                node.name +
+                "» удалён из черновика · Ctrl+Z — отменить · Ctrl+S — сохранить",
+            );
+          } catch (err) {
+            fail(err);
+          } finally {
+            t.previewing = null;
+            committing = cancel.disabled = $("attributeClose").disabled = false;
+          }
+        };
+      } catch (err) {
+        fail(err);
+      }
+    }
+    load().catch(fail);
+  }
+
+  async function fromTree(n) {
+    if (object(n) || formAction(n)) {
+      try {
+        checkClean(n);
+        const doc = await api("document", n.path);
+        review({ n, path: n.path, revision: doc.revision }, null, true);
+      } catch (err) {
+        status(err.message, true);
+      }
+      return;
+    }
+    if (!available(n)) return;
+    const owner = pathOf(n).find((p) => p.path === n.owner);
+    if (!owner) return;
+    await show(owner, "object", false, n.ref);
+    if (active?.n === owner && active.byId?.get(n.ref)?.name === n.label) review(active, n.ref);
+  }
+  button.onclick = () => review(active, active.ref);
+  $("outline").addEventListener("keydown", (e) => {
+    if (active?.mode !== "object" || e.key !== "Delete" || e.repeat) return;
+    const ref = e.target.closest("[data-ref]")?.dataset.ref;
+    if (!ref) return;
+    e.preventDefault();
+    review(active, ref);
+  });
+  $("outline").addEventListener("contextmenu", (e) => {
+    const t = active;
+    if (t?.mode !== "object" || !t.ready) return;
+    const ref = e.target.closest("[data-ref]")?.dataset.ref;
+    if (!available(t.byId.get(ref))) return;
+    e.preventDefault();
+    selectItem(t, ref);
+    const menu = $("context"),
+      item = document.createElement("button");
+    item.innerHTML = icon("trash-2") + "Удалить реквизит…";
+    item.onclick = () => {
+      menu.hidden = true;
+      review(t, ref);
+    };
+    menu.replaceChildren(item);
+    menu.hidden = false;
+    menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + "px";
+  });
+  return { toolbar, fromTree, available, object, formAction };
+})();

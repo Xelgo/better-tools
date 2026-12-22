@@ -1,0 +1,391 @@
+#wsDialog:has(.gitLocations) {
+  width: min(94vw, 820px);
+}
+#wsDialog:has(.gitLocations) .wsField {
+  grid-template-columns: min(172px, 29vw) minmax(0, 1fr);
+}
+.gitRepoRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+#wsGitRepository {
+  text-overflow: ellipsis;
+}
+.gitRepoRow .wsField {
+  margin: 0;
+}
+#gitNewRepo {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--sidebg);
+  color: var(--fg);
+}
+#gitNewRepo:hover {
+  border-color: var(--accent);
+}
+#wsFields #wsGitRoot:read-only {
+  background: var(--sidebg);
+}
+.gitLocations {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 14px 0;
+}
+.gitLocations :is(td, th) {
+  border: 1px solid var(--line);
+  text-align: left;
+  padding: 9px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.gitLocations th {
+  font-weight: 500;
+  background: var(--sidebg);
+}
+.gitLocations th:first-child {
+  width: 22%;
+}
+#gitCopyInfo {
+  color: var(--muted);
+}
+#gitCopyBar {
+  width: 100%;
+  accent-color: var(--accent);
+}
+#wsDialog:has(.gitLocations) #wsApply:disabled {
+  opacity: .65;
+}
+.gitRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  flex-wrap: wrap;
+}
+#tabBar > #gitDiffTab {
+  flex: none;
+  height: 100%;
+  padding: 0 12px;
+  border-radius: 0;
+}
+#gitDiffTab[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: inset 0 -2px var(--accent);
+}
+#middle > section:has(> #gitDiff:not([hidden])) > :not(#tabBar, #gitDiff),
+#gitPatch:empty,
+#gitHint:has(+ #gitPatch:not(:empty)) {
+  display: none;
+}
+#gitHint {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  gap: 8px;
+  color: var(--muted);
+  text-align: center;
+}
+#gitHint > span:first-child svg {
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+}
+#gitHint strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+#gitHint .gitRow {
+  margin-top: 6px;
+  justify-content: center;
+}
+#gitHint button:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+#gitBar {
+  background: var(--sidebg);
+  border-bottom: 1px solid var(--line);
+  padding: 4px 12px;
+}
+.gitBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  padding: 7px;
+  gap: 6px;
+  overflow: auto;
+}
+:is(.gitBody, #gitBar) :is(input, select, textarea),
+.gitRow button,
+#gitCommit {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 5px 7px;
+  font: inherit;
+  min-width: 0;
+}
+#gitBar select {
+  max-width: 16em;
+}
+#gitBar :is(#gitProject, #gitBranch) {
+  max-width: 14vw;
+}
+#gitStatus,
+#gitSummary {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#gitStatus {
+  flex: 1 0 7em;
+}
+#gitStatus.warning {
+  color: var(--tree-rose);
+}
+#gitSummary {
+  flex: none;
+}
+#gitCommits,
+#gitPatch {
+  flex: 1 0 80px;
+  overflow: auto;
+  margin: 0;
+}
+#gitFiles {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(90px, 1fr));
+  flex: 1 0 190px;
+  min-height: 0;
+  gap: 7px;
+  user-select: none;
+}
+#gitFiles:has(.gitEmpty:first-child):has(.gitSection:last-child:not(.gitEmpty)) {
+  grid-template-rows: 56px 1fr;
+}
+#gitFiles:has(.gitEmpty:last-child):has(.gitSection:first-child:not(.gitEmpty)) {
+  grid-template-rows: 1fr 56px;
+}
+.gitSection {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.gitSectionBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px 3px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebg);
+  font-size: var(--control);
+}
+.gitSectionBar strong {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gitSectionBar span {
+  color: var(--muted);
+  margin: 0 auto 0 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#gitFiles .gitSectionBar button {
+  width: 25px;
+  height: 23px;
+  flex: none;
+  padding: 0;
+  justify-content: center;
+  color: var(--fg);
+  font: 600 16px/1 "Segoe UI", sans-serif;
+  border-radius: 3px;
+}
+#gitFiles .gitSectionBar :is(#gitStage, #gitStageAll) {
+  color: var(--green);
+}
+#gitFiles .gitSectionBar :is(#gitUnstage, #gitUnstageAll) {
+  color: var(--tree-rose);
+}
+#gitFiles .gitSectionBar button:disabled {
+  color: var(--muted);
+}
+#gitChanges .wsBar [aria-pressed=true],
+#gitFiles button[aria-pressed=true] {
+  background: var(--active);
+}
+#gitChanges .wsBar [aria-pressed=true] {
+  color: var(--accent);
+  border-radius: 3px;
+}
+.gitEntries {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  outline-offset: -1px;
+}
+.gitEntries button,
+#gitCommits button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  color: var(--fg);
+  padding: 5px;
+}
+.gitEntries button {
+  height: 25px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px 0 calc(5px + 14px * var(--depth));
+  white-space: nowrap;
+  outline-offset: -1px;
+}
+.gitEntries button[data-folder]:hover,
+.gitEntries button[data-path]:hover,
+#gitFiles .gitSectionBar button:enabled:hover {
+  background: var(--hover);
+}
+.gitEntries button:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.gitEntries code, .gitTwisty {
+  width: 16px;
+  text-align: center;
+  flex: none;
+}
+.gitTwisty {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+#gitFiles svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.gitFolderIcon {
+  color: var(--accent);
+}
+.gitFileName,
+#gitCommits button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#gitFiles small {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#gitCommits code,
+#gitFiles code {
+  color: var(--accent);
+}
+.gitCommitActions button {
+  flex: 1 0 auto;
+  justify-content: center;
+  white-space: nowrap;
+  font-size: var(--control);
+}
+#wsDialog:has(#gitPushForm) {
+  width: min(94vw, 600px);
+}
+#gitPushForm {
+  overflow-wrap: anywhere;
+}
+#gitPushForm .wsField {
+  grid-template-columns: min(35%, 155px) minmax(0, 1fr);
+}
+#gitPushForm [hidden] {
+  display: none;
+}
+#gitPushForm p, .gitPushSource div {
+  color: var(--muted);
+}
+#gitPublish {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--sidebg);
+}
+#wsFields #gitPublish p {
+  margin-bottom: 0;
+}
+#gitPublish .wsField {
+  margin-bottom: 0;
+}
+#gitPublicWarning {
+  margin-top: 8px;
+}
+.gitPushSource {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+.gitPushSource strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gitPushSource code {
+  margin-left: 8px;
+  color: var(--accent);
+}
+.gitPushSource div {
+  margin-top: 4px;
+}
+#wsDialog:has(#gitPushForm) #wsApply:disabled {
+  opacity: .55;
+}
+#gitMessage {
+  resize: vertical;
+  flex: none;
+}
+#gitCommit {
+  background: var(--accent);
+  color: var(--bg);
+  justify-content: center;
+}
+.gitRow button:hover,
+#gitCommit:hover {
+  border-color: var(--accent);
+}
+#gitPath,
+#gitRef {
+  flex: 1 1 10em;
+}
+#gitPatch {
+  user-select: text;
+  font-family: Consolas, monospace;
+  line-height: 1.5;
+  tab-size: 4;
+}
+#gitPatch .added {
+  color: var(--green);
+}
+#gitPatch .removed {
+  color: var(--tree-rose);
+}
+#gitPatch .hunk {
+  color: var(--accent);
+}
+.gitBody button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

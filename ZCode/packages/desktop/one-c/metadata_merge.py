@@ -1,0 +1,913 @@
+"""Compare Designer exports. Only server-derived paths and byte spans are writable."""
+
+from codecs import BOM_UTF8
+import os
+import re
+from storage import temporary_directory
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from itertools import islice
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+from xml.etree import ElementTree as ET
+
+from form_resources import picture_paths, safe_file, valid_form
+from metadata import EXTRAS, GENERAL, LABELS, MODULES, Dump, object_path, plural, xml
+from merge_support import DatabaseRules, RULES, link_choices
+from properties import _LABELS, _spans
+from reader_core import core
+from sources import METADATA_DIRS, configuration_descriptor, inventory
+from storage import atomic_write, checked, project_data
+
+DIR_LABEL = {plural(k): v for k, v in LABELS.items()}
+GENERAL_DIRS = {plural(k) for k in GENERAL}
+STALE = "Исходники или правила поддержки изменились. Повторите сравнение."
+CONFIG = "Configuration.xml"
+DESCRIPTION = "configuration-description"
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def accepted(rel):
+    parts = rel.split("/")
+    return rel == CONFIG or (
+        len(parts) > 1
+        and parts[0].lower() in METADATA_DIRS
+        and not any(
+            not p
+            or p.startswith(".")
+            or p.endswith((" ", "."))
+            or re.search(r'[\\:<>"|?*\x00-\x1f]', p)
+            or getattr(os.path, "isreserved", lambda _: False)(p)
+            for p in parts
+        )
+        and not rel.lower().startswith("ext/parentconfigurations/")
+    )
+
+
+def scoped_files(root, only):
+    files = {}
+    for rel in only:
+        if not accepted(rel):
+            raise ValueError("Недопустимый путь сравнения · " + rel)
+        path = checked(root / rel)
+        if path.is_file():
+            files[rel] = (path.stat().st_size,)
+    return files
+
+
+def different_files(root, other, names, local, incoming, progress):
+    # Bound both the number and size of in-flight batches. Consume in path order
+    # so that the change IDs are independent of thread scheduling.
+    def batches():
+        chunk, size = [], 0
+        for rel in names:
+            cost = local.get(rel, (0,))[0] + incoming.get(rel, (0,))[0]
+            if chunk and (size + cost > 4 * 1024 * 1024 or len(chunk) >= 48):
+                yield chunk
+                chunk, size = [], 0
+            chunk.append(rel)
+            size += cost
+            if cost > 4 * 1024 * 1024:
+                yield chunk
+                chunk, size = [], 0
+        if chunk:
+            yield chunk
+
+    def load(base, rel):
+        with open(base + rel, "rb", buffering=0) as f:
+            return f.read()
+
+    def inspect(chunk):
+        if core:
+            return core.different(root, other, [(rel, rel in local, rel in incoming) for rel in chunk])
+        changed = []
+        for rel in chunk:
+            a = load(left_base, rel) if rel in local else None
+            b = load(right_base, rel) if rel in incoming else None
+            if a != b and not (
+                a and b and rel.lower().endswith((".xml", ".bsl"))
+                and a.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
+                == b.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
+            ):
+                changed.append((rel, a, b))
+        return changed
+
+    left_base, right_base = str(root) + os.sep, str(other) + os.sep
+    workers = min(8, os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        chunks = batches()
+        pending = deque((len(c), pool.submit(inspect, c)) for c in islice(chunks, workers * 2))
+        done = 0
+        while pending:
+            count, future = pending.popleft()
+            changed = future.result()
+            chunk = next(chunks, None)
+            if chunk:
+                pending.append((len(chunk), pool.submit(inspect, chunk)))
+            yield from changed
+            done += count
+            if progress:
+                progress(done, len(names))
+
+
+def tree_path(rel):
+    parts = rel.split("/")
+    path = ["Общие"] if parts[0] in GENERAL_DIRS else []
+    for i, part in enumerate(parts[:-1]):
+        if part == "Form" and i and parts[i - 1] == "Ext":
+            path.append("Форма")
+        elif part != "Ext":
+            path.append(DIR_LABEL.get(part, part) if i == 0 or i % 2 == 0 else part)
+    name = Path(rel).stem
+    if rel == CONFIG:
+        return ["Конфигурация"]
+    if len(parts) == 2 and parts[0] == "Ext":
+        path.append("Конфигурация")
+    if "Ext" not in parts:
+        return path + [name]
+    if parts[-1] == "Form.xml":
+        return path + ["Форма", "Содержимое формы"]
+    return path + [MODULES.get(name, EXTRAS.get(name, parts[-1]))]
+
+
+def summary(el):
+    return (" ".join(t.strip() for t in el.itertext() if t.strip()) or "∅")[:180]
+
+
+def digest(raw):
+    return sha256(raw).digest() if raw is not None else None
+
+
+def normalized(el):
+    return (
+        el.tag,
+        el.attrib,
+        el.text if not len(el) or (el.text or "").strip() else "",
+        [normalized(c) for c in el],
+    )
+
+
+def has_lock(el, rules):
+    return any(not rules.mode(item.get("uuid", "").lower()) for item in el.iter() if "uuid" in item.attrib)
+
+
+def references(element):
+    # Inline attributes and tabular sections occupy XML spans too. Keep their
+    # positions stable when a form reference is inserted before them.
+    keys = []
+    inline = 0
+    for item in element:
+        name = (item.text or "").strip()
+        if len(item) or not name:
+            keys.append(f"#{inline}")
+            inline += 1
+        else:
+            keys.append(object_path(item.tag.split("}")[-1], name))
+    return keys
+
+
+def adds_only_forms(x, y):
+    if len(y) <= len(x) or x.tag != y.tag or x.attrib != y.attrib:
+        return False
+    old, new = references(x), references(y)
+    added = set(new) - set(old)
+    if not added or len(set(new)) != len(new) or len(set(old)) != len(old):
+        return False
+    if any(not rel.startswith("Forms/") for rel in added):
+        return False
+    return [normalized(c) for c in x] == [
+        normalized(c) for c, rel in zip(y, new) if rel not in added
+    ]
+
+
+def reference_changes(x, y, pos, config, locked):
+    old, new = references(x), references(y)
+    removed, added = set(old) - set(new), set(new) - set(old)
+    if (removed or added) and [k for k in old if k not in removed] == [k for k in new if k not in added]:
+        for rel in sorted(removed | added):
+            value = Path(rel).stem
+            yield (
+                tree_path(rel) + ["В составе конфигурации" if config else "В составе объекта"],
+                (pos, rel),
+                value if rel in removed else "—",
+                value if rel in added else "—",
+                locked,
+            )
+
+
+def composition_position(obj):
+    positions = [i for i, child in enumerate(obj) if child.tag.rpartition("}")[2] == "ChildObjects"]
+    return f"0.0.{positions[0]}" if len(positions) == 1 else None
+
+
+def replacement_rows(a, b, rel):
+    if len(a) != 1 or len(b) != 1 or a.tag != b.tag or a.tag.rpartition("}")[2] != "MetaDataObject":
+        return
+    x, y = a[0], b[0]
+    ids = [item.get("uuid", "").lower() for item in (x, y)]
+    name, kind = x.findtext("{*}Properties/{*}Name"), x.tag.rpartition("}")[2]
+    if (x.tag != y.tag or not name or name != y.findtext("{*}Properties/{*}Name")
+            or ids[0] == ids[1] or not all(UUID.fullmatch(uid) for uid in ids)):
+        return
+    # UUID 与平台导出的描述一起替换。扩展的成员表仍然按用户选择合并。
+    if rel == CONFIG:
+        pos = composition_position(x)
+        if kind != "Configuration" or not pos or pos != composition_position(y):
+            return
+        old, new = (item[int(pos.rsplit(".", 1)[1])] for item in (x, y))
+        if any(len(c) or c.attrib or not (c.text or "").strip() for c in (*old, *new)):
+            return
+        yield ["Описание"], DESCRIPTION, ids[0], ids[1], False
+        members = list(reference_changes(old, new, pos, True, False))
+        if members:
+            yield from members
+        elif normalized(old) != normalized(new):
+            yield ["Состав и порядок"], pos, summary(old), summary(new), False
+    elif Path(rel).parts[-2:] == Path(object_path(kind, name)).parts:
+        yield ["Описание"], None, ids[0], ids[1], False
+
+
+def fragments(left, right, rules, supplier, replacement=None):
+    """Descend matching objects by UUID. Replace whole properties (including types) without reserializing XML."""
+    a, b = ET.fromstring(left), ET.fromstring(right)
+    if replacement:
+        rows = list(replacement_rows(a, b, replacement))
+        if rows:
+            yield from rows
+            return
+    paths = core.xml_changes(left, right) if core else None
+    changed = set(paths) if paths is not None else None
+
+    def same(x, y, pos):
+        return pos not in changed if changed is not None else normalized(x) == normalized(y)
+
+    def tag(el):
+        return el.tag.split("}")[-1]
+
+    def key(el, local=False):
+        uid = el.get("uuid", "").lower()
+        return el.tag, rules.parent_ids.get(uid, uid) if local and supplier else uid
+
+    def visit(x, y, pos, trail, locked):
+        if same(x, y, pos):
+            return
+        name = tag(x)
+        uid = x.get("uuid", "").lower()
+        locked = locked or not rules.mode(uid)
+        config = tag(a[0]) == "Configuration"
+        if name == "ChildObjects" and pos.count(".") == 2 and (
+            (config and all(not len(c) and c.text and c.text.strip() for c in (*x, *y)))
+            or (not config and adds_only_forms(x, y))
+        ):
+            rows = list(reference_changes(x, y, pos, config, locked))
+            if rows:
+                yield from rows
+                return
+        if name in ("MetaDataObject", "Properties", "ChildObjects") or uid:
+            attrs = dict(x.attrib)
+            if name == "MetaDataObject" and "version" in y.attrib:
+                # 平台版本变化不应让所有属性合并成整份文档替换。
+                attrs["version"] = y.attrib["version"]
+            if supplier and uid in rules.parent_ids:
+                attrs["uuid"] = rules.parent_ids[uid]
+            if (
+                x.tag == y.tag
+                and attrs == y.attrib
+                and len(x)
+                and [key(c, True) for c in x] == list(map(key, y))
+            ):
+                for i, (u, v) in enumerate(zip(x, y)):
+                    child = pos + "." + str(i)
+                    if changed is not None and child not in changed:
+                        continue
+                    sub = trail.copy()
+                    if name == "Properties":
+                        sub += ["Свойства", _LABELS.get(tag(u), tag(u))]
+                    elif name == "ChildObjects":
+                        sub += [
+                            LABELS.get(tag(u), tag(u)),
+                            u.findtext("./{*}Properties/{*}Name") or u.text or tag(u),
+                        ]
+                    elif tag(u) not in ("ChildObjects", "Properties") and name != "MetaDataObject":
+                        sub += ["Служебные данные" if tag(u) == "InternalInfo" else tag(u)]
+                    yield from visit(u, v, child, sub, locked)
+                return
+        label = {"ChildObjects": "Состав и порядок", "Properties": "Свойства"}.get(name)
+        yield (
+            trail + ([label] if label else []) or ["Описание"],
+            pos,
+            summary(x),
+            summary(y),
+            locked
+            or has_lock(x, rules)
+            or has_lock(y, rules)
+            or (uid and uid != y.get("uuid", "").lower())
+            or (pos == "0" and key(a[0]) != key(b[0])),
+        )
+
+    if tag(a) != "MetaDataObject":
+        if not same(a, b, "0"):
+            yield [], None, "Изменено", "Изменено", False
+        return
+    yield from visit(a, b, "0", [], False)
+
+
+def read(root, rel):
+    path = checked(root / rel)
+    if not path.exists():
+        return None
+    if path.stat().st_nlink != 1:
+        raise ValueError("Файл имеет несколько ссылок · " + rel)
+    return path.read_bytes()
+
+
+def added_object_files(names, local, incoming):
+    """Only a new descriptor can supply permissions for its own new files."""
+    added = (names - local.keys()) & incoming.keys()
+    owners = {}
+    for descriptor in added:
+        if not descriptor.endswith(".xml"):
+            continue
+        base = descriptor[:-4]
+        parent = Path(base).parent
+        if parent == Path("CommonModules"):
+            module = base + "/Ext/Module.bsl"
+        elif parent.name in ("Forms", "CommonForms"):
+            layout = base + "/Ext/Form.xml"
+            if layout not in added:
+                continue
+            owners[layout] = descriptor
+            module = base + "/Ext/Form/Module.bsl"
+        else:
+            continue
+        owners[descriptor] = descriptor
+        if module in added:
+            owners[module] = descriptor
+    return owners
+
+
+def valid_added_owner(rel, raw):
+    obj = xml(raw)
+    kind = {"CommonModules": "CommonModule", "CommonForms": "CommonForm", "Forms": "Form"}[Path(rel).parent.name]
+    return (
+        obj.tag == "MetaDataObject" and len(obj) == 1 and obj[0].tag == kind
+        and obj[0].findtext("Properties/Name") == Path(rel).stem
+        and UUID.fullmatch(obj[0].get("uuid", "").lower()) is not None
+    )
+
+
+@dataclass
+class Change:
+    project: str
+    rel: str
+    position: str | tuple | None
+    left: bytes | None
+    right: bytes | None
+    locked: bool
+    rule_id: str = ""
+    exact: bool = False
+
+
+class Comparison:
+    def __init__(self, revision, title):
+        self.revision = revision
+        self.title = title
+        self.token = uuid4().hex
+        self.temp = temporary_directory(prefix="bt-compare-")
+        self.folder = Path(self.temp.name).resolve()
+        self.targets = {}
+        self.changes = []
+        self.rows = []
+        self.outgoing = []
+        self.alerts = []
+        self.update = None
+        self.database_rules = {}
+        self.form_pictures = {}
+
+    @property
+    def can_resume(self):
+        return self.update is not None and self.update.mode != "compare"
+
+    def close(self):
+        self.temp.cleanup()
+
+    def view(self):
+        return dict(
+            token=self.token,
+            moduleMerge=True,
+            title=self.title,
+            rows=self.rows,
+            outgoing=self.outgoing,
+            database=self.can_resume,
+            application=self.update.app["id"] if self.can_resume else "",
+            alerts=self.alerts,
+        )
+
+    def show_outgoing(self, project, baseline, files, incoming):
+        # 增量导出只包含数据库变更。未导出的本地改动没有可合并的右侧文本，
+        # 因此单独展示，不分配可写的选择 ID，也不把它们当成库中已删除的文件。
+        changed = baseline.keys() ^ files.keys()
+        changed.update(rel for rel, value in files.items() if baseline.get(rel) != value)
+        for rel in sorted(changed - incoming):
+            if not accepted(rel):
+                continue
+            # 与比较树一致，add 表示仅在右侧，remove 表示仅在项目中。
+            kind = "add" if rel not in files else "remove" if rel not in baseline else "edit"
+            self.outgoing.append(dict(path=[project["label"], *tree_path(rel)], file=rel, kind=kind))
+
+    def compare(self, project, other, supplier=False, baseline=None, progress=None, only=None, *,
+                database=False, stop=None):
+        root = Path(project["path"])
+        if root.resolve() != root or other == root:
+            raise ValueError("Выберите другую папку исходников")
+        _cfg, ext = configuration_descriptor(root)
+        if only is not None and CONFIG not in only and not supplier:
+            # При выгрузке изменений платформа может не повторять неизменённый корень.
+            other_ext = ext
+        else:
+            ref, other_ext = configuration_descriptor(other)
+        if ext != other_ext or ext != (project["kind"] == "extension"):
+            raise ValueError("Вид исходников не совпадает с видом проекта")
+        dump = Dump(root)
+        rules = dump.support
+        replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
+                            and not (other / RULES).exists()
+                            and ((only is not None and CONFIG not in only)
+                                 or _cfg.findtext("Properties/Name") == ref.findtext("Properties/Name")))
+        if supplier:
+            if ext:
+                raise ValueError("Выберите основную конфигурацию")
+            name = ref.findtext("Properties/Name")
+            version = ref.findtext("Properties/Version", "")
+            vendor = ref.findtext("Properties/Vendor", "")
+            if rules.rules and any(
+                a and a != b
+                for a, b in [(rules.name, name), (rules.version, version), (rules.vendor, vendor)]
+            ):
+                raise ValueError("Имя, версия или поставщик не совпадают с правилами поддержки")
+            self.title = "Типовая · " + f"{name} {version} {vendor}".strip()
+        key = project["id"]
+        support = None
+        if database and not supplier and not ext and _cfg.get("uuid") and (
+            (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower()
+        ):
+            support = DatabaseRules(dump, other, only, baseline)
+            self.database_rules[key] = support
+        if progress:
+            progress(0, 0)
+        if only is None:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                local, incoming = pool.map(lambda path: inventory(path, stop=stop), (root, other))
+        else:
+            # 选择性导出只比较索引给出的路径，未导出的本地文件不表示删除。
+            local, incoming = scoped_files(root, only), scoped_files(other, only)
+        self.targets[key] = (dump, other, rules, None if database else local)
+        names = local.keys() | incoming.keys()
+        if len({os.path.normcase(n) for n in names}) != len(names):
+            raise ValueError("Различается регистр имён файлов. Согласуйте имена перед объединением.")
+        owners = added_object_files(names, local, incoming)
+        groups = defaultdict(list)
+        members, entries = defaultdict(list), set()
+        for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
+            if ext and right and rel.endswith("/Ext/Form.xml") and valid_form(rel):
+                # Partial database exports can place Items beside the selected XML without separate version IDs.
+                try:
+                    pictures = {}
+                    for item in picture_paths(right, rel, borrowed_only=True):
+                        if not safe_file(root, item).exists():
+                            safe_file(other, item)
+                            pictures[item] = digest(read(other, item))
+                    if pictures:
+                        self.form_pictures[key, rel] = pictures
+                except (ValueError, OSError) as error:
+                    # A broken resource in an unselected form must not block unrelated changes.
+                    self.form_pictures[key, rel] = str(error)
+            path = [project["label"], *tree_path(rel)]
+            hashes = digest(left), digest(right)
+            if support and rel == RULES:
+                for uid, trail, a, b in support.descriptions():
+                    index = len(self.changes)
+                    support.groups[uid].append(index)
+                    self.changes.append(Change(key, rel, None, *hashes, False, rule_id=uid))
+                    self.rows.append(dict(id=index, path=[project["label"], *trail, "Поддержка"],
+                                          kind="edit", left=a, right=b, locked=False, file=rel,
+                                          origin="", rule=True))
+                if support.modes and support.rewrite(support.modes) == right:
+                    continue
+                path = [project["label"], "Настройки поставки"]
+            locked = rules.locked or bool(rules.error) or rel.lower() == RULES.lower()
+            is_xml = rel.lower().endswith(".xml")
+            is_bsl = rel.lower().endswith(".bsl")
+            if not (is_xml or is_bsl):
+                locked = True
+            owner = owners.get(rel)
+            invalid_owner = owner == rel and not valid_added_owner(rel, right)
+            if invalid_owner:
+                locked = True
+            if rules.rules and (is_xml or is_bsl):
+                # 新对象的描述文件尚未写入本地。仅同组新增文件继承已校验的描述文件权限，
+                # 已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
+                if not owner or owner == rel:
+                    locked |= not dump.permission(rel, left if left is not None else right, rules)[0]
+                if is_xml and (left is None or right is None):
+                    locked |= has_lock(ET.fromstring(left or right), rules)
+            kind = "add" if left is None else "remove" if right is None else "edit"
+            resource = (rel.lower() != RULES.lower() and "Ext" in rel.split("/") and accepted(rel)
+                        and rel.lower().endswith((".bin", ".mxl", ".png", ".jpg", ".gif", ".bmp", ".html")))
+            modes = support.file(rel, left, right) if support and (is_xml or is_bsl or resource) else None
+            exact = bool(modes and (modes.exact or resource) and not invalid_owner)
+            if is_xml and kind == "edit" and not exact:
+                replacement = rel if replace_identity and "Ext" not in rel.split("/") else None
+                items = fragments(left, right, rules, supplier, replacement)
+                if modes and not rules.error and not support.incoming.error:
+                    items = list(items)
+                    # A protected attribute belongs to the owner's XML. Accept only the
+                    # complete platform file, never a synthetic edit of that attribute.
+                    exact = any(item[-1] for item in items) and has_lock(ET.fromstring(left), rules)
+            if exact or not is_xml or kind != "edit":
+                if exact:
+                    locked = False
+
+                def value(raw):
+                    return "—" if raw is None else f"{len(raw):,} Б".replace(",", " ")
+
+                items = [([], None, value(left), value(right), False)]
+            origin = ""
+            if isinstance(baseline, dict):
+                old = baseline.get(rel)
+                if old == (hashes[0].hex() if hashes[0] else None):
+                    origin = "База"
+                elif old == (hashes[1].hex() if hashes[1] else None):
+                    origin = "Проект"
+                else:
+                    origin = "Обе стороны"
+            for trail, pos, a, b, protected in items:
+                if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
+                    trail = ["Описание"]
+                change = Change(key, rel, pos, *hashes, bool(locked or protected), exact=exact)
+                full = path + trail
+                index = len(self.changes)
+                if isinstance(pos, tuple):
+                    if rel == CONFIG:
+                        full = [project["label"], *trail]
+                        if replace_identity:
+                            members[pos[1]].append(index)
+                            entries.add(pos[1])
+                    target = pos[1] if rel == CONFIG else rel[:-4] + "/" + pos[1]
+                    if target in owners:
+                        groups[target].append(index)
+                elif owner:
+                    groups[owner].append(index)
+                if rel == CONFIG and replace_identity and trail == ["Состав и порядок"]:
+                    before, after = (set(references(xml(raw)[0].find("ChildObjects"))) for raw in (left, right))
+                    for member in before ^ after:
+                        members[member].append(index)
+                        entries.add(member)
+                if replace_identity and kind != "edit" and rel != CONFIG:
+                    parts = rel.split("/")
+                    if len(parts) >= 2:
+                        member = rel if len(parts) == 2 else f"{parts[0]}/{parts[1]}.xml"
+                        members[member].append(index)
+                if modes:
+                    for uid in modes.related:
+                        support.groups[uid].append(index)
+                self.rows.append(
+                    dict(
+                        id=len(self.changes),
+                        path=full,
+                        kind=kind,
+                        left=a,
+                        right=b,
+                        locked=change.locked,
+                        file=rel,
+                        origin=origin,
+                        modes=modes.labels if modes else None,
+                        exact=exact,
+                        reason=("Смена поставки или общих настроек требует отдельной проверки. "
+                                "Правила других объектов останутся без изменений."
+                                if support and rel == RULES else ""),
+                    )
+                )
+                self.changes.append(change)
+
+        link_choices(self.changes, self.rows, [*groups.values(), *(members[rel] for rel in entries),
+                                              *(support.groups.values() if support else [])])
+
+    def pair(self, change):
+        dump, other, rules, _ = self.targets[change.project]
+        a, b = read(dump.root, change.rel), read(other, change.rel)
+        if (digest(a), digest(b)) != (change.left, change.right) or dump.support is not rules:
+            raise ValueError(STALE)
+        return a, b
+
+    def detail(self, index):
+        if type(index) is not int or not 0 <= index < len(self.changes):
+            raise ValueError("Не выбрано различие")
+        change = self.changes[index]
+        a, b = self.pair(change)
+        if change.rule_id:
+            return dict(left=self.rows[index]["left"], right=self.rows[index]["right"])
+
+        def content(raw):
+            if raw is None:
+                return ""
+            if not change.rel.lower().endswith((".xml", ".bsl")):
+                return f"{len(raw)} Б · SHA-256 {sha256(raw).hexdigest()}"
+            if isinstance(change.position, tuple):
+                pos, rel = change.position
+                names = references(xml(raw)[0].find("ChildObjects"))
+                if rel not in names:
+                    return ""
+                child = f"{pos}.{names.index(rel)}"
+                start, end = _spans(raw, {child}, True)[child]
+                raw = raw[start:end]
+            elif change.position == DESCRIPTION:
+                start, end = composition_span(raw)
+                raw = raw[:start] + raw[end:]
+            elif change.position:
+                start, end = _spans(raw, {change.position}, True)[change.position]
+                raw = raw[start:end]
+            if len(raw) > 8 * 1024 * 1024:
+                raise ValueError("Фрагмент больше 8 МБ. Откройте файл отдельно.")
+            return raw.decode("utf-8-sig")
+
+        return dict(left=content(a), right=content(b))
+
+    def module_results(self, selected, results):
+        error = "Неверный результат объединения модуля"
+        if not isinstance(results, list):
+            raise ValueError(error)
+        texts = {}
+        for item in results:
+            if not isinstance(item, dict):
+                raise ValueError(error)
+            i, text = item.get("index"), item.get("text")
+            if type(i) is not int or i not in selected or i in texts:
+                raise ValueError(error)
+            change = self.changes[i]
+            if (change.locked or change.exact or change.position is not None or change.right is None
+                    or not change.rel.lower().endswith(".bsl")
+                    or not isinstance(text, str) or "\x00" in text):
+                raise ValueError(error)
+            texts[i] = text
+        return {(self.changes[i].project, self.changes[i].rel): text for i, text in texts.items()}
+
+    def selection(self, ids, module_results=None):
+        if not isinstance(ids, list) or any(
+            type(i) is not int or not 0 <= i < len(self.changes) for i in ids
+        ):
+            raise ValueError("Неверный выбор изменений")
+        groups = defaultdict(list)
+        selected = set(ids)
+        results = {} if module_results is None else self.module_results(selected, module_results)
+        for i in selected:
+            c = self.changes[i]
+            if c.locked:
+                raise ValueError("Изменение недоступно · " + c.rel)
+            if not selected.issuperset(self.rows[i].get("linked", ())):
+                raise ValueError("Выберите все связанные изменения · " + c.rel)
+            groups[c.project, c.rel].append(c)
+        return groups, results
+
+    def include_form_pictures(self, groups, writes):
+        for key in self.form_pictures.keys() & groups.keys():
+            project, rel = key
+            dump, other, rules, _ = self.targets[project]
+            final = writes[dump.root / rel][1]
+            if final is None:
+                continue
+            required = picture_paths(final, rel, borrowed_only=True)
+            if not required:
+                continue
+            owner = rel.removesuffix("/Ext/Form.xml") + ".xml"
+            path = dump.root / owner
+            raw = writes[path][1] if path in writes else read(dump.root, owner)
+            if not raw or not valid_added_owner(owner, raw) or xml(raw)[0].findtext(
+                    "Properties/ObjectBelonging") != "Adopted":
+                continue
+            if not dump.permission(owner, raw, rules)[0]:
+                raise ValueError("Изменение недоступно · " + owner)
+            pictures = self.form_pictures[key]
+            if isinstance(pictures, str):
+                raise ValueError(pictures)
+            for item in sorted(required):
+                target = safe_file(dump.root, item)
+                if item not in pictures:
+                    if not target.is_file():
+                        raise ValueError(STALE)
+                    continue
+                expected = pictures[item]
+                if target.exists() or target in writes:
+                    raise ValueError(STALE)
+                safe_file(other, item)
+                payload = read(other, item)
+                if digest(payload) != expected:
+                    raise ValueError(STALE)
+                if payload is None:
+                    raise ValueError("Не найдена картинка входящей формы · " + item)
+                writes[target] = (None, payload)
+
+    def apply(self, ids, module_results=None):
+        return self.apply_selection(self.selection(ids, module_results))
+
+    def apply_selection(self, selection, activity=None, writer=None, update_identities=None):
+        groups, results = selection
+        if not groups:
+            return 0
+        writes = {}
+        identities = {}
+        if activity:
+            activity.step("Проверка правил поддержки")
+        if any(not support.verify(read) for support in self.database_rules.values()):
+            raise ValueError(STALE)
+        # 数据库比较只重读所选文件，pair 和 commit 分别校验两侧内容和写入前的原文。
+        for dump, _, rules, local in self.targets.values():
+            if dump.support is not rules or (local is not None and inventory(dump.root) != local):
+                raise ValueError(STALE)
+        if activity:
+            activity.step("Проверка выбранных файлов и объединение")
+        for (project, rel), changes in groups.items():
+            first = changes[0]
+            a, b = self.pair(first)
+            updated = b
+            if first.rule_id:
+                updated = self.database_rules[project].rewrite(c.rule_id for c in changes)
+            elif (project, rel) in results:
+                original = b if a is None else a
+                text = results[project, rel].replace("\r\n", "\n").replace("\r", "\n")
+                if b"\r\n" in original:
+                    text = text.replace("\n", "\r\n")
+                updated = text.encode("utf-8-sig" if original.startswith(BOM_UTF8) else "utf-8")
+                if len(updated) > 8 * 1024 * 1024:
+                    raise ValueError("Результат объединения модуля больше 8 МБ")
+            elif any(c.position == DESCRIPTION for c in changes):
+                refs = [c.position for c in changes if isinstance(c.position, tuple)]
+                pos = composition_position(xml(a)[0])
+                start, end = composition_span(b)
+                old = composition_span(a)
+                if refs:
+                    contents = merge_references(a, b, pos, old, {rel for _, rel in refs})
+                elif any(c.position == pos for c in changes):
+                    contents = b[start:end]
+                else:
+                    contents = a[slice(*old)]
+                updated = b[:start] + contents + b[end:]
+                identities[project] = xml(b)[0].get("uuid").lower()
+            elif first.position:
+                wanted = {c.position for c in changes if isinstance(c.position, str)}
+                refs = [c.position for c in changes if isinstance(c.position, tuple)]
+                if refs:
+                    wanted.add(refs[0][0])
+                left, right = _spans(a, wanted, True), _spans(b, wanted, True)
+                updated = a
+                for pos in sorted(wanted, key=left.get, reverse=True):
+                    start, end = left[pos]
+                    value = b[slice(*right[pos])]
+                    if refs and pos == refs[0][0]:
+                        value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs})
+                    updated = updated[:start] + value + updated[end:]
+            if updated is not None and rel.lower().endswith(".xml"):
+                ET.fromstring(updated)
+            if updated is not None and rel.lower().endswith(".bsl"):
+                updated.decode("utf-8-sig")
+            root = self.targets[project][0].root
+            writes[root / rel] = (a, updated)
+            if activity:
+                activity.files(len(writes), len(groups))
+        self.include_form_pictures(groups, writes)
+        for dump, _, _, _ in self.targets.values():
+            validate_structure(dump.root, writes)
+        if activity:
+            activity.step("Запись файлов проекта и резервных копий")
+        # 仅提交阶段与文档读写互斥，等待平台和扫描目录不占用 HTTP 写锁。
+        with writer if writer is not None else nullcontext():
+            commit(writes, self.token, activity, update_identities, identities)
+        return len(writes)
+
+
+def composition_span(raw):
+    pos = composition_position(xml(raw)[0])
+    return _spans(raw, {pos}, True)[pos]
+
+
+def merge_references(a, b, pos, span, chosen):
+    old, new = [references(xml(raw)[0].find("ChildObjects")) for raw in (a, b)]
+    before, after = set(old), set(new)
+    items = [s for s in old if s not in chosen or s in after]
+    index = 0
+    result = []
+    for item in new:
+        if item in before:
+            while index < len(items):
+                result.append(items[index])
+                index += 1
+                if result[-1] == item:
+                    break
+        elif item in chosen:
+            result.append(item)
+    result.extend(items[index:])
+
+    def chunks(raw, names):
+        spans = _spans(raw, {f"{pos}.{i}" for i in range(len(names))}, True)
+        return {name: raw[slice(*spans[f"{pos}.{i}"])] for i, name in enumerate(names)}
+
+    parts = chunks(b, new)
+    parts.update(chunks(a, old))
+    element = a[slice(*span)]
+    opening = element[: element.index(b">") + 1].replace(b"/>", b">")
+    newline = b"\r\n" if b"\r\n" in a else b"\n"
+    return (
+        opening
+        + b"".join(newline + b"\t\t\t" + parts[item] for item in result)
+        + newline
+        + b"\t\t</ChildObjects>"
+    )
+
+
+def validate_structure(root, writes):
+    """Never add/remove a descriptor separately from its reference or leave orphaned files."""
+
+    owners = {}
+
+    def refs(path, raw):
+        if not raw:
+            return set()
+        obj = xml(raw)
+        if obj.tag != "MetaDataObject" or not len(obj):
+            raise ValueError("Неверное описание метаданных · " + path.name)
+        base = root if path == root / CONFIG else path.with_suffix("")
+        return {
+            base / object_path(item.tag, item.text.strip())
+            for item in obj[0].findall("ChildObjects/*")
+            if not len(item) and (item.text or "").strip()
+        }
+
+    def exists(path):
+        return writes[path][1] is not None if path in writes else checked(path).is_file()
+
+    for path, (old, new) in writes.items():
+        if not path.is_relative_to(root):
+            continue
+        if path == root / RULES:
+            continue
+        parts = path.relative_to(root).parts
+        if "Ext" in parts:
+            idx = parts.index("Ext")
+            if idx and parts[idx - 2] == "Commands":
+                idx -= 2
+            parent = root.joinpath(*parts[:idx]).with_suffix(".xml") if idx else root / CONFIG
+            if new is not None and not exists(parent):
+                raise ValueError("Выберите также описание объекта · " + str(parent))
+            continue
+        if path.suffix.lower() != ".xml":
+            raise ValueError("Неизвестный файл " + path.name)
+        a, b = refs(path, old), refs(path, new)
+        for child in a ^ b:
+            if exists(child) != (child in b):
+                raise ValueError("Согласуйте состав объекта и описание · " + child.name)
+        if old is None or new is None:
+            if len(parts) < 2:
+                raise ValueError("Нельзя удалить конфигурацию")
+            parent = root / CONFIG if len(parts) == 2 else path.parent.parent.with_suffix(".xml")
+            if parent not in owners:
+                owner = writes[parent][1] if parent in writes else read(root, parent.relative_to(root))
+                owners[parent] = refs(parent, owner)
+            if (path in owners[parent]) != (new is not None):
+                raise ValueError("Выберите также изменение состава · " + parent.name)
+            if new is None and any(exists(p) for p in path.with_suffix("").rglob("*") if p.is_file()):
+                raise ValueError("Остались файлы объекта · " + path.name)
+
+
+def commit(writes, token, activity=None, update_identities=None, identities=None):
+    completed = []
+    try:
+        for path, (old, new) in writes.items():
+            if activity:
+                activity.control.check()
+            if old is not None:
+                root = next(p for p in path.parents if (p / CONFIG).is_file())
+                backup = project_data(root) / "merge" / token / path.relative_to(root)
+                atomic_write(backup, old)
+        for path, (old, new) in writes.items():
+            if activity:
+                activity.control.check()
+            if (checked(path).read_bytes() if path.exists() else None) != old:
+                raise ValueError(STALE)
+            if new is None:
+                path.unlink()
+            else:
+                atomic_write(path, new)
+            completed.append(path)
+        if update_identities and identities:
+            update_identities(identities)
+    except Exception:
+        for path in reversed(completed):
+            old, new = writes[path]
+            if old is None:
+                checked(path).unlink()
+            else:
+                atomic_write(path, old)
+        raise

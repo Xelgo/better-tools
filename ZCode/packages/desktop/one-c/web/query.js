@@ -1,0 +1,422 @@
+window.queryEditor = (() => {
+  const { types, ident, decode, encode, sources } = window.queryModel;
+  const { capture, quote } = window.bslLiteral;
+  function replacement(target, text) {
+    if (target.mode === "selection") return text;
+    const literal = quote(target, text);
+    if (target.mode === "literal") return literal;
+    if (target.mode === "assignment") return literal + (target.terminated ? "" : ";");
+    return (
+      "Запрос = Новый Запрос;\n" +
+      target.indent +
+      "Запрос.Текст = " +
+      literal +
+      ";" +
+      (target.hasTail ? "\n" + target.indent : "")
+    );
+  }
+
+  let draft, catalog, target, dialog, page, manual, original, loading, batch, stmt, inventory;
+  function joinCandidates(a, b) {
+    if (a.node && a.node === b.node && a.name !== b.name)
+      return [a.alias + ".Ссылка = " + b.alias + ".Ссылка"];
+    const references = (from, to) => {
+      if (to.name.split(".").length !== 2 || !to.fields?.some((f) => f.name === "Ссылка"))
+        return [];
+      const type = to.name.replace(".", "Ссылка.");
+      return (from.fields || [])
+        .filter((f) => f.type === type)
+        .map((f) => from.alias + "." + f.name + " = " + to.alias + ".Ссылка");
+    };
+    return [...references(a, b), ...references(b, a)];
+  }
+  function message(value) {
+    $("queryMessage").textContent = value;
+    $("queryMessage").title = value;
+  }
+  function validate(draft) {
+    if (draft.mode && !ident.test(draft.temp)) return "Укажите имя временной таблицы";
+    if (draft.mode === "УНИЧТОЖИТЬ") return "";
+    if (
+      draft.sets.length &&
+      draft.fields.some((f) => !f.fn && !draft.sets.some((set) => set.includes(f)))
+    )
+      return "Включите каждое поле в группировку";
+    if (!draft.tables.length && !draft.fields.length)
+      return "Выберите таблицу или введите выражение";
+    if (draft.fields.some((f) => f.fn || f.group) && draft.fields.some((f) => !f.fn && !f.group))
+      return "Укажите группировку для остальных полей";
+    if (draft.tables.slice(1).some((t) => t.join && !t.on.trim()))
+      return "Укажите условие на вкладке «Связи»";
+    if (draft.fields.some((f) => !f.expr.trim() || (f.alias && !ident.test(f.alias))))
+      return "Проверьте выражения и псевдонимы";
+    const names = draft.fields.map((f) => normalized(f.alias)).filter(Boolean);
+    if (names.length !== new Set(names).size) return "Псевдонимы полей должны различаться";
+    if (draft.top && !/^[1-9]\d{0,8}$/.test(draft.top))
+      return "Проверьте ограничение количества строк";
+    return "";
+  }
+
+  function removeField(q, f) {
+    q.fields = q.fields.filter((x) => x !== f);
+    q.sort = q.sort.filter((x) => x.field !== f);
+    for (const index of q.indexes) index.fields = index.fields.filter((x) => x !== f);
+    q.sets = q.sets.map((set) => set.filter((x) => x !== f));
+  }
+  const ctx = {
+    activate,
+    changePage,
+    message,
+    preview,
+    removeField,
+    joinCandidates,
+    get draft() {
+      return draft;
+    },
+    get catalog() {
+      return catalog;
+    },
+    get dialog() {
+      return dialog;
+    },
+    get page() {
+      return page;
+    },
+    get manual() {
+      return manual;
+    },
+    get batch() {
+      return batch;
+    },
+    get stmt() {
+      return stmt;
+    },
+    get inventory() {
+      return inventory;
+    },
+    get text() {
+      return $("queryText").value;
+    },
+  };
+  const ui = window.createQueryControls(ctx);
+  const { button, empty, bar, el } = ui;
+  const views = window.createQueryPages(ctx, ui);
+  const {
+    paintJoins,
+    wherePage,
+    groups,
+    paintExtra,
+    paintUnion,
+    paintOrder,
+    paintTotals,
+    paintIndex,
+    paintReport,
+    paintBatch,
+    paintRail,
+    paintCriteria,
+  } = views;
+  const tables = window.createQuerySources(ctx, ui, views);
+  const { paintCatalog, paintTables, paintFields, fetchTable } = tables;
+  ui.hints = window.createQueryHints(ctx, ui, fetchTable);
+  function activate(statement, q, next) {
+    stmt = statement;
+    draft = q;
+    catalog = sources(batch, stmt, inventory);
+    tables.reset();
+    $("querySearch").value = $("queryValue").value = "";
+    for (const id of ["queryFields", "queryTables", "queryCatalog", "querySelected"])
+      $(id).scrollTop = 0;
+    $("queryWhere").value = draft.where;
+    $("queryHaving").value = draft.having;
+    paintCatalog();
+    paintRail();
+    changePage(next);
+  }
+  const pages = {
+    sources: () => {
+      paintTables();
+      paintFields();
+    },
+    joins: paintJoins,
+    where: wherePage,
+    group: groups,
+    extra: paintExtra,
+    union: paintUnion,
+    order: paintOrder,
+    totals: paintTotals,
+    index: paintIndex,
+    builder: paintReport,
+    batch: paintBatch,
+  };
+  function visiblePages() {
+    return Array.from($("queryTabs").querySelectorAll("[data-page]")).filter((b) => !b.hidden);
+  }
+  function changePage(name) {
+    const mode = stmt[0].mode;
+    for (const b of $("queryTabs").querySelectorAll("[data-page]")) {
+      const key = b.dataset.page;
+      b.hidden =
+        mode === "УНИЧТОЖИТЬ"
+          ? !["extra", "batch"].includes(key)
+          : key === "index"
+            ? mode !== "ПОМЕСТИТЬ"
+            : !!mode && ["order", "totals"].includes(key);
+    }
+    const tabs = visiblePages();
+    page = tabs.find((b) => b.dataset.page === name)?.dataset.page || tabs[0].dataset.page;
+    for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.page === page));
+    $("queryBack").disabled = tabs[0].dataset.page === page;
+    $("queryNext").disabled = tabs.at(-1).dataset.page === page;
+    for (const n of dialog.querySelectorAll("[data-section]"))
+      n.hidden = n.dataset.section !== page;
+    pages[page]();
+  }
+  function step(dir) {
+    const tabs = visiblePages(),
+      next = tabs[tabs.findIndex((b) => b.dataset.page === page) + dir];
+    if (next) {
+      changePage(next.dataset.page);
+      next.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+  function preview() {
+    if (manual) return;
+    let problem = "";
+    for (const s of batch) {
+      if (s.some((q) => q.fields.length !== s[0].fields.length))
+        problem = "Проверьте количество полей в объединении";
+      for (const q of s) problem ||= validate(q);
+    }
+    $("queryText").value = encode(batch);
+    message(problem);
+    $("queryApply").disabled = !!problem;
+    original = false;
+  }
+  function textMode(on) {
+    manual = on;
+    $("queryParse").hidden = !on;
+    $("queryWorkspace").inert = $("queryTabs").inert = $("queryBranches").inert = on;
+    dialog.classList.toggle("expanded", on);
+    if (on) {
+      message("Для возврата к полям нажмите «Разобрать текст».");
+      $("queryApply").disabled = !$("queryText").value.trim();
+    }
+  }
+  function load(text, opening) {
+    const serial = ++loading;
+    loadQuery(text, opening, serial).catch(err => {
+      if (serial === loading && dialog.open) {
+        textMode(true);
+        message(err.message);
+      }
+    });
+  }
+  async function loadQuery(text, opening, serial) {
+    const parsed = decode(text, inventory);
+    if (!parsed) {
+      textMode(true);
+      message("Сложный запрос оставлен в текстовом режиме. Исходный текст сохранён.");
+      return;
+    }
+    $("queryApply").disabled = true;
+    $("queryWorkspace").inert = $("queryTabs").inert = $("queryBranches").inert = true;
+    try {
+      await Promise.all(
+        parsed.flatMap((s) => s.flatMap((q) => q.tables.filter((t) => t.node).map(fetchTable))),
+      );
+    } catch {
+      if (serial === loading) {
+        textMode(true);
+        message("Таблица недоступна. Проверьте текст запроса.");
+      }
+      return;
+    }
+    if (serial !== loading || !dialog.open) return;
+    batch = parsed;
+    textMode(false);
+    activate(batch[0], batch[0][0], "sources");
+    preview();
+    if (text) $("queryText").value = text;
+    original = opening && !!text;
+    if (opening) $("querySearch").focus();
+  }
+  function open() {
+    const model = editor.getModel();
+    if (
+      !model ||
+      model.getLanguageId() !== "bsl" ||
+      editor.getOption(monaco.editor.EditorOption.readOnly) ||
+      active?.saving ||
+      dialog.open
+    )
+      return;
+    const selection = editor.getSelection();
+    target = { model, version: model.getVersionId(), ...capture(model, selection) };
+    const tail = model.getLineContent(selection.endLineNumber).slice(selection.endColumn - 1);
+    target.terminated = /^\s*;/.test(tail);
+    target.hasTail = !!tail.trim();
+    start();
+  }
+  function openSchema(source, accept) {
+    if (!dialog || dialog.open || active?.mode !== "dcs" || active.saving || !active.support) return;
+    target = { source, accept };
+    start();
+  }
+  function start() {
+    inventory = Object.entries(types).flatMap(([kind, prefix]) =>
+      bslContext.group(kind).map((node) => ({ node, name: prefix + "." + node.label })),
+    );
+    $("querySourceFile").textContent = active.title;
+    $("queryApply").textContent = "ОК";
+    $("queryHint").textContent = target.accept
+      ? "Изменения попадут в черновик СКД · Ctrl+Enter"
+      : "Изменения попадут в черновик модуля · Ctrl+Enter";
+    $("queryText").value = target.source;
+    $("queryApply").disabled = true;
+    original = true;
+    dialog.showModal();
+    load(target.source, true);
+  }
+  function apply() {
+    if ($("queryApply").disabled) return;
+    if (target.accept) {
+      if (!original && !target.accept($("queryText").value)) {
+        message("Схема изменилась. Скопируйте текст и откройте конструктор заново.");
+        return;
+      }
+      dialog.close();
+      return;
+    }
+    const { model, range, version } = target;
+    if (
+      editor.getModel() !== model ||
+      model.getVersionId() !== version ||
+      active.saving ||
+      editor.getOption(monaco.editor.EditorOption.readOnly)
+    ) {
+      message("Модуль изменился. Скопируйте текст и откройте конструктор заново.");
+      return;
+    }
+    if (!original) {
+      editor.pushUndoStop();
+      editor.executeEdits("queryBuilder", [
+        { range, text: replacement(target, $("queryText").value), forceMoveMarkers: true },
+      ]);
+      editor.pushUndoStop();
+    }
+    dialog.close();
+  }
+  function install(instance) {
+    dialog = $("queryDialog");
+    loading = 0;
+    instance.addAction({
+      id: "one-c.query",
+      label: "Конструктор запроса…",
+      contextMenuGroupId: "1_modification",
+      contextMenuOrder: 1,
+      precondition: "editorLangId == bsl && !editorReadonly",
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyQ],
+      run: open,
+    });
+    $("queryClose").onclick = $("queryCancel").onclick = () => dialog.close();
+    dialog.onclose = () => {
+      loading++;
+      const schema = target?.accept;
+      target = draft = catalog = batch = stmt = inventory = null;
+      tables.reset();
+      views.reset();
+      if (!schema) editor.focus();
+    };
+    dialog.onkeydown = (e) => {
+      if (e.key === "F1") {
+        e.preventDefault();
+        $("queryHelp").click();
+      }
+      if (e.ctrlKey && e.code === "KeyF" && !manual && draft) {
+        e.preventDefault();
+        changePage("sources");
+        $("querySearch").focus();
+      }
+      if (e.key === "Enter" && e.ctrlKey) {
+        e.preventDefault();
+        apply();
+      }
+      e.stopPropagation();
+    };
+    tables.install();
+    ui.hints.install(dialog);
+    $("queryLimit").onchange = (e) => {
+      draft.top = e.target.checked ? "1" : "";
+      paintExtra();
+      preview();
+    };
+    $("queryNext").onclick = () => step(1);
+    $("queryBack").onclick = () => step(-1);
+    $("queryPreview").onclick = () => $("queryExpand").click();
+    $("queryHelp").onclick = () => {
+      const d = $("querySub");
+      d.onkeydown = (e) => e.stopPropagation();
+      d.replaceChildren(
+        bar(el("strong", "", "Конструктор запроса")),
+        empty(
+          "Дважды щёлкните по таблице, затем по полю. Перетащите таблицу на другую для настройки связи. Стрелки переносят один или все элементы.",
+        ),
+        empty(
+          "В «Дополнительно» задайте тип запроса. Для создания временной таблицы доступна вкладка «Индекс». Добавьте следующий запрос на вкладке «Пакет запросов» и переключайтесь справа.",
+        ),
+        empty(
+          "В выражении или тексте запроса нажмите Ctrl+Пробел. После точки появятся поля. Стрелки выбирают вариант, Enter или Tab вставляет его, Esc закрывает список.",
+        ),
+        empty(
+          "Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». Ctrl+Enter применяет изменения в черновике, Esc отменяет. Выполнение запроса недоступно.",
+        ),
+        button("Закрыть", () => d.close()),
+      );
+      d.showModal();
+    };
+    $("queryTabs").onclick = (e) => {
+      if (e.target.dataset.page) changePage(e.target.dataset.page);
+    };
+    for (const [id, k] of [
+      ["queryWhere", "where"],
+      ["queryHaving", "having"],
+      ["queryTop", "top"],
+      ["queryDistinct", "distinct"],
+      ["queryAllowed", "allowed"],
+    ])
+      $(id).oninput = (e) => {
+        draft[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+        if (k === "where") paintCriteria();
+        preview();
+      };
+    $("queryAddFilter").onclick = () => {
+      const left = $("queryOperand").value,
+        op = $("queryCompare").value;
+      if (!left) return message("Выберите таблицу");
+      const value = $("queryValue").value.trim() || "&" + left.split(".").pop();
+      const right = op.startsWith("ЕСТЬ")
+        ? ""
+        : op === "В" || op === "В ИЕРАРХИИ"
+          ? " (" + value + ")"
+          : op === "МЕЖДУ" && !$("queryValue").value
+            ? " " + value + "От И " + value + "До"
+            : " " + value;
+      draft.where += (draft.where.trim() ? "\n    И " : "") + left + " " + op + right;
+      $("queryWhere").value = draft.where;
+      paintCriteria();
+      preview();
+    };
+    $("queryText").oninput = () => {
+      loading++;
+      original = false;
+      textMode(true);
+    };
+    $("queryParse").onclick = () => load($("queryText").value, false);
+    $("queryExpand").onclick = () => {
+      if (manual) load($("queryText").value, false);
+      else if (dialog.classList.toggle("expanded")) $("queryText").focus();
+    };
+    $("queryApply").onclick = apply;
+  }
+  return { install, openSchema };
+})();

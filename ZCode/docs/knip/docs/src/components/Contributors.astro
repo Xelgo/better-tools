@@ -1,0 +1,45 @@
+---
+import { readFile } from 'node:fs/promises';
+
+interface Contributor {
+  html_url: string;
+  avatar_url: string;
+  login: string;
+}
+
+const contributors: Contributor[] = JSON.parse(await readFile('mock/contributors.json', 'utf-8'));
+
+if (!Array.isArray(contributors)) console.log(contributors);
+---
+
+<style>
+  .contributors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .contributors a {
+    border: none !important;
+    opacity: 0.8;
+    max-height: 100px;
+    overflow: hidden;
+  }
+  .contributors a:hover {
+    opacity: 1;
+  }
+</style>
+
+<div class="contributors">
+  {
+    (Array.isArray(contributors) ? contributors : []).map(contributor => (
+      <a href={contributor.html_url}>
+        <img
+          src={contributor.avatar_url}
+          alt={contributor.login}
+          width="100"
+          height="100"
+        />
+      </a>
+    ))
+  }
+</div>

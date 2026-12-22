@@ -1,0 +1,316 @@
+#objectPage {
+  flex: 1;
+  overflow: auto;
+  container-type: inline-size;
+  padding: 10px 12px;
+  font-size: var(--control);
+  scrollbar-width: thin;
+}
+.subsystemEditor {
+  display: grid;
+  grid-template-rows: auto minmax(145px, 3fr) auto minmax(100px, 2fr);
+  gap: 6px;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+.subSearchBar, .subMember, .subTree summary, .subsystemEditor h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.subSearchBar, .subTree {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.subSearchBar {padding: 0 8px; color: var(--muted)}
+.subSearchBar:focus-within {border-color: var(--accent)}
+.subSearchBar input {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  color: var(--fg);
+  border: 0;
+  outline: 0;
+  padding: 6px 0;
+}
+.subsystemEditor h3 {margin: 5px 0 0; font: inherit; font-weight: 600}
+.subsystemEditor h3 span {color: var(--accent)}
+.subTree {overflow: auto; scrollbar-width: thin; padding: 3px}
+.subTree p {color: var(--muted); margin: 8px}
+.subTree details {padding-left: 17px}
+.subTree summary, .subMember {cursor: pointer; min-height: 25px; padding: 1px 5px}
+.subTree summary {margin-left: -17px; user-select: none}
+.subTree summary::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-right: 3px;
+}
+.subTree details[open] > summary::before {transform: rotate(45deg)}
+.subTree :is(summary,.subMember):hover {background: var(--hover)}
+.subTree .subMember:focus-within {background: var(--active)}
+.subsystemEditor svg {width: 15px; height: 15px; flex: none; color: var(--muted)}
+.subTree summary svg, .subTree .subMore {color: var(--accent)}
+.subTree .subMore {margin-left: 16px}
+.subMember input {accent-color: var(--accent); flex: none; margin: 0}
+.subMember:has(input:checked) {color: var(--accent)}
+#subsystemSelected .subMember {cursor: default}
+.subMember button {margin-left: auto; flex: none; padding: 3px}
+.subMember button:hover svg {color: var(--fg)}
+.subsystemEditor small {color: var(--muted); max-width: 45%}
+.subsystemEditor small, .subTree span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.objectColumns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.objectColumns > div {min-width: 0}
+.objectColumns > :only-child {grid-column: 1 / -1}
+.configurationCard summary {
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--line) 62%, var(--bg));
+  cursor: pointer;
+  font-weight: 600;
+}
+.configurationCard .property:has(input[type="checkbox"]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.configurationCard .property[data-key="DetailedInformation"] textarea {min-height: 72px}
+.rootReferences {display: grid; min-width: 0; gap: 2px}
+.rootReferences :is(select, textarea) {width: 100%; margin: 0}
+@container (max-width: 970px) {
+  .objectColumns.configurationCard {grid-template-columns: minmax(0, 1fr); gap: 0}
+}
+:is(.criterionCard, .numeratorCard) .objectGroup .property {grid-template-columns:min(40%, 210px) minmax(0, 1fr)}
+.numeratorCard .property input[type="number"] {max-width: 8ch; text-align: right}
+.numeratorCard .property input[type="number"]::-webkit-inner-spin-button {opacity: 1}
+#httpRoutes h3 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#httpRoutes h3 button {padding: 4px 6px; gap: 4px; font-weight: 400}
+#httpRoutes h3 button:first-of-type {margin-left: auto}
+#httpRoutes h3 button:enabled {color: var(--accent)}
+#httpRoutes h3 svg {width: 15px; height: 15px}
+.httpList button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 2fr) 90px minmax(0, 3fr);
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: 6px 8px;
+  width: 100%;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+}
+.httpList button.URLTemplate {padding-left: 24px}
+.httpList button.Method {padding-left: 40px}
+.httpList button[aria-pressed=true] {
+  background: var(--active);
+  color: var(--accent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.httpList button.modified span:first-of-type {color: var(--dirty)}
+.httpList span {white-space: normal; overflow-wrap: anywhere}
+.httpList code {color: var(--accent); font-weight: 600}
+.httpList code:empty {display: none}
+.httpList code:empty + span {grid-column: 3 / -1}
+.property .formatProperty :is(input, select) {flex: 1; min-width: 0}
+.property .formatProperty button {flex: none}
+@container (max-width: 510px) {
+  .httpList button {grid-template-columns: 18px minmax(0, 1fr) auto; row-gap: 2px}
+  .httpList button span:last-child {grid-column: 2 / -1}
+}
+.formsColumns {
+  display: grid;
+  grid-template-columns: minmax(250px, 1fr) minmax(355px, 1fr);
+  gap: 12px;
+  height: 100%;
+}
+.formsColumns .objectGroup {min-height: 0; margin: 0}
+.formsColumns h3 {display: flex; align-items: center; min-height: 30px; gap: 1px; padding: 2px 5px 2px 9px}
+.formsColumns h3 button:first-of-type {margin-left: auto}
+.formsColumns :is(h3,.formAssignment) button {padding: 4px; flex: none; color: var(--fg)}
+.formsColumns :is(h3,.formAssignment) svg {width: 15px; height: 15px}
+#ownerForms h3 button:enabled {color: var(--accent)}
+#ownerForms h3 button.removeOwnerForm:enabled {color: light-dark(#bb3232,#ff928a)}
+.formsColumns button:is(:hover:enabled,[aria-pressed=true]) {color:var(--accent); background:var(--active)}
+#ownerForms {display: flex; flex-direction: column}
+.ownerFormList {
+  flex: 1;
+  border: 1px solid var(--line);
+  overflow: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.ownerFormList button {
+  display: block;
+  text-align: left;
+  border-radius: 2px;
+  width: 100%;
+  padding: 5px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ownerFormList button[aria-selected=true] {
+  background: var(--active);
+  color: var(--accent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+#mainForms {overflow: auto; scrollbar-width: thin}
+.formAssignment {
+  display: grid;
+  grid-template-columns: minmax(0, min(52%, 212px)) minmax(0,1fr);
+  gap: 7px;
+  align-items: center;
+  padding: 3px 0 3px 8px;
+}
+.formAssignment.modified label {color: var(--dirty)}
+.formAssignment > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--line) 74%, var(--muted));
+  border-radius: 3px;
+}
+.formAssignment > div:focus-within {border-color: var(--accent)}
+.formAssignment select {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  background: var(--bg);
+  border: 0;
+  color: var(--fg);
+  padding: 4px 24px 4px 6px;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.formPickerMark {pointer-events: none; margin-left: -21px; margin-right: 6px}
+#mainForms summary {padding: 8px; cursor: pointer; color: var(--muted)}
+@container (max-width: 625px) {
+  .formsColumns {grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(130px, 36%) auto; height: auto; min-height: 100%}
+  .ownerFormList {max-height: 230px}
+}
+@container (max-width: 400px) {
+  .formAssignment {grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 4px 0}
+}
+.objectGroup {
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.objectGroup h3 {
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--line) 62%, var(--bg));
+  font: inherit;
+  font-weight: 600;
+}
+.objectGroup p {padding: 2px 8px; color: var(--muted)}
+.objectGroup .property {
+  grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
+  min-height: 29px;
+  border: 0;
+  padding: 1px 4px 1px 8px;
+}
+.objectGroup .property label {
+  padding: 2px 10px 2px 0;
+  color: var(--fg);
+  border: 0;
+  font-size: inherit;
+}
+.property select {
+  background: var(--bg);
+  color: inherit;
+  min-width: 0;
+  padding: 3px;
+  margin: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.objectGroup .property :is(input, select, textarea, span, button) {
+  margin: 1px 0;
+  font: inherit;
+  padding: 2px 5px;
+  min-height: 24px;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, var(--muted));
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.objectGroup .property input[type="checkbox"] {padding: 0; min-height: 0}
+.objectGroup .property span {
+  background: var(--sidebg);
+  color: var(--muted);
+  user-select: text;
+}
+.objectGroup .property[data-key="Name"] span {color: var(--fg)}
+.objectGroup .property textarea {line-height: 1.35}
+.objectGroup > .servicePackages {
+  width: calc(100% - 12px);
+  margin: 4px 6px;
+  padding: 4px;
+  font: inherit;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+#palette .property:is([data-key="XDTOValueType"], [data-key="XDTOReturningValueType"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#palette .property:is([data-key="XDTOValueType"], [data-key="XDTOReturningValueType"]) label {
+  border: 0;
+  padding-bottom: 0;
+}
+.objectGroup .property:has(:disabled) label {color: var(--muted)}
+#outline > p {margin: 12px; color: var(--muted); font-size: var(--control)}
+#palette .property[data-key="Module"] button {justify-content: flex-start}
+.objectGroup .property.modified label {color: var(--dirty)}
+.objectLink {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 7px 9px;
+  gap: 8px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+button.objectLink {color: var(--accent)}
+.objectLink span {margin-right: auto}
+.objectLink small {font-size: var(--caption); max-width: 55%; color: var(--muted)}
+#objectModes {display: flex; min-width: 0; flex: none; background: var(--sidebg)}
+#objectTabs {min-width: 0; flex: 1; scrollbar-width: none; padding: 0; gap: 0}
+#objectTabs button {padding: 6px 10px; border-right: 1px solid var(--line)}
+#objectMore {
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  color: var(--muted);
+}
+#objectMore:hover, #objectMore:focus-within {background: var(--active); color: var(--accent)}
+#objectSections {position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer}
+#objectSections option {background: var(--bg); color: var(--fg)}
+section:has(#objectModes:not([hidden])) #crumbs {font-weight: 600}
+@container (max-width: 739px) {
+  .objectColumns {grid-template-columns: minmax(0, 1fr); gap: 0}
+}
+@container (max-width: 375px) {
+  .objectGroup .property:not(:has(input[type=checkbox])) {grid-template-columns: minmax(0, 1fr); padding: 3px 5px}
+}

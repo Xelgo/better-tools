@@ -1,0 +1,14 @@
+# Built as a member of the pinned BSL Analyzer workspace by build.ps1.
+[package]
+name = "better-tools-bsl"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "lib.rs"
+
+[dependencies]
+bsl-analyzer.workspace = true
+lsp-server.workspace = true

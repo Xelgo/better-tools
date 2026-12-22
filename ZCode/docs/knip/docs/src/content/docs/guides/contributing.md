@@ -1,0 +1,21 @@
+---
+title: Contributing to Knip
+---
+
+Here are some ways to contribute to Knip:
+
+- Spread the word!
+- Star the project
+- [File an issue with a reproduction][2]
+- Pull requests are welcome
+
+[Writing a plugin][4] is a great and fun way to get started.
+
+The CONTRIBUTING.md and DEVELOPMENT.md guides should get you up and
+running quickly.
+
+The main goal of Knip is to keep projects clean & tidy. Everything that
+contributes to that goal is welcome!
+
+[2]: ./issue-reproduction.md
+[4]: ../writing-a-plugin/index.md

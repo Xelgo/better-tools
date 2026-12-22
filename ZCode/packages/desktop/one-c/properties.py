@@ -1,0 +1,1216 @@
+"""Project a Designer XML file to the outline and edit specific scalar values.
+
+Element positions are local to the supplied revision. Never serialize the
+whole ElementTree: prefix bindings in the export also occur in text values.
+"""
+import re
+from itertools import permutations
+import xml.etree.ElementTree as ET
+from xml.parsers import expat
+from xml.sax.saxutils import escape
+import web_service
+import configuration_fields as configuration
+from subscriptions import source_tag
+
+from metadata import LABELS, object_path, type_summary, validate_name, xml
+from data_types import adopted_types, form_object, read_types
+from metadata_defaults import HTTP_DEFAULTS, INPUT_ATTRIBUTES
+from xml_schema import COLLECTIONS, Field, _LOCALIZED, _SWITCHES, form_fields, initial_fields, metadata_field
+
+
+def _words(lines):
+    return dict(row.split(" ", 1) for row in lines.strip().splitlines())
+
+
+_LABELS = _words("""
+RootURL Корневой URL
+Switchable Переключаемый
+AutoConnect Автоматическое подключение
+UseOSProxy Использовать прокси операционной системы
+UseOSAuthentication Использовать аутентификацию операционной системы
+AutoOrderByCode Автоматический порядок по коду
+BaseDimension Базовое измерение
+Balance Балансовый
+CreateTaskInPrivilegedMode Создание задач в привилегированном режиме
+ActionPeriodUse Использование периода действия
+IncludeConfigurationExtensions Включать расширения конфигурации
+DistributedInfoBase Распределённая информационная база
+AllowNull Разрешить NULL
+ReuseSessions Повторное использование сеансов
+SessionMaxAge Время жизни сеанса
+Template Шаблон
+HTTPMethod HTTP-метод
+Namespace Пространство имён
+Source Источник
+Event Событие
+MethodName Имя метода
+RestartCountOnFailure Количество повторов при аварийном завершении
+RestartIntervalOnFailure Интервал повтора при аварийном завершении
+Key Ключ
+Task Задача
+ChartOfAccounts План счетов
+ChartOfCalculationTypes План видов расчёта
+Location Хранение
+LanguageCode Код языка
+MainFilterOnPeriod Основной отбор по периоду
+EnableTotalsSplitting Разрешить разделение итогов
+EnableTotalsSliceFirst Итоги среза первых
+EnableTotalsSliceLast Итоги среза последних
+UseInTotals Использовать в итогах
+Correspondence Корреспонденция
+Documents Документы
+RegisteredDocuments Регистрируемые документы
+References Состав графы
+PrivilegedGetMode Привилегированный режим получения
+Name Имя
+Synonym Синоним
+Comment Комментарий
+AvailabilityForChoice Доступность для выбора
+AvailabilityForAppearance Доступность для оформления
+Type Тип
+Length Длина строки
+AllowedLength Допустимая длина
+Digits Длина числа
+FractionDigits Точность
+AllowedSign Допустимый знак
+RegisterType Вид регистра
+InformationRegisterPeriodicity Периодичность
+ParameterUseMode Режим использования параметра
+OnMainServerUnavalableBehavior Поведение при недоступности основного сервера
+ModifiesData Изменяет данные
+HeaderHorizontalAlign Выравнивание заголовка по горизонтали
+HeaderVerticalAlign Выравнивание заголовка по вертикали
+FooterVerticalAlign Выравнивание подвала по вертикали
+ShowInFooter Отображать в подвале
+HorizontalAlignment Горизонтальное выравнивание
+VerticalAlignment Вертикальное выравнивание
+TitleHeight Высота заголовка
+TitleTextColor Цвет текста заголовка
+DefaultItem Основной элемент
+SkipOnInput Пропускать при вводе
+EnableContentChange Разрешить изменение состава
+OpenButton Кнопка открытия
+DropListButton Кнопка списка
+CheckBoxType Вид флажка
+ChildItemsWidth Ширина подчинённых элементов
+Title Заголовок
+TitleLocation Положение заголовка
+Visible Видимость
+Enabled Доступность
+View Вид
+ReadOnly Только просмотр
+ShowTitle Показывать заголовок
+ToolTip Подсказка
+ToolTipRepresentation Отображение подсказки
+InputHint Подсказка ввода
+DataPath Путь к данным
+CommandName Имя команды
+CommandSource Источник команд
+DefaultButton Кнопка по умолчанию
+ButtonType Вид кнопки
+AutoFill Автозаполнение
+AutoTitle Автозаголовок
+Group Группировка
+Representation Отображение
+Behavior Поведение
+Width Ширина
+Height Высота
+MinWidth Минимальная ширина
+MinHeight Минимальная высота
+MaxWidth Максимальная ширина
+MaxHeight Максимальная высота
+AutoMaxWidth Автоматическая максимальная ширина
+AutoMaxHeight Автоматическая максимальная высота
+HorizontalStretch Растягивать по горизонтали
+VerticalStretch Растягивать по вертикали
+HorizontalAlign Горизонтальное выравнивание
+VerticalAlign Вертикальное выравнивание
+Wrap Переносить
+MultiLine Многострочный режим
+PasswordMode Режим пароля
+MarkNegatives Выделять отрицательные
+Format Формат
+EditFormat Формат редактирования
+Mask Маска
+ExtendedEdit Расширенное редактирование
+DefaultPresentation Основное представление
+ObjectPresentation Представление объекта
+ListPresentation Представление списка
+ExtendedObjectPresentation Расширенное представление объекта
+ExtendedListPresentation Расширенное представление списка
+RecordPresentation Представление записи
+ExtendedRecordPresentation Расширенное представление записи
+Explanation Пояснение
+DependenceOnCalculationTypes Зависимость от базы
+BaseCalculationTypes Базовые планы видов расчёта
+NameInDataSource Имя в источнике данных
+TableDataType Тип данных таблицы
+UseStandardCommands Использовать стандартные команды
+Hierarchical Иерархический
+HierarchyType Вид иерархии
+LimitLevelCount Ограничение количества уровней
+LevelCount Количество уровней
+FoldersOnTop Группы сверху
+Owners Владельцы
+SubordinationUse Использование подчинения
+CodeLength Длина кода
+DescriptionLength Длина наименования
+CodeType Тип кода
+CodeAllowedLength Допустимая длина кода
+CodeSeries Серии кодов
+NumberLength Длина номера
+NumberType Тип номера
+NumberAllowedLength Допустимая длина номера
+NumberPeriodicity Периодичность номера
+LineNumberLength Длина номера строки
+CheckUnique Контроль уникальности
+Autonumbering Автонумерация
+DefaultObjectForm Форма объекта
+DefaultFolderForm Форма группы
+DefaultListForm Форма списка
+DefaultChoiceForm Форма выбора
+DefaultFolderChoiceForm Форма выбора группы
+DefaultForm Основная форма
+FormType Тип формы
+Action Действие
+Handler Обработчик
+MainAttribute Основной реквизит
+SavedData Сохраняемые данные
+UseAlways Использовать всегда
+Posting Проведение
+RealTimePosting Оперативное проведение
+RegisterRecords Движения
+RegisterRecordsDeletion Удаление движений
+RegisterRecordsWritingOnPost Запись движений при проведении
+BasedOn Вводится на основании
+QuickChoice Быстрый выбор
+ChoiceMode Режим выбора
+InputByString Ввод по строке
+IncludeHelpInContents Включать справку в содержание
+IncludeInCommandInterface Включать в командный интерфейс
+UseOneCommand Использовать одну команду
+DataLockControlMode Режим управления блокировками
+DataHistory История данных
+FullTextSearch Полнотекстовый поиск
+FillChecking Проверка заполнения
+FillValue Значение заполнения
+FillFromFillingValue Заполнять из данных заполнения
+ChoiceForm Форма выбора
+ChoiceParameterLinks Связи параметров выбора
+ChoiceParameters Параметры выбора
+CreateOnInput Создание при вводе
+ChoiceHistoryOnInput История выбора при вводе
+Indexing Индексирование
+MinValue Минимальное значение
+MaxValue Максимальное значение
+Global Глобальный
+Server Сервер
+ServerCall Вызов сервера
+Privileged Привилегированный
+ClientManagedApplication Клиент (управляемое приложение)
+ClientOrdinaryApplication Клиент (обычное приложение)
+ExternalConnection Внешнее соединение
+Vendor Поставщик
+Version Версия
+UsePurposes Назначение
+CompatibilityMode Режим совместимости
+Content Состав
+Periodicity Периодичность
+WriteMode Режим записи
+Master Ведущее
+MainFilter Основной отбор
+DenyIncompleteValues Запрет незаполненных значений
+Use Использование
+TypeReductionMode Режим приведения типа
+ChoiceFoldersAndItems Выбор групп и элементов
+LinkByType Связь по типу
+Characteristics Характеристики
+PredefinedDataUpdate Обновление предопределённых данных
+EditType Способ редактирования
+SearchStringModeOnInputByString Поиск при вводе по строке
+FullTextSearchOnInputByString Полнотекстовый поиск при вводе
+ChoiceDataGetModeOnInputByString Получение данных при вводе
+AuxiliaryObjectForm Дополнительная форма объекта
+AuxiliaryFolderForm Дополнительная форма группы
+AuxiliaryListForm Дополнительная форма списка
+AuxiliaryChoiceForm Дополнительная форма выбора
+AuxiliaryFolderChoiceForm Дополнительная форма выбора группы
+DataLockFields Поля блокировки данных
+UpdateDataHistoryImmediatelyAfterWrite Обновлять историю сразу после записи
+ExecuteAfterWriteDataHistoryVersionProcessing Обработка после записи версии истории
+Numerator Нумератор
+SequenceFilling Заполнение последовательностей
+PostInPrivilegedMode Привилегированный режим при проведении
+UnpostInPrivilegedMode Привилегированный режим при отмене проведения
+FooterHorizontalAlign Выравнивание подвала по горизонтали
+BorderColor Цвет рамки
+RadioButtonType Вид переключателя
+ColumnsCount Количество колонок
+ChoiceList Список выбора
+United Объединённая
+ChoiceButton Кнопка выбора
+Settings Настройки
+UseForFoldersAndItems Использование для групп и элементов
+ChooseType Выбор типа
+TypeDomainEnabled Ограничение типа
+AvailableTypes Доступные типы
+SpinButton Кнопка регулирования
+Hyperlink Гиперссылка
+EditMode Режим редактирования
+Picture Картинка
+ModifiesSavedData Изменяет сохраняемые данные
+FunctionalOptions Функциональные опции
+Font Шрифт
+GroupVerticalAlign Выравнивание в группе по вертикали
+GroupHorizontalAlign Выравнивание в группе по горизонтали
+CurrentRowUse Использование текущей строки
+PictureSize Размер картинки
+ShowInHeader Отображать в шапке
+BackColor Цвет фона
+Autofill Автозаполнение
+LocationInCommandBar Положение в командной панели
+FixingInTable Фиксация в таблице
+UserVisible Пользовательская видимость
+FileDragMode Режим перетаскивания файлов
+Hiperlink Гиперссылка
+ListChoiceMode Режим выбора из списка
+ExtendedEditMultipleValues Расширенное редактирование нескольких значений
+VerticalSpacing Вертикальный интервал
+HorizontalSpacing Горизонтальный интервал
+TitleDataPath Путь к данным заголовка
+AutoInsertNewRow Автовставка новой строки
+EnableStartDrag Начало перетаскивания
+EnableDrag Перетаскивание
+SearchStringLocation Положение строки поиска
+ViewStatusLocation Положение состояния просмотра
+SearchControlLocation Положение управления поиском
+RowFilter Отбор строк
+SearchStringAddition Строка поиска
+ViewStatusAddition Состояние просмотра
+SearchControlAddition Управление поиском
+TextColor Цвет текста
+TitleFont Шрифт заголовка
+Shortcut Сочетание клавиш
+AutoTime Автоматическое время
+UsePostingMode Режим проведения
+RepostOnWrite Перепроводить при записи
+CommandInterface Командный интерфейс
+OnChange При изменении
+OnOpen При открытии
+OnClose При закрытии
+BeforeClose Перед закрытием
+BeforeWrite Перед записью
+AfterWrite После записи
+OnCreateAtServer При создании на сервере
+OnReadAtServer При чтении на сервере
+OnWriteAtServer При записи на сервере
+BeforeWriteAtServer Перед записью на сервере
+AfterWriteAtServer После записи на сервере
+NotificationProcessing Обработка оповещения
+ChoiceProcessing Обработка выбора
+StartChoice Начало выбора
+""")
+
+_STANDARD_NAMES = _words("""
+Ref Ссылка
+Number Номер
+LineNumber Номер строки
+Code Код
+Description Наименование
+Date Дата
+Posted Проведён
+DeletionMark Пометка удаления
+IsFolder Это группа
+Owner Владелец
+Parent Родитель
+Predefined Предопределённый
+PredefinedDataName Имя предопределённых данных
+Active Активность
+Recorder Регистратор
+Period Период
+RecordType Вид движения
+PeriodAdjustment Корректировка периода
+Account Счёт
+ExtDimension1 Субконто 1
+ExtDimension2 Субконто 2
+ExtDimension3 Субконто 3
+ExtDimensionType1 Вид субконто 1
+ExtDimensionType2 Вид субконто 2
+ExtDimensionType3 Вид субконто 3
+ExtDimensionType Вид субконто
+Order Порядок
+OffBalance Забалансовый
+Type Вид
+TurnoversOnly Только обороты
+Executed Выполнена
+RoutePoint Точка маршрута
+BusinessProcess Бизнес-процесс
+Started Стартован
+HeadTask Головная задача
+Completed Завершён
+ExchangeDate Дата обмена
+ThisNode Этот узел
+ReceivedNo Номер принятого сообщения
+SentNo Номер отправленного сообщения
+""")
+
+_DISPLAY = _words("""
+true Да
+false Нет
+String Строка
+Number Число
+Variable Переменная
+Fixed Фиксированная
+Any Любой
+Nonnegative Неотрицательный
+HierarchyFoldersAndItems Иерархия групп и элементов
+HierarchyOfItems Иерархия элементов
+WholeCatalog Во всём справочнике
+WithinOwnerSubordination В пределах подчинения владельцу
+WithinSubordination В пределах подчинения
+WithinParentSubordination В пределах подчинения родителю
+Items Элементы
+Folders Группы
+FoldersAndItems Группы и элементы
+ToItems Элементам
+ToFolders Группам
+ToFoldersAndItems Группам и элементам
+ForItem Для элемента
+ForFolder Для группы
+ForFolderAndItem Для группы и элемента
+AsDescription В виде наименования
+AsCode В виде кода
+Auto Авто
+AutoUpdate Обновлять автоматически
+DontAutoUpdate Не обновлять автоматически
+AnyPart По любой части строки
+Background В фоновом режиме
+FromForm Из формы
+QuickChoice Быстрый выбор
+Use Использовать
+DontUse Не использовать
+OnRegistrationPeriod По периоду регистрации
+OnActionPeriod По периоду действия
+Allow Разрешить
+Deny Запретить
+DontCheck Не проверять
+ShowError Выдавать ошибку
+Index Индексировать
+DontIndex Не индексировать
+IndexWithAdditionalOrder Индексировать с дополнительным упорядочиванием
+ObjectData Объектные данные
+NonobjectData Необъектные данные
+Managed Управляемый
+Automatic Автоматический
+Independent Независимый
+RecorderSubordinate Подчинение регистратору
+RecorderPosition По позиции регистратора
+Turnovers Обороты
+Balance Остатки
+Begin По началу строки
+Directly Непосредственно
+BothWays Обоими способами
+InDialog В диалоге
+InList В списке
+TransformValues Преобразовывать значения
+Year Год
+Quarter Квартал
+Month Месяц
+Day День
+Second Секунда
+Nonperiodical Непериодический
+Single Одиночный
+Multiple Множественный
+WriteSelected Записывать выбранные
+WriteModified Записывать изменённые
+AutoFill Заполнять автоматически
+AutoFillOff Не заполнять автоматически
+AutoDeleteOnUnpost Автоматически при отмене проведения
+AutoDelete Удалять автоматически
+AutoDeleteOff Не удалять автоматически
+None Нет
+Usual Обычное
+Left Слева
+Right Справа
+Top Сверху
+Bottom Снизу
+Center По центру
+Horizontal Горизонтальная
+Vertical Вертикальная
+HorizontalIfPossible Горизонтальная, если возможно
+PictureAndText Картинка и текст
+Text Текст
+Picture Картинка
+""")
+
+_DIMENSIONS = {"Width", "Height", "MinWidth", "MinHeight", "MaxWidth", "MaxHeight"}
+_MAIN = {"Name", "Synonym", "Comment", "Title", "Type", "DataPath", "CommandName"}
+_DISPLAY_KEYS = _LABELS.keys() - _MAIN - _LOCALIZED
+_FORM_GROUPS = {
+    "ChildItems": "Элементы", "Attributes": "Реквизиты", "Commands": "Команды",
+    "Parameters": "Параметры", "Columns": "Колонки", "AdditionalColumns": "Колонки",
+}
+_CORE = "http://v8.1c.ru/8.1/data/core"
+
+def _target(value):
+    """Resolve only unambiguous, top-level metadata names or form references."""
+    parts = value.removeprefix("cfg:").split(".")
+    if len(parts) not in (2, 4) or not all(s.isidentifier() for s in parts):
+        return None
+    kind = re.sub(r"(Ref|Object|Manager|RecordSet|RecordManager)$", "", parts[0])
+    if kind not in LABELS:
+        return None
+    path = object_path(kind, parts[1])
+    if len(parts) == 4:
+        if parts[2] != "Form":
+            return None
+        path = path[:-4] + f"/Forms/{parts[3]}.xml"
+    return path
+
+
+def _group(key):
+    if key in _MAIN:
+        return "Основные"
+    if key in _LOCALIZED or key in _DIMENSIONS or key in {
+        "HorizontalStretch", "VerticalStretch", "Group", "ShowTitle", "Visible",
+        "Representation", "TitleLocation", "HorizontalAlign", "VerticalAlign",
+    }:
+        return "Оформление"
+    if key.endswith("Form"):
+        return "Формы"
+    if key in _SWITCHES or key in {"Behavior", "CheckUnique", "Autonumbering", "FillChecking"}:
+        return "Поведение"
+    return "Данные"
+
+
+def _input_by_string(kind, name, props, field):
+    # 自定义字段或复杂内容不能用标准字段下拉框安全地往返。
+    if (kind not in INPUT_ATTRIBUTES or field.attrib or (field.text or "").strip()
+            or any(x.tag != "Field" or len(x) or x.attrib or not x.text or (x.tail or "").strip() for x in field)):
+        return None
+    attrs = [attr for attr in INPUT_ATTRIBUTES[kind] if props.findtext(attr + "Length") != "0"]
+    choices = {"": "Не использовать"}
+    for count in range(1, len(attrs) + 1):
+        for order in permutations(attrs, count):
+            refs = "\n".join(f"{kind}.{name}.StandardAttribute.{attr}" for attr in order)
+            choices[refs] = ", ".join(_STANDARD_NAMES[attr] for attr in order)
+    value = "\n".join(x.text for x in field)
+    if value in choices:
+        return Field("choice", initial=value, choices=choices)
+
+
+def _project(raw, changes=()):
+    # Element indices are shared with Expat's start/end events during patching.
+    if b"<!DOCTYPE" in raw or b"\x00" in raw:
+        raise ValueError("Поддерживается XML в UTF-8 без DTD")
+    root = xml(raw)
+    if root.tag not in ("MetaDataObject", "Form"):
+        raise ValueError("Файл не является объектом метаданных или управляемой формой")
+    ids = {root: "0"}
+    for el in root.iter():
+        ids.update((child, f"{ids[el]}.{i}") for i, child in enumerate(el))
+    nodes, editable, sparse = [], {}, {}
+    form = root.tag == "Form"
+    version = root.get("version", "2.20")
+    service = root.tag == "MetaDataObject" and len(root) == 1 and root[0].tag == "WebService"
+    service_types = web_service.type_names(raw, root) if service else {}
+
+    value_tables = set()
+
+    def visit(el, parent, group, order_group=None):
+        prop_root = el.find("Properties")
+        if prop_root is None:
+            prop_root = el
+        name = prop_root.findtext("Name") or el.get("name") or el.get("table")
+        if not name:
+            name = "Форма" if el is root else (el.text or "").strip() or el.tag
+        fields = []
+        node_id = ids[el]
+        schema = form_fields(version, el.tag) if form else {}
+        root_fields = configuration.fields(el, version) if el.tag == "Configuration" and parent is None else {}
+        standard = el.tag == "StandardAttribute"
+        metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
+        object_settings = parent is None and el.tag in ("Document", "Catalog")
+        caption = _STANDARD_NAMES.get(name, name) if standard else name
+        nodes.append(dict(id=node_id, parent=parent, kind=el.tag, name=caption, group=group, props=fields))
+        if standard:
+            nodes[-1]["sourceName"] = name
+        if order_group is not None:
+            nodes[-1]["orderGroup"] = order_group
+
+        def add(element, key, value, kind="readonly", label=None, category=None, target=None,
+                suffix="", insert_locale=False, mapping=None, reset=None):
+            ident = ids[element] + suffix
+            field = dict(id=ident, key=key, value=value, kind=kind,
+                         label=label or _LABELS.get(key, key), group=category or _group(key))
+            if key in root_fields:
+                group_name, title, spec = root_fields[key]
+                field.update(group=group_name, label=label or title, configuration=True)
+                if spec.kind == "readonly":
+                    field["kind"] = kind = "readonly"
+                    if spec.choices and value in spec.choices:
+                        field["display"] = spec.choices[value]
+            elif root_fields and key != "UsedMobileApplicationFunctionalities":
+                field["kind"] = kind = "readonly"
+            if el.tag == "DocumentNumerator":
+                if key == "CheckUnique":
+                    field["group"] = "Данные"
+                elif key == "NumberPeriodicity":
+                    field["label"] = "Периодичность"
+            if el.tag == "ScheduledJob" and key != "UUID":
+                field["group"] = "Основные"
+                if key == "Predefined":
+                    field["label"] = "Предопределённое"
+                elif key == "Description":
+                    field["label"] = "Наименование"
+            if service and key in web_service.LABELS:
+                field["label"] = web_service.LABELS[key]
+                field["group"] = "Данные" if key == "DataLockControlMode" else "Основные"
+            if el.tag == "EventSubscription" and key in ("Source", "Event", "Handler"):
+                field["group"] = "Основные"
+            if metadata_settings and el.tag in ("HTTPService", "URLTemplate", "Method") and key in {
+                "RootURL", "ReuseSessions", "SessionMaxAge", "Template", "HTTPMethod", "Handler"
+            }:
+                field["group"] = "Основные"
+            if form and mapping:
+                if not label:
+                    field["label"] = _LABELS.get(key, mapping.label)
+                if mapping.default is not None:
+                    field["default"] = mapping.default
+                if element is el:
+                    field["implicit"] = True
+            if object_settings and key not in _MAIN and key != "UUID":
+                if key in _LOCALIZED or key in {
+                    "UseStandardCommands", "InputByString", "CreateOnInput", "ChoiceHistoryOnInput",
+                    "SearchStringModeOnInputByString", "FullTextSearchOnInputByString",
+                    "ChoiceDataGetModeOnInputByString", "QuickChoice", "ChoiceMode", "DefaultPresentation",
+                }:
+                    field["group"] = "Представление"
+                elif not key.endswith("Form"):
+                    field["group"] = "Данные"
+            if target:
+                field["target"] = target
+            if kind == "readonly":
+                if standard and key == "Name":
+                    field["display"] = caption
+                elif key == "NumberPeriodicity" and value == "Nonperiodical":
+                    field["display"] = "Непериодическая"
+                elif form and value == "auto":
+                    field["display"] = "Авто"
+                elif key in _DISPLAY_KEYS and value in _DISPLAY:
+                    field["display"] = _DISPLAY[value]
+            if kind == "choice":
+                field["choices"] = mapping.choices if form else {
+                    v: title or _DISPLAY[v] for v, title in mapping.choices.items()
+                }
+            if kind == "number" and mapping and mapping.limit:
+                field["max"] = mapping.limit
+            fields.append(field)
+            if ident in changes and kind in {"text", "multiline", "bool", "number", "choice"}:
+                editable[ident] = (ids[element], kind, value, insert_locale)
+                if mapping and mapping.default is not None and (element is el or reset is not None):
+                    sparse[ident] = (key, mapping, schema, el, reset)
+
+        if prop_root.find("Name") is None:
+            add(el, "Name", name, suffix="@name")
+        if "uuid" in el.attrib:
+            add(el, "UUID", el.get("uuid"), category="Служебные", suffix="@uuid")
+        if "id" in el.attrib:
+            add(el, "ID", el.get("id"), category="Служебные", suffix="@id")
+        for field in prop_root:
+            key = field.tag
+            mapping = schema.get(key) if form else metadata_field(el.tag, key) if metadata_settings else None
+            if key in root_fields:
+                mapping = root_fields[key][2]
+                if key in configuration.REFERENCES or key in configuration.VALUES:
+                    value = configuration.list_value(field)
+                    if value is not None:
+                        kind = mapping.editor(value)
+                        add(field, key, value, kind, mapping=mapping)
+                        if kind != "readonly":
+                            ref = configuration.REFERENCES.get(key)
+                            tag = "Item" if ref else "Value"
+                            editable[ids[field]] = (ids[field], tag, value, key)
+                            if ref:
+                                fields[-1].update(placeholder=ref + ".Имя", referenceKind=ref)
+                            if key == "AllowedIncomingShareRequestTypes":
+                                fields[-1]["placeholder"] = "ext=txt\nmime=text/plain\nuti=public.text"
+                        continue
+                    mapping = Field()
+            if (root_fields and key == "UsedMobileApplicationFunctionalities"
+                    and prop_root.find("ConfigurationExtensionPurpose") is None):
+                for item in field.findall("functionality"):
+                    feature, flag = item.findtext("functionality"), item.find("use")
+                    if feature and flag is not None and flag.text in ("true", "false"):
+                        label = configuration.MOBILE_LABELS.get(feature, feature)
+                        add(flag, key, flag.text, "bool", label, configuration.MOBILE)
+                        fields[-1]["configuration"] = True
+                continue
+            if key in ("ChildObjects", "StandardAttributes", "InternalInfo") or key in _FORM_GROUPS:
+                continue
+            if key in ("AutoCommandBar", "ContextMenu", "ExtendedTooltip", "SelectedItemsActionsPanel",
+                       "RowActionsPanel", "SearchStringAddition", "ViewStatusAddition", "SearchControlAddition") or (
+                    el.tag == "AdditionalColumns" and key == "Column"):
+                continue
+            if key == "Events":
+                for event in field.findall("Event"):
+                    event_name = event.get("name", "Event")
+                    add(event, "Event", event.text or "", "handler",
+                        _LABELS.get(event_name, event_name), "События")
+                    fields[-1]["event"] = event_name
+                continue
+            if parent is None and el.tag in ("Subsystem", "FilterCriterion") and key == "Content":
+                # 通用只读摘要会截断第十项之后的引用，编辑器必须取得完整的直接组成。
+                refs = list(dict.fromkeys((item.text or "").strip() for item in field if item.tag == "Item"))
+                add(field, key, str(len(refs)))
+                fields[-1]["members" if el.tag == "Subsystem" else "criterionRefs"] = refs
+                continue
+            if field in service_types:
+                add(field, key, service_types[field], "text")
+                fields[-1]["xdtoType"] = True
+                editable[ids[field]] = (ids[field], key, service_types[field], False)
+                continue
+            if service and parent is None and key == "XDTOPackages":
+                packages = web_service.package_values(field)
+                if packages is not None:
+                    add(field, key, packages, "multiline")
+                    fields[-1]["placeholder"] = "URI пакета XDTO"
+                    editable[ids[field]] = (ids[field], key, packages, False)
+                    continue
+            if metadata_settings and el.tag == "EventSubscription" and key == "Source":
+                if not field.attrib and all(not len(item) and not item.attrib and
+                                            item.tag == source_tag(item.text or "") for item in field):
+                    value = "\n".join(item.text for item in field)
+                    add(field, key, value, "multiline")
+                    editable[ids[field]] = (ids[field], "Source", value, False)
+                    continue
+            if metadata_settings and parent is None and key == "InputByString":
+                selection = _input_by_string(el.tag, name, prop_root, field)
+                if selection:
+                    add(field, key, selection.initial, "choice", mapping=selection)
+                    fields[-1]["items"] = [dict(name=x.text, target=_target(x.text)) for x in field]
+                    editable[ids[field]] = (ids[field], "Field", selection.initial, key)
+                    continue
+            collection=COLLECTIONS.get((el.tag,key))
+            if collection and metadata_settings and not field.attrib and all(
+                    item.tag==collection[0] and not len(item) and item.text for item in field):
+                add(field,key,"\n".join(item.text for item in field),"multiline")
+                fields[-1]["placeholder"]=collection[1]
+                editable[ids[field]]=(ids[field],collection[0],fields[-1]["value"],key)
+                continue
+            if key == "Type" and (len(field) or el.tag in ("Attribute", "FilterCriterion")):
+                display = type_summary(prop_root)
+                if display or el.tag in ("Attribute", "FilterCriterion"):
+                    names = [v.text for v in field if v.tag in ("Type", "TypeSet", "TypeId") and v.text]
+                    add(field, key, display, target=_target(names[0]) if len(names) == 1 else None)
+                    if metadata_settings and prop_root.findtext("ObjectBelonging") == "Adopted":
+                        fields[-1].update(adopted=True, types=adopted_types(el, field))
+                        # 受控类型的限定符属于各自的模式，不能通过普通标量路径绕过类型编辑器。
+                        continue
+                    if metadata_settings:
+                        fields[-1]["types"] = read_types(field, form=form)
+                    elif form and el.tag == "Attribute" and parent == "0":
+                        types = read_types(field, form=True)
+                        source = form_object(types)
+                        if source:
+                            fields[-1]["sourceKind"] = source[0]
+                        if types in ([{"type": "ValueTable"}], [{"type": "ValueTree"}]):
+                            fields[-1]["canAddColumn"] = True
+                            value_tables.add(node_id)
+                        if (el.find("Columns") is None and el.find("Settings") is None and
+                                (source or el.findtext("MainAttribute") != "true")):
+                            fields[-1]["types"] = types
+                    elif form and el.tag == "Column" and parent in value_tables:
+                        fields[-1]["types"] = read_types(field, form=True)
+                    if el.tag in ("Attribute", "Column", "Dimension", "Resource", "Constant", "CommonAttribute", "DefinedType", "SessionParameter", "AddressingAttribute"):
+                        for type_name, qualifier, allowed in (
+                            ("xs:string", "StringQualifiers", ("Length", "AllowedLength")),
+                            ("xs:decimal", "NumberQualifiers", ("Digits", "FractionDigits", "AllowedSign")),
+                        ):
+                            if type_name not in names:
+                                continue
+                            for subkey in allowed:
+                                part = field.find(f"{qualifier}/{subkey}")
+                                if part is None or not part.text or len(part):
+                                    continue
+                                numeric = subkey in ("Length", "Digits", "FractionDigits") and part.text.isdecimal()
+                                if subkey == "FractionDigits" and field.find("NumberQualifiers/Digits") is None:
+                                    numeric = False
+                                add(part, subkey, part.text, "number" if numeric else "readonly",
+                                    category="Тип данных")
+                    continue
+            items = field.findall("item")
+            if items and items[0].find("lang") is not None:
+                for item in sorted(items, key=lambda x: x.findtext("lang") != "ru"):
+                    content = item.find("content")
+                    if content is None or len(content):
+                        continue
+                    lang = item.findtext("lang", "")
+                    label = root_fields[key][1] if key in root_fields else _LABELS.get(
+                        key, mapping.label if mapping and mapping.label else key)
+                    if lang != "ru":
+                        label += f" ({lang})"
+                    # 清空单一语言可移除属性，多语言必须保留其他译文及其节点。
+                    simple = (len(field) == len(items) == 1 and len(item) == 2 and
+                              not item.attrib and not content.attrib and not item.find("lang").attrib
+                              and (not field.attrib or field.attrib == {"formatted": "false"}))
+                    localized = mapping.localized if mapping else key in _LOCALIZED
+                    add(content, key, content.text or "", "multiline" if localized else "readonly", label,
+                        mapping=mapping if simple else None, reset=ids[field] if simple else None)
+                continue
+            if len(field):
+                # Avoid embedding entire configurations, DCS schemas and image contents.
+                value = ", ".join((v.text or "").strip() or v.get("name") or v.tag
+                                  for v in field[:10])[:500]
+                if len(field) > 10:
+                    value += f" … ({len(field)})"
+                add(field, key, value)
+                if parent is None and key in ("BasedOn", "RegisterRecords", "InputByString"):
+                    fields[-1]["items"] = [
+                        dict(name=v.text, target=_target(v.text)) for v in field if v.text
+                    ]
+                    if key == "InputByString":
+                        names = [item["name"].split(".")[-1] for item in fields[-1]["items"]]
+                        fields[-1]["display"] = ", ".join(_STANDARD_NAMES.get(n, n) for n in names)
+                continue
+            value = field.text or ""
+            kind = "readonly"
+            insert_locale = False
+            if field.get("{http://www.w3.org/2001/XMLSchema-instance}nil") != "true":
+                if mapping and mapping.localized and not value and (
+                        not field.attrib or field.attrib == {"formatted": "false"}):
+                    kind, insert_locale = "multiline", True
+                elif key == "Comment" and not form:
+                    kind = "multiline"
+                elif (not form or not schema) and key in _LOCALIZED and not value and not field.attrib:
+                    kind, insert_locale = "multiline", True
+                elif mapping and mapping.kind != "readonly" and not mapping.localized:
+                    if not form or not field.attrib:
+                        kind = mapping.editor(value)
+                elif (not form or not schema) and key in _SWITCHES and value in ("true", "false"):
+                    kind = "bool"
+                elif (not form or not schema) and key in _DIMENSIONS and value.isdecimal():
+                    kind = "number"
+                elif key in ("Action", "Handler") and value:
+                    kind = "handler"
+            # 空本地化标签也需要 v8:item，不能直接写入普通文本。
+            add(field, key, value, kind, category="События" if kind == "handler" else None,
+                insert_locale=insert_locale,
+                target=_target(value) if kind == "readonly" else None, mapping=mapping,
+                reset=ids[field] if not field.attrib or field.attrib == {"formatted": "false"} else None)
+
+        block = configuration.BLOCK_MODE
+        if (block in root_fields and root_fields[block][2].kind == "choice" and prop_root.find(block) is None
+                and prop_root.find("DataLockControlMode") is not None):
+            # 配置器省略默认的块存储模式，仅在用户修改后按原有元素顺序插入。
+            spec = root_fields[block][2]
+            order = [child.tag for child in prop_root]
+            order.insert(order.index("DataLockControlMode") + 1, block)
+            add(prop_root, block, "DontUse", spec.kind, suffix="@" + block, mapping=spec)
+            fields[-1]["implicit"] = True
+            if fields[-1]["id"] in changes:
+                sparse[fields[-1]["id"]] = (block, spec, order, prop_root, None)
+        if parent is None and el.tag == "FilterCriterion":
+            if prop_root.find("Type") is None:
+                add(prop_root, "Type", "", suffix="@Type")
+                fields[-1].update(implicit=True, types=[])
+            if prop_root.find("Content") is None:
+                add(prop_root, "Content", "0", suffix="@Content")
+                fields[-1].update(implicit=True, criterionRefs=[])
+        if prop_root is not el and (el.tag in ("ScheduledJob", "DocumentNumerator") or
+                                   (metadata_settings and root[0].tag == "HTTPService" and el.tag == "Method") or
+                                   (service and el.tag in ("WebService", "Operation", "Parameter"))):
+            # 旧版编辑器只写入少量属性，未修改的默认值不应触发 XML 重写。
+            defaults = initial_fields(el.tag, name, None)
+            order = ("Name", "Synonym", "Comment", *defaults)
+            for key, spec in defaults.items():
+                if prop_root.find(key) is not None or key in web_service.TYPES:
+                    continue
+                packages = key == "XDTOPackages"
+                add(prop_root, key, spec.initial, "multiline" if packages else spec.kind, suffix="@" + key, mapping=spec)
+                fields[-1]["implicit"] = True
+                if packages:
+                    fields[-1]["placeholder"] = "URI пакета XDTO"
+                if fields[-1]["id"] in changes:
+                    sparse[fields[-1]["id"]] = (key, spec, order, prop_root, None)
+            if el.tag == "WebService":
+                order = ("Name", "Synonym", "Comment", "XDTOPackages", "Namespace", *list(defaults)[2:])
+            fields.sort(key=lambda p: order.index(p["key"]) if p["key"] in order else len(order))
+        if metadata_settings and el.tag == "HTTPService" and prop_root is not el:
+            # Старые описания без параметров сеанса загружаются платформой с этими значениями.
+            order = ("Name", "Synonym", "Comment", "RootURL", *HTTP_DEFAULTS)
+            for key, value in HTTP_DEFAULTS.items():
+                if prop_root.find(key) is not None:
+                    continue
+                spec = metadata_field(el.tag, key)
+                add(prop_root, key, value, spec.kind, suffix="@" + key, mapping=spec)
+                fields[-1]["implicit"] = True
+                if fields[-1]["id"] in changes:
+                    sparse[fields[-1]["id"]] = (key, spec, order, prop_root, None)
+            fields.sort(key=lambda p: order.index(p["key"]) if p["key"] in order else len(order))
+
+        if schema:
+            # 配置器省略默认属性。仅生成可编辑投影，不向源 XML 添加节点。
+            present = {child.tag for child in el}
+            for key, spec in schema.items():
+                if key not in present:
+                    value = spec.default or ""
+                    add(el, key, value, spec.editor(value), suffix="@" + key,
+                        insert_locale=spec.localized, mapping=spec)
+            rank = {key: i for i, key in enumerate(schema)}
+            fields.sort(key=lambda f: rank.get(f["key"], -1 if f["key"] == "Name" else len(rank)))
+
+        priorities = {"Основные": 0, "События": 1, "Служебные": 5}
+        if object_settings:
+            priorities.update({"Данные": 1, "Представление": 2, "Формы": 3})
+        fields.sort(key=lambda p: priorities.get(p["group"], 4))
+        standards = prop_root.findall("StandardAttributes/StandardAttribute")
+        for child in standards:
+            visit(child, node_id, "Стандартные реквизиты")
+        # При стандартных настройках платформа может не выгрузить сам узел НомерСтроки.
+        length = prop_root.findtext("LineNumberLength", "")
+        if (el.tag == "TabularSection" and length.isdecimal() and int(length) > 0
+                and not any(child.get("name") == "LineNumber" for child in standards)):
+            line_id = node_id + "@line"
+            nodes.append(dict(id=line_id, parent=node_id, kind="StandardAttribute",
+                              name=_STANDARD_NAMES["LineNumber"], sourceName="LineNumber",
+                              group="Стандартные реквизиты", props=[
+                                  dict(id=line_id+"@name", key="Name", label="Имя", value="НомерСтроки",
+                                       kind="readonly", group="Основные"),
+                                  dict(id=line_id+"@length", key="LineNumberLength",
+                                       label=_LABELS["LineNumberLength"], value=length,
+                                       kind="readonly", group="Данные"),
+                              ]))
+        for child in el:
+            if child.tag == "ChildObjects":
+                for obj in child:
+                    # External references (forms, templates, configuration members)
+                    # have their own source file, opened through the metadata tree.
+                    if obj.find("Properties") is not None:
+                        visit(obj, node_id, LABELS.get(obj.tag, obj.tag), f"{ids[child]}:{obj.tag}")
+            elif root.tag == "Form":
+                if child.tag == "AutoCommandBar":
+                    visit(child, node_id, "Командная панель")
+                elif child.tag in _FORM_GROUPS:
+                    for item in child:
+                        visit(item, node_id, _FORM_GROUPS[child.tag],
+                              ids[child] if child.tag == "ChildItems" else None)
+                elif el.tag == "AdditionalColumns" and child.tag == "Column":
+                    visit(child, node_id, "Колонки")
+                elif child.tag in ("SelectedItemsActionsPanel", "RowActionsPanel", "SearchStringAddition",
+                                   "ViewStatusAddition", "SearchControlAddition") or (
+                        child.tag in ("ContextMenu", "ExtendedTooltip") and len(child)):
+                    visit(child, node_id, "Элементы")
+
+    if root.tag == "Form":
+        visit(root, None, "Форма")
+    elif len(root) == 1:
+        visit(root[0], None, "Объект")
+    else:
+        raise ValueError("Ожидался один объект метаданных")
+    return nodes, editable, sparse
+
+
+def inspect_xml(raw: bytes) -> dict:
+    nodes, _, _ = _project(raw)
+    return {"nodes": nodes}
+
+
+def _spans(raw, wanted, whole=False):
+    """Locate a complete element for a move, or one leaf's text for editing."""
+    parser = expat.ParserCreate()
+    stack, spans = [], {}
+
+    def start(tag, attrs):
+        path = "0"
+        if stack:
+            path = f"{stack[-1][0]}.{stack[-1][1]}"
+            stack[-1][1] += 1
+        stack.append([path, 0, parser.CurrentByteIndex])
+
+    def end(tag):
+        path, _, pos = stack.pop()
+        if path not in wanted:
+            return
+        stop = parser.CurrentByteIndex
+        # Empty tags are reported at the byte after '/>', others at '</'.
+        # A quoted attribute may contain '>'.
+        opening = re.compile(rb"""<(?:"[^"]*"|'[^']*'|[^"'>])*>""").match(raw, pos, stop)
+        if not opening:
+            raise ValueError("Не найдено начало элемента XML")
+        empty = raw[opening.end()-2:opening.end()] == b"/>"
+        if whole:
+            spans[path] = (pos, stop if empty else raw.index(b">", stop) + 1)
+        elif empty:
+            spans[path] = (stop-2, stop, b">", b"</" + tag.encode() + b">")
+        else:
+            # Reject mixed content rather than dropping comments or CDATA.
+            if b"<" in raw[opening.end():stop]:
+                raise ValueError("Сложное содержимое свойства доступно только для просмотра")
+            spans[path] = (opening.end(), stop, b"", b"")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.Parse(raw, True)
+    return spans
+
+
+def _validate_types(nodes, changes):
+    # Compare the proposed values of both numeric qualifiers, regardless of
+    # the order in which the user edited them or submitted a partial draft.
+    for node in nodes:
+        for prop in node["props"]:
+            if prop["id"] not in changes:
+                continue
+            value = changes[prop["id"]]
+            if node["kind"] == "Configuration":
+                if prop["key"] in ("Name", "NamePrefix"):
+                    validate_name(value)
+                ref = configuration.REFERENCES.get(prop["key"])
+                if ref and isinstance(value, str):
+                    for item in value.splitlines():
+                        if item.strip() and not re.fullmatch(ref + r"\.[^\W\d]\w{0,79}", item.strip()):
+                            raise ValueError(f"Укажите ссылки в формате {ref}.Имя")
+            if prop["kind"] == "choice" and (not isinstance(value, str) or value not in prop["choices"]):
+                raise ValueError(f"Недопустимое значение свойства «{prop['label']}»")
+            if prop["kind"] == "number" and value != prop.get("default") and (
+                    not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,9}", value)
+                    or int(value) > prop.get("max", 9999)):
+                raise ValueError(f"«{prop['label']}» — укажите целое число от 0 до {prop.get('max', 9999)}")
+        fields = [p for p in node["props"] if p["group"] == "Тип данных"]
+        if not any(p["id"] in changes for p in fields):
+            continue
+        values = {p["key"]: changes.get(p["id"], p["value"]) for p in fields}
+        for prop in fields:
+            if prop["kind"] == "number" and prop["id"] in changes:
+                value = changes[prop["id"]]
+                if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,3}", value):
+                    raise ValueError(f"«{prop['label']}» — укажите целое неотрицательное число")
+        if "Length" in values:
+            lower = 1 if values.get("AllowedLength") == "Fixed" else 0
+            if not lower <= int(values["Length"]) <= 1024:
+                raise ValueError(f"Длина строки должна быть от {lower} до 1024")
+        if "Digits" in values:
+            digits = int(values["Digits"])
+            if not 1 <= digits <= 38:
+                raise ValueError("Длина числа должна быть от 1 до 38")
+            if int(values.get("FractionDigits", "0")) > digits:
+                raise ValueError("Точность не может превышать длину числа")
+
+
+def _input_lengths(node, changes):
+    disabled = {p["key"].removesuffix("Length") for p in node["props"]
+                if p["key"] in ("CodeLength", "DescriptionLength", "NumberLength") and changes.get(p["id"]) == "0"}
+    if not disabled:
+        return changes
+    for prop in node["props"]:
+        if prop["key"] == "InputByString" and prop["kind"] == "choice":
+            key = prop["id"]
+            refs = changes.get(key, prop["value"]).splitlines()
+            remaining = [s for s in refs if s.rsplit(".", 1)[-1] not in disabled]
+            if len(remaining) != len(refs):
+                if key in changes:
+                    raise ValueError("Ввод по строке ссылается на реквизит с нулевой длиной")
+                return {**changes, key: "\n".join(remaining)}
+    return changes
+
+
+def _children_xml(raw, path, items):
+    line = "\r\n" if b"\r\n" in raw else "\n"
+    pad = line + "\t" * path.count(".")
+    return "".join(pad + "\t" + item for item in items) + pad
+
+
+def _apply_values(raw, editable, changes, sparse):
+    wanted, added, collections, removed = {}, {}, {}, set()
+    for key, value in changes.items():
+        if key not in editable or not isinstance(value, str):
+            raise ValueError("Свойство недоступно для изменения")
+        path, kind, before, insert_locale = editable[key]
+        if value == before:
+            continue
+        if key in sparse:
+            tag, spec, schema, element, reset = sparse[key]
+            if value == spec.default:
+                if reset:
+                    removed.add(reset)
+                continue
+        if kind == "bool" and value not in ("true", "false"):
+            raise ValueError("Ожидается логическое значение")
+        if len(value) > 65535:
+            raise ValueError("Превышен размер текстового свойства")
+        text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
+        if b"\r\n" in raw:
+            text = text.replace("\n", "\r\n")
+        if kind in web_service.TYPES:
+            _spans(raw, {path})
+            collections[path] = web_service.encode_type(kind, value)
+            continue
+        if kind == "XDTOPackages":
+            collections[path] = web_service.encode_packages(raw, path, before, value, _spans)
+            continue
+        if kind == "Source":
+            items = [s.strip() for s in value.splitlines() if s.strip()]
+            if len(set(items)) != len(items) or not all(map(source_tag, items)):
+                raise ValueError("Укажите уникальные типы источников подписки")
+            content = _children_xml(raw, path, [f"<v8:{source_tag(s)}>{s}</v8:{source_tag(s)}>" for s in items])
+            collections[path] = f"<Source>{content}</Source>".encode() if items else b"<Source/>"
+            continue
+        if kind == "Value" and insert_locale in configuration.VALUES:
+            items = configuration.render_values(insert_locale, value)
+            content = _children_xml(raw, path, items)
+            collections[path] = (f"<{insert_locale}>{content}</{insert_locale}>" if items
+                                 else f"<{insert_locale}/>").encode()
+            continue
+        if kind in ("Item","Field"):
+            items=[line.strip() for line in value.splitlines() if line.strip()]
+            pattern=r"\w+(?:\.\w+)+"
+            if len(set(items))!=len(items) or any(not re.fullmatch(pattern,s) for s in items):
+                raise ValueError("Укажите по одной уникальной ссылке метаданных в строке")
+            tag="xr:"+kind
+            attr=' xsi:type="xr:MDObjectRef"' if kind=="Item" else ''
+            content = _children_xml(raw, path, [f"<{tag}{attr}>{item}</{tag}>" for item in items])
+            collections[path] = (f"<{insert_locale}>{content}</{insert_locale}>" if items
+                                 else f"<{insert_locale}/>").encode()
+            continue
+        if insert_locale:
+            ns = "" if f'xmlns:v8="{_CORE}"'.encode() in raw else f' xmlns:v8="{_CORE}"'
+            parts = _children_xml(raw, path + ".0", ["<v8:lang>ru</v8:lang>", f"<v8:content>{text}</v8:content>"])
+            text = _children_xml(raw, path, [f"<v8:item{ns}>{parts}</v8:item>"])
+        if key in sparse and reset is None:
+            _, _, values = added.setdefault(path, (schema, element, {}))
+            if tag == "XDTOPackages":
+                values[tag] = web_service.encode_packages(raw, None, "", value, _spans)
+            else:
+                values[tag] = spec.render(tag, text).encode("utf-8")
+        else:
+            wanted[path] = text.encode("utf-8")
+    if collections:
+        spans=_spans(raw,collections,whole=True)
+        for ref,(start,end) in sorted(spans.items(),key=lambda item:item[1],reverse=True):
+            raw=raw[:start]+collections[ref]+raw[end:]
+    if not wanted:
+        return raw, added, removed
+    spans = _spans(raw, wanted)
+    if spans.keys() != wanted.keys():
+        raise ValueError("Не найден фрагмент для записи")
+    result = bytearray()
+    previous = 0
+    for path, (start, end, prefix, suffix) in spans.items():
+        if not wanted[path] and not prefix and raw[end:end+2] == b"</":
+            # 清空叶子时使用 Designer 的空元素写法，保留原有属性。
+            start, end, prefix = start - 1, raw.index(b">", end) + 1, b"/>"
+        result.extend(raw[previous:start])
+        result.extend(prefix + wanted[path] + suffix)
+        previous = end
+    result.extend(raw[previous:])
+    return bytes(result), added, removed
+
+
+def _new_slot(path, orders):
+    indices = path.split(".")
+    for i in range(len(indices)):
+        original = ".".join(indices[:i+1])
+        yield orders.get(original, original).split(".")[-1]
+
+
+def _patch_sparse(raw, added, removed, orders):
+    # 先完成叶值和重排，再统一修改结构，避免父节点的插入使子节点路径失效。
+    def moved(path):
+        return ".".join(_new_slot(path, orders))
+
+    deletes = {moved(path) for path in removed}
+    before, after, empty = {}, {}, {}
+    for original, (schema, element, values) in added.items():
+        path = moved(original)
+        ranks = {key: i for i, key in enumerate(schema)}
+        for tag in sorted(values, key=ranks.get):
+            content = values[tag]
+            if not len(element):
+                empty.setdefault(path, []).append(content)
+                continue
+            index = next((i for i, child in enumerate(element)
+                          if ranks.get(child.tag, len(schema)) > ranks[tag]), len(element))
+            if index == len(element):
+                after.setdefault(f"{path}.{index-1}", []).append(content)
+            else:
+                before.setdefault(f"{path}.{index}", []).append(content)
+
+    anchors = deletes | before.keys() | after.keys()
+    spans = _spans(raw, anchors, whole=True) if anchors else {}
+    edits = []
+    for key, (start, end) in spans.items():
+        line = raw.rfind(b"\n", 0, start)
+        gap = b""
+        if line >= 0 and not raw[line+1:start].strip():
+            gap = raw[line - int(raw[line-1:line] == b"\r"):start]
+        left, right = before.get(key, []), after.get(key, [])
+        if key in deletes:
+            if b"<!" in raw[start:end] or b"<?" in raw[start:end]:
+                raise ValueError("Свойство содержит дополнительную XML-разметку")
+            edits.append((start-len(gap), end, b"".join(gap + v for v in left + right)))
+        else:
+            if left:
+                edits.append((start, start, gap.join(left) + gap))
+            if right:
+                edits.append((end, end, gap + gap.join(right)))
+    leaves = _spans(raw, empty) if empty else {}
+    for key, (start, end, prefix, suffix) in leaves.items():
+        edits.append((start, end, prefix + b"".join(empty[key]) + suffix))
+    if spans.keys() != anchors or leaves.keys() != empty.keys():
+        raise ValueError("Не найден элемент формы для изменения свойства")
+    result = bytearray(raw)
+    for start, end, fragment in sorted(edits, reverse=True):
+        result[start:end] = fragment
+    return bytes(result)
+
+
+def _apply_order(raw, nodes, orders):
+    groups = {node["id"]: node["orderGroup"] for node in nodes if "orderGroup" in node}
+    if not all(isinstance(slot, str) for slot in orders.values()) or set(orders) != set(orders.values()):
+        raise ValueError("Перестановка не должна удалять или дублировать узлы")
+    moves = {}
+    for source, dest in orders.items():
+        if source not in groups or groups[source] != groups.get(dest):
+            raise ValueError("Нельзя переносить узел в другую группу")
+        if source != dest:
+            moves.setdefault(groups[source], {})[source] = dest
+    spans = _spans(raw, orders, whole=True)
+    result = bytearray(raw)
+    # Move inner groups first. Each permutation preserves the byte count of
+    # its parent, so any ancestor or unrelated group's offsets remain valid.
+    for group in sorted(moves, key=lambda g: g.count("."), reverse=True):
+        updates = [(spans[dst], result[slice(*spans[src])]) for src, dst in moves[group].items()]
+        for (start, end), fragment in sorted(updates, reverse=True):
+            result[start:end] = fragment
+    return bytes(result)
+
+
+def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None = None, remove_items=()) -> bytes:
+    if not isinstance(changes, dict) or (orders is not None and not isinstance(orders, dict)):
+        raise ValueError("Некорректный набор изменений")
+    nodes, editable, sparse = _project(raw, changes)
+    if remove_items:
+        # Remove only visual controls. Auxiliary nodes such as ContextMenu belong to their field.
+        controls = {n["id"] for n in nodes if n.get("orderGroup") and n["group"] == "Элементы"}
+        if nodes[0]["kind"] != "Form" or not set(remove_items) <= controls:
+            raise ValueError("Удалить можно только размещённые элементы формы")
+        prefixes = tuple(ref + "." for ref in remove_items)
+        if any(ref.startswith(prefixes) for ref in controls):
+            raise ValueError("Сначала удалите вложенные элементы")
+        changes = dict(changes)
+        for node in nodes:
+            if node["id"] in remove_items or node["id"].startswith(prefixes):
+                for prop in node["props"]:
+                    changes.pop(prop["id"], None)
+    _validate_types(nodes, changes)
+    if nodes and nodes[0]["kind"] in INPUT_ATTRIBUTES:
+        changes = _input_lengths(nodes[0], changes)
+    data, added, removed = _apply_values(raw, editable, changes, sparse)
+    removed.update(remove_items)
+    if orders:
+        data = _apply_order(data, nodes, orders)
+    if added or removed:
+        data = _patch_sparse(data, added, removed, orders or {})
+    ET.fromstring(data)
+    return data

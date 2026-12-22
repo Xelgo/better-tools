@@ -1,0 +1,126 @@
+"""Support for an export obtained by Platform. Folder and Git comparisons never use it."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from hashlib import sha256
+from xml.etree import ElementTree as ET
+
+from metadata import Dump, GENERAL, LABELS, Support
+
+RULES = "Ext/ParentConfigurations.bin"
+MODES = ("Не редактируется", "Редактируется с поддержкой", "Без поддержки")
+
+
+def matches_snapshot(raw, baseline):
+    return isinstance(baseline, dict) and baseline.get(RULES) == (
+        sha256(raw).hexdigest() if raw is not None else None
+    )
+
+
+def changed_modes(local, incoming):
+    """Only single-rule edits are representable here, never a change of delivery."""
+    if not local.rules or local.locked or incoming.locked or local.error or incoming.error:
+        return {}
+    if any(getattr(local, field) != getattr(incoming, field) for field in (
+        "parent_id", "version_id", "vendor", "name", "version", "file_state", "store_mode",
+        "new_warning_mode", "parent_ids",
+    )):
+        return {}
+    changes = {}
+    for uid, (mode, delivery, _) in local.rules.items():
+        rule = incoming.rules.get(uid)
+        if rule and rule[1] == delivery and delivery != 2 and rule[0] != mode:
+            changes[uid] = rule[0]
+    return changes
+
+
+@dataclass
+class FileSupport:
+    labels: list[str]
+    related: set[str]
+    exact: bool
+
+
+class DatabaseRules:
+    def __init__(self, dump, other, only, baseline):
+        self.dump = dump
+        self.local = dump.support
+        self.source = Dump(other)
+        self.inherited = only is not None and RULES not in only
+        if self.inherited and (self.local.error or not matches_snapshot(self.local.raw, baseline)):
+            raise ValueError("Правила поддержки изменились. Повторите полное сравнение с базой.")
+        self.incoming = self.local if self.inherited else self.source.support
+        self.modes = changed_modes(self.local, self.incoming) if self.local.raw != self.incoming.raw else {}
+        self.groups = defaultdict(list)
+
+    def descriptions(self):
+        if not self.modes:
+            return
+        names = {uid: name for data in (self.local, self.incoming) for name, uid in data.names.items()}
+        if not self.modes.keys() <= names.keys():
+            for uid, name, *_ in self.dump.support_details()["rows"]:
+                if name:
+                    names.setdefault(uid, name)
+        for uid, mode in self.modes.items():
+            parts = names.get(uid, uid).split(".")
+            path = [LABELS.get(part, part) if i % 2 == 0 else part for i, part in enumerate(parts)]
+            if parts[0] == "Configuration":
+                path = ["Конфигурация", *path[2:]]
+            elif parts[0] in GENERAL:
+                path.insert(0, "Общие")
+            yield uid, path, MODES[self.local.mode(uid)], MODES[mode]
+
+    def rewrite(self, ids):
+        raw = self.local.rewrite({uid: self.modes[uid] for uid in ids})
+        Support(raw)
+        return raw
+
+    def file(self, rel, left, right):
+        """Resolve Ext ownership even when the delta omitted the unchanged descriptor."""
+        if not (self.local.rules or self.incoming.rules or self.local.error or self.incoming.error):
+            return None
+        old = self.dump.owner_id(rel, left) if left is not None else ""
+        new = self.source.owner_id(rel, right) if right is not None else ""
+        uid = new or old or self.dump.owner_id(rel) or self.source.owner_id(rel)
+        if not uid or (new and old and new != old):
+            return None
+        related = {uid} if uid in self.modes else set()
+        if self.modes and rel.endswith(".xml") and "Ext" not in rel.split("/"):
+            for raw in (left, right):
+                if raw:
+                    related.update(item.get("uuid", "").lower() for item in ET.fromstring(raw).iter()
+                                   if item.get("uuid", "").lower() in self.modes)
+        a, b = self.local.mode(uid), self.incoming.mode(uid)
+        labels = ["Неизвестно" if data.error else MODES[mode]
+                  for data, mode in ((self.local, a), (self.incoming, b))]
+        return FileSupport(labels, related, bool(related or not a or not b))
+
+    def verify(self, read):
+        if not self.local.error and read(self.dump.root, RULES) != self.local.raw:
+            return False
+        return self.inherited or (
+            self.source.support is self.incoming
+            and (bool(self.incoming.error) or read(self.source.root, RULES) == self.incoming.raw)
+        )
+
+
+def link_choices(changes, rows, groups):
+    """A form and a support transition can share a file. Link their union once."""
+    neighbors = defaultdict(set)
+    for ids in groups:
+        if len(ids) > 1:
+            neighbors[ids[0]].update(ids[1:])
+            for i in ids[1:]:
+                neighbors[i].add(ids[0])
+    while neighbors:
+        pending = {next(iter(neighbors))}
+        members = set()
+        while pending:
+            i = pending.pop()
+            members.add(i)
+            pending.update(neighbors.pop(i) - members)
+        linked = sorted(members)
+        locked = any(changes[i].locked for i in linked)
+        for i in linked:
+            changes[i].locked = locked
+            rows[i].update(locked=locked, linked=linked)

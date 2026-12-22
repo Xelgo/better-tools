@@ -1,0 +1,249 @@
+"""A real workspace watcher on temporary files. No platform process or working database."""
+
+import json
+import os
+import shutil
+import sys
+import threading
+import time
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+import sync_hashes
+from infobase_sync import Update
+from process_log import ProcessLog
+from source_guard import SourceGuard
+from storage import root_key
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name).resolve()
+        self.root = self.folder / "src"
+        self.root.mkdir()
+        self.config = self.root / "Configuration.xml"
+        self.config.write_bytes(b"cfg")
+        self.rel = "Catalogs/Sample/Ext/ObjectModule.bsl"
+        self.module = self.root / self.rel
+        self.module.parent.mkdir(parents=True)
+        self.module.write_bytes(b"old")
+        self.project = {"id": "main", "path": str(self.root), "kind": "configuration", "label": "sample"}
+        self.logs = []
+
+    def start(self):
+        self.guard = SourceGuard([self.project], self.folder / "sync",
+                                 SimpleNamespace(add=lambda *args: self.logs.append(args)))
+        self.addCleanup(self.guard.close)
+        self.index = self.guard.projects["main"]
+        self.until(lambda: self.index.hashes is not None)
+
+    def until(self, predicate):
+        deadline = time.monotonic() + 8
+        while not predicate():
+            if time.monotonic() >= deadline:
+                self.fail(str(self.logs) or "No source notification")
+            time.sleep(0.02)
+
+    @unittest.skipUnless(os.name == "nt" or shutil.which("node"), "No native watcher")
+    def test_warmup_change_delete_and_stop(self):
+        self.start()
+        self.assertTrue(self.index.native)
+        self.assertEqual(self.index.hashes[self.rel], sha256(b"old").hexdigest())
+        reads = []
+        digest = sync_hashes.file_digest
+
+        def record(path, stop=None):
+            reads.append(Path(path))
+            return digest(path, stop)
+
+        with patch.object(sync_hashes, "file_digest", side_effect=record):
+            self.module.write_bytes(b"new")
+            self.until(lambda: self.index.hashes.get(self.rel) == sha256(b"new").hexdigest())
+            self.assertEqual(set(reads), {self.module})
+            changes = self.guard.changes(0, self.guard.token)
+            self.assertEqual(changes["paths"], [self.rel])
+            if self.index.reusable:
+                update = SimpleNamespace(sources=self.guard, projects={"": self.project}, mode="auto", hash_threads=3,
+                                         folder=self.folder / "sync")
+                activity = ProcessLog(lambda _: None, "test", 1)
+                self.module.write_bytes(b"later")
+                with patch.object(sync_hashes, "inventory", side_effect=AssertionError("full pass")):
+                    hashes = Update.file_hashes(update, "", activity)
+                self.assertEqual(hashes[self.rel], sha256(b"later").hexdigest())
+                self.assertIn("Потоков: 3", activity.current["title"])
+                self.assertEqual(activity.current["reused"], 2)
+            self.module.unlink()
+            self.until(lambda: self.rel not in self.index.hashes)
+            self.assertTrue(self.guard.changes(0, "previous")["reset"])
+            self.assertFalse((self.root / ".build").exists())
+            self.assertFalse((self.root / ".BetterTools").exists())
+        self.guard.close()
+        self.assertFalse(self.guard.listener.is_alive())
+        self.assertFalse(self.guard.worker.is_alive())
+        self.assertIsNotNone(self.guard.process.poll())
+
+    @unittest.skipUnless(os.name == "nt", "Windows access time notifications")
+    def test_mass_read_does_not_invalidate_warm_index(self):
+        stamp = sync_hashes.stamp_reader(self.root)
+        if not stamp:
+            self.skipTest("Requires a local NTFS volume with reusable stamps")
+        cache = self.folder / "sync/file-cache"
+        cache.mkdir(parents=True)
+        entries = {}
+        files = []
+        for i in range(1500):
+            file = self.root / "Catalogs" / f"Item{i}.xml"
+            file.write_bytes(b"xml")
+            os.utime(file, (time.time() - 86400, file.stat().st_mtime))
+            entries[file.relative_to(self.root).as_posix()] = [stamp(str(file)), sha256(b"xml").hexdigest()]
+            files.append(file)
+        (cache / (root_key(self.root) + ".json")).write_text(json.dumps(entries), "utf8")
+        with patch("source_guard.project_hashes", wraps=sync_hashes.project_hashes) as scan:
+            self.start()
+            self.assertTrue(self.index.native)
+            revision = self.guard.revision
+            for file in files:
+                file.read_bytes()
+            self.assertEqual(self.guard.snapshot(self.project), self.index.hashes)
+            self.assertEqual(self.guard.revision, revision)
+            self.assertEqual(scan.call_count, 1)
+            original = self.module.stat()
+            self.module.write_bytes(b"new")
+            os.utime(self.module, ns=(original.st_atime_ns, original.st_mtime_ns))
+            self.assertEqual(self.guard.snapshot(self.project)[self.rel], sha256(b"new").hexdigest())
+            self.assertEqual(scan.call_count, 1)
+
+    def test_overflows_during_scan_require_one_followup_per_project(self):
+        other = self.folder / "other"
+        other.mkdir()
+        (other / "Configuration.xml").write_bytes(b"cfg")
+        projects = [self.project, dict(self.project, id="second", path=str(other))]
+        started, resume = threading.Event(), threading.Event()
+        calls = []
+
+        def scan(project, *args, **kwargs):
+            result = sync_hashes.project_hashes(project, *args, **kwargs)
+            calls.append(project["id"])
+            if len(calls) == 1:
+                started.set()
+                resume.wait(8)
+            return result
+
+        with patch.object(SourceGuard, "observe"), patch("source_guard.project_hashes", side_effect=scan):
+            guard = SourceGuard(projects, self.folder / "sync", SimpleNamespace(add=lambda *a: self.logs.append(a)))
+            try:
+                guard.notify("main", None)
+                self.assertTrue(started.wait(5))
+                self.module.write_bytes(b"new")
+                guard.notify("main", {self.rel})
+                for _ in range(20):
+                    guard.notify("main", None)
+                    guard.notify("second", None)
+                resume.set()
+                self.until(lambda: guard.work.empty() and guard.projects["second"].initialized.is_set()
+                           and guard.activity is None)
+                self.assertEqual(calls, ["main", "main", "second"])
+                self.assertEqual(guard.projects["main"].hashes[self.rel], sha256(b"new").hexdigest())
+                self.assertFalse(self.logs)
+            finally:
+                resume.set()
+                guard.close()
+
+    def test_snapshot_separates_pending_scans(self):
+        started, resume = threading.Event(), threading.Event()
+        values = iter(("initial", "before", "after"))
+
+        def scan(project, folder, activity, *, background, threads):
+            self.assertEqual(threads, 6)
+            value = next(values)
+            if value == "initial":
+                started.set()
+                resume.wait(8)
+            background.reusable = True
+            return {self.rel: value}
+
+        with patch.object(SourceGuard, "observe"), patch("source_guard.project_hashes", side_effect=scan):
+            guard = SourceGuard([self.project], self.folder / "sync",
+                                SimpleNamespace(add=lambda *a: self.logs.append(a)), threads=6)
+            try:
+                guard.notify("main", None)
+                self.assertTrue(started.wait(5))
+                results = []
+                for marker in ("first", "second"):
+                    done, result = threading.Event(), []
+                    results.append((done, result))
+                    with guard.lock:
+                        guard.requests[marker] = (done, result)
+                    guard.notify("main", None)
+                    guard.notify("main", None)
+                    guard.enqueue("main", None, marker)
+                resume.set()
+                for (done, result), expected in zip(results, ("before", "after")):
+                    self.assertTrue(done.wait(5))
+                    self.assertEqual(result, [{self.rel: expected}])
+            finally:
+                resume.set()
+                guard.close()
+
+    @unittest.skipUnless(os.name == "nt" or shutil.which("node"), "No native watcher")
+    def test_native_directory_move_and_atomic_replacement(self):
+        self.start()
+        self.assertTrue(self.index.native)
+        source = self.root / "Catalogs/Sample"
+        target = source.with_name("Перенесённый")
+        source.rename(target)
+        moved = self.rel.replace("Sample", target.name)
+        self.until(lambda: moved in self.index.hashes and self.rel not in self.index.hashes)
+        replacement = self.folder / "temp"
+        replacement.write_bytes(b"replacement")
+        replacement.replace(self.root / moved)
+        self.until(lambda: self.index.hashes.get(moved) == sha256(b"replacement").hexdigest())
+        self.assertFalse(self.logs)
+
+    def test_fallback_and_scope(self):
+        with patch("source_guard.watcher_command", return_value=None):
+            self.start()
+        self.assertFalse(self.index.native)
+        self.assertIsNone(self.guard.snapshot(self.project))
+        self.assertTrue(self.guard.changes(0, "")["polling"])
+        for rel in (".git/config", ".build/file", "../file", "Ext/../abc", "unrelated.txt", "/a"):
+            self.assertFalse(self.index.accepts(rel))
+        self.assertTrue(self.index.accepts(self.rel))
+        self.assertTrue(self.index.accepts("Configuration.xml"))
+        self.assertEqual(self.index.hashes[self.rel], sha256(b"old").hexdigest())
+
+    def test_move_subtree_and_recover_missed_history(self):
+        with patch("source_guard.watcher_command", return_value=None):
+            self.start()
+        source = self.root / "Catalogs/Sample"
+        target = source.with_name("Moved")
+        source.rename(target)
+        new_rel = self.rel.replace("Sample", "Moved")
+        with patch.object(sync_hashes, "inventory", side_effect=AssertionError("unexpected full scan")):
+            self.guard.notify("main", {"Catalogs/Sample", "Catalogs/Moved"})
+            self.until(lambda: new_rel in self.index.hashes)
+        self.assertNotIn(self.rel, self.index.hashes)
+        self.assertEqual(self.index.hashes[new_rel], sha256(b"old").hexdigest())
+        for i in range(130):
+            self.guard.publish("main", {self.rel})
+        self.assertTrue(self.guard.changes(0, self.guard.token)["reset"])
+
+    def test_external_scope(self):
+        self.project.update(kind="external", path=str(self.root / "Example.xml"))
+        with patch("source_guard.watcher_command", return_value=None):
+            self.guard = SourceGuard([self.project], self.folder, SimpleNamespace(add=lambda *_: None))
+            self.addCleanup(self.guard.close)
+            self.guard.listener.join(2)
+        index = self.guard.projects["main"]
+        self.assertTrue(index.accepts("Example.xml"))
+        self.assertTrue(index.accepts("Example/Ext/ObjectModule.bsl"))
+        self.assertFalse(index.accepts("Other/Ext/ObjectModule.bsl"))
+        self.assertFalse(index.accepts("Examples.xml"))
+        self.assertIsNone(index.hashes)

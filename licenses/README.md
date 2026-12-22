@@ -1,0 +1,28 @@
+# Компоненты Better Tools
+
+## ZCode
+
+[ZCode](https://github.com/zai-org/ZCode) © 2026 Z.AI Co., Ltd. Исходный код ZCode распространяется на условиях [Apache License 2.0](https://github.com/zai-org/ZCode/blob/main/LICENSE).
+
+В Better Tools адаптированы запуск настольного приложения, меню, отладка и интеграция с Git. Добавлены инструменты разработки для 1С, работа с проектами и локальный сервер. Код интеграции находится в `ZCode/packages/desktop/one-c` и `ZCode/packages/desktop/src/main/oneC`.
+
+[Текст лицензии](https://github.com/Xelgo/better-tools/blob/main/ZCode/LICENSE) · [Уведомления проекта](https://github.com/Xelgo/better-tools/blob/main/ZCode/NOTICE.md) · [Лицензии зависимостей ZCode](https://github.com/Xelgo/better-tools/blob/main/ZCode/THIRD-PARTY-NOTICES.md)
+
+## BSL Analyzer
+
+[BSL Analyzer 0.4.10](https://github.com/itrous/bsl-analyzer/tree/e30d061e0f14480c19970e267e36fe38772d58fb) © BSL Analyzer Contributors. Код этой версии распространяется на условиях [MIT](https://github.com/itrous/bsl-analyzer/blob/e30d061e0f14480c19970e267e36fe38772d58fb/LICENSE-MIT).
+
+Better Tools подключает локальный анализатор через адаптер Electron или протокол LSP. Адаптер собирается из `bsl-electron` и исходников указанной версии. Анализатор устанавливается отдельно.
+
+[Текст лицензии](BSL-Analyzer/LICENSE-MIT) · [Уведомления авторов](BSL-Analyzer/NOTICE) · [Сведения о лицензировании этой версии](https://github.com/itrous/bsl-analyzer/blob/e30d061e0f14480c19970e267e36fe38772d58fb/LICENSING.md)
+
+## Редактор и предпросмотр
+
+| Компонент | Назначение | Лицензия |
+| --- | --- | --- |
+| [Electron](https://github.com/electron/electron) | Окно IDE | [MIT](https://github.com/electron/electron/blob/main/LICENSE) |
+| [Monaco Editor](https://github.com/microsoft/monaco-editor) | Редактор кода | [MIT](https://github.com/microsoft/monaco-editor/blob/main/LICENSE.txt) |
+| [1C Syntax](https://github.com/1c-syntax/vsc-language-1c-bsl/tree/v2.1.4) | Грамматики BSL и запросов | [MIT](https://github.com/1c-syntax/vsc-language-1c-bsl/blob/v2.1.4/LICENSE.md) |
+| [CDT 41](https://github.com/lekot/VScodePluginFor1CDev/tree/c92d2273659edcbb82081199a8330bed5b113faf) | Предпросмотр схемы компоновки данных | [MIT](https://github.com/Xelgo/better-tools/blob/main/ZCode/packages/desktop/one-c/web/dcs/LICENSE-CDT.txt) |
+| [BslEdit](https://github.com/alonehobo/BslEdit) | Модули предпросмотра в составе CDT 41 | [MIT](https://github.com/Xelgo/better-tools/blob/main/ZCode/packages/desktop/one-c/web/dcs/LICENSE-preview-core.txt) |
+| [Lucide](https://github.com/lucide-icons/lucide) | Значки | [ISC и MIT](https://github.com/lucide-icons/lucide/blob/main/LICENSE) |

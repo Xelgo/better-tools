@@ -1,0 +1,168 @@
+"""Two real child processes and a background index in one disposable workspace, via Edge."""
+
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+import reader_processes
+from app import Dump, Handler, ThreadingHTTPServer, Workspace
+from infobase_sync import Update
+from metadata_merge import Comparison
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(tmp, browser):
+    src = tmp / "src"
+    src.mkdir()
+    (src / "Configuration.xml").write_text(
+        '<MetaDataObject><Configuration><Properties><Name>Example</Name></Properties>'
+        '<ChildObjects/></Configuration></MetaDataObject>', "utf8")
+    ws = Workspace(Dump(src), tmp / "profile/workspace.json")
+    ws.platform.versions = {"1.0": tmp}
+    apps = []
+    for name in ("Первая", "Вторая"):
+        folder = tmp / name
+        folder.mkdir()
+        (folder / "1Cv8.1CD").touch()
+        apps.append(ws.change({"revision": ws.state["revision"], "op": "bind", "owner": "main",
+                               "base": {"name": name, "kind": "file", "folder": str(folder)}})["apps"][-1])
+
+    indexing = threading.Event()
+    completed = []
+    children = {}
+    errors = []
+
+    def index(project, folder, activity, *, background, threads):
+        assert threads == ws.hash_threads
+        activity.step("Контрольные суммы")
+        activity.files(2, 10)
+        indexing.set()
+        if not activity.control.stopped.wait(35):
+            raise AssertionError("Cache did not receive stop")
+        activity.control.check()
+
+    def before(update, folder, base, activity):
+        name = base["name"]
+        activity.step("Проверка " + name)
+        signal = tmp / (name + ".ready")
+        children[name] = activity.control
+        reader_processes.run_batch([sys.executable, "-c",
+            "import pathlib,sys,time; p=pathlib.Path(sys.argv[1])\nwhile not p.exists(): time.sleep(.02)", signal])
+        completed.append(name)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, \
+            patch("source_guard.project_hashes", side_effect=index), \
+            patch.object(Update, "before", before), patch.object(Update, "prepare", return_value=[]):
+        server.workspace = ws
+        server.writer = ws.writer
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        page = browser.new_page(viewport={"width": 1220, "height": 760})
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.set_default_timeout(8000)
+        try:
+            ws.start_guard()
+            assert indexing.wait(5)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            for app in apps:
+                page.locator("#wsApps button").filter(has_text=app["base"]["name"]).click(button="right")
+                page.get_by_role("menuitem", name="Автоматически", exact=True).click()
+                page.wait_for_function("n => document.querySelectorAll('.processChain').length === n",
+                                       arg=apps.index(app) + 2)
+            page.reload()
+            expect(page.locator(".processChain")).to_have_count(3)
+            if not page.locator("#processes").is_visible():
+                page.click("#toggleProcesses")
+            rows = page.locator(".processChain")
+            first, second, cache = [rows.filter(has_text=s) for s in ("Первая", "Вторая", "Кеш")]
+            expect(page.locator("#wsProgress")).to_have_text("Выполняется · 3")
+            details = page.locator("#processDetails")
+            expect(page.locator("#processHistory")).to_be_hidden()
+            expect(page.locator("#processMessages")).to_be_hidden()
+            expect(page.locator('.chainSelect[aria-expanded="false"]')).to_have_count(3)
+            first_title, second_title = [row.locator(".chainSelect") for row in (first, second)]
+            first_title.locator("strong").click()
+            expect(details).to_be_visible()
+            expect(page.locator("#processSteps")).to_contain_text("Проверка Первая")
+            second_title.press("Enter")
+            expect(first_title).to_have_attribute("aria-expanded", "false")
+            expect(second_title).to_have_attribute("aria-expanded", "true")
+            expect(page.locator("#processSteps")).to_contain_text("Проверка Вторая")
+            second_title.press("Space")
+            expect(second_title).to_have_attribute("aria-expanded", "false")
+            expect(details).to_be_hidden()
+            second_title.locator("strong").click()
+            expect(details).to_be_visible()
+            expect(page.locator("#processSteps")).to_contain_text("Проверка Вторая")
+            page.screenshot(path=".tools/chains.png")
+            one, two = (children[name].process for name in ("Первая", "Вторая"))
+            assert one.poll() is None and two.poll() is None
+            token = children["Первая"].token
+            first.locator(".chainStop").click()
+            assert one.wait(2) != 0
+            expect(first).to_contain_text("Отменено")
+            expect(page.locator("#wsProgress")).to_have_text("Выполняется · 2")
+            expect(page.locator("#processTitle")).to_contain_text("Вторая")
+            expect(second_title).to_have_attribute("aria-expanded", "true")
+            expect(details).to_be_visible()
+            assert two.poll() is None and not ws.sources.projects["main"].initialized.is_set()
+            try:
+                ws.change({"op": "stopOperation", "revision": ws.state["revision"], "token": token})
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Late stop accepted")
+            cache.locator(".chainStop").click()
+            expect(cache).to_contain_text("Отменено")
+            assert ws.sources.worker.is_alive() and not ws.sources.projects["main"].reusable
+            assert two.poll() is None and ws.sources.snapshot(ws.state["projects"][0]) is None
+            (tmp / "Вторая.ready").touch()
+            expect(second).to_contain_text("Готово")
+            expect(page.locator("#wsProgress")).to_have_text("Команда выполнена")
+            assert completed == ["Вторая"], completed
+
+            def compare(update, folder, base, activity):
+                view = Comparison(update.revision, "База · " + base["name"])
+                view.update = update
+                return view
+
+            with patch.object(Update, "compare_only", compare):
+                for app in apps:
+                    ws.change({"op": "run", "revision": ws.state["revision"], "id": app["id"],
+                               "command": "update", "syncMode": "compare"})
+                    deadline = time.monotonic() + 3
+                    while ws.busy() and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    assert not ws.busy()
+            page.reload()
+            expect(page.locator(".processChain")).to_have_count(3)
+            if not page.locator("#processes").is_visible():
+                page.click("#toggleProcesses")
+            expect(first).to_contain_text("Требуется сравнение")
+            expect(second).to_contain_text("Требуется сравнение")
+            expect(details).to_be_hidden()
+            expect(page.locator("#mergeDialog")).to_be_hidden()
+            first.locator(".chainStop").click()
+            expect(first).to_have_count(0)
+            expect(page.locator("#mergeDialog")).to_be_visible()
+            expect(page.locator("#mergeSource")).to_have_text("База · Вторая")
+            page.click("#mergeCancel")
+            expect(second).to_have_count(0)
+            assert not errors, errors
+        finally:
+            for name in ("Первая", "Вторая"):
+                (tmp / (name + ".ready")).touch()
+            page.close()
+            server.shutdown()
+            ws.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, \
+            patch.dict(os.environ, ONEC_NO_LSP="1", ZCODE_DATA_BASE_DIR=tmp, APPDATA=tmp):
+        exercise(Path(tmp), pw.chromium.launch(channel="msedge"))
+    print("Independent chains OK")

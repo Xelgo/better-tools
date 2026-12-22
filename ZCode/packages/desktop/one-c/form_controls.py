@@ -1,0 +1,169 @@
+"""Typed ChildItems and the auxiliary XML emitted by the managed form designer."""
+from xml.sax.saxutils import escape
+
+from creation import validate_name
+
+
+LAYOUT = ("UsualGroup", "InvisibleGroup", "Pages", "CommandBar", "InputField", "Button", "Table",
+          "LabelDecoration", "PictureDecoration", "FormItemAddition")
+PANELS = {"AutoCommandBar", "CommandBar", "ContextMenu", "ButtonGroup", "Popup", "SearchControlAddition"}
+KINDS = {
+    **dict.fromkeys(("Form", "UsualGroup", "Page"), LAYOUT),
+    **dict.fromkeys(sorted(PANELS), ("ButtonGroup", "Popup", "Button", "FormItemAddition")),
+    **dict.fromkeys(("Table", "ColumnGroup"), ("ColumnGroup", "InputField")),
+    "Pages": ("Page",),
+}
+NAMES = {
+    "UsualGroup": "Группа", "InvisibleGroup": "Группа", "Pages": "Группа", "CommandBar": "Группа",
+    "Page": "Страница", "InputField": "Поле", "Button": "Кнопка", "Table": "Таблица",
+    "LabelDecoration": "Декорация", "PictureDecoration": "Декорация", "FormItemAddition": "ДополнениеЭлементаФормы",
+    "ColumnGroup": "Группа", "Popup": "Подменю", "ButtonGroup": "ГруппаКнопок",
+}
+ADDITIONS = {
+    "SearchStringRepresentation": ("SearchStringAddition", "СтрокаПоиска"),
+    "ViewStatusRepresentation": ("ViewStatusAddition", "СостояниеПросмотра"),
+    "SearchControl": ("SearchControlAddition", "УправлениеПоиском"),
+}
+MENU = ("ContextMenu", "КонтекстноеМеню")
+TIP = ("ExtendedTooltip", "РасширеннаяПодсказка")
+TABLE = (MENU, ("AutoCommandBar", "КоманднаяПанель"), TIP)
+
+
+def controls(root):
+    return [node for section in root if section.tag in ("AutoCommandBar", "ChildItems")
+            for node in section.iter() if node.get("name")]
+
+
+def find(items, name):
+    found = [c for c in items if c.get("name") == name]
+    if len(found) != 1:
+        raise ValueError("Элемент формы отсутствует или его имя неоднозначно · " + name)
+    return found[0]
+
+
+def companions(kind):
+    if kind == "Table":
+        return TABLE
+    if kind in ("InputField", "LabelField", "CheckBoxField", "LabelDecoration", "PictureDecoration",
+                "FormItemAddition"):
+        return (MENU, TIP)
+    return (TIP,)
+
+
+def reserved_names(kind, candidate):
+    yield candidate
+    for _, suffix in companions(kind):
+        yield candidate + suffix
+    if kind == "Table":
+        for _, suffix in ADDITIONS.values():
+            yield from reserved_names("FormItemAddition", candidate + suffix)
+
+
+def template(root, spec, available):
+    if not isinstance(spec, dict) or not all(isinstance(v, str) for v in spec.values()):
+        raise ValueError("Проверьте параметры элемента формы")
+    working = controls(root)
+    parent = find(working, spec["parent"]) if spec.get("parent") else root
+    path = spec.get("dataPath", "").strip()
+    info = available.get(path) if path else None
+    kind = spec.get("kind") or (info or {}).get("kind")
+    if path and not info:
+        raise ValueError("Путь к данным не найден. Проверьте имя и сохраните новые реквизиты объекта.")
+    if info:
+        allowed = {"Table"} if info["kind"] == "Table" else {"InputField", "LabelField"}
+        if info["kind"] == "CheckBoxField":
+            allowed.add("CheckBoxField")
+        if kind not in allowed:
+            raise ValueError("Вид элемента не подходит к типу данных")
+        if info["table"]:
+            if parent.tag not in ("Table", "ColumnGroup"):
+                raise ValueError("Разместите колонку в таблице с путём " + info["table"])
+            table = next((c for c in working if c.tag == "Table" and parent in c.iter()), None)
+            if table is None or table.findtext("DataPath") != info["table"]:
+                raise ValueError("Колонка не принадлежит этой таблице")
+        elif parent.tag in ("Table", "ColumnGroup"):
+            raise ValueError("В таблицу можно добавить только её колонки")
+    placement = "InputField" if info and kind in ("CheckBoxField", "LabelField") else kind
+    if placement not in KINDS.get(parent.tag, ()):
+        raise ValueError("Элемент этого вида нельзя разместить в выбранном контейнере")
+    source = spec.get("source", "")
+    addition = spec.get("additionType") or "SearchStringRepresentation"
+    if kind == "FormItemAddition":
+        if addition not in ADDITIONS or source and find(working, source).tag != "Table":
+            raise ValueError("Выберите тип дополнения и таблицу формы")
+    elif source or spec.get("additionType"):
+        raise ValueError("Источник дополнения доступен только для дополнения формы")
+
+    # Deleted inherited elements may still occupy names and IDs in the base snapshot.
+    base = root.find("BaseForm")
+    all_items = working + (controls(base) if base is not None else [])
+    taken = {n.get("name").casefold() for n in all_items}
+    highest = max((int(e.get("id")) for e in all_items if e.get("id", "").isdigit()), default=0)
+
+    def tag_name(key):
+        nonlocal highest
+        highest += 1
+        return f'name="{key}" id="{highest}"'
+
+    def unique(kind, name, field, key):
+        stem = validate_name(name or field.get("controlName") or key.split(".")[-1] or NAMES[kind])
+        number = 0 if name or key else 1
+        while True:
+            suffix = str(number) if number else ""
+            candidate = stem[:80-len(suffix)] + suffix
+            names = {value.casefold() for value in reserved_names(kind, candidate)}
+            if taken.isdisjoint(names):
+                taken.update(names)
+                return candidate
+            if name:
+                raise ValueError("Имя элемента уже занято — " + name)
+            number += 1
+
+    def auxiliary(kind, name):
+        return "".join(f'<{tag} {tag_name(name + suffix)}/>' for tag, suffix in companions(kind))
+
+    def addition_source(table, mode):
+        return f"<AdditionSource><Item>{escape(table)}</Item><Type>{mode}</Type></AdditionSource>"
+
+    def build(kind, key="", name="", title=""):
+        field = available[key] if key else {}
+        candidate = unique(kind, name, field, key)
+        tag = {"InvisibleGroup": "UsualGroup", "FormItemAddition": ADDITIONS[addition][0]}.get(kind, kind)
+        parts = [f"<{tag} {tag_name(candidate)}>"]
+        if key:
+            parts.append(f"<DataPath>{escape(key)}</DataPath>")
+        if kind == "Button":
+            style = "CommandBarButton" if parent.tag in PANELS else "UsualButton"
+            parts.append(f"<Type>{style}</Type><CommandName>0</CommandName>")
+        if kind == "FormItemAddition" and source:
+            parts.append(addition_source(source, addition))
+        value = title or field.get("title") or (name if kind == "UsualGroup" else "")
+        if kind == "LabelDecoration" and not value:
+            value = candidate
+        if len(value) > 4096:
+            raise ValueError("Слишком длинный заголовок")
+        if value:
+            formatted = ' formatted="false"' if kind in ("LabelDecoration", "PictureDecoration") else ""
+            parts.append(f'<Title{formatted} xmlns:v8="http://v8.1c.ru/8.1/data/core"><v8:item><v8:lang>ru</v8:lang>'
+                         f'<v8:content>{escape(value)}</v8:content></v8:item></Title>')
+        if kind in ("UsualGroup", "InvisibleGroup"):
+            parts.append("<Group>Vertical</Group>")
+        if kind == "InvisibleGroup":
+            parts.append("<Representation>None</Representation><ShowTitle>false</ShowTitle>")
+        if field.get("enum") and kind == "InputField":
+            parts.append("<DropListButton>true</DropListButton><QuickChoice>true</QuickChoice>")
+        parts.append(auxiliary(kind, candidate))
+        if kind == "Table":
+            for mode, (child, suffix) in ADDITIONS.items():
+                control = candidate + suffix
+                parts.extend([f"<{child} {tag_name(control)}>", addition_source(candidate, mode),
+                              auxiliary("FormItemAddition", control), f"</{child}>"])
+            if key:
+                columns = [build(meta["kind"], col)[0] for col, meta in available.items() if meta["table"] == key]
+                if columns:
+                    parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
+        parts.append(f"</{tag}>")
+        return "".join(parts), candidate
+
+    content, name = build(kind, path, spec.get("name", ""), spec.get("title", ""))
+    return parent, content, name

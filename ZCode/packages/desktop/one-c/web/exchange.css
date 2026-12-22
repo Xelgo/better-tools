@@ -1,0 +1,138 @@
+#exchange {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 3fr) auto auto minmax(0, 2fr);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--control);
+  --exchange-column: clamp(146px, 24%, 245px);
+}
+.exTools,
+.exTools label,
+.exName,
+.exName button,
+.exAuto,
+.exMore {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.exTools {
+  padding: 7px 12px;
+  gap: 14px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+}
+.exTools strong,
+.exGroup button,
+.exHead {
+  font-weight: 600;
+}
+#exchange small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: var(--caption);
+}
+.exSearch {
+  flex: 1 1 140px;
+  max-width: 480px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 8px;
+  color: var(--muted);
+}
+.exSearch:focus-within {
+  border-color: var(--accent);
+}
+#exchangeSearch {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+}
+#exchange input[type="checkbox"] {
+  accent-color: var(--accent);
+  margin: 0;
+  flex: none;
+}
+.exTree {
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.exLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--exchange-column) 36px;
+  min-height: 28px;
+  align-items: center;
+  user-select: none;
+}
+.exHead {
+  background: var(--sidebg);
+  border-block: 1px solid var(--line);
+}
+.exHead span {
+  padding: 6px 12px;
+}
+.exHead span + span {
+  border-left: 1px solid var(--line);
+}
+.exGroup .exName {
+  padding-left: 6px;
+  gap: 4px;
+}
+.exGroup button,
+.exItem button {
+  color: var(--fg);
+  padding: 4px;
+}
+.exGroup button:first-child {
+  flex: none;
+  color: var(--muted);
+}
+.exName svg {
+  flex: none;
+  color: var(--accent);
+}
+.exName span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.exTree p {
+  color: var(--muted);
+  padding: 4px 12px;
+}
+.exItem .exName {
+  padding-left: 52px;
+  padding-right: 8px;
+}
+#exchangeSelected .exItem .exName {
+  padding-left: 33px;
+}
+.exAuto {
+  padding: 4px 12px;
+}
+.exGroup .exAuto {
+  color: var(--muted);
+}
+.exLine:not(.exHead):hover {
+  background: var(--hover);
+}
+.exLine:focus-within {
+  background: var(--active);
+}
+.exItem button {
+  color: var(--muted);
+  justify-self: center;
+}
+.exMore {
+  margin: 3px 0 3px 48px;
+  color: var(--accent);
+}

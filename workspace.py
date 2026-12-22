@@ -1,0 +1,124 @@
+"""Create and run better tools workspaces from a terminal or an agent."""
+import argparse
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import time
+
+BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
+from workspace_mcp import client_config, reader_lock, settings
+
+
+def ready(config, port):
+    connection = HTTPConnection("127.0.0.1", port, timeout=0.3)
+    try:
+        # Windows 在拒绝本机连接前可能重试数秒。只有建立连接后才判断服务身份。
+        try:
+            connection.connect()
+        except (ConnectionRefusedError, TimeoutError):
+            return False
+        connection.sock.settimeout(5)
+        connection.request("GET", "/api/mcp")
+        response = connection.getresponse()
+        if response.status == 200 and json.loads(response.read(65536)) == config:
+            return True
+    except (HTTPException, OSError, ValueError):
+        pass
+    finally:
+        connection.close()
+    raise ValueError(f"Порт {port} занят другим сервером. Проверьте настройки рабочей области.")
+
+
+def main():
+    os.environ.setdefault("ZCODE_DATA_BASE_DIR", str(BASE / ".profile"))
+    parser = argparse.ArgumentParser(description="Рабочие области better tools и подключение MCP")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action, description in (
+        ("create", "Создать новую папку и назначить порт MCP"),
+        ("settings", "Показать или изменить настройки рабочей области"),
+        ("start", "Открыть окно IDE и дождаться готовности MCP"),
+        ("serve", "Запустить сервер без окна до Ctrl+C"),
+        ("config", "Получить JSON подключения для MCP-клиента"),
+        ("mcp", "Подключиться по stdio или запустить автономный сервер"),
+    ):
+        command = commands.add_parser(action, help=description, description=description)
+        command.add_argument("root", type=Path, help="Папка рабочей области")
+        if action in ("create", "settings", "start", "serve"):
+            command.add_argument("--port", type=int, help="Сохранить порт MCP (1–65535)")
+            toggle = command.add_mutually_exclusive_group()
+            toggle.add_argument("--enable", dest="enabled", action="store_true", default=None, help="Включить MCP")
+            if action in ("create", "settings"):
+                command.add_argument("--hash-threads", type=int, help="Число потоков SHA-256 (1–32)")
+                command.add_argument("--keep-main-connection", action=argparse.BooleanOptionalAction,
+                                     help="Держать соединение с основной базой")
+                toggle.add_argument("--disable", dest="enabled", action="store_false", help="Отключить MCP")
+        if action in ("start", "serve"):
+            command.add_argument("--create", action="store_true", help="Создать папку, если её ещё нет")
+        if action == "settings":
+            command.add_argument("--forget", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if getattr(args, "forget", False):
+        settings(root, forget=True)
+        return {}
+    create = args.action == "create" or getattr(args, "create", False) and not root.exists()
+    if create:
+        try:
+            root.mkdir(parents=True)
+        except FileExistsError:
+            raise ValueError("Такая папка уже есть. Используйте «Добавить» или измените название.") from None
+    elif not root.is_dir():
+        raise ValueError(f"Нет папки рабочей области: {root}")
+    try:
+        options = settings(root, getattr(args, "port", None), getattr(args, "enabled", None),
+                           hash_threads=getattr(args, "hash_threads", None),
+                           keep_connection=getattr(args, "keep_main_connection", None))
+    except (ValueError, OSError, sqlite3.Error):
+        if create:
+            root.rmdir()
+        raise
+    if args.action in ("create", "settings"):
+        return options
+    if not options["enabled"]:
+        raise ValueError("MCP отключён. Включите его командой settings с параметром --enable.")
+    port = options["port"]
+    config = client_config(root, port)
+    if args.action == "config":
+        return config
+    if args.action == "serve":
+        import app
+        app.reader_processes.bind_reader_lifetime()
+        app.run(root)
+        return
+    running = ready(config, port)
+    if args.action == "mcp":
+        server = config["mcpServers"]["better-tools"]
+        script, url, key = server["args"]
+        returncode = subprocess.call([server["command"], script, url if running else root, key])
+        raise SystemExit(returncode)
+    if not running:
+        with reader_lock(root):
+            pass
+        subprocess.run([sys.executable, "-I", BASE / "launcher.pyw", root], check=True)
+        deadline = time.monotonic() + 60
+        while not ready(config, port):
+            if time.monotonic() >= deadline:
+                raise ValueError("Сервер MCP не запустился. Проверьте окно IDE и настройки порта.")
+            time.sleep(0.2)
+    return config
+
+
+if __name__ == "__main__":
+    try:
+        result = main()
+        if result is not None:
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+    except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))
+    except KeyboardInterrupt:
+        pass

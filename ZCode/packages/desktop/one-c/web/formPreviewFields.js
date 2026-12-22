@@ -1,0 +1,352 @@
+// Preview controls share the current form's bindings, metadata and selection map.
+window.formPreviewFields = function formPreviewFields({
+  root, main, attributes, documentForm, catalogForm, controls,
+  make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox, textWidth,
+}) {
+  const rowHeight = 25;
+  function sizeTable(x, el, box, mainList, head) {
+    // 表格行数不含表头。未指定行数时让主列表使用扣除工具栏和筛选区后的剩余高度。
+    const byRows = x.HeightControlVariant === "UseHeightInTableRows" ||
+      (!Number(x.Height) && x.HeightControlVariant !== "UseHeightInFormRows" && Number(x.HeightInTableRows) > 0);
+    const rows = Number(byRows ? x.HeightInTableRows : x.Height);
+    // 表格行与表单行不是同一单位。折叠边框的表头多占一条边线，外框上下各一条。
+    const headerRows = head.hidden ? 0 : Math.max(head.rows.length, Number(x.HeaderHeight) || 1);
+    const tableRowHeight = 30;
+    box.style.setProperty("--table-row-height", tableRowHeight + "px");
+    const header = headerRows * tableRowHeight;
+    const rowViewport = count => header + count * tableRowHeight + 2 + Number(!head.hidden);
+    const limit = Number(x.MaxRowsCount) > 0 ? rowViewport(Number(x.MaxRowsCount)) : Infinity;
+    const max = Math.min(limit, Number(x.MaxHeight) > 0 ? Number(x.MaxHeight) * rowHeight : Infinity);
+    if (Number.isFinite(max)) box.style.maxHeight = max + "px";
+    if (x.HeightControlVariant === "UseContentHeight") return;
+    if (rows > 0) {
+      const height = byRows ? rowViewport(rows) : rows * (x.Header === "false" ? 13.5 : rowHeight);
+      box.style.height = height + "px";
+    } else if (mainList && root.children.includes(x) && x.VerticalStretch !== "false") {
+      // 主列表由预览区分配剩余高度，最小尺寸由实际表头、内容和导航栏决定。
+      el.classList.add("stretchList");
+    } else {
+      // 自动高度估算整个视口，表头和滚动条占用视口内部空间。只有显式行数才单独计入表头。
+      const viewportRows = 8;
+      const dataRows = Math.max(1, viewportRows - headerRows);
+      box.style.height = (head.hidden ? 94 : rowViewport(dataRows)) + "px";
+    }
+  }
+  function table(x, kids) {
+    const el = make("grid");
+    const dynamic = attributes.get(x.data)?.dataType === "ДинамическийСписок";
+    const mainList = dynamic && main?.name === x.data;
+    if (x.title && x.TitleLocation !== "None") {
+      const label = make("tableTitle", x.title.replace(/:$/, "") + ":");
+      paintTitle(label, x);
+      el.append(label);
+    }
+    if (x.CommandBarLocation !== "Bottom") toolbar(x, el);
+    const showSearch = x.SearchStringAddition?.Visible !== "false";
+    if (showSearch && x.SearchStringLocation === "Top") el.append(bind(searchBox(), x.SearchStringAddition || {}));
+    let status;
+    if (x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
+      status = bind(make("viewStatus"), x.ViewStatusAddition || {});
+      for (const i of [1, 2])
+        status.append(make("filterTag", "Поле" + i + ": Значение" + i));
+      if (x.ViewStatusLocation !== "Bottom") el.append(status);
+    }
+    const box = make("cells");
+    paintColors(box, x);
+    if (x.AutoMarkIncomplete === "true" || (x.AutoMarkIncomplete !== "false" && attributes.get(x.data)?.required))
+      box.classList.add("required");
+    const section = attributes.get(x.data)?.kind === "TabularSection";
+    const tbl = document.createElement("table");
+    const head = tbl.createTHead();
+    const leaves = [];
+    const showColumn = (c) => visible(c) && !c.kind.endsWith("Addition") &&
+      !(dynamic && (c.userHidden || (c.kind.endsWith("Field") && !c.data)));
+    const cellWidth = (c, heading = "") => {
+      const date = attributes.get(c.data)?.dataType === "Дата";
+      // 数值列要同时容纳精度和列标题。显式宽度优先，隐藏表头不参与测量。
+      const precision = Number(root.columnWidths?.[c.data]);
+      const caption = section && precision && x.Header !== "false" ? textWidth(heading) / 10 : 0;
+      const width = Number(c.Width) || Math.max(precision || 0, caption) || (date ? 9 : 12);
+      return formSizing.constrain(width, c.MinWidth, c.MaxWidth) * 10 + 17;
+    };
+    function columns(list, level) {
+      const row = head.rows[level] || head.insertRow();
+      const start = leaves.length;
+      for (const c of list.filter(showColumn)) {
+        if (c.kind === "ColumnGroup" && c.ShowInHeader !== "true") {
+          columns(c.children, level);
+          continue;
+        }
+        // 表格顶层的隐藏标题仍占据列宽。组内已有合并标题时由组计算宽度。
+        const blank = c.ShowInHeader === "false";
+        if (blank && (!section || level || !c.data)) continue;
+        const cell = bind(document.createElement("th"), c);
+        paintTitle(cell, c);
+        cell.textContent = blank || c.TitleLocation === "None" ? "" : title(c);
+        if (blank && !attributes.has(c.data) && !Number(c.Width)) {
+          cell.style.minWidth = "0";
+          cell.style.width = "17px";
+          cell.scope = "col";
+          row.append(cell);
+          leaves.push(cell);
+          continue;
+        }
+        if (["Left", "Center", "Right"].includes(c.HeaderHorizontalAlign))
+          cell.style.textAlign = c.HeaderHorizontalAlign.toLowerCase();
+        row.append(cell);
+        if (
+          c.kind === "ColumnGroup" &&
+          c.children.some((a) => visible(a) && a.ShowInHeader !== "false")
+        ) {
+          const size = columns(c.children, level + 1);
+          if (!size) cell.remove();
+          else {
+            cell.colSpan = size;
+            cell.scope = "colgroup";
+          }
+        } else {
+          // 共用表头仍包含每个子列自己的边距，不能只对字符总数加一次边距。
+          const members = c.kind === "ColumnGroup" ? c.children.filter(showColumn) : [c];
+          if (!members.length) {
+            cell.remove();
+            continue;
+          }
+          // 行图标和状态标记占用首个可见列的空间，不属于字段本身的字符宽度。
+          const gutter = !leaves.length && x.RowPictureDataPath ? 2 * rowHeight : 0;
+          const size = (c.kind !== "ColumnGroup" || Number(c.Width) > 0
+            ? cellWidth(c, cell.textContent)
+            : members.reduce((sum, v) => sum + cellWidth(v), 0)) + gutter;
+          const flexible = c.HorizontalStretch === "true" ||
+            (!dynamic && Number(c.Width) > 0 && c.HorizontalStretch !== "false" &&
+              !["Left", "Right"].includes(c.FixingInTable) && c.kind !== "LabelField");
+          if (!flexible) {
+            cell.style.minWidth = size + "px";
+            if (section && root.columnWidths?.[c.data] && !Number(c.Width)) cell.classList.add("numericColumn");
+          }
+          else if (Number(c.MinWidth) > 0) cell.style.minWidth = Number(c.MinWidth) * 10 + 17 + gutter + "px";
+          if (Number(c.Width) > 0 || c.kind === "ColumnGroup") cell.style.width = size + "px";
+          if (Number(c.MaxWidth) > 0) cell.style.maxWidth = Number(c.MaxWidth) * 10 + 17 + gutter + "px";
+          if (c.kind === "ColumnGroup") for (const v of c.children) controls.set(v.ref, cell);
+          cell.scope = "col";
+          leaves.push(cell);
+        }
+      }
+      return leaves.length - start;
+    }
+    columns(kids, 0);
+    // 数值列优先保持自然宽度，让未限定的列承担剩余空间。
+    const numeric = leaves.filter(cell => cell.classList.contains("numericColumn"));
+    if (numeric.length === leaves.length) numeric.pop();
+    for (const cell of numeric) cell.style.width = cell.style.minWidth;
+    if (!leaves.length) head.rows[0].insertCell().textContent = title(x);
+    for (const cell of leaves) cell.rowSpan = head.rows.length - cell.parentElement.rowIndex;
+    if (x.Header === "false") head.hidden = true;
+    const body = tbl.createTBody();
+    const empty = body.insertRow().insertCell();
+    empty.colSpan = leaves.length || 1;
+    if (box.style.backgroundColor) empty.style.backgroundColor = box.style.backgroundColor;
+    sizeTable(x, el, box, mainList, head);
+    if (Number(x.HeaderHeight) > 0) head.style.height = "calc(" + Number(x.HeaderHeight) + " * var(--table-row-height))";
+    if (x.HorizontalScrollBar === "UseAlways") box.style.overflowX = "scroll";
+    if (x.HorizontalScrollBar === "DontUse") box.style.overflowX = "hidden";
+    box.append(tbl);
+    const showNavigation = mainList || x.VerticalScrollBar === "UseAlways" ||
+      (x.Header === "false" && x.CommandBarLocation === "None");
+    if (section && x.VerticalScrollBar !== "DontUse") {
+      // 纵向滚动区独立于表头。横向滚动时保留在视口边缘，不随列移动。
+      box.classList.add("rowViewport");
+      const strip = make("rowScroll");
+      strip.setAttribute("aria-hidden", "true");
+      box.append(strip);
+    } else if (showNavigation && x.VerticalScrollBar !== "DontUse") {
+      box.classList.add("listViewport");
+      const nav = make("listNavigation");
+      for (const glyph of ["chevrons-up", "chevron-up", "chevron-down", "chevrons-down"])
+        nav.append(picture({}, glyph));
+      box.append(nav);
+    }
+    el.append(box);
+    if (status && x.ViewStatusLocation === "Bottom") el.append(status);
+    if (showSearch && x.SearchStringLocation === "Bottom") el.append(bind(searchBox(), x.SearchStringAddition || {}));
+    if (x.CommandBarLocation === "Bottom") toolbar(x, el);
+    return el;
+  }
+
+  function inputField(x, label) {
+    const attribute = attributes.get(x.data);
+    const multiline = x.MultiLine === "true" || (x.MultiLine !== "false" && attribute?.multiline);
+    // 独立字符串属性的多行输入框在自动布局时将标题放在上方，显式标题位置优先。
+    const stacked = ["Top", "Bottom"].includes(x.TitleLocation) ||
+      (multiline && !x.explicitTitleLocation &&
+        (x.MultiLine !== "true" || attribute?.dataType?.startsWith("Строка")));
+    const el = make("field" + (stacked ? " stacked" : ""));
+    if (["Right", "Bottom"].includes(x.TitleLocation)) el.classList.add("trailingLabel");
+    if (x.TitleLocation !== "None" && x.ShowTitle !== "false") {
+      const caption = make("fieldLabel", label.replace(/:$/, "") + ":");
+      paintTitle(caption, x);
+      if (Number(x.TitleHeight) > 1) caption.dataset.lines = x.TitleHeight;
+      if (caption.dataset.lines || /[\n\r]/.test(label)) el.classList.add("tallCaption");
+      el.append(caption);
+    }
+    const type = attribute?.dataType || "";
+    const components = type === "Время" ? "T" : type === "Дата и время" ? "DT" :
+      type.startsWith("Дата") ? "D" : !type && documentForm && x.data === main.name + ".Date" ? "DT" : "";
+    const date = components.includes("D");
+    const input = make("input" + (x.ReadOnly === "true" ? " readonly" : ""));
+    if (components && !x.InputHint) {
+      const format = x.EditFormat || x.Format;
+      const dateOnly = components === "DT" && Number(x.Width) > 0 &&
+        Number(x.Width) <= formatModel.dateMask("", "D").length;
+      input.textContent = formatModel.dateMask(format, dateOnly ? "D" : components);
+    }
+    const reference =
+      /^[А-Яа-яЁё]+Ссылка\./.test(type) || (catalogForm && x.data === main.name + ".Parent");
+    const editable = x.ReadOnly !== "true";
+    const choices = x.DropListButton === "true" || (editable && x.DropListButton !== "false" &&
+      (x.ListChoiceMode === "true" || (reference && x.ChoiceButton !== "false")));
+    const open = reference && x.OpenButton !== "false" && !type.startsWith("Перечисление");
+    const choice = x.ChoiceButton !== "false" && x.ChoiceButtonRepresentation !== "ShowInDropList" &&
+      (x.ChoiceButton === "true" || (editable && (date || reference)));
+    const separateChoice = x.ChoiceButtonRepresentation === "ShowInInputField" ||
+      x.ChoiceButtonRepresentation === "ShowInDropListAndInInputField";
+    const buttons = [];
+    if (choices && !date) buttons.push(make("chooser", "▾"));
+    if (choice && (date || !choices || separateChoice))
+      buttons.push(date ? make("chooser calendarButton", "▦") : make("chooser", "…"));
+    if (x.ClearButton === "true") buttons.push(make("chooser", "×"));
+    if (open) buttons.push(make("chooser openRef", "⧉"));
+    if (x.CreateButton === "true") buttons.push(make("chooser", "+"));
+    if (x.SpinButton === "true") buttons.push(make("chooser spin", "▴\n▾"));
+    const buttonWidth = "calc(" + buttons.length + " * var(--chooser-width))";
+    el.style.setProperty("--buttons", buttonWidth);
+    const fieldWidth = (units) => "calc(" + (units * 10 + 11) + "px + " + buttonWidth + ")";
+    const numeric = type.startsWith("Число") || root.numericTypes?.includes(type);
+    const fixedLength = Number(numeric ? attribute?.digits : attribute?.length);
+    const autoNumber = documentForm && x.data === main.name + ".Number" && root.autoNumber;
+    if (autoNumber) input.classList.add("autoNumber");
+    const referenceWidth = open ? 15 : 10;
+    const string = type.startsWith("Строка");
+    // 字符串的显示宽度小于声明长度时，自动伸缩允许同列较长的值使用剩余空间。
+    const stretch = x.HorizontalStretch === "true" ||
+      (x.HorizontalStretch !== "false" && string && Number(x.Width) > 0 && fixedLength > Number(x.Width));
+    const preferred = reference ? referenceWidth : string && fixedLength ? Math.min(fixedLength, 40) : 0;
+    if (preferred) {
+      const units = formSizing.constrain(preferred, x.MinWidth, x.MaxWidth);
+      input.style.setProperty("--natural-width", fieldWidth(units));
+      if (string && !stretch && !stacked && !multiline && !Number(x.Width) && !Number(x.MaxWidth) &&
+          x.HorizontalStretch !== "false" && x.AutoMaxWidth !== "false")
+        input.dataset.autoLength = units;
+    }
+    const width =
+      (Number(x.Width)>0 ? formSizing.constrain(x.Width,x.MinWidth,x.MaxWidth) : 0) ||
+      (date
+        ? components === "DT" ? 14 : 9
+        : numeric && fixedLength
+          ? fixedLength
+          : x.HorizontalStretch === "false"
+          ? reference
+            ? Math.min(Number(x.presentationLength) || referenceWidth, referenceWidth)
+            : Math.min(fixedLength || 40, 40)
+          : 0);
+    if (documentForm && !autoNumber && x.data === main.name + ".Number" && !Number(x.Width) && x.HorizontalStretch !== "true") {
+      input.style.width = Math.min(fixedLength || 11, 40) * 10 + 11 + "px";
+      input.style.flex = "none";
+      el.classList.add("fixed-size");
+    } else if (width > 0 && !stretch) {
+      input.style.flex = stacked ? "none" : "0 1 auto";
+      input.style.width = fieldWidth(width);
+      el.classList.add("fixed-size");
+    }
+    // 上下标题使用纵向 flex，输入框的 flex-basis 会变成高度。横向尺寸应交给整列。
+    if (width > 0 && stretch) {
+      const basis = fieldWidth(width);
+      if (stacked) el.style.setProperty("--field-basis", basis);
+      else {
+        input.style.flexBasis = basis;
+        input.style.setProperty("--natural-width", basis);
+      }
+    }
+    if (stretch || Number(x.MinWidth) > 0) el.classList.add("sizedField");
+    const height = formSizing.constrain(x.Height,0,x.MaxHeight);
+    if (multiline || height > 1) {
+      el.classList.add("multiLineField");
+      input.style.height = (height > 1 ? height * 26 + 3 : 3 * 26 + 6) + "px";
+    }
+    if (Number(x.MaxHeight)>0) input.style.maxHeight=Number(x.MaxHeight)*26+3+"px";
+    if (Number(x.MinWidth) > 0)
+      input.style.minWidth = fieldWidth(Number(x.MinWidth));
+    else if (stacked && !width && Number(x.inputCodeLength) > 0) {
+      const chars = Math.min(Number(x.inputCodeLength), Number(x.MaxWidth) || Infinity);
+      input.style.setProperty("--input-code", chars + "ch");
+    }
+    if (Number(x.MaxWidth) > 0 && !(reference && x.AutoMaxWidth === "true")) {
+      // 日期的字符上限只约束编辑区，日历按钮另占宽度。
+      input.style.maxWidth = components === "D" ? fieldWidth(Number(x.MaxWidth)) : Number(x.MaxWidth) * 10 + 11 + "px";
+      if (!stacked && !width && x.HorizontalStretch !== "true") {
+        el.classList.add("boundedField");
+        el.style.setProperty("--input-limit", input.style.maxWidth);
+      }
+    } else if (type.startsWith("Строка") && x.HorizontalStretch === "true" && !width && !x.InputHint)
+      input.style.maxWidth = "411px";
+    if (
+      (attribute?.required ||
+        x.AutoMarkIncomplete === "true" ||
+        (documentForm && x.data === main.name + ".Date")) &&
+      x.AutoMarkIncomplete !== "false"
+    )
+      input.classList.add("required");
+    if (x.InputHint) input.prepend(make("inputHint", x.InputHint));
+    paintColors(input, x);
+    if (input.style.backgroundColor) input.classList.add("coloredInput");
+    // 增减按钮也用于字符串，只有数值类型才有零值。
+    if (numeric && !x.InputHint) {
+      const zero = make("zero", "0");
+      if (input.style.color) zero.style.color = "inherit";
+      input.prepend(zero);
+    }
+    input.append(...buttons);
+    el.append(input);
+    return el;
+  }
+  function calendar(x) {
+    const now = new Date();
+    const el = make("calendar");
+    const columns = Math.min(4, Number(x.Width) || 1),
+      rows = Math.min(3, Number(x.Height) || 1);
+    el.style.gridTemplateColumns = "repeat(" + columns + ", 246px)";
+    for (let i = 0; i < columns * rows; i++) {
+      const month = new Date(now.getFullYear(), now.getMonth() + i, 1);
+      const panel = make("month");
+      const header = make("monthHeader");
+      const name = month.toLocaleDateString("ru-RU", { month: "long" });
+      header.append(
+        make("", month.getFullYear()),
+        make("", name[0].toUpperCase() + name.slice(1)),
+        make("", "‹"),
+        make("", "›"),
+      );
+      panel.append(header);
+      for (const label of ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]) panel.append(make("", label));
+      const day = new Date(month);
+      day.setDate(1 - ((day.getDay() + 6) % 7));
+      for (let j = 0; j < 42; j++, day.setDate(day.getDate() + 1)) {
+        const cell = make(
+          day.getMonth() === month.getMonth() ? "" : "otherMonth",
+          String(day.getDate()),
+        );
+        if (day.toDateString() === now.toDateString()) cell.classList.add("today");
+        panel.append(cell);
+      }
+      el.append(panel);
+    }
+    el.append(
+      make(
+        "calendarToday",
+        "Сегодня, " +
+          now.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }),
+      ),
+    );
+    return el;
+  }
+  return { table, inputField, calendar };
+};

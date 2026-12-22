@@ -1,0 +1,591 @@
+window.debugTools = (() => {
+  const kinds = {
+    ManagedClient: "Тонкий клиент",
+    WEBClient: "Веб-клиент",
+    MobileManagedClient: "Мобильный клиент",
+    Client: "Толстый клиент",
+    COMConnector: "COM-соединение",
+    Server: "Сервер",
+    ServerEmulation: "Сервер (файловый вариант)",
+    MobileManagedServer: "Автономный сервер",
+    JOB: "Фоновое задание",
+    JobFileMode: "Фоновое задание (файловый вариант)",
+    WEBService: "Веб-сервис",
+    HTTPService: "HTTP-сервис",
+    OData: "Стандартный интерфейс OData",
+    WebSocket: "WebSocket",
+    WebSocketFileMode: "WebSocket (файловый вариант)",
+    MobileClient: "Клиент мобильного приложения",
+    MobileServer: "Сервер мобильного приложения",
+    MobileJobFileMode: "Фоновое задание мобильного приложения",
+  };
+  const points = [],
+    contextTypes = new Set(["client", "server"]),
+    serverTypes = new Set([
+      "Server",
+      "ServerEmulation",
+      "MobileManagedServer",
+      "MobileServer",
+      "JOB",
+      "JobFileMode",
+      "MobileJobFileMode",
+      "WEBService",
+      "HTTPService",
+      "WebSocket",
+      "WebSocketFileMode",
+      "OData",
+    ]),
+    steps = { dbgContinue: "Continue", dbgStep: "Step", dbgIn: "StepIn", dbgOut: "StepOut" };
+  let settings = {
+    types: ["ManagedClient", "ServerEmulation", "Server"],
+    users: [],
+    errors: false,
+    texts: [],
+  };
+  let state = {},
+    target = "",
+    frame = 0,
+    menuState,
+    rows = [],
+    total = false,
+    visibleRows = [],
+    limit = 300;
+  let generation = 0, timer, pending = Promise.resolve();
+  let decorations,
+    message = "",
+    editorBound = false;
+  const stop = () => state.stops?.[target];
+  const current = () => stop()?.frames[frame];
+  const checked = (value) => (value ? " checked" : "");
+  const label = (kind) => kinds[kind] || kind;
+  const bodies = Object.fromEntries(
+    Array.from(document.querySelectorAll("[data-debug]"), (el) => [el.dataset.debug, el]),
+  );
+  const list = (id) =>
+    $(id)
+      .value.split(/[;\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  const debugContext = () => ({ session: state.session, target, stop: stop()?.id, frame });
+
+  function fields() {
+    return `<div class="dbgFields">
+      <fieldset><legend>Типы предметов отладки</legend><div>
+      ${Object.entries(kinds)
+        .map(
+          ([type, title]) =>
+            `<label><input name="debugType" type="checkbox" value="${type}"${checked(settings.types.includes(type))}>${title}</label>`,
+        )
+        .join("")}
+      </div></fieldset>
+      <label>Имена пользователей 1С через точку с запятой
+        <input id="dbgUsers" placeholder="Все пользователи" value="${esc(settings.users.join("; "))}"></label>
+      <label><input type="checkbox" id="dbgErrors"${checked(settings.errors)}>Останавливаться по ошибке</label>
+      <label>Фрагменты сообщения через точку с запятой
+        <input id="dbgTexts" placeholder="Все ошибки" value="${esc(settings.texts.join("; "))}"></label>
+      </div>`;
+  }
+
+  function launchFields(app, field) {
+    const server = app.base.kind === "server";
+    return (
+      field("Сервер отладки", "DebugUrl", "", "", server ? "http://host:1550" : "Локальный dbgs") +
+      field("Псевдоним ИБ", "DebugAlias", app.base.ref || "DefAlias") +
+      '<label class="wsField"><span>Пароль отладчика</span><span class="wsInput"><input id="dbgPassword" type="password" autocomplete="off"></span></label>' +
+      '<label class="wsCheck"><input id="dbgAttach" type="checkbox">Подключиться без запуска клиента</label>' +
+      fields() +
+      '<label class="wsCheck"><input id="dbgMeasureStart" type="checkbox">Начать замер при запуске</label>'
+    );
+  }
+
+  function readSettings() {
+    const types = Array.from(
+      document.querySelectorAll('#wsFields [name="debugType"]:checked'),
+      (el) => el.value,
+    );
+    if (!types.length) throw Error("Выберите типы предметов отладки");
+    return {
+      types,
+      users: list("dbgUsers"),
+      errors: $("dbgErrors").checked,
+      texts: list("dbgTexts"),
+      points,
+    };
+  }
+
+  function options() {
+    return {
+      debugSettings: { ...readSettings(), measure: $("dbgMeasureStart").checked },
+      debugUrl: $("wsDebugUrl").value.trim(),
+      debugAlias: $("wsDebugAlias").value.trim(),
+      debugPassword: $("dbgPassword").value,
+      attachOnly: $("dbgAttach").checked,
+    };
+  }
+
+  function panel(name, visible = true) {
+    panelDock.show(bodies[name].parentElement.id, visible);
+  }
+
+  async function request(data) {
+    const response = await fetch("/api/debug", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
+      body: JSON.stringify(data),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error);
+    return result;
+  }
+
+  function fail(error) {
+    message = error.message;
+    toolbar();
+    status(message, true);
+  }
+
+  function toolbar() {
+    const connected = !!state.session;
+    for (const id of Object.keys(steps)) $(id).disabled = !stop();
+    $("dbgStart").disabled = connected;
+    $("dbgTerminate").disabled = !state.canTerminate;
+    const flags = [connected, !!stop(), !!state.recording, !!state.canTerminate];
+    if (menuState !== flags.join()) {
+      menuState = flags.join();
+      window.oneCDebugMenu?.update(...flags);
+    }
+    $("dbgDisconnect").disabled = $("dbgMeasure").disabled = !connected;
+    $("dbgMeasure").textContent = state.recording ? "Завершить замер" : "Начать замер";
+    $("dbgMeasure").classList.toggle("recording", !!state.recording);
+    const line = current()
+      ? "Строка " + current().line + (stop().error ? " · " + stop().error : "")
+      : "";
+    const text =
+      message ||
+      state.error ||
+      line ||
+      (connected ? state.application + " · " + state.address : "Нет подключения");
+    $("dbgStatus").title = $("dbgStatus").textContent = text;
+    $("toggleDebug").hidden = !connected && !message;
+    $("dbgStatus").classList.toggle("warning", !!(message || state.error || stop()?.error));
+    $("toggleDebug").classList.toggle("paused", !!stop());
+  }
+
+  function send(op, fields = {}) {
+    const data = {
+      op,
+      session: state.session,
+      target,
+      stop: stop()?.id,
+      version: state.version,
+      ...fields,
+    };
+    const task = pending.then(async () => {
+      if (data.session !== state.session) return;
+      const next = await request(data);
+      const prior = stop()?.id,
+        oldVersion = state.version,
+        priorSession = state.session;
+      const changed =
+        JSON.stringify(state.targets) !== JSON.stringify(next.targets) ||
+        JSON.stringify(state.stops) !== JSON.stringify(next.stops);
+      state = next;
+      if (priorSession !== state.session)
+        panelDock.switchTo(state.session ? "debug" : "development");
+      if (next.settings) {
+        settings = next.settings;
+        points.splice(0, points.length, ...settings.points);
+        render("points");
+        decorate();
+      }
+      if (next.rows) rows = next.rows;
+      if (!stop()) target = Object.keys(next.stops || {})[0] || "";
+      if (op !== "state" || prior !== stop()?.id) message = "";
+      if (prior !== stop()?.id) selectFrame(0);
+      else if (changed || priorSession !== state.session) {
+        render("targets");
+        render("stack");
+      }
+      if (oldVersion !== state.version || op === "measure" || priorSession !== state.session)
+        render("measure");
+      toolbar();
+    });
+    pending = task.catch(fail);
+    return task;
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    try {
+      await send("state");
+    } catch {
+      /* The next snapshot can recover a lost connection. */
+    }
+    if (state.session) timer = setTimeout(poll, 350);
+  }
+
+  async function started(options) {
+    settings = options;
+    message = "";
+    $("dbgPassword").value = "";
+    await poll();
+  }
+
+  async function navigate(row, token) {
+    if (!row?.path) return;
+    const node = await resolveFileNode(row.path);
+    if (token !== undefined && token !== generation) return;
+    const t = await show(
+      node || {
+        kind: "bsl",
+        label: row.path,
+        path: row.path,
+        workspaceId: projects.forPath(row.path).workspaceId,
+      },
+      "bsl",
+    );
+    if (t?.ready && active === t && (token === undefined || generation === token)) {
+      jumpLine(row.line);
+      decorate();
+    }
+  }
+
+  function selectFrame(index) {
+    frame = index;
+    const token = ++generation;
+    if (stop()) navigate(current(), token).catch(fail);
+    decorate();
+    render("stack");
+    render("targets");
+    debuggerValues.reset();
+    toolbar();
+  }
+
+  function decorate() {
+    if (!editorBound) return;
+    const path = active?.mode === "bsl" && active.model === editor.getModel() ? active.path : null;
+    editor.updateOptions({ glyphMargin: !!path });
+    const marks = [];
+    if (path) {
+      for (const p of points.filter((p) => p.path === path)) {
+        marks.push({
+          range: new monaco.Range(p.line, 1, p.line, 1),
+          options: {
+            glyphMarginClassName:
+              (p.condition ? "dbgConditional" : "dbgPlain") + (p.enabled ? "" : " dbgOff"),
+            glyphMarginHoverMessage: { value: p.condition || "Точка останова (F9)" },
+          },
+        });
+      }
+      if (current()?.path === path) {
+        const { line } = current();
+        marks.push({
+          range: new monaco.Range(line, 1, line, 1),
+          options: {
+            isWholeLine: true,
+            className: "dbgCurrent",
+            linesDecorationsClassName: "dbgArrow",
+          },
+        });
+      }
+    }
+    decorations.set(marks);
+  }
+
+  function pointsChanged() {
+    decorate();
+    render("points");
+    if (state.session) send("points", { points: structuredClone(points) }).catch(() => {});
+  }
+
+  function togglePoint(line, condition = false) {
+    if (active?.mode !== "bsl" || active.model !== editor.getModel()) return;
+    const path = active.path;
+    let i = points.findIndex((p) => p.path === path && p.line === line);
+    if (i < 0) i = points.push({ path, line, condition: "", enabled: true }) - 1;
+    else if (!condition) points.splice(i, 1);
+    pointsChanged();
+    if (condition) {
+      panel("points");
+      bodies.points.querySelectorAll("[data-condition]")[i].focus();
+    }
+  }
+
+  function bindEditor() {
+    editorBound = true;
+    decorations = editor.createDecorationsCollection();
+    editor.onDidChangeModel(decorate);
+    editor.onMouseDown((e) => {
+      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position)
+        return;
+      if (e.event.leftButton) togglePoint(e.target.position.lineNumber, e.event.shiftKey);
+    });
+    editor.addAction({
+      id: "debug.toggle",
+      label: "Установить или снять точку останова",
+      contextMenuGroupId: "debug",
+      run: () => togglePoint(editor.getPosition().lineNumber),
+    });
+    editor.addAction({
+      id: "debug.condition",
+      label: "Условие точки останова…",
+      contextMenuGroupId: "debug",
+      run: () => togglePoint(editor.getPosition().lineNumber, true),
+    });
+    editor.addAction({
+      id: "debug.watch",
+      label: "Добавить в табло",
+      contextMenuGroupId: "debug",
+      run: addSelection,
+    });
+    decorate();
+  }
+
+  const empty = (text) => `<p class="dbgEmpty">${esc(text)}</p>`;
+  const table = (headers, content) =>
+    `<table><thead><tr>${headers.map((h) => "<th>" + h + "</th>").join("")}</tr></thead><tbody>${content}</tbody></table>`;
+  const cell = (text) => `<td title="${esc(text)}">${esc(text)}</td>`;
+  const link = (row, i) =>
+    row.path
+      ? `<button class="dbgLink" data-go="${i}" title="${esc(row.path)}">${esc(row.path)}</button>`
+      : esc(row.name);
+  const remove = (i) =>
+    `<button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button>`;
+
+  const debuggerValues = window.createDebugValues({ bodies, request, panel, debugContext, empty, table, cell, remove });
+
+  function render(tab) {
+    const body = bodies[tab];
+    if (tab === "targets") {
+      const targets = state.targets || [];
+      body.innerHTML =
+        (state.session
+          ? `<div class="dbgInfo">${esc(state.application)} · ${esc(state.address)}</div>`
+          : "") +
+        (targets.length
+          ? table(
+              ["Подкл.", "Предмет", "Сеанс", "Пользователь", "Состояние"],
+              targets
+                .map(
+                  (t, i) =>
+                    `<tr><td><input type="checkbox" data-attach="${i}" aria-label="Подключить предмет"${checked(t.connected)}></td>
+          <td><button class="dbgLink" data-target="${i}" ${state.stops[t.id] ? "" : "disabled"}>${esc(label(t.kind))}</button></td>
+          ${cell(t.number)}${cell(t.user || "—")}${cell(!t.connected ? "Отключён" : state.stops[t.id] ? "Остановлен" : "Выполняется")}</tr>`,
+                )
+                .join(""),
+            )
+          : empty(
+              state.session
+                ? "Ожидание подходящих предметов отладки"
+                : "Запустите приложение с отладкой или подключитесь к серверу 1С.",
+            ));
+    } else if (tab === "points") {
+      body.innerHTML = !points.length
+        ? empty("F9 или щелчок слева от номера строки · Shift + щелчок для условия")
+        : table(
+            ["Вкл.", "Модуль", "Строка", "Условие срабатывания", ""],
+            points
+              .map(
+                (p, i) =>
+                  `<tr><td><input type="checkbox" data-enable="${i}" aria-label="Включена"${checked(p.enabled)}></td>
+          <td><i class="dbgDot ${p.condition ? "blue" : ""}"></i>${link(p, i)}</td>${cell(p.line)}
+          <td><input data-condition="${i}" aria-label="Условие срабатывания" value="${esc(p.condition)}" placeholder="Без условия"></td>
+          <td>${remove(i)}</td></tr>`,
+              )
+              .join(""),
+          );
+    } else if (tab === "stack") {
+      const name = state.targets?.find((t) => t.id === target);
+      body.innerHTML = !stop()
+        ? empty("Стек появится при остановке")
+        : table(
+            ["Вызов", "Строка", "Предмет"],
+            stop()
+              .frames.map(
+                (f, i) =>
+                  `<tr class="${i === frame ? "dbgSelected" : ""}"><td><button class="dbgLink" data-frame="${i}" title="${esc(f.path || "Модуль не найден в проекте")}">${esc(f.name || f.path || "Кадр " + (i + 1))}</button></td>
+          ${cell(f.line)}${cell(label(name?.kind) || "—")}</tr>`,
+              )
+              .join(""),
+          );
+    } else if (tab === "measure") {
+      const metric = total ? "total" : "pure";
+      visibleRows = rows.filter((r) =>
+        contextTypes.has(serverTypes.has(r.kind) ? "server" : "client"),
+      );
+      visibleRows.sort((a, b) => b[metric] - a[metric]);
+      const duration = visibleRows.reduce((sum, row) => sum + row[metric], 0);
+      body.innerHTML =
+        `<div class="dbgInfo">
+          <label><input type="checkbox" data-context="client"${checked(contextTypes.has("client"))}>Клиент</label>
+          <label><input type="checkbox" data-context="server"${checked(contextTypes.has("server"))}>Сервер</label>
+          <label><input type="checkbox" id="dbgTotal"${checked(total)}>Включать время вызванных процедур и функций</label>
+        </div>` +
+        (visibleRows.length
+          ? table(
+              ["Модуль", "Строка", "Код", "Вызовы", "Время, с", "Доля, %", "Предмет", "На сервер"],
+              visibleRows
+                .slice(0, limit)
+                .map(
+                  (
+                    r,
+                    i,
+                  ) => `<tr data-line="${r.line}"><td>${link(r, i)}</td>${cell(r.line)}${cell(r.code)}${cell(r.count)}
+            ${cell(r[metric].toFixed(7))}${cell(duration ? ((100 * r[metric]) / duration).toFixed(2) : "0")}
+            ${cell(label(r.kind))}${cell(r.calls)}</tr>`,
+                )
+                .join(""),
+            ) +
+            (visibleRows.length > limit
+              ? `<button id="dbgMore">Показать ещё · ${limit} из ${visibleRows.length}</button>`
+              : "")
+          : empty(
+              state.recording
+                ? "Идёт замер. Завершите его для просмотра строк."
+                : "Нет данных замера",
+            ));
+    }
+  }
+
+  function addSelection() {
+    const model = editor.getModel();
+    const selected =
+      model.getValueInRange(editor.getSelection()).trim() ||
+      model.getWordAtPosition(editor.getPosition())?.word;
+    panel("watch");
+    debuggerValues.addWatch(selected);
+    $("dbgExpression").focus();
+  }
+
+  function click(e) {
+    const tab = e.currentTarget.dataset.debug;
+    const button = e.target.closest("button");
+    if (!button) return;
+    const d = button.dataset;
+    if ("go" in d) navigate((tab === "measure" ? visibleRows : points)[d.go]).catch(fail);
+    if (button.id === "dbgMore") {
+      limit += 300;
+      render("measure");
+    }
+    if ("remove" in d) {
+      points.splice(+d.remove, 1);
+      pointsChanged();
+    }
+    if ("frame" in d) selectFrame(+d.frame);
+    if ("target" in d) {
+      target = state.targets[d.target].id;
+      panel("stack");
+      selectFrame(0);
+    }
+  }
+
+  function change(e) {
+    const d = e.target.dataset;
+    if ("attach" in d) {
+      send("target", { target: state.targets[d.attach].id, enabled: e.target.checked }).catch(() =>
+        render("targets"),
+      );
+      return;
+    }
+    if ("context" in d) {
+      if (e.target.checked) contextTypes.add(d.context);
+      else contextTypes.delete(d.context);
+      return render("measure");
+    }
+    if ("condition" in d) points[d.condition].condition = e.target.value.trim();
+    else if ("enable" in d) points[d.enable].enabled = e.target.checked;
+    else if (e.target.id === "dbgTotal") {
+      total = e.target.checked;
+      return render("measure");
+    } else return;
+    pointsChanged();
+  }
+
+  function key(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector("dialog[open]")) return;
+    if (e.key === "F9" && active?.mode === "bsl" && editor.hasTextFocus()) {
+      if (e.shiftKey) addSelection();
+      else togglePoint(editor.getPosition().lineNumber);
+    } else if (stop() && ["F5", "F10", "F11"].includes(e.key)) {
+      $(
+        e.key === "F5"
+          ? "dbgContinue"
+          : e.key === "F10"
+            ? "dbgStep"
+            : e.shiftKey
+              ? "dbgOut"
+              : "dbgIn",
+      ).click();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function init() {
+    editorReady.then(bindEditor).catch(fail);
+    $("toggleDebug").onclick = () => panel("targets", !panelDock.isActive($("dbgTargets")));
+    const menu = $("dbgMenu");
+    if (window.oneCDebugMenu) {
+      window.oneCDebugMenu.onCommand((id) => {
+        if (!document.querySelector("dialog[open]")) menu.querySelector("#" + id)?.click();
+      });
+    } else {
+      $("dbgMenuButton").hidden = false;
+      menu.onbeforetoggle = () => {
+        const rect = $("dbgMenuButton").getBoundingClientRect();
+        menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - 250)) + "px";
+        menu.style.top = rect.bottom + "px";
+      };
+      menu.addEventListener("click", () => menu.hidePopover(), true);
+    }
+    for (const button of menu.querySelectorAll("[aria-controls]"))
+      button.onclick = () => panelDock.show(button.getAttribute("aria-controls"));
+    $("dbgStart").onclick = () => {
+      if (!$("wsDebug").disabled) $("wsDebug").click();
+      else {
+        $("applications").click();
+        status("Выберите приложение для отладки", true);
+      }
+    };
+    $("dbgSettings").onclick = () =>
+      projects.modal("Настройки отладки", fields(), "Применить", async () => {
+        const next = readSettings();
+        if (state.session) await send("configure", { settings: next });
+        settings = next;
+      });
+    for (const [id, action] of Object.entries(steps))
+      $(id).onclick = () => {
+        ++generation;
+        debuggerValues.invalidate();
+        send(action).catch(() => {});
+      };
+    $("dbgDisconnect").onclick = () => send("disconnect").catch(() => {});
+    $("dbgTerminate").onclick = () => {
+      if (
+        confirm(
+          "Завершить отладку и принудительно закрыть запущенный клиент 1С? Несохранённые данные будут потеряны.",
+        )
+      )
+        send("terminate").catch(() => {});
+    };
+    $("dbgMeasure").onclick = () =>
+      send("measure", { enabled: !state.recording })
+        .then(() => panel("measure"))
+        .catch(() => {});
+    for (const [name, body] of Object.entries(bodies)) {
+      body.parentElement.querySelector(".dbgClose").onclick = () => panel(name, false);
+      body.onclick = click;
+      body.onchange = change;
+      if (name !== "watch" && name !== "locals" && name !== "collections") render(name);
+    }
+    bodies.points.onkeydown = (e) => {
+      if (e.key === "Enter" && e.target.hasAttribute("data-condition")) e.target.blur();
+    };
+    window.addEventListener("keydown", key, true);
+    debuggerValues.init();
+    toolbar();
+    void poll();
+  }
+
+  return { init, launchFields, options, started };
+})();

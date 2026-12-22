@@ -1,0 +1,109 @@
+.jobCard .objectGroup .property {
+  grid-template-columns: min(40%, 240px) minmax(0, 1fr);
+}
+.jobCard .property label, #palette .property[data-key^="Restart"] label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.jobCard .property input[type=number] {max-width: 120px}
+.jobLaunch, .jobHandler {display: flex; gap: 4px; align-items: center; min-width: 0}
+.jobLaunch {flex-wrap: wrap; padding: 3px 0}
+.jobLaunch button, .jobHandler button {color: var(--accent)}
+.jobLaunch .jobHint {flex: 1 1 165px; padding: 3px; white-space: pre-line; max-height: 7em; overflow: auto}
+.jobHint, .jobModal small {color: var(--muted); font-size: var(--control); overflow-wrap: anywhere}
+.jobModal {
+  padding: 0;
+  width: min(620px, 96vw);
+  max-height: 94vh;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 14px 56px #091c3730;
+  font-size: var(--control);
+  scrollbar-width: thin;
+}
+.jobModal::backdrop {background: #081e3544}
+.jobModal .metadataHead > svg {width: 21px; height: 21px; color: var(--accent)}
+.jobModal .metadataHead > div {min-width: 0}
+.jobModal .metadataHead strong {font-size: 1rem}
+.jobModal .metadataHead button {margin-left: auto}
+.jobModal .metadataFoot .jobOK {background: var(--accent); border-color: var(--accent); color: var(--bg)}
+#jobSchedule .metadataFoot button:first-child {margin-right: auto; background: transparent; border-color: transparent}
+.jobTabs {display: flex; padding: 6px 16px 0; border-bottom: 1px solid var(--line); overflow-x: auto}
+.jobTabs button {padding: 9px 14px; border-radius: 4px 4px 0 0}
+.jobTabs [aria-selected=true] {box-shadow: inset 0 -2px var(--accent); color: var(--accent); background: var(--active)}
+.jobBody {padding: 16px 20px}
+.jobModal fieldset {margin: 0; padding: 0; min-width: 0; min-height: 238px; border: 0}
+.jobModal :is(input,select) {
+  min-width: 0;
+  padding: 5px 7px;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--line) 76%, var(--muted));
+  border-radius: 4px;
+  accent-color: var(--accent);
+}
+.jobModal :is(input,select):focus {outline: 2px solid var(--accent); outline-offset: -1px}
+.jobLine {display: flex; align-items: center; gap: 6px; padding: 4px 0}
+.jobLine label {width: 148px; max-width: 48%}
+.jobLine input[type=number] {width: 94px}
+.jobLine input[type=date] {width: 152px}
+.jobLine input[type=time] {width: 126px}
+.jobLine span {color: var(--muted)}
+.jobLine button {padding: 3px}
+.jobTimes {display: grid; grid-template-columns: 1.1fr 1fr; column-gap: 18px}
+.jobTimes label {flex: 1}
+.jobTimes input {padding-inline: 3px}
+.jobTools {display: flex; align-items: center; gap: 4px; margin-top: 4px}
+.jobTools strong {margin-right: auto}
+.jobTools button {color: var(--accent)}
+.jobTools button:disabled {color: var(--muted)}
+.jobList {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  height: 104px;
+  padding: 4px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.jobList button {width: 100%; text-align: left; white-space: normal; color: var(--fg); overflow-wrap: anywhere}
+.jobList [aria-pressed=true] {color: var(--accent); background: var(--active)}
+.jobList small {flex: 1; margin-left: 6px}
+.jobChecks {display: grid; gap: 10px; margin: 8px 0 18px}
+.jobChecks.WeekDays {grid-template-columns: repeat(7, 1fr)}
+.jobChecks.Months {grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(3, auto); grid-auto-flow: column}
+.jobChecks label {display: flex; align-items: center; gap: 6px; cursor: pointer}
+.jobChecks input {margin: 0}
+.jobChecks.WeekDays label {flex-direction: column-reverse; background: var(--sidebg); padding: 9px 2px; border-radius: 5px}
+.jobChecks.WeekDays label:has(:checked) {color: var(--accent); background: var(--active)}
+.jobModal output {
+  display: block;
+  min-height: 68px;
+  max-height: 120px;
+  overflow: auto;
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: var(--sidebg);
+  border-radius: 6px;
+  white-space: pre-line;
+  line-height: 1.5;
+}
+.jobError:not(:empty) {margin-top: 10px; color: light-dark(#ae2424, #ffaba7)}
+.jobHelp {padding-top: 10px; color: var(--muted); line-height: 1.5}
+#jobMethod .jobBody {display: grid; gap: 10px; grid-template-columns: minmax(0,1fr)}
+#jobMethod label {display: grid; gap: 6px}
+#jobMethod .metadataFoot button:first-child {margin-right: auto; color: var(--accent)}
+#jobMethod .jobList {height: 240px}
+@container (max-width: 460px) {
+  .jobCard .objectGroup .property:not(:has(input[type=checkbox])) {grid-template-columns: minmax(0,1fr)}
+}
+@media (max-width: 610px) {
+  .jobTimes {grid-template-columns: 1fr}
+  .jobBody {padding: 10px}
+  .jobTabs {padding-inline: 5px}
+  .jobTabs button {padding-inline: 7px}
+  .jobChecks.Months {grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(6, auto)}
+  .jobChecks.WeekDays {gap: 3px}
+  .jobModal .metadataFoot {padding: 10px}
+  .jobModal .metadataFoot button {padding: 6px 10px}
+}

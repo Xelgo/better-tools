@@ -1,0 +1,258 @@
+"""Browser acceptance for workspace layout. Use disposable profiles and exports."""
+from contextlib import contextmanager
+from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, ".tools")
+from playwright.sync_api import expect, sync_playwright
+
+
+@contextmanager
+def session(browser, root, profile):
+    proc = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", root, "--port", "0"],
+        stdout=subprocess.PIPE, text=True,
+        env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), ONEC_NO_LSP="1"),
+    )
+    page = browser.new_page(viewport={"width": 1480, "height": 900})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(8000)
+    try:
+        page.goto(proc.stdout.readline().strip())
+        page.wait_for_selector(".projectRow")
+        page.wait_for_selector(".dockTab", state="attached")
+        yield page
+        assert not errors, errors
+    finally:
+        page.close()
+        proc.terminate()
+        proc.wait()
+
+
+def drag(page, selector, x, y, cancel=False):
+    page.locator(selector).first.hover()
+    page.mouse.down()
+    page.mouse.move(x, y, steps=8)
+    if cancel:
+        page.keyboard.press("Escape")
+    page.mouse.up()
+
+
+def commit(page):
+    return page.expect_response(lambda r: r.url.endswith("/api/layout") and r.request.method == "POST" and r.ok)
+
+
+def box(page, selector):
+    return page.locator(selector).bounding_box()
+
+
+def move_onto(page, handle, destination):
+    rect = box(page, destination)
+    with commit(page):
+        drag(page, handle, rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+
+
+def tab_areas(browser, root, profile):
+    apps = '[data-panel="wsPanel"]'
+    bases = '[data-panel="wsBasesPanel"]'
+    with session(browser, root, profile) as p:
+        p.click("#applications")
+        p.fill("#wsSearch", "Черновик")
+        move_onto(p, bases, "#wsPanel")
+        expect(p.locator("#wsPanel")).to_be_hidden()
+        expect(p.locator("#wsBasesPanel .dockTab:visible")).to_have_count(2)
+        expect(p.locator("#wsSearch")).to_have_value("Черновик")
+        with commit(p):
+            p.click(apps)
+        expect(p.locator("#wsApps")).to_be_visible()
+        target = box(p, apps)
+        with commit(p):
+            drag(p, bases, target["x"] + 5, target["y"] + 10)
+        assert box(p, bases)["x"] < box(p, apps)["x"]
+        p.click("#wsClose")
+        expect(p.locator("#wsApps")).to_be_visible()
+        p.click("#applications")
+        expect(p.locator(bases)).to_be_visible()
+        with commit(p):
+            p.click(apps)
+        expect(p.locator("#wsApps")).to_be_visible()
+    with session(browser, root, profile) as p:
+        expect(p.locator("#wsApps")).to_be_visible()
+        assert box(p, bases)["x"] < box(p, apps)["x"]
+        expect(p.locator("#wsApps")).to_be_visible()
+        r = box(p, "#wsPanel")
+        drag(p, bases, r["x"] + 10, r["y"] + 80, cancel=True)
+        expect(p.locator("#wsApps")).to_be_visible()
+        expect(p.locator(".areaGrip")).to_have_count(0)
+        with commit(p):
+            drag(p, bases, r["x"] + r["width"] - 10, r["y"] + 80)
+        assert box(p, "#wsPanel")["x"] < box(p, "#wsBasesPanel")["x"]
+        with commit(p):
+            drag(p, ".areaGrip", 920, 780)
+        width = box(p, "#wsPanel")["width"]
+        assert abs(width - 920) < 6
+        with commit(p):
+            p.click("#toggleProblems")
+        expect(p.locator("#problems")).to_be_visible()
+        expect(p.locator("#wsPanel")).to_be_hidden()
+        with commit(p):
+            p.locator('[data-panel="problems"]').press("ArrowRight")
+        expect(p.locator("#wsPanel")).to_be_visible()
+        p.click("#wsCloseApps")
+        expect(p.locator("#problems")).to_be_visible()
+        expect(p.locator("#wsBasesPanel")).to_be_visible()
+    with session(browser, root, profile) as p:
+        expect(p.locator("#wsBases")).to_be_visible()
+        expect(p.locator("#problems")).to_be_visible()
+        p.click("#applications")
+        assert abs(box(p, "#wsPanel")["width"] - width) < 2
+        state = p.request.get(p.url + "api/layout").json()
+        state["docks"]["bottom"][0]["tabs"].append("wsBasesPanel")
+        assert p.request.post(p.url + "api/layout", data=state,
+                              headers={"Origin": p.url.rstrip("/"), "X-1C-Editor": "1"}).status == 400
+        p.set_viewport_size({"width": 900, "height": 630})
+        move_onto(p, bases, "#navigator")
+        expect(p.locator("#navigator")).to_be_hidden()
+        with commit(p):
+            p.keyboard.press("Control+p")
+        expect(p.locator("#filter")).to_be_focused()
+        expect(p.locator(bases)).to_be_in_viewport()
+
+
+def document_panels(browser, root, profile):
+    from check_forms import project
+    data = project(root)
+    with session(browser, root, profile) as p:
+        p.wait_for_selector("#editor .view-line")
+        p.click("#inspector .panelHandle")
+        with commit(p):
+            p.locator("#panelMenu").get_by_text("Слева", exact=True).click()
+        assert box(p, "#inspector")["x"] == 0
+        p.keyboard.press("F4")
+        expect(p.locator("#inspector")).to_be_hidden()
+        p.keyboard.press("F4")
+        assert box(p, "#inspector")["x"] == 0
+        p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
+        p.wait_for_selector("#preview .field")
+        move_onto(p, "#elementsPane .panelHandle", "#dataPane")
+        move_onto(p, "#dataPane .panelHandle", "#preview")
+        assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
+        assert box(p, "#preview")["y"] < box(p, "#structure")["y"]
+        width = box(p, "#elementsPane")["width"]
+        with commit(p):
+            p.locator("#formDivider").press("ArrowLeft")
+        assert box(p, "#elementsPane")["width"] > width
+        p.fill("#filter", data["doc"])
+        p.locator("#tree .row:has(.Document)").get_by_text(data["doc"], exact=True).first.click()
+        p.locator("#objectTabs").get_by_text("Данные", exact=True).click()
+        move_onto(p, "#commonArea .panelHandle", "#standardArea")
+        move_onto(p, "#elementsPane .panelHandle", "#objectOtherFields")
+        assert box(p, "#commonArea")["y"] < box(p, "#standardArea")["y"]
+        assert box(p, "#objectOtherFields")["x"] < box(p, "#elementsPane")["x"]
+        p.click("#standardToggle")
+        expect(p.locator("#standardTree")).to_be_hidden()
+        p.click("#standardToggle")
+        expect(p.locator("#standardTree")).to_be_visible()
+        expect(p.locator("#save")).to_be_disabled()
+    with session(browser, root, profile) as p:
+        p.wait_for_selector("#editor .view-line")
+        assert box(p, "#inspector")["x"] == 0
+        p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
+        p.wait_for_selector("#preview .field")
+        assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
+        assert box(p, "#preview")["y"] < box(p, "#structure")["y"]
+        assert box(p, "#elementsPane")["width"] > width
+
+
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+    a, b, profile = [Path(tmp) / name for name in ("one", "two", "profile")]
+    for root in (a, b):
+        root.mkdir()
+        (root / "Configuration.xml").write_text(
+            "<MetaDataObject><Configuration><Properties><Name>Example</Name></Properties>"
+            "<ChildObjects/></Configuration></MetaDataObject>", "utf8",
+        )
+    browser = pw.chromium.launch(channel="msedge")
+    with session(browser, a, profile) as p:
+        original = box(p, "#navigator")["width"]
+        drag(p, "#navigator b", 1470, 410, cancel=True)
+        assert box(p, "#navigator")["x"] == 0
+        p.fill("#filter", "Черновик")
+        with commit(p):
+            drag(p, "#navigator b", 1470, 410)
+        expect(p.locator("#filter")).to_have_value("Черновик")
+        assert box(p, "#navigator")["x"] > box(p, "#middle > section")["width"] - 1
+        with commit(p):
+            drag(p, '[data-dock-edge="right"] .dockGrip', 1040, 430)
+        assert abs(box(p, "#navigator")["width"] - 440) < 6
+        p.keyboard.press("Control+b")
+        expect(p.locator("#navigator")).to_be_hidden()
+        p.keyboard.press("Control+p")
+        expect(p.locator("#filter")).to_be_focused()
+        p.click("#applications")
+        with commit(p):
+            drag(p, "#wsBasesPanel strong", 600, 55)
+        assert box(p, "#wsBases")["y"] < box(p, "#middle > section")["y"]
+        p.click("#toggleProblems")
+        with commit(p):
+            drag(p, ".problemTools b", 12, 450)
+        assert box(p, "#problems")["x"] == 0
+        p.click("#problemFilter")
+        p.click("#problemCancel")
+        with commit(p):
+            drag(p, '[data-panel="wsPanel"]', 1430, 650)
+        assert box(p, "#wsPanel")["y"] > box(p, "#navigator")["y"]
+        with commit(p):
+            drag(p, '[data-panel="wsPanel"]', 1350, 105)
+        assert box(p, "#wsPanel")["y"] < box(p, "#navigator")["y"]
+        p.set_viewport_size({"width": 900, "height": 630})
+        assert box(p, "#middle > section")["width"] >= 320
+        state = p.request.get(p.url + "api/layout").json()
+        assert p.request.post(p.url + "api/layout", data={}).status == 403
+        assert p.request.post(p.url + "api/layout", data={**state, "sizes": {"left": -1}},
+                              headers={"Origin": p.url.rstrip("/"), "X-1C-Editor": "1"}).status == 400
+        assert p.request.get(p.url + "api/layout").json() == state
+    with session(browser, b, profile) as p:
+        assert box(p, "#navigator")["x"] == 0 and box(p, "#navigator")["width"] == original
+        # Unread keepalive responses used to exhaust the page's quota after about 21 saves.
+        grip = p.locator('[data-dock-edge="left"] .dockGrip')
+        for key in ["ArrowRight", "ArrowLeft"] * 16 + ["ArrowRight"]:
+            with commit(p):
+                grip.press(key)
+        width = box(p, "#navigator")["width"]
+        assert width > original
+    with session(browser, b, profile) as p:
+        assert box(p, "#navigator")["width"] == width
+    file, = (a / ".BetterTools").glob("*/layout.json")
+    state["docks"]["left"] = [dict(tabs=["obsoletePanel"], active="obsoletePanel", weight=1000)]
+    file.write_text(json.dumps(state), "utf8")
+    with session(browser, a, profile) as p:
+        assert abs(box(p, "#navigator")["width"] - 440) < 6
+        expect(p.locator('[data-dock-edge="bottom"] #problems')).to_have_count(1)
+        assert box(p, "#wsPanel")["y"] < box(p, "#navigator")["y"]
+        assert box(p, "#wsBases")["y"] < box(p, "#middle > section")["y"]
+        p.locator("#navigator .panelHandle").press("Enter")
+        with commit(p):
+            p.get_by_text("Сбросить расположение панелей", exact=True).click()
+        assert box(p, "#navigator")["x"] == 0 and box(p, "#navigator")["width"] == original
+    with session(browser, a, profile) as p:
+        assert box(p, "#navigator")["x"] == 0
+    file.write_text("{", "utf8")
+    with session(browser, a, profile) as p:
+        assert box(p, "#navigator")["x"] == 0
+    tab_areas(browser, b, profile)
+    file.write_text(json.dumps(dict(version=1, sizes={}, flipped=[], docks=dict(
+        left=["navigator"], top=["wsPanel"], bottom=["wsBasesPanel"], right=[]))), "utf8")
+    with session(browser, a, profile) as p:
+        p.click("#applications")
+        assert box(p, "#wsPanel")["y"] < box(p, "#middle > section")["y"]
+        move_onto(p, '[data-panel="wsPanel"]', "#wsBasesPanel")
+        expect(p.locator("#wsBasesPanel")).to_be_hidden()
+    document_panels(browser, Path(tmp) / "documents", profile)
+    browser.close()
+    print("Panels OK")

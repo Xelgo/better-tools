@@ -1,0 +1,38 @@
+#xdto {
+  position:absolute; inset:0; display:grid; container-type:inline-size;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  color:var(--fg); background:var(--bg); font-size:var(--control);
+}
+#xdto button, .xdTools, .xdLine, .xdHeading {
+  display:flex; align-items:center; gap:6px;
+}
+#xdto button { padding:5px 7px; border-radius:4px; white-space:nowrap }
+#xdto button:hover:not(:disabled) { background:var(--hover); color:var(--accent) }
+#xdto svg { flex:none; width:15px; height:15px }
+.xdTools { position:relative; padding:7px 10px; background:var(--sidebg); border-bottom:1px solid var(--line); flex-wrap:wrap; gap:3px }
+#xdto input,#xdto select { min-width:0; padding:5px 7px; border:1px solid var(--line); border-radius:4px; color:var(--fg); background:var(--bg); font:inherit }
+#xdto input:focus,#xdto select:focus { outline:1px solid var(--accent) }
+#xdtoSearch { flex:1; max-width:360px; margin:0 auto 0 8px }
+#xdto #xdtoCheck { color:var(--green) }
+#xdto #xdtoExport { color:var(--accent); border:1px solid var(--line); background:var(--bg) }
+#xdtoMenu { position:absolute; z-index:4; top:37px; left:10px; padding:5px; background:var(--bg); border:1px solid var(--line); box-shadow:0 5px 15px #0002; border-radius:6px }
+#xdtoMenu button { width:100%; text-align:left }
+.xdPanes { display:grid; grid-template-columns:minmax(230px, 42%) minmax(0,1fr); min-height:0 }
+#xdtoTree,#xdtoProps { overflow:auto; padding:9px; min-width:0 }
+#xdtoTree { border-right:1px solid var(--line) }
+.xdLine { padding-left:calc(var(--depth)*18px); gap:0; min-width:max-content }
+#xdtoTree [data-fold]:not(.category), .xdLine i { width:20px; padding:2px; color:var(--muted) }
+#xdtoTree .xdNode { flex:1; padding:5px 7px }
+#xdtoTree .category { font-weight:600; margin-top:4px }
+#xdtoTree .chosen { background:var(--active); color:var(--accent) }
+#xdtoProps { padding:0 13px 16px }
+.xdHeading { padding:11px 0; position:sticky; top:0; background:var(--bg); border-bottom:1px solid var(--line) }
+#xdtoProps label { display:grid; grid-template-columns:minmax(110px, 39%) minmax(0,1fr); align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--line) }
+#xdtoProps label:focus-within { color:var(--accent) }
+#xdtoProps button { color:var(--accent); margin-top:8px }
+#xdtoIssues { padding:8px 12px; color:var(--muted); background:var(--sidebg); border-top:1px solid var(--line); max-height:150px; overflow:auto }
+#xdto .bad, #xdtoIssues.errors button { color:var(--tree-rose); text-align:left; white-space:normal; overflow-wrap:anywhere }
+@container (max-width:650px) {
+  .xdPanes { grid-template-columns:1fr; grid-template-rows:40% 60% }
+  #xdtoTree { border-right:none; border-bottom:1px solid var(--line) }
+}

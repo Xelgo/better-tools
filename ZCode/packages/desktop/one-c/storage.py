@@ -1,0 +1,422 @@
+"""Local IDE files and the per-profile index used by the starter and removal checks."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+from hashlib import file_digest, sha256
+import shutil
+import stat
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from uuid import uuid4
+
+
+def profile():
+    return Path(os.environ.get("ZCODE_DATA_BASE_DIR") or Path.home() / ".zcode").resolve() / "one-c"
+
+
+def root_key(root):
+    return sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
+
+
+def checked(path):
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError(f"Служебный путь не должен содержать ссылок: {path}")
+    return path
+
+
+_workspace = ContextVar("bettertools_workspace", default=None)
+
+
+@contextmanager
+def workspace_scope(workspace):
+    token = _workspace.set(workspace)
+    try:
+        yield
+    finally:
+        _workspace.reset(token)
+
+
+def workspace_method(fn):
+    @wraps(fn)
+    def invoke(self, *args, **kwargs):
+        with workspace_scope(self):
+            return fn(self, *args, **kwargs)
+    return invoke
+
+
+def in_workspace(fn):
+    """Capture only the reader's workspace, never a request's cancellation scope."""
+    workspace = _workspace.get()
+
+    def run(*args, **kwargs):
+        with workspace_scope(workspace):
+            return fn(*args, **kwargs)
+    return run
+
+
+def local_dir(root):
+    return checked(root / ".BetterTools")
+
+
+def runtime(root):
+    return checked(root / ".metadata" / "BetterTools")
+
+
+def workspace_service_dirs():
+    workspace = _workspace.get()
+    if workspace is None:
+        return ()
+    root = Path(workspace.state["workspacePath"])
+    return (workspace.runtime, local_dir(root))
+
+
+def project_data(source, workspace=None, projects=None):
+    ws = workspace or _workspace.get()
+    source = Path(source)
+    if ws is None:
+        # Standalone operations without a reader use the directly opened dump.
+        return checked(runtime(source.parent if source.is_file() else source) / "projects" / root_key(source))
+    for project in (projects if projects is not None else ws.state["projects"]):
+        if Path(project["path"]) == source and re.fullmatch(r"main|[a-f0-9]{32}", project["id"]):
+            return checked(ws.runtime / "projects" / ws.file.parent.name / project["id"])
+    return checked(ws.runtime / "projects" / root_key(source))
+
+
+def temp_parent():
+    workspace = _workspace.get()
+    if workspace is None:  # Standalone CLI tools have no active workspace.
+        return None
+    path = checked(workspace.runtime / "tmp")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def temporary_directory(**options):
+    return tempfile.TemporaryDirectory(dir=temp_parent(), **options)
+
+
+def process_env(env=None):
+    temp = temp_parent()
+    if not temp:
+        return env
+    return dict(os.environ if env is None else env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+
+
+def is_service_path(path):
+    parts = [p.lower() for p in path.parts]
+    return ".bettertools" in parts or any(
+        pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}
+        for pair in zip(parts, parts[1:])
+    )
+
+
+def publication_dir(target):
+    """Use workspace scratch whenever atomic file publication permits it."""
+    temp = temp_parent()
+    if temp and temp.stat().st_dev == target.parent.stat().st_dev:
+        return temp
+    return target.parent
+
+
+def publish_new(source, target):
+    """Create a file without replacing anything, including across volumes."""
+    if source.stat().st_dev == target.parent.stat().st_dev:
+        os.link(source, target)
+        return
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        stage = Path(out.name)
+    try:
+        shutil.copyfile(source, stage)
+        os.link(stage, target)
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def replace_file(source, target):
+    if source.stat().st_dev == target.parent.stat().st_dev:
+        os.replace(source, target)
+        return
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        stage = Path(out.name)
+    try:
+        shutil.copy2(source, stage)
+        os.replace(stage, target)
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def move_verified(source, target, *, on_verified=None):
+    """No clobber. A cross-volume move retires only entries in the verified inventory."""
+    checked(source)
+    checked(target)
+    if target.exists():
+        raise FileExistsError(f"Целевая папка или файл уже существует · {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if source.stat().st_dev == target.parent.stat().st_dev:
+        source.rename(target)
+        return
+    entries = [source]
+    files = {}
+    for path in entries:
+        info = checked(path).lstat()
+        if stat.S_ISDIR(info.st_mode):
+            entries.extend(path.iterdir())
+        elif stat.S_ISREG(info.st_mode):
+            files[path] = info
+        else:
+            raise ValueError(f"Недопустимый тип файла · {path}")
+    for path in entries:
+        dest = checked(target / path.relative_to(source))
+        if path not in files:
+            dest.mkdir()
+            continue
+        digest = sha256()
+        with path.open("rb") as src, dest.open("xb") as dst:
+            while chunk := src.read(1024 * 1024):
+                digest.update(chunk)
+                dst.write(chunk)
+        with dest.open("rb") as dst:
+            if digest.digest() != file_digest(dst, "sha256").digest():
+                raise ValueError(f"Копия не прошла проверку · {dest}")
+        shutil.copystat(path, dest)
+        if on_verified:
+            on_verified(dest)
+    for path in reversed(entries):
+        if path in files:
+            now, old = checked(path).lstat(), files[path]
+            if not os.path.samestat(now, old) or (now.st_size, now.st_mtime_ns) != (old.st_size, old.st_mtime_ns):
+                raise ValueError(f"Файл изменился при переносе · {path}")
+            path.unlink()
+        else:
+            checked(path).rmdir()
+
+
+def atomic_write(path, content):
+    checked(path).parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=publication_dir(path), delete=False) as file:
+        tmp = Path(file.name)
+    try:
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_json(path, data):
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf8"))
+
+
+def prepare_private_dir(folder):
+    checked(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    # Only ignore our directory, even in repositories without a top-level .gitignore.
+    try:
+        with (folder / ".gitignore").open("x", encoding="ascii") as ignore:
+            ignore.write("*\n")
+    except FileExistsError:
+        pass
+    return folder
+
+
+def remove_empty_service(directory):
+    if not directory.is_dir():
+        return
+    ignore = directory / ".gitignore"
+    if set(directory.iterdir()) == {ignore} and checked(ignore).read_bytes() in (b"*\n", b"*\r\n"):
+        ignore.unlink()
+    if not any(directory.iterdir()):
+        directory.rmdir()
+        if directory.parent.name == ".build" and not any(directory.parent.iterdir()):
+            directory.parent.rmdir()
+
+
+def migrate_folder(old, dest):
+    if not checked(old).is_dir():
+        return
+    if not checked(dest).exists():
+        move_verified(old, dest)
+        return
+    for item in old.iterdir():
+        target = dest / item.name
+        if not target.exists():
+            move_verified(item, target)
+        elif checked(item).is_dir() and checked(target).is_dir():
+            migrate_folder(item, target)
+        else:
+            # Keep both versions rather than overwrite an existing backup.
+            move_verified(item, dest / (item.name + "-" + uuid4().hex))
+    old.rmdir()
+
+
+def prepare_source(root, workspace, projects=None):
+    if is_service_path(root):
+        raise ValueError("Выберите папку вне служебных каталогов IDE")
+    folder = prepare_private_dir(local_dir(root))
+    legacy = checked(root / ".build" / "BetterTools")
+    artifacts = project_data(root, workspace, projects)
+    if legacy.is_dir():
+        if root == Path(workspace.state["workspacePath"]) and workspace.file != workspace.index:
+            key = workspace.file.parent.name
+            previous = checked(legacy / key)
+            if previous.is_dir():
+                for name in ("workspace.json", "tabs.json", "layout.json"):
+                    old, dest = checked(previous / name), checked(folder / key / name)
+                    if old.is_file() and not dest.exists():
+                        move_verified(old, dest)
+                migrate_folder(previous / "sync", workspace.runtime / "legacy-sync" / key)
+                if not any(previous.iterdir()):
+                    previous.rmdir()
+        for kind in ("merge", "Removed", "support", "xml"):
+            migrate_folder(legacy / kind, artifacts / kind)
+        remove_empty_service(legacy)
+    for old in (workspace.home / "support" / root_key(root)).glob("*.bin"):
+        target = checked(artifacts / "support" / old.name)
+        if not target.exists() and re.fullmatch(r"[a-f0-9]{64}\.bin", old.name):
+            data = checked(old).read_bytes()
+            if sha256(data).hexdigest() == old.stem:
+                atomic_write(target, data)
+    return folder
+
+
+def registry_path(entry):
+    key = entry["storageId"]
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
+        raise ValueError("Неверный идентификатор хранилища рабочей области")
+    return checked(local_dir(Path(entry["workspacePath"])) / key / "workspace.json")
+
+
+def load_registry(index):
+    entry = json.loads(index.read_text("utf8"))
+    if "storageId" not in entry:
+        return index, entry
+    file = registry_path(entry)
+    try:
+        old = Path(entry["workspacePath"]) / ".build" / "BetterTools" / entry["storageId"] / "workspace.json"
+        current = file if file.exists() else checked(old)
+        state = json.loads(current.read_text("utf8"))
+    except FileNotFoundError:
+        # Recover the registry snapshot if settings were removed.
+        del entry["storageId"]
+        return file, entry
+    if state["workspacePath"] != entry["workspacePath"]:
+        raise ValueError("Корень рабочей области изменён")
+    return file, state
+
+
+def _initial_registry(root, state):
+    """An older reader could create an empty area or auto-attach a directly opened dump."""
+    projects = state["projects"]
+    return (state.get("revision") == 0 and not state.get("apps") and not state.get("defaults")
+            and (not projects or (len(projects) == 1 and projects[0]["id"] == "main"
+                                  and Path(projects[0]["path"]) == root)))
+
+
+def _local_registry(root, key):
+    file = registry_path(dict(workspacePath=str(root), storageId=key))
+    source = file if file.exists() else checked(root / ".build" / "BetterTools" / key / "workspace.json")
+    if not source.is_file():
+        return None
+    state = json.loads(source.read_text("utf8"))
+    if not isinstance(state, dict) or not isinstance(state.get("workspacePath"), str):
+        raise ValueError(f"Неверный реестр рабочей области: {source}")
+    if Path(state["workspacePath"]) != root:
+        return None
+    if (not isinstance(state.get("projects"), list) or not isinstance(state.get("apps"), list)
+            or not isinstance(state.get("defaults"), dict) or type(state.get("revision")) is not int
+            or any(not isinstance(p, dict) or not isinstance(p.get("id"), str)
+                   or not isinstance(p.get("path"), str) or not Path(p["path"]).is_absolute()
+                   for p in state["projects"])):
+        raise ValueError(f"Повреждены настройки рабочей области: {source}")
+    return file, state
+
+
+def open_registry(index, root):
+    """Resolve one local identity even when the starter switched profiles."""
+    folder = local_dir(root)
+    marker = checked(folder / "workspace-id.json")
+    if marker.exists():
+        entry = json.loads(marker.read_text("utf8"))
+        if not isinstance(entry, dict) or not isinstance(entry.get("workspacePath"), str) or "storageId" not in entry:
+            raise ValueError(f"Повреждён идентификатор рабочей области: {marker}")
+        if Path(entry["workspacePath"]) != root:
+            raise ValueError(f"Путь в настройках рабочей области не совпадает с открытой папкой: {marker}")
+        current = _local_registry(root, entry["storageId"])
+        if current:
+            return current
+        if not index.is_file() or json.loads(index.read_text("utf8")).get("storageId") != entry["storageId"]:
+            raise ValueError(f"Не найден реестр рабочей области: {registry_path(entry)}")
+        return load_registry(index)
+
+    indexed = load_registry(index) if index.is_file() else None
+    if indexed and (indexed[0] == index or not _initial_registry(root, indexed[1])):
+        return indexed
+
+    # Only migrate the private layout created by Better Tools. Never scan attached sources.
+    candidates = {}
+    for base in (folder, checked(root / ".build" / "BetterTools")):
+        ignore = checked(base / ".gitignore")
+        if not ignore.is_file() or ignore.read_bytes() not in (b"*\n", b"*\r\n"):
+            continue
+        for child in base.iterdir():
+            if child.name in candidates or not re.fullmatch(r"[a-f0-9]{32}", child.name):
+                continue
+            candidate = _local_registry(root, child.name)
+            if candidate:
+                candidates[child.name] = candidate
+    configured = [c for c in candidates.values() if not _initial_registry(root, c[1])]
+    if len(configured) > 1:
+        raise ValueError(f"Найдено несколько настроенных рабочих областей. Откройте нужный исходный профиль: {root}")
+    if configured:
+        return configured[0]
+    if indexed or not candidates:
+        return indexed
+    return min(candidates.values(), key=lambda c: (not c[0].exists(), c[0].parent.name))
+
+
+def publish_registry(index, root, file, state):
+    """The profile is a recovery copy. Never move or rewrite an adopted registry."""
+    marker = checked(local_dir(root) / "workspace-id.json")
+    identity = dict(workspacePath=str(root), storageId=file.parent.name)
+    previous = json.loads(index.read_text("utf8")) if index.exists() else None
+    if previous and previous.get("storageId") != identity["storageId"]:
+        # Preserve any previous profile mapping, including a second configured registry.
+        history = index.parent.parent / "legacy" / "workspaces"
+        backup = history / (index.stem + "." + uuid4().hex + ".json")
+        atomic_write(backup, index.read_bytes())
+    if not marker.exists():
+        write_json(marker, identity)
+    entry = dict(state, **identity)
+    if previous != entry:
+        write_json(index, entry)
+
+
+def initialize_registry(index, root, state):
+    """Publish the new location only after all local files have been written."""
+    home = index.parent.parent
+    entry = dict(state, workspacePath=str(root), storageId=uuid4().hex)
+    file = registry_path(entry)
+    file.parent.mkdir()
+    write_json(file, state)
+    for directory, name in (("tabs", "tabs.json"), ("layouts", "layout.json")):
+        old = home / directory / index.name
+        if old.is_file():
+            atomic_write(file.with_name(name), old.read_bytes())
+    if index.exists():
+        backup = home / "legacy" / "workspaces" / index.name
+        if not backup.exists():
+            atomic_write(backup, index.read_bytes())
+    write_json(index, entry)
+    return file
+
+
+def save_registry(index, file, state, previous):
+    write_json(file, state)
+    try:
+        write_json(index, dict(state, storageId=file.parent.name))
+    except (OSError, ValueError):
+        write_json(file, previous)
+        raise

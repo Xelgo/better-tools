@@ -1,0 +1,152 @@
+/* Metadata data page. The existing outline stays the source of selection and move actions. */
+#work:has(> #structure.objectData) {container-type:inline-size}
+#structure.objectData {
+  flex-direction:row;
+  overflow:hidden;
+  padding:6px;
+  --fieldsBg:color-mix(in srgb,var(--line) 62%,var(--bg));
+  --fieldsBorder:color-mix(in srgb,var(--line) 74%,var(--muted));
+  font-size:var(--control);
+}
+.objectData #elementsPane {
+  flex:0 0 clamp(238px,var(--fieldsWidth,min(62%,max(47%,100% - 420px))),calc(100% - 283px));
+}
+#objectOtherFields,.fieldsArea {
+  display:flex;
+  flex-direction:column;
+  flex:1;
+  overflow:hidden;
+  min-width:0;
+  min-height:0;
+}
+#standardArea {flex:0 0 clamp(65px,var(--standardHeight,55%),calc(100% - 71px))}
+#objectOtherFields .folded {flex:0 0 30px}
+#objectOtherFields:has(.folded) .fieldsArea:not(.folded) {flex:1}
+.fieldsArea.folded > div {display:none}
+.fieldsTitle[aria-expanded=false] svg {transform:rotate(-90deg)}
+.fieldsHandle {
+  flex:0 0 8px;
+  cursor:col-resize;
+  touch-action:none;
+  background:linear-gradient(to right,transparent 3px,var(--line) 3px 5px,transparent 5px);
+}
+#commonDivider {
+  cursor:row-resize;
+  background:linear-gradient(to bottom,transparent 3px,var(--line) 3px 5px,transparent 5px);
+}
+.fieldsHandle:hover,.fieldsHandle:focus-visible,#commonDivider:hover,#commonDivider:focus-visible {
+  background:var(--active);
+  outline:1px solid var(--accent);
+  outline-offset:-3px;
+}
+.objectData .outlineBar,.fieldsTitle {
+  border-radius:0;
+  background:var(--fieldsBg);
+  color:var(--fg);
+  min-height:30px;
+  flex:none;
+  padding:2px 5px;
+  gap:3px;
+  border:0;
+  font-size:var(--control);
+}
+.fieldsTitle {font-weight:600}
+.fieldsTitle span {display:flex}
+.fieldsTitle svg,.objectData .outlineBar svg {width:14px;height:14px}
+.objectData .outlineBar button {padding:4px;border-radius:2px}
+.objectData .outlineBar button[aria-pressed=true] {color:var(--accent);background:var(--bg)}
+.objectData .outlineBar input {flex:1;max-width:180px;min-width:45px;padding:1px 5px;border-radius:2px}
+.objectData .outlineBar b {display:block}
+.objectData #outline,#standardTree,#commonList {
+  margin:3px 2px 1px;
+  border:1px solid var(--fieldsBorder);
+  flex:1;
+  min-height:0;
+  overflow:auto;
+  scrollbar-width:thin;
+}
+.objectData #outline,#standardTree {padding:2px 0}
+.objectData .fieldLine {
+  display:flex;
+  align-items:center;
+  padding-left:calc(3px + var(--indent,0)*17px);
+  min-width:max-content;
+  line-height:1.2;
+}
+.objectData .fieldLine:hover,#commonList tbody tr:hover {background:var(--hover)}
+.objectData :is(#outline,#standardTree) .fieldLine button {
+  padding:1px 4px;
+  height:21px;
+  gap:5px;
+  width:auto;
+  text-align:left;
+  color:var(--fg);
+  border:0;
+  font-size:inherit;
+  border-radius:0;
+}
+.objectData :is(#outline,#standardTree) .fieldLine :is(i,button.fieldArrow) {
+  flex:0 0 17px;
+  padding:0;
+  justify-content:center;
+}
+.objectData :is(#outline,#standardTree) .fieldLine button[aria-expanded] {padding-left:1px;gap:3px}
+.objectData :is(#outline,#standardTree) .fieldLine .part.picked {
+  color:var(--accent);
+  background:var(--active);
+  box-shadow:inset 2px 0 var(--accent);
+}
+.objectData :is(#outline,#standardTree) .fieldLine .part.modified {box-shadow:inset 3px 0 var(--dirty)}
+.objectData :is(#outline,#standardTree) .fieldLine svg,#commonList svg {
+  width:14px;
+  height:14px;
+  color:var(--accent);
+}
+.objectData :is(#outline,#standardTree) button[aria-expanded] svg:first-child {color:var(--muted)}
+.objectData .fieldEmpty,.objectData p {margin:4px 9px;color:var(--muted);font-size:var(--caption)}
+.objectData .fieldEmpty {padding-left:31px}
+#commonList table {
+  table-layout:fixed;
+  border-spacing:0;
+  width:100%;
+  min-width:270px;
+  font-size:var(--caption);
+}
+#commonList th,#commonList td {
+  text-align:left;
+  padding:2px 6px;
+  border-right:1px solid var(--line);
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  overflow:hidden;
+  height:21px;
+}
+#commonList th {
+  background:var(--sidebg);
+  position:sticky;
+  top:0;
+  font-weight:500;
+  border-bottom:1px solid var(--line);
+  height:25px;
+}
+#commonList th:first-child {width:40%}
+#commonList th:nth-child(2) {width:105px}
+#commonList {container-type:inline-size}
+#commonList th {white-space:normal;overflow-wrap:break-word}
+@container (width < 386px) {
+  #commonList th:nth-child(2) {width:27%}
+  #commonList th {white-space:nowrap}
+  #commonList td,#commonList th {padding-inline:3px}
+}
+#commonList td:first-child {padding:0 2px}
+#commonList button {padding:2px;gap:4px;max-width:100%;color:var(--fg);border-radius:0}
+#commonList button span {overflow:hidden;text-overflow:ellipsis}
+#commonList button:hover {color:var(--accent)}
+@container (width < 570px) {
+  #structure.objectData {flex-direction:column;gap:6px;padding:4px}
+  .objectData #elementsPane {flex:0 0 42%}
+  #fieldsDivider {display:none}
+}
+@container (width < 285px) {
+  .objectData .outlineBar b {display:none}
+}

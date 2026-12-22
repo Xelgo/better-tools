@@ -1,0 +1,437 @@
+(() => {
+  const lineHeight = 20;
+  const labels = {
+    preferLeft: "Приоритет слева",
+    preferRight: "Приоритет справа",
+    manual: "Ручное",
+  };
+  const guarded =
+    /^\s*#\s*(?:Если|If|Иначе|Else|КонецЕсли|EndIf|Вставка|Удаление|Insert|Delete)(?=\s|$)/i;
+  const endMethod =
+    /^\s*(?:КонецПроцедуры|EndProcedure|КонецФункции|EndFunction)\s*;?\s*(?:\/\/.*)?$/i;
+
+  // A routine moves with its annotations. Never detach it from a conditional
+  // compilation branch or insert it after executable module initialization.
+  function routines(model) {
+    const lines = model.getLinesContent(),
+      methods = [],
+      names = new Set();
+    let insert = 0,
+      cursor = 0;
+    const unsafe = () => {
+      throw new Error(
+        "Есть условные, повторяющиеся или неполные методы. Используйте ручное объединение.",
+      );
+    };
+    for (const method of bslOutline(model).methods) {
+      if (method.kind === "Область") continue;
+      const key = method.name.toLowerCase();
+      let start = method.line - 1,
+        end = start;
+      if (names.has(key) || start < cursor) unsafe();
+      while (start > cursor && /^\s*(?:&|\/\/)/.test(lines[start - 1])) start--;
+      if (lines.slice(cursor, start).some((line) => guarded.test(line))) unsafe();
+      while (end < lines.length && !endMethod.test(lines[end])) end++;
+      if (end === lines.length) unsafe();
+      names.add(key);
+      methods.push({ key, text: lines.slice(start, end + 1).join("\n") });
+      cursor = insert = end + 1;
+    }
+    if (!methods.length) {
+      while (
+        insert < lines.length &&
+        /^\s*(?:$|\/\/|(?:Перем|Var)\s+.*;\s*(?:\/\/.*)?$)/i.test(lines[insert])
+      )
+        insert++;
+      if (
+        insert < lines.length &&
+        (/^\s*(?:Перем|Var)\s/i.test(lines[insert]) || guarded.test(lines[insert]))
+      )
+        unsafe();
+    }
+    return { lines, methods, names, insert };
+  }
+
+  function prefer(main, secondary) {
+    const { lines, names, insert } = routines(main);
+    const extra = routines(secondary).methods.filter((m) => !names.has(m.key));
+    if (!extra.length) return lines.join("\n");
+    const before = lines.slice(0, insert).join("\n");
+    const after = lines.slice(insert).join("\n");
+    return (
+      (before ? before + "\n\n" : "") +
+      extra.map((m) => m.text).join("\n\n") +
+      (after ? "\n" + (after.startsWith("\n") ? "" : "\n") + after : "\n")
+    );
+  }
+
+  const dialog = document.createElement("dialog");
+  dialog.id = "moduleMerge";
+  dialog.setAttribute("aria-labelledby", "moduleTitle");
+  dialog.innerHTML =
+    '<div class="mergeBar">' +
+    icon("git-merge") +
+    '<b id="moduleTitle">Объединение модуля</b><span id="modulePath"></span><div class="fill"></div>' +
+    '<button id="moduleClose" title="Закрыть без изменений">' +
+    icon("x") +
+    "</button></div>" +
+    '<div class="mergeBar moduleTools"><select id="moduleMode" aria-label="Способ объединения">' +
+    '<option value="skip">Не объединять</option><option value="right">Взять справа</option>' +
+    '<option value="preferLeft">Объединить с приоритетом главного источника</option>' +
+    '<option value="preferRight">Объединить с приоритетом второго источника</option>' +
+    '<option value="manual">Ручное объединение</option></select><div class="fill"></div>' +
+    '<button id="modulePrev" title="Предыдущее различие">' +
+    icon("chevron-up") +
+    "</button>" +
+    '<span id="moduleCounter" role="status"></span>' +
+    '<button id="moduleNext" title="Следующее различие">' +
+    icon("chevron-down") +
+    "</button>" +
+    '<button id="moduleTakeLeft" title="Перенести выделенный блок слева в результат">Взять слева ' +
+    icon("arrow-right") +
+    "</button>" +
+    '<button id="moduleTakeRight" title="Перенести выделенный блок справа в результат">' +
+    icon("arrow-left") +
+    " Взять справа</button></div>" +
+    '<div class="moduleColumns"><div><b>Рабочий каталог</b><div id="moduleLeft"></div></div>' +
+    '<div class="moduleMiddle"><b>' +
+    nodeIcon("bsl") +
+    " Результат объединения</b>" +
+    '<aside id="moduleLeftArrows"></aside><div id="moduleResult"></div><aside id="moduleRightArrows"></aside></div>' +
+    '<div><b id="moduleSource"></b><div id="moduleRight"></div></div></div>' +
+    '<div class="mergeBar"><span id="moduleHint"></span><div class="fill"></div>' +
+    '<button id="moduleCancel">Отмена</button><button id="moduleOK">ОК</button></div>';
+  document.body.append(dialog);
+
+  window.openModuleMerge = ({ pair, row, source, mode, draft, accept }) => {
+    const select = $("moduleMode"),
+      hint = $("moduleHint"),
+      ok = $("moduleOK");
+    const locked = row.locked,
+      removing = row.kind === "remove",
+      writable = !locked && !removing && !row.exact;
+    $("modulePath").textContent = $("modulePath").title = row.path.join(" › ");
+    $("moduleSource").textContent = $("moduleSource").title = source;
+    select.disabled = locked;
+    for (const opt of select.options) opt.disabled = !writable && !!labels[opt.value];
+    select.value = mode;
+    ok.hidden = locked;
+    $("moduleCancel").textContent = locked ? "Закрыть" : "Отмена";
+    const left = pair.left.replace(/\r\n?/g, "\n"),
+      right = pair.right.replace(/\r\n?/g, "\n");
+    const initial = mode === "skip" ? left : (draft?.text ?? right);
+    dialog.showModal();
+    const editors = ["moduleLeft", "moduleResult", "moduleRight"].map((id, i) =>
+      monaco.editor.create($(id), {
+        value: [left, initial, right][i],
+        language: "bsl",
+        readOnly: i !== 1 || !writable,
+        ariaLabel: $(id).parentElement.firstElementChild.textContent,
+        automaticLayout: true,
+        minimap: { enabled: false },
+        folding: false,
+        lineNumbersMinChars: 3,
+        fontSize: 13,
+        lineHeight,
+        scrollBeyondLastLine: false,
+        smoothScrolling: false,
+        stickyScroll: { enabled: false },
+        renderLineHighlight: i === 1 ? "gutter" : "none",
+        wordWrap: "off",
+        renderWhitespace: "none",
+        overviewRulerLanes: 0,
+        scrollbar: {
+          alwaysConsumeMouseWheel: true,
+          verticalScrollbarSize: 10,
+          horizontalScrollbarSize: 10,
+        },
+      }),
+    );
+    const [project, result, incoming] = editors,
+      models = editors.map((e) => e.getModel());
+    const center = models[1],
+      worker = new Worker("moduleDiff.js");
+    const marks = editors.map((e) => e.createDecorationsCollection());
+    const zones = [[], [], []];
+    let blocks = [],
+      active = 0,
+      syncing = false,
+      switching = false,
+      ready = false;
+    let manual = draft?.mode === "manual" ? draft.text : undefined;
+    let first = true,
+      timer,
+      anchor = 0;
+    function explain() {
+      hint.textContent = locked
+        ? "Только просмотр. Изменение модуля запрещено правилами поддержки."
+        : row.exact && !removing
+          ? "Модуль на поддержке можно принять из базы целиком или оставить версию проекта."
+          : removing
+            ? mode === "right"
+              ? "Файл будет удалён при применении изменений."
+              : "В правом источнике модуля нет. Файл останется в проекте."
+            : mode.startsWith("prefer")
+              ? "Одноимённые методы и код вне методов берутся " +
+                (mode === "preferLeft" ? "слева" : "справа") +
+                ". Уникальные методы сохраняются с обеих сторон."
+              : mode === "right"
+                ? "Весь модуль будет взят из правого источника."
+                : mode === "manual"
+                  ? "ОК сохранит результат для применения к проекту."
+                  : "Измените текст в центре или перенесите выделенный блок стрелками.";
+    }
+    function controls() {
+      const block = blocks[active];
+      $("moduleCounter").textContent = !ready
+        ? "Сравнение…"
+        : block
+          ? "Различие " + (active + 1) + " из " + blocks.length
+          : "Нет различий";
+      $("moduleNext").disabled = $("modulePrev").disabled = !ready || blocks.length < 2;
+      $("moduleTakeLeft").disabled = !ready || !writable || !block?.changed[0];
+      $("moduleTakeRight").disabled = !ready || !writable || !block?.changed[2];
+    }
+    const gutters = [$("moduleLeftArrows"), $("moduleRightArrows")];
+    function positionArrows() {
+      if (!writable || !ready) return;
+      const top = result.getScrollTop(),
+        bottom = top + result.getLayoutInfo().height;
+      let lo = 0,
+        hi = blocks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if ((blocks[mid].visual + blocks[mid].height) * lineHeight <= top) lo = mid + 1;
+        else hi = mid;
+      }
+      for (const [n, gutter] of gutters.entries()) {
+        const col = n * 2;
+        let count = 0;
+        for (let i = lo; i < blocks.length && blocks[i].visual * lineHeight < bottom; i++) {
+          const b = blocks[i];
+          if (!b.changed[col]) continue;
+          let button = gutter.children[count++];
+          if (!button) {
+            button = document.createElement("button");
+            button.innerHTML = icon(col ? "arrow-left" : "arrow-right");
+            button.onclick = () => {
+              navigate(Number(button.dataset.index), false);
+              transfer(col);
+            };
+            gutter.append(button);
+          }
+          button.dataset.index = String(i);
+          button.title = (col ? "Взять справа" : "Взять слева") + " · Различие " + (i + 1);
+          button.classList.toggle("picked", i === active);
+          button.style.top = Math.max(0, b.visual * lineHeight - top) + "px";
+        }
+        while (gutter.children.length > count) gutter.lastChild.remove();
+      }
+    }
+    function highlight() {
+      for (const [col, mark] of marks.entries()) {
+        const decorations = [];
+        for (const [i, b] of blocks.entries()) {
+          const start = b.starts[col],
+            count = b.counts[col];
+          if (count && (b.changed[col] || active === i))
+            decorations.push({
+              range: new monaco.Range(start + 1, 1, start + count, 1),
+              options: {
+                isWholeLine: true,
+                className:
+                  (b.changed[col] ? "moduleChanged " : "") + (active === i ? "moduleCurrent" : ""),
+              },
+            });
+        }
+        mark.set(decorations);
+        for (const { node, i } of zones[col]) node.classList.toggle("moduleCurrent", i === active);
+      }
+      positionArrows();
+      controls();
+    }
+    function navigate(index, scroll = true) {
+      if (!ready || !blocks.length) return;
+      active = (index + blocks.length) % blocks.length;
+      highlight();
+      if (scroll) {
+        const top = Math.max(
+          0,
+          blocks[active].visual * lineHeight - Math.floor(result.getLayoutInfo().height / 3),
+        );
+        for (const ed of editors) ed.setScrollTop(top);
+      }
+    }
+    for (const [col, ed] of editors.entries()) {
+      ed.addCommand(
+        monaco.KeyCode.Escape,
+        dispose,
+        "!findWidgetVisible && !suggestWidgetVisible && !inSnippetMode && !renameInputVisible && !parameterHintsVisible && !editorHasMultipleSelections",
+      );
+      ed.onDidScrollChange((e) => {
+        if (syncing) return;
+        syncing = true;
+        for (const other of editors)
+          if (ed !== other) {
+            if (e.scrollTopChanged) other.setScrollTop(e.scrollTop);
+            if (e.scrollLeftChanged) other.setScrollLeft(e.scrollLeft);
+          }
+        syncing = false;
+        if (e.scrollTopChanged) positionArrows();
+      });
+      ed.onMouseDown((e) => {
+        const line = e.target.position?.lineNumber;
+        const index = blocks.findIndex(
+          (b) => line > b.starts[col] && line <= b.starts[col] + b.counts[col],
+        );
+        if (index >= 0) navigate(index, false);
+      });
+    }
+    result.onDidLayoutChange(() => positionArrows());
+    function compute() {
+      const data = { version: center.getVersionId(), center: center.getLinesContent() };
+      if (first) {
+        data.left = models[0].getLinesContent();
+        data.right = models[2].getLinesContent();
+      }
+      worker.postMessage(data);
+    }
+    worker.onmessage = ({ data }) => {
+      if (data.version !== center.getVersionId() || !dialog.open) return;
+      blocks = data.blocks;
+      active = 0;
+      syncing = true;
+      for (const [col, ed] of editors.entries())
+        ed.changeViewZones((access) => {
+          for (const z of zones[col]) access.removeZone(z.id);
+          zones[col] = [];
+          for (const [i, b] of blocks.entries()) {
+            if (b.starts[1] <= anchor) active = i;
+            const gap = b.height - b.counts[col];
+            if (!gap) continue;
+            const node = document.createElement("div");
+            node.className = "moduleGap";
+            const id = access.addZone({
+              afterLineNumber: b.starts[col] + b.counts[col],
+              heightInLines: gap,
+              domNode: node,
+            });
+            zones[col].push({ id, node, i });
+          }
+        });
+      for (const ed of editors) ed.setScrollTop(result.getScrollTop());
+      syncing = false;
+      ready = true;
+      if (first && blocks.length) navigate(0);
+      else highlight();
+      first = false;
+    };
+    worker.onerror = () => {
+      $("moduleCounter").textContent = "Ошибка сравнения";
+    };
+    result.onDidChangeModelContent(() => {
+      if (!switching) {
+        select.value = mode = "manual";
+        explain();
+      }
+      ready = false;
+      for (const gutter of gutters) gutter.replaceChildren();
+      controls();
+      anchor = blocks[active]?.starts[1] || 0;
+      clearTimeout(timer);
+      timer = setTimeout(compute, 100);
+    });
+    function replace(value, range = center.getFullModelRange()) {
+      result.pushUndoStop();
+      result.executeEdits("module-merge", [{ range, text: value }]);
+      result.pushUndoStop();
+    }
+    function transfer(col) {
+      const block = blocks[active];
+      if (!ready || !writable || !block?.changed[col]) return;
+      const start = block.starts[1],
+        end = start + block.counts[1],
+        from = block.starts[col];
+      const part = models[col].getLinesContent().slice(from, from + block.counts[col]);
+      // At EOF the newline preceding the block belongs to the edit.
+      const last = center.getLineCount(),
+        eof = end === last;
+      const before = eof && start > 0;
+      const range = new monaco.Range(
+        before ? start : start + 1,
+        before ? center.getLineMaxColumn(start) : 1,
+        eof ? last : end + 1,
+        eof ? center.getLineMaxColumn(last) : 1,
+      );
+      const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+      replace(text, range);
+      result.setPosition({ lineNumber: Math.min(start + 1, center.getLineCount()), column: 1 });
+      result.focus();
+    }
+    select.onchange = () => {
+      const choice = select.value;
+      try {
+        if (mode === "manual") manual = center.getValue(monaco.editor.EndOfLinePreference.LF);
+        const value =
+          choice === "right"
+            ? right
+            : choice === "skip"
+              ? left
+              : choice === "preferLeft"
+                ? prefer(project.getModel(), incoming.getModel())
+                : choice === "preferRight"
+                  ? prefer(incoming.getModel(), project.getModel())
+                  : (manual ?? center.getValue());
+        switching = true;
+        if (!writable) center.setValue(value);
+        else replace(value);
+        mode = choice;
+        explain();
+        if (mode === "manual") result.focus();
+      } catch (e) {
+        select.value = mode;
+        hint.textContent = e.message;
+      } finally {
+        switching = false;
+      }
+    };
+    $("moduleNext").onclick = () => navigate(active + 1);
+    $("modulePrev").onclick = () => navigate(active - 1);
+    $("moduleTakeLeft").onclick = () => transfer(0);
+    $("moduleTakeRight").onclick = () => transfer(2);
+    ok.onclick = () => {
+      if (locked) return;
+      accept({
+        mode,
+        label: labels[mode],
+        text: labels[mode] ? center.getValue(monaco.editor.EndOfLinePreference.LF) : undefined,
+      });
+      dispose();
+    };
+    $("moduleClose").onclick = $("moduleCancel").onclick = dispose;
+    dialog.onkeydown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
+        e.preventDefault();
+        if (!locked) ok.click();
+      }
+    };
+    function dispose() {
+      ready = false;
+      clearTimeout(timer);
+      worker.terminate();
+      for (const gutter of gutters) gutter.replaceChildren();
+      for (const ed of editors) ed.dispose();
+      for (const model of models) model.dispose();
+      for (const button of dialog.querySelectorAll("button")) button.onclick = null;
+      select.onchange = dialog.onkeydown = dialog.oncancel = null;
+      dialog.close();
+    }
+    dialog.oncancel = (event) => {
+      event.preventDefault();
+      dispose();
+    };
+    explain();
+    controls();
+    compute();
+  };
+})();

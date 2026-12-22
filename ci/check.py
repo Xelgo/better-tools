@@ -1,0 +1,90 @@
+"""Run from the checkout root after installing ci/requirements.txt, c8 and Chromium."""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess
+import sys
+
+IDE = Path("ZCode/packages/desktop/one-c")
+PYTHON = sys.executable
+REPORTS = Path("reports")
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def check_script(path):
+    run("node", "--check", path)
+
+
+def main():
+    REPORTS.mkdir(exist_ok=True)
+    run(
+        PYTHON,
+        "-m",
+        "ruff",
+        "check",
+        "--select",
+        "E9,F",
+        "--extension",
+        "pyw:python",
+        IDE,
+        "ci",
+        "tests/ide",
+        "launcher.pyw",
+        *Path().glob("check*.py"),
+    )
+    scripts = [
+        *IDE.glob("*.mjs"),
+        *IDE.glob("*.cjs"),
+        *(IDE / "web").glob("*.js"),
+        *Path("starter").glob("*.js"),
+        *Path("starter").glob("*.cjs"),
+        *Path().glob("check*.cjs"),
+    ]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(check_script, scripts))
+    print(f"Checked {len(scripts)} JavaScript files", flush=True)
+
+    # Use a fresh browser profile and overwrite the one V8 report on every run.
+    (REPORTS / "v8/coverage-browser.json").unlink(missing_ok=True)
+    run(
+        PYTHON,
+        "-m",
+        "coverage",
+        "run",
+        "-m",
+        "unittest",
+        "discover",
+        "-v",
+        "-s",
+        "tests/ide",
+    )
+    run(PYTHON, "-m", "coverage", "run", "--append", "check_storage.py")
+    run(PYTHON, "-m", "coverage", "xml")
+    run(PYTHON, "-m", "coverage", "report", "--fail-under=27")
+    run(
+        "node",
+        "ci/node_modules/c8/bin/c8.js",
+        "report",
+        "--temp-directory",
+        "reports/v8",
+        "--reports-dir",
+        "reports",
+        "--reporter",
+        "lcovonly",
+        "--reporter",
+        "text-summary",
+        "--include",
+        f"{IDE.as_posix()}/web/*.js",
+        "--check-coverage",
+        "--lines",
+        "30",
+    )
+    if not (REPORTS / "lcov.info").stat().st_size:
+        raise RuntimeError("Browser coverage is missing")
+
+
+if __name__ == "__main__":
+    main()

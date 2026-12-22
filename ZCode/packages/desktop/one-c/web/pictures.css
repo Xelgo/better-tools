@@ -1,0 +1,76 @@
+.picturePage {
+  max-width: 700px;
+  margin-inline: auto;
+}
+.picturePage .property {grid-template-columns: minmax(0, 34%) minmax(0, 1fr)}
+.picturePage .property:has(input[type=checkbox]) {
+  display: flex;
+  gap: 8px;
+}
+.picturePage input[type=checkbox] {order: -1; accent-color: var(--accent)}
+.picturePage .objectLink {border: 0}
+.picturePage .objectLink small {display: none}
+.pictureBox {
+  padding: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(212px, 40%);
+  gap: 14px;
+}
+.pictureDisplay {min-width: 0}
+.pictureStage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  height: clamp(236px, 46cqw, 340px);
+  border: 1px dashed var(--muted);
+  color: var(--muted);
+  background: var(--sidebg);
+  border-radius: 5px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.pictureStage svg {width: 38px; height: 38px; stroke-width: 1.25}
+.pictureStage:has(#picturePreview) {
+  border: 1px solid var(--line);
+  background: repeating-conic-gradient(var(--line) 0 25%, var(--sidebg) 0 50%) 0 0 / 18px 18px;
+}
+.pictureStage.picking {cursor: crosshair}
+.pictureStage.picking #picturePreview {image-rendering: pixelated}
+.pictureStage:is(.picking,.over,:focus-visible) {outline: 2px solid var(--accent)}
+#picturePreview {max-width: 100%; max-height: 100%; width: auto; height: auto; flex: none}
+#pictureInfo {padding-block: 5px; color: var(--muted); overflow-wrap: anywhere}
+.pictureActions {display: flex; flex-direction: column; gap: 6px}
+.pictureBox button, .pictureTools select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--sidebg);
+  border: 1px solid var(--line);
+  padding: 7px 9px;
+  border-radius: 4px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pictureBox button svg {color: var(--muted)}
+.pictureBox button:disabled {opacity: .5; cursor: default}
+.pictureBox button:enabled:hover {background: var(--hover); border-color: var(--muted)}
+.pictureBox button:is([aria-expanded=true],[aria-pressed=true]) {background: var(--active); border-color: var(--accent)}
+.pictureBox button:is([aria-expanded=true],[aria-pressed=true]) svg {color: var(--accent)}
+#pictureChoose:enabled {background: var(--accent); color: var(--bg); border-color: var(--accent)}
+#pictureChoose:enabled svg {color: inherit}
+#pictureChoose:enabled:hover {filter: brightness(1.1)}
+#pictureTransparent, #pictureVariants {margin-top: 8px}
+.pictureSet {grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 10px}
+.pictureList, .pictureTools {display: flex; flex-wrap: wrap; gap: 6px}
+.pictureTools {margin-top: 8px}
+.pictureVariant img {width: 28px; height: 28px; object-fit: contain}
+@container (max-width: 465px) {
+  .pictureBox {grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 4px}
+  .pictureStage {height: 205px}
+  .picturePage .property {grid-template-columns: minmax(0, 1fr)}
+  .picturePage .property label {overflow-wrap: anywhere}
+  #pictureTransparent, #pictureVariants {margin-top: 2px}
+}

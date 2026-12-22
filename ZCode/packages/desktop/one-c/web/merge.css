@@ -1,0 +1,177 @@
+#mergeDialog {
+  width: min(1640px, 97vw);
+  height: 93vh;
+  padding: 0;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 18px 60px #13223d33;
+  font-size: var(--control);
+}
+#mergeDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+#mergeDialog::backdrop {
+  background: #081e354a;
+}
+.mergeBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+#mergeDialog input[type="search"],
+#mergeFilter {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 9px;
+}
+#mergeSearch {
+  width: min(28vw, 290px);
+}
+#mergeCount,
+#mergePage,
+#mergeFile,
+#mergeMessage {
+  color: var(--muted);
+}
+#mergeWarning,
+#mergeMessage:not(:empty) {
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+#mergeWarning {
+  background: color-mix(in srgb, orange 15%, var(--bg));
+}
+#mergeRows {
+  flex: 1;
+  overflow: auto;
+  min-height: 90px;
+  scrollbar-gutter: stable;
+}
+.mergeRow {
+  display: grid;
+  grid-template-columns: minmax(245px, 2fr) repeat(2, minmax(85px, 1fr)) 160px;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px;
+  gap: 10px;
+}
+.mergeHead {
+  background: var(--sidebg);
+  min-height: 33px;
+  border-block: 1px solid var(--line);
+}
+.mergeRow span,
+.mergeRow b,
+#mergeFile {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mergeLabel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+.mergeLabel button {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  gap: 5px;
+  padding: 3px;
+}
+.mergeLabel input {
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.mergeLabel svg {
+  color: var(--muted);
+  flex: none;
+}
+.mergeLabel small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mergeMode {
+  display: block;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
+}
+.mergeLabel .mergeConflict {
+  color: var(--tree-rose);
+  font-weight: 600;
+}
+.mergeRow.branch {
+  font-weight: 500;
+}
+.mergeRow.leaf {
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+.mergeRow.add {
+  background: color-mix(in srgb, var(--green) 12%, var(--bg));
+}
+.mergeRow.remove {
+  background: color-mix(in srgb, orange 14%, var(--bg));
+}
+.mergeRow.leaf > span:last-child {
+  color: var(--muted);
+}
+.mergeRow:has(input:checked) > span:last-child,
+#mergeSelected,
+#supplierCompare {
+  color: var(--accent);
+}
+#mergeRows .mergeRow:hover {
+  background: var(--hover);
+}
+#mergeRows .picked {
+  background: var(--active);
+}
+#mergePreview {
+  border-top: 1px solid var(--line);
+}
+#mergePreview .mergeBar {
+  padding-block: 3px;
+  flex-wrap: nowrap;
+}
+#mergeDiff {
+  height: min(37vh, 460px);
+}
+#mergeDialog > .mergeBar:last-child {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+#mergeApply,
+#mergeResume {
+  background: var(--accent);
+  color: var(--bg);
+  padding-inline: 12px;
+}
+#mergeApply:disabled {
+  opacity: 0.5;
+}
+#mergeDialog:has(#mergeResume:not([hidden])) #mergeApply {
+  color: var(--accent);
+  background: var(--sidebg);
+}
+@media (max-height: 620px) {
+  #mergeDiff {
+    height: 27vh;
+  }
+  #mergeDialog {
+    overflow: auto;
+  }
+}

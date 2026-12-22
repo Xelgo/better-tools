@@ -1,0 +1,508 @@
+window.gitTools = (() => {
+  let project,
+    snapshot,
+    requested,
+    sequence = 0,
+    writing = false;
+  const disabled = new Set(),
+    drafts = new Map();
+  const request = (op, data = {}) => projects.post({ project, op, ...data }, "git");
+  const path = () => $("gitPath").value.trim();
+  const ref = () =>
+    $("gitSource").value === "custom" ? $("gitRef").value.trim() : $("gitSource").value;
+  const options = (items) => items.map((value) => "<option>" + esc(value) + "</option>").join("");
+  // Git 比较占用中央编辑区，保留文档模型和未保存的修改。
+  function showComparison(show = true) {
+    const visible = show && !$("gitBar").hidden;
+    if ($("gitDiff").hidden === !visible) return;
+    $("gitDiff").hidden = !visible;
+    $("gitDiffTab").setAttribute("aria-pressed", String(visible));
+    refreshActions();
+    drawTabs();
+  }
+
+  function panel(id) {
+    if (id === "gitDiff") showComparison();
+    else panelDock.show(id);
+  }
+
+  $("gitDiffTab").onclick = () => showComparison();
+  $("gitShowChanges").onclick = () => {
+    panel("gitChanges");
+    $("gitWorking").focus();
+  };
+  $("gitShowHistory").onclick = () => {
+    panel("gitHistory");
+    $("gitSearch").focus();
+  };
+
+  function message(text, error = false) {
+    $("gitStatus").textContent = $("gitStatus").title = text;
+    $("gitStatus").classList.toggle("warning", error);
+    if (!snapshot) {
+      $("gitHintTitle").textContent = "Сравнение Git";
+      $("gitHintText").textContent = text;
+      $("gitShowChanges").hidden = $("gitShowHistory").hidden = true;
+    }
+    if (error) status(text, true);
+  }
+
+  const indexPanel = window.createGitIndex({
+    change: mutate,
+    inspect(file, staged) {
+      $("gitPath").value = file;
+      $("gitSource").value = staged ? ":staged" : ":index";
+      controls();
+      preview();
+    },
+  });
+
+  function controls() {
+    const ready = !!snapshot && !writing;
+    for (const id of [
+      "gitBranch",
+      "gitCreate",
+      "gitAction",
+      "gitCompare",
+      "gitRestore",
+      "gitCommit",
+      "gitPushHead",
+    ])
+      $(id).disabled = !ready;
+    indexPanel.controls(ready);
+    $("gitCommit").disabled = !ready || !snapshot.stagedChanges.length;
+    $("gitRestore").disabled =
+      !ready || !path() || ["file", ":staged"].includes($("gitSource").value);
+    $("gitConflict").hidden =
+      !ready ||
+      !snapshot.unstagedChanges.some((c) => c.isConflicted && c.workspaceRelativePath === path());
+    $("gitMessage").disabled = !ready;
+    const current = projects.nodes.find((n) => n.workspaceId === project);
+    $("gitConnect").hidden = !current || !!current.project.gitRoot;
+    $("gitConnect").disabled = !!current?.error || writing;
+    for (const option of $("gitAction").options) {
+      const op = option.value;
+      option.disabled = !ready ||
+        (["fetch", "pull"].includes(op) && !snapshot.remotes.length) ||
+        (["stashDrop", "stashApply"].includes(op) && !snapshot.stashes.length) ||
+        (op === "apply" && current?.project.kind === "external") ||
+        (op === "deleteBranch" && !snapshot.branches.some((branch) => !branch.isCurrent));
+    }
+    $("gitProject").disabled = writing;
+    $("gitRefresh").disabled = writing || !project;
+    $("gitRefresh").title = disabled.has(project) ? "Подключить Git" : "Обновить состояние Git";
+    $("gitRef").hidden = !["custom", "file"].includes($("gitSource").value);
+    $("gitRef").placeholder =
+      $("gitSource").value === "file" ? "Другой файл проекта" : "Ссылка или хеш";
+  }
+
+  function history() {
+    const term = $("gitSearch").value.toLowerCase();
+    $("gitCommits").innerHTML = (snapshot?.commits || [])
+      .filter((c) => [c.hash, c.subject, c.authorName].join(" ").toLowerCase().includes(term))
+      .map(
+        (c) =>
+          '<button data-hash="' +
+          c.hash +
+          '" title="' +
+          esc(
+            [
+              c.authorName,
+              c.authoredAtMs ? new Date(c.authoredAtMs).toLocaleString("ru") : "",
+              c.subject,
+            ].join(" · "),
+          ) +
+          '">' +
+          "<code>" +
+          c.hash.slice(0, 8) +
+          "</code><span>" +
+          esc(c.subject) +
+          "</span></button>",
+      )
+      .join("");
+  }
+
+  function render() {
+    $("gitBranch").replaceChildren();
+    indexPanel.render(snapshot, project);
+    $("gitSummary").textContent = "";
+    history();
+    if (snapshot) {
+      const { summary, branches, refs, unstagedChanges, stagedChanges, commits } = snapshot;
+      const changes = unstagedChanges.length || stagedChanges.length;
+      $("gitHintTitle").textContent = changes ? "Что сравнить?" : "Нет локальных изменений";
+      $("gitHintText").textContent = changes
+        ? commits.length
+          ? "Выберите файл в «Изменениях» или коммит в «Истории»."
+          : "Выберите файл в «Изменениях», чтобы увидеть его содержимое."
+        : commits.length
+          ? "Выберите коммит в «Истории», чтобы увидеть его изменения."
+          : "После первого коммита здесь можно будет посмотреть его изменения.";
+      $("gitShowChanges").hidden = false;
+      $("gitShowHistory").hidden = !commits.length;
+      $("gitSummary").textContent = $("gitSummary").title = summary.repoRoot;
+      $("gitBranch").innerHTML = options(branches.map((b) => b.name));
+      if (!branches.some((b) => b.isCurrent))
+        $("gitBranch").prepend(new Option(summary.branchName || "Вне ветки", ""));
+      $("gitBranch").selectedIndex = Math.max(
+        0,
+        branches.findIndex((b) => b.isCurrent),
+      );
+      $("gitRefs").innerHTML = options([
+        ...branches.map((b) => b.name),
+        ...refs,
+        ...snapshot.commits.map((c) => c.hash),
+      ]);
+      message(
+        (summary.trackingBranchName || "Без отслеживания") +
+          "  ↑ " +
+          summary.ahead +
+          "  ↓ " +
+          summary.behind,
+      );
+    }
+    controls();
+  }
+
+  async function refresh() {
+    const token = ++sequence;
+    snapshot = null;
+    $("gitPatch").textContent = "";
+    render();
+    if (!project) return message("Откройте проект 1С");
+    if (!$("gitConnect").hidden) return message("Проект ещё не подключён к Git.");
+    if (disabled.has(project))
+      return message("Git отключён. Нажмите «Обновить», чтобы подключить.");
+    message("Чтение репозитория…");
+    try {
+      const result = await request("status");
+      if (token !== sequence) return;
+      snapshot = result;
+      render();
+    } catch (e) {
+      if (token === sequence) message(e.message, true);
+    }
+  }
+
+  async function preview(hash) {
+    if (!snapshot || writing) return;
+    const token = ++sequence;
+    panel("gitDiff");
+    $("gitPatch").textContent = "Сравнение…";
+    try {
+      const untracked = snapshot.unstagedChanges.some(
+        (c) => c.isUntracked && c.workspaceRelativePath === path(),
+      );
+      const result = hash
+        ? await request("show", { ref: hash })
+        : ref() === ":staged" || (ref() === ":index" && untracked)
+          ? await request("fileDiff", { path: path(), staged: ref() === ":staged" })
+          : ref() === "file"
+            ? await request("compare", { path: path(), other: $("gitRef").value })
+            : await request("diff", { path: path(), ref: ref() });
+      if (token !== sequence) return;
+      // 先统一 Windows 换行，避免着色标签将 CR 和 LF 分开而多出空行。
+      const output = result.text?.replace(/\r\n/g, "\n") || "Нет различий";
+      $("gitPatch").innerHTML =
+        output.length > 500000
+          ? esc(output)
+          : output
+              .split("\n")
+              .map((line) => {
+                const color = line.startsWith("+")
+                  ? "added"
+                  : line.startsWith("-")
+                    ? "removed"
+                    : line.startsWith("@@")
+                      ? "hunk"
+                      : "";
+                return color ? '<span class="' + color + '">' + esc(line) + "</span>" : esc(line);
+              })
+              .join("\n");
+      $("gitPatch").scrollTo(0, 0);
+    } catch (e) {
+      if (token === sequence) $("gitPatch").textContent = e.message;
+    }
+  }
+
+  async function mutate(op, data = {}, question, onSuccess) {
+    if (!snapshot || writing) return;
+    if (question && !confirm(question + "\n" + snapshot.summary.repoRoot)) return;
+    const modifiesFiles = ![
+      "stage",
+      "stageProject",
+      "unstageProject",
+      "deleteBranch",
+      "unstage",
+      "commit",
+      "push",
+      "pushBranch",
+      "fetch",
+      "remoteAdd",
+      "stashDrop",
+    ].includes(op);
+    if (modifiesFiles && tabs.some((t) => t.dirty || t.saving))
+      return message("Сначала сохраните изменения в редакторе.", true);
+    writing = true;
+    ++sequence;
+    controls();
+    message("Выполняется операция Git…");
+    let error;
+    try {
+      const result = await request(op, { ...data, confirm: true });
+      onSuccess?.(result);
+      if (op === "commit") $("gitMessage").value = "";
+      if (modifiesFiles) $("reload").click();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      await refresh();
+      writing = false;
+      controls();
+    }
+    if (error) message(error, true);
+    return error;
+  }
+
+  const input = (id, label, value = "", list = "") =>
+    '<label class="wsField"><span>' +
+    label +
+    '</span><input required id="' +
+    id +
+    '" value="' +
+    esc(value) +
+    '" list="' +
+    list +
+    '"></label>';
+  const selectField = (id, label, values) =>
+    '<label class="wsField"><span>' +
+    label +
+    '</span><select required id="' +
+    id +
+    '">' +
+    options(values) +
+    "</select></label>";
+
+  async function action(op, title) {
+    if (!snapshot || writing) return;
+    if (op === "push" || op === "pushBranch") {
+      const current = project;
+      const info = await request("pushInfo");
+      if (project !== current || !snapshot || writing || $("wsDialog").open) return;
+      return window.openGitPush(info, snapshot.summary.repoRoot, async (operation, data) => {
+        if (project !== current || !snapshot || writing) throw Error("Обновите состояние Git.");
+        let offer;
+        const error = await mutate(operation, data, null, (result) => { offer = result.offer; });
+        if (error) throw Error(error);
+        if (offer) return offer;
+        message(operation === "remoteAdd"
+          ? "Добавлен удалённый репозиторий " + data.remote
+          : "HEAD отправлен в " + data.remote + "/" + data.branch);
+      });
+    }
+    const { summary, remotes, stashes } = snapshot;
+    if (op === "disconnect") {
+      disabled.add(project);
+      return refresh();
+    }
+    if (op === "sync") {
+      $("reload").click();
+      return refresh();
+    }
+    if (op === "patch") {
+      const result = await request("patch");
+      if (!result.text) return message("Нет изменений отслеживаемых файлов");
+      const link = document.createElement("a");
+      link.download = "changes.patch";
+      link.href = URL.createObjectURL(new Blob([result.text], { type: "text/plain" }));
+      link.click();
+      URL.revokeObjectURL(link.href);
+      return;
+    }
+    if (op === "ignore") return mutate(op, { path: path() }, title + " «" + path() + "»?");
+    let fields = "";
+    if (["fetch", "pull"].includes(op) && !remotes.length)
+      return message("Сначала добавьте удалённый репозиторий.", true);
+    if (["fetch", "pull"].includes(op)) {
+      fields += selectField("gitRemote", "Удалённый репозиторий", remotes);
+      if (op !== "fetch") fields += input("gitTarget", "Удалённая ветка", summary.branchName);
+    } else if (op === "remoteAdd") {
+      fields =
+        input("gitRemote", "Имя", "origin") + input("gitAddress", "HTTPS, SSH или локальная папка");
+    } else if (op === "deleteBranch" || op === "switch") {
+      const branches = snapshot.branches.filter((branch) => !branch.isCurrent).map((branch) => branch.name);
+      if (!branches.length) return message("Нет других локальных веток.");
+      fields = selectField("gitTarget", "Локальная ветка", branches);
+      if (op === "deleteBranch")
+        fields += "<p>Git проверит, что изменения ветки слиты. Принудительное удаление отключено.</p>";
+    } else if (op === "create") fields = input("gitTarget", "Название новой ветки");
+    else if (op === "apply")
+      fields = '<input id="gitUpload" required type="file" accept=".patch,.diff">';
+    else if (["stashApply", "stashDrop"].includes(op)) {
+      if (!stashes.length) return message("Нет сохранённых изменений");
+      fields = selectField("gitRevision", "Сохранённые изменения", stashes);
+    } else if (["merge", "rebase", "reset"].includes(op)) {
+      fields = input("gitRevision", "Ветка, метка или коммит", "", "gitRefs");
+      if (op === "reset")
+        fields +=
+          "<p>Ветка переместится на выбранный коммит. Индекс будет сброшен, рабочие файлы сохранятся.</p>";
+    } else return mutate(op, {}, title + " · " + summary.branchName + "?");
+    projects.modal(
+      title,
+      "<p>" + esc(summary.repoRoot) + "</p>" + fields,
+      "Выполнить",
+      async () => {
+        const data = {
+          remote: $("gitRemote")?.value,
+          branch: $("gitTarget")?.value,
+          address: $("gitAddress")?.value,
+          ref: $("gitRevision")?.value.split(" ")[0],
+        };
+        if (op === "apply") data.patch = await $("gitUpload").files[0].text();
+        await mutate(op, data);
+      },
+    );
+  }
+
+  async function open() {
+    if (writing) return;
+    const nodes = projects.nodes;
+    const target = requested;
+    requested = null;
+    const id = target?.id || project || active?.n?.workspaceId || selected?.workspaceId;
+    const next = nodes.find((n) => n.workspaceId === id) || nodes[0];
+    $("gitProject").replaceChildren(
+      ...nodes.map((n) => new Option(n.project.label, n.workspaceId)),
+    );
+    if (project !== next?.workspaceId) {
+      if (project) drafts.set(project, $("gitMessage").value);
+      project = next?.workspaceId;
+      $("gitMessage").value = drafts.get(project) || "";
+      $("gitSearch").value = $("gitPath").value = $("gitRef").value = "";
+      $("gitSource").value = "HEAD";
+    }
+    if (project) $("gitProject").value = project;
+    if (target?.path && project === target.id) {
+      $("gitPath").value = target.path.slice(next.project.prefix.length);
+      $("gitSource").value = "HEAD";
+    }
+    await refresh();
+    if (!target || project !== target.id || $("gitBar").hidden || !snapshot) return;
+    if (target.path) preview();
+    if (target.op === "history") panel("gitHistory");
+    else if (target.op === "commit") {
+      panel("gitChanges");
+      $("gitMessage").focus();
+    } else if (target.op === "stageProject") stageProject();
+    else if (target.op) await action(target.op, target.title);
+  }
+
+  function select(id, path, op, title) {
+    if (writing) return message("Дождитесь завершения операции Git.");
+    disabled.delete(id);
+    requested = { id, path, op, title };
+    if (!$("gitBar").hidden) open();
+    else panelDock.switchTo("git");
+  }
+
+  function stageProject() {
+    return indexPanel.stageProject("Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.");
+  }
+
+  async function commands(p) {
+    const caps = await request("capabilities", { project: p.id });
+    function command(op, label) {
+      const unavailable =
+        (["fetch", "pull"].includes(op) && !caps.remote) ||
+        (["stashDrop", "stashApply"].includes(op) && !caps.stash) ||
+        (["deleteBranch", "switch"].includes(op) && !caps.otherBranch) ||
+        (["stash", "merge", "rebase", "create"].includes(op) && !caps.committed);
+      return [label, "git-compare", () => select(p.id, null, op, label), unavailable];
+    }
+    const items = [
+      command("commit", "Фиксировать изменения…"),
+      command("stageProject", "Добавить проект в индекс"),
+      command("history", "Показать историю"),
+      null,
+      command("create", "Создать ветку…"),
+      command("switch", "Переключить ветку…"),
+    ];
+    for (const group of $("gitAction").querySelectorAll("optgroup")) {
+      if (group.querySelector('[value="ignore"]')) continue;
+      items.push(null);
+      for (const option of group.children) {
+        if (!["mergeAbort", "rebaseAbort", "rebaseContinue", "reset"].includes(option.value))
+          items.push(command(option.value, option.textContent));
+      }
+    }
+    return items;
+  }
+
+  $("gitConnect").onclick = () => projects.connectGit(projects.nodes.find((n) => n.workspaceId === project));
+  $("gitProject").onchange = (e) => select(e.target.value);
+  $("gitRefresh").onclick = () => {
+    disabled.delete(project);
+    open();
+  };
+  $("gitPanels").onchange = (e) => {
+    if (e.target.value) panel(e.target.value);
+    e.target.value = "";
+  };
+  for (const button of document.querySelectorAll(".gitClose"))
+    button.onclick = () => panelDock.show(button.closest(".gitPanel").id, false);
+  $("gitBranch").onchange = (e) => {
+    const branch = e.target.value;
+    render();
+    if (branch) mutate("switch", { branch }, "Переключить репозиторий на ветку «" + branch + "»?");
+  };
+  $("gitCreate").onclick = () => action("create", "Создать ветку и переключиться");
+  $("gitAction").onchange = (e) => {
+    const op = e.target.value,
+      title = e.target.selectedOptions[0].text;
+    e.target.value = "";
+    if (op) action(op, title).catch((error) => message(error.message, true));
+  };
+  $("gitSearch").oninput = history;
+  $("gitCommits").onclick = (e) => {
+    const hash = e.target.closest("[data-hash]")?.dataset.hash;
+    if (!hash) return;
+    $("gitPath").value = "";
+    $("gitSource").value = "custom";
+    $("gitRef").value = hash;
+    controls();
+    preview(hash);
+  };
+  function clearPreview() {
+    if (snapshot) ++sequence;
+    $("gitPatch").textContent = "";
+    controls();
+  }
+  $("gitSource").onchange = () => {
+    $("gitRef").value = "";
+    clearPreview();
+  };
+  $("gitPath").oninput = $("gitRef").oninput = clearPreview;
+  $("gitCompare").onclick = () => preview();
+  $("gitRestore").onclick = () =>
+    mutate(
+      "restore",
+      { path: path(), ref: ref() },
+      "Заменить «" +
+        path() +
+        "» версией " +
+        ref() +
+        "? Несохранённые в Git изменения файла будут потеряны.",
+    );
+  $("gitOurs").onclick = () =>
+    mutate("ours", { path: path() }, "Заменить «" + path() + "» нашей версией (ours)?");
+  $("gitTheirs").onclick = () =>
+    mutate("theirs", { path: path() }, "Заменить «" + path() + "» другой версией (theirs)?");
+  $("gitPushHead").onclick = () => action("push").catch((error) => message(error.message, true));
+  $("gitCommit").onclick = () =>
+    mutate(
+      "commit",
+      { message: $("gitMessage").value },
+      "Зафиксировать содержимое индекса в ветке «" + snapshot.summary.branchName + "»?",
+    );
+  return { open, select, commands, showComparison };
+})();

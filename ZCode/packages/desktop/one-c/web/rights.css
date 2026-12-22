@@ -1,0 +1,356 @@
+#rights {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+  font-size: var(--control);
+}
+#rights .roleBar,
+#rights button,
+#rights label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#rights button {
+  height: 27px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+#rights .roleBar {
+  padding: 8px 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+#rights .roleBar label {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 8px;
+  flex: 1;
+  min-width: 135px;
+  color: var(--muted);
+}
+#rights #roleSearch {
+  border: 0;
+  outline: 0;
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  background: transparent;
+}
+#rights .roleBar label:focus-within {
+  border-color: var(--accent);
+}
+#rights select {
+  background: var(--bg);
+  color: var(--fg);
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  max-width: 220px;
+}
+.roleMain {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+#roleGrid {
+  flex: 0 0 clamp(30%, var(--roleGridWidth, calc(100% - clamp(246px, 25%, 343px))), 100% - 246px);
+}
+#rights.flip-role .roleMain {
+  flex-direction: row-reverse;
+}
+#rights .roleTitle .panelHandle {
+  grid-row: 1 / 3;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+}
+#roleGrid,
+#roleInspector {
+  overflow: auto;
+  min-width: 0;
+}
+#roleGrid table {
+  width: max-content;
+  border-spacing: 0;
+  font-size: inherit;
+  table-layout: fixed;
+}
+#roleGrid td,
+#roleGrid th {
+  width: 29px;
+  min-width: 29px;
+  padding: 0;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+}
+#roleGrid th {
+  position: sticky;
+  top: 0;
+  font-weight: 600;
+  font-size: 12px;
+  background: var(--sidebg);
+  height: 27px;
+  z-index: 2;
+  color: var(--fg);
+}
+#roleGrid :is(td, th):first-child {
+  width: 280px;
+  max-width: 280px;
+  text-align: left;
+  padding: 1px 4px;
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+#roleGrid th:first-child {
+  background: var(--sidebg);
+  z-index: 3;
+}
+#roleGrid tr:hover td {
+  background: var(--hover);
+}
+#roleGrid tr[aria-selected="true"] td {
+  background: var(--active);
+}
+#roleGrid tr[aria-selected="true"] td:first-child {
+  box-shadow: inset 3px 0 var(--accent);
+}
+#roleGrid td button {
+  min-width: 0;
+  height: 21px;
+  padding: 0;
+  color: var(--fg);
+  text-align: left;
+}
+#roleGrid td button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#roleGrid td button svg,
+#roleGrid b,
+#roleInspector small,
+#roleGrid button small {
+  color: var(--accent);
+}
+#roleGrid td > small {
+  margin-left: 23px;
+}
+#rights small {
+  font-size: 11px;
+}
+#rights input[type="checkbox"] {
+  cursor: pointer;
+  appearance: auto;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+#rights input.roleDenied {
+  appearance: none;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  background: linear-gradient(var(--fg), var(--fg)) center/9px 2px no-repeat;
+}
+#rights .roleChanged {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+#roleInspector {
+  display: block;
+  border-left: 1px solid var(--line);
+  padding: 0 12px 12px;
+}
+#roleInspector .roleTitle {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px;
+  padding: 12px 0;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+  z-index: 1;
+}
+#roleInspector h4 {
+  font-weight: 600;
+  margin: 10px -12px 6px;
+  padding: 6px 12px;
+  background: var(--sidebg);
+}
+#roleInspector > div:not(.roleTitle) {
+  display: flex;
+  align-items: center;
+  min-height: 29px;
+}
+#roleInspector label {
+  flex: 1;
+  cursor: pointer;
+  padding: 5px 0;
+  line-height: 1.4;
+  height: auto;
+  white-space: normal;
+}
+#roleInspector > button {
+  color: var(--accent);
+}
+#roleInspector p,
+.roleFooter {
+  color: var(--muted);
+}
+.roleFooter {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+#roleTemplates,
+#roleCancel {
+  margin-left: auto;
+}
+#roleFlags {
+  display: flex;
+  gap: 8px 20px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: var(--sidebg);
+  max-height: 22%;
+  overflow: auto;
+}
+#rolePicker,
+#roleDialog {
+  background: var(--bg);
+  color: var(--fg);
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  width: min(840px, 94vw);
+}
+#rolePicker::backdrop,
+#roleDialog::backdrop {
+  background: #1116;
+}
+#roleDialog #roleCondition {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 12px 0;
+}
+#roleCode {
+  width: 100%;
+  height: 50vh;
+  resize: vertical;
+  border: 1px solid var(--line);
+  color: var(--fg);
+  background: var(--bg);
+  padding: 10px;
+  font:
+    14px Consolas,
+    monospace;
+}
+#roleApply {
+  color: var(--accent);
+}
+#roleError {
+  color: #cf4545;
+}
+.roleLock {
+  background: var(--sidebg);
+  color: var(--muted);
+}
+.roleLock button {
+  color: var(--accent);
+}
+#rights input:disabled {
+  cursor: default;
+}
+#roleGrid tr[aria-selected="true"] button {
+  font-weight: 600;
+}
+#roleInspector label span {
+  overflow-wrap: anywhere;
+}
+#roleInspector label + button {
+  color: var(--muted);
+  opacity: 0.55;
+}
+#roleInspector div:hover button,
+#roleInspector button:focus-visible {
+  color: var(--accent);
+  opacity: 1;
+}
+#roleGrid td > div {
+  display: flex;
+  align-items: center;
+}
+#roleGrid td .roleArrow,
+#roleGrid td i {
+  width: 18px;
+  flex: none;
+  justify-content: center;
+}
+#roleGrid td .roleName {
+  flex: 1;
+  gap: 5px;
+}
+#roleGrid svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+#roleGrid th:not(:first-child) {
+  font-size: 10px;
+  cursor: help;
+  color: var(--accent);
+}
+#roleGrid th svg {
+  vertical-align: middle;
+}
+#roleGrid td.roleEmpty {
+  padding: 25px 12px;
+  max-width: none;
+}
+#roleGrid [data-group] td {
+  background: var(--sidebg);
+}
+#roleAdd,
+#roleInsert {
+  color: var(--accent);
+}
+#roleRemove:not(:disabled):hover {
+  color: #c54545;
+}
+#rights #rolePicker {
+  width: min(590px, 92vw);
+}
+#rolePicker .roleBar {
+  padding: 12px 0 0;
+  border: 0;
+}
+#roleFind {
+  flex: 1;
+  min-width: 120px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: var(--bg);
+}
+#rights #roleList {
+  width: 100%;
+  max-width: 100%;
+  margin-top: 10px;
+}
+#roleList option {
+  padding: 4px 6px;
+}
+#roleFound {
+  margin-right: auto;
+  color: var(--muted);
+}

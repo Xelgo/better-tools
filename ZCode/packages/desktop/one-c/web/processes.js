@@ -1,0 +1,275 @@
+window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }) => {
+  const panel = $("processes");
+  const toggle = $("toggleProcesses");
+  const history = $("processSteps");
+  const states = { running: "Выполняется", done: "Готово", error: "Ошибка", review: "Требуется сравнение",
+    question: "Ожидает решения", cancelled: "Отменено" };
+  const icons = { running: "loader-circle", done: "circle-check", error: "circle-x", question: "circle-pause", cancelled: "circle-x" };
+  const prompt = $("sessionQuestion");
+  const apply = $("sessionApply");
+  const cancel = $("sessionCancel");
+  const list = $("processChains");
+  const stopping = new Set();
+  let selected;
+  let expanded = false;
+  let snapshot;
+  let pending;
+  let lastRun;
+  let offered;
+
+  function show(visible, activate = true) {
+    panel.hidden = !visible;
+    panelDock.refresh?.(visible && activate ? panel.id : null);
+    const apps = $("wsPanel");
+    if (!visible && panelDock.isActive(apps) && panelDock.together?.(panel, apps))
+      panelDock.refresh(apps.id);
+    editor?.layout();
+  }
+  toggle.onclick = () => show(!panelDock.isActive(panel));
+  $("closeProcesses").onclick = () => show(false);
+
+  function stopRequest(job) {
+    if (job.state === "running" && job.process?.stopToken)
+      return { op: "stopOperation", token: job.process.stopToken };
+    if (job.state === "question") return { op: "sessionDecision", token: job.sessions.token, decision: "cancel" };
+    if (job.review) return { op: "cancelMerge", token: job.review };
+  }
+
+  async function stop(job) {
+    const request = stopRequest(job);
+    if (!request || stopping.has(request.token)) return;
+    stopping.add(request.token);
+    render(snapshot);
+    try {
+      await post(request);
+      // Fetch current rows in case another command started while the stop was in flight.
+      await refreshProgress();
+    } catch (error) {
+      stopping.delete(request.token);
+      render(snapshot);
+      status(error.message, true);
+    }
+  }
+
+  function items(value) {
+    return value.chains || (value.state === "idle" ? [] : [value]);
+  }
+
+  function render(value, pick) {
+    const jobs = items(value);
+    const fresh = snapshot !== value;
+    snapshot = value;
+    const choice = (fresh && value.selectedChain) || selected;
+    const job = pick || jobs.find((item) => item.chainId === choice) ||
+      jobs.find((item) => item.chainId === value.chainId) || jobs[0] || value;
+    if (pick) expanded = job.chainId !== selected || !expanded;
+    else if (job.chainId !== selected || !jobs.length) expanded = false;
+    selected = job.chainId;
+    const active = new Set(jobs.map((item) => stopRequest(item)?.token));
+    for (const token of stopping) if (!active.has(token)) stopping.delete(token);
+    const rows = new Map([...list.children].map((row) => [row.dataset.chain, row]));
+    for (const item of jobs) {
+      const key = item.chainId || "current";
+      let row = rows.get(key);
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "processChain";
+        row.dataset.chain = key;
+        row.innerHTML = '<button class="chainSelect" aria-controls="processDetails processMessages">' +
+          icon("chevron-right") + '<strong></strong><span role="status"></span><time></time></button>' +
+          '<button class="chainStop">' + icon("x") + "</button>";
+        list.append(row);
+      }
+      rows.delete(key);
+      const [select, cancel] = row.children;
+      const [, title, state, time] = select.children;
+      const run = item.process;
+      const name = run?.title || item.message.split("\n")[0];
+      const request = stopRequest(item);
+      const waiting = item.stopping || stopping.has(request?.token);
+      const chosen = item === job;
+      const open = chosen && expanded;
+      row.toggleAttribute("data-selected", open);
+      row.dataset.state = item.state;
+      select.setAttribute("aria-expanded", String(open));
+      title.id = chosen ? "processTitle" : "";
+      state.id = chosen ? "processState" : "";
+      title.textContent = item.operation ? item.operation + " · " + name : name;
+      select.title = title.textContent;
+      state.textContent = waiting ? "Остановка…" : states[item.state];
+      time.textContent = run ? duration(run.started, run.ended) : "";
+      cancel.disabled = !request || waiting;
+      cancel.setAttribute("aria-label", "Остановить операцию · " + title.textContent);
+      cancel.title = item.cache ? "Остановить расчёт кеша" : "Остановить принудительно. Возможна частичная запись изменений.";
+      cancel.onclick = () => stop(item);
+      select.onclick = () => render(snapshot, item);
+      if (chosen && (pick || (fresh && value.selectedChain))) row.scrollIntoView({ block: "nearest" });
+    }
+    for (const row of rows.values()) row.remove();
+    const promptAllowed = !stopping.has(stopRequest(job)?.token) && ((pick && expanded) ||
+      !jobs.some((other) => other !== job && !other.cache && ["running", "review", "question"].includes(other.state)));
+    details(job, promptAllowed);
+    if (job.review && promptAllowed) openReview(job.review);
+  }
+
+  function duration(started, ended) {
+    const elapsed = Math.max(0, (ended ?? Date.now() / 1000) - started);
+    if (ended && elapsed < 1) return "<1 с";
+    const seconds = Math.floor(elapsed);
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  }
+
+  function renderSteps(steps) {
+    // Keep finished rows and text selections stable across polls.
+    for (let i = history.childElementCount; i < steps.length; i++) {
+      const row = document.createElement("div");
+      row.className = "processRow";
+      history.prepend(row);
+    }
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const row = history.children[steps.length - i - 1];
+      const step = steps[i];
+      if (row.dataset.state && row.dataset.state !== "running") break;
+      row.dataset.state = step.state;
+      const files = (step.fileCount ? " · " + step.files + " из " + step.fileCount + " файлов" : "") +
+        (step.reused != null ? " · Из кеша: " + step.reused + " · Вычислено: " + (step.files - step.reused) : "");
+      const command = step.command ? "<code>" + esc(step.command) + "</code>" : "";
+      const code = step.code == null ? "<span>—</span>" : '<span class="processCode">' + step.code + "</span>";
+      row.innerHTML = '<div class="processAction"><i title="' + states[step.state] + '">' + icon(icons[step.state]) +
+        "</i><div>" + esc(step.title) + files + command + "</div></div><time>" +
+        esc(duration(step.started, step.ended)) + "</time>" + code;
+    }
+  }
+
+  function details(job, promptAllowed) {
+    const run = job.process;
+    if (job.state !== "question" && pending) {
+      pending = null;
+      prompt.close();
+    }
+    const empty = job.state === "idle";
+    $("processEmpty").hidden = !empty;
+    $("processBody").hidden = empty;
+    $("processDetails").hidden = $("processMessages").hidden = empty || !expanded;
+    if (empty) return;
+    $("processMessages").lastChild.textContent = job.review ? "Сравнить…" : "Сообщения";
+    if (lastRun !== run?.started || history.dataset.chain !== job.chainId) {
+      history.dataset.chain = job.chainId;
+      history.replaceChildren();
+      $("processHistory").scrollTop = 0;
+      lastRun = run?.started;
+      if (run && panel.hidden && !job.build && !job.cache) show(true, false);
+    }
+    panel.dataset.state = job.state;
+    $("processMessages").onclick = () => job.review ? openReview(job.review) :
+      modal("Сообщения", "<pre>" + esc(job.message) + "</pre>", "Готово", () => {});
+    $("processError").hidden = !["error", "cancelled"].includes(job.state);
+    const error = job.message.split("\nВыполнено ранее")[0];
+    const prefix = run?.title + " · ";
+    $("processError").textContent = error.startsWith(prefix) ? error.slice(prefix.length) : error;
+    $("processHistory").hidden = !run;
+    const bar = $("processBar");
+    bar.parentElement.hidden = !run && job.state !== "running";
+    bar.max = run?.total || 1;
+    if (run && (run.done || job.state !== "running")) bar.value = run.done;
+    else bar.removeAttribute("value");
+    $("processCount").textContent = run ? "Этапов выполнено " + run.done + " из " + run.total : "";
+    if (run) renderSteps(run.steps);
+    $("processSessions").hidden = !job.sessions?.rows.length && job.state !== "question";
+    if (job.sessions) {
+      $("processSessions").textContent = job.state === "question" ? "Принять решение…" :
+        "Сеансы базы (" + job.sessions.rows.length + ")…";
+      $("processSessions").onclick = () => sessions(job.sessions);
+      if (!promptAllowed) return;
+      if (!panelDock.isActive(panel)) show(true);
+      if (job.state === "question") {
+        ask(job.sessions);
+      } else if (job.sessions.rows.length && offered !== run.started) {
+        offered = run.started;
+        requestAnimationFrame(() => {
+          if (lastRun === run.started && !document.querySelector("dialog[open]")) sessions(job.sessions);
+        });
+      }
+    }
+  }
+
+  function ask(data) {
+    if (pending?.token === data.token) return;
+    pending = data;
+    const terminate = data.decision === "terminate";
+    const file = data.kind === "file";
+    $("sessionHeading").textContent = "Активные сеансы · " + data.name;
+    $("sessionPrompt").textContent = file
+      ? "В базе работают пользователи. Попросите их выйти и повторите обновление."
+      : terminate
+      ? "Для обновления нужен монопольный доступ. Завершить сеансы и продолжить?"
+      : "База по-прежнему занята. После выхода пользователей повторить обновление?";
+    $("sessionProject").textContent = data.action + (data.rows.length ? " · Активных сеансов — " + data.rows.length : "");
+    $("sessionClients").hidden = !data.rows.length;
+    $("sessionClients").replaceChildren(...data.rows.map(text => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }));
+    $("sessionNotice").hidden = file;
+    $("sessionWarning").textContent = file ? "" : terminate
+      ? "1С может отключить и тех, кто подключится после показа списка. Несохранённые изменения могут быть потеряны."
+      : "Попросите пользователей закрыть 1С. Повторная попытка пройдёт без принудительного завершения сеансов.";
+    $("sessionError").textContent = "";
+    apply.textContent = file ? "Повторить" : terminate ? "Завершить сеансы и обновить" : "Повторить обновление";
+    apply.disabled = cancel.disabled = false;
+    if (!prompt.open) prompt.showModal();
+    cancel.focus();
+  }
+
+  async function answer(decision) {
+    if (!pending || apply.disabled) return;
+    const current = pending;
+    apply.disabled = cancel.disabled = true;
+    try {
+      const next = await post({ op: "sessionDecision", token: current.token, decision });
+      if (pending === current) progress(next);
+    } catch (error) {
+      if (pending !== current) return;
+      $("sessionError").textContent = error.message;
+      apply.disabled = cancel.disabled = false;
+    }
+  }
+  apply.onclick = () => answer(pending?.decision);
+  cancel.onclick = () => answer("cancel");
+  prompt.oncancel = event => {
+    event.preventDefault();
+    answer("cancel");
+  };
+
+  function sessions(data) {
+    if (data.token) return ask(data);
+    const rows = data.rows.map(text => "<li>" + esc(text) + "</li>").join("");
+    modal("Активные сеансы · " + data.name,
+      "<p>На момент блокировки платформа сообщила о сеансах (" + data.rows.length + ").</p>" +
+      '<ol class="sessionRows">' + rows + "</ol>", "Готово", () => {});
+  }
+
+  function update(job, active) {
+    render(job);
+    const indicator = $("wsProgress");
+    const current = active.find((item) => !item.cache) || active[0] || job;
+    indicator.hidden = current.state === "idle";
+    indicator.classList.toggle("warning", current.state === "error");
+    indicator.title = current.message;
+    let text = states[current.state];
+    if (active.length > 1) text = "Выполняется · " + active.length;
+    else if (current.state === "running")
+      text = current.cache ? "Расчёт кеша…" : current.build ? "Сборка…" : "Команда выполняется…";
+    else if (current.review) text = "Сравнить изменения базы…";
+    else if (current.identical) text = "Различий нет";
+    else if (current.state === "done") text = current.build ? "Сборка завершена" : "Команда выполнена";
+    else if (current.state === "error") text = current.build ? "Ошибка сборки" : "Ошибка команды";
+    else if (current.state === "cancelled") text = "Операция отменена";
+    indicator.textContent = text || "";
+    if (!indicator.hidden && !current.cache) status(current.message.split("\n")[0], current.state === "error", false);
+    return active.length > 0;
+  }
+
+  return { update, show };
+};

@@ -1,0 +1,425 @@
+// The metadata outline and both form panes read the same XML draft.
+function formProp(t, node, key) {
+  const p = node.props.find(p => p.key === key);
+  return p ? valueOfProp(t, p) : "";
+}
+// 主属性的类型可指向其他对象，不能按表单所在目录推断字段。
+function formAttributeSource(t, node) {
+  if (node.objectSource) return node.objectSource;
+  const type = node.props.find(p => p.key === "Type");
+  if (!type?.sourceKind) return;
+  const owner = t.n.kind === "Form" && t.n.parent?.parent;
+  if (owner && owner.path === type.target) return owner;
+  return projects.objects(type.sourceKind, projects.forPath(t.path)).find(n => n.path === type.target);
+}
+function formObjectFields(obj, standard = false) {
+  return (obj?.children || []).filter(g =>
+    (standard && g.type === "StandardAttribute") ||
+    ["Attribute","TabularSection","Dimension","Resource","AddressingAttribute"].includes(g.type)).flatMap(g => g.children);
+}
+async function openFormSource(target) {
+  if (!target.parent && (target.owner || target.path)) {
+    const owner = await resolveFileNode(target.owner || target.path);
+    if (!owner) return status("Объект отсутствует в дереве", true);
+    if (!owner.children) await expand(owner);
+    const member = walkTree(owner.children, n => n.ref === target.ref && n.label === target.label);
+    target = member || owner;
+  }
+  locate(target);
+  await choose(target);
+}
+window.formDataPathAction = function (t, [name, ...parts]) {
+  const attr = t.doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === name)
+    || t.doc.baseFormAttributes?.find(n => n.name === name);
+  if (!attr) return;
+  if (parts.length) {
+    let target = formAttributeSource(t, attr);
+    for (const part of parts) target = formObjectFields(target, true).find(n => (n.dataName || n.label) === part);
+    if (target?.ref) return () => openFormSource(target);
+  }
+  return () => attr.extensionOrigin === "source"
+    ? selectItem(t, "0", false, true, undefined, attr) : selectItem(t, attr.id);
+};
+window.formPreviewAttributes = function (t) {
+  const fields = new Map((t.doc.layout.previewAttributes || []).map(a => [a.name, a]));
+  const attrs = t.doc.nodes.filter(n => n.parent === "0" && n.kind === "Attribute");
+  for (const n of [...(t.doc.baseFormAttributes || []), ...attrs]) {
+    const base = fields.get(n.name) || {};
+    function prop(key, fallback) {
+      const item = n.props.find(p => p.key === key);
+      return item && (item.id in t.changes || (!item.implicit && item.value)) ? valueOfProp(t,item) : fallback;
+    }
+    fields.set(n.name, {
+      name: n.name,
+      main: prop("MainAttribute", String(base.main)) === "true",
+      owner: formAttributeSource(t, n),
+      synonym: prop("Title", base.synonym || ""),
+      dataType: prop("Type", base.dataType || ""),
+      length: prop("Length", base.length || ""),
+      digits: prop("Digits", base.digits || ""),
+      required: prop("FillCheck", base.required ? "ShowError" : "") === "ShowError",
+    });
+  }
+  return [...fields.values()];
+};
+window.formResetButton = function (row, label, text, hidden, onReset) {
+  const reset = document.createElement("button");
+  reset.className = "resetProperty";
+  reset.title = "Вернуть значение по умолчанию — " + text;
+  reset.setAttribute("aria-label", reset.title);
+  reset.innerHTML = icon("rotate-ccw");
+  reset.hidden = hidden;
+  reset.onclick = onReset;
+  const caption = document.createElement("div");
+  caption.className = "formPropertyLabel";
+  caption.append(label, reset);
+  row.append(caption);
+  return reset;
+};
+function paneTabs(host, selected) {
+  for (const button of $(host).querySelectorAll("[data-pane]")) {
+    button.setAttribute("aria-selected", String(button.dataset.pane === selected));
+  }
+}
+function formOrigin(node) {
+  return ({source: node.owner ? "Основная конфигурация" : "Основная конфигурация · доступно заимствование",
+    borrowed: "Заимствовано из основной конфигурации", own: "Добавлено в расширении",
+    extension: "Форма заимствована из основной конфигурации"})[node.extensionOrigin] || "";
+}
+function borrowedForm(t) {
+  const project = projects.forPath(t.path)?.project;
+  return t.mode === "form" && !!t.doc.extensionForm && project?.kind === "extension" && !!project.owner;
+}
+function formNodeIcon(t, node, glyph = node) {
+  const image = nodeIcon(glyph);
+  if (!borrowedForm(t) || !["source","borrowed","extension"].includes(node?.extensionOrigin)) return image;
+  return borrowedIcon(image, formOrigin(node));
+}
+function changedFormNode(t, n) {
+  if (!n) return false;
+  return n.extensionChanged || n.extensionOrigin === "own" || n.id in t.orders ||
+    n.props?.some(p => p.id in t.changes) || t.removed.some(id => t.byId.get(id)?.parent === n.id);
+}
+function updateFormActions(t) {
+  const enabled = borrowedForm(t);
+  const badge = $("extensionFormStatus"), toggle = $("changedFormOnly"), reload = $("refreshExtensionForm");
+  badge.hidden = toggle.hidden = reload.hidden = !enabled;
+  if (!enabled) {
+    t.changedFormOnly = false;
+    return;
+  }
+  toggle.setAttribute("aria-pressed", String(!!t.changedFormOnly));
+  const state = t.doc.extensionForm;
+  const unavailable = state?.reason || "Нет связи с основной конфигурацией";
+  const message = !state?.available ? unavailable : state.outdated ? "Основная форма изменилась" : "Основа актуальна";
+  const removed = (state?.removed || []).map(item => item.name).filter(Boolean);
+  badge.textContent = message + (removed.length ? " · Удалено объектов " + removed.length : "");
+  badge.title = [message, ...removed].join("\n");
+  badge.classList.toggle("outdated", !state?.available || state.outdated);
+  reload.disabled = !state?.available || !state.outdated || !t.support || t.dirty || t.saving || !!t.previewing || !!t.refreshingForm;
+  reload.title = !state?.available ? unavailable : t.dirty ? "Сначала сохраните изменения формы" :
+    !state.outdated ? "Основа актуальна" : "Обновить форму";
+}
+$("changedFormOnly").onclick = () => {
+  if (!active || !borrowedForm(active)) return;
+  active.changedFormOnly = !active.changedFormOnly;
+  paintOutline(active);
+};
+$("refreshExtensionForm").onclick = () => {
+  const t = active;
+  if (!t || !borrowedForm(t) || !t.doc.extensionForm?.outdated || $("refreshExtensionForm").disabled) return;
+  const revision = t.revision, stamp = t.doc.stamp;
+  const project = projects.forPath(t.path);
+  projects.modal("Обновить форму", "<p>Применить изменения основной формы «" + esc(t.n.label) +
+    "» к расширению «" + esc(project.project.label) + "»? Изменения будут записаны в файлы расширения.</p>",
+    "Обновить", async () => {
+      if (active !== t || t.revision !== revision || t.dirty || t.previewing || t.saving || t.refreshingForm)
+        throw Error("Вкладка изменилась. Проверьте и сохраните изменения формы.");
+      t.refreshingForm = true;
+      updateFormActions(t);
+      try {
+        const result = await projects.post({op:"refreshForm", path:t.path, formRevision:revision, stamp});
+        await window.refreshBorrowedMetadata(project, result.paths);
+        status(result.updated ? "Форма обновлена · " + t.n.label : "Основа актуальна");
+      } finally {
+        t.refreshingForm = false;
+        if (active === t) updateFormActions(t);
+      }
+    });
+};
+function formElements(t, groups, lineage, focus) {
+  const q = normalized(t.outlineQuery);
+  const outline = $("outline");
+  const scroll = outline.scrollTop;
+  const commands = t.leftPane === "interface";
+  $("outlineTitle").textContent = commands ? "Интерфейс" : "Элементы";
+  paneTabs("elementTabs", t.leftPane);
+  for (const id of ["moveUp", "moveDown", "foldOutline"]) $(id).hidden = commands;
+  function item(n, depth, matched) {
+    const name = ({AutoCommandBar:"Командная панель", ContextMenu:"Контекстное меню", ExtendedTooltip:"Подсказка"})[n.kind] || n.name;
+    const tip = [name, formProp(t,n,"DataPath"),formProp(t,n,"Title"),formOrigin(n)].filter(Boolean).join(" · ");
+    const hit = matched || !q || normalized(tip).includes(q);
+    const children = Array.from(groups.get(n.id) || []).filter(([key]) =>
+      ["Элементы","Командная панель"].includes(key)).flatMap(([,nodes])=>nodes);
+    const nested = children.map(c=>item(c,depth+1,hit && depth>0)).join("");
+    const changed = changedFormNode(t, n);
+    if (!nested && depth && (!hit || (t.changedFormOnly && !changed))) return "";
+    if (focus && lineage.has(n.id) && n.id !== t.ref) t.collapsed.delete(n.id);
+    const closed = !q && t.collapsed.has(n.id);
+    const marker = nested ? '<button class="twist" data-fold="'+n.id+'" aria-expanded="'+!closed+'" title="'+(closed?"Развернуть":"Свернуть")+'">'+icon(closed?"chevron-right":"chevron-down")+'</button>' : '<i></i>';
+    return '<div class="elementLine" style="--level:'+depth+'">'+marker+
+      '<button data-ref="'+n.id+'" class="part '+(n.id===t.ref || t.multi?.has(n.id)?"picked ":"")+(changed?"modified":"")+'" title="'+esc(tip)+'">'+
+      formNodeIcon(t,n)+'<span>'+esc(name)+(n.extensionOrigin==="extension"?" (расширение)":"")+'</span></button></div>'+(closed?"":nested);
+  }
+  if (commands) {
+    const panels = {NavigationPanel:"Панель навигации",CommandBar:"Командная панель"};
+    const commands = [...(t.doc.layout.interface || [])];
+    const seen = new Set(commands.map(c=>c.command));
+    for (const n of t.doc.nodes) {
+      const command = formProp(t,n,"CommandName");
+      if (!command || command === "0" || seen.has(command)) continue;
+      seen.add(command);
+      commands.push({panel:"CommandBar",command,ref:n.id,visible:formProp(t,n,"Visible")});
+    }
+    outline.innerHTML = commands.filter(c=>(!t.changedFormOnly || (c.ref && changedFormNode(t,t.byId.get(c.ref)))) &&
+      normalized(c.command+" "+(panels[c.panel] || c.panel)).includes(q)).map(c=>
+      '<button class="part" '+(c.ref?'data-ref="'+c.ref+'"':"disabled")+'>'+formNodeIcon(t,t.byId.get(c.ref),"Command")+
+      '<span>'+esc(c.command==="1"?"Авто · "+c.index:c.command)+'</span><small>'+esc(panels[c.panel]||c.panel)+(c.visible==="false"?" · скрыта":"")+'</small></button>').join("") || '<p>Нет команд</p>';
+  } else {
+    outline.innerHTML = item(t.doc.nodes[0],0,false);
+  }
+  outline.scrollTop = scroll;
+  outline.onclick = e => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    const {ref,fold} = button.dataset;
+    if (fold) {
+      if (t.collapsed.has(fold)) t.collapsed.delete(fold);
+      else t.collapsed.add(fold);
+      paintOutline(t);
+    } else if (ref) selectItem(t,ref,true,false,e);
+  };
+  if (focus) outline.querySelector(".picked")?.scrollIntoView({block:"nearest"});
+}
+function attributeActions(t, node, member) {
+  const column = node?.kind === "Column";
+  const root = column ? t.byId.get(node.parent) : node;
+  const table = root?.props.some(p => p.canAddColumn);
+  const local = !member && root?.kind === "Attribute" && root.parent === "0";
+  const writable = local && node.support && root.support && t.support && t.doc.formPaths && !t.previewing;
+  const path = column ? root.name + "." + node.name : node?.name;
+  const bound = local && t.doc.nodes.find(n => n.orderGroup && !t.removed.includes(n.id) && formProp(t,n,"DataPath") === path);
+  const target = member?.field || (local && !column && formAttributeSource(t, root));
+  const typeLink = local && node.props.find(p => p.key === "Type" && p.target);
+  const properties = () => {
+    selectItem(t, member?.parent || node.id, false, true, undefined, member);
+    $("filterProps").focus();
+  };
+  function go() {
+    if (target) openFormSource(target);
+    else if (bound) selectItem(t, bound.id);
+    else if (typeLink) bindingAction(t, typeLink)();
+    else properties();
+  }
+  if (!member?.field && member?.extensionOrigin === "source") {
+    const main = formProp(t, member, "MainAttribute") === "true";
+    const disabled = !t.support || t.dirty || t.previewing || t.saving;
+    const borrow = mode => projects.borrowFormAttribute(t, member.name, mode)
+      .catch(err => status(err.message, true));
+    return [
+      ["Заимствовать", "file-plus", disabled, () => borrow(main ? "Form" : ""), "Alt+Shift+F2"],
+      ...(main ? [["Заимствовать со всеми реквизитами объекта", "list-tree", disabled, () => borrow("All")]] : []),
+      ["Свойства", "sliders-horizontal", false, properties, "Alt+Enter"],
+    ];
+  }
+  const remove = () => formElementsDraft.removeAttribute(t, { name: node.name, table: column ? root.name : undefined })
+    .catch(err => status(err.message, true));
+  return [
+    ["Добавить реквизит", "plus", $("addFormAttribute").disabled, () => metadataTools.add(t, "Attribute")],
+    ["Добавить колонку реквизита", "plus", !writable || !table, () => metadataTools.addFormColumn(t, root)],
+    ["Изменить", "pencil", !local || !metadataTools.editableType(t, node), () => metadataTools.changeType(t, node), "F2"],
+    ["Удалить", "trash-2", !writable || (column && !table) || !!bound || formProp(t,node,"MainAttribute") === "true", remove, "Alt+Shift+Del"],
+    ["Перейти к реквизиту", "arrow-up-right", !node, go, "F12"],
+    ["Свойства", "sliders-horizontal", !node, properties, "Alt+Enter"],
+  ];
+}
+
+function formDataRows(t, groups, focus) {
+  const host = $("formData");
+  const top = host.scrollTop;
+  const tab = t.dataPane;
+  const attr = tab==="Реквизиты";
+  const cmd = tab==="Команды";
+  const q = normalized(t.dataQuery);
+  paneTabs("dataTabs", tab);
+  $("dataTitle").textContent = tab;
+  $("addFormAttribute").hidden = !attr;
+  $("addFormAttribute").disabled = !t.support || !t.doc.formPaths;
+  $("editFormAttribute").hidden = !attr;
+  if (t.formMember && t.formMember.parent !== t.ref) t.formMember = null;
+  $("editFormAttribute").disabled = !!t.formMember || !metadataTools.editableType(t, t.byId.get(t.ref));
+  $("editFormAttribute").onclick = () => metadataTools.changeType(t, t.byId.get(t.ref));
+  $("dataFilter").value = t.dataQuery || "";
+  const entries = (groups.get("0")?.get(tab) || []).filter(n => !attr || n.kind === "Attribute");
+  if (attr) entries.push(...(t.doc.baseFormAttributes || []));
+  const main = n => formProp(t,n,"MainAttribute")==="true";
+  entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
+  const members = new Map();
+  const loading = new Set();
+  function row(n, depth=0, prefix="", root=n) {
+    const fromOwner = !!n.owner;
+    const get = key => fromOwner ? "" : formProp(t,n,key);
+    const name = fromOwner ? n.label : n.name;
+    const path = prefix ? prefix+"."+(n.dataName || name) : name;
+    const id = fromOwner ? "owner-" + root.id + "-" + path : n.id;
+    const type = cmd ? get("Action") : n.dataType || get("Type") || (n.kind==="TabularSection"?"Табличная часть":"Произвольный");
+    const title = get("Title") || n.synonym || "";
+    const primary = !fromOwner && main(n);
+    const subs = fromOwner ? formObjectFields(n, true) : [...(groups.get(n.id)?.get("Колонки")||[])];
+    if (fromOwner) {
+      const props = [["Name", "Имя", name], ["Title", "Заголовок", title], ["Type", "Тип", type]]
+        .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:"Основные" }));
+      members.set(id, { id, parent:root.extensionOrigin === "source" ? root.parent : root.id,
+        field:n, kind:n.kind, name, path, props, support:0, extensionOrigin:n.extensionOrigin });
+    } else if (attr && !depth) {
+      if (n.extensionOrigin === "source") members.set(id, {...n, path});
+      const source = formAttributeSource(t,n);
+      if (source && !source.children) loading.add(source);
+      subs.push(...formObjectFields(source, true));
+    }
+    const open = !!q || t.openFields.has(id);
+    const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
+    if (t.changedFormOnly && !inner && !changedFormNode(t,n)) return "";
+    if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
+    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(id)+'" aria-expanded="'+open+'" title="'+(open?"Свернуть":"Развернуть")+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
+    const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
+    const text = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g,"");
+    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
+      ? ' draggable="true" data-form-path="'+esc(path)+'"' : '';
+    const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
+    return '<div'+drag+' class="dataRow '+(n.extensionOrigin === "source" ? "inheritedField " : "")+((t.formMember?.id || t.ref)===id?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
+      '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
+      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(text)?"▫":"")+'</span>':"")+
+      (cmd && type ? '<button class="formActionLink" data-handler="'+esc(type)+'" title="Открыть обработчик · '+esc(type)+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
+      '<span title="'+esc(type)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
+  }
+  host.classList.toggle("attributeList",attr);
+  host.innerHTML = '<div class="dataRow dataHead"><span>'+(attr?"Реквизит":cmd?"Команда":"Параметр")+'</span>'+
+    (attr?'<span>Использовать всегда</span>':"")+'<span>'+(cmd?"Действие":"Тип")+'</span></div>'+
+    (entries.map(n=>row(n)).join("") || '<p>'+(q?"Ничего не найдено":"Нет записей")+'</p>');
+  if (loading.size && t.loadingAttributeSources !== t.doc) {
+    const doc = t.doc;
+    t.loadingAttributeSources = doc;
+    Promise.all([...loading].map(source => bslContext.expandMetadata(source))).then(() => {
+      if (active !== t || t.doc !== doc) return;
+      paintOutline(t);
+      paintForm(t);
+    }).catch(err => {
+      if (active === t && t.doc === doc) status(err.message,true);
+    }).finally(() => {
+      if (t.loadingAttributeSources === doc) t.loadingAttributeSources = null;
+    });
+  }
+  formBindings.commands(t,host);
+  host.scrollTop=top;
+  if (focus) host.querySelector(".picked")?.scrollIntoView({block:"nearest"});
+  const rowId = e => e.target.closest(".dataRow")?.querySelector("[data-field]")?.dataset.field;
+  function pick(e, id, inspect) {
+    const member = members.get(id);
+    selectItem(t, member?.parent || id, false, inspect, e, member);
+    host.querySelector(".picked [data-field]")?.focus({preventScroll:true});
+  }
+  host.oncontextmenu = attr ? e => {
+    if (active !== t || t.saving) return;
+    e.preventDefault();
+    const id = rowId(e);
+    if (id) pick(e,id,false);
+    const member = members.get(id);
+    const actions = attributeActions(t, t.byId.get(member?.parent || id), member);
+    formRemoval.showMenu(t, e, add => actions.forEach(args => add(...args)));
+  } : null;
+  host.onkeydown = attr ? e => {
+    if (active !== t || t.saving || e.repeat || !e.target.closest("[data-field]")) return;
+    const key = e.altKey && e.shiftKey && e.key === "Delete" ? "Alt+Shift+Del"
+      : e.altKey && e.key === "Enter" ? "Alt+Enter" : e.key;
+    const shortcut = e.altKey && e.shiftKey && e.key === "F2" ? "Alt+Shift+F2" : key;
+    if (!["Alt+Shift+Del","Alt+Enter","F2","F12","Alt+Shift+F2"].includes(shortcut)) return;
+    e.preventDefault();
+    $("context").hidden = true;
+    pick(e, rowId(e), false);
+    const action = attributeActions(t, t.byId.get(t.ref), t.formMember).find(item => item[4] === shortcut);
+    if (action && !action[2]) action[3]();
+  } : null;
+  host.onclick = e => {
+    const handler=e.target.closest("[data-handler]")?.dataset.handler;
+    if(handler) return openHandler(t,handler);
+    const key = e.target.closest("[data-expand]")?.dataset.expand;
+    if (key) {
+      if (t.openFields.has(key)) t.openFields.delete(key);
+      else t.openFields.add(key);
+      formDataRows(t,groups,false);
+      return;
+    }
+    const id = rowId(e);
+    if (!id) return;
+    if (e.detail === 2 && metadataTools.editableType(t, t.byId.get(id))) {
+      // 第一次选择会重建行，浏览器可能不再向原节点发送 dblclick。
+      metadataTools.changeType(t, t.byId.get(id));
+    } else pick(e,id,attr);
+  };
+}
+window.paintFormPanels = (t,groups,lineage,focus) => {
+  updateFormActions(t);
+  t.openFields ??= new Set();
+  t.leftPane ??= "elements";
+  t.dataPane ??= "Реквизиты";
+  formElements(t,groups,lineage,focus);
+  formDataRows(t,groups,focus);
+  formDrag.prepare(t);
+};
+for (const id of ["elementTabs","dataTabs"]) {
+  $(id).onclick = e => {
+    const pane = e.target.closest("[data-pane]")?.dataset.pane;
+    if (!pane || active?.mode!=="form" || !active.ready) return;
+    if (id==="elementTabs") {
+      active.leftPane=pane;
+      active.outlineQuery=$("filterOutline").value="";
+    } else {
+      active.dataPane=pane;
+      active.dataQuery="";
+      $("formData").scrollTop=0;
+    }
+    paintOutline(active);
+  };
+}
+$("dataFilter").oninput = () => {
+  active.dataQuery=$("dataFilter").value;
+  paintOutline(active);
+};
+// 打开属性面板会缩小预览区，浮层必须跟随可用空间调整。
+new ResizeObserver(() => $("preview").firstElementChild?.fitGroups?.()).observe($("preview"));
+$("preview").onclick = (e) => {
+  const c = e.target.closest("[data-control]");
+  if (c && active?.byId?.has(c.dataset.control)) selectItem(active, c.dataset.control, false, true, e);
+};
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || active?.mode !== "form" || document.querySelector("dialog[open]")) return;
+  if ($("preview").firstElementChild?.closeGroup?.()) event.preventDefault();
+});
+$("formProperties").onclick=()=>$("panelToggle").click();
+for(const id of ["outline","formData"]) $(id).ondblclick = e=>{
+  const row = e.target.closest(id === "formData" ? ".dataRow" : "[data-ref]");
+  const ref = id === "formData" ? row?.querySelector("[data-field]")?.dataset.field : row?.dataset.ref;
+  const target = active?.byId?.get(ref);
+  if (target && !e.target.closest("[data-expand]") && metadataTools.editableType(active, target) &&
+      !document.querySelector("dialog[open]")) {
+    metadataTools.changeType(active, target);
+    return;
+  }
+  const node=active?.mode==="form" && active.byId.get(active.ref);
+  if (node?.kind==="Command" && id==="formData" && formProp(active,node,"Action")) {
+    openHandler(active, formProp(active,node,"Action"));
+    return;
+  }
+  if (active.mode==="form" && active.panelClosed && e.target.closest("[data-ref],[data-field]")) $("panelToggle").click();
+};

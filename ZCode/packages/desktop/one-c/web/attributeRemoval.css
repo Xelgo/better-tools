@@ -1,0 +1,108 @@
+#attributeReview {
+  width: min(820px, 94vw);
+  max-height: 90vh;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  padding: 0;
+  box-shadow: 0 12px 45px #0003;
+}
+#attributeReview::backdrop {
+  background: #10223c55;
+}
+#attributeReview header,
+#attributeReview footer,
+#attributePaging {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#attributeReview header,
+#attributeReview footer {
+  padding: 12px 18px;
+  background: var(--sidebg);
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+#attributeReview footer {
+  height: auto;
+  font: inherit;
+  color: var(--fg);
+  justify-content: flex-end;
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+#attributeReview section {
+  padding: 16px 18px;
+  overflow-wrap: anywhere;
+}
+#attributeReview p {
+  line-height: 1.5;
+  margin: 8px 0;
+}
+#attributeProgress {
+  color: var(--muted);
+}
+#attributeList {
+  max-height: 42vh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#attributeList button {
+  display: block;
+  padding: 8px 10px;
+  width: 100%;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#attributeList button:hover,
+#attributePaging button:hover {
+  background: var(--active);
+}
+#attributeList code {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+#attributeList span {
+  color: var(--accent);
+  font-weight: 500;
+}
+#attributeList .possible {
+  color: var(--muted);
+}
+#attributePaging {
+  justify-content: center;
+  margin: 8px 0;
+}
+#attributePaging button,
+#attributeClose {
+  padding: 4px;
+}
+#attributeWarning {
+  margin-top: 14px;
+  line-height: 1.55;
+}
+#attributeError {
+  color: #d14b42;
+}
+#attributeReview footer button {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+#attributeReview #attributeConfirm {
+  background: #b62932;
+  color: white;
+  border-color: #b62932;
+}
+#attributeReview #attributeConfirm:disabled {
+  opacity: 0.45;
+}
+#attributeReview #attributeConfirm:enabled:hover {
+  background: #971b25;
+}

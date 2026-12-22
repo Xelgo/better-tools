@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["../ZCode/packages/desktop/src/main/oneC/**/*.ts"]
+}

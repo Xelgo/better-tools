@@ -1,0 +1,356 @@
+"""Workspace Git operations. Only registered project roots are accepted."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+from git_connection import RULES, connect, project_folder
+from git_publish import create_github, creation_offer
+from source_git import repository_address
+from storage import is_service_path, process_env, workspace_method
+
+WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
+SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
+READ = {"pushInfo", "capabilities", "status", "fileDiff", "diff", "patch", "show", "compare"}
+LIMIT = 8 * 1024 * 1024
+STATUS_LIMIT = 64 * 1024 * 1024
+
+
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
+               GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
+    index = int(env.get("GIT_CONFIG_COUNT", 0))
+    env.update({"GIT_CONFIG_COUNT": str(index + 1), f"GIT_CONFIG_KEY_{index}": "core.quotePath",
+                f"GIT_CONFIG_VALUE_{index}": "false"})
+    if worker:
+        node = os.environ.get("ONEC_NODE") or shutil.which("node")
+        if not node or not WORKER.is_file():
+            raise ValueError("Не найден модуль Git ZCode. Проверьте сборку desktop и Node.js.")
+        env["ELECTRON_RUN_AS_NODE"] = "1"
+        args = [node, WORKER]
+    else:
+        args = ["git", "--no-pager", "--literal-pathspecs", *args]
+    try:
+        result = subprocess.run(args, cwd=root, input=data or b"", capture_output=True, timeout=120,
+                                env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
+    if result.returncode and not (diff and result.returncode == 1):
+        error = (result.stderr or result.stdout).decode("utf8", "replace")
+        raise ValueError(safe_error(error))
+    if len(result.stdout) > limit:
+        raise ValueError(f"Ответ Git больше {limit // (1024 * 1024)} МБ.")
+    return result.stdout.decode("utf8", "replace")
+
+
+def safe_error(text):
+    return re.sub(r"(?:https?|ssh)://\S+", "[адрес]", text.strip())[:1200] or "Ошибка Git"
+
+
+def file_path(root, name, *, literal=False):
+    if (not isinstance(name, str) or not name.isprintable() or any(c in name for c in (":\\" if literal else ":\\*?[]"))
+            or any(part in ("", ".", "..") or part.rstrip(" .") != part or part.lower() == ".git"
+                   for part in name.split("/"))):
+        raise ValueError("Выберите файл внутри проекта")
+    target = root / name
+    if target.resolve() != target or target.is_dir() or is_service_path(target):
+        raise ValueError("Укажите файл без символических ссылок")
+    return name
+
+
+def name_arg(value):
+    if not isinstance(value, str) or not value or value.startswith("-") or not value.isprintable():
+        raise ValueError("Укажите имя ветки или ссылку Git")
+    return value
+
+
+def push_urls(git, remote):
+    return git("remote", "get-url", "--push", "--all", name_arg(remote)).splitlines()
+
+
+def push_target(git, remote):
+    urls = push_urls(git, remote)
+    if len(urls) != 1:
+        return dict(name=remote, url="", stamp=None)
+    url = urls[0]
+    display = re.sub(r"^(\w+://)[^/]*@", r"\1", url).split("?")[0].split("#")[0]
+    return dict(name=remote, url=display, stamp=sha256(url.encode()).hexdigest())
+
+
+def push_info(git):
+    head = git("rev-parse", "--revs-only", "HEAD").strip()
+    branch = git("branch", "--show-current").strip()
+    remote = target = ""
+    if branch and head:
+        upstream = git("for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+                       "refs/heads/" + branch).strip()
+        remote, _, target = upstream.partition("\0")
+    return dict(head=head, branch=branch, tracking=remote, target=target.removeprefix("refs/heads/"),
+                remotes=[push_target(git, name) for name in git("remote").splitlines()])
+
+
+def check_source(git, body):
+    head = git("rev-parse", "--revs-only", "HEAD").strip()
+    source = git("branch", "--show-current").strip()
+    if not head or head != body.get("head", head) or source != body.get("source", source):
+        raise ValueError("HEAD изменился. Заново откройте окно отправки.")
+    return source
+
+
+def push_address(git, body):
+    remote = name_arg(body["remote"])
+    if "address" in body:
+        address, _ = repository_address(body["address"])
+        if remote not in git("remote").splitlines():
+            git("check-ref-format", "refs/remotes/" + remote + "/HEAD")
+            if git("ls-remote", "--get-url", "--", address).strip() != address:
+                raise ValueError("Git подменяет адрес. Сначала настройте репозиторий и проверьте адрес отправки.")
+            return address, False
+        expected = sha256(address.encode()).hexdigest()
+    else:
+        if remote not in git("remote").splitlines():
+            raise ValueError("Выберите удалённый репозиторий.")
+        expected = body.get("stamp")
+    urls = push_urls(git, remote)
+    if len(urls) != 1:
+        raise ValueError("Для отправки выберите репозиторий с одним адресом push.")
+    if expected is not None and sha256(urls[0].encode()).hexdigest() != expected:
+        raise ValueError("Адрес репозитория изменился или имя занято. Заново откройте окно отправки.")
+    return urls[0], True
+
+
+def push_head(git, body):
+    remote = name_arg(body["remote"])
+    branch = name_arg(body["branch"])
+    try:
+        git("check-ref-format", "refs/heads/" + branch)
+    except ValueError:
+        raise ValueError("Укажите корректное имя целевой ветки Git.") from None
+    source = check_source(git, body)
+    address, exists = push_address(git, body)
+    offer = creation_offer(git, address)
+    if "createRemote" in body:
+        if not offer or offer != body["createRemote"]:
+            raise ValueError("Состояние репозитория изменилось. Проверьте адрес и повторите отправку.")
+    elif offer:
+        return dict(offer=offer)
+
+    created = False
+    try:
+        check_source(git, body)
+        if not exists:
+            git("remote", "add", remote, address)
+        if push_urls(git, remote) != [address]:
+            raise ValueError("Изменился адрес отправки.")
+        if offer and offer["method"] == "github":
+            create_github(offer, body.get("visibility"))
+            created = True
+            check_source(git, body)
+            if push_urls(git, remote) != [address]:
+                raise ValueError("Изменился адрес отправки.")
+        track = ["--set-upstream"] if source and body.get("track") is True else []
+        git("push", "--no-follow-tags", *track, "--", remote, "HEAD:refs/heads/" + branch)
+    except ValueError as exc:
+        saved = "Проект создан на GitHub. " if created else ""
+        if offer and offer["method"] == "push":
+            saved = "Проверьте разрешение на создание проекта при первом push и доступ к группе. "
+        raise ValueError(saved + "Не удалось отправить HEAD. " + str(exc)) from None
+    return {}
+
+
+@workspace_method
+def execute(workspace, body):
+    if body.get("revision", workspace.state["revision"]) != workspace.state["revision"]:
+        raise ValueError("Состав проектов изменился. Обновите рабочую область.")
+    project = workspace.require(workspace.state["projects"], body["project"])
+    root = project_folder(project)
+    if root.resolve(strict=True) != root:
+        raise ValueError("Изменился путь проекта.")
+    external = Path(project["path"]) if project["kind"] == "external" else None
+    scope = [external.name, external.stem] if external else ["."]
+
+    def in_project(name):
+        return not external or name == external.name or name.startswith(external.stem + "/")
+
+    def scoped_file(name, *, literal=False):
+        if not in_project(file_path(root, name, literal=literal)):
+            raise ValueError("Выберите файл внешней обработки или отчёта.")
+        return name
+
+    op = body["op"]
+    if op not in READ:
+        if workspace.busy():
+            raise ValueError("Дождитесь завершения операции платформы 1С.")
+        if op not in ("stage", "unstage") and body.get("confirm") is not True:
+            raise ValueError("Подтвердите операцию Git")
+
+    def git(*args, **options):
+        return run(root, args, **options)
+
+    def revision(ref):
+        return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
+
+    if op == "connect":
+        return connect(workspace, project, body, run)
+    if op == "pushInfo":
+        return push_info(git)
+    if op == "capabilities":
+        branches = git("branch", "--format=%(HEAD)%(refname:short)").splitlines()
+        return dict(remote=bool(git("remote")), stash=bool(git("stash", "list", "-1")),
+                    committed=bool(branches), otherBranch=any(not b.startswith("*") for b in branches))
+    if op in ("stageProject", "unstageProject") or (op in ("stage", "unstage") and "paths" in body):
+        rows = body.get("paths")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Выберите файлы для изменения индекса.")
+        paths = list(dict.fromkeys(scoped_file(name, literal=True) for name in rows))
+        add = op in ("stageProject", "stage")
+        if not add:
+            # 重命名在面板只占一行，但取消暂存必须同时恢复同一项目中的旧路径。
+            records = git("diff", "--cached", "--relative", "--name-status", "--find-renames",
+                          "--diff-filter=R", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0")
+            chosen = set(paths)
+            for old, new in zip(records[1::3], records[2::3], strict=True):
+                if new in chosen and old not in chosen:
+                    paths.append(scoped_file(old, literal=True))
+        if op in ("stageProject", "unstageProject"):
+            top = Path(git("rev-parse", "--show-toplevel").rstrip())
+            if top != root and not git("rev-list", "--all", "-1"):
+                # Only the first commit may include the wizard's exact, unmodified templates.
+                for name, content in RULES.items():
+                    rule = top / name
+                    rel = os.path.relpath(rule, root)
+                    if add:
+                        if rule.is_file() and not rule.is_symlink() and rule.read_bytes() == content:
+                            paths.append(rel)
+                    elif git("ls-files", "-z", "--", rel) and git("show", ":" + name).encode() == content:
+                        paths.append(rel)
+        # Feed literal paths via stdin to avoid the Windows command-line limit and partial batches.
+        args = ("add", "-A") if add else ("reset", "-q")
+        git(*args, "--pathspec-from-file=-", "--pathspec-file-nul",
+            data=b"".join(p.encode("utf8") + b"\0" for p in paths))
+        return {}
+    if op in ("stage", "unstage", "ignore", "restore", "compare", "fileDiff", "ours", "theirs") or body.get("path"):
+        path = scoped_file(body.get("path"))
+    if op in ("create", "switch"):
+        git("check-ref-format", "--branch", name_arg(body["branch"]))
+    if op == "deleteBranch":
+        branch = name_arg(body["branch"])
+        git("check-ref-format", "--branch", branch)
+        git("branch", "-d", "--", branch)
+        return {}
+    if op == "unstage" and not git("rev-list", "--all", "-1"):
+        git("rm", "--cached", "--", path)
+        return {}
+    if op in SERVICE:
+        if op == "commit":
+            if not isinstance(body.get("message"), str) or not body["message"].strip():
+                raise ValueError("Введите сообщение коммита")
+            # Do not silently include staged files from adjacent projects.
+            staged = git("diff", "--cached", "--name-only", "-z", "--no-renames", limit=STATUS_LIMIT).split("\0")
+            prefix = git("rev-parse", "--show-prefix").strip()
+
+            def permitted(name):
+                if name.startswith(prefix) and in_project(name[len(prefix):]):
+                    return True
+                return (name in RULES and not git("rev-list", "--all", "-1")
+                        and git("show", ":" + name).encode() == RULES[name])
+
+            if not any(staged) or any(p and not permitted(p) for p in staged):
+                raise ValueError("Индекс пуст или содержит файлы вне проекта. Проверьте индекс репозитория.")
+        result = json.loads(run(root, [], json.dumps(body).encode(), worker=True,
+                                limit=STATUS_LIMIT if op == "status" else LIMIT))
+        if result.get("error"):
+            raise ValueError(safe_error(result["error"]))
+        if op == "status":
+            for key in ("stagedChanges", "unstagedChanges"):
+                result[key] = [row for row in result[key] if in_project(row["workspaceRelativePath"])
+                               and not is_service_path(Path(row["workspaceRelativePath"]))
+                               and not row["workspaceRelativePath"].endswith("/")]
+            # The review service can omit empty or binary untracked files with zero line stats.
+            changes = result["unstagedChanges"]
+            seen = {row["workspaceRelativePath"] for row in changes}
+            for name in git("ls-files", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0"):
+                if name and name not in seen and not name.endswith("/") and not is_service_path(Path(name)):
+                    changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
+                                        added=0, removed=0))
+            changes.sort(key=lambda row: row["workspaceRelativePath"])
+            result["refs"] = git("for-each-ref", "--format=%(refname:short)", "refs/tags", "refs/remotes").splitlines()
+            result["remotes"] = git("remote").splitlines()
+            result["stashes"] = git("stash", "list", "--format=%gd %s").splitlines()
+        return result
+
+    if op == "show":
+        return {"text": git("show", "--no-ext-diff", "--no-textconv", "--format=medium", revision(body["ref"]), "--", *scope)}
+    if op == "compare":
+        other = scoped_file(body["other"])
+        return {"text": git("diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", other, path, diff=True)}
+    if op in ("patch", "diff", "restore"):
+        ref = body.get("ref", "HEAD")
+        commit = None if ref == ":index" else revision(ref)
+        if op == "restore":
+            prefix = git("rev-parse", "--show-prefix").strip()
+            git("cat-file", "-e", (commit or "") + ":" + prefix + path)
+            git("restore", "--worktree", *([f"--source={commit}"] if commit else []), "--", path)
+        else:
+            args = ["diff", "--no-ext-diff", "--no-textconv"]
+            if op == "patch":
+                args.append("--binary")
+            if commit:
+                args.append(commit)
+            return {"text": git(*args, "--", *([path] if body.get("path") else scope))}
+    elif op in ("ours", "theirs"):
+        if not git("ls-files", "-u", "--", path):
+            raise ValueError("В этом файле нет конфликта")
+        git("checkout", "--" + op, "--", path)
+    elif op == "apply":
+        if external:
+            raise ValueError("Применение патча доступно для конфигураций и расширений.")
+        data = body["patch"].encode("utf8")
+        git("apply", "--check", "-", data=data)
+        git("apply", "-", data=data)
+    elif op == "ignore":
+        git("rev-parse", "--show-toplevel")
+        ignore = root / ".gitignore"
+        if ignore.is_symlink() or ignore.resolve() != ignore:
+            raise ValueError("Проверьте .gitignore")
+        with ignore.open("a", encoding="utf8", newline="\n") as out:
+            out.write("\n/" + path + "\n")
+    elif op == "stash":
+        git("stash", "push", "--include-untracked", "--", *scope)
+    elif op in ("stashApply", "stashDrop"):
+        ref = body["ref"]
+        if not re.fullmatch(r"stash@\{\d+\}", ref):
+            raise ValueError("Выберите сохранённые изменения")
+        git("stash", "apply" if op == "stashApply" else "drop", ref)
+    elif op == "remoteAdd":
+        address, _ = repository_address(body["address"])
+        git("remote", "add", name_arg(body["remote"]), address)
+    elif op == "pushBranch":
+        return push_head(git, body)
+    elif op in ("fetch", "pull"):
+        remote = body["remote"]
+        if name_arg(remote) not in git("remote").splitlines():
+            raise ValueError("Выберите удалённый репозиторий")
+        if op == "fetch":
+            git("fetch", remote)
+        else:
+            branch = name_arg(body["branch"])
+            git("check-ref-format", "--branch", branch)
+            git("pull", "--ff-only", remote, branch)
+    elif op in ("merge", "rebase", "reset"):
+        commit = revision(body["ref"])
+        if op == "reset":
+            git("reset", "--mixed", commit)
+        elif op == "merge":
+            git("merge", "--no-edit", commit)
+        else:
+            git("rebase", commit)
+    elif op in ("mergeAbort", "rebaseAbort", "rebaseContinue"):
+        git("merge" if op == "mergeAbort" else "rebase", "--continue" if op == "rebaseContinue" else "--abort")
+    else:
+        raise ValueError("Неизвестная операция Git")
+    return {}

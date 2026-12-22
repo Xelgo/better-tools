@@ -1,0 +1,555 @@
+"""Portable checks for index matching and the archives handed to 1C."""
+
+import sys
+import threading
+import unittest
+from contextlib import closing
+from shutil import copytree
+from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from incremental import VersionIndex
+from incoming import selection
+from infobase_sync import Update
+from metadata_merge import Comparison
+from platform1c import Platform, batch
+from projects import Workspace
+from process_log import PlatformFailure, ProcessLog
+from project_setup import import_generation
+
+
+INDEX = """<ConfigDumpInfo xmlns="urn:sample"><ConfigVersions>
+<Metadata name="Catalog.Тест" id="object" configVersion="v1">
+  <Metadata name="Catalog.Тест.Attribute.Поле" id="child"/>
+</Metadata>
+<Metadata name="Catalog.Тест.ObjectModule" id="different-id" configVersion="v2"/>
+</ConfigVersions></ConfigDumpInfo>"""
+XML = """<MetaDataObject><Catalog uuid="object"><Properties><Name>Тест</Name></Properties>
+<ChildObjects><Attribute uuid="child"><Properties><Name>Поле</Name></Properties></Attribute>
+</ChildObjects></Catalog></MetaDataObject>"""
+MODULE = "Catalogs/Тест/Ext/ObjectModule.bsl"
+DESCRIPTOR = "Catalogs/Тест.xml"
+
+
+class Incremental(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name).resolve()
+        self.root = self.folder / "src"
+        (self.root / MODULE).parent.mkdir(parents=True)
+        (self.root / MODULE).write_bytes(b"// first")
+        (self.root / DESCRIPTOR).write_text(XML, encoding="utf-8")
+        (self.root / "Configuration.xml").write_bytes(b"<MetaDataObject><Configuration/></MetaDataObject>")
+        (self.root / "ConfigDumpInfo.xml").write_text("stale", encoding="utf-8")
+        (self.root / ".private").write_bytes(b"secret")
+        self.workspace = SimpleNamespace(file=self.folder / "ws.json", state={"revision": 1})
+        base = dict(name="Test", kind="file", folder=str(self.folder / "db"))
+        self.app = dict(id="app", owner="main", updates=["main"], base=base)
+        self.projects = [dict(id="main", owner="", label="Проект", kind="configuration", path=str(self.root))]
+        self.activity = ProcessLog(lambda _: None, "Проект", 4)
+        self.index = VersionIndex(INDEX)
+
+    def prepare(self, mode, engine):
+        body = dict(command="update", engine=engine, syncMode=mode, confirm="app")
+        update = Update(self.workspace, self.app, self.projects, body)
+        targets = batch(self.app, self.projects, body)
+        update.indexes[""] = self.index
+        update.baselines[""] = update.saved("")
+        return update, update.prepare(targets, self.folder, self.activity)
+
+    def test_zip_modes(self):
+        first, steps = self.prepare("auto", "ibcmd")
+        self.assertIn("нет подтверждённого снимка", self.activity.current["title"])
+        archive = self.folder / "project-0.zip"
+        self.assertIn(archive, steps[0][1])
+        with ZipFile(archive) as data:
+            self.assertEqual(set(data.namelist()), {MODULE, DESCRIPTOR, "Configuration.xml"})
+        archive.unlink()
+        first.record("", self.index, first.inputs[""])
+        self.assertEqual(self.prepare("auto", "designer")[1], [])
+        _, full = self.prepare("full", "designer")
+        self.assertIn("выбрано полное обновление", self.activity.current["title"])
+        self.assertIn("-Archive", full[0][1])
+        self.assertNotIn("-partial", full[0][1])
+        archive.unlink()
+        (self.root / MODULE).write_bytes(b"// second")
+        for engine, flag in [("ibcmd", "--partial"), ("designer", "-partial")]:
+            update, steps = self.prepare("auto", engine)
+            self.assertEqual(update.partial[""].files, [MODULE])
+            self.assertIn(flag, steps[0][1])
+            with ZipFile(archive) as data:
+                self.assertEqual(data.namelist(), [MODULE])
+                self.assertEqual(data.read(MODULE), b"// second")
+            archive.unlink()
+
+    def sync_fixture(self):
+        config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
+        self.index = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
+        (self.root / "Configuration.xml").write_text(
+            '<MetaDataObject><Configuration uuid="cfg"><Properties><Name>Демо</Name></Properties>'
+            '<ChildObjects><Catalog>Тест</Catalog></ChildObjects></Configuration></MetaDataObject>', encoding="utf8")
+        self.workspace.index = self.folder / "profile" / "workspaces" / "src.json"
+        update = Update(self.workspace, self.app, self.projects, {"command": "update", "engine": "ibcmd"})
+        update.generations[""] = "a" * 40
+        update.record("", self.index)
+        return update
+
+    def check_queued_merge(self, *, resume=True, stale=False, fail_upload=False):
+        update = self.sync_fixture()
+        update.body["confirm"] = "app"
+        source = copytree(self.root, self.folder / "database")
+        (source / MODULE).write_bytes(b"// incoming")
+        view = Comparison(1, "Review")
+        self.addCleanup(view.close)
+        view.compare(self.projects[0], source, database=True)
+        view.update = update
+        update.indexes[""] = self.index
+        update.baselines[""] = update.saved("")
+        ws = Workspace.__new__(Workspace)
+        ws.runtime = self.folder / "area/.metadata/BetterTools"
+        ws.file = self.folder / "area/.BetterTools/test/workspace.json"
+        ws.state = dict(revision=1, projects=self.projects, apps=[self.app], defaults={})
+        ws.guard, ws.writer = threading.RLock(), threading.Lock()
+        ws.parallel, ws.sources = [], None
+        platform = ws.platform = Platform(ws.guard)
+        platform.review = view
+        platform.progress = dict(state="review", review=view.token)
+        command = dict(op="merge", revision=1, token=view.token, selected=[0],
+                       confirm=True, resume=resume, application="app")
+        started, release, done = threading.Event(), threading.Event(), threading.Event()
+        apply = view.apply_selection
+
+        def transfer(*args):
+            started.set()
+            if not release.wait(5):
+                raise AssertionError("Admission waited for platform IO")
+            return apply(*args)
+
+        drain = platform.drain_builds
+
+        def finish(result):
+            drain(result)
+            done.set()
+
+        with patch.object(platform, "platform_folder", return_value=self.folder), \
+                patch.object(platform, "drain_builds", side_effect=finish), \
+                patch.object(view, "apply_selection", side_effect=transfer), patch("infobase_sync.generation_id") as check, \
+                patch("metadata_merge.inventory", side_effect=AssertionError("duplicate inventory")), \
+                patch("infobase_sync.export") as export, patch("infobase_sync.export_delta") as delta, \
+                patch.object(update, "prepare", return_value=[]) as prepare:
+            try:
+                if fail_upload:
+                    prepare.side_effect = ValueError("ZIP failure")
+                self.assertEqual(ws.change(command)["progress"]["state"], "running")
+                self.assertTrue(started.wait(3))
+                self.assertTrue(platform.busy())
+                self.assertEqual(platform.updating, {"main"})
+                self.assertTrue(ws.writer.acquire(blocking=False))
+                ws.writer.release()
+                with self.assertRaises(ValueError):
+                    ws.change(command)
+                self.assertEqual((self.root / MODULE).read_bytes(), b"// first")
+                if stale:
+                    (self.root / MODULE).write_bytes(b"// changed")
+            finally:
+                release.set()
+            self.assertTrue(done.wait(5))
+            result = platform.progress
+            self.assertEqual(result["state"], "error" if stale or fail_upload else "done", result)
+            check.assert_not_called()
+            export.assert_not_called()
+            delta.assert_not_called()
+            self.assertEqual(prepare.called, resume and not stale)
+            self.assertEqual(result["process"].get("mergedProjects", []), [] if stale else ["main"])
+            self.assertEqual((self.root / MODULE).read_bytes(), b"// changed" if stale else b"// incoming")
+            self.assertFalse(platform.updating)
+            self.assertFalse(view.folder.exists())
+
+    def test_queued_resume(self):
+        self.check_queued_merge()
+
+    def test_queued_project_only(self):
+        self.check_queued_merge(resume=False)
+
+    def test_compare_only_review(self):
+        update = self.sync_fixture()
+        update.mode = "compare"
+
+        def export(folder, base, name, source, activity):
+            copytree(self.root, source)
+            (source / MODULE).write_bytes(b"// database")
+
+        with patch.object(update, "export_for_review", side_effect=export), \
+                closing(update.compare_only(self.folder, update.base, self.activity)) as view:
+            response = view.view()
+            self.assertFalse(response["database"])
+            self.assertFalse(response["alerts"])
+            self.assertEqual([r["file"] for r in response["rows"]], [MODULE])
+
+    def test_stale_before_merge(self):
+        self.check_queued_merge(stale=True)
+
+    def test_upload_failure_after_merge(self):
+        self.check_queued_merge(fail_upload=True)
+
+    def test_move_project_and_switch_engine(self):
+        first = self.sync_fixture()
+        other = copytree(self.root, self.folder / "clone")
+        self.workspace.index = self.workspace.index.with_name("clone.json")
+        self.workspace.file = other / "workspace.json"
+        app = dict(self.app, id="new", owner="clone", updates=["clone"])
+        project = dict(self.projects[0], id="clone", path=str(other))
+        second = Update(self.workspace, app, [project], {"command": "update", "engine": "designer"})
+        self.assertEqual(first.state_file(""), second.state_file(""))
+        self.assertNotEqual(first.state_file(""), second.state_file("Пример"))
+        with patch("infobase_sync.generation_id", return_value="a" * 40), patch("infobase_sync.export") as export:
+            self.assertIsNone(second.before(self.folder, second.base, self.activity))
+            self.assertEqual(second.prepare([("", other)], self.folder, self.activity), [])
+            export.assert_not_called()
+        (other / "Configuration.xml").write_text('<MetaDataObject><Configuration uuid="other"/></MetaDataObject>')
+        self.assertEqual(second.saved(""), {})
+
+    def test_import_checks_each_generation_before_accepting_sources(self):
+        args = self.folder, self.app["base"], "Расширение", self.activity
+        with patch("project_setup.generation_id", side_effect=["a" * 40, "b" * 40]) as read:
+            with self.assertRaisesRegex(ValueError, "Повторите импорт"):
+                with import_generation(*args):
+                    self.assertEqual(read.call_count, 1)
+            self.assertEqual([call.args[2] for call in read.call_args_list], ["Расширение"] * 2)
+        with patch("project_setup.generation_id", return_value=None):
+            with import_generation(*args) as generation:
+                self.assertIsNone(generation)
+
+    def test_empty_import_reuses_generation_only_for_unchanged_sources(self):
+        update = self.sync_fixture()
+        self.projects[0]["sourceUuid"] = "cfg"
+        update.generations[""] = "0" * 40
+        update.record("", VersionIndex("<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>"))
+        with patch("infobase_sync.generation_id", return_value="0" * 40), patch("infobase_sync.export") as export:
+            for changed in (False, True):
+                if changed:
+                    (self.root / MODULE).write_bytes(b"// changed")
+                job = Update(self.workspace, self.app, self.projects, update.body)
+                activity = ProcessLog(lambda _: None, "Test", 3)
+                self.assertIsNone(job.before(self.folder, job.base, activity))
+                plan = job.prepare([("", self.root)], self.folder, activity)
+                self.assertEqual(bool(plan), changed)
+            export.assert_not_called()
+        (self.root / "Configuration.xml").write_text('<MetaDataObject><Configuration uuid="other"/></MetaDataObject>')
+        self.assertEqual(update.saved(""), {})
+
+    def test_changed_generation_during_export(self):
+        update = self.sync_fixture()
+        saved = update.state_file("").read_bytes()
+        with patch("infobase_sync.generation_id", side_effect=["b", "c"]), \
+                patch.object(update, "read_delta", return_value=self.index):
+            with self.assertRaisesRegex(ValueError, "изменилась"):
+                update.before(self.folder, update.base, self.activity)
+        self.assertEqual(saved, update.state_file("").read_bytes())
+
+    def test_delta_fallback_does_not_ignore_access_errors(self):
+        update = self.sync_fixture()
+        args = self.folder, update.base, self.folder, 0, "", "Тест", self.index, self.activity
+        with patch("infobase_sync.export_delta") as change, patch("infobase_sync.export") as full, \
+                patch.object(VersionIndex, "read", return_value=self.index):
+            change.side_effect = PlatformFailure("locked", "Ошибка исключительной блокировки")
+            with self.assertRaises(PlatformFailure):
+                update.read_delta(*args)
+            full.assert_not_called()
+            change.side_effect = PlatformFailure("restore", "Требуется экспортировать конфигурацию полностью.")
+            self.assertIs(update.read_delta(*args), self.index)
+            full.assert_called_once()
+
+    def test_selective_receive_and_conflict(self):
+        update = self.sync_fixture()
+        new = VersionIndex(self.index.text.replace("v2", "v3"))
+        scope = selection(self.index, new)
+        self.assertEqual(scope.files, {MODULE})
+        self.assertIn("Catalog.Тест", scope.objects)
+        self.assertIsNone(selection(self.index, VersionIndex(new.text.replace("different-id", "replacement"))))
+
+        def export_delta(folder, base, output, name, previous, callback):
+            (output / MODULE).parent.mkdir(parents=True)
+            (output / MODULE).write_bytes(b"// remote")
+            (output / DESCRIPTOR).write_bytes(b"unchanged dependency")
+            (output / "ConfigDumpInfo.xml").write_text(new.text, encoding="utf8")
+            callback(0)
+
+        with patch("infobase_sync.generation_id", return_value="b" * 40), patch("infobase_sync.export"), \
+                patch.object(VersionIndex, "read", return_value=new), \
+                patch("infobase_sync.export_delta", side_effect=export_delta):
+            (self.root / MODULE).write_bytes(b"// local")
+            view = update.before(self.folder, update.base, self.activity)
+            self.assertEqual([row["file"] for row in view.rows], [MODULE])
+            self.assertEqual(view.rows[0]["origin"], "Обе стороны")
+            resume = update
+            resume.accept_review()
+            plan = resume.prepare([("", self.root)], self.folder, self.activity)
+            self.assertIn("--partial", plan[0][1])
+            self.assertEqual(resume.partial[""].files, [MODULE])
+            view.close()
+            (self.root / MODULE).write_bytes(b"// first")
+            saved = update.state_file("").read_bytes()
+
+            def review_incoming():
+                incoming = Update(self.workspace, self.app, self.projects, update.body)
+                view = incoming.before(self.folder, incoming.base, self.activity)
+                self.assertIsNotNone(view, "A clean project still requires review")
+                return view
+
+            with closing(review_incoming()) as view:
+                self.assertEqual([(r["file"], r["origin"]) for r in view.rows], [(MODULE, "База")])
+            with closing(review_incoming()) as view:
+                self.assertEqual((self.root / MODULE).read_bytes(), b"// first")
+                self.assertEqual(update.state_file("").read_bytes(), saved)
+                self.assertFalse(any(self.root.glob(".metadata/BetterTools/**/ObjectModule.bsl")))
+                view.apply([view.rows[0]["id"]])
+                resume = view.update
+            # Applying only to the project leaves the snapshot untouched until the next check.
+            self.assertEqual(update.state_file("").read_bytes(), saved)
+            repeat = Update(self.workspace, self.app, self.projects, update.body)
+            self.assertIsNone(repeat.before(self.folder, repeat.base, self.activity))
+            self.assertEqual(repeat.prepare([("", self.root)], self.folder, self.activity), [])
+            update.state_file("").write_bytes(saved)
+            resume.accept_review()
+            self.assertEqual(resume.prepare([("", self.root)], self.folder, self.activity), [])
+            self.assertEqual((self.root / MODULE).read_bytes(), b"// remote")
+            self.assertEqual((self.root / DESCRIPTOR).read_text(encoding="utf8"), XML)
+            self.assertEqual(update.saved("")["generationId"], "b" * 40)
+            self.assertTrue(any(p.read_bytes() == b"// first" for p in self.root.glob(".metadata/BetterTools/**/ObjectModule.bsl")))
+
+    def test_new_common_module_and_external_edits(self):
+        manager = MODULE.replace("ObjectModule", "ManagerModule")
+        (self.root / manager).write_bytes(b"// initial")
+        update = self.sync_fixture()
+        entry = '<Metadata name="Catalog.Тест.ManagerModule" id="manager" configVersion="v1"/>'
+        previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+        update.record("", previous)
+        uid = "d9387acc-8baf-4f33-9e7b-ad027e35127e"
+        entries = (f'<Metadata name="CommonModule.NewCode" id="{uid}" configVersion="v1"/>'
+                   '<Metadata name="CommonModule.NewCode.Module" id="newcode" configVersion="v1"/>')
+        new = previous.text.replace('configVersion="01"', 'configVersion="02"').replace(
+            "</ConfigVersions>", entries + "</ConfigVersions>")
+        root = (self.root / "Configuration.xml").read_text("utf8")
+        incoming = root.replace("<Catalog>Тест</Catalog>",
+                                "\n\t\t\t<CommonModule>NewCode</CommonModule>\n\t\t\t<Catalog>Тест</Catalog>\n\t\t")
+        module = "CommonModules/NewCode/Ext/Module.bsl"
+
+        def export_delta(folder, base, output, name, previous, callback):
+            (output / module).parent.mkdir(parents=True)
+            (output / module).write_bytes(b"// incoming")
+            (output / "CommonModules/NewCode.xml").write_text(
+                f'<MetaDataObject><CommonModule uuid="{uid}"><Properties><Name>NewCode</Name></Properties>'
+                '</CommonModule></MetaDataObject>', encoding="utf8")
+            (output / "Configuration.xml").write_bytes(incoming.encode())
+            (output / "ConfigDumpInfo.xml").write_text(new, encoding="utf8")
+            callback(0)
+
+        for rel in (MODULE, manager):
+            (self.root / rel).write_bytes(b"// external")
+        with patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.export_delta", side_effect=export_delta):
+            with closing(update.before(self.folder, update.base, self.activity)) as view:
+                self.assertEqual(len(view.rows), 3)
+                self.assertEqual({r["file"] for r in view.outgoing}, {MODULE, manager})
+                view.apply([row["id"] for row in view.rows])
+                update.accept_review()
+            update.prepare([("", self.root)], self.folder, self.activity)
+            self.assertEqual((self.root / module).read_bytes(), b"// incoming")
+            with ZipFile(self.folder / "project-0.zip") as data:
+                self.assertEqual(set(data.namelist()), {MODULE, manager})
+                self.assertTrue(all(data.read(rel) == b"// external" for rel in data.namelist()))
+
+    def test_received_delta_does_not_force_full_zip_for_independent_local_edit(self):
+        update = self.sync_fixture()
+        new = VersionIndex(self.index.text.replace("v2", "v3"))
+        saved = update.state_file("").read_bytes()
+        (self.root / MODULE).write_bytes(b"// accepted")
+        (self.root / DESCRIPTOR).write_text(XML.replace("<Name>Тест</Name>", "<Name>Тест</Name><Comment>1</Comment>"),
+                                           encoding="utf8")
+
+        def export_delta(folder, base, output, name, previous, callback):
+            (output / MODULE).parent.mkdir(parents=True)
+            (output / MODULE).write_bytes(b"// accepted")
+            (output / "ConfigDumpInfo.xml").write_text(new.text, encoding="utf8")
+            callback(0)
+
+        with patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.export_delta", side_effect=export_delta):
+            self.assertIsNone(update.before(self.folder, update.base, self.activity))
+            update.prepare([("", self.root)], self.folder, self.activity)
+            with ZipFile(self.folder / "project-0.zip") as data:
+                self.assertEqual(data.namelist(), [DESCRIPTOR])
+        self.assertEqual(saved, update.state_file("").read_bytes())
+
+    def test_outgoing_files_outside_delta(self):
+        update = self.sync_fixture()
+        new = VersionIndex(self.index.text.replace("v2", "v3"))
+        saved = update.state_file("").read_bytes()
+        (self.root / MODULE).write_bytes(b"// both")
+        (self.root / DESCRIPTOR).write_text(XML.replace("Поле", "Поле2"), encoding="utf8")
+        added = "Catalogs/Тест/Ext/ManagerModule.bsl"
+        (self.root / added).write_bytes(b"// added")
+
+        def export_delta(folder, base, output, name, previous, callback):
+            (output / MODULE).parent.mkdir(parents=True)
+            (output / MODULE).write_bytes(b"// remote")
+            (output / "ConfigDumpInfo.xml").write_text(new.text, encoding="utf8")
+            callback(0)
+
+        with patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.export_delta", side_effect=export_delta), \
+                patch("infobase_sync.export") as full:
+            for removed in (False, True):
+                if removed:
+                    (self.root / DESCRIPTOR).unlink()
+                incoming = Update(self.workspace, self.app, self.projects, update.body)
+                with closing(incoming.before(self.folder, incoming.base, self.activity)) as view:
+                    self.assertEqual([(r["file"], r["origin"]) for r in view.rows], [(MODULE, "Обе стороны")])
+                    outgoing = view.view()["outgoing"]
+                    self.assertEqual({r["file"]: r["kind"] for r in outgoing},
+                                     {DESCRIPTOR: "add" if removed else "edit", added: "remove"})
+                    self.assertTrue(all("id" not in r for r in outgoing))
+                    with self.assertRaises(ValueError):
+                        view.apply([len(view.rows)])
+            full.assert_not_called()
+        self.assertEqual(saved, update.state_file("").read_bytes())
+
+    def test_root_module_identity_and_verification(self):
+        cfg = '<Metadata name="Configuration.Демо" id="config" configVersion="01"/>'
+        module = '<Metadata name="Configuration.Демо.OrdinaryApplicationModule" id="app" configVersion="02"/>'
+        rel = "Ext/OrdinaryApplicationModule.bsl"
+        before = VersionIndex(INDEX.replace("</ConfigVersions>", module + cfg + "</ConfigVersions>"))
+        after = VersionIndex(before.text.replace('configVersion="01"', 'configVersion="03"')
+                             .replace('configVersion="02"', 'configVersion="04"'))
+        plan = before.plan(self.root, {rel: "old"}, {rel: "new"})
+        self.assertEqual(plan.files, [rel])
+        self.assertEqual(plan.existing, {"config", "app"})
+        before.verify_partial(plan, after)
+        self.assertEqual(selection(before, after).files, {"Configuration.xml", rel})
+        previous = {rel: "old", MODULE: "v2"}
+        current = {rel: "new", MODULE: "v3"}
+        mixed = before.plan(self.root, previous, current)
+        self.assertEqual(mixed.files, sorted(current))
+        before.verify_partial(mixed, VersionIndex(after.text.replace("v2", "v3")))
+        unknown = "Ext/UnknownModule.bsl"
+        self.assertIn(unknown, before.plan(self.root, previous, {**current, unknown: "new"}).reason)
+        for invalid in [after.text.replace("v2", "v3"), after.text.replace('id="app"', 'id="other"')]:
+            with self.assertRaises(ValueError):
+                before.verify_partial(plan, VersionIndex(invalid))
+        missing = VersionIndex(before.text.replace(module, ""))
+        new = missing.plan(self.root, {}, {rel: "new"})
+        self.assertEqual(new.files, [rel])
+        missing.verify_partial(new, after)
+        with self.assertRaises(ValueError):
+            missing.verify_partial(new, missing)
+        wrong_owner = VersionIndex(before.text.replace("Демо.Ordinary", "Другая.Ordinary"))
+        fallback = wrong_owner.plan(self.root, {rel: "old"}, {rel: "new"})
+        self.assertIn(rel, fallback.reason)
+
+    def test_full_reason_published_before_packaging(self):
+        self.sync_fixture()
+        (self.root / MODULE).unlink()
+        with patch("incremental.package", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.prepare("auto", "designer")
+        title = self.activity.snapshot()["steps"][-1]["title"]
+        self.assertIn("полная загрузка · удалён файл " + MODULE, title)
+        self.assertNotIn(str(self.root), title)
+
+    def test_structural_changes_require_full_zip(self):
+        previous = {DESCRIPTOR: "old"}
+        current = {DESCRIPTOR: "new"}
+        self.assertEqual(self.index.partial(self.root, previous, current).files, [DESCRIPTOR])
+        for before, after in [('uuid="child"', 'uuid="other"'), ("Поле", "Другое"), ("Тест", "Пример")]:
+            (self.root / DESCRIPTOR).write_text(XML.replace(before, after), encoding="utf-8")
+            self.assertIsNone(self.index.partial(self.root, previous, current))
+        self.assertIsNone(self.index.partial(self.root, previous, {}))
+        self.assertIsNone(self.index.partial(self.root, previous, {**previous, MODULE: "new"}))
+
+    def test_full_zip_preserves_attached_delivery(self):
+        delivery = "Ext/ParentConfigurations/Пример.cf"
+        (self.root / delivery).parent.mkdir(parents=True)
+        (self.root / delivery).write_bytes(b"delivery")
+        self.prepare("full", "ibcmd")
+        with ZipFile(self.folder / "project-0.zip") as data:
+            self.assertEqual(data.read(delivery), b"delivery")
+
+    def test_new_object_with_form_and_existing_module_change(self):
+        config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
+        before = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
+        path = "Documents/Продажа.xml"
+        form = "Documents/Продажа/Forms/Форма.xml"
+        body = "Documents/Продажа/Forms/Форма/Ext/Form.xml"
+        (self.root / path).parent.mkdir()
+        data = """<MetaDataObject><Configuration uuid="cfg"><Properties><Name>Демо</Name></Properties>
+        <ChildObjects><Catalog>Тест</Catalog><Document>Продажа</Document></ChildObjects>
+        </Configuration></MetaDataObject>"""
+        (self.root / "Configuration.xml").write_text(data, encoding="utf-8")
+        descriptor = """<MetaDataObject><Document uuid="new"><Properties><Name>Продажа</Name></Properties>
+        <ChildObjects><Form>Форма</Form></ChildObjects></Document></MetaDataObject>"""
+        (self.root / path).write_text(descriptor, encoding="utf-8")
+        previous = dict.fromkeys(["Configuration.xml", DESCRIPTOR, MODULE], "old")
+        current = {**previous, **dict.fromkeys(["Configuration.xml", MODULE, path, form, body], "new")}
+        plan = before.partial(self.root, previous, current)
+        self.assertEqual(set(plan.files), {"Configuration.xml", MODULE, path, form, body})
+        delta = """<Metadata name="Document.Продажа" id="new" configVersion="01"/>
+        <Metadata name="Document.Продажа.Form.Форма" id="form" configVersion="01"/>"""
+        after = VersionIndex(before.text.replace("</ConfigVersions>", delta + "</ConfigVersions>")
+                             .replace('configVersion="01"', 'configVersion="02"'))
+        before.verify_partial(plan, after)
+        with self.assertRaises(ValueError):
+            before.verify_partial(plan, before)
+        with self.assertRaises(ValueError):
+            before.verify_partial(plan, VersionIndex(after.text.replace('id="new"', 'id="different"')))
+        for invalid in [{**current, "Catalogs/Лишний.xml": "new"}, {**current, "Configuration.xml": "old"}]:
+            self.assertIsNone(before.partial(self.root, previous, invalid))
+        (self.root / path).write_text(descriptor.replace('uuid="new"', 'uuid="object"'), encoding="utf-8")
+        self.assertIsNone(before.partial(self.root, previous, current))
+
+    def test_version_check(self):
+        next_index = VersionIndex(INDEX.replace("v2", "v3"))
+        self.assertEqual(self.index.differences(next_index), {"different-id"})
+        self.index.verify_partial(self.index.partial(self.root, {MODULE: "old"}, {MODULE: "new"}), next_index)
+        with self.assertRaises(ValueError):
+            self.index.verify_partial(self.index.partial(self.root, {DESCRIPTOR: "old"}, {DESCRIPTOR: "new"}), next_index)
+        with self.assertRaises(ValueError):
+            VersionIndex(INDEX.replace("different-id", "object"))
+
+    def test_new_form_on_existing_owner(self):
+        path = "Catalogs/Тест/Forms/Карточка"
+        layout = path + "/Ext/Form.xml"
+        (self.root / layout).parent.mkdir(parents=True)
+        (self.root / layout).write_text("<Form/>")
+        descriptor = '<MetaDataObject><Form uuid="extra"><Properties><Name>Карточка</Name></Properties></Form></MetaDataObject>'
+        (self.root / (path + ".xml")).write_text(descriptor, encoding="utf-8")
+        previous = {DESCRIPTOR: "old", MODULE: "same"}
+        current = {**previous, DESCRIPTOR: "new", path + ".xml": "new", layout: "new"}
+        self.assertIsNone(self.index.partial(self.root, previous, current))
+        owner = XML.replace("</ChildObjects>", "<Form>Карточка</Form></ChildObjects>")
+        (self.root / DESCRIPTOR).write_text(owner, encoding="utf-8")
+        plan = self.index.partial(self.root, previous, current)
+        self.assertEqual(set(plan.files), {DESCRIPTOR, path + ".xml", layout})
+        self.assertEqual(plan.added, {"extra": "Catalog.Тест.Form.Карточка"})
+        delta = """<Metadata name="Catalog.Тест.Form.Карточка" id="extra" configVersion="01"/>
+        <Metadata name="Catalog.Тест.Form.Карточка.Form" id="extra.0" configVersion="02"/>"""
+        after = VersionIndex(INDEX.replace("</ConfigVersions>", delta + "</ConfigVersions>"))
+        self.index.verify_partial(plan, after)
+        module = path + "/Ext/Form/Module.bsl"
+        edited = after.partial(self.root, current, {**current, module: "new"})
+        self.assertEqual(set(edited.files), {path + ".xml", layout, module})
+        after.verify_partial(edited, VersionIndex(after.text.replace('configVersion="02"', 'configVersion="03"')))
+
+    def test_read_only_scope_and_confirmation(self):
+        self.app["updates"] = []
+        body = dict(command="update", syncMode="compare")
+        self.assertEqual(batch(self.app, self.projects, body), [("", self.root)])
+        for mode in ["full", "auto", "unsupported"]:
+            with self.assertRaises(ValueError):
+                batch(self.app, self.projects, dict(body, syncMode=mode))
+        with self.assertRaises(ValueError):
+            batch(self.app, self.projects, dict(body, command="restore"))

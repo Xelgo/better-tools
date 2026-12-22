@@ -1,0 +1,389 @@
+"""Portable acceptance scenarios for the local IDE server on temporary exports."""
+
+import json
+import os
+import sys
+import threading
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.parse import urlencode
+from uuid import uuid4
+from xml.etree import ElementTree
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
+)
+import app
+import check_bsl_variables
+import check_forms
+import check_form_design
+import creation
+import metadata
+from storage import write_json
+
+
+def name():
+    return "Объект" + uuid4().hex[:8]
+
+
+class Reader(unittest.TestCase):
+    def test_managed_form_round_trip(self):
+        with TemporaryDirectory() as folder:
+            check_form_design.model(Path(folder).resolve() / "model")
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "Проект"
+        self.root.mkdir()
+        self.config = self.root / "Configuration.xml"
+        self.config.write_text(
+            '<MetaDataObject version="2.20" xmlns:xr="xr" xmlns:v8="v8" xmlns:xs="xs" '
+            'xmlns:xsi="xsi" xmlns:cfg="cfg">'
+            f'<Configuration uuid="{uuid4()}"><Properties><Name>{name()}</Name></Properties>'
+            "<ChildObjects/></Configuration></MetaDataObject>",
+            encoding="utf-8-sig",
+        )
+        env = patch.dict(os.environ, ZCODE_DATA_BASE_DIR=temp.name, ONEC_NO_LSP="1")
+        env.start()
+        self.addCleanup(env.stop)
+        self.workspace = app.Workspace(app.Dump(self.root))
+        self.addCleanup(self.workspace.close)
+        self.tabs = self.workspace.file.with_name("tabs.json")
+        self.pin = dict(mode="object", path=self.config.name)
+
+    def test_bad_entry_does_not_hide_valid_tabs(self):
+        last = dict(mode="xml", path=self.config.name)
+        write_json(self.tabs, [self.pin, None, {}, {"path": 17}, last])
+        raw = self.tabs.read_bytes()
+        self.assertEqual(app.read_pins(self.workspace), [self.pin, last])
+        self.assertEqual(self.tabs.read_bytes(), raw)
+
+    def test_unknown_modes_and_missing_files_are_skipped(self):
+        write_json(
+            self.tabs,
+            [
+                dict(self.pin, mode="unknown"),
+                dict(self.pin, path="absent.xml"),
+                self.pin,
+            ],
+        )
+        self.assertEqual(app.read_pins(self.workspace), [self.pin])
+
+    def test_oversize_or_corrupt_file(self):
+        write_json(self.tabs, [self.pin] * 513)
+        self.assertEqual(len(app.read_pins(self.workspace)), 512)
+        for data in ("{", "null", "42", "{}"):
+            self.tabs.write_text(data, encoding="utf-8")
+            self.assertEqual(app.read_pins(self.workspace), [])
+
+    def test_browser_form(self):
+        from playwright.sync_api import sync_playwright
+
+        data = check_forms.project(self.root)
+        self.api("tree")
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1760, "height": 1100})
+            session = page.context.new_cdp_session(page)
+            session.send("Profiler.enable")
+            session.send(
+                "Profiler.startPreciseCoverage", {"callCount": True, "detailed": True}
+            )
+            try:
+                check_forms.inspect(page, origin, data)
+                self.assertTrue(
+                    page.evaluate("""() => {
+                    const text = 'ВЫБРАТЬ 1 КАК Номер;';
+                    return queryModel.encode(queryModel.decode(text, [])) === text
+                        && !!formatModel.parse('ЧЦ=2; ND=3').error;
+                }""")
+                )
+                scripts = session.send("Profiler.takePreciseCoverage")["result"]
+                web = app.WEB.resolve()
+                coverage = []
+                for script in scripts:
+                    url = script["url"]
+                    if not url.startswith(origin + "/"):
+                        continue
+                    path = (web / url[len(origin) + 1 :].split("?")[0]).resolve()
+                    if path.parent == web and path.suffix == ".js" and path.is_file():
+                        script["url"] = path.as_uri()
+                        coverage.append(script)
+                self.assertIn((web / "ide.js").as_uri(), {s["url"] for s in coverage})
+                folder = Path("reports/v8")
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "coverage-browser.json").write_text(
+                    json.dumps({"result": coverage}), "utf-8"
+                )
+            except Exception:
+                page.screenshot(path="reports/form-failure.png")
+                raise
+            finally:
+                browser.close()
+
+    def test_offline_bsl_completion(self):
+        with check_forms.sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                check_bsl_variables.check(
+                    browser, self.root.parent / "variables", offline=True
+                )
+            finally:
+                browser.close()
+
+    def test_replacement_rechecks_revision_on_each_retry(self):
+        from unittest.mock import Mock
+
+        busy = PermissionError()
+        busy.winerror = 32
+        verify, release = Mock(), Mock()
+        with (
+            patch("creation.replace_file", side_effect=[busy] * 6 + [None]),
+            patch("creation.time.sleep"),
+        ):
+            creation.replace_checked(self.config, self.config, verify, release)
+        self.assertEqual(verify.call_count, 7)
+        release.assert_called_once_with()
+
+    def test_invalid_update_preserves_saved_tabs(self):
+        app.write_pins(self.workspace, [self.pin])
+        for bad in [None, [self.pin, {}], [dict(self.pin, mode=[])], [self.pin] * 513]:
+            with self.subTest(value=type(bad)), self.assertRaises(ValueError):
+                app.write_pins(self.workspace, bad)
+        self.assertEqual(app.read_pins(self.workspace), [self.pin])
+
+    def test_layout_round_trip_and_duplicate_rejection(self):
+        docks = dict(
+            left=[dict(tabs=["tree", "query"], active="tree", weight=1)],
+            top=[],
+            bottom=[],
+            right=[],
+        )
+        layout = dict(version=2, docks=docks, sizes={"left": 240}, flipped=[])
+        self.api("layout", layout)
+        self.assertEqual(self.api("layout"), layout)
+        docks["right"] = docks["left"]
+        self.api("layout", layout, 400)
+        self.assertEqual(self.api("layout")["docks"]["right"], [])
+
+    def api(self, route, body=None, expected=200, **query):
+        if not hasattr(self, "server"):
+            self.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+            self.server.workspace = self.workspace
+            self.server.writer = threading.Lock()
+            self.addCleanup(self.server.server_close)
+            thread = threading.Thread(target=self.server.serve_forever, args=(0.02,))
+            thread.start()
+            self.addCleanup(thread.join)
+            self.addCleanup(self.server.shutdown)
+        port = self.server.server_port
+        client = HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            path = "/api/" + route
+            if body is None:
+                client.request("GET", path + "?" + urlencode(query))
+            else:
+                client.request(
+                    "POST",
+                    path,
+                    json.dumps(body),
+                    {
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Content-Type": "application/json",
+                        "X-1C-Editor": "1",
+                    },
+                )
+            response = client.getresponse()
+            data = response.read().decode()
+            self.assertEqual(response.status, expected, data[:500])
+            return json.loads(data)
+        finally:
+            client.close()
+
+    def test_creation_order_and_stale_revision(self):
+        schema = self.api("metadata")
+        self.assertEqual(set(schema["folders"].values()), set(creation.KINDS))
+        self.assertNotIn("Attribute", schema["kinds"])
+        self.assertNotIn("PaletteColor", schema["kinds"])
+        self.assertEqual(set(creation.KINDS) - metadata.LABELS.keys(), set())
+        revision = schema["revision"]
+        for kind in ("Document", "CommonModule", "Catalog", "FilterCriterion"):
+            key = name()
+            obj = self.api("create", dict(revision=revision, name=key, kind=kind))
+            revision = obj["revision"]
+            self.assertEqual(
+                obj["general"], kind in ("CommonModule", "FilterCriterion")
+            )
+            file = self.root / obj["item"]["path"]
+            self.assertEqual(ElementTree.parse(file).getroot()[0].tag, kind)
+            if kind == "FilterCriterion":
+                self.assertEqual(file.parent.name, "FilterCriteria")
+        original = self.config.read_bytes()
+        self.api(
+            "create",
+            dict(revision=schema["revision"], name=name(), kind="Catalog"),
+            409,
+        )
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(
+            [x.tag for x in metadata.xml(original)[0].find("ChildObjects")],
+            ["FilterCriterion", "CommonModule", "Catalog", "Document"],
+        )
+        tree = self.api("tree")
+        self.assertEqual(tree["count"], 4)
+        self.assertEqual(
+            [x["type"] for x in tree["children"]], ["General", "Catalog", "Document"]
+        )
+        self.assertEqual(
+            [x["type"] for x in tree["children"][0]["children"]],
+            ["CommonModule", "FilterCriterion"],
+        )
+
+    def test_module_save_and_conflict(self):
+        key = name()
+        self.api(
+            "create",
+            dict(revision=self.api("metadata")["revision"], name=key, kind="Document"),
+        )
+        path = f"Documents/{key}/Ext/ObjectModule.bsl"
+        file = self.root / path
+        file.write_bytes(b"\xef\xbb\xbf// BSL\r\n")
+        doc = self.api("document", path=path)
+        edit = dict(path=path, revision=doc["revision"], text="// Текст\n// 2\n")
+        result = self.api("save", edit)
+        self.assertNotEqual(result["revision"], doc["revision"])
+        self.api("save", dict(edit, text="stale"), 409)
+        self.assertEqual(file.read_bytes(), "// Текст\r\n// 2\r\n".encode("utf-8-sig"))
+        entries = self.api("events")["entries"]
+        self.assertEqual([e["level"] for e in entries], ["info", "info", "info", "warning"])
+        self.assertIn("Conflict", entries[-1]["details"])
+        self.assertNotIn("// Текст", str(entries))
+        self.assertEqual(self.api("events", after=entries[-1]["id"])["entries"], [])
+
+    def test_workspace_event_history(self):
+        self.api("events", {"message": "test", "level": "info"}, 400)
+        self.api("events", {"level": "error", "message": "Ошибка", "source": "1С"}, 400)
+        self.api("events", after=-1, expected=400)
+        self.api("events", {"level": "error", "message": "Сбой проверки token=hidden-value",
+                            "details": "at check (http://127.0.0.1:1234/test.js:4:2)"})
+        entry = self.api("events")["entries"][-1]
+        self.assertEqual(entry["source"], "Интерфейс")
+        self.assertNotIn("hidden-value", str(entry))
+        self.assertNotIn("127.0.0.1", str(entry))
+        self.assertIn("test.js:4:2", entry["details"])
+        journal = self.root / ".metadata/BetterTools/logs/events.sqlite3"
+        self.assertTrue(journal.is_file())
+        self.assertFalse(list((self.root / ".build").rglob("events.sqlite3")))
+        self.assertFalse(list(self.workspace.home.rglob("events.sqlite3")))
+        self.api("text", path=".metadata/BetterTools/logs/events.sqlite3", expected=400)
+        for root in (self.root, self.root.parent / name()):
+            root.mkdir(exist_ok=True)
+            other = app.Workspace(app.Dump(root))
+            try:
+                self.assertEqual(entry in other.events.read(0)["entries"], root == self.root)
+            finally:
+                other.close()
+
+    def test_unavailable_event_storage(self):
+        root = self.root.parent / name()
+        root.mkdir()
+        blocked = root / ".metadata/BetterTools/logs"
+        blocked.parent.mkdir(parents=True)
+        blocked.write_text("occupied", "utf8")
+        other = app.Workspace(app.Dump(root))
+        try:
+            other.events.renderer({"level": "warning", "message": "Проверка"})
+            data = other.events.read(0)
+            self.assertTrue(data["warning"])
+            self.assertEqual(data["entries"][-1]["message"], "Проверка")
+            self.assertEqual(blocked.read_text("utf8"), "occupied")
+        finally:
+            other.close()
+
+    def test_browser_event_export(self):
+        from datetime import datetime
+        from playwright.sync_api import expect, sync_playwright
+
+        self.api("workspace")
+        start = int(datetime(2024, 1, 15, 12, 30).timestamp()) * 1000
+        for offset, message in [(-1, "Ранее"), (0, "Начало"), (59999, "Конец"), (60000, "Позже")]:
+            with patch("event_log.now_ms", return_value=start + offset):
+                self.api("events", {"level": "warning", "message": message})
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{self.server.server_port}/")
+                page.wait_for_selector(".dockTab", state="attached")
+                page.click("#toggleJournal")
+                rows = page.locator("#eventRows button")
+                page.select_option("#eventLevel", "warning")
+                expect(rows).to_have_count(4)
+                page.fill("#eventSearch", "НАЧАЛО")
+                expect(rows).to_have_count(1)
+                rows.first.click()
+                expect(page.locator("#eventDetails")).to_contain_text("Начало")
+                page.click("#closeJournal")
+                page.evaluate("status('Новое предупреждение', true)")
+                page.click("#toggleJournal")
+                page.fill("#eventSearch", "")
+                expect(rows).to_have_count(5)
+                page.click("#eventExport")
+                page.select_option("#eventPeriod", "custom")
+                page.fill("#eventFrom", "2024-01-15T12:31")
+                page.fill("#eventTo", "2024-01-15T12:30")
+                expect(page.locator("#eventSave")).to_be_disabled()
+                page.fill("#eventFrom", "2024-01-15T12:30")
+                with page.expect_download() as download:
+                    page.click("#eventSave")
+                text = download.value.path().read_text("utf-8-sig")
+                self.assertLess(text.index("Начало"), text.index("Конец"))
+                for outside in ("Ранее", "Позже", "Новое предупреждение"):
+                    self.assertNotIn(outside, text)
+
+                # The file includes matches beyond the first page, with the same filters as the list.
+                for index in range(160):
+                    self.workspace.events.add("info", "IDE", "Событие " + str(index))
+                page.select_option("#eventLevel", "info")
+                page.fill("#eventSearch", "Событие ")
+                expect(page.locator("#eventMore")).to_be_visible()
+                page.click("#eventExport")
+                page.select_option("#eventPeriod", "all")
+                page.select_option("#eventFormat", "json")
+                expect(page.locator("#eventUseFilters")).to_be_checked()
+                self.workspace.events.add("info", "IDE", "Событие после открытия диалога")
+                with page.expect_download() as download:
+                    page.click("#eventSave")
+                events = json.loads(download.value.path().read_text("utf-8"))
+                self.assertEqual([e["message"] for e in events], ["Событие " + str(i) for i in range(160)])
+
+                resize_message = "ResizeObserver loop completed with undelivered notifications."
+                with page.expect_response(lambda r: r.url.endswith("/api/events") and r.request.method == "POST"
+                                          and r.request.post_data_json["message"].endswith("Проверочное исключение")):
+                    page.evaluate("""message => new Promise((resolve, reject) => {
+                        const box = document.body.appendChild(document.createElement('div'));
+                        const observer = new ResizeObserver(() => { box.style.width = '20px'; });
+                        const timer = setTimeout(() => reject(new Error('No resize notification')), 3000);
+                        function error(event) {
+                            if (event.message !== message) return;
+                            clearTimeout(timer);
+                            window.removeEventListener('error', error);
+                            observer.disconnect();
+                            box.remove();
+                            setTimeout(() => { throw new Error('Проверочное исключение'); }, 0);
+                            resolve();
+                        }
+                        window.addEventListener('error', error);
+                        box.style.width = '10px';
+                        observer.observe(box);
+                    })""", resize_message)
+                messages = [entry["message"] for entry in self.api("events")["entries"]]
+                self.assertTrue(any(message.endswith("Проверочное исключение") for message in messages), messages)
+                self.assertNotIn(resize_message, messages)
+            finally:
+                browser.close()
