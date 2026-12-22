@@ -11,6 +11,19 @@ from metadata import Dump, xml, localized, type_summary
 from properties import inspect_xml
 
 
+# Designer uses the same style: namespace for platform defaults and project items.
+# Color identifiers follow the style palette in web/oneCColors.js.
+PLATFORM_STYLES = frozenset("""
+    FormBackColor FormTextColor ButtonBackColor ButtonTextColor FieldBackColor FieldTextColor
+    FieldSelectionBackColor FieldSelectedTextColor FieldAlternativeBackColor ToolTipBackColor
+    ToolTipTextColor SpecialTextColor NegativeTextColor BorderColor ReportHeaderBackColor
+    ReportGroup1BackColor ReportGroup2BackColor ReportLineColor ButtonBorderColor
+    TableHeaderBackColor TableHeaderTextColor TableFooterBackColor TableFooterTextColor
+    ActivityColor AccentColor NavigationColor AuxiliaryNavigationColor ImportantColor
+    TextFont SmallTextFont NormalTextFont LargeTextFont ExtraLargeTextFont
+""".split())
+
+
 def _main(root):
     return next((a for a in root.findall("Attributes/Attribute") if a.findtext("MainAttribute") == "true"), None)
 
@@ -50,16 +63,20 @@ def form_attribute_paths(source: Path) -> set[str]:
     return {path for path in paths if all(segment.isidentifier() for segment in path.split("."))}
 
 
-def form_dependencies(raw: bytes) -> set[tuple[str, str]]:
+def form_dependencies(raw: bytes, declared: set[tuple[str, str]] | None = None) -> set[tuple[str, str]]:
     result = set()
     root = xml(raw)
     base = root.find('BaseForm')
     for node in (base if base is not None else root).iter():
         value = (node.text or "").strip()
+        if node.get("kind") == "StyleItem":
+            value = node.get("ref", value).strip()
         if node.tag == "Ref" and value.startswith("CommonPicture."):
             result.add(("CommonPicture", value.partition(".")[2]))
         elif value.startswith("style:") and value[6:].isidentifier():
-            result.add(("StyleItem", value[6:]))
+            name = value[6:]
+            if name not in PLATFORM_STYLES or (declared and ("StyleItem", name) in declared):
+                result.add(("StyleItem", name))
         elif node.tag in ("Type", "TypeSet") and value.startswith("cfg:"):
             kind, _, name = value[4:].partition(".")
             if kind in ALL_GROUPS and name.isidentifier():

@@ -28,6 +28,30 @@ class PartialPlan:
     new_modules: set[str] = field(default_factory=set)
 
 
+def module_descriptor(rel):
+    parts = rel.split("/")
+    if len(parts) != 4 or parts[2] != "Ext" or not parts[3].endswith(".bsl"):
+        return None
+    folder, name, _, filename = parts
+    if any(kind in LABELS and plural(kind) == folder and filename[:-4] in slots
+           for kind, slots in SLOTS.items()):
+        return f"{folder}/{name}.xml"
+
+
+def module_plan(previous, current):
+    """A confirmed generation and unchanged owner files suffice for standalone BSL."""
+    if previous.keys() - current.keys():
+        return None
+    files = sorted(rel for rel, digest in current.items() if previous.get(rel) != digest)
+    for rel in files:
+        owner = "Configuration.xml" if rel in ROOT_MODULES else module_descriptor(rel)
+        if not owner or owner not in previous or previous[owner] != current[owner]:
+            return None
+    if len(subprocess.list2cmdline(files)) > 24000:
+        return FullPlan("список файлов превышает лимит в 24 000 символов")
+    return PartialPlan(files, set(), {})
+
+
 def version_entries(text):
     if core and isinstance(text, str):
         rows = core.versions(text)
@@ -257,6 +281,13 @@ class VersionIndex:
                 return FullPlan("не удалось подтвердить регистрацию новых объектов в Configuration.xml")
             changed.remove("Configuration.xml")
             added = {rel for rel in added if "/".join(rel.split("/")[:2]).removesuffix(".xml") not in folders}
+        # 1С 不导出空模块。首次写入代码时按已有对象的描述和允许的模块类型确认归属。
+        for rel in sorted(added):
+            owner = module_descriptor(rel)
+            if owner in previous and rel not in self.modules and self.same_descriptor(root, owner):
+                plan.existing.add(self.descriptors[owner])
+                plan.new_modules.add(rel)
+                added.remove(rel)
         if added:
             fallback = self.new_forms(root, added, changed, plan)
             if fallback:

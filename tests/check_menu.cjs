@@ -157,9 +157,12 @@ async function check(tmp) {
       assert.ok(await debug(label));
       await page.getByRole("region", { name: label, exact: true }).waitFor();
     }
-    await page.fill("#dbgExpression", "2 + 2");
+    const watchDraft = () => page.evaluate(() => monaco.editor.getEditors()
+      .find(input => input.getContainerDomNode().id === "dbgExpression").getValue());
+    await page.locator("#dbgExpression .monaco-editor").click();
+    await page.keyboard.insertText("2 + 2");
     await page.locator("#dbgStack .dbgClose").click();
-    assert.equal(await page.locator("#dbgExpression").inputValue(), "2 + 2");
+    assert.equal(await watchDraft(), "2 + 2");
     assert.equal(await page.locator(".dbgPanel:visible").count(), 5);
     assert.ok(await debug("Конфигурации запуска…"));
     await page.waitForSelector("#profileAdd");
@@ -174,7 +177,7 @@ async function check(tmp) {
     assert.equal(await page.locator("#dbgStack").isVisible(), false);
     await page.click("#perspective button[value=development]");
     assert.equal(await page.locator("#dbgStack").isVisible(), false);
-    assert.equal(await page.locator("#dbgExpression").inputValue(), "2 + 2");
+    assert.equal(await watchDraft(), "2 + 2");
     const calls = [];
     let connected = true;
     await page.route("**/api/debug", route => {

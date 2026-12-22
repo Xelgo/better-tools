@@ -197,7 +197,11 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     if (pending?.token === data.token) return;
     pending = data;
     const terminate = data.decision === "terminate";
-    const file = data.kind === "file";
+    const local = data.kind === "file";
+    const file = local && !terminate;
+    const terminationWarning = local
+      ? "Будут завершены показанные сеансы. Несохранённые изменения могут быть потеряны."
+      : "1С может отключить и тех, кто подключится после показа списка. Несохранённые изменения могут быть потеряны.";
     $("sessionHeading").textContent = "Активные сеансы · " + data.name;
     $("sessionPrompt").textContent = file
       ? "В базе работают пользователи. Попросите их выйти и повторите обновление."
@@ -212,8 +216,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       return item;
     }));
     $("sessionNotice").hidden = file;
-    $("sessionWarning").textContent = file ? "" : terminate
-      ? "1С может отключить и тех, кто подключится после показа списка. Несохранённые изменения могут быть потеряны."
+    $("sessionWarning").textContent = file ? "" : terminate ? terminationWarning
       : "Попросите пользователей закрыть 1С. Повторная попытка пройдёт без принудительного завершения сеансов.";
     $("sessionError").textContent = "";
     apply.textContent = file ? "Повторить" : terminate ? "Завершить сеансы и обновить" : "Повторить обновление";

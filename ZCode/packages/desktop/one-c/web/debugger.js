@@ -337,6 +337,7 @@ window.debugTools = (() => {
   }
 
   function bindEditor() {
+    debuggerValues.bindEntry();
     editorBound = true;
     decorations = editor.createDecorationsCollection();
     editor.onDidChangeModel(decorate);
@@ -417,7 +418,7 @@ window.debugTools = (() => {
                 (p, i) =>
                   `<tr><td><input type="checkbox" data-enable="${i}" aria-label="Включена"${checked(p.enabled)}></td>
           <td><i class="dbgDot ${p.condition ? "blue" : ""}"></i>${link(p, i)}</td>${cell(p.line)}
-          <td><input data-condition="${i}" aria-label="Условие срабатывания" value="${esc(p.condition)}" placeholder="Без условия"></td>
+          <td><input data-condition="${i}" aria-label="Условие срабатывания" value="${esc(p.condition.replace(/\r?\n/g, " "))}" placeholder="Без условия"></td>
           <td>${remove(i)}</td></tr>`,
               )
               .join(""),
@@ -482,7 +483,7 @@ window.debugTools = (() => {
       model.getWordAtPosition(editor.getPosition())?.word;
     panel("watch");
     debuggerValues.addWatch(selected);
-    $("dbgExpression").focus();
+    debuggerValues.focusEntry();
   }
 
   function click(e) {
@@ -599,6 +600,20 @@ window.debugTools = (() => {
       body.onchange = change;
       if (name !== "watch" && name !== "locals" && name !== "collections") render(name);
     }
+    bodies.points.oncontextmenu = (e) => {
+      const field = e.target.closest("tr")?.querySelector("[data-condition]");
+      const point = field && points[field.dataset.condition];
+      if (!point) return;
+      projects.menuAt(e, [
+        ["Редактировать условие", "pencil", () => debuggerValues.editExpression(
+          "Редактировать условие", point.condition, (condition) => {
+            if (!points.includes(point) || point.condition === condition) return;
+            point.condition = condition;
+            pointsChanged();
+          }, point,
+        )],
+      ]);
+    };
     bodies.points.onkeydown = (e) => {
       if (e.key === "Enter" && e.target.hasAttribute("data-condition")) e.target.blur();
     };

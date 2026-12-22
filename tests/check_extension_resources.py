@@ -13,10 +13,53 @@ from app import document, revision
 from check_extension_borrow import describe, descriptor, files
 from extension_borrow import borrow, refresh_form
 from form_resources import missing_pictures, picture_paths
-from metadata import Dump
+from metadata import Dump, xml
 from metadata_merge import Comparison
 from incoming import selected_files
 from incremental import VersionIndex
+
+
+def check_styles(root):
+    src, dst = root / "source", root / "target"
+    form, color, font, missing = ("М" + uuid4().hex[:10] for _ in range(4))
+    describe(src, "Configuration.xml", descriptor("Configuration", "Основная", children=(
+        f"<CommonForm>{form}</CommonForm><StyleItem>{color}</StyleItem><StyleItem>{font}</StyleItem>")))
+    describe(dst, "Configuration.xml", descriptor("Configuration", "Расширение",
+             "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+    for name, kind in ((color, "Color"), (font, "Font")):
+        describe(src, f"StyleItems/{name}.xml", descriptor("StyleItem", name, f"<Type>{kind}</Type>"))
+    rel = f"CommonForms/{form}.xml"
+    body = rel[:-4] + "/Ext/Form.xml"
+    describe(src, rel, descriptor("CommonForm", form, "<FormType>Managed</FormType>"))
+    raw = (f'<Form version="2.21" xmlns:style="http://v8.1c.ru/8.1/data/ui/style">'
+           '<AutoCommandBar name="Панель" id="-1"/><ChildItems><Button name="Кнопка" id="1">'
+           '<BorderColor>style:FormBackColor</BorderColor><TextColor>style:FormTextColor</TextColor>'
+           f'<BackColor>style:{color}</BackColor><Font ref="style:{font}" kind="StyleItem"/>'
+           '</Button><Button name="Другая" id="2"><Font ref="style:NormalTextFont" kind="StyleItem"/>'
+           '</Button></ChildItems></Form>')
+    (src / body).parent.mkdir(parents=True)
+    base, ext = Dump(src), Dump(dst)
+    args = dict(kind="CommonForm", name=form)
+    before = files(dst)
+    for name in (color, font):
+        (src / body).write_text(raw.replace(name, missing), encoding="utf8")
+        try:
+            borrow(base, ext, rel, args)
+        except ValueError as error:
+            assert f"StyleItem.{missing}" in str(error) and files(dst) == before
+        else:
+            raise AssertionError("Missing custom style was ignored")
+    (src / body).write_text(raw, encoding="utf8")
+    original = files(src)
+    borrow(base, ext, rel, args)
+    assert {p.stem for p in (dst / "StyleItems").glob("*.xml")} == {color, font}
+    projected = xml(dst / body)
+    for part in (projected, projected.find("BaseForm")):
+        assert part.findtext("ChildItems/Button/BorderColor") == "style:FormBackColor"
+        assert part.findtext("ChildItems/Button/TextColor") == "style:FormTextColor"
+        assert part.find("ChildItems/Button/Font").get("ref") == f"style:{font}"
+    assert not borrow(base, ext, rel, args)["created"]
+    assert files(src) == original
 
 
 def exercise(root):
@@ -176,5 +219,6 @@ def merge_pictures(local, incoming, body, image, png):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
+        check_styles(Path(folder).resolve() / "styles")
         exercise(Path(folder).resolve())
     print("Local pictures in borrowed forms, repeat, attributes, refresh, merge, partial export and safety OK")

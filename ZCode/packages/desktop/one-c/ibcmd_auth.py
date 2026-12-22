@@ -1,9 +1,10 @@
-"""Windows user-bound passwords and non-interactive ibcmd authentication."""
+"""User-bound 1C credentials and non-interactive ibcmd authentication."""
 
 import base64
 import ctypes as ct
 import os
 import re
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
@@ -13,13 +14,16 @@ class Blob(ct.Structure):
 
 
 def _crypt(base, data, protect):
-    if os.name != "nt":
-        raise ValueError("Для защиты паролей 1С требуется Windows")
     if base["kind"] == "server":
         scope = "\0".join(("BetterTools/server", base["server"], base["ref"], base["user"])).encode()
     else:
         # Preserve the entropy used by existing ibcmd bindings.
         scope = ("BetterTools/ibcmd\0" + os.path.normcase(base["folder"]) + "\0" + base["user"]).encode()
+    if sys.platform.startswith("linux"):
+        from linux_credentials import crypt
+        return crypt(scope, data, protect)
+    if os.name != "nt":
+        raise ValueError("Защита паролей 1С недоступна на этой платформе")
     source = Blob(len(data), ct.cast(ct.c_char_p(data), ct.c_void_p))
     entropy = Blob(len(scope), ct.cast(ct.c_char_p(scope), ct.c_void_p))
     result = Blob()
@@ -91,14 +95,15 @@ def decode(raw):
         return raw.decode("oem" if os.name == "nt" else "cp866", errors="replace")
 
 
-def communicate(process, password, timeout):
+def communicate(process, password, timeout, *, user=None):
     # stdin 为 NUL 时 ibcmd 会不停输出无换行的登录提示。必须在进程退出前同时读取两条管道。
     lock = Lock()
-    expected = password is not None
+    # session --pid 不支持 --user。它按顺序询问用户名和密码，空密码也要单独占一行。
+    expected = ["user", "password"] if user else (["password"] if password is not None else [])
     rejected = False
 
     def read(stream):
-        nonlocal expected, rejected
+        nonlocal rejected
         output = bytearray()
         start = 0
         while chunk := stream.read1(8192):
@@ -112,8 +117,9 @@ def communicate(process, password, timeout):
             tail = output[max(start, previous - 2048):end]
             for match in PROMPT.finditer(decode(tail)):
                 with lock:
-                    if expected and not match["user"]:
-                        expected = False
+                    prompt = "user" if match["user"] else "password"
+                    if expected and expected[0] == prompt:
+                        expected.pop(0)
                         start = end
                     else:
                         rejected = True
@@ -125,10 +131,12 @@ def communicate(process, password, timeout):
         out = pool.submit(read, process.stdout)
         err = pool.submit(read, process.stderr)
         try:
-            if password is not None:
+            if user or password is not None:
                 try:
                     with process.stdin:
-                        process.stdin.write(password + b"\n")
+                        if user:
+                            process.stdin.write(user.encode() + b"\n")
+                        process.stdin.write((password or b"") + b"\n")
                 except BrokenPipeError:
                     pass
             process.wait(timeout=timeout)

@@ -1,5 +1,6 @@
 """Workspace registry and project associations."""
 
+import os
 import re
 import threading
 import templates
@@ -12,14 +13,15 @@ from xml.etree import ElementTree as ET
 from bsl_service import LanguageServer
 from event_log import EventLog
 import ibcmd_auth
-from metadata import Dump, EXTERNAL_FORMATS
 import ide_settings
+from metadata import Dump, EXTERNAL_FORMATS
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
 from database_update import database_update
 from workspace_mcp import keep_main_connection, workspace_threads
 from platform_session import WorkspaceConnection, identity as session_identity
+from platform_execution import current_execution, execution_for
 from source_guard import SourceGuard
 from incremental import VersionIndex
 from git_connection import project_folder, repository
@@ -130,9 +132,11 @@ class Workspace:
         if any(p["id"] == "main" and Path(p["path"]) == dump.root for p in self.state["projects"]):
             self.dumps["main"] = dump
         self.events = EventLog(dump.root)
-        self.main_connection = WorkspaceConnection(self.events) if keep_main_connection(self.home, dump.root) else None
+        self.main_connection = (WorkspaceConnection(self.events, self.main_extension_paths)
+                                if keep_main_connection(self.home, dump.root) else None)
         self.platform = Platform(self.guard, self.events,
-                                 on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None)
+                                 on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
+                                 before_update=self.stop_debug_clients)
         self.parallel = []
         self.sources = None
 
@@ -160,6 +164,9 @@ class Workspace:
         # 以真实连接地址互斥，同一项目可以向不同的库并行发送。
         address = database_address(app["base"])
         update = Update(self, app, projects, body)
+        debug = self.platform.debug_session
+        if debug and database_address(debug.base) == address:
+            update.debug_client = debug
         targets = {p["id"] for p in update.projects.values()}
         owner = None
         concurrent = False
@@ -184,7 +191,8 @@ class Workspace:
             self.parallel.clear()
             worker = self.platform
         else:
-            worker = owner or Platform(self.guard, self.events, versions=self.platform.versions)
+            worker = owner or Platform(self.guard, self.events, versions=self.platform.versions,
+                                       before_update=self.stop_debug_clients)
         worker.discard_review()
         main = self.main_base() if self.main_connection else None
         if main and session_identity(main) == session_identity(update.base):
@@ -251,20 +259,36 @@ class Workspace:
                     dump.base_dump = None
             return self.dumps[key], address, scope
 
-    def default_base(self, owner):
+    def default_application(self, owner):
         default = self.state["defaults"].get(owner)
         if owner and default:
             for app in self.state["apps"]:
                 if app["id"] == default and app["owner"] == owner:
-                    return app["base"]
+                    return app
 
-    def main_base(self):
+    def default_base(self, owner):
+        app = self.default_application(owner)
+        return app["base"] if app else None
+
+    def main_application(self):
         configurations = [p for p in self.state["projects"] if p["kind"] == "configuration"]
         if not configurations:
             return None
         primary = next((p for p in configurations if p["id"] == "main"), configurations[0])
-        base = self.default_base(primary["id"])
-        return command_connection(base, {"command": "update"}) if base else None
+        return self.default_application(primary["id"])
+
+    def main_base(self):
+        app = self.main_application()
+        return command_connection(app["base"], {"command": "update"}) if app else None
+
+    def main_extension_paths(self):
+        app = self.main_application()
+        if app:
+            selected = set(app["updates"])
+            for project in self.state["projects"]:
+                if (project["kind"] == "extension" and project["owner"] == app["owner"]
+                        and project["id"] in selected):
+                    yield Path(project["path"])
 
     @workspace_method
     def start_main_connection(self):
@@ -283,6 +307,21 @@ class Workspace:
     def release_connection(self, base):
         if self.main_connection and (main := self.main_base()) and database_address(main) == database_address(base):
             self.main_connection.pause()
+
+    def debug_execution(self, base):
+        main = self.main_base() if self.main_connection else None
+        session = None
+        if main and database_address(main) == database_address(base):
+            session = self.main_connection.connected(main)
+        return execution_for(base, session)
+
+    def stop_debug_clients(self, base, activity):
+        debug = self.platform.debug_session
+        if debug and database_address(debug.base) == database_address(base):
+            debug.terminate_for_update(activity)
+        execution = current_execution(base)
+        if execution.ibsrv:
+            execution.session.terminate_debug_clients(activity)
 
     @workspace_method
     def build_external(self, key):
@@ -359,7 +398,8 @@ class Workspace:
                 p["gitRoot"] = ""
             p["prefix"] = prefix(p["id"])
             p["entry"] = Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml"
-        return dict(**data, bases=connections(), versions=list(self.platform.versions))
+        return dict(**data, bases=connections(), versions=list(self.platform.versions),
+                    windowsAuthSupported=os.name == "nt")
 
     def requested_base(self, row):
         base = connection(row)
@@ -802,16 +842,19 @@ class Workspace:
                 app = self.require(apps, b["id"])
                 if self.require(projects, app["owner"])["kind"] != "configuration":
                     raise ValueError("Выберите основную конфигурацию")
-                if sync:
-                    return self.start_sync(app, projects, b)
                 if b["command"] in ("debugCheck", "debug") and any(p.review for p in self.platforms()):
                     raise ValueError("Сначала завершите открытое сравнение")
                 if b["command"] == "debugCheck":
                     return self.start_sync(app, projects, {"command": "update", "checkOnly": True})
-                self.release_connection(app["base"])
+                if sync:
+                    return self.start_sync(app, projects, b)
+                # 调试客户端可与常驻的 1C 代理并行运行。
+                if b["command"] != "debug":
+                    self.release_connection(app["base"])
                 publish = self.export_attachment(s, app, b) if b["command"] in ("import", "importExtension") else None
                 self.platform.discard_review()
-                self.platform.start(app, projects, b, publish=publish)
+                execution = self.debug_execution(app["base"]) if b["command"] == "debug" else None
+                self.platform.start(app, projects, b, publish=publish, debug_execution=execution)
                 result = self.progress(self.platform)
                 if b["command"] == "debug" and b.get("profile"):
                     try:

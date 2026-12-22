@@ -10,6 +10,7 @@ from struct import iter_unpack
 from threading import Lock
 from urllib.parse import unquote
 from zipfile import ZipFile, BadZipFile
+from platform_paths import build_number
 
 
 BOOKS = ("shlang", "shcntx", "shquery", "shclang")
@@ -151,7 +152,7 @@ class Article(HTMLParser):
 
 def request(platform, body):
     folder = platform.version_folder(body.get("version", ""))
-    version = folder.parent.name
+    version = build_number(folder)
     try:
         with lock:
             rows, pages, links = catalog(folder)

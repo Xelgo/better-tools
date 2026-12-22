@@ -156,6 +156,7 @@
   border: 1px solid var(--line);
   border-radius: 4px;
 }
+#dbgExpression:focus-within,
 #dbgEditExpression:focus-within {
   border-color: var(--accent);
   outline: 1px solid var(--accent);
@@ -356,13 +357,18 @@
 .dbgInfo {
   user-select: text;
 }
-#dbgWatch input {
+#dbgExpression {
   flex: 1;
   min-width: 0;
+  height: calc(20px + 2 * var(--ui-pad));
+  padding: var(--ui-pad) 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
 }
 .dbgBody [data-condition] {
   width: 100%;
-  min-width: 10em;
+  min-width: clamp(14em, 34cqw, 32em);
 }
 .dbgFields {
   display: grid;
@@ -388,7 +394,6 @@
   display: grid;
 }
 .dbgFields input:not([type]),
-#dbgWatch input,
 .dbgBody input:not([type]) {
   padding: var(--ui-pad) 8px;
   border: 1px solid var(--line);

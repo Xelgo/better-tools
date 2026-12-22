@@ -5,7 +5,9 @@ import subprocess
 import threading
 from uuid import UUID, uuid4
 
+import ibcmd_auth
 import reader_processes
+from platform_paths import build_number, program
 from standalone import command_output
 
 
@@ -28,7 +30,7 @@ def apply_flags(flags, autonomous):
 def supports_termination(folder, base):
     if base["kind"] != "server" or base.get("useStandalone"):
         return False
-    version = folder.parent.name
+    version = build_number(folder)
     return bool(re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version)) and tuple(
         map(int, version.split(".")[:3])
     ) >= (8, 3, 23)
@@ -48,7 +50,7 @@ def rac(folder, host, *args, activity=None):
         action = " ".join(arg for arg in args if not arg.startswith("--"))
         activity.step("Получение сеансов базы", "rac " + action)
     try:
-        result = reader_processes.run_batch([folder / "rac.exe", *args, host], capture_output=True, timeout=6)
+        result = reader_processes.run_batch([folder / program("rac"), *args, host], capture_output=True, timeout=6)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("Нет связи с сервером администрирования 1С. Проверьте rac и RAS.") from exc
     if activity:
@@ -98,10 +100,50 @@ def server_rows(output, database=None, *, for_apply=False):
             continue
         if for_apply and item.get("app-id", "").casefold() == "designer":
             return None
-        fields = [item.get(key) for key in ("user-name", "app-id", "host", "started-at")]
-        fields.append("№ " + (item.get("session-id") or item["session"]))
-        rows.append(" · ".join(filter(None, fields)))
+        rows.append(session_label(item))
     return rows
+
+
+def session_label(item):
+    fields = [item.get(key) for key in ("user-name", "app-id", "host", "started-at")]
+    fields.append("№ " + (item.get("session-id") or item["session"]))
+    return " · ".join(filter(None, fields))
+
+
+def autonomous_session_command(agent, action, *options, activity):
+    if not agent.alive():
+        raise ValueError("Автономный сервер завершил работу")
+    title = "Получение сеансов базы" if action == "list" else "Завершение сеанса автономного сервера"
+    activity.step(title, "ibcmd session " + action)
+    args = [agent.folder / program("ibcmd"), "session", action, *options, f"--pid={agent.process.pid}"]
+    # PID 只定位服务器，不会继承现有 SSH 会话的登录身份。
+    user = agent.base.get("user")
+    password = ibcmd_auth.password_bytes(agent.base) if user else None
+    try:
+        result = reader_processes.run_batch(args, cwd=agent.root, capture_output=True, timeout=20,
+                                            ibcmd_user=user, password=password)
+    except ibcmd_auth.LoginError as exc:
+        activity.returned(exc.code)
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"ibcmd session {action} · Автономный сервер не ответил за 20 секунд") from exc
+    except OSError as exc:
+        raise ValueError(f"Не удалось запустить ibcmd session {action} · {exc}") from exc
+    activity.returned(result.returncode)
+    output = command_output(result)
+    if ibcmd_auth.DENIED.search(output):
+        raise ibcmd_auth.LoginError(result.returncode)
+    if result.returncode:
+        if password:
+            output = output.replace(password.decode(), "[скрыто]")
+        raise ValueError(f"ibcmd session {action} · код {result.returncode} · " + output[:500])
+    return output
+
+
+def autonomous_http_sessions(agent, activity):
+    output = autonomous_session_command(agent, "list", activity=activity)
+    return {str(UUID(item["session"])): session_label(item) for item in records(output)
+            if item.get("session") and item.get("app-id", "").casefold() in {"1cv8c", "webclient"}}
 
 
 def designer_busy(message):

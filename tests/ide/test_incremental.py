@@ -5,7 +5,7 @@ import threading
 import unittest
 from contextlib import closing
 from shutil import copytree
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -17,6 +17,8 @@ from incoming import selection
 from infobase_sync import Update
 from metadata_merge import Comparison
 from platform1c import Platform, batch
+from platform_execution import DesignerAgent, DesignerBatch, IbcmdBatch, IbsrvAgent, current_execution
+from platform_session import PlatformSession, WorkspaceConnection, session_scope
 from projects import Workspace
 from process_log import PlatformFailure, ProcessLog
 from project_setup import import_generation
@@ -33,6 +35,55 @@ XML = """<MetaDataObject><Catalog uuid="object"><Properties><Name>Тест</Name
 </ChildObjects></Catalog></MetaDataObject>"""
 MODULE = "Catalogs/Тест/Ext/ObjectModule.bsl"
 DESCRIPTOR = "Catalogs/Тест.xml"
+
+
+class ExecutionModes(unittest.TestCase):
+    def test_selection_follows_actual_connection_and_database(self):
+        for standalone, batch_mode, held_mode in [(True, IbcmdBatch, IbsrvAgent), (False, DesignerBatch, DesignerAgent)]:
+            base = dict(kind="file", folder="main", useStandalone=standalone)
+            session = SimpleNamespace(autonomous=standalone, matches=lambda db: db == base)
+            with session_scope(session):
+                self.assertIsInstance(current_execution(base), held_mode)
+                self.assertIsInstance(current_execution(dict(base, folder="secondary")), batch_mode)
+            self.assertIsInstance(current_execution(base), batch_mode)
+
+    def test_only_ibcmd_with_local_debug_client_changes_preflight(self):
+        base = dict(kind="file", useStandalone=True)
+        debug = Mock()
+        debug.can_terminate.return_value = True
+        for mode in [DesignerBatch(), DesignerAgent(Mock()), IbsrvAgent(Mock())]:
+            self.assertIs(mode.inspection_base(base, debug), base)
+        batch_mode = IbcmdBatch()
+        self.assertFalse(batch_mode.inspection_base(base, debug)["useStandalone"])
+        self.assertTrue(base["useStandalone"])
+        remote = dict(base, kind="server")
+        self.assertIs(batch_mode.inspection_base(remote, debug), remote)
+        debug.can_terminate.return_value = False
+        self.assertIs(batch_mode.inspection_base(base, debug), base)
+
+    def test_agent_failure_never_retries_write_in_batch(self):
+        for mode in [IbsrvAgent, DesignerAgent]:
+            agent = Mock()
+            agent.execute.side_effect = PlatformFailure("failed", "connection closed")
+            activity = Mock()
+            with self.assertRaises(PlatformFailure):
+                mode(agent).run(None, {}, [], "", ["/UpdateDBCfg"], activity, None)
+            agent.execute.assert_called_once_with(["/UpdateDBCfg"])
+            activity.returned.assert_called_once_with(1)
+
+    def test_only_ibsrv_uses_web_service_and_its_debug_server(self):
+        agent = Mock(folder=Path("platform"), client_url="http://localhost/example",
+                     debug_url="http://localhost/debug", debug_alias="db")
+        common = ["/F", "main", "/N", "Tester"]
+        for mode in [DesignerBatch(), IbcmdBatch(), DesignerAgent(agent)]:
+            self.assertEqual(mode.debug_target(agent.folder, "managed", common, "", ""), ("", "", None))
+            self.assertEqual(common[:2], ["/F", "main"])
+        held = IbsrvAgent(agent)
+        with self.assertRaises(ValueError):
+            held.debug_target(agent.folder, "managed", common, "", "")
+        self.assertEqual(held.debug_target(agent.folder, "thin", common, "", ""),
+                         (agent.debug_url, agent.debug_alias, agent))
+        self.assertEqual(common, ["/WS", agent.client_url, "/N", "Tester"])
 
 
 class Incremental(unittest.TestCase):
@@ -99,7 +150,7 @@ class Incremental(unittest.TestCase):
         update.record("", self.index)
         return update
 
-    def check_queued_merge(self, *, resume=True, stale=False, fail_upload=False):
+    def check_queued_merge(self, *, resume=True, stale=False, fail_upload=False, reconnected=False):
         update = self.sync_fixture()
         update.body["confirm"] = "app"
         source = copytree(self.root, self.folder / "database")
@@ -145,7 +196,18 @@ class Incremental(unittest.TestCase):
             try:
                 if fail_upload:
                     prepare.side_effect = ValueError("ZIP failure")
+                if reconnected:
+                    update.connection = Mock()
+                    update.connection.ensure.return_value = Mock(autonomous=True)
                 self.assertEqual(ws.change(command)["progress"]["state"], "running")
+                if reconnected:
+                    self.assertTrue(done.wait(5))
+                    self.assertEqual(platform.progress["state"], "error")
+                    self.assertIn("Сеанс основной базы изменился", platform.progress["message"])
+                    self.assertFalse(started.is_set())
+                    self.assertEqual((self.root / MODULE).read_bytes(), b"// first")
+                    prepare.assert_not_called()
+                    return
                 self.assertTrue(started.wait(3))
                 self.assertTrue(platform.busy())
                 self.assertEqual(platform.updating, {"main"})
@@ -169,6 +231,9 @@ class Incremental(unittest.TestCase):
             self.assertEqual((self.root / MODULE).read_bytes(), b"// changed" if stale else b"// incoming")
             self.assertFalse(platform.updating)
             self.assertFalse(view.folder.exists())
+
+    def test_reconnected_agent_does_not_take_over_batch_review(self):
+        self.check_queued_merge(reconnected=True)
 
     def test_queued_resume(self):
         self.check_queued_merge()
@@ -251,6 +316,258 @@ class Incremental(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "изменилась"):
                 update.before(self.folder, update.base, self.activity)
         self.assertEqual(saved, update.state_file("").read_bytes())
+
+    def test_first_object_module_requires_verified_owner_and_slot(self):
+        empty = VersionIndex(INDEX.replace(
+            '<Metadata name="Catalog.Тест.ObjectModule" id="different-id" configVersion="v2"/>', ''))
+        previous = {DESCRIPTOR: "old"}
+        current = {**previous, MODULE: "first"}
+        plan = empty.partial(self.root, previous, current)
+        self.assertEqual(plan.files, [MODULE])
+        self.assertEqual(plan.existing, {"object"})
+        self.assertEqual(plan.new_modules, {MODULE})
+        empty.verify_partial(plan, self.index)
+        with self.assertRaises(ValueError):
+            empty.verify_partial(plan, empty)
+        for rel in [MODULE.replace("ObjectModule", "Module"), MODULE.replace("Тест", "Другой")]:
+            self.assertIsNone(empty.partial(self.root, previous, {**previous, rel: "new"}))
+        (self.root / DESCRIPTOR).write_text(XML.replace('uuid="object"', 'uuid="new"'), encoding="utf8")
+        self.assertIsNone(empty.partial(self.root, previous, current))
+
+    def test_warm_selected_extensions_on_each_file_connection(self):
+        ws = Workspace.__new__(Workspace)
+        ws.state = dict(projects=self.projects, apps=[self.app], defaults={"main": "app"})
+        for name in ["First", "Missing", "Second", "Disabled", "Foreign", "Offline"]:
+            path = self.folder / name
+            path.mkdir()
+            if name != "Offline":
+                (path / "Configuration.xml").write_text(
+                    f"<MetaDataObject><Configuration><Properties><Name>{name}</Name></Properties>"
+                    "</Configuration></MetaDataObject>")
+            self.projects.append(dict(id=name, kind="extension", label="Label " + name, path=str(path),
+                                      owner="other" if name == "Foreign" else "main"))
+            if name != "Disabled":
+                self.app["updates"].append(name)
+        connection = WorkspaceConnection(Mock(), ws.main_extension_paths)
+        base = ws.main_base()
+        agent = Mock(autonomous=True, label="agent", generations={})
+
+        def query(folder, base, name, *args, **kwargs):
+            if name == "Missing":
+                raise PlatformFailure("missing", "not found", reason="ExtensionNotFound")
+            agent.generations[name] = "a" * 40
+
+        with patch("platform_session.PlatformSession", return_value=agent), \
+                patch("project_setup.generation_id", side_effect=query) as read:
+            self.assertIs(connection.ensure(self.folder, base), agent)
+            self.assertIs(connection.ensure(self.folder, base), agent)
+            self.assertEqual([c.args[2] for c in read.call_args_list], ["", "First", "Missing", "Second"])
+            self.assertEqual(set(agent.generations), {"", "First", "Second"})
+            connection.pause()
+            read.reset_mock()
+            connection.ensure(self.folder, dict(base, kind="server"))
+            self.assertEqual([c.args[2] for c in read.call_args_list], [""])
+            connection.close()
+
+    def test_generation_invalidation_targets_only_the_written_configuration(self):
+        session = PlatformSession.__new__(PlatformSession)
+        session.generations = {"": "a", "First": "b", "Second": "c"}
+        session.invalidate_generation("")
+        self.assertEqual(session.generations, {"First": "b", "Second": "c"})
+        session.cache_generation("", "d" * 40)
+        session.invalidate_generation("First")
+        self.assertEqual(session.generations, {"": "d" * 40, "Second": "c"})
+
+    def test_ibsrv_retains_returned_index_for_external_edit(self):
+        first = self.sync_fixture()
+        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+
+        def job():
+            return Update(self.workspace, self.app, self.projects, first.body)
+
+        with patch("platform_execution.active_session", return_value=agent), \
+                patch("infobase_sync.generation_id", return_value="a" * 40) as generation, \
+                patch("infobase_sync.export", side_effect=AssertionError("unexpected export")), \
+                patch("infobase_sync.export_delta", side_effect=AssertionError("stale index")):
+            for token in ["b", "c"]:
+                (self.root / MODULE).write_text("// " + token)
+                update = job()
+                self.assertIsNone(update.before(self.folder, update.base, self.activity))
+                directory = self.folder / token
+                directory.mkdir()
+                steps = update.prepare([("", self.root)], directory, self.activity)
+                self.assertIn("-partial", steps[0][1])
+                self.assertEqual(update.partial[""].files, [MODULE])
+                self.assertIn("-UpdateConfigDumpInfo", steps[0][1])
+                candidate = update.load_indexes[""]
+                self.assertEqual(VersionIndex.read(steps[0][1][1]).version, update.indexes[""].version)
+                (candidate / "ConfigDumpInfo.xml").write_text(self.index.text.replace("v2", token), encoding="utf8")
+                self.assertNotEqual(update.saved("")["generationId"], token * 40)
+                generation.return_value = token * 40
+                update.after(self.folder, update.base, self.activity)
+                saved = update.saved("")
+                self.assertEqual(saved["generationId"], token * 40)
+                self.assertEqual(saved["files"], update.inputs[""])
+                self.assertEqual(saved["index"].rows["different-id"][1], token)
+                self.assertEqual(job().debug_status(self.folder, update.base, self.activity), "")
+                check = job()
+                self.assertIsNone(check.before(self.folder, check.base, self.activity))
+                self.assertEqual(check.prepare([("", self.root)], directory, self.activity), [])
+
+        def external(folder, base, dest, name, previous, callback):
+            self.assertEqual(VersionIndex(previous).rows["different-id"][1], "c")
+            (dest / MODULE).parent.mkdir(parents=True)
+            (dest / MODULE).write_bytes(b"// remote")
+            (dest / "ConfigDumpInfo.xml").write_text(self.index.text.replace("v2", "v3"), encoding="utf8")
+
+        with patch("platform_execution.active_session", return_value=agent), \
+                patch("infobase_sync.generation_id", return_value="d" * 40), \
+                patch("infobase_sync.configuration_changes", return_value="Modified: Catalog.Тест.ObjectModule"), \
+                patch("infobase_sync.export", side_effect=AssertionError("full export")), \
+                patch("infobase_sync.export_delta", side_effect=external) as delta:
+            self.assertTrue(job().debug_status(self.folder, first.base, self.activity))
+            delta.assert_not_called()
+            with closing(job().before(self.folder, first.base, self.activity)) as review:
+                self.assertEqual([(r["file"], r["origin"]) for r in review.rows], [(MODULE, "База")])
+            delta.assert_called_once()
+        (self.root / "Configuration.xml").write_text('<MetaDataObject><Configuration uuid="other"/></MetaDataObject>')
+        self.assertEqual(job().saved(""), {})
+
+    def generation_fixture(self):
+        update = self.sync_fixture()
+        update.source_uuids[""] = "cfg"
+        update.record("", None)
+        self.enterContext(patch("platform_execution.active_session", return_value=SimpleNamespace(autonomous=True, label="ibsrv")))
+        self.generation = self.enterContext(patch("infobase_sync.generation_id", return_value="a" * 40))
+        self.read_index = self.enterContext(patch.object(update, "read_index", return_value=self.index))
+        return update
+
+    def test_ibsrv_requests_fresh_index_for_structural_change(self):
+        update = self.generation_fixture()
+        (self.root / DESCRIPTOR).write_text(XML.replace("</Name>", "</Name><Comment/>", 1), encoding="utf8")
+        self.assertIsNone(update.before(self.folder, update.base, self.activity))
+        self.read_index.assert_not_called()
+        update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder)
+        self.assertEqual(update.partial[""].files, [DESCRIPTOR])
+        self.generation.return_value = "b" * 40
+        (update.load_indexes[""] / "ConfigDumpInfo.xml").write_text(self.index.text.replace("v1", "v4"), "utf8")
+        update.after(self.folder, update.base, self.activity)
+        self.read_index.assert_called_once()
+        self.assertEqual(update.saved("")["index"].rows["object"][1], "v4")
+
+    def test_ibsrv_generation_unavailable_after_apply(self):
+        update = self.generation_fixture()
+        (self.root / MODULE).write_bytes(b"// next")
+        self.assertIsNone(update.before(self.folder, update.base, self.activity))
+        update.prepare([("", self.root)], self.folder, self.activity)
+        self.read_index.assert_not_called()
+        self.generation.return_value = None
+        (update.load_indexes[""] / "ConfigDumpInfo.xml").write_text(self.index.text.replace("v2", "v3"), "utf8")
+        update.after(self.folder, update.base, self.activity)
+        self.read_index.assert_not_called()
+        saved = update.saved("")
+        self.assertIsNone(saved["generationId"])
+        self.assertEqual(saved["index"].rows["different-id"][1], "v3")
+
+    def test_ibsrv_does_not_publish_before_checking_other_targets(self):
+        update = self.generation_fixture()
+        original = update.state_file("").read_bytes()
+        (self.root / MODULE).write_bytes(b"// next")
+        self.assertIsNone(update.before(self.folder, update.base, self.activity))
+        update.prepare([("", self.root)], self.folder, self.activity)
+        (update.load_indexes[""] / "ConfigDumpInfo.xml").write_text(self.index.text.replace("v2", "v3"), "utf8")
+        update.projects["other"] = {"label": "Расширение"}
+        update.baselines["other"] = update.baselines[""]
+        update.indexes["other"] = None
+        self.generation.return_value = "b" * 40
+        with self.assertRaisesRegex(ValueError, "другой проект"):
+            update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.state_file("").read_bytes(), original)
+
+    def test_ibsrv_unmodified_seed_is_not_accepted_on_external_difference(self):
+        update = self.sync_fixture()
+        original = update.state_file("").read_bytes()
+        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+        (self.root / MODULE).write_bytes(b"// changed")
+        with patch("platform_execution.active_session", return_value=agent), \
+                patch("infobase_sync.generation_id", return_value="a" * 40) as generation, \
+                patch("infobase_sync.configuration_changes", return_value="Modified: Catalog.Тест.ObjectModule"):
+            self.assertIsNone(update.before(self.folder, update.base, self.activity))
+            update.prepare([("", self.root)], self.folder, self.activity)
+            (update.load_indexes[""] / "ConfigDumpInfo.xml").write_text(self.index.text, "utf8")
+            generation.return_value = "b" * 40
+            with self.assertRaisesRegex(ValueError, "не обновил индекс"):
+                update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.state_file("").read_bytes(), original)
+
+    def test_ibsrv_legacy_external_edit_needs_only_one_full_export(self):
+        update = self.generation_fixture()
+        self.generation.return_value = "b" * 40
+        self.assertTrue(update.debug_status(self.folder, update.base, self.activity))
+        self.read_index.assert_not_called()
+        with patch.object(update, "incoming_source", return_value=(self.root, None)), \
+                patch.object(Comparison, "compare"):
+            self.assertIsNone(update.before(self.folder, update.base, self.activity))
+            self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
+        self.read_index.assert_called_once()
+        saved = update.saved("")
+        self.assertEqual(saved["generationId"], "b" * 40)
+        self.assertEqual(saved["index"].version, self.index.version)
+
+    def test_ibsrv_rejects_unrelated_load_index(self):
+        update = self.generation_fixture()
+        original = update.state_file("").read_bytes()
+        (self.root / MODULE).write_bytes(b"// next")
+        self.assertIsNone(update.before(self.folder, update.base, self.activity))
+        update.prepare([("", self.root)], self.folder, self.activity)
+        (update.load_indexes[""] / "ConfigDumpInfo.xml").write_text(self.index.text.replace('"cfg"', '"other"'), "utf8")
+        self.generation.return_value = "b" * 40
+        with self.assertRaisesRegex(ValueError, "другой конфигурации"):
+            update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.state_file("").read_bytes(), original)
+
+    def test_ibsrv_change_list_and_full_dump_request(self):
+        update = self.sync_fixture()
+        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+        with patch("platform_execution.active_session", return_value=agent), \
+                patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.configuration_changes", return_value="") as changes, \
+                patch.object(update, "read_index", return_value=self.index) as full, \
+                patch("infobase_sync.export_delta") as delta:
+            self.assertIsNone(update.before(self.folder, update.base, self.activity))
+            full.assert_not_called()
+            changes.return_value = "FullDump"
+            self.assertIsNone(update.before(self.folder, update.base, self.activity))
+            full.assert_called_once()
+            changes.side_effect = PlatformFailure("locked", "Ошибка исключительной блокировки")
+            with self.assertRaises(PlatformFailure):
+                update.before(self.folder, update.base, self.activity)
+            full.assert_called_once()
+            delta.assert_not_called()
+
+    def test_ibsrv_requests_missing_delta_files_by_metadata_name(self):
+        update = self.sync_fixture()
+        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+        changed = self.index.text.replace("v2", "v3")
+
+        def incomplete(folder, base, output, name, previous, callback):
+            output.mkdir()
+            (output / "ConfigDumpInfo.xml").write_text(changed, "utf8")
+
+        def supplement(folder, base, output, name, objects, callback):
+            self.assertIn("Catalog.Тест.ObjectModule", objects)
+            (output / MODULE).parent.mkdir(parents=True)
+            (output / MODULE).write_bytes(b"// incoming")
+
+        with patch("platform_execution.active_session", return_value=agent), \
+                patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.configuration_changes", return_value="Modified: Catalog.Тест.ObjectModule"), \
+                patch("infobase_sync.export_delta", side_effect=incomplete), \
+                patch("infobase_sync.export_objects", side_effect=supplement) as selective, \
+                patch("infobase_sync.export", side_effect=AssertionError("unexpected full export")), \
+                closing(update.before(self.folder, update.base, self.activity)) as review:
+            selective.assert_called_once()
+            self.assertEqual([(row["file"], row["origin"]) for row in review.rows], [(MODULE, "База")])
 
     def test_delta_fallback_does_not_ignore_access_errors(self):
         update = self.sync_fixture()

@@ -3,14 +3,15 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   const valueRows = { watch: [], locals: [] };
   let locals = [];
   const results = new Map();
-  let selected, collection, watchEditor, generation = 0;
+  let selected, collection, entry, dialogEditor, generation = 0;
   const stopped = () => !!debugContext().stop;
   const inspector = createDebugInspector({ request, debugContext, empty, table, cell });
 
   function invalidate() {
     ++generation;
     inspector.closeAll();
-    watchEditor?.trigger("debug", "hideSuggestWidget");
+    entry?.trigger("debug", "hideSuggestWidget");
+    dialogEditor?.trigger("debug", "hideSuggestWidget");
   }
 
   function reset() {
@@ -221,16 +222,17 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     results.delete(expression);
   }
 
-  function watchContext() {
+  function watchContext(point) {
     const token = generation;
     const data = debugContext();
     const frame = current();
-    const path = data.stop ? frame?.path : active?.mode === "bsl" ? active.path : undefined;
+    const location = point || (data.stop ? frame : active?.mode === "bsl" ? active : undefined);
+    const live = data.stop && (!point || point.path === frame?.path);
     return {
-      path, line: data.stop ? frame?.line : editor?.getPosition()?.lineNumber,
-      locals, valid: () => token === generation,
+      path: location?.path, line: location?.line ?? editor?.getPosition()?.lineNumber,
+      locals: live ? locals : [], valid: () => token === generation,
       async properties([expression, ...path]) {
-        if (!data.stop || token !== generation || !expression) return;
+        if (!live || token !== generation || !expression) return;
         // Never send a call or the draft expression to 1C for completion.
         const result = await request({ op: "evaluate", ...data, expression, path, view: "context" });
         if (token === generation) return result;
@@ -238,12 +240,8 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     };
   }
 
-  async function editWatch(name) {
-    await window.editorReady;
-    projects.modal("Изменить выражение", `<div class="dbgEdit">
-      <div>Выражение BSL <span class="dbgHint">Ctrl+Пробел — подсказки</span></div>
-      <div id="dbgEditExpression"></div></div>`, "Применить", () => {
-      const expression = input.getValue().trim();
+  function editWatch(name) {
+    return editExpression("Изменить выражение", name, (expression) => {
       if (name === expression) return;
       if (!expression) throw Error("Укажите выражение BSL");
       if (watches.includes(expression)) throw Error("Выражение уже есть в табло");
@@ -254,24 +252,54 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       renderTable("watch");
       void inspect(generation, [expression], false);
     });
-    const input = monaco.editor.create($("dbgEditExpression"), {
-      value: name, language: "bsl", ariaLabel: "Выражение BSL", automaticLayout: true,
+  }
+
+  function expressionEditor(container, { value = "", point, inline = false }) {
+    const input = monaco.editor.create(container, {
+      value, language: "bsl", ariaLabel: point ? "Условие срабатывания" : "Выражение BSL", automaticLayout: true,
       minimap: { enabled: false }, stickyScroll: { enabled: false }, folding: false,
       lineNumbers: "off", lineDecorationsWidth: 0, glyphMargin: false, overviewRulerLanes: 0,
-      renderLineHighlight: "none", scrollBeyondLastLine: false, wordWrap: "on",
-      padding: { top: 6, bottom: 6 }, wordBasedSuggestions: "off", fixedOverflowWidgets: true,
+      renderLineHighlight: "none", scrollBeyondLastLine: false,
+      wordBasedSuggestions: "off", fixedOverflowWidgets: true,
       unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
       tabFocusMode: true, links: false,
+      ...(inline ? {
+        placeholder: "Выражение BSL", lineHeight: 18, wordWrap: "off",
+        scrollbar: { horizontal: "hidden", vertical: "hidden", alwaysConsumeMouseWheel: false },
+      } : { wordWrap: "on", padding: { top: 6, bottom: 6 } }),
     });
-    watchEditor = input;
-    const model = input.getModel();
-    bslContext.attachExpression(model, watchContext);
+    bslContext.attachExpression(input.getModel(), () => watchContext(point));
+    return input;
+  }
+
+  async function editExpression(title, value, apply, point) {
+    await window.editorReady;
+    projects.modal(title, `<div class="dbgEdit">
+      <div>Выражение BSL <span class="dbgHint">Ctrl+Пробел — подсказки</span></div>
+      <div id="dbgEditExpression"></div></div>`, "Применить", () => apply(input.getValue().trim()));
+    const input = expressionEditor($("dbgEditExpression"), { value, point });
+    dialogEditor = input;
     $("wsDialog").addEventListener("close", () => {
-      if (watchEditor === input) watchEditor = undefined;
+      if (dialogEditor === input) dialogEditor = undefined;
       input.dispose();
     }, { once: true });
-    input.setSelection(model.getFullModelRange());
+    input.setSelection(input.getModel().getFullModelRange());
     input.focus();
+  }
+
+  function bindEntry() {
+    entry = expressionEditor($("dbgExpression"), { inline: true });
+    // Monaco 共享快捷键服务，必须限定在输入行，避免拦截模块或条件编辑器的回车。
+    entry.createContextKey("debugWatchEntry", true);
+    entry.addCommand(monaco.KeyCode.Enter, () => $("dbgWatch").requestSubmit(),
+      "debugWatchEntry && editorTextFocus && !suggestWidgetVisible");
+    entry.onDidChangeModelContent(() => {
+      const model = entry.getModel();
+      if (model.getLineCount() > 1) {
+        entry.setValue(model.getLinesContent().join(" "));
+        entry.setPosition(model.getFullModelRange().getEndPosition());
+      }
+    });
   }
 
   function displayValue(value) {
@@ -383,8 +411,10 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     for (const tab of ["watch", "locals", "collections"]) bodies[tab].onclick = click;
     $("dbgWatch").onsubmit = (e) => {
       e.preventDefault();
-      addWatch($("dbgExpression").value.trim());
-      $("dbgExpression").value = "";
+      if (!entry) return;
+      addWatch(entry.getValue().trim());
+      entry.setValue("");
+      entry.focus();
     };
     for (const tab of ["watch", "locals"]) {
       const body = bodies[tab];
@@ -415,5 +445,5 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     renderValues();
   }
 
-  return { addWatch, init, reset, invalidate };
+  return { addWatch, init, reset, invalidate, bindEntry, focusEntry: () => entry.focus(), editExpression };
 };

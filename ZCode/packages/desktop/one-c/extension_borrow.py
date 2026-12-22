@@ -357,7 +357,7 @@ class BorrowPlan:
             projected = borrowed_form_xml(source, mode, existing, attribute)
         self.files[body] = projected
         self.enum_values(projected)
-        for kind, name in sorted(form_dependencies(projected)):
+        for kind, name in sorted(form_dependencies(projected, self.names)):
             self.dependency(kind, name)
         if mode:
             main = next((a for a in data.findall("Attributes/Attribute")

@@ -71,7 +71,7 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(changes["paths"], [self.rel])
             if self.index.reusable:
                 update = SimpleNamespace(sources=self.guard, projects={"": self.project}, mode="auto", hash_threads=3,
-                                         folder=self.folder / "sync")
+                                         folder=self.folder / "sync", check_only=False)
                 activity = ProcessLog(lambda _: None, "test", 1)
                 self.module.write_bytes(b"later")
                 with patch.object(sync_hashes, "inventory", side_effect=AssertionError("full pass")):

@@ -12,9 +12,10 @@ from process_log import PlatformFailure
 from ibcmd_auth import check_windows_login
 from creation import validate_name
 from platform1c import arguments
+from platform_paths import build_number, program
 import client_auth
 import reader_processes
-from platform_session import active_session
+from platform_execution import current_execution
 from sources import directory, identify
 import standalone
 
@@ -37,7 +38,7 @@ def destination(parent, name):
 
 # 大型配置导出可能持续数小时。默认等待平台完成或用户取消，短查询单独指定超时。
 def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
-    session = active_session(base) if base else None
+    session = current_execution(base).session if base else None
     if session:
         start = args.index("/DisableStartupMessages") + 1
         end = args.index("/Out", start)
@@ -71,7 +72,7 @@ def run_local_ibcmd(exe, tmp, *args):
 
 
 def export(folder, base, output, *, index=False, extension="", on_return=None):
-    if base.get("useStandalone") and not active_session(base):
+    if current_execution(base).ibcmd:
         return standalone.export(folder, base, output, index, extension=extension, on_return=on_return)
     options = []
     if index:
@@ -80,24 +81,35 @@ def export(folder, base, output, *, index=False, extension="", on_return=None):
         options = ["-Extension", extension]
     with temporary_directory(prefix="bt-designer-") as tmp:
         log = Path(tmp) / "designer.log"
-        run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+        run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs",
              "/DisableStartupMessages", "/DumpConfigToFiles", output, *options, "/Out", log], tmp, log, on_return, base=base)
 
 
-def extension_changes(folder, base, output, name, previous, on_return=None):
+def configuration_changes(folder, base, output, name, previous, on_return=None):
     output.mkdir(parents=True)
     (output / "ConfigDumpInfo.xml").write_text(previous, "utf-8-sig")
     changes = output / "changes.txt"
     log = output / "designer.log"
-    run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+    run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs",
          "/DisableStartupMessages", "/DumpConfigToFiles", output, "-GetChanges", changes,
-         "-Extension", name, "/Out", log], output, log, on_return, base=base)
+         *(["-Extension", name] if name else []), "/Out", log], output, log, on_return, base=base)
     return changes.read_text("utf-8-sig").strip() if changes.is_file() else None
 
 
+def export_objects(folder, base, output, name, objects, callback):
+    with temporary_directory(prefix="bt-objects-") as tmp:
+        listing = Path(tmp) / "objects.txt"
+        listing.write_text("\n".join(objects), "utf-8-sig")
+        run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+             "/DisableStartupMessages", "/DumpConfigToFiles", output, "-listFile", listing,
+             *(["-Extension", name] if name else []), "/Out", Path(tmp) / "designer.log"],
+            tmp, None, callback, base=base)
+
+
 def generation_id(folder, base, name, activity, label, *, timeout=None):
-    session = active_session(base)
-    autonomous = base.get("useStandalone") and not session
+    execution = current_execution(base)
+    session = execution.session
+    autonomous = execution.ibcmd
     # На файловой ИБ оба локальных агента держат проверенную блокировку конфигурирования.
     if session and base["kind"] == "file" and session.alive() and name in session.generations:
         return session.generations[name]
@@ -118,7 +130,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
                 log = Path(tmp) / "designer.log"
                 opts = ["-Extension", name] if name else []
                 # 结果写到 /Out，额外的位置参数会让平台忽略后面的扩展名。
-                run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+                run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs",
                      "/DisableStartupMessages", "/GetConfigGenerationID", *opts, "/Out", log], tmp, log, callback,
                     base=base, timeout=timeout or 600)
                 result = log.read_text("utf-8-sig") if log.exists() else ""
@@ -150,7 +162,7 @@ def import_generation(folder, base, name, activity):
 def export_delta(folder, base, output, name, previous, callback):
     with temporary_directory(prefix="bt-delta-") as tmp:
         log = Path(tmp) / "designer.log"
-        if base.get("useStandalone") and not active_session(base):
+        if current_execution(base).ibcmd:
             # ibcmd 要求输出目录为空，基线索引必须放在目录外。
             baseline = Path(tmp) / "ConfigDumpInfo.xml"
             baseline.write_text(previous, "utf-8-sig")
@@ -161,7 +173,7 @@ def export_delta(folder, base, output, name, previous, callback):
             output.mkdir()
             (output / "ConfigDumpInfo.xml").write_text(previous, "utf-8-sig")
             opts = ["-Extension", name] if name else []
-            run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs", "/DisableStartupMessages",
+            run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs", "/DisableStartupMessages",
                  "/DumpConfigToFiles", output, "-update", *opts, "/Out", log], tmp, log, callback, base=base)
 
 
@@ -172,13 +184,14 @@ def list_extensions(platform, base):
     folder = platform.platform_folder(base)
     if base.get("useStandalone"):
         try:
-            return standalone.run(folder, base, "extension", "list", timeout=EXTENSION_TIMEOUT)
+            # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。
+            return standalone.run(folder, base, "config", "extension", "list", timeout=EXTENSION_TIMEOUT)
         except subprocess.TimeoutExpired:
             raise ValueError(f"1С не вернула список расширений за {EXTENSION_TIMEOUT} с. Запрос остановлен.") from None
     # Read extension names directly from Designer to avoid a separate connection per request.
     with temporary_directory(prefix="bt-ext-") as tmp:
         log = Path(tmp) / "designer.log"
-        run([folder / "1cv8.exe", "DESIGNER", *arguments(base), "/DisableStartupDialogs",
+        run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs",
              "/DisableStartupMessages", "/DumpDBCfgList", "-AllExtensions", "/Out", log],
             tmp, log, base=base, timeout=EXTENSION_TIMEOUT)
         try:
@@ -218,7 +231,7 @@ def new_project(platform, body, target, *, compatibility=None):
         values["NamePrefix"] = validate_name(body["prefix"])
         if compatibility:
             from configuration_fields import compatibility_modes
-            if compatibility not in compatibility_modes(folder.parent.name.startswith("8.5.")):
+            if compatibility not in compatibility_modes(build_number(folder).startswith("8.5.")):
                 raise ValueError("Режим совместимости базовой конфигурации недоступен в выбранной платформе")
             values["ConfigurationExtensionCompatibilityMode"] = compatibility
 
@@ -233,7 +246,7 @@ def new_project(platform, body, target, *, compatibility=None):
             module.write_text("", "utf-8-sig")
         else:
             with temporary_directory(prefix="bt-new-") as tmp:
-                exe = folder / "ibcmd.exe"
+                exe = folder / program("ibcmd")
                 run_local_ibcmd(exe, tmp, "infobase", "create")
                 extra = []
                 if kind == "extension":
@@ -364,7 +377,7 @@ def export_supplier(platform, root, output, version):
     source = checked(root/"Ext/ParentConfigurations"/(rules.name+".cf"))
     if not source.is_file() or not source.stat().st_size:
         raise ValueError("Файл поставщика не найден")
-    exe = platform.version_folder(version)/"ibcmd.exe"
+    exe = platform.version_folder(version) / program("ibcmd")
     with temporary_directory(prefix="bt-supplier-") as tmp:
         run_local_ibcmd(exe, tmp, "infobase", "create")
         run_local_ibcmd(exe, tmp, "config", "load", source)

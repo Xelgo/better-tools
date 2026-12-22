@@ -17,6 +17,13 @@ key prevents launching a second managed reader if settings change while the firs
 The reader owns at most one persistent 1C connection, scoped to the primary configuration's
 default application and used by its update flow. The Designer and standalone server agents
 listen only on loopback with pinned workspace-owned host keys.
+WorkspaceConnection owns the persistent session. platform_execution selects a Designer or ibsrv agent
+for an existing matching session and a batch Designer or ibcmd executor otherwise. The selected executor
+owns the upload format, command transport and client/debug endpoints. Only ibsrv can supply an HTTP
+client endpoint and a built-in debugger. Losing an admitted agent must fail the operation.
+Batch ibcmd needs exclusive file access even for generation reads. While the IDE owns a live
+debug client for that file database, batch Designer performs read-only preflight. Only a nonempty
+write plan stops that client. Import and apply stay with the original executor.
 The reader starts both transport and platform processes in its lifetime job. A generation
 belongs to the current session and can replace another read only while a configuration lock
 is established. Closing, replacing or losing the session discards its generation cache.
@@ -73,8 +80,10 @@ The reader registers a local dbgs as a supervised service before attaching. One 
 that service until disconnect, termination, client exit or workspace close. Cleanup waits for
 its exit even on failed startup. Explicit server addresses never transfer process ownership.
 Debug expressions and evaluated values stay in memory. No debug operations are exposed via MCP.
-Watch completion uses a separate in-memory model and reads the selected frame's module
-without syncing the expression to the language server. Context inspection accepts an
+The watch entry, watch dialog and breakpoint condition dialog use independent in-memory
+models without syncing drafts to the language server. Watches follow the selected frame.
+Conditions use the breakpoint location and can inspect the selected frame in the same
+module. Only applying a condition updates the debugger's breakpoint list. Context inspection accepts an
 identifier, property names and literal indexes only and returns properties and the receiver type when available.
 The editor requests context properties or collection pages with the same session, stop and
 frame as evaluation. It discards responses from earlier frames or selections. Value assignment
@@ -113,7 +122,12 @@ Full updates, lock checkpoints and uncertain file identities require fresh reads
 For listExtensions, databaseImport and bind, Workspace accepts a write-only base.password
 or base.passwordFrom (an existing application ID for the same kind, file path or
 server and ref, and 1C login). Windows authentication discards both fields.
-The workspace projection exposes only hasPassword. The registry holds a user-scoped
+The workspace projection exposes only hasPassword for a stored password. The reader
+advertises windowsAuthSupported. Linux uses Secret Service for a per-user key,
+AES-GCM bound to the connection for the stored password, and an anonymous in-memory
+file descriptor for /@. The reader resolves tool names and version directories
+from the host installation, independently of workspace or renderer input.
+On Windows the registry holds a user-scoped
 DPAPI blob bound to the connection. The ibcmd runner sends a single UTF-8 line on stdin.
 For 1cv8 and 1cv8c, the reader passes /@ with an EFS-encrypted temporary command
 file containing /N, /WA- and /P. Failure to encrypt prevents launch with credentials.
@@ -162,8 +176,9 @@ Workspace admits one lookup under its guard, then waits outside both workspace l
 The result contains only extension names. Designer mode runs the selected platform's
 `DESIGNER /DumpDBCfgList -AllExtensions` and reads `/Out` from workspace scratch storage.
 It uses the same client authentication as other Designer commands. Standalone mode uses
-`ibcmd extension list` without a 1C username or password. The subsequent config export
-retains the original credentials. Neither lookup exports configuration files or falls back to export.
+`ibcmd config extension list` with the same authentication as config export. A supplied
+username goes in `--user` even for an empty password. A nonempty password goes through stdin.
+Neither lookup exports configuration files or falls back to export.
 The renderer uses only the latest response for the open export dialog. For run commands import
 and importExtension, attach=true requests registration of the exported folder. The optional
 owner is a configuration project ID for an attached extension only. Workspace verifies the XML
@@ -271,6 +286,11 @@ ibcmd) only allows immediate retry of the blocked apply or cancel, without addit
 including clients started with debugging. Only a supported client/server Designer apply may request
 termination after revalidating database and source snapshots. Later attempts do not inherit permission.
 Update owns the per-workspace database and extension snapshot of generation, ConfigDumpInfo and source digests.
+The local ibsrv adapter passes a separate baseline file to change-list and delta exports. A debug check
+only requests the change list when generations differ and the baseline is valid. For partial imports
+stage a copy of the verified index with the inputs. Keep the index returned by the load command private
+to the operation until application and validation of all targets succeed. Never use a project's original
+dump as a substitute for a missing synchronization index.
 Database imports and attached XML exports bracket each export with generation reads for that target.
 Only stable generations can accompany the exported index and source digests. A changed generation
 aborts registration. An unavailable generation retains index-based verification. File-only exports

@@ -22,6 +22,7 @@ if __name__ != "__main__":
     from ide_settings import validate_profile
     import reader_processes
     from ibcmd_auth import check_windows_login
+    from platform_execution import current_execution, execution_for
 
 
 def text(value):
@@ -236,7 +237,7 @@ def batch(app, projects, body, autonomous=False):
 
 
 class Platform:
-    def __init__(self, guard=None, events=None, *, versions=None, on_debug_stop=None):
+    def __init__(self, guard=None, events=None, *, versions=None, on_debug_stop=None, before_update=None):
         self.guard = guard or threading.RLock()
         self.events = events
         self.pending = {}
@@ -247,6 +248,7 @@ class Platform:
         self.merging = False
         self.debug_session = None
         self.on_debug_stop = on_debug_stop
+        self.before_update = before_update
         self.updating = set()
         self.update_ticket = None
         self.review = None
@@ -385,7 +387,7 @@ class Platform:
                        "Изменения могут быть записаны частично. Проверьте результат перед повторным запуском.",
         }
 
-    def start(self, app, projects, body, update=None, *, publish=None):
+    def start(self, app, projects, body, update=None, *, publish=None, debug_execution=None):
         base = update.base if update else command_connection(app["base"], body)
         folder = self.platform_folder(base)
         cmd = body["command"]
@@ -402,8 +404,15 @@ class Platform:
             self.chain_id = uuid4().hex
             thin = program("1cv8c")
             exe = thin if cmd != "designer" and available(folder / thin) else program("1cv8")
+            agent = None
+            address = ""
+            if cmd == "debug":
+                address = body.get("debugUrl", "").strip()
+                alias = body.get("debugAlias", "").strip()
             if cmd == "debug" and not body.get("attachOnly"):
                 kind = profile["client"] if profile else "thin"
+                execution = debug_execution or execution_for(app["base"], None)
+                address, alias, agent = execution.debug_target(folder, kind, common, address, alias)
                 exe = thin if kind == "thin" else program("1cv8")
                 if not available(folder / exe):
                     raise ValueError("Не установлен выбранный клиент 1С · " + exe)
@@ -414,9 +423,7 @@ class Platform:
                 if profile and profile["parameter"]:
                     common.extend(["/C", profile["parameter"]])
             args = [folder / exe, "DESIGNER" if cmd == "designer" else "ENTERPRISE", *common]
-            address = ""
             if cmd == "debug":
-                address = body.get("debugUrl", "").strip()
                 if address and not re.fullmatch(r"https?://[\w.-]+:\d{1,5}", address):
                     raise ValueError("Пример адреса сервера отладки — http://localhost:1550")
                 if self.debug_session and self.debug_session.active():
@@ -424,9 +431,9 @@ class Platform:
                 if not address and (base["kind"] == "server" or body.get("attachOnly")):
                     raise ValueError("Укажите адрес сервера отладки")
                 from debug_session import DebugSession
-                alias = body.get("debugAlias", "").strip() or base.get("ref", "DefAlias")
+                alias = alias or base.get("ref", "DefAlias")
                 server = nullcontext(address) if address else self.local_debug_server(folder)
-                session = DebugSession(alias, app, projects, on_stop=self.on_debug_stop)
+                session = DebugSession(alias, app, projects, on_stop=self.on_debug_stop, agent=agent)
                 address = session.start(server, body["debugSettings"], body.get("debugPassword", ""))
                 args += ["/Debug", "-http", "/DebuggerURL", address]
             if cmd == "debug" and body.get("attachOnly"):
@@ -461,7 +468,10 @@ class Platform:
             self.updating = set(update_targets(app, body)) if update else set()
             total = len(plan) if not update else 2 if update.mode == "compare" else 2 * len(plan) + 2
             activity = self._activity(base["name"], total + (2 if publish else 0))
-            self.progress = {"state": "running", "message": base["name"] + " · подготовка", "process": activity.snapshot()}
+            if check_only:
+                activity.step("Подготовка проверки перед отладкой")
+            else:
+                self.progress = {"state": "running", "message": base["name"] + " · подготовка", "process": activity.snapshot()}
             try:
                 threading.Thread(target=in_workspace(self.execute), args=(folder, base, common, plan, update),
                                  kwargs={"activity": activity, "publish": publish}, daemon=True).start()
@@ -479,11 +489,10 @@ class Platform:
         def merge():
             try:
                 groups, _ = selection
-                if update.connection_session:
-                    from platform_session import active_session
-
-                    session = active_session(base)
-                    if session is not update.connection_session or not session.alive():
+                if update.connection:
+                    # 比较时若回退到批处理，确认时也不能静默切换到刚刚重连的代理。
+                    session = current_execution(base).session
+                    if session is not update.connection_session or (session is not None and not session.alive()):
                         raise ValueError("Сеанс основной базы изменился. Повторите сравнение.")
                 if update.body.get("verifyReview"):
                     update.verify_review(self.platform_folder(base), activity)
@@ -579,68 +588,43 @@ class Platform:
         question.ready.wait()
         return question.answer
 
-    def _command(self, folder, base, common, title, flags, activity):
-        from process_log import PlatformFailure
-        from platform_session import active_session
-
-        session = active_session(base)
-        if session:
-            try:
-                output = session.execute(flags)
-            except PlatformFailure:
-                activity.returned(1)
-                raise
-            activity.returned(0)
-            return [title + (" — " + output[-2500:] if output else "")]
-        if base.get("useStandalone"):
-            import standalone
-
-            warnings = standalone.run(folder, base, *flags, on_return=activity.returned)
-            if warnings:
-                self._event("warning", "Предупреждения ibcmd", "\n".join(warnings))
-            return ["ibcmd · " + title, *warnings]
-        with temporary_directory(prefix="zcode-1c-") as tmp:
-            log = Path(tmp) / "designer.log"
-            args = [folder / program("1cv8"), "DESIGNER", *common, "/DisableStartupDialogs",
-                    "/DisableStartupMessages", *flags, "/Out", log]
-            result = reader_processes.run_batch(args, client_base=base)
-            activity.returned(result.returncode)
-            output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
-            output = client_auth.redact(base, output)
-            if result.returncode:
-                check_windows_login(args, output)
-                raise PlatformFailure(f"{title} · код {result.returncode}. " + output[-2500:], output)
-            return [title + (" — " + output[-2500:] if output else "")]
-
     def _plan_step(self, folder, base, common, title, flags, update, activity):
         from base_sessions import (
             SessionQuestion,
             apply_flags,
+            autonomous_http_sessions,
+            autonomous_session_command,
             diagnose,
             supports_termination,
         )
         from process_log import PlatformFailure, command_name
-        from platform_session import active_session
-
-        session = active_session(base)
-        autonomous = base.get("useStandalone") and not session
-        apply = apply_flags(flags, autonomous) if update else None
+        execution = current_execution(base)
+        session = execution.session
+        apply = apply_flags(flags, execution.ibcmd) if update else None
         action = title
         expected = None
         while True:
-            command = command_name(flags, autonomous)
+            http_sessions = {}
+            command = command_name(flags, execution.ibcmd)
             activity.step(action, command.replace("1cv8 DESIGNER ", session.label + " · ", 1) if session else command)
             try:
-                return self._command(folder, base, common, title, flags, activity)
+                return execution.run(folder, base, common, title, flags, activity, self._event)
             except PlatformFailure as exc:
                 if not apply:
                     raise
-                message, rows = diagnose(folder, base, exc, activity, for_apply=True)
+                if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
+                    # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
+                    activity.close_step("question")
+                    http_sessions = autonomous_http_sessions(session, activity)
+                    activity.close_step("done")
+                    message, rows = str(exc), list(http_sessions.values()) or None
+                else:
+                    message, rows = diagnose(folder, base, exc, activity, for_apply=True)
                 if rows is None:
                     raise ValueError(message) from exc
             activity.close_step("question")
-            can_terminate = expected is None and supports_termination(folder, base)
-            if can_terminate:
+            can_terminate = bool(http_sessions) or (expected is None and supports_termination(folder, base))
+            if can_terminate and expected is None:
                 expected = update.checkpoint(folder, base, activity)
                 activity.close_step("done")
             question = SessionQuestion(base, title, rows, can_terminate)
@@ -653,8 +637,14 @@ class Platform:
             flags = apply
             action = title + " · Повторное применение"
             if decision == "terminate":
-                flags = [*apply, "-SessionTerminate", "force"]
                 action = title + " · Завершение сеансов и применение"
+                if http_sessions:
+                    live = autonomous_http_sessions(session, activity)
+                    for uid in http_sessions:
+                        if uid in live:
+                            autonomous_session_command(session, "terminate", "--session=" + uid, activity=activity)
+                else:
+                    flags = [*apply, "-SessionTerminate", "force"]
 
     def execute(self, folder, base, common, plan, update=None, *, merge=None, activity=None, publish=None):
         if activity is None:
@@ -672,12 +662,14 @@ class Platform:
             if update and update.connection:
                 from platform_session import session_scope
 
-                connection = update.connection.ensure(folder or self.platform_folder(base), base)
+                report_connection = (lambda: activity.step("Подключение к базе")) if update.check_only else None
+                connection = update.connection.ensure(folder or self.platform_folder(base), base,
+                                                      on_connect=report_connection)
                 scope.enter_context(session_scope(connection))
                 if not merge:
                     update.connection_session = connection
             if update and update.check_only:
-                reason = update.debug_status(folder, base, activity)
+                reason = update.debug_status(folder, update.inspection_base(), activity)
                 activity.control.commit()
                 self.drain_builds(dict(state="done", process=activity.finish("done"), debugReason=reason,
                                        message=base["name"] + " · " + (reason or "База актуальна")))
@@ -693,7 +685,7 @@ class Platform:
                 common = arguments(base)
             elif update and update.mode == "compare":
                 activity.total = activity.completed = 2
-                self.review = update.compare_only(folder, base, activity)
+                self.review = update.compare_only(folder, update.inspection_base(), activity)
                 activity.control.commit()
                 if self.review:
                     self.drain_builds(dict(state="review", review=self.review.token, process=activity.finish("review"),
@@ -703,7 +695,7 @@ class Platform:
                                            message=base["name"] + " · Различий нет"))
                 return
             if update:
-                review = None if merge else update.before(folder, base, activity)
+                review = None if merge else update.before(folder, update.inspection_base(), activity)
                 if review:
                     self.review = review
                     activity.control.commit()
@@ -712,11 +704,13 @@ class Platform:
                                            message=base["name"]+" · Требуется сравнение. База не изменена."))
                     return
                 archives = temporary_directory(prefix="bt-update-", ignore_cleanup_errors=True)
-                plan = update.prepare(plan, Path(archives.name), activity)
+                plan = update.prepare(plan, Path(archives.name), activity, folder=folder)
                 activity.total = activity.completed = len(plan) + 2 if plan else 1
                 activity.done += 1
                 if not plan:
                     completed.append("Нет изменений. Загрузка не требуется.")
+                elif self.before_update:
+                    self.before_update(base, activity)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
                 for title, flags in plan:
                     report = self._plan_step(folder, base, common, title, flags, update, activity)

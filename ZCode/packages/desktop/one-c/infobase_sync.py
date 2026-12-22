@@ -7,14 +7,14 @@ from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from incremental import FullPlan, PartialPlan, VersionIndex, zip_steps
-from incoming import selected_files
+from incremental import FullPlan, PartialPlan, VersionIndex, module_plan
+from incoming import selected_files, selection
 from merge_support import RULES, matches_snapshot
 from metadata_merge import Comparison, read
 from platform1c import command_connection, extension_name, update_targets
 from process_log import PlatformFailure
-from platform_session import active_session
-from project_setup import export, export_delta, extension_changes, generation_id
+from platform_execution import current_execution
+from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
 from storage import checked, write_json
 from sync_hashes import file_digest, project_hashes
 from workspace_mcp import DEFAULT_HASH_THREADS
@@ -22,6 +22,19 @@ from workspace_mcp import DEFAULT_HASH_THREADS
 
 def versions(path):
     return VersionIndex.read(path).version
+
+
+def generation_version(generation):
+    # 代次只标识整个配置，绝不能与 ConfigDumpInfo 的指纹混用。
+    return "generation:" + generation
+
+
+def full_export_required(error):
+    reason = error.output.casefold()
+    return any(msg in reason for msg in (
+        "требуется экспортировать конфигурацию полностью", "необходимо выполнить полную выгрузку",
+        "full export is required", "full dump is required", "configuration must be exported in full",
+    ))
 
 
 def missing_extension(name, message):
@@ -51,14 +64,17 @@ class Update:
                               else workspace.file.parent / "sync")
         self.sources = getattr(workspace, "sources", None)
         self.connection = self.connection_session = None
+        self.debug_client = None
         self.hash_threads = getattr(workspace, "hash_threads", DEFAULT_HASH_THREADS)
         self.projects = {}
         self.baselines = {}
         self.indexes = {}
+        self.load_indexes = {}
         self.generations = {}
         self.matched_files = {}
         self.review_files = {}
         self.inputs = {}
+        self.source_uuids = {}
         self.migrate = {}
         self.partial = {}
         self.revision = workspace.state["revision"]
@@ -69,6 +85,9 @@ class Update:
             if p["id"] in ids:
                 name = extension_name(Path(p["path"])) if p["kind"] == "extension" else ""
                 self.projects[name] = p
+
+    def inspection_base(self):
+        return current_execution(self.base).inspection_base(self.base, self.debug_client)
 
     def state_file(self, name):
         identity = [*database_address(self.base), name.casefold()]
@@ -99,17 +118,21 @@ class Update:
             if not isinstance(saved, dict) or not isinstance(saved.get("files"), dict):
                 return {}
             text = saved.get("dump")
+            if text or saved.get("sourceUuid"):
+                cfg = ET.parse(checked(Path(self.projects[name]["path"]) / "Configuration.xml")).find("{*}Configuration")
+                if cfg is None or (saved.get("sourceUuid") and saved["sourceUuid"] != cfg.get("uuid", "").lower()):
+                    return {}
             if text:
                 index = VersionIndex(text)
                 if index.version != saved.get("version"):
                     return {}
-                cfg = ET.parse(checked(Path(self.projects[name]["path"]) / "Configuration.xml")).find("{*}Configuration")
-                if cfg is None or (index.configuration and cfg.get("uuid") != index.configuration[0]):
+                if index.configuration and cfg.get("uuid") != index.configuration[0]:
                     return {}
-                if index.version == "empty" and (not saved.get("sourceUuid")
-                        or saved["sourceUuid"] != cfg.get("uuid", "").lower()):
+                if index.version == "empty" and not saved.get("sourceUuid"):
                     return {}
                 saved["index"] = index
+            elif saved.get("sourceUuid") and saved.get("generationId"):
+                saved["version"] = generation_version(saved["generationId"])
             if legacy:
                 saved["legacy"] = True
             return saved
@@ -117,23 +140,26 @@ class Update:
             return {}
 
     def read_delta(self, folder, base, out, number, name, label, previous, activity):
+        # generation-id показывает расхождение. Точкой отсчёта для -update / --base служит
+        # ConfigDumpInfo. На 8.3 и 8.5 индекс до нашей записи A при внешней правке B
+        # возвращал A и B, а индекс после записи A возвращал только B.
         dest = out / f"index-{number}"
         callback = activity.returned if activity else None
-        session = active_session(base)
-        autonomous = base.get("useStandalone") and not session
+        execution = current_execution(base)
+        session = execution.session
+        autonomous = execution.ibcmd
         if activity:
             command = "ibcmd config export --base" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles -update"
             if session:
                 command = session.label + " · config dump-config-to-files --update"
+                if execution.ibsrv:
+                    command += " --config-dump-info-for-changes" + (" --extension" if name else "")
             activity.step(label + " · Выгрузка изменений", command)
         try:
             export_delta(folder, base, dest, name, previous.text, callback)
         except PlatformFailure as error:
             # 恢复数据库后旧索引可能不再适用；锁定和权限错误必须直接返回。
-            reason = error.output.casefold()
-            if not any(msg in reason for msg in ("требуется экспортировать конфигурацию полностью",
-                    "необходимо выполнить полную выгрузку", "full export is required", "full dump is required",
-                    "configuration must be exported in full")):
+            if not full_export_required(error):
                 raise
         else:
             if (dest / "ConfigDumpInfo.xml").is_file():
@@ -147,61 +173,109 @@ class Update:
         export(folder, base, full, extension=name, on_return=callback)
         return VersionIndex.read(full)
 
-    def inspect(self, folder, base, out, activity=None, phase="Проверка изменений базы", indexes=None, *, after=False):
+    def read_index(self, folder, base, out, number, name, label, activity):
+        execution = current_execution(base)
+        session = execution.session
+        autonomous = execution.ibcmd
+        # ibsrv 的 SSH 接口即使指定仅导出索引也会写出所有文件，保留同一份导出用于比较。
+        full = execution.ibsrv or bool(name and not autonomous)
+        target = out / f"full-{number}" if full else out / f"index-{number}"
+        if activity:
+            if session:
+                command = session.label + " · config dump-config-to-files"
+                if not full:
+                    command += " --config-dump-info-only"
+            elif autonomous:
+                command = "ibcmd config export info"
+            else:
+                command = "1cv8 DESIGNER /DumpConfigToFiles" + ("" if full else " -ConfigDumpInfoOnly")
+            if name:
+                command += " --extension" if autonomous or session else " -Extension"
+            activity.step(label + (" · Выгрузка для чтения версий" if full else ""), command)
+        export(folder, base, target, index=not full, extension=name, on_return=activity.returned if activity else None)
+        return VersionIndex.read(target)
+
+    def agent_changes(self, folder, base, out, number, name, label, previous, activity):
+        if activity:
+            command = current_execution(base).session.label + " · config dump-config-to-files --get-changes"
+            activity.step(label + " · Список изменений",
+                          command + " --config-dump-info-for-changes" + (" --extension" if name else ""))
+        try:
+            return configuration_changes(folder, base, out / f"changes-{number}", name, previous.text,
+                                         activity.returned if activity else None)
+        except PlatformFailure as error:
+            if not full_export_required(error):
+                raise
+            return None
+
+    def inspect(self, folder, base, out, activity=None, phase="Проверка изменений базы", indexes=None, *,
+                after=False, status_only=False):
         state = {}
-        session = active_session(base)
-        autonomous = base.get("useStandalone") and not session
+        execution = current_execution(base)
+        session = execution.session
+        autonomous = execution.ibcmd
         callback = activity.returned if activity else None
         for number, (name, project) in enumerate(self.projects.items()):
             label = phase + " · " + project["label"]
             dest = out / f"index-{number}"
-            previous = self.baselines.get(name, {}).get("index")
+            saved = self.baselines.get(name, {})
+            previous = saved.get("index")
             index = None
             try:
-                use_generation = indexes is not None and (after or previous is not None)
+                use_generation = indexes is not None and (after or previous is not None or saved.get("sourceUuid"))
                 generation = generation_id(folder, base, name, activity, label) if use_generation else None
-                if ((not after or name not in self.inputs) and generation and generation == self.baselines[name].get("generationId")
-                        and previous is not None):
+                applied = after and name in self.inputs
+                if after and not applied and generation and generation == self.generations.get(name):
+                    # 确认合并后，未写入的目标沿用本轮已核验的索引，不能退回磁盘上的旧基线。
+                    index = self.indexes[name]
+                elif not applied and generation and generation == saved.get("generationId"):
                     index = previous
-                elif session and session.autonomous:
-                    # SSH-шлюз ibsrv выгружает полный XML даже с флагом чтения только индекса.
-                    # Сохраняем одну выгрузку и для чтения версий, и для возможного сравнения.
-                    target = out / f"full-{number}"
-                    if activity:
-                        activity.step(label + " · Выгрузка для чтения версий",
-                                      session.label + " · config dump-config-to-files" + (" --extension" if name else ""))
-                    export(folder, base, target, extension=name, on_return=callback)
-                    index = VersionIndex.read(target)
-                elif (generation and previous and previous.version != "empty"
-                      and self.mode == "auto" and self.baselines[name].get("generationId")
+                elif status_only and not previous and generation and saved.get("generationId"):
+                    # 旧快照只有代次，调试检查无需为报告变化而先做一次全量导出。
+                    state[name] = "changed"
+                    continue
+                elif applied and name in self.load_indexes:
+                    # 只有整个计划应用成功后才使用导入命令返回的索引，旧索引不能配上新代次。
+                    if not execution.ibsrv:
+                        raise ValueError("Сеанс загрузки завершён. Повторите сверку базы.")
+                    index = VersionIndex.read(self.load_indexes[name])
+                    if not index.configuration or index.configuration[0].lower() != self.source_uuids[name]:
+                        raise ValueError("После загрузки агент вернул индекс другой конфигурации · " + project["label"])
+                    seed = self.indexes.get(name)
+                    if name in self.partial and seed and index.version == seed.version:
+                        # 若平台没有覆盖输入索引，必须确认它仍与数据库一致，不能仅凭文件存在就发布。
+                        if self.agent_changes(folder, base, out, number, name, label, seed, activity) != "":
+                            raise ValueError("Агент не обновил индекс после загрузки · " + project["label"])
+                elif (execution.ibsrv and previous and previous.version != "empty"
+                      and self.mode == "auto" and not after and indexes is not None):
+                    changes = self.agent_changes(folder, base, out, number, name, label, previous, activity)
+                    if changes == "":
+                        index = previous
+                    elif status_only:
+                        state[name] = "changed"
+                        continue
+                    elif changes is None or any(line.strip().casefold().startswith("fulldump")
+                                                for line in changes.splitlines()):
+                        index = self.read_index(folder, base, out, number, name, label, activity)
+                    else:
+                        index = self.read_delta(folder, base, out, number, name, label, previous, activity)
+                elif not previous or execution.ibsrv:
+                    index = self.read_index(folder, base, out, number, name, label, activity)
+                elif (generation and previous.version != "empty"
+                      and self.mode == "auto" and saved.get("generationId")
                       and (not after or (name and not autonomous and name in self.partial))):
                     index = self.read_delta(folder, base, out, number, name, label, previous, activity)
-                elif not name or autonomous:
-                    if activity:
-                        command = ("ibcmd config export info" if autonomous
-                                   else "1cv8 DESIGNER /DumpConfigToFiles -ConfigDumpInfoOnly")
-                        if session:
-                            command = session.label + " · config dump-config-to-files --config-dump-info-only"
-                        activity.step(label, command + (" --extension" if name else ""))
-                    export(folder, base, dest, index=True, extension=name, on_return=callback)
-                    index = VersionIndex.read(dest)
                 else:
-                    if previous:
+                    if name and not autonomous:
                         if activity:
                             command = (session.label + " · config dump-config-to-files --get-changes --extension"
                                        if session else "1cv8 DESIGNER /DumpConfigToFiles -GetChanges -Extension")
                             activity.step(label, command)
-                        if extension_changes(folder, base, dest, name, previous.text, callback) == "":
+                        if configuration_changes(folder, base, dest, name, previous.text, callback) == "":
                             index = previous
                     if index is None:
-                        target = out / f"full-{number}"
-                        if activity:
-                            command = (session.label + " · config dump-config-to-files --extension"
-                                       if session else "1cv8 DESIGNER /DumpConfigToFiles -Extension")
-                            activity.step(label + " · Выгрузка расширения", command)
-                        export(folder, base, target, extension=name, on_return=callback)
-                        index = VersionIndex.read(target)
-                if generation and index is not previous:
+                        index = self.read_index(folder, base, out, number, name, label, activity)
+                if generation and index is not None and index is not previous:
                     if generation_id(folder, base, name, activity, label + " · Сверка") != generation:
                         raise ValueError("Во время чтения версий база изменилась. Повторите синхронизацию.")
                 if indexes is not None:
@@ -212,7 +286,7 @@ class Update:
                     raise
                 state[name] = "missing"
                 continue
-            state[name] = index.version
+            state[name] = index.version if index is not None else generation_version(generation)
             if indexes is not None:
                 indexes[name] = index
         return state
@@ -220,6 +294,9 @@ class Update:
     def file_hashes(self, name, activity, *, refresh=False):
         project = self.projects[name]
         if self.sources and not refresh and self.mode == "auto":
+            # 文件索引初始化可能阻塞快照读取，先发布当前步骤供进度面板显示。
+            if activity and self.check_only:
+                activity.step("Получение контрольных сумм исходников из кеша · " + project["label"])
             hashes = self.sources.snapshot(project, activity.control if activity else None)
             if hashes is not None:
                 if activity:
@@ -231,8 +308,14 @@ class Update:
 
     def record(self, name, index, files=None):
         generation = self.generations.get(name)
-        data = {"version": index.version, "dump": index.text, "generationId": generation}
-        if index.version == "empty":
+        data = {"generationId": generation}
+        if index is None:
+            data["sourceUuid"] = self.source_uuids[name]
+        else:
+            data.update(version=index.version, dump=index.text)
+            if index.configuration:
+                data["sourceUuid"] = index.configuration[0].lower()
+        if index is not None and index.version == "empty":
             # 空库的 ConfigVersions 不含根 UUID，仅复用已确认代次且属于本次导出的快照。
             uid = self.projects[name].get("sourceUuid")
             if not uid or not generation:
@@ -241,8 +324,10 @@ class Update:
         data["files"] = files if files is not None else self.file_hashes(name, None)
         write_json(self.state_file(name), data)
 
-    def prepare(self, targets, directory, activity):
+    def prepare(self, targets, directory, activity, *, folder=None):
         plan = []
+        execution = current_execution(self.base)
+        ibsrv = execution.ibsrv
         for number, (name, path) in enumerate(targets):
             project = self.projects[name]
             if path != Path(project["path"]):
@@ -258,8 +343,22 @@ class Update:
                 continue
             if self.mode == "full":
                 archive = FullPlan("выбрано полное обновление")
-            elif current is None:
+            elif name not in self.indexes:
                 archive = FullPlan("расширение отсутствует в базе")
+            elif current is None:
+                # 兼容旧快照。8.3 的扩展部分导入需要原索引，否则生成新索引时可能报告结构损坏。
+                if previous["files"] == files:
+                    activity.step(label + " · Нет изменений")
+                    continue
+                archive = module_plan(previous["files"], files) if ibsrv and not name else None
+                if archive is None:
+                    read_base = self.inspection_base()
+                    current = self.read_index(folder, read_base, directory, number, name, label, activity)
+                    if (not current.configuration or current.configuration[0].lower() != previous["sourceUuid"]
+                            or generation_id(folder, read_base, name, activity, label) != previous["generationId"]):
+                        raise ValueError("Во время чтения версий база изменилась. Повторите синхронизацию.")
+                    self.indexes[name] = current
+                    archive = current.plan(path, previous["files"], files)
             elif current.version == "empty":
                 if current is previous.get("index") and files == previous["files"]:
                     activity.step(label + " · Нет изменений")
@@ -280,11 +379,17 @@ class Update:
                     continue
                 self.partial[name] = archive
             self.inputs[name] = files
-            session = active_session(self.base)
-            autonomous = self.base.get("useStandalone") and not session
-            plan.extend(zip_steps(path, name, label, archive, files, autonomous,
-                                  directory / f"project-{number}.zip", activity,
-                                  agent=bool(session)))
+            if ibsrv:
+                raw = checked(path / "Configuration.xml").read_bytes()
+                cfg = ET.fromstring(raw).find("{*}Configuration")
+                if cfg is None or not cfg.get("uuid") or sha256(raw).hexdigest() != files.get("Configuration.xml"):
+                    raise ValueError("Проект изменился во время синхронизации. Повторите проверку.")
+                self.source_uuids[name] = cfg.get("uuid").lower()
+            steps, result_dir = execution.upload(path, name, label, archive, files,
+                                                 directory / f"project-{number}.zip", activity, current)
+            if result_dir is not None:
+                self.load_indexes[name] = result_dir
+            plan.extend(steps)
         if not plan:
             activity.control.commit()
             for name, files in self.migrate.items():
@@ -305,10 +410,10 @@ class Update:
 
     def verify_review(self, folder, activity):
         # MCP 的用户确认可能跨越多轮对话。写入前重新读取版本，避免覆盖等待期间的改动。
-        session = active_session(self.base)
+        session = current_execution(self.base).session
         if not session or not session.alive() or self.base["kind"] != "file":
             with temporary_directory(prefix="bt-review-") as temp:
-                actual = self.inspect(folder, self.base, Path(temp), activity, "Проверка версий после решения")
+                actual = self.inspect(folder, self.inspection_base(), Path(temp), activity, "Проверка версий после решения", {})
             if actual != self.review_versions:
                 raise ValueError("За время обсуждения база изменилась. Повторите обновление.")
         for name, expected in self.review_hashes.items():
@@ -334,8 +439,9 @@ class Update:
         review.close()
 
     def export_for_review(self, folder, base, name, source, activity):
-        session = active_session(base)
-        autonomous = base.get("useStandalone") and not session
+        execution = current_execution(base)
+        session = execution.session
+        autonomous = execution.ibcmd
         command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
         if session:
             command = session.label + " · config dump-config-to-files"
@@ -349,6 +455,13 @@ class Update:
         if not source.is_dir() and previous and self.mode == "auto" and self.generations.get(name):
             partial = review.folder / f"index-{number}"
             paths = selected_files(partial, previous, current)
+            execution = current_execution(base)
+            if not paths and execution.ibsrv and (scope := selection(previous, current)):
+                # 部分平台只导出对象描述而省略关联文件，按元数据名补取后重新验证闭包。
+                activity.step(self.projects[name]["label"] + " · Выгрузка объектов",
+                              execution.session.label + " · config dump-config-to-files --list-file")
+                export_objects(folder, base, partial, name, scope.objects, activity.returned)
+                paths = selected_files(partial, previous, current)
             if paths and not name and RULES not in paths:
                 root = Path(self.projects[name]["path"])
                 raw = read(root, RULES)
@@ -375,8 +488,12 @@ class Update:
             previous = saved.get("index")
             current = self.indexes[name]
             generation = self.generations.get(name)
-            if (not previous or not generation or previous.configuration != current.configuration
-                    or previous.removed_from(current)):
+            if not generation:
+                continue
+            if previous:
+                if previous.configuration != current.configuration or previous.removed_from(current):
+                    continue
+            elif not current.configuration or saved.get("sourceUuid") != current.configuration[0].lower():
                 continue
             files = self.file_hashes(name, activity)
             received = self.review_files.get(name)
@@ -395,15 +512,22 @@ class Update:
 
     def debug_status(self, folder, base, activity):
         """Read the same snapshots and live versions as an update, without publishing a baseline."""
+        activity.step("Чтение снимков синхронизации")
         self.baselines = {name: self.saved(name) for name in self.projects}
         for name, project in self.projects.items():
             saved = self.baselines[name]
-            if not saved.get("index"):
-                return project["label"] + " · Нет подтверждённой синхронизации с базой."
-            if self.file_hashes(name, activity) != saved["files"]:
-                return project["label"] + " · Исходники изменились после обновления базы."
+            if not saved.get("index") and not (saved.get("generationId") and saved.get("sourceUuid")):
+                reason = "Нет подтверждённой синхронизации с базой."
+            elif self.file_hashes(name, activity) != saved["files"]:
+                reason = "Исходники изменились после обновления базы."
+            else:
+                continue
+            activity.total = activity.completed = 1
+            return project["label"] + " · " + reason
+        activity.done = 1
+        activity.step("Сверка версий базы")
         with temporary_directory(prefix="bt-debug-check-") as temp:
-            versions = self.inspect(folder, base, Path(temp), activity, indexes=self.indexes)
+            versions = self.inspect(folder, base, Path(temp), activity, indexes=self.indexes, status_only=True)
         for name, version in versions.items():
             saved = self.baselines[name]
             if version != saved["version"] or (version == "empty" and self.indexes[name] is not saved["index"]):
@@ -472,10 +596,20 @@ class Update:
                 if state[name] == "missing" or (state[name] == "empty" and
                         (name in self.inputs or indexes[name] is not self.baselines[name].get("index"))):
                     raise ValueError("Платформа не подтвердила обновление конфигурации")
-                if name in self.partial:
-                    self.indexes[name].verify_partial(self.partial[name], indexes[name])
-                if name not in self.inputs and self.indexes[name].version != state[name]:
-                    raise ValueError("Во время загрузки изменился другой проект в базе. Повторите сравнение.")
+                if name in self.partial and indexes[name] is not None:
+                    if self.indexes[name] is not None:
+                        self.indexes[name].verify_partial(self.partial[name], indexes[name])
+                    else:
+                        # 提交前只有代次。若提交后读不到代次，用新索引确认根和所有独立模块。
+                        current = indexes[name]
+                        if (not current.configuration or current.configuration[0].lower() != self.source_uuids[name]
+                                or any(rel not in current.modules for rel in self.partial[name].files)):
+                            raise ValueError("Платформа не подтвердила загрузку модулей. Повторите сравнение.")
+                if name not in self.inputs:
+                    previous = self.indexes[name]
+                    expected = previous.version if previous is not None else self.baselines[name]["version"]
+                    if expected != state[name]:
+                        raise ValueError("Во время загрузки изменился другой проект в базе. Повторите сравнение.")
             activity.control.commit()
             for name, files in (self.inputs | self.migrate).items():
                 self.record(name, indexes[name], files)

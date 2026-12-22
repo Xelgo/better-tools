@@ -16,6 +16,67 @@ from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_debug_progress(page, ws):
+    read_cache = threading.Event()
+    read_database = threading.Event()
+
+    def snapshot(project, control):
+        assert read_cache.wait(12), "Cache was not released"
+        return {"Configuration.xml": "same"}
+
+    def inspect(update, folder, base, out, activity, *, indexes, status_only):
+        assert status_only is True
+        while not read_database.wait(0.05):
+            activity.control.check()
+        return {"": "new"}
+
+    def start(*, expand=True):
+        with page.expect_response(lambda r: r.url.endswith("/api/workspace") and r.request.method == "POST"
+                                  and r.request.post_data_json.get("command") == "debugCheck") as response:
+            page.keyboard.press("F5")
+        chain = response.value.json()["selectedChain"]
+        row = page.locator(f'.processChain[data-chain="{chain}"]')
+        if expand:
+            row.locator(".chainSelect").click()
+        return row
+
+    baseline = {"version": "old", "index": object(), "files": {"Configuration.xml": "same"}}
+    count = page.locator("#processCount")
+    current = page.locator('#processSteps .processRow[data-state="running"]')
+    with patch.object(Update, "saved", return_value=baseline) as saved, \
+            patch.object(ws.sources, "snapshot", side_effect=snapshot), patch.object(Update, "inspect", inspect):
+        try:
+            start()
+            expect(current).to_contain_text("Получение контрольных сумм исходников")
+            expect(count).to_have_text("Этапов выполнено 0 из 2")
+            read_cache.set()
+            expect(current).to_contain_text("Сверка версий базы")
+            expect(count).to_have_text("Этапов выполнено 1 из 2")
+            read_database.set()
+            expect(page.locator("#wsApply")).to_have_text("Обновить и запустить")
+            expect(count).to_have_text("Этапов выполнено 2 из 2")
+            page.click("#wsCancel")
+
+            read_database.clear()
+            row = start()
+            expect(current).to_contain_text("Сверка версий базы")
+            row.locator(".chainStop").click()
+            expect(row).to_have_attribute("data-state", "cancelled")
+            expect(count).to_have_text("Этапов выполнено 1 из 2")
+            expect(page.locator("#processSteps [data-state=cancelled]")).to_contain_text("Сверка версий базы")
+
+            saved.return_value = {}
+            row = start(expand=False)
+            expect(page.locator("#wsApply")).to_have_text("Обновить и запустить")
+            page.click("#wsCancel")
+            row.locator(".chainSelect").click()
+            expect(count).to_have_text("Этапов выполнено 1 из 1")
+            expect(page.locator("#processSteps")).not_to_contain_text("Сверка версий базы")
+        finally:
+            read_cache.set()
+            read_database.set()
+
+
 def exercise(tmp, browser):
     src = tmp / "src"
     src.mkdir()
@@ -152,6 +213,7 @@ def exercise(tmp, browser):
             expect(page.locator("#mergeSource")).to_have_text("База · Вторая")
             page.click("#mergeCancel")
             expect(second).to_have_count(0)
+            check_debug_progress(page, ws)
             assert not errors, errors
         finally:
             for name in ("Первая", "Вторая"):

@@ -29,9 +29,15 @@ def tree(node):
     return node.tag, node.attrib, (node.text or "").strip(), [tree(child) for child in node]
 
 
+def source_files(root):
+    for path in root.rglob("*"):
+        rel = path.relative_to(root)
+        if path.is_file() and not {".build", ".BetterTools", ".metadata", ".better-tools"}.intersection(rel.parts):
+            yield rel
+
+
 def snapshot(root):
-    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
-            if p.is_file() and ".build" not in p.parts and ".BetterTools" not in p.parts and ".metadata" not in p.parts and ".better-tools" not in p.parts}
+    return {rel: (root / rel).read_bytes() for rel in source_files(root)}
 
 
 def exercise(base, exe):
@@ -64,6 +70,8 @@ def exercise(base, exe):
     button = ('<Button name="Закрыть" id="800"><Type>UsualButton</Type>'
               '<Representation>PictureAndText</Representation><CommandName>Form.StandardCommand.Close</CommandName>'
               '<Picture><xr:Abs>Picture.png</xr:Abs><xr:LoadTransparent>false</xr:LoadTransparent></Picture>'
+              '<BackColor>style:FormBackColor</BackColor><TextColor>style:FormTextColor</TextColor>'
+              '<Font ref="style:NormalTextFont" kind="StyleItem"/>'
               '<ExtendedTooltip name="ЗакрытьРасширеннаяПодсказка" id="801"/></Button>')
     form_xml = (seed / body).read_text("utf-8-sig")
     assert "<ChildItems>" in form_xml
@@ -133,6 +141,11 @@ def exercise(base, exe):
 
         def check_empty(folder):
             shell = xml(folder / body)
+            for part in (shell, shell.find("BaseForm")):
+                button_node = part.find("ChildItems/Button[@name='Закрыть']")
+                assert button_node.findtext("BackColor") == "style:FormBackColor"
+                assert button_node.findtext("TextColor") == "style:FormTextColor"
+                assert button_node.find("Font").get("ref") == "style:NormalTextFont"
             for section in ("Attributes", "BaseForm/Attributes"):
                 assert shell.find(section) is not None and not len(shell.find(section)), section
             assert not list(xml(folder / path)[0].iter("Attribute"))
@@ -203,7 +216,8 @@ def exercise(base, exe):
     run("config", "export", after)
 
     def descriptors(root):
-        return {p.relative_to(root): tree(xml(p)) for p in root.rglob("*.xml") if p.name != "ConfigDumpInfo.xml"}
+        return {rel: tree(xml(root / rel)) for rel in source_files(root)
+                if rel.suffix == ".xml" and rel.name != "ConfigDumpInfo.xml"}
 
     assert descriptors(src) == descriptors(after)
     verify_picture(after)

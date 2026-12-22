@@ -13,8 +13,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 import threading
 from time import monotonic
+from uuid import UUID, uuid4
+from xml.etree import ElementTree as ET
 
 import ibcmd_auth
+from platform_paths import program
 from process_log import PlatformFailure
 import reader_processes
 from storage import checked, process_env, temporary_directory
@@ -95,11 +98,15 @@ class PlatformSession:
         self.base = base
         self.key = identity(base)
         self.generations = {}
+        self.debug_client_sessions = set()
+        self.debug_clients_lock = threading.Lock()
         self.transport = self.process = None
         self.directory = temporary_directory(prefix="bt-platform-session-")
         self.root = Path(self.directory.name)
         self.files = None
         self.autonomous = bool(base.get("useStandalone"))
+        self.client_url = self.debug_url = None
+        self.debug_alias = "BetterTools"
         try:
             self.start()
         except BaseException:
@@ -110,18 +117,40 @@ class PlatformSession:
         return identity(base) == self.key
 
     def alive(self):
-        return self.process is not None and self.process.poll() is None and (
-            self.transport is None or self.transport.proc.poll() is None)
+        process, transport = self.process, self.transport
+        return process is not None and process.poll() is None and (transport is None or transport.proc.poll() is None)
 
     def close(self):
         self.generations.clear()
         transport, self.transport = self.transport, None
         process, self.process = self.process, None
+        with self.debug_clients_lock:
+            self.debug_client_sessions.clear()
         if transport:
             transport.close()
         if process:
             reader_processes.stop_service(process)
         self.directory.cleanup()
+
+    def remember_debug_client(self, session_id):
+        try:
+            uid = str(UUID(session_id))
+        except ValueError:
+            return
+        with self.debug_clients_lock:
+            if self.alive():
+                self.debug_client_sessions.add(uid)
+
+    def terminate_debug_clients(self, activity):
+        from base_sessions import autonomous_session_command
+
+        with self.debug_clients_lock:
+            sessions = sorted(self.debug_client_sessions)
+        for uid in sessions:
+            # HTTP 客户端退出后 ibsrv 仍可能保留会话，按调试器记录的 ID 清理。
+            autonomous_session_command(self, "terminate", "--session=" + uid, activity=activity)
+            with self.debug_clients_lock:
+                self.debug_client_sessions.discard(uid)
 
     @property
     def label(self):
@@ -136,34 +165,85 @@ class PlatformSession:
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
+            if self.autonomous:
+                args = self.autonomous_arguments(port, key)
+            else:
+                args = [self.folder / program("1cv8"), "DESIGNER", *arguments(self.base)[:2], "/AgentMode",
+                        "/AgentPort", str(port), "/AgentListenAddress", "127.0.0.1", "/AgentSSHHostKey", key,
+                        "/AgentBaseDir", self.root]
+        self.process = reader_processes.start_service(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                     stdout=subprocess.PIPE if self.autonomous else subprocess.DEVNULL,
+                                                     cwd=self.root)
         if self.autonomous:
-            if self.base["kind"] != "file":
-                raise ValueError("Автономный сервер требует файловую базу")
-            self.files = checked(self.root / "users")
-            args = [self.folder / "ibsrv.exe", "--name=BetterTools", "--db-path=" + self.base["folder"],
-                    "--data=" + str(self.root), "--users-data=" + str(self.files), "--schedule-jobs=no",
-                    "--disable-direct-gate", "--disable-http-gate", "--enable-ssh-gate",
-                    "--ssh-address=127.0.0.1", f"--ssh-port={port}", "--ssh-host-key=" + str(key)]
-        else:
-            args = [self.folder / "1cv8.exe", "DESIGNER", *arguments(self.base)[:2], "/AgentMode",
-                    "/AgentPort", str(port), "/AgentListenAddress", "127.0.0.1", "/AgentSSHHostKey", key,
-                    "/AgentBaseDir", self.root]
-        self.process = reader_processes.start_service(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                                     stderr=subprocess.DEVNULL, cwd=self.root)
+            self.wait_autonomous_ready(self.process)
         password = ibcmd_auth.password_bytes(self.base) or b""
-        self.transport.request(20, port=port, key=str(key), user=self.base.get("user", ""), password=password.decode())
-        self.command("options set --output-format=json --show-prompt=no", 15)
+        # 读取器的默认等待涵盖代理启动重试、SSH 认证及通道打开。
+        self.transport.request(port=port, key=str(key), user=self.base.get("user", ""), password=password.decode())
+        self.command("options set --output-format=json --show-prompt=no", 20)
         try:
             self.command("common connect-ib", 30)
         except PlatformFailure as exc:
             if exc.reason != "DesignerAlreadyConnectedToInfoBase":
                 raise
-        if not self.autonomous:
+        if self.autonomous:
+            self.files = self.autonomous_file_root(self.files)
+        else:
             users = json.loads((self.root / "agentbasedir.json").read_text("utf-8-sig"))["usersInfo"]
             user, = users
             self.files = checked(self.root / user["dir"])
         if self.files == self.root or not self.files.is_relative_to(self.root):
             raise ValueError("Некорректный рабочий каталог агента Конфигуратора")
+
+    def autonomous_file_root(self, users):
+        # ibsrv 为命名用户提供独立的 SFTP 根目录，实际目录名由平台决定。
+        name = "bt-files-" + uuid4().hex
+        self.transport.request(20, probe=name)
+        markers = list(users.rglob(name))
+        if len(markers) != 1:
+            raise ValueError("Не удалось определить рабочий каталог пользователя агента ibsrv")
+        marker = checked(markers[0])
+        marker.rmdir()
+        return marker.parent
+
+    def autonomous_arguments(self, ssh_port, key):
+        if self.base["kind"] != "file":
+            raise ValueError("Автономный сервер требует файловую базу")
+        self.files = checked(self.root / "users")
+        with socket.socket() as http, socket.socket() as debug, socket.socket() as monitor:
+            http.bind(("127.0.0.1", 0))
+            debug.bind(("127.0.0.1", 0))
+            monitor.bind(("127.0.0.1", 0))
+            http_port, debug_port = http.getsockname()[1], debug.getsockname()[1]
+            monitor_port = monitor.getsockname()[1]
+        self.client_url = f"http://127.0.0.1:{http_port}"
+        self.debug_url = f"http://127.0.0.1:{debug_port}"
+        return [self.folder / program("ibsrv"), "--name=" + self.debug_alias, "--db-path=" + self.base["folder"],
+                "--data=" + str(self.root), "--users-data=" + str(self.files), "--schedule-jobs=no",
+                "--disable-direct-gate", "--enable-http-gate", "--http-address=127.0.0.1", f"--http-port={http_port}",
+                "--debug=http", "--debug-address=127.0.0.1", f"--debug-port={debug_port}",
+                "--monitor-address=127.0.0.1", f"--monitor-port={monitor_port}",
+                "--enable-ssh-gate", "--ssh-address=127.0.0.1", f"--ssh-port={ssh_port}", "--ssh-host-key=" + str(key)]
+
+    @staticmethod
+    def wait_autonomous_ready(process):
+        ready = threading.Event()
+
+        def read():
+            with process.stdout as output:
+                for line in output:
+                    if line.rstrip().endswith(b" Stand-alone Server ready."):
+                        ready.set()
+
+        # SSH 端口可能先于数据库可用，须等待 ibsrv 的就绪消息并持续读取管道。
+        threading.Thread(target=read, daemon=True, name="ibsrv-output").start()
+        deadline = monotonic() + 60
+        while not ready.wait(0.1):
+            reader_processes.check_batch()
+            code = process.poll()
+            if code is not None:
+                raise OSError(f"Автономный сервер завершился до готовности (код {code})")
+            if monotonic() >= deadline:
+                raise OSError("Автономный сервер не сообщил о готовности за 60 секунд")
 
     def command(self, command, timeout=600):
         if not self.alive():
@@ -182,10 +262,11 @@ class PlatformSession:
                 messages.append(body)
             if reply.get("message"):
                 messages.append(reply["message"])
-            if reply.get("type") in {"error", "canceled", "cancel", "question"}:
+            kind = reply.get("type")
+            if kind in {"error", "canceled", "cancel", "question"}:
                 failed = True
-                reason = reply.get("error-type") or reason
-            if reply.get("type") == "question" or reply.get("error-type") == "DesignerNotConnectedToInfoBase":
+                reason = reply.get("error-type") or reason or (kind if kind in {"canceled", "cancel"} else None)
+            if kind == "question" or reply.get("error-type") == "DesignerNotConnectedToInfoBase":
                 self.close()
         output = "\n".join(messages).strip()
         if failed or not any(reply.get("type") == "success" for reply in replies):
@@ -202,11 +283,12 @@ class PlatformSession:
             self.generations[name] = found[0].lower()
 
     def invalidate_generation(self, name):
-        if name:
-            self.generations.pop(name, None)
-        else:
-            # Загрузка основной конфигурации может затронуть зависимые расширения.
-            self.generations.clear()
+        # На 8.3.27.2214 и 8.5.1.1529 после удаления из cf заимствованного справочника
+        # поколение расширения и версии объектов в ConfigDumpInfo остались прежними.
+        # Клиент перестал видеть собственный справочник расширения. Повторный запрос
+        # поколения не проверяет применимость расширения к новой cf. См. #22.
+        # 文件库锁只在当前会话内有效。写入时仅丢弃目标代次，关闭会话时清空全部。
+        self.generations.pop(name, None)
 
     def execute(self, flags, timeout=None):
         if not self.alive():
@@ -236,15 +318,33 @@ class PlatformSession:
                 if "-listFile" in flags:
                     shutil.copyfile(option(flags, "-listFile"), scratch / "files.txt")
                     args += " --list-file=" + rel + "/files.txt --partial"
-                return self.command("config load-config-from-files" + args + extension, timeout)
+                result_dir = option(flags, "-UpdateConfigDumpInfo")
+                if result_dir:
+                    args += " --update-config-dump-info"
+                output = self.command("config load-config-from-files" + args + extension, timeout)
+                if result_dir:
+                    # ibsrv 在导入目录生成索引。仅交给本次更新，应用成功后才能发布。
+                    index = checked(scratch / "input" / "ConfigDumpInfo.xml")
+                    if not index.is_file():
+                        raise ValueError("Агент не вернул ConfigDumpInfo.xml после загрузки")
+                    index.rename(checked(result_dir / "ConfigDumpInfo.xml"))
+                return output
             if action != "/DumpConfigToFiles":
                 raise ValueError("Команда не поддерживается в постоянном сеансе Конфигуратора")
             target = Path(flags[1])
             dump = scratch / "dump"
-            if "-update" in flags or "-GetChanges" in flags:
-                dump.mkdir()
-                shutil.copyfile(target / "ConfigDumpInfo.xml", dump / "ConfigDumpInfo.xml")
             args = " --dir=" + rel + "/dump"
+            if "-update" in flags or "-GetChanges" in flags:
+                if self.autonomous:
+                    # ibsrv 要求导出目录为空。基准文件必须单独传入，不能当作本次返回的索引。
+                    (target / "ConfigDumpInfo.xml").rename(scratch / "base.xml")
+                    args += " --config-dump-info-for-changes=" + rel + "/base.xml"
+                else:
+                    dump.mkdir()
+                    shutil.copyfile(target / "ConfigDumpInfo.xml", dump / "ConfigDumpInfo.xml")
+            if "-listFile" in flags:
+                shutil.copyfile(option(flags, "-listFile"), scratch / "objects.txt")
+                args += " --list-file=" + rel + "/objects.txt --ignore-unresolved-refs"
             if "-ConfigDumpInfoOnly" in flags:
                 args += " --config-dump-info-only"
             if "-update" in flags:
@@ -267,25 +367,38 @@ def option(flags, key, default=None):
 
 
 class WorkspaceConnection:
-    def __init__(self, events):
+    def __init__(self, events, extension_paths=None):
         self.events = events
+        self.extension_paths = extension_paths
         self.lock = threading.Lock()
         self.session = None
         self.closed = False
 
-    def ensure(self, folder, base, *, current=None):
+    def ensure(self, folder, base, *, current=None, on_connect=None):
         from project_setup import generation_id
 
-        with self.lock:
+        if not self.lock.acquire(blocking=False):
+            if on_connect:
+                on_connect()
+                on_connect = None
+            # 用户可取消等待，工作区后台启动的连接继续运行。
+            while not self.lock.acquire(timeout=0.1):
+                reader_processes.check_batch()
+        try:
+            reader_processes.check_batch()
             if self.closed or current is not None and not current():
                 return None
-            if self.session and self.session.matches(base) and self.session.alive():
-                return self.session
+            if session := self._matching_session(base):
+                return session
+            if on_connect:
+                on_connect()
             self.release()
             try:
                 self.session = PlatformSession(folder, base)
                 with session_scope(self.session):
-                    generation_id(folder, base, "", None, base["name"], timeout=15)
+                    generation_id(folder, base, "", None, base["name"], timeout=20)
+                    if base["kind"] == "file" and self.extension_paths:
+                        self.warm_extensions(folder, base)
                 self.events.add("info", "1С", self.session.label + " · открыто постоянное соединение с основной базой")
                 return self.session
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -295,6 +408,34 @@ class WorkspaceConnection:
                 self.release()
                 raise
             return None
+        finally:
+            self.lock.release()
+
+    def warm_extensions(self, folder, base):
+        from platform1c import extension_name
+        from project_setup import generation_id
+
+        # Имя проекта в дереве может отличаться от имени расширения в ИБ.
+        # Пока читаются поколения, первая операция ждёт освобождения блокировки соединения.
+        for path in self.extension_paths():
+            try:
+                name = extension_name(path)
+                generation_id(folder, base, name, None, name, timeout=20)
+            except (OSError, ValueError, ET.ParseError) as exc:
+                # Новое расширение может ещё отсутствовать в ИБ. Рабочий сеанс
+                # сохраняем, а штатная проверка при обновлении повторит запрос.
+                if not self.session.alive():
+                    raise
+                self.events.add("warning", "1С", "Не удалось заранее получить поколение расширения · " + path.name,
+                                str(exc))
+
+    def _matching_session(self, base):
+        session = self.session
+        return session if session and session.matches(base) and session.alive() else None
+
+    def connected(self, base):
+        with self.lock:
+            return self._matching_session(base)
 
     def release(self):
         session, self.session = self.session, None

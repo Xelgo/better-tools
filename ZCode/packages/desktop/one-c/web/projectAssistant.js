@@ -600,7 +600,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       }
       if (!app) {
         $("wsLoginHint").hidden = !main.checked || $("wsPassword").closest("label").hidden;
-        $("wsLoginHint").textContent = "При импорте база автоматически привяжется к конфигурации. Windows зашифрует пароль для текущей учётной записи.";
+        $("wsLoginHint").textContent = "При импорте база автоматически привяжется к конфигурации. Пароль будет зашифрован для текущего пользователя.";
       }
       $("wsImportCount").textContent = !entry ? "Выберите информационную базу из списка."
         : !app && !val("Path") ? "Укажите папку для проектов."

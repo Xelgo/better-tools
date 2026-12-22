@@ -4,6 +4,9 @@ const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const ssh2 = require("ssh2");
 
+const SSH_READY_TIMEOUT = 20_000;
+const STARTUP_RETRY_WINDOW = 20_000;
+
 let client, stream, pending;
 let buffer = "";
 let depth = 0, quoted = false, escaped = false;
@@ -69,15 +72,15 @@ function connectOnce(connection, { port, user, password }, publicKey) {
       reply(prompts.length === 1 && !prompts[0].echo ? [password] : []);
     });
     connection.connect({ host: "127.0.0.1", port, username: user, password, tryKeyboard: true,
-      // Applying a large configuration can block the local SSH server. The reader times each command.
-      readyTimeout: 3000,
+      // 大型文件库初始化和登录可能较慢，给每次 SSH 认证完整的等待时间。
+      readyTimeout: SSH_READY_TIMEOUT,
       hostVerifier: key => key.equals(publicKey) });
   });
 }
 
 async function connect(body) {
   const publicKey = ssh2.utils.parseKey(readFileSync(body.key)).getPublicSSH();
-  const deadline = Date.now() + 14000;
+  const deadline = performance.now() + STARTUP_RETRY_WINDOW;
   for (;;) {
     client = new ssh2.Client();
     try {
@@ -85,7 +88,7 @@ async function connect(body) {
       break;
     } catch (error) {
       client.end();
-      if (Date.now() >= deadline || !["ECONNREFUSED", "ECONNRESET", "client-timeout"].includes(error.code ?? error.level)) {
+      if (performance.now() >= deadline || !["ECONNREFUSED", "ECONNRESET"].includes(error.code)) {
         throw error;
       }
       await delay(200);
@@ -98,6 +101,20 @@ async function connect(body) {
   stream.stderr.resume();
 }
 
+function probeFileRoot(name) {
+  if (!/^bt-files-[a-f0-9]{32}$/.test(name)) throw new Error("Некорректное имя проверочной папки агента 1С");
+  return new Promise((resolve, reject) => {
+    client.sftp((error, sftp) => {
+      if (error) return reject(error);
+      sftp.mkdir("/" + name, mkdirError => {
+        sftp.end();
+        if (mkdirError) reject(mkdirError);
+        else resolve();
+      });
+    });
+  });
+}
+
 async function request(body) {
   if (body.key && !body.port) {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048,
@@ -106,6 +123,8 @@ async function request(body) {
     writeFileSync(body.key, privateKey, { flag: "wx", mode: 0o600 });
   } else if (body.port) {
     await connect(body);
+  } else if (body.probe) {
+    await probeFileRoot(body.probe);
   } else {
     return await new Promise((resolve, reject) => {
       pending = { resolve, reject, messages: [] };

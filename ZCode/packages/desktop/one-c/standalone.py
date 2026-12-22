@@ -29,9 +29,8 @@ def run(folder, base, *operation, on_return=None, timeout=None):
         raise ValueError("В выбранной версии платформы нет ibcmd")
     with temporary_directory(prefix="bt-ibcmd-") as data:
         args = [exe, *operation, "--db-path=" + base["folder"], "--data=" + data]
-        # ibcmd extension list 不接受 --user，也不应解密或发送后续配置导出所需的密码。
         password = None
-        if operation != ("extension", "list") and base.get("user"):
+        if base.get("user"):
             args.append("--user=" + base["user"])
             password = ibcmd_auth.password_bytes(base)
         try:
@@ -47,7 +46,11 @@ def run(folder, base, *operation, on_return=None, timeout=None):
     output = command_output(result)
     if ibcmd_auth.DENIED.search(output):
         raise ibcmd_auth.LoginError(result.returncode)
+    prompt_only = False
     if password:
+        # 登录成功但没有扩展时，ibcmd 只输出认证说明和密码提示。
+        prompt = ibcmd_auth.PROMPT.search(output)
+        prompt_only = prompt is not None and not output[prompt.end():].strip()
         # stdin 登录成功时提示仍出现在 generation-id 前。不能把提示或密码写入进度和日志。
         output = "\n".join(line for line in output.splitlines() if not ibcmd_auth.PROMPT.search(line))
     # ibcmd 有时先报告导入成功，再输出被跳过的对象，退出码不足以判断结果。
@@ -72,9 +75,9 @@ def run(folder, base, *operation, on_return=None, timeout=None):
         raise PlatformFailure("ibcmd " + " ".join(operation[:2]) + " · " + message[:4000], output)
     if operation[:2] == ("config", "generation-id"):
         return output.splitlines()[-1] if password and output else output
-    if operation == ("extension", "list"):
+    if operation == ("config", "extension", "list"):
         names = re.findall(r'(?m)^[ \t]*name[ \t]*:[ \t]*"([^"\n]+)"[ \t]*$', output)
-        if output.strip() and not names:
+        if output.strip() and not names and not prompt_only:
             raise ValueError("Не удалось прочитать список расширений ibcmd")
         return sorted(names)
     return [line.replace(password.decode(), "[скрыто]") for line in warnings] if password else warnings

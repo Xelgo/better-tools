@@ -6,10 +6,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, "ZCode/packages/desktop/one-c")
 import client_auth
+import base_sessions
 import ibcmd_auth
 import project_setup
 import reader_processes
@@ -44,26 +46,72 @@ def prompts():
                 raise AssertionError("Unexpected interactive ibcmd prompt accepted")
 
 
+def session_login():
+    agent = SimpleNamespace(folder=Path("platform"), root=Path.cwd(), process=SimpleNamespace(pid=42),
+                            alive=lambda: True, base={"user": "Проверка"})
+    popen = subprocess.Popen
+    secret = os.urandom(16).hex().encode()
+    for action, password in [("list", None), ("terminate", secret)]:
+        def probe(args, **kwargs):
+            assert "--pid=42" in args and not any(str(arg).startswith("--user") for arg in args)
+            assert secret.decode() not in str(args) and agent.base["user"] not in str(args)
+            # Check the bytes on the two pipes without passing the secret as a process argument.
+            code = ("import sys; print('Username: Password: ', flush=True); "
+                    "user=sys.stdin.buffer.readline().decode().strip(); pwd=sys.stdin.buffer.readline(); "
+                    "assert user=='Проверка' and pwd.endswith(b'\\n'); "
+                    f"assert len(pwd.strip())=={len(password or b'')}; print('ready')")
+            return popen([sys.executable, "-c", code], **kwargs)
+
+        with patch("subprocess.Popen", probe), patch("ibcmd_auth.password_bytes", return_value=password):
+            result = base_sessions.autonomous_session_command(agent, action, activity=Mock())
+            assert "ready" in result
+    with patch("ibcmd_auth.password_bytes", return_value=secret), patch(
+        "reader_processes.run_batch", return_value=subprocess.CompletedProcess([], 1, b"", b"error " + secret)
+    ):
+        try:
+            base_sessions.autonomous_session_command(agent, "list", activity=Mock())
+        except ValueError as exc:
+            assert secret.decode() not in str(exc)
+        else:
+            raise AssertionError("session failure not reported")
+
+
 def extension_list_auth():
     folder = Path("platform")
-    base = dict(kind="file", folder="db", useStandalone=True, user="Tester")
+    platform = Mock()
+    platform.platform_folder.return_value = folder
+    anonymous = dict(kind="file", folder="db", useStandalone=True)
+    base = dict(anonymous, user="Tester")
     saved = dict(base, protectedPassword="saved")
+    secret = os.urandom(16).hex().encode()
     result = subprocess.CompletedProcess([], 0, b'name: "Example"\n', b"")
     with (patch("standalone.available", return_value=True),
-          patch("ibcmd_auth.password_bytes", return_value=b"test") as password,
+          patch("ibcmd_auth.password_bytes", side_effect=lambda b: secret if b == saved else None),
           patch("reader_processes.run_batch", return_value=result) as run):
-        for binding in (base, saved):
-            assert standalone.run(folder, binding, "extension", "list") == ["Example"]
+        for binding, expected in ((anonymous, None), (base, None), (saved, secret)):
+            assert project_setup.list_extensions(platform, binding) == ["Example"]
             args = run.call_args.args[0]
-            assert args[1:4] == ["extension", "list", "--db-path=db"]
-            assert len(args) == 5 and args[4].startswith("--data=")
-            assert run.call_args.kwargs["password"] is None
-            password.assert_not_called()
+            assert args[1:5] == ["config", "extension", "list", "--db-path=db"]
+            assert args[5].startswith("--data=")
+            assert args[6:] == (["--user=Tester"] if binding.get("user") else [])
+            assert run.call_args.kwargs["password"] == expected
+            assert run.call_args.kwargs["timeout"] == project_setup.EXTENSION_TIMEOUT
 
         standalone.export(folder, saved, Path("out"), extension="Example")
-        password.assert_called_once_with(saved)
         assert "--user=Tester" in run.call_args.args[0]
-        assert run.call_args.kwargs["password"] == b"test"
+        assert run.call_args.kwargs["password"] == secret
+
+        prompt = ("Для выполнения операции требуется аутентификация в информационной базе\n"
+                  "Пароль для 'Tester': \n").encode()
+        result.stdout = prompt
+        assert project_setup.list_extensions(platform, saved) == []
+        result.stdout = prompt + b"unexpected output\n"
+        try:
+            project_setup.list_extensions(platform, saved)
+        except ValueError as exc:
+            assert "прочитать список" in str(exc)
+        else:
+            raise AssertionError("Unexpected ibcmd output treated as an empty list")
 
 
 def server_login(ws, root):
@@ -223,6 +271,7 @@ def credentials(root):
 
 if __name__ == "__main__":
     extension_list_auth()
+    session_login()
     prompts()
     if os.name == "nt":
         with tempfile.TemporaryDirectory() as tmp:

@@ -73,7 +73,7 @@ def test_decisions(folder, db):
     for base, choice, changed in [(offline, "cancel", False), (offline, "retry", False), (server, "close", False),
                                   (server, "terminate", True), (server, "terminate", False)]:
         platform = Platform()
-        update = Mock()
+        update = Mock(connection=None, check_only=False)
         update.before.return_value = None
         update.checkpoint.side_effect = ["a", "b" if changed else "a"]
         calls = []

@@ -9,7 +9,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from time import monotonic, sleep
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -17,7 +19,9 @@ sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, "ZCode/packages/desktop/one-c")
 from platform1c import Platform
+from platform_paths import installed, program
 from storage import process_env, runtime, temporary_directory, workspace_scope
+from workspace_mcp import settings
 
 expect.set_options(timeout=20000)
 
@@ -54,7 +58,17 @@ def listening(address):
         return probe.connect_ex((url.hostname, url.port)) == 0
 
 
-def launch_scenario(page, owner, headers, url, src):
+def wait_api(page, url, ready, timeout=30):
+    deadline = monotonic() + timeout
+    while True:
+        result = page.request.get(url).json()
+        if ready(result):
+            return result
+        assert monotonic() < deadline, (url, result)
+        sleep(0.25)
+
+
+def launch_scenario(page, owner, headers, url, src, agent_directory=None, *, designer_agent=False):
     """Exercise quick launch independently of the watch editor and step commands."""
     page.click("#ideSettings")
     page.click('[data-binding="debug"]')
@@ -64,7 +78,7 @@ def launch_scenario(page, owner, headers, url, src):
     page.click('[data-section="debug"]')
     page.click("#profileAdd")
     page.fill("#wsProfileName", "Проверка")
-    page.select_option("#wsClient", "managed")
+    page.select_option("#wsClient", "thin" if agent_directory else "managed")
     page.fill("#wsParameter", "Probe 1")
     page.click("#profileAdd")
     page.fill("#wsProfileName", "Тонкий")
@@ -98,16 +112,22 @@ def launch_scenario(page, owner, headers, url, src):
         page.click("#dbgMenuButton")
         page.click("#" + name)
 
-    def verify_launch():
+    def verify_launch(*, terminate=True):
         expect(page.locator("#dbgStatus")).to_contain_text(f"Строка {STEP_LINE}", timeout=35000)
+        if agent_directory:
+            assert agent_directory.is_dir(), "Debug launch closed the workspace agent"
         expect(page.locator("#dbgTerminate")).to_be_enabled()
+        if not terminate:
+            return
         address = page.request.post(url + "api/debug", headers=headers, data={"op": "state"}).json()["address"]
         page.once("dialog", lambda dialog: dialog.accept())
         command("dbgTerminate")
         expect(page.locator("#dbgStatus")).to_contain_text("Нет подключения")
         expect(page.locator("#perspective button[value=development]")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#dbgStack [data-frame]")).to_have_count(0)
-        assert not listening(address), "Local dbgs survived termination"
+        assert listening(address) == bool(agent_directory and not designer_agent), "Unexpected debug server lifetime"
+        if agent_directory:
+            assert agent_directory.is_dir(), "Stopping debug closed the workspace agent"
 
     command("dbgCustom")
     picker = page.locator("#wsDebugProfile")
@@ -115,7 +135,7 @@ def launch_scenario(page, owner, headers, url, src):
     expect(page.locator("#dbgErrors")).to_be_hidden()
     expect(page.locator("#wsDebugUrl")).to_have_count(0)
     picker.select_option("0")
-    expect(page.locator("#dbgProfileSummary")).to_contain_text("Толстый клиент")
+    expect(page.locator("#dbgProfileSummary")).to_contain_text("Тонкий клиент" if agent_directory else "Толстый клиент")
     with page.expect_request(lambda r: r.url.endswith("/api/workspace") and
                              r.post_data_json.get("command") == "debug") as first:
         page.click("#wsApply")
@@ -159,15 +179,28 @@ def launch_scenario(page, owner, headers, url, src):
     page.click("#wsApply")
     expect(page.locator("#wsDialog")).to_be_hidden()
     commands = []
-    page.on("request", lambda r: commands.append(r.post_data_json.get("command"))
-            if r.url.endswith("/api/workspace") and r.method == "POST" else None)
+
+    def capture_command(request):
+        if request.url.endswith("/api/workspace") and request.method == "POST":
+            if action := request.post_data_json.get("command"):
+                commands.append(action)
+
+    page.on("request", capture_command)
 
     def update_if_review():
         page.wait_for_function("""() => document.querySelector('#mergeDialog[open]') ||
+            document.querySelector('#sessionQuestion[open]') ||
             ['done','error'].includes(document.querySelector('#processes').dataset.state)""", timeout=35000)
         if page.locator("#mergeDialog").is_visible():
             page.once("dialog", lambda dialog: dialog.accept())
             page.click("#mergeResume")
+        if agent_directory and not designer_agent:
+            page.wait_for_function("""() => document.querySelector('#sessionQuestion[open]') ||
+                ['done','error'].includes(document.querySelector('#processes').dataset.state)""", timeout=35000)
+            if page.locator("#sessionQuestion").is_visible():
+                expect(page.locator("#sessionApply")).to_have_text("Завершить сеансы и обновить")
+                expect(page.locator("#sessionClients")).to_contain_text("1CV8C")
+                page.click("#sessionApply")
 
     with page.expect_response(lambda r: r.url.endswith("/api/workspace") and
                               r.request.post_data_json.get("command") == "update"):
@@ -178,13 +211,74 @@ def launch_scenario(page, owner, headers, url, src):
     page.keyboard.press("F5")
     verify_launch()
     assert commands == ["update", "debugCheck", "debug"], commands
+    if agent_directory:
+        state = page.request.get(url + "api/workspace").json()
+        response = page.request.post(url + "api/workspace", headers=headers, data={
+            "op": "run", "id": state["apps"][0]["id"], "command": "debugCheck", "revision": state["revision"],
+        })
+        assert response.ok, response.text()
+        progress = wait_api(page, url + "api/progress", lambda result: result["state"] != "running")
+        assert progress["state"] == "done" and not progress["debugReason"], progress
+        steps = progress["process"]["steps"]
+        assert not any(step["title"] == "Подключение к базе" or "generation-id" in step.get("command", "")
+                       for step in steps), steps
     with (src / "Ext/ManagedApplicationModule.bsl").open("a", encoding="utf8") as module:
         module.write("\n// Проверка обновления перед отладкой\n")
     page.keyboard.press("F5")
     expect(page.locator("#wsApply")).to_have_text("Обновить и запустить")
-    page.click("#wsApply")
+    with page.expect_response(lambda r: r.url.endswith("/api/workspace") and
+                              r.request.post_data_json.get("command") == "update"):
+        page.click("#wsApply")
+    if agent_directory:
+        update_if_review()
     verify_launch()
     assert commands[-3:] == ["debugCheck", "update", "debug"], commands
+    page.keyboard.press("F5")
+    verify_launch(terminate=False)
+
+    def apply_while_debugging():
+        with page.expect_response(lambda r: r.url.endswith("/api/workspace") and
+                                  r.request.post_data_json.get("command") == "update") as pending:
+            page.keyboard.press("F7")
+        response = pending.value
+        assert response.ok, response.text()
+        result = wait_api(page, url + "api/progress", lambda item: item["state"] != "running")
+        assert result["state"] == "done", result
+        expect(page.locator("#processes")).to_have_attribute("data-state", "done", timeout=35000)
+        return result["process"]["steps"]
+
+    unchanged = apply_while_debugging()
+    assert not any(step["title"] == "Завершение клиента отладки" for step in unchanged), unchanged
+    verify_launch(terminate=False)
+    changes = page.request.get(url + "api/source-changes").json()
+    with (src / "Ext/ManagedApplicationModule.bsl").open("a", encoding="utf8") as module:
+        module.write("\n// Изменение во время остановки отладчика\n")
+    if not changes["polling"]:
+        observed = url + f"api/source-changes?after={changes['revision']}&token={changes['token']}"
+        wait_api(page, observed, lambda result: any(
+            path.endswith("Ext/ManagedApplicationModule.bsl") for path in result["paths"]
+        ))
+    updated = apply_while_debugging()
+    stopped = next(i for i, step in enumerate(updated) if step["title"] == "Завершение клиента отладки")
+    imported = next(i for i, step in enumerate(updated) if any(token in step.get("command", "") for token in ("/LoadConfigFromFiles", "ibcmd config import")))
+    assert stopped < imported and not any(step.get("command") == "ibcmd session list" for step in updated), updated
+    transport = updated[imported]["command"]
+    assert ("Агент" in transport) == bool(agent_directory), transport
+    assert ("ibcmd config import" in transport) == (not designer_agent and not agent_directory), transport
+    if agent_directory and not designer_agent:
+        assert any(step.get("command") == "ibcmd session terminate" for step in updated[stopped:imported]), updated
+        assert not any("dump-config-to-files" in step.get("command", "") for step in updated), updated
+    expect(page.locator("#dbgStatus")).to_have_text("Нет подключения")
+    if agent_directory:
+        assert agent_directory.is_dir(), "Updating closed the workspace agent"
+    page.keyboard.press("F5")
+    try:
+        verify_launch()
+    except AssertionError:
+        print("Restart", commands, page.locator("dialog[open]").all_inner_texts(),
+              page.locator("#processes").get_attribute("data-state"), flush=True)
+        raise
+    assert commands[-2:] == ["debugCheck", "debug"], commands
 
 
 def check_density(page):
@@ -258,14 +352,15 @@ def check_collection_window(page, collections):
     page.keyboard.press("Escape")
 
 
-def exercise(root, version, *, outside, launch=False):
+def exercise(root, version, *, outside, launch=False, keep_connection=False, designer_agent=False, named_agent=False):
     src = root / "src"
     workspace = root / "workspace" if outside else src
     workspace.mkdir()
     service = runtime(workspace)
     with workspace_scope(SimpleNamespace(runtime=service)):
         with temporary_directory(prefix="debugger-") as scratch:
-            run_scenario(src, workspace, Path(scratch), version, outside=outside, launch=launch)
+            run_scenario(src, workspace, Path(scratch), version, outside=outside, launch=launch,
+                         keep_connection=keep_connection, designer_agent=designer_agent, named_agent=named_agent)
 
     if launch:
         assert list((workspace / ".BetterTools").rglob("ide-settings.json"))
@@ -276,13 +371,14 @@ def exercise(root, version, *, outside, launch=False):
     assert not (src / ".build" / "BetterTools").exists()
 
 
-def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
+def run_scenario(src, workspace, scratch, version, *, outside, launch=False, keep_connection=False,
+                 designer_agent=False, named_agent=False):
     db = scratch / "db"
-    folder = Path("C:/Program Files/1cv8") / version / "bin"
+    folder = installed()[version]
 
     def run(*args):
         subprocess.run(
-            [folder / "ibcmd.exe", "infobase", *args, f"--db-path={db}", f"--data={scratch / 'data'}"],
+            [folder / program("ibcmd"), "infobase", *args, f"--db-path={db}", f"--data={scratch / 'data'}"],
             cwd=scratch,
             env=process_env(),
             check=True,
@@ -294,14 +390,22 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
     run("config", "export", exported)
     (exported / "Ext").mkdir(exist_ok=True)
     (exported / "Ext/ManagedApplicationModule.bsl").write_text(MODULE, encoding="utf-8-sig")
-    run("config", "import", exported)
-    run("config", "apply")
+    if named_agent:
+        from check_incremental import seed_agent_user
+        seed_agent_user(folder, dict(kind="file", folder=str(db)), exported, scratch)
+    else:
+        run("config", "import", exported)
+        run("config", "apply")
     shutil.copytree(exported, src, dirs_exist_ok=True)
+    env = process_env(dict(os.environ, ZCODE_DATA_BASE_DIR=str(scratch / "profile"), ONEC_NO_LSP="1"))
+    if keep_connection:
+        with patch.dict(os.environ, {"ZCODE_DATA_BASE_DIR": env["ZCODE_DATA_BASE_DIR"]}):
+            settings(workspace, keep_connection=True)
     proc = subprocess.Popen(
         [sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", workspace, "--port", "0", "--stdio-parent"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         text=True,
-        env=process_env(dict(os.environ, ZCODE_DATA_BASE_DIR=str(scratch / "profile"), ONEC_NO_LSP="1")),
+        env=env,
     )
     url = ""
     try:
@@ -324,7 +428,10 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
                 assert res.ok, res.text()
                 state = res.json()
                 owner = state["projects"][0]["id"]
-            base = {"kind": "file", "folder": str(db), "version": version, "name": "Проверка", "useStandalone": launch}
+            base = {"kind": "file", "folder": str(db), "version": version, "name": "Проверка",
+                    "useStandalone": launch and not designer_agent}
+            if named_agent:
+                base["user"] = "AgentProbe"
             res = page.request.post(
                 url + "api/workspace",
                 headers=headers,
@@ -334,7 +441,15 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
             page.goto(url)
             page.wait_for_selector("#wsDebug")
             if launch:
-                launch_scenario(page, owner, headers, url, src)
+                agent_directory = None
+                if keep_connection:
+                    label = "Агент Конфигуратора" if designer_agent else "Агент ibsrv"
+                    opened = label + " · открыто постоянное соединение с основной базой"
+                    wait_api(page, url + "api/events", lambda result: any(
+                        event["message"] == opened for event in result["entries"]
+                    ), timeout=65)
+                    agent_directory, = (runtime(workspace) / "tmp").glob("bt-platform-session-*")
+                launch_scenario(page, owner, headers, url, src, agent_directory, designer_agent=designer_agent)
                 assert not errors, errors
                 browser.close()
                 return
@@ -359,13 +474,40 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
                 page.click("#" + name)
 
             command("dbgShowPoints")
-            page.locator("#dbgPoints [data-condition]").fill("Номер = 3")
+            condition = page.locator("#dbgPoints [data-condition]")
+            expect(condition).to_be_visible()
+            assert condition.evaluate("e => e.getBoundingClientRect().width / parseFloat(getComputedStyle(e).fontSize) > 13")
+            condition.fill("Номер = 2")
             page.keyboard.press("Enter")
             expect(page.locator(".dbgConditional").first).to_be_visible()
+
+            def edit_condition(target):
+                target.click(button="right")
+                page.locator("#wsMenu").get_by_role("menuitem", name="Редактировать условие").click()
+                page.wait_for_selector("#dbgEditExpression .monaco-editor.focused")
+
+            edit_condition(condition)
+            page.keyboard.press("Backspace")
+            page.click("#wsCancel")
+            expect(condition).to_have_value("Номер = 2")
+            edit_condition(page.locator("#dbgPoints [data-go]"))
+            page.keyboard.press("Backspace")
+            page.click("#wsApply")
+            expect(condition).to_have_value("")
+            expect(page.locator(".dbgPlain").first).to_be_visible()
+            edit_condition(condition)
+            page.keyboard.insert_text("Номер =")
+            page.keyboard.press("Enter")
+            page.keyboard.insert_text("3")
+            page.click("#wsApply")
+            expect(condition).to_have_value("Номер = 3")
             command("dbgShowWatch")
+            entry = page.locator("#dbgExpression")
+            entry.locator(".monaco-editor").click()
             for expression in ("Итог + Номер", "Итог", "Вложенный", "Набор", "Новый Массив"):
-                page.fill("#dbgExpression", expression)
-                page.press("#dbgExpression", "Enter")
+                page.keyboard.insert_text(expression)
+                page.keyboard.press("Enter")
+            expect(page.locator("#dbgWatchPanel [data-dbg-name]")).to_have_count(5)
             command("dbgCustom")
             page.click("#dbgAdvanced summary")
             page.check("#dbgErrors")
@@ -401,7 +543,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
                 watch_row(name).locator("[data-dbg-name]").dblclick()
                 page.wait_for_selector("#dbgEditExpression .monaco-editor.focused")
 
-            def suggest(prefix, expected):
+            def suggest(prefix, expected, rows=suggestions):
                 page.keyboard.press("Control+a")
                 if prefix.endswith("."):
                     page.keyboard.insert_text(prefix[:-1])
@@ -409,9 +551,35 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
                 else:
                     page.keyboard.insert_text(prefix)
                     page.keyboard.press("Control+Space")
-                expect(suggestions.filter(has_text=expected).first).to_be_visible()
+                expect(rows.filter(has_text=expected).first).to_be_visible()
 
             source = page.evaluate("editor.getValue()")
+            inline = entry.locator(".suggest-widget.visible .monaco-list-row")
+            entry.locator(".monaco-editor").click()
+            suggest("Вложенный.", "Уровень", inline)
+            page.keyboard.press("Enter")
+            expect(entry.locator(".view-lines")).to_contain_text("Вложенный.Уровень")
+            expect(watch_row("Вложенный.Уровень")).to_have_count(0)
+            page.keyboard.press("Enter")
+            expect(watch_row("Вложенный.Уровень")).to_have_count(1)
+            expect(entry.locator(".view-lines")).to_have_text("")
+            page.click('[data-panel="dbgPoints"]')
+            edit_condition(condition)
+            suggest("Вложенный.Уровень.", "Число")
+            page.keyboard.press("Enter")
+            expect(page.locator("#dbgEditExpression .view-lines")).to_contain_text("Вложенный.Уровень.Число")
+            page.click("#wsCancel")
+            expect(condition).to_have_value("Номер = 3")
+            edit_condition(condition)
+            page.keyboard.insert_text("Номер = 3 И Истина")
+            with page.expect_response(
+                lambda r: r.url.endswith("/api/debug") and r.request.post_data_json["op"] == "points"
+            ) as updated:
+                page.click("#wsApply")
+            assert updated.value.ok
+            assert updated.value.request.post_data_json["points"][0]["condition"] == "Номер = 3 И Истина"
+            expect(condition).to_have_value("Номер = 3 И Истина")
+            page.click('[data-panel="dbgStack"]')
             edit_watch("Итог + Номер")
             suggest("Вложенный.", "Уровень")
             suggest("Вложенный.Уровень.", "Число")
@@ -476,6 +644,11 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
             expect(page.locator("#dbgLocals")).to_contain_text("Первый")
             expect(page.locator("[data-frame='0']")).to_contain_text("СуммаПары")
             page.evaluate("closeOwners([ownerTab(active)])")
+            entry.locator(".monaco-editor").click()
+            suggest("Перв", "Первый", inline)
+            page.keyboard.press("Escape")
+            page.keyboard.press("Control+a")
+            page.keyboard.press("Backspace")
             edit_watch("Итог")
             suggest("СуммаПа", "СуммаПары")
             suggest("Перв", "Первый")
@@ -483,6 +656,9 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False):
             assert page.evaluate("active === null")
             page.click("[data-frame='1']")
             expect(page.locator("#dbgLocals")).to_contain_text("Номер")
+            entry.locator(".monaco-editor").click()
+            suggest("Ном", "Номер", inline)
+            page.keyboard.press("Escape")
             edit_watch("Итог")
             suggest("Ном", "Номер")
             page.click("#wsCancel")
@@ -563,7 +739,14 @@ if __name__ == "__main__":
     parser.add_argument("version", nargs="?", default="8.5.1.1529")
     parser.add_argument("--outside", action="store_true")
     parser.add_argument("--launch", action="store_true", help="Check IDE profiles, shortcuts and database sync")
+    parser.add_argument("--keep-connection", action="store_true", help="Check launch with a persistent ibsrv agent")
+    agents = parser.add_mutually_exclusive_group()
+    agents.add_argument("--designer-agent", action="store_true", help="Check launch with a persistent Designer agent")
+    agents.add_argument("--named-agent", action="store_true", help="Check persistent ibsrv with a named 1C user")
+    agents.add_argument("--designer-batch", action="store_true", help="Check launch with batch Designer")
     args = parser.parse_args()
+    keep_connection = args.keep_connection or args.designer_agent or args.named_agent
     with tempfile.TemporaryDirectory() as folder:
-        exercise(Path(folder), args.version, outside=args.outside, launch=args.launch)
+        exercise(Path(folder), args.version, outside=args.outside, launch=args.launch or keep_connection or args.designer_batch,
+                 keep_connection=keep_connection, designer_agent=args.designer_agent or args.designer_batch, named_agent=args.named_agent)
     print("HTTP debugger OK")

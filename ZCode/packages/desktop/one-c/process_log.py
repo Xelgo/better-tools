@@ -24,7 +24,7 @@ def command_name(flags, standalone):
             parts.extend(["--partial", "--archive"])
         return "ibcmd " + " ".join(parts)
     switches = ("/UpdateDBCfg", "-Extension", "-Archive", "-listFile", "-partial", "-AllExtensions", "-ConfigDumpInfoOnly",
-                "-ConfigLogicalIntegrity", "-LogIntegrity", "-TestOnly")
+                "-ConfigLogicalIntegrity", "-LogIntegrity", "-TestOnly", "-UpdateConfigDumpInfo")
     command = "1cv8 DESIGNER " + " ".join([flags[0], *(f for f in flags[1:] if f in switches)])
     return command + (" -SessionTerminate force" if "-SessionTerminate" in flags else "")
 

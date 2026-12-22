@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import client_auth
+from platform_paths import program
 import ibcmd_auth
 
 _job_error = None
@@ -107,13 +108,13 @@ def _bind_windows_job():
     # On success the OS owns the handle until reader exit. Never inherit it.
 
 
-def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, client_base=None):
+def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
         raise OSError("Не удалось привязать процессы 1С к сеансу IDE. " + str(_job_error))
     output = subprocess.PIPE if capture_output else subprocess.DEVNULL
-    ibcmd = capture_output and Path(args[0]).name.lower() == "ibcmd.exe"
-    if password is not None and not ibcmd:
+    ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
+    if (ibcmd_user or password is not None) and not ibcmd:
         raise ValueError("Пароль разрешён только для ibcmd")
     control = _current.get()
     with _guard:
@@ -124,7 +125,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         process = client_auth.spawn(
             args, client_base,
             cwd=cwd,
-            stdin=subprocess.PIPE if password is not None else subprocess.DEVNULL,
+            stdin=subprocess.PIPE if ibcmd_user or password is not None else subprocess.DEVNULL,
             stdout=output,
             stderr=output,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -136,7 +137,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         with process:
             try:
                 if ibcmd:
-                    stdout, stderr = ibcmd_auth.communicate(process, password, timeout)
+                    stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user)
                 else:
                     stdout, stderr = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:

@@ -23,12 +23,14 @@ def matches(target, types, users):
 
 
 class DebugSession:
-    def __init__(self, alias, app, projects, *, on_stop=None):
+    def __init__(self, alias, app, projects, *, on_stop=None, agent=None):
         self.alias = alias
         self.resources = ExitStack()
         self.modules = Modules(app["owner"], projects)
         self.client = None
-        self.application = app["base"]["name"]
+        self.base = app["base"].copy()
+        self.application = self.base["name"]
+        self.agent = agent
         self.on_stop = on_stop
         self.lock = RLock()
         self.calculated = Condition(self.lock)
@@ -88,6 +90,10 @@ class DebugSession:
     def accept(self, target):
         return matches(target, self.types, self.users)
 
+    def remember_client(self, node):
+        if self.agent and node.findtext("targetType") in {"ManagedClient", "WebClient"}:
+            self.agent.remember_debug_client(node.findtext("seanceId", ""))
+
     def discover(self):
         items = self.http.send("getDbgTargets").findall("id")
         available = {node.findtext("id"): target_info(node) for node in items}
@@ -100,6 +106,10 @@ class DebugSession:
         if pending:
             self.http.connect_targets(pending, True)
             self.connected.update(pending)
+        if self.agent:
+            for node in items:
+                if node.findtext("id") in self.connected:
+                    self.remember_client(node)
 
     def monitor(self):
         while not self.done.wait(0.35 if self.users else 2):
@@ -160,6 +170,7 @@ class DebugSession:
             return
         self.connected.add(uid)
         self.targets[uid] = target
+        self.remember_client(node)
         if command == "callStackFormed":
             frames = []
             for row in event.findall("callStack"):
@@ -268,11 +279,7 @@ class DebugSession:
             if op == "terminate":
                 if not self.can_terminate():
                     raise ValueError("У сеанса нет работающего клиента, запущенного отладчиком")
-                try:
-                    self.client.terminate()
-                    self.client.wait(timeout=5)
-                except (OSError, TimeoutExpired) as exc:
-                    raise ValueError("Не удалось завершить клиент 1С") from exc
+                self.terminate_client()
             if op in ("disconnect", "terminate"):
                 self.close()
                 return {}
@@ -354,6 +361,31 @@ class DebugSession:
 
     def can_terminate(self):
         return self.client is not None and self.client.poll() is None
+
+    def terminate_client(self):
+        try:
+            self.client.terminate()
+            try:
+                self.client.wait(timeout=5)
+            except TimeoutExpired:
+                self.client.kill()
+                self.client.wait(timeout=5)
+        except (OSError, TimeoutExpired) as exc:
+            if self.client.poll() is None:
+                raise ValueError("Не удалось завершить клиент 1С") from exc
+
+    def terminate_for_update(self, activity):
+        with self.lock:
+            if not self.can_terminate():
+                return
+            activity.step("Завершение клиента отладки")
+            if self.agent and not self.done.is_set():
+                try:
+                    self.discover()
+                except ValueError as exc:
+                    self.monitor_error = str(exc)
+            self.terminate_client()
+            self.close()
 
     def active(self):
         # 客户端可能在界面停止轮询后退出。新会话也要等上一个会话释放完毕。

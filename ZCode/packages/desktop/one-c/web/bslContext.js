@@ -431,17 +431,19 @@ window.bslContext = (() => {
     let cached, source;
     expressions.set(model, () => {
       const context = readContext();
-      if (!cached?.valid()) {
+      const tab = tabs.find(t => t.path === context.path && t.mode === "bsl");
+      // 常驻的表达式输入框会跨模块切换，不能复用已关闭标签页的模型。
+      if (!cached?.valid() || cached.path !== context.path || cached.openModel !== tab?.model) {
         source?.dispose();
         cached = context;
+        cached.openModel = tab?.model;
         cached.tab = (async () => {
           if (!context.path) return;
-          const tab = tabs.find(t => t.path === context.path && t.mode === "bsl");
           if (tab?.model) return tab;
           // A frame can outlive its tab. Read the module without activating it or starting diagnostics.
           const n = await resolveFileNode(context.path) || { path: context.path, workspaceId: projects.forPath(context.path)?.workspaceId };
           const text = await moduleText(n);
-          if (!context.valid() || model.isDisposed()) return;
+          if (cached !== context || !context.valid() || model.isDisposed()) return;
           source = monaco.editor.createModel(text, "plaintext");
           const form = n.parent && isForm(n.parent) && n.parent.children.find(c => c.kind === "xml");
           return { n, path: n.path, model: source, formTab: form && { n: n.parent, path: form.path, changes: {} } };

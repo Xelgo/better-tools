@@ -1,0 +1,123 @@
+"""Command and debug transports for one selected 1C connection."""
+
+from pathlib import Path
+
+import client_auth
+import reader_processes
+from ibcmd_auth import check_windows_login
+from incremental import zip_steps
+from platform_paths import program
+from platform_session import active_session
+from process_log import PlatformFailure
+from storage import temporary_directory
+
+
+class Execution:
+    session = None
+    ibcmd = False
+    ibsrv = False
+
+    def inspection_base(self, base, debug):
+        return base
+
+    def debug_target(self, folder, kind, common, address, alias):
+        # 普通文件和服务器客户端直接连接，调试地址由配置或本地 dbgs 提供。
+        return address, alias, None
+
+    def upload(self, root, name, label, plan, files, path, activity, index):
+        steps = zip_steps(root, name, label, plan, files, self.ibcmd, path, activity,
+                          agent=self.session is not None)
+        return steps, None
+
+
+class DesignerBatch(Execution):
+    def run(self, folder, base, common, title, flags, activity, event):
+        with temporary_directory(prefix="zcode-1c-") as tmp:
+            log = Path(tmp) / "designer.log"
+            args = [folder / program("1cv8"), "DESIGNER", *common, "/DisableStartupDialogs",
+                    "/DisableStartupMessages", *flags, "/Out", log]
+            result = reader_processes.run_batch(args, client_base=base)
+            activity.returned(result.returncode)
+            output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
+            output = client_auth.redact(base, output)
+            if result.returncode:
+                check_windows_login(args, output)
+                raise PlatformFailure(f"{title} · код {result.returncode}. " + output[-2500:], output)
+            return [title + (" — " + output[-2500:] if output else "")]
+
+
+class IbcmdBatch(Execution):
+    ibcmd = True
+
+    def inspection_base(self, base, debug):
+        # ibcmd 读取代次也要求独占文件库。仅预检改用批处理设计器，实际写入仍由 ibcmd 执行。
+        if base["kind"] == "file" and debug and debug.can_terminate():
+            return dict(base, useStandalone=False)
+        return base
+
+    def run(self, folder, base, common, title, flags, activity, event):
+        import standalone
+
+        warnings = standalone.run(folder, base, *flags, on_return=activity.returned)
+        if warnings:
+            event("warning", "Предупреждения ibcmd", "\n".join(warnings))
+        return ["ibcmd · " + title, *warnings]
+
+
+class AgentExecution(Execution):
+    def __init__(self, session):
+        self.session = session
+
+    def run(self, folder, base, common, title, flags, activity, event):
+        # 已选中代理后，即使连接断开也不能用批处理重放同一条写命令。
+        try:
+            output = self.session.execute(flags)
+        except PlatformFailure:
+            activity.returned(1)
+            raise
+        activity.returned(0)
+        return [title + (" — " + output[-2500:] if output else "")]
+
+
+class DesignerAgent(AgentExecution):
+    """Designer holds the configuration lock while the client uses its normal address."""
+
+
+class IbsrvAgent(AgentExecution):
+    ibsrv = True
+
+    def debug_target(self, folder, kind, common, address, alias):
+        agent = self.session
+        if not agent.alive():
+            raise ValueError("Автономный сервер завершил работу")
+        if kind != "thin":
+            raise ValueError("Для отладки через автономный сервер выберите тонкий клиент")
+        if folder != agent.folder:
+            raise ValueError("Версия клиента должна совпадать с версией автономного сервера")
+        if address and address != agent.debug_url:
+            raise ValueError("Для запуска через автономный сервер оставьте адрес отладки пустым")
+        if alias and alias != agent.debug_alias:
+            raise ValueError("Псевдоним отладки автономного сервера · " + agent.debug_alias)
+        common[:2] = ["/WS", agent.client_url]
+        return agent.debug_url, agent.debug_alias, agent
+
+    def upload(self, root, name, label, plan, files, path, activity, index):
+        steps, _ = super().upload(root, name, label, plan, files, path, activity, index)
+        load = steps[0][1]
+        if "-partial" in load and index is not None:
+            (load[1] / "ConfigDumpInfo.xml").write_text(index.text, encoding="utf-8-sig")
+        result_dir = path.with_suffix(".loaded")
+        result_dir.mkdir()
+        load.extend(["-UpdateConfigDumpInfo", result_dir])
+        return steps, result_dir
+
+
+def execution_for(base, session):
+    # 以工作区实际持有的会话为准。连接建立失败时才按绑定选择批处理工具。
+    if session is not None:
+        return IbsrvAgent(session) if session.autonomous else DesignerAgent(session)
+    return IbcmdBatch() if base.get("useStandalone") else DesignerBatch()
+
+
+def current_execution(base):
+    return execution_for(base, active_session(base))

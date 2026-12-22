@@ -166,7 +166,7 @@ window.platformOperation = (app, command, title, helpers) => {
 };
 
 // Shared by application properties and the database import assistant.
-window.createPlatformLogin = (field, val, dialog) => {
+window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
   const loginFields = () =>
     '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
     "Использовать автономный сервер (ibcmd) для выгрузки и загрузки</label>" +
@@ -175,7 +175,7 @@ window.createPlatformLogin = (field, val, dialog) => {
     '<label class="wsField"><span>Пароль 1С</span><span class="wsInput">' +
     '<input id="wsPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
     '<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">Использовать сохранённый пароль</label>' +
-    '<p id="wsLoginHint">При привязке базы Windows зашифрует пароль для текущей учётной записи.</p>';
+    '<p id="wsLoginHint">Пароль будет зашифрован для текущего пользователя.</p>';
 
   function loginControls(changed) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
@@ -183,7 +183,7 @@ window.createPlatformLogin = (field, val, dialog) => {
     let savedId, selected;
     function show() {
       const active = !engine.closest("label").hidden && engine.checked;
-      windows.closest("label").hidden = active || !selected;
+      windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
       password.closest("label").hidden = $("wsLoginHint").hidden = !explicit;
@@ -210,7 +210,7 @@ window.createPlatformLogin = (field, val, dialog) => {
         selected = !!entry;
         engine.closest("label").hidden = entry?.kind !== "file";
         engine.checked = entry?.useStandalone === true;
-        windows.checked = entry?.windowsAuth === true;
+        windows.checked = supportsWindowsAuth() && entry?.windowsAuth === true;
         user.value = entry?.user || "";
         password.value = "";
         savedId = entry?.hasPassword && id;
