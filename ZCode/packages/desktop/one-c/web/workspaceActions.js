@@ -11,11 +11,11 @@ window.workspaceActions = ({
         popup.append(document.createElement("hr"));
         continue;
       }
-      const [label, glyph, fn, disabled, shortcut] = item;
+      const [label, glyph, fn, disabled, shortcut, iconClass] = item;
       const button = document.createElement("button");
       button.disabled = !!disabled;
       button.setAttribute("role", "menuitem");
-      button.innerHTML = icon(glyph) + esc(label);
+      button.innerHTML = icon(glyph, iconClass) + esc(label);
       if (shortcut) button.insertAdjacentHTML("beforeend", '<small aria-hidden="true">' + esc(shortcut) + '</small>');
       button.onclick = () => {
         popup.hidden = true;
@@ -92,7 +92,7 @@ window.workspaceActions = ({
       }
       const title = request.formAttribute || request.name;
       status((result.created ? "Добавлено в расширение" : "Уже в расширении") +
-        " «" + target.project.label + "» · " + title + (draft?.dirty ? " · Ctrl+S для сохранения" : ""));
+        " «" + target.project.label + "» · " + title + (draft?.dirty ? " · " + ideSettings.saveHint() + " для сохранения" : ""));
       return result;
     } finally {
       borrowing.delete(id);

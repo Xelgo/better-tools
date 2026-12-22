@@ -17,7 +17,9 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # The isolated native path picker runs this file without sibling imports.
 if __name__ != "__main__":
     from storage import temporary_directory, in_workspace, move_verified, project_data, process_env, replace_file
+    from platform_paths import installed, available, bases_file, program
     import client_auth
+    from ide_settings import validate_profile
     import reader_processes
     from ibcmd_auth import check_windows_login
 
@@ -74,7 +76,7 @@ def command_connection(row, body):
 
 
 def connections():
-    ini = Path(os.environ.get("APPDATA", Path.home())) / "1C/1CEStart/ibases.v8i"
+    ini = bases_file()
     try:
         raw = ini.read_bytes()
     except OSError:
@@ -86,11 +88,11 @@ def connections():
     rows = []
     sections = re.split(r"(?m)^\[([^\r\n]+)\]\s*$", content)
     for name, body in zip(sections[1::2], sections[2::2]):
-        lines = dict(re.findall(r"(?im)^(Connect|Version)=(.*)$", body))
+        lines = {k.lower(): v for k, v in re.findall(r"(?im)^(Connect|Version)=(.*)$", body)}
         values = {
             m[1].lower(): m[2] if m[2] is not None else m[3].strip()
             for m in re.finditer(
-                r'(?:^|;)\s*(File|Srvr|Ref)\s*=\s*(?:"([^"]*)"|([^;]*))', lines.get("Connect", ""), re.I
+                r'(?:^|;)\s*(File|Srvr|Ref)\s*=\s*(?:"([^"]*)"|([^;]*))', lines.get("connect", ""), re.I
             )
         }
         if not ("file" in values or ("srvr" in values and "ref" in values)):
@@ -104,27 +106,13 @@ def connections():
                         folder=values.get("file"),
                         server=values.get("srvr"),
                         ref=values.get("ref"),
-                        version=lines.get("Version", "").strip(),
+                        version=lines.get("version", "").strip(),
                     )
                 )
             )
         except ValueError:
             continue
     return rows
-
-
-def installed():
-    roots = [
-        Path(os.getenv(k, "C:/Program Files")) / "1cv8"
-        for k in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")
-    ]
-    found = {}
-    for root in roots:
-        for exe in root.glob("*/bin/1cv8.exe"):
-            version = exe.parent.parent.name
-            if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version):
-                found.setdefault(version, exe.parent)
-    return dict(sorted(found.items(), key=lambda pair: tuple(map(int, pair[0].split("."))), reverse=True))
 
 
 def choose_path(mode):
@@ -141,6 +129,8 @@ def choose_path(mode):
 def arguments(base):
     args = ["/F", base["folder"]] if base["kind"] == "file" else ["/S", base["server"] + "\\" + base["ref"]]
     if base.get("windowsAuth"):
+        if os.name != "nt":
+            raise ValueError("Вход Windows недоступен. Укажите пользователя 1С в свойствах приложения.")
         args.append("/WA+")
     elif base.get("user"):
         args.extend(["/N", base["user"]])
@@ -285,9 +275,9 @@ class Platform:
 
         # 高版本导出的 XML 可能无法由绑定应用的低版本平台重新加载。
         folder = self.version_folder(version) if version else next(
-            (p for p in self.versions.values() if (p / "ibcmd.exe").is_file()), None
+            (p for p in self.versions.values() if available(p / program("ibcmd"))), None
         )
-        if not folder or not (folder / "ibcmd.exe").is_file():
+        if not folder or not available(folder / program("ibcmd")):
             raise ValueError("Для импорта .epf и .erf нужна платформа 1С с ibcmd. Можно выбрать XML-выгрузку.")
         destination.mkdir(parents=True, exist_ok=True)
         with temporary_directory(prefix="bt-epf-") as temp, temporary_directory(prefix="bt-import-") as staging:
@@ -295,8 +285,8 @@ class Platform:
             log = Path(temp) / "designer.log"
             output = Path(staging) / (source.stem + ".xml")
             for args in (
-                [folder / "ibcmd.exe", "infobase", "create", f"--db-path={db}", f"--data={temp}/data"],
-                [folder / "1cv8.exe", "DESIGNER", "/F", db, "/DisableStartupDialogs", "/DisableStartupMessages",
+                [folder / program("ibcmd"), "infobase", "create", f"--db-path={db}", f"--data={temp}/data"],
+                [folder / program("1cv8"), "DESIGNER", "/F", db, "/DisableStartupDialogs", "/DisableStartupMessages",
                  "/DumpExternalDataProcessorOrReportToFiles", output, source, "/Out", log],
             ):
                 try:
@@ -319,7 +309,7 @@ class Platform:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        exe = folder / ("dbgs.exe" if os.name == "nt" else "dbgs")
+        exe = folder / program("dbgs")
         proc = reader_processes.start_service(
             [exe, "--addr=127.0.0.1", f"--port={port}", f"--ownerPID={os.getpid()}"],
             stdin=subprocess.DEVNULL,
@@ -399,11 +389,30 @@ class Platform:
         base = update.base if update else command_connection(app["base"], body)
         folder = self.platform_folder(base)
         cmd = body["command"]
+        profile = validate_profile(body["profile"]) if cmd == "debug" and "profile" in body else None
+        if profile:
+            body = dict(body, debugUrl=profile["url"], debugAlias=profile["alias"],
+                        attachOnly=profile["client"] == "attach")
+            if profile["auth"] != "application":
+                base = dict(base, windowsAuth=False, user=profile["user"] if profile["auth"] == "named" else "")
+                base.pop("protectedPassword", None)
         common = arguments(base)
         if cmd in ("launch", "designer", "debug"):
             self.sync_app = None
             self.chain_id = uuid4().hex
-            exe = "1cv8.exe" if cmd == "designer" or not (folder / "1cv8c.exe").exists() else "1cv8c.exe"
+            thin = program("1cv8c")
+            exe = thin if cmd != "designer" and available(folder / thin) else program("1cv8")
+            if cmd == "debug" and not body.get("attachOnly"):
+                kind = profile["client"] if profile else "thin"
+                exe = thin if kind == "thin" else program("1cv8")
+                if not available(folder / exe):
+                    raise ValueError("Не установлен выбранный клиент 1С · " + exe)
+                if kind != "thin":
+                    common.append("/RunModeManagedApplication" if kind == "managed" else "/RunModeOrdinaryApplication")
+                if profile and profile["auth"] != "application":
+                    common.append("/WA-")
+                if profile and profile["parameter"]:
+                    common.extend(["/C", profile["parameter"]])
             args = [folder / exe, "DESIGNER" if cmd == "designer" else "ENTERPRISE", *common]
             address = ""
             if cmd == "debug":
@@ -441,13 +450,14 @@ class Platform:
             )
             self._event("info", "Команда запуска передана платформе", args[1])
         else:
-            plan = batch(app, projects, body, base.get("useStandalone", False))
+            check_only = update and update.check_only
+            plan = [] if check_only else batch(app, projects, body, base.get("useStandalone", False))
             if cmd in ("update", "extension") and update is None:
                 raise ValueError("Обновление требует проверки синхронизации")
             self.sync_app = app if update else None
             self.chain_id = uuid4().hex
             if update:
-                self.sync_label = {"auto": "Обновление", "compare": "Сравнение", "full": "Полное обновление"}[update.mode]
+                self.sync_label = "Проверка перед отладкой" if check_only else {"auto": "Обновление", "compare": "Сравнение", "full": "Полное обновление"}[update.mode]
             self.updating = set(update_targets(app, body)) if update else set()
             total = len(plan) if not update else 2 if update.mode == "compare" else 2 * len(plan) + 2
             activity = self._activity(base["name"], total + (2 if publish else 0))
@@ -591,7 +601,7 @@ class Platform:
             return ["ibcmd · " + title, *warnings]
         with temporary_directory(prefix="zcode-1c-") as tmp:
             log = Path(tmp) / "designer.log"
-            args = [folder / "1cv8.exe", "DESIGNER", *common, "/DisableStartupDialogs",
+            args = [folder / program("1cv8"), "DESIGNER", *common, "/DisableStartupDialogs",
                     "/DisableStartupMessages", *flags, "/Out", log]
             result = reader_processes.run_batch(args, client_base=base)
             activity.returned(result.returncode)
@@ -666,6 +676,12 @@ class Platform:
                 scope.enter_context(session_scope(connection))
                 if not merge:
                     update.connection_session = connection
+            if update and update.check_only:
+                reason = update.debug_status(folder, base, activity)
+                activity.control.commit()
+                self.drain_builds(dict(state="done", process=activity.finish("done"), debugReason=reason,
+                                       message=base["name"] + " · " + (reason or "База актуальна")))
+                return
             if merge:
                 plan = merge()
                 if plan is None:
@@ -715,6 +731,8 @@ class Platform:
             if update and plan:
                 update.after(folder, base, activity)
             result = dict(state="done", message=base["name"] + " · Готово\n" + "\n".join(completed))
+            if update:
+                result["synchronized"] = True
             if attach:
                 activity.step("Подключение к Workspace")
                 result["workspaceRevision"] = attach()
@@ -790,6 +808,10 @@ class Platform:
                     reports.sort(key=lambda r: r["state"] not in ("error", "cancelled"))
                     summary = dict(state=reports[0]["state"], build=reports[0] is not previous,
                                    process=process, message="\n".join(r["message"] for r in reports), **published)
+                    if previous:
+                        for key in ("debugReason", "synchronized"):
+                            if key in previous:
+                                summary[key] = previous[key]
                     if previous and previous.get("review"):
                         summary.update(state="review", review=previous["review"])
                     if previous and previous.get("sessions"):
@@ -832,7 +854,7 @@ class Platform:
         with temporary_directory(prefix="bt-build-") as tmp:
             output = Path(tmp) / destination.name
             log = Path(tmp) / "build.log"
-            args = [folder / "1cv8.exe", "DESIGNER", *arguments(base),
+            args = [folder / program("1cv8"), "DESIGNER", *arguments(base),
                     "/DisableStartupDialogs", "/DisableStartupMessages",
                     "/LoadExternalDataProcessorOrReportFromFiles", source, output, "/Out", log]
             try:

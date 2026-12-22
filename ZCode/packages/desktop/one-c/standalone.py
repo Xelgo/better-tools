@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from storage import temporary_directory
 import ibcmd_auth
+from platform_paths import available, build_number, program
 from metadata import object_path, xml
 from process_log import PlatformFailure
 import reader_processes
@@ -23,14 +24,16 @@ def command_output(result):
 def run(folder, base, *operation, on_return=None, timeout=None):
     if base["kind"] != "file":
         raise ValueError("Автономный сервер требует файловую базу")
-    exe = folder / "ibcmd.exe"
-    if not exe.is_file():
+    exe = folder / program("ibcmd")
+    if not available(exe):
         raise ValueError("В выбранной версии платформы нет ibcmd")
     with temporary_directory(prefix="bt-ibcmd-") as data:
         args = [exe, *operation, "--db-path=" + base["folder"], "--data=" + data]
-        if base.get("user"):
+        # ibcmd extension list 不接受 --user，也不应解密或发送后续配置导出所需的密码。
+        password = None
+        if operation != ("extension", "list") and base.get("user"):
             args.append("--user=" + base["user"])
-        password = ibcmd_auth.password_bytes(base)
+            password = ibcmd_auth.password_bytes(base)
         try:
             result = reader_processes.run_batch(args, capture_output=True, cwd=data, password=password, timeout=timeout)
         except ibcmd_auth.LoginError as exc:
@@ -195,7 +198,7 @@ def validate(folder, root):
         export(folder, base, out)
         verify_export(expected, out)
         return dict(
-            platform=folder.parent.name,
+            platform=build_number(folder),
             objects=sum(k.count(".") == 1 for k in expected),
             total=len(expected),
             warnings=warnings,

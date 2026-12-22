@@ -1,0 +1,157 @@
+#wsUpdate, .wsUpdateIcon {
+  color: var(--accent);
+}
+#wsUpdate svg, .wsUpdateIcon {
+  fill: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+#wsDialog:has(.idePreferences) {
+  width: min(94vw, 800px);
+  border-radius: 16px;
+}
+#wsFields:has(.idePreferences) {
+  padding: 0;
+}
+.idePreferences {
+  display: grid;
+  grid-template-columns: 192px minmax(0, 1fr);
+  height: min(60vh, 478px);
+  font-size: var(--control);
+}
+.idePreferences nav {
+  padding: 12px 8px;
+  background: var(--sidebg);
+  border-right: 1px solid var(--line);
+}
+.idePreferences nav button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: var(--ui-gap);
+  margin-bottom: 4px;
+  gap: 8px;
+  color: var(--fg);
+}
+.idePreferences button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--active);
+}
+#ideSection {
+  padding: var(--ui-inset);
+  overflow: auto;
+}
+.ideSectionHead, .ideProfileSelect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ideSectionHead strong {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.ideSectionHead button, #debugSkipUpdate {
+  color: var(--accent);
+  padding: 6px;
+}
+.ideBinding {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) minmax(145px, auto) 28px;
+  border-top: 1px solid var(--line);
+  padding: var(--ui-pad) 0;
+}
+.ideBinding button {
+  padding-block: var(--ui-pad);
+}
+.ideBinding [data-binding] {
+  border: 1px solid var(--line);
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  padding: var(--ui-pad) 8px;
+}
+.ideBinding [data-binding][aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.ideBinding [data-reset]:disabled {
+  visibility: hidden;
+}
+.ideProfileSelect .wsField {
+  flex: 1;
+  min-width: 0;
+}
+.idePreferences .wsField {
+  grid-template-columns: 145px minmax(0, 1fr);
+}
+.idePreferences .wsField select {
+  width: 100%;
+}
+@media (max-width: 690px) {
+  .idePreferences {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .idePreferences nav {
+    display: flex;
+    overflow-x: auto;
+    padding: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .idePreferences nav button {
+    width: auto;
+    margin: 0;
+  }
+  .idePreferences .wsField {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+body {
+  --ui-pad: 6px;
+  --ui-gap: 9px;
+  --ui-inset: 12px 18px;
+  --debug-cell: 4px 10px;
+  --debug-button: 3px 7px;
+}
+body[data-density="compact"] {
+  --ui-pad: 3px;
+  --ui-gap: 5px;
+  --ui-inset: 7px 10px;
+  --debug-cell: 2px 6px;
+  --debug-button: 1px 4px;
+}
+body[data-density="large"] {
+  --control: 1.07rem;
+  --ui-pad: 8px;
+  --ui-gap: 12px;
+  --ui-inset: 16px 22px;
+  --debug-cell: 7px 12px;
+  --debug-button: 5px 9px;
+}
+body[data-density="large"] :is(#wsDialog, #wsOwnerDialog, .dbgInspector) {
+  font-size: var(--control);
+}
+
+.dbgProfilePicker {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap);
+}
+.dbgProfilePicker .wsField {
+  flex: 1;
+  min-width: 0;
+}
+.dbgProfilePicker select {
+  width: 100%;
+}
+#wsFields #dbgProfileSummary {
+  margin-left: 133px;
+}
+#dbgAdvanced {
+  margin-top: var(--ui-gap);
+  border-top: 1px solid var(--line);
+}
+#dbgAdvanced summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: var(--ui-gap);
+}

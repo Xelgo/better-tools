@@ -313,7 +313,7 @@ window.attributeRemoval = (() => {
             status(
               "Реквизит «" +
                 node.name +
-                "» удалён из черновика · Ctrl+Z — отменить · Ctrl+S — сохранить",
+                "» удалён из черновика · Ctrl+Z — отменить · " + ideSettings.saveHint() + " — сохранить",
             );
           } catch (err) {
             fail(err);

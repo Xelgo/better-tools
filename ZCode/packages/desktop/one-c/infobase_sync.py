@@ -63,6 +63,7 @@ class Update:
         self.partial = {}
         self.revision = workspace.state["revision"]
         self.mode = body.get("syncMode", "auto")
+        self.check_only = body.get("checkOnly") is True
         ids = update_targets(app, body)
         for p in projects:
             if p["id"] in ids:
@@ -391,6 +392,23 @@ class Update:
                 # 仅合并到项目后还有独立的本地改动。入站文件逐字节相同且代次稳定时，
                 # 以本次数据库内容计算差集，否则旧版本会触发整库上传。
                 self.baselines[name] = dict(version=current.version, files=received)
+
+    def debug_status(self, folder, base, activity):
+        """Read the same snapshots and live versions as an update, without publishing a baseline."""
+        self.baselines = {name: self.saved(name) for name in self.projects}
+        for name, project in self.projects.items():
+            saved = self.baselines[name]
+            if not saved.get("index"):
+                return project["label"] + " · Нет подтверждённой синхронизации с базой."
+            if self.file_hashes(name, activity) != saved["files"]:
+                return project["label"] + " · Исходники изменились после обновления базы."
+        with temporary_directory(prefix="bt-debug-check-") as temp:
+            versions = self.inspect(folder, base, Path(temp), activity, indexes=self.indexes)
+        for name, version in versions.items():
+            saved = self.baselines[name]
+            if version != saved["version"] or (version == "empty" and self.indexes[name] is not saved["index"]):
+                return self.projects[name]["label"] + " · Версия конфигурации в базе изменилась."
+        return ""
 
     def before(self, folder, base, activity):
         review = Comparison(self.revision, "База · " + base["name"])

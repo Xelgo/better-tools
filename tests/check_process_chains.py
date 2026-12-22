@@ -70,7 +70,7 @@ def exercise(tmp, browser):
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             for app in apps:
                 page.locator("#wsApps button").filter(has_text=app["base"]["name"]).click(button="right")
-                page.get_by_role("menuitem", name="Автоматически", exact=True).click()
+                page.get_by_role("menuitem", name="Обновить", exact=True).click()
                 page.wait_for_function("n => document.querySelectorAll('.processChain').length === n",
                                        arg=apps.index(app) + 2)
             page.reload()

@@ -130,11 +130,10 @@ window.dcsEditor = (() => {
     frame.onload = () => {
       if (!frame.isConnected) return;
       frame.contentDocument.addEventListener("keydown", (e) => {
-        if (active !== t || !(e.ctrlKey || e.metaKey)) return;
-        if (e.code === "KeyS") {
-          e.preventDefault();
-          saveActive();
-        } else if (["KeyZ", "KeyY"].includes(e.code) && !e.target.matches("input,textarea,[contenteditable]")) {
+        if (active !== t) return;
+        ideSettings.dispatch(e);
+        if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
+        if (["KeyZ", "KeyY"].includes(e.code) && !e.target.matches("input,textarea,[contenteditable]")) {
           e.preventDefault();
           window.historyStep(e.shiftKey || e.code === "KeyY");
         }

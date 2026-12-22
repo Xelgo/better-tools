@@ -4,14 +4,14 @@ window.syntaxHelp = (() => {
   let tree, more, selected, filtered;
   const expanded = new Set();
 
-  function projectVersion() {
-    const project = projects.forPath(active?.path || configuration?.path || "")?.project;
+  function projectVersion(source = active?.path) {
+    const project = projects.forPath(source || configuration?.path || "")?.project;
     const requested = project?.version || projects.nodes.find(n => n.project.id === project?.owner)?.project.version;
     return projects.versions.find(v => !requested || v === requested || v.startsWith(requested + ".")) || requested || "";
   }
 
   function build({ rows, version }) {
-    const items = [], roots = [], names = new Map();
+    const items = [], roots = [], names = new Map(), types = new Map();
     for (const [parentId, title, english, page] of rows) {
       const parent = items[parentId];
       const keys = [title, english].filter(Boolean).map(s => s.toLowerCase());
@@ -19,12 +19,14 @@ window.syntaxHelp = (() => {
       node.root = parent?.root ?? node.id;
       (parent ? parent.children : roots).push(node);
       items.push(node);
+      // Concrete metadata types share one help page, e.g. DocumentObject.<Document name>.
       for (const key of keys) {
+        if (page === "type") types.set(key.split(".<")[0], node);
         if (!names.has(key)) names.set(key, []);
         names.get(key).push(node);
       }
     }
-    return { items, roots, names, version };
+    return { items, roots, names, types, version };
   }
 
   function catalog(version) {
@@ -40,6 +42,23 @@ window.syntaxHelp = (() => {
     const list = [];
     for (let p = node.parent; p; p = p.parent) list.unshift(p);
     return list;
+  }
+
+  async function typeMembers(type, source) {
+    const version = projectVersion(source);
+    if (!type || !projects.versions.includes(version)) return [];
+    const data = await catalog(version);
+    const name = type.split(".")[0].toLowerCase();
+    const owner = data.types.get(name);
+    const members = [];
+    for (const group of owner?.children || []) {
+      if (group.title !== "Методы" && group.title !== "Свойства") continue;
+      for (const item of group.children) {
+        if (/^[\p{L}_][\p{L}\d_]*$/u.test(item.title))
+          members.push({ name: item.title, method: group.title === "Методы" });
+      }
+    }
+    return members;
   }
 
   async function definition(word, owner, kind) {
@@ -353,5 +372,5 @@ window.syntaxHelp = (() => {
       },
     });
   }
-  return { install, definition, open };
+  return { install, definition, open, typeMembers };
 })();

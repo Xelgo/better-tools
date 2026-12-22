@@ -257,11 +257,11 @@ def test(root, version):
             page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
 
-            def open_update(item="Автоматически"):
+            def open_update(item="Обновить"):
                 page.locator("#wsApps button").first.click(button="right")
                 page.get_by_role("menuitem", name=item, exact=True).click()
                 expect(page.locator("#wsEngine, #wsConfirm")).to_have_count(0)
-                if item == "Автоматически":
+                if item == "Обновить":
                     expect(page.locator("#wsDialog")).to_be_hidden()
 
             def update():

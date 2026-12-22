@@ -177,7 +177,7 @@ def test_browser(root, folder, version):
             revision = bound.json()["revision"]
             page.goto(url)
             page.locator("#wsApps button").first.click(button="right")
-            page.get_by_role("menuitem", name="Автоматически").click()
+            page.get_by_role("menuitem", name="Обновить", exact=True).click()
             expect(page.locator("#processState")).to_have_text("Ошибка")
             page.click("#toggleProcesses")
             page.click("#processTitle")
@@ -196,7 +196,7 @@ def test_browser(root, folder, version):
             expect(page.locator("#wsDialog")).to_be_hidden()
             revision = page.request.get(api).json()["revision"]
             page.locator("#wsApps button").first.click(button="right")
-            page.get_by_role("menuitem", name="Автоматически").click()
+            page.get_by_role("menuitem", name="Обновить", exact=True).click()
             expect(page.locator("#processSteps")).to_contain_text("1cv8 DESIGNER")
             expect(page.locator("#processError")).to_contain_text("Не удалось открыть базу на конфигурирование")
             expect(page.locator("#processSessions")).to_be_hidden()
@@ -260,7 +260,7 @@ def test_browser(root, folder, version):
             )
             page.locator('[data-panel="wsPanel"]').click()
             page.locator("#wsApps button").first.click(button="right")
-            page.get_by_role("menuitem", name="Автоматически").click()
+            page.get_by_role("menuitem", name="Обновить", exact=True).click()
             expect(prompt).to_be_visible(timeout=80000)
             expect(page.locator("#processState")).to_have_text("Ожидает решения")
             expect(page.locator("#processError")).to_be_hidden()

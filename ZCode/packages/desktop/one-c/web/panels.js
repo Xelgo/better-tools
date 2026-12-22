@@ -104,8 +104,10 @@ window.initPanels = function initPanels(saved) {
     layout.visible = (layout.visible ?? visible()).filter(id => panels.includes($(id)));
     return layout;
   }
-  function preset(left, bottom, sizes, right = []) {
-    const groups = list => list.map(([id, ...others]) => ({...areaFor(id), tabs: [id, ...others]}));
+  function preset(left, bottom, sizes, right = [], weights = {}) {
+    const groups = list => list.map(([id, ...others]) => ({
+      active: id, tabs: [id, ...others], weight: weights[id] ?? 1000,
+    }));
     return normalize({
       version: 2, sizes, flipped: [], visible: [...left, ...bottom, ...right].flat(),
       docks: {left: groups(left), bottom: groups(bottom), top: [], right: groups(right)},
@@ -114,15 +116,39 @@ window.initPanels = function initPanels(saved) {
   const presets = {
     development: defaults,
     debug: preset(
-      [["dbgTargets"], ["dbgPoints"]], [["dbgStack", "dbgMeasurePanel"], ["dbgLocals"]],
-      {left: 335, bottom: 245, right: 415}, [["dbgWatchPanel"], ["dbgCollections"]],
+      [["navigator"]], [["dbgStack", "dbgPoints", "dbgMeasurePanel"], ["dbgTargets"], ["dbgLocals"]],
+      {bottom: 210, right: 415}, [["dbgWatchPanel"], ["dbgCollections"]],
+      {dbgStack: 1410, dbgTargets: 540, dbgLocals: 1050},
     ),
     git: preset([["gitChanges"]], [["gitHistory"]], {left: 355, bottom: 230}),
   };
+  function restoreDebug(saved) {
+    if (!saved) return structuredClone(presets.debug);
+    const layout = normalize(saved, true);
+    const { left, bottom } = layout.docks;
+    // 仅迁移旧版默认布局，保留手动调整的分组、宽度和可见性。
+    const single = (area, id) => area?.tabs.length === 1 && area.active === id;
+    const moved = single(bottom[1], "dbgTargets");
+    const stack = bottom[0], locals = bottom[moved ? 2 : 1];
+    const points = moved ? 0 : 1;
+    if (layout.visible.includes("navigator") || (!moved && !single(left[0], "dbgTargets")) ||
+        !single(left[points], "dbgPoints") || !single(left[points + 1], "navigator") ||
+        stack?.tabs.join() !== "dbgStack,dbgMeasurePanel" || !single(locals, "dbgLocals")) return layout;
+    if (!moved) bottom.splice(1, 0, left.shift());
+    left.shift();
+    stack.tabs.splice(1, 0, "dbgPoints");
+    layout.visible.push("navigator");
+    if (layout.sizes.left === 335) delete layout.sizes.left;
+    if (layout.sizes.bottom === 245) layout.sizes.bottom = presets.debug.sizes.bottom;
+    if (!moved && stack.weight === 1000 && locals.weight === 1000) {
+      bottom.slice(0, 3).forEach((area, i) => area.weight = presets.debug.docks.bottom[i].weight);
+    }
+    return layout;
+  }
   const {perspectives = {}, ...development} = saved || structuredClone(defaults);
   const layouts = {
     development: normalize(development),
-    debug: perspectives.debug ? normalize(perspectives.debug, true) : structuredClone(presets.debug),
+    debug: restoreDebug(perspectives.debug),
     git: perspectives.git ? normalize(perspectives.git) : structuredClone(presets.git),
   };
   let perspective = "development", layout = layouts.development;
@@ -151,6 +177,8 @@ window.initPanels = function initPanels(saved) {
   }
 
   function size(key, value) {
+    if (value == null && key === "left" && perspective === "debug" &&
+        layout.docks.left.some(area => area.tabs.includes("navigator"))) value = layouts.development.sizes.left;
     const split = splits[key];
     const target = split ? $(split[0]) : dock(key).parentElement;
     const property = split ? split[3] : "--size";

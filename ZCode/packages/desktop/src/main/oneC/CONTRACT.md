@@ -50,6 +50,15 @@ parents it to that window. Return the selected path or an empty string on cancel
 renderer only updates the field that initiated the request while its dialog remains open.
 Browser sessions and file pickers keep using POST /api/browse.
 
+The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
+owns command bindings, profile editing and any continuation of a debug request.
+After a successful debug start or attach the reader records lastLaunched separately from
+the settings selection. F5 and the launch dialog use that profile, falling back to selected
+when there is no launch history. Deleting a profile remaps or clears the history index.
+A read-only debugCheck runs in the existing update queue. Only a matching chain, application
+and revision may proceed. A successful update explicitly reports synchronized=true.
+Debug client selection is a closed enum. Profiles cannot specify executables or passwords.
+
 Platform owns one HTTP debugger per workspace. The local editor sends launch options with
 the application command and uses authenticated same-origin POST /api/debug for snapshots,
 settings, execution and frame evaluation. The session and stop IDs fence commands.
@@ -64,9 +73,15 @@ The reader registers a local dbgs as a supervised service before attaching. One 
 that service until disconnect, termination, client exit or workspace close. Cleanup waits for
 its exit even on failed startup. Explicit server addresses never transfer process ownership.
 Debug expressions and evaluated values stay in memory. No debug operations are exposed via MCP.
+Watch completion uses a separate in-memory model and reads the selected frame's module
+without syncing the expression to the language server. Context inspection accepts an
+identifier, property names and literal indexes only and returns properties and the receiver type when available.
 The editor requests context properties or collection pages with the same session, stop and
 frame as evaluation. It discards responses from earlier frames or selections. Value assignment
 uses the 1C debug server's modifyValue operation on the selected expression or property path.
+Each value dialog owns its selection and page position. Descendants extend the same
+expression path with indexes and property names. A frame change invalidates the stack.
+The optional workspace density preference controls IDE spacing independently of the code editor.
 
 MCP list_projects returns configuration labels and safe application summaries. update_database
 requires projectName and confirm=true. Workspace resolves a unique binding and admits the same
@@ -147,7 +162,8 @@ Workspace admits one lookup under its guard, then waits outside both workspace l
 The result contains only extension names. Designer mode runs the selected platform's
 `DESIGNER /DumpDBCfgList -AllExtensions` and reads `/Out` from workspace scratch storage.
 It uses the same client authentication as other Designer commands. Standalone mode uses
-`ibcmd extension list`. Neither path exports configuration files or falls back to export.
+`ibcmd extension list` without a 1C username or password. The subsequent config export
+retains the original credentials. Neither lookup exports configuration files or falls back to export.
 The renderer uses only the latest response for the open export dialog. For run commands import
 and importExtension, attach=true requests registration of the exported folder. The optional
 owner is a configuration project ID for an attached extension only. Workspace verifies the XML

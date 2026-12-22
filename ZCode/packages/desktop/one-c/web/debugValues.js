@@ -1,13 +1,20 @@
-window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table, cell, remove }) => {
+window.createDebugValues = ({ bodies, request, panel, debugContext, current, empty, table, cell, remove }) => {
   const watches = [];
   const valueRows = { watch: [], locals: [] };
   let locals = [];
   const results = new Map();
-  let selected, collection, generation = 0;
+  let selected, collection, watchEditor, generation = 0;
   const stopped = () => !!debugContext().stop;
+  const inspector = createDebugInspector({ request, debugContext, empty, table, cell });
+
+  function invalidate() {
+    ++generation;
+    inspector.closeAll();
+    watchEditor?.trigger("debug", "hideSuggestWidget");
+  }
 
   function reset() {
-    ++generation;
+    invalidate();
     locals = [];
     results.clear();
     selected = collection = undefined;
@@ -35,7 +42,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
       }
       if (generation !== token) return;
       if (expression === undefined) {
-        locals = values.map((row) => ({ ...row, expression: row.name }));
+        locals = values.map((row) => ({ ...row, expression: row.name, path: [] }));
         renderTable("locals");
       } else if (results.get(expression) === loading) {
         const value = { ...values[0], expression };
@@ -93,7 +100,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
     bodies[tab].innerHTML = !values.length
       ? empty(
           watch
-            ? "Добавьте выражение или выделите его в коде и нажмите Shift+F9"
+            ? "Добавьте выражение или выберите «Добавить в табло» в меню редактора"
             : stopped()
               ? "Нет локальных переменных"
               : "Локальные переменные появятся при остановке",
@@ -169,48 +176,17 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
       body.innerHTML = empty("Выберите коллекцию в табло");
       return;
     }
-    const { value, count, rows, loading, error } = view;
-    const columns = [...new Set(rows.flatMap((row) => row.fields.map((f) => f.name)))];
-    const withValue = !columns.length || rows.some((row) => !row.fields.length);
-    const headers = ["Индекс", ...(withValue ? ["Значение элемента", "Тип элемента"] : []),
-      ...columns.map((name) => esc(name))];
+    const { value, count } = view;
     body.innerHTML =
       `<div class="dbgInfo"><strong title="${esc(value.name)}">${esc(value.name)}</strong>
-        ${esc(value.type)}${count === undefined ? "" : ` · Элементов ${count}`}</div>` +
-      (rows.length ? table(headers, rows.map((row) => {
-        const fields = new Map(row.fields.map((field) => [field.name, field.value]));
-        return `<tr>${cell(row.name)}${withValue ? cell(row.value) + cell(row.type) : ""}
-          ${columns.map((name) => cell(fields.get(name) ?? "—")).join("")}</tr>`;
-      }).join("")) : !error && !loading ? empty("Коллекция пуста") : "") +
-      (loading ? empty("Загрузка…") : "") +
-      (error ? `<p class="dbgEmpty warning" role="status">${esc(error)}</p>` : "") +
-      (!loading && (error || rows.length < count)
-        ? `<button type="button" data-collection-more>${error ? "Повторить" : "Показать ещё"}</button>` : "");
+        ${esc(value.type)}${count === undefined ? "" : ` · Элементов ${count}`}
+        <button type="button" data-open-collection>${icon("maximize-2")}Открыть</button></div>` +
+      inspector.grid(view);
   }
 
-  async function loadCollection(view) {
-    if (!view || view.loading) return;
-    view.loading = true;
-    view.error = "";
-    renderCollection();
-    const { value, rows } = view;
+  function loadCollection(view) {
     const token = generation;
-    try {
-      const result = await request({
-        op: "evaluate", ...debugContext(), expression: value.expression, path: value.path,
-        view: value.collection, offset: rows.length,
-      });
-      if (token !== generation || collection !== view) return;
-      view.count = result.count;
-      rows.push(...result.values);
-      if (!result.values.length && rows.length < view.count)
-        view.error = "1С не вернула следующую часть коллекции";
-    } catch (error) {
-      view.error = error.message;
-    } finally {
-      view.loading = false;
-      if (token === generation && collection === view) renderCollection();
-    }
+    return inspector.load(view, renderCollection, () => token === generation && collection === view);
   }
 
   function selectValue(value, row) {
@@ -245,10 +221,29 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
     results.delete(expression);
   }
 
-  function editWatch(name) {
-    projects.modal("Изменить выражение", `<label class="dbgEdit">Выражение BSL
-      <textarea id="dbgEditExpression" rows="3" required>${esc(name)}</textarea></label>`, "Применить", () => {
-      const expression = $("dbgEditExpression").value.trim();
+  function watchContext() {
+    const token = generation;
+    const data = debugContext();
+    const frame = current();
+    const path = data.stop ? frame?.path : active?.mode === "bsl" ? active.path : undefined;
+    return {
+      path, line: data.stop ? frame?.line : editor?.getPosition()?.lineNumber,
+      locals, valid: () => token === generation,
+      async properties([expression, ...path]) {
+        if (!data.stop || token !== generation || !expression) return;
+        // Never send a call or the draft expression to 1C for completion.
+        const result = await request({ op: "evaluate", ...data, expression, path, view: "context" });
+        if (token === generation) return result;
+      },
+    };
+  }
+
+  async function editWatch(name) {
+    await window.editorReady;
+    projects.modal("Изменить выражение", `<div class="dbgEdit">
+      <div>Выражение BSL <span class="dbgHint">Ctrl+Пробел — подсказки</span></div>
+      <div id="dbgEditExpression"></div></div>`, "Применить", () => {
+      const expression = input.getValue().trim();
       if (name === expression) return;
       if (!expression) throw Error("Укажите выражение BSL");
       if (watches.includes(expression)) throw Error("Выражение уже есть в табло");
@@ -259,12 +254,28 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
       renderTable("watch");
       void inspect(generation, [expression], false);
     });
-    $("dbgEditExpression").select();
+    const input = monaco.editor.create($("dbgEditExpression"), {
+      value: name, language: "bsl", ariaLabel: "Выражение BSL", automaticLayout: true,
+      minimap: { enabled: false }, stickyScroll: { enabled: false }, folding: false,
+      lineNumbers: "off", lineDecorationsWidth: 0, glyphMargin: false, overviewRulerLanes: 0,
+      renderLineHighlight: "none", scrollBeyondLastLine: false, wordWrap: "on",
+      padding: { top: 6, bottom: 6 }, wordBasedSuggestions: "off", fixedOverflowWidgets: true,
+      unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
+      tabFocusMode: true, links: false,
+    });
+    watchEditor = input;
+    const model = input.getModel();
+    bslContext.attachExpression(model, watchContext);
+    $("wsDialog").addEventListener("close", () => {
+      if (watchEditor === input) watchEditor = undefined;
+      input.dispose();
+    }, { once: true });
+    input.setSelection(model.getFullModelRange());
+    input.focus();
   }
 
   function displayValue(value) {
-    projects.modal("Значение", `<p>${esc(value.name)}${value.type ? " · " + esc(value.type) : ""}</p>
-      <pre class="dbgFullValue">${esc(value.value)}</pre>`, "", () => {});
+    inspector.open(value);
   }
 
   function modifyValue(value) {
@@ -356,6 +367,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
     }
     if (!button) return;
     const d = button.dataset;
+    if ("openCollection" in d && collection) return inspector.open(collection.value, collection);
     if ("collectionMore" in d) return loadCollection(collection);
     if ("remove" in d) {
       resetWatch(watches.splice(+d.remove, 1)[0]);
@@ -403,5 +415,5 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, empty, table
     renderValues();
   }
 
-  return { addWatch, init, reset, invalidate: () => { ++generation; } };
+  return { addWatch, init, reset, invalidate };
 };

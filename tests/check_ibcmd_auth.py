@@ -15,6 +15,7 @@ import project_setup
 import reader_processes
 import standalone
 from metadata import Dump
+from platform_paths import program
 from platform1c import arguments, command_connection, connection
 from projects import Workspace
 
@@ -36,11 +37,33 @@ def prompts():
 
         with patch("subprocess.Popen", probe):
             try:
-                reader_processes.run_batch(["ibcmd.exe"], capture_output=True, timeout=5, password=password)
+                reader_processes.run_batch([program("ibcmd")], capture_output=True, timeout=5, password=password)
             except ibcmd_auth.LoginError as exc:
                 assert exc.code and "логин и пароль" in str(exc)
             else:
                 raise AssertionError("Unexpected interactive ibcmd prompt accepted")
+
+
+def extension_list_auth():
+    folder = Path("platform")
+    base = dict(kind="file", folder="db", useStandalone=True, user="Tester")
+    saved = dict(base, protectedPassword="saved")
+    result = subprocess.CompletedProcess([], 0, b'name: "Example"\n', b"")
+    with (patch("standalone.available", return_value=True),
+          patch("ibcmd_auth.password_bytes", return_value=b"test") as password,
+          patch("reader_processes.run_batch", return_value=result) as run):
+        for binding in (base, saved):
+            assert standalone.run(folder, binding, "extension", "list") == ["Example"]
+            args = run.call_args.args[0]
+            assert args[1:4] == ["extension", "list", "--db-path=db"]
+            assert len(args) == 5 and args[4].startswith("--data=")
+            assert run.call_args.kwargs["password"] is None
+            password.assert_not_called()
+
+        standalone.export(folder, saved, Path("out"), extension="Example")
+        password.assert_called_once_with(saved)
+        assert "--user=Tester" in run.call_args.args[0]
+        assert run.call_args.kwargs["password"] == b"test"
 
 
 def server_login(ws, root):
@@ -199,6 +222,7 @@ def credentials(root):
 
 
 if __name__ == "__main__":
+    extension_list_auth()
     prompts()
     if os.name == "nt":
         with tempfile.TemporaryDirectory() as tmp:

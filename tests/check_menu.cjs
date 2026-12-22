@@ -60,7 +60,8 @@ async function checkFolderPicker(desktop, page, win, tmp) {
     await page.waitForSelector('#wsTarget + button:enabled');
     assert.equal(browserRequests, 0, "Electron should own the folder picker");
     assert.equal(await target.inputValue(), folder);
-    assert.ok(await page.isDisabled("#wsReadExtensions"));
+    assert.equal(await page.innerText("#wsReadExtensions"), "Остановить");
+    assert.ok(await page.isEnabled("#wsReadExtensions"));
   } finally {
     finishList();
   }
@@ -160,6 +161,9 @@ async function check(tmp) {
     await page.locator("#dbgStack .dbgClose").click();
     assert.equal(await page.locator("#dbgExpression").inputValue(), "2 + 2");
     assert.equal(await page.locator(".dbgPanel:visible").count(), 5);
+    assert.ok(await debug("Конфигурации запуска…"));
+    await page.waitForSelector("#profileAdd");
+    await page.click("#wsCancel");
     assert.ok(await debug("Настройки отладки…"));
     await page.waitForSelector("#dbgErrors");
     await page.click("#wsCancel");
@@ -191,9 +195,17 @@ async function check(tmp) {
       await page.waitForTimeout(30);
     }
     assert.equal(await debug("Завершить"), false);
+    await page.click("#ideSettings");
+    await page.click('[data-binding="debug"]');
+    await page.keyboard.press("F6");
+    await page.click("#wsApply");
+    await page.waitForSelector("#wsDialog", { state: "hidden" });
+    await page.keyboard.press("F5");
+    await page.keyboard.press("F6");
     assert.equal(await debug("Шаг через"), true);
     assert.equal(await debug("Отключить"), true);
     await page.waitForFunction(() => !!document.querySelector("#perspective [value=development][aria-pressed=true]"));
+    assert.equal(calls.filter(op => op === "Continue").length, 1);
     assert.ok(calls.includes("Step") && calls.includes("disconnect"));
     console.log("OK", initial.labels);
   } finally {

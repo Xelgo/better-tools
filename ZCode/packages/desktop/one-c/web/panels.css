@@ -56,6 +56,7 @@ main > [data-dock-edge] {
 #middle .dock > .panel { min-height: 180px; }
 #middle .dock > #inspector { min-height: 235px; }
 main > [data-dock-edge] .dock > .panel { min-width: 285px; }
+main > [data-dock-edge] .dock > #dbgTargets { min-width: clamp(285px, 29vw, 385px); }
 main > [data-dock-edge]:has(:is(#inspector, #problems):not([hidden], .dockInactive)) { min-height: min(230px, 27%); }
 main > [data-dock-edge] .dock > :is(#inspector, #problems) { min-height: 205px; }
 main > [data-dock-edge] .dock > aside { min-height: 170px; }

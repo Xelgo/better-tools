@@ -26,20 +26,21 @@ let debugMenuState: DebugMenuState | undefined;
 
 export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
   const { connected, paused, recording, canTerminate } = debugMenuState ?? {};
-  const command = (id: string, label: string, enabled = true, accelerator?: string) => ({
+  const command = (id: string, label: string, enabled = true) => ({
     label,
     enabled: !!debugMenuState && enabled,
-    accelerator,
     click: () => current?.webContents.send("one-c:debug-command", id),
   });
   return {
     label: "Отладка",
     submenu: [
-      command("dbgStart", "Запуск…", !connected),
-      command("dbgContinue", "Продолжить", !!paused, "F5"),
-      command("dbgStep", "Шаг через", !!paused, "F10"),
-      command("dbgIn", "Шаг в", !!paused, "F11"),
-      command("dbgOut", "Шаг из", !!paused, "Shift+F11"),
+      command("dbgStart", "Запустить отладку", !connected),
+      command("dbgCustom", "Запуск с параметрами…", !connected),
+      command("dbgProfiles", "Конфигурации запуска…"),
+      command("dbgContinue", "Продолжить", !!paused),
+      command("dbgStep", "Шаг через", !!paused),
+      command("dbgIn", "Шаг в", !!paused),
+      command("dbgOut", "Шаг из", !!paused),
       { type: "separator" },
       command("dbgMeasure", recording ? "Завершить замер" : "Начать замер", !!connected),
       command("dbgDisconnect", "Отключить", !!connected),

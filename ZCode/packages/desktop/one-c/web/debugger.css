@@ -65,14 +65,14 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: var(--debug-cell);
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
   flex-shrink: 0;
 }
 .dbgBody button {
   white-space: nowrap;
-  padding: 3px 7px;
+  padding: var(--debug-button);
 }
 .dbgInfo label {
   white-space: nowrap;
@@ -105,7 +105,7 @@
   width: 100%;
   border-spacing: 0;
   text-align: left;
-  font-size: 13px;
+  font-size: var(--control);
 }
 .dbgBody tr:hover {
   background: var(--hover);
@@ -139,7 +139,26 @@
 }
 .dbgEdit {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+.dbgHint {
+  float: right;
+  color: var(--muted);
+}
+#dbgEditExpression {
+  height: 6em;
+  min-height: 4em;
+  resize: vertical;
+  overflow: hidden;
+  padding-inline: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+#dbgEditExpression:focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
 }
 .dbgEdit textarea {
   resize: vertical;
@@ -153,6 +172,81 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+  margin: 0;
+  padding: var(--ui-inset);
+}
+.dbgInspector {
+  width: min(90vw, 1080px);
+  height: min(76vh, 630px);
+  max-width: 100vw;
+  max-height: 100vh;
+  min-width: min(340px, 100vw);
+  min-height: min(170px, 100vh);
+  padding: 0;
+  resize: both;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 10px 36px #10233e33;
+}
+.dbgInspector[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dbgInspector::backdrop {
+  background: #081e3526;
+}
+.dbgInspector.dbgScalar {
+  width: min(88vw, 660px);
+  height: min(54vh, 340px);
+}
+.dbgInspector.dbgMaximized {
+  /* Resizing a dialog writes inline dimensions. Keep them for restore. */
+  width: 100vw !important;
+  height: 100vh !important;
+  resize: none;
+  border-radius: 0;
+}
+.dbgInspector .wsBar strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.dbgInspector .dbgInfo {
+  gap: 12px;
+  white-space: nowrap;
+}
+.dbgInspector .dbgInfo :is([data-open], label),
+[data-open-collection] {
+  margin-left: auto;
+  color: var(--accent);
+}
+.dbgInspector .dbgInfo button {
+  padding: var(--debug-button);
+}
+.dbgInspector .dbgInfo [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--active);
+}
+.dbgInspector .dbgBody {
+  scroll-padding-top: 2.5em;
+}
+.dbgInspector .dbgBody :is(td, th) {
+  border-inline-end: 1px solid var(--line);
+  max-width: 28em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dbgInspector .dbgBody td {
+  cursor: pointer;
+}
+.dbgInspector td.dbgSelected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--active);
 }
 #dbgPrint table {
   width: 100%;
@@ -200,7 +294,7 @@
 }
 .dbgBody :is(td, th) {
   border-bottom: 1px solid var(--line);
-  padding: 4px 10px;
+  padding: var(--debug-cell);
   max-width: 48vw;
   overflow-wrap: anywhere;
 }
@@ -239,6 +333,25 @@
   color: var(--fg);
   opacity: 1;
 }
+[data-debug="targets"] td:last-child {
+  white-space: nowrap;
+}
+[data-debug="targets"] .dbgLink {
+  overflow-wrap: normal;
+}
+[data-debug="targets"] abbr {
+  display: none;
+  text-decoration: none;
+}
+@container (width < 29em) {
+  [data-debug="targets"] .dbgHeading { display: none; }
+  [data-debug="targets"] abbr { display: inline; }
+}
+@container (width < 470px) {
+  [data-debug="targets"] :is(th, td) {
+    padding-inline: 3px;
+  }
+}
 .dbgBody td,
 .dbgInfo {
   user-select: text;
@@ -253,8 +366,8 @@
 }
 .dbgFields {
   display: grid;
-  gap: 8px;
-  margin-block: 10px;
+  gap: var(--ui-gap);
+  margin-block: var(--ui-gap);
 }
 .dbgFields fieldset {
   border: 1px solid var(--line);
@@ -277,7 +390,7 @@
 .dbgFields input:not([type]),
 #dbgWatch input,
 .dbgBody input:not([type]) {
-  padding: 5px 8px;
+  padding: var(--ui-pad) 8px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--fg);

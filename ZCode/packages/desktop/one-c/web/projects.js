@@ -576,6 +576,8 @@ window.projects = (() => {
   }
   function apps() {
     $("wsAdd").disabled = $("wsSearch").disabled = !owner;
+    const app = currentApp();
+    $("wsUpdate").disabled = !app || busy(app);
     if (!owner) {
       $("wsLaunch").disabled = $("wsDebug").disabled = true;
       $("wsOwner").textContent = "";
@@ -590,7 +592,8 @@ window.projects = (() => {
     const key = owner.workspaceId;
     $("wsOwner").textContent = owner.label;
     const currentApps = data.apps.filter((a) => a.owner === key);
-    $("wsLaunch").disabled = $("wsDebug").disabled = !currentApps.length || busy();
+    $("wsLaunch").disabled = !currentApps.length || busy();
+    $("wsDebug").disabled = $("wsLaunch").disabled || debugTools.connected();
     const host = $("wsApps");
     host.replaceChildren();
     for (const app of currentApps) {
@@ -648,39 +651,9 @@ window.projects = (() => {
     if (!bases.children.length)
       bases.innerHTML = note(q ? "Базы не найдены" : "Нет файловых и серверных баз в списке запуска.");
   }
-  function configure(app) {
-    const options = data.projects.filter((p) => p.id === app.owner || linkedExtension(p, app.owner));
-    modal(
-      "Обновляемые проекты",
-      note(app.base.name + " · " + details(app.base)) +
-        options
-          .map(
-            (p) =>
-              '<label class="wsCheck"><input type="checkbox" value="' +
-              esc(p.id) +
-              '" ' +
-              (app.updates.includes(p.id) ? "checked" : "") +
-              ">" +
-              esc(p.label) +
-              (p.owner ? " · расширение" : " · конфигурация") +
-              "</label>",
-          )
-          .join("") +
-        note(
-          "Сначала обновляется конфигурация, затем выбранные расширения. При ошибке следующие шаги не выполняются.",
-        ),
-      "Сохранить",
-      () =>
-        change({
-          op: "updates",
-          id: app.id,
-          updates: [...form.querySelectorAll("input:checked")].map((i) => i.value),
-        }),
-    );
-  }
   function appMenu(e, app) {
     window.platformMenu(e, app, {
-      operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, configure,
+      operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, details,
     });
   }
   async function run(app, command, params = {}) {
@@ -700,6 +673,23 @@ window.projects = (() => {
       projects: data.projects, current, details, linkedExtension, modal, note, select, field, val, run, post,
     });
   }
+  const currentApp = () => owner && appFor(owner.workspaceId);
+  const debugLaunch = window.createDebugLaunch({
+    post, progress, currentApp, revision: () => data.revision, modal, note, busy, alertError,
+  });
+  function defaultAction(action) {
+    const app = currentApp();
+    if (!app) {
+      if (owner) showPanel(true, null);
+      status("Выберите конфигурацию и привяжите приложение по умолчанию.", true);
+      return;
+    }
+    if (busy(app)) return status("Дождитесь завершения операции с базой.", true);
+    Promise.resolve().then(() => action(app)).catch(alertError);
+  }
+  const updateDefault = () => defaultAction(app => operation(app, "update", "Обновить"));
+  const debugDefault = () => defaultAction(debugLaunch.start);
+  const customDebug = () => defaultAction(app => operation(app, "debug", "Отладка"));
   let timer;
   let refreshingRevision;
   const processes = window.createProcesses({
@@ -724,12 +714,14 @@ window.projects = (() => {
     clearTimeout(timer);
     if (showProcesses) processes.show(true);
     job = value;
+    if (Number.isInteger(value.lastLaunched)) ideSettings.launched(value.lastLaunched);
     const chains = job.chains || [job];
     for (const item of chains) {
       merge.refreshMerged(item.process).catch(alertError);
       if (item.workspaceRevision > data.revision) refreshImport(item).catch(alertError);
     }
     if (processes.update(job, chains.filter(running))) timer = setTimeout(refreshProgress, 800);
+    debugLaunch.observe(chains);
     apps();
   }
   async function refreshProgress() {
@@ -743,7 +735,7 @@ window.projects = (() => {
   }
   async function init() {
     showPanel = panelDock.bindApplications(apps);
-    await render(await api("workspace"));
+    await Promise.all([render(await api("workspace")), ideSettings.init({ field, select })]);
     $("addProject").onclick = () => settings();
     $("wsAdd").onclick = () => bind();
     $("wsSearch").oninput = apps;
@@ -753,7 +745,8 @@ window.projects = (() => {
       if (editing) e.preventDefault();
     };
     $("wsLaunch").onclick = () => launch(appFor(owner.workspaceId));
-    $("wsDebug").onclick = () => operation(appFor(owner.workspaceId), "debug", "Отладка");
+    $("wsDebug").onclick = debugDefault;
+    $("wsUpdate").onclick = updateDefault;
     document.addEventListener("pointerdown", (e) => {
       if (!popup.contains(e.target)) popup.hidden = true;
     });
@@ -768,6 +761,9 @@ window.projects = (() => {
   }
   return {
     init,
+    updateDefault,
+    debugDefault,
+    customDebug,
     post,
     get versions() { return data?.versions || []; },
     progress,

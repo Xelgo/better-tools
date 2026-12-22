@@ -86,16 +86,51 @@ window.debugTools = (() => {
       </div>`;
   }
 
-  function launchFields(app, field) {
-    const server = app.base.kind === "server";
-    return (
-      field("Сервер отладки", "DebugUrl", "", "", server ? "http://host:1550" : "Локальный dbgs") +
-      field("Псевдоним ИБ", "DebugAlias", app.base.ref || "DefAlias") +
+  function launchDialog(app, { details, field, modal, note, run }) {
+    const manual = !ideSettings.profile();
+    const connection = manual
+      ? field("Сервер отладки", "DebugUrl", "", "", app.base.kind === "server" ? "http://host:1550" : "Локальный dbgs") +
+        field("Псевдоним ИБ", "DebugAlias", app.base.ref || "DefAlias") +
+        '<label class="wsCheck"><input id="dbgAttach" type="checkbox">Подключиться без запуска клиента</label>'
+      : "";
+    const content = note(app.base.name + " · " + details(app.base)) +
+      '<div class="dbgProfilePicker">' + ideSettings.profilePicker() +
+      '<button type="button" id="dbgEditProfiles" title="Настроить профили" aria-label="Настроить профили">' +
+      icon("settings") + '</button></div><p id="dbgProfileSummary"></p>' +
+      '<details id="dbgAdvanced"><summary>Дополнительные параметры отладки</summary>' + connection +
       '<label class="wsField"><span>Пароль отладчика</span><span class="wsInput"><input id="dbgPassword" type="password" autocomplete="off"></span></label>' +
-      '<label class="wsCheck"><input id="dbgAttach" type="checkbox">Подключиться без запуска клиента</label>' +
       fields() +
-      '<label class="wsCheck"><input id="dbgMeasureStart" type="checkbox">Начать замер при запуске</label>'
-    );
+      '<label class="wsCheck"><input id="dbgMeasureStart" type="checkbox">Начать замер при запуске</label></details>';
+    const selected = () => ideSettings.profile(Number($("wsDebugProfile").value));
+    modal("Запуск с параметрами", content, "Начать", async () => {
+      const profile = selected();
+      const debugSettings = { ...readSettings(), measure: $("dbgMeasureStart").checked };
+      const options = profile ? { profile } : {
+        debugUrl: $("wsDebugUrl").value.trim(),
+        debugAlias: $("wsDebugAlias").value.trim(),
+        attachOnly: $("dbgAttach").checked,
+      };
+      await run(app, "debug", { ...options, debugPassword: $("dbgPassword").value, debugSettings });
+      await started(debugSettings);
+    });
+    const picker = $("wsDebugProfile");
+    const password = $("dbgPassword");
+    $("wsDialog").addEventListener("close", () => { password.value = ""; }, { once: true });
+    picker.disabled = manual;
+    $("dbgEditProfiles").onclick = () => ideSettings.open("debug");
+    $("dbgAdvanced").open = manual && app.base.kind === "server";
+    const updateProfile = () => {
+      const profile = selected();
+      password.value = "";
+      $("wsError").textContent = "";
+      $("dbgProfileSummary").textContent = ideSettings.profileSummary(profile);
+      if (!profile) return;
+      const types = quickOptions(profile).debugSettings.types;
+      for (const input of $("wsFields").querySelectorAll('[name="debugType"]'))
+        input.checked = types.includes(input.value);
+    };
+    picker.onchange = updateProfile;
+    updateProfile();
   }
 
   function readSettings() {
@@ -110,16 +145,6 @@ window.debugTools = (() => {
       errors: $("dbgErrors").checked,
       texts: list("dbgTexts"),
       points,
-    };
-  }
-
-  function options() {
-    return {
-      debugSettings: { ...readSettings(), measure: $("dbgMeasureStart").checked },
-      debugUrl: $("wsDebugUrl").value.trim(),
-      debugAlias: $("wsDebugAlias").value.trim(),
-      debugPassword: $("dbgPassword").value,
-      attachOnly: $("dbgAttach").checked,
     };
   }
 
@@ -147,7 +172,7 @@ window.debugTools = (() => {
   function toolbar() {
     const connected = !!state.session;
     for (const id of Object.keys(steps)) $(id).disabled = !stop();
-    $("dbgStart").disabled = connected;
+    $("dbgStart").disabled = $("dbgCustom").disabled = connected;
     $("dbgTerminate").disabled = !state.canTerminate;
     const flags = [connected, !!stop(), !!state.recording, !!state.canTerminate];
     if (menuState !== flags.join()) {
@@ -155,7 +180,8 @@ window.debugTools = (() => {
       window.oneCDebugMenu?.update(...flags);
     }
     $("dbgDisconnect").disabled = $("dbgMeasure").disabled = !connected;
-    $("dbgMeasure").textContent = state.recording ? "Завершить замер" : "Начать замер";
+    $("dbgMeasure").firstChild.textContent = state.recording ? "Завершить замер" : "Начать замер";
+    $("wsDebug").disabled = connected || $("wsLaunch").disabled;
     $("dbgMeasure").classList.toggle("recording", !!state.recording);
     const line = current()
       ? "Строка " + current().line + (stop().error ? " · " + stop().error : "")
@@ -227,7 +253,6 @@ window.debugTools = (() => {
   async function started(options) {
     settings = options;
     message = "";
-    $("dbgPassword").value = "";
     await poll();
   }
 
@@ -273,7 +298,7 @@ window.debugTools = (() => {
           options: {
             glyphMarginClassName:
               (p.condition ? "dbgConditional" : "dbgPlain") + (p.enabled ? "" : " dbgOff"),
-            glyphMarginHoverMessage: { value: p.condition || "Точка останова (F9)" },
+            glyphMarginHoverMessage: { value: p.condition || "Точка останова" },
           },
         });
       }
@@ -345,6 +370,8 @@ window.debugTools = (() => {
   const table = (headers, content) =>
     `<table><thead><tr>${headers.map((h) => "<th>" + h + "</th>").join("")}</tr></thead><tbody>${content}</tbody></table>`;
   const cell = (text) => `<td title="${esc(text)}">${esc(text)}</td>`;
+  const targetHeading = (name, short) =>
+    `<span class="dbgHeading">${name}</span><abbr title="${name}">${short}</abbr>`;
   const link = (row, i) =>
     row.path
       ? `<button class="dbgLink" data-go="${i}" title="${esc(row.path)}">${esc(row.path)}</button>`
@@ -352,7 +379,7 @@ window.debugTools = (() => {
   const remove = (i) =>
     `<button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button>`;
 
-  const debuggerValues = window.createDebugValues({ bodies, request, panel, debugContext, empty, table, cell, remove });
+  const debuggerValues = window.createDebugValues({ bodies, request, panel, debugContext, current, empty, table, cell, remove });
 
   function render(tab) {
     const body = bodies[tab];
@@ -364,7 +391,8 @@ window.debugTools = (() => {
           : "") +
         (targets.length
           ? table(
-              ["Подкл.", "Предмет", "Сеанс", "Пользователь", "Состояние"],
+              [targetHeading("Подкл.", "Вкл."), "Предмет", targetHeading("Сеанс", "№"),
+                targetHeading("Пользователь", "Польз."), "Состояние"],
               targets
                 .map(
                   (t, i) =>
@@ -381,7 +409,7 @@ window.debugTools = (() => {
             ));
     } else if (tab === "points") {
       body.innerHTML = !points.length
-        ? empty("F9 или щелчок слева от номера строки · Shift + щелчок для условия")
+        ? empty("Щелчок слева от номера строки · Shift + щелчок для условия")
         : table(
             ["Вкл.", "Модуль", "Строка", "Условие срабатывания", ""],
             points
@@ -501,24 +529,21 @@ window.debugTools = (() => {
     pointsChanged();
   }
 
-  function key(e) {
-    if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector("dialog[open]")) return;
-    if (e.key === "F9" && active?.mode === "bsl" && editor.hasTextFocus()) {
-      if (e.shiftKey) addSelection();
-      else togglePoint(editor.getPosition().lineNumber);
-    } else if (stop() && ["F5", "F10", "F11"].includes(e.key)) {
-      $(
-        e.key === "F5"
-          ? "dbgContinue"
-          : e.key === "F10"
-            ? "dbgStep"
-            : e.shiftKey
-              ? "dbgOut"
-              : "dbgIn",
-      ).click();
-    } else return;
-    e.preventDefault();
-    e.stopPropagation();
+  function quickOptions(profile) {
+    const types = new Set(settings.types);
+    if (profile?.client !== "attach")
+      types.add(["managed", "ordinary"].includes(profile?.client) ? "Client" : "ManagedClient");
+    return { profile, debugSettings: { ...settings, types: [...types], points, measure: false } };
+  }
+
+  function startOrContinue() {
+    if (stop()) $("dbgContinue").click();
+    else if (!state.session) projects.debugDefault();
+  }
+
+  function editorCommand(id) {
+    if (id === "watch") addSelection();
+    else togglePoint(editor.getPosition().lineNumber);
   }
 
   function init() {
@@ -540,13 +565,9 @@ window.debugTools = (() => {
     }
     for (const button of menu.querySelectorAll("[aria-controls]"))
       button.onclick = () => panelDock.show(button.getAttribute("aria-controls"));
-    $("dbgStart").onclick = () => {
-      if (!$("wsDebug").disabled) $("wsDebug").click();
-      else {
-        $("applications").click();
-        status("Выберите приложение для отладки", true);
-      }
-    };
+    $("dbgStart").onclick = projects.debugDefault;
+    $("dbgCustom").onclick = projects.customDebug;
+    $("dbgProfiles").onclick = () => ideSettings.open("debug");
     $("dbgSettings").onclick = () =>
       projects.modal("Настройки отладки", fields(), "Применить", async () => {
         const next = readSettings();
@@ -581,11 +602,14 @@ window.debugTools = (() => {
     bodies.points.onkeydown = (e) => {
       if (e.key === "Enter" && e.target.hasAttribute("data-condition")) e.target.blur();
     };
-    window.addEventListener("keydown", key, true);
     debuggerValues.init();
     toolbar();
     void poll();
   }
 
-  return { init, launchFields, options, started };
+  return {
+    init, launchDialog, quickOptions, started, startOrContinue, editorCommand,
+    connected: () => !!state.session,
+    editorFocused: () => active?.mode === "bsl" && editor.hasTextFocus(),
+  };
 })();

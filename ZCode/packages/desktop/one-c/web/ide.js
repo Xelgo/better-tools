@@ -420,7 +420,7 @@ function mark(t) {
   if (active === t) {
     status(
       t.dirty
-        ? "Есть изменения · Ctrl+S"
+        ? "Есть изменения · " + ideSettings.saveHint()
         : t.mode === "xml"
           ? "Исходный XML · только чтение"
           : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || "Локальная выгрузка",
@@ -718,10 +718,6 @@ document.addEventListener(
     if (document.querySelector("dialog[open]")) return;
     let action;
     if (e.key === "Escape") $("context").hidden = true;
-    if (e.key === "F4") action = () => $("panelToggle").click();
-    if (shortcut && e.shiftKey && e.code === "KeyM") action = () => $("toggleProblems").click();
-    if (shortcut && e.code === "KeyS") action = () => $("save").click();
-    if (shortcut && e.altKey && e.code === "KeyT") action = locateActive;
     if (shortcut && $("gitDiff").hidden) action ??= visualShortcut(active,e);
     if (action) {
       e.preventDefault();
@@ -749,25 +745,6 @@ $("theme").onclick = () => {
   $("theme").innerHTML = icon(dark ? "sun" : "moon");
   if (editor) monaco.editor.setTheme(dark ? "zc-dark" : "zc-light");
 };
-document.addEventListener(
-  "keydown",
-  (e) => {
-    if (!e.ctrlKey || document.querySelector("dialog[open]")) return;
-    if (e.code === "KeyP") {
-      e.preventDefault();
-      $("navigator").hidden = false;
-      panelDock.refresh?.("navigator");
-      filter.focus();
-      filter.select();
-    }
-    if (e.code === "KeyB") {
-      e.preventDefault();
-      $("sidebar").click();
-    }
-  },
-  true,
-);
-
 async function init() {
   const [pins, layout] = await Promise.all([
     api("pins").catch(() => []),

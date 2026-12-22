@@ -56,6 +56,26 @@ def check(browser, root, offline):
                 .map(s=>s.label);
         }""", [code, explicit])
         assert values.count(duplicate) == 1 and not set(values) & {implicit, param, counter, explicit}, values
+        # Watch completion reads the form binding and the unsaved object module without a debug session.
+        method = name()
+        page.evaluate("""async ([path,method])=>{
+            editor.setValue("Функция " + method + "() Экспорт\\nВозврат 1;\\nКонецФункции");
+            await show(await resolveFileNode(path), "bsl");
+        }""", [data["path"] + "/Ext/Form/Module.bsl", method])
+        page.click("#dbgMenuButton")
+        page.click("#dbgShowWatch")
+        page.fill("#dbgExpression", data["main"])
+        page.press("#dbgExpression", "Enter")
+        page.locator("#dbgWatchPanel [data-dbg-name]").dblclick()
+        page.wait_for_selector("#dbgEditExpression .monaco-editor.focused")
+        page.keyboard.press("End")
+        page.keyboard.press(".")
+        for label in (data["attr"], method):
+            expect(rows.filter(has_text=label).first).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("#wsDialog")).to_be_visible()
+        page.click("#wsCancel")
+        expect(page.locator("#dbgWatchPanel [data-dbg-name]")).to_have_text(data["main"])
         page.close()
         print("Variable priority, scope, case and insertion OK", "offline" if offline else "online")
 

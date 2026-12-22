@@ -57,6 +57,65 @@ def move_onto(page, handle, destination):
         drag(page, handle, rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
 
 
+def debug_layout(page):
+    debug = "#perspective button[value=debug]"
+    width = box(page, "#navigator")["width"]
+    page.click(debug)
+    expect(page.locator('[data-dock-edge="left"] #navigator #tree')).to_be_visible()
+    assert box(page, "#navigator")["width"] == width
+    assert box(page, "#navigator")["height"] == box(page, "#middle")["height"]
+    for viewport in (2520, 1480):
+        page.set_viewport_size({"width": viewport, "height": 900})
+        stack, targets, local = [box(page, '[data-dock-edge="bottom"] #' + panel)
+                                 for panel in ("dbgStack", "dbgTargets", "dbgLocals")]
+        assert stack["x"] < targets["x"] < local["x"]
+        assert targets["width"] < min(stack["width"], local["width"])
+        assert targets["height"] < 245
+        if viewport == 2520:
+            assert 0.17 < targets["width"] / viewport < 0.20
+    with commit(page):
+        page.click('[data-panel="dbgPoints"]')
+    expect(page.locator("#navigator")).to_be_visible()
+    # Recreate the original debug layout, including the hidden slot of the navigator.
+    url = page.url + "api/layout"
+    state = page.request.get(url).json()
+    layout = state["perspectives"]["debug"]
+    docks = layout["docks"]
+    stack, targets, local = docks["bottom"][:3]
+    stack.update(tabs=["dbgStack", "dbgMeasurePanel"], active="dbgStack", weight=1000)
+    targets["weight"] = local["weight"] = 1000
+    docks["bottom"].remove(targets)
+    docks["left"][:0] = [targets, dict(tabs=["dbgPoints"], active="dbgPoints", weight=1000)]
+    layout["visible"].remove("navigator")
+    layout["sizes"].update(left=335, bottom=245)
+    for moved in (False, True):
+        if moved:
+            docks["bottom"].insert(1, docks["left"].pop(0))
+            stack["weight"], targets["weight"] = 1100, 900
+            layout["sizes"]["bottom"] = 225
+        assert page.request.post(url, data=state, headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"}).ok
+        page.reload()
+        page.wait_for_selector("#navigator .panelHandle")
+        page.click(debug)
+        expect(page.locator('[data-dock-edge="bottom"] #dbgTargets')).to_be_visible()
+        assert box(page, "#navigator")["width"] == width
+        assert box(page, "#dbgTargets")["width"] < box(page, "#dbgLocals")["width"]
+        if moved:
+            assert page.locator("#dbgTargets").evaluate("e => e.style.flexGrow") == "900"
+            assert box(page, '[data-dock-edge="bottom"]')["height"] == 225
+    with commit(page):
+        page.click("#sidebar")
+    page.reload()
+    page.wait_for_selector("#navigator .panelHandle")
+    page.click(debug)
+    expect(page.locator("#navigator")).to_be_hidden()
+    page.click("#dbgTargets .panelHandle")
+    with commit(page):
+        page.get_by_text("Сбросить расположение панелей", exact=True).click()
+    expect(page.locator("#navigator")).to_be_visible()
+    expect(page.locator('[data-dock-edge="bottom"] #dbgTargets')).to_be_visible()
+
+
 def tab_areas(browser, root, profile):
     apps = '[data-panel="wsPanel"]'
     bases = '[data-panel="wsBasesPanel"]'
@@ -228,6 +287,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert width > original
     with session(browser, b, profile) as p:
         assert box(p, "#navigator")["width"] == width
+        debug_layout(p)
     file, = (a / ".BetterTools").glob("*/layout.json")
     state["docks"]["left"] = [dict(tabs=["obsoletePanel"], active="obsoletePanel", weight=1000)]
     file.write_text(json.dumps(state), "utf8")

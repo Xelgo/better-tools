@@ -117,18 +117,18 @@ window.formElementsDraft = (() => {
     t.propQuery = $("filterProps").value = "";
     mark(t);
     paintDocument(t, true);
-    if (move) status("Перемещено элементов — " + selected.length + " · Ctrl+S");
-    else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · Ctrl+S");
+    if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
+    else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
     else if (attributeType) {
       const missing = doc.nodes.flatMap(n => n.props)
         .filter(p => p.key === "DataPath" && p.value.startsWith(node.name + ".") &&
           Object.hasOwn(before.doc.formPaths, p.value) && !Object.hasOwn(doc.formPaths, p.value));
       if (missing.length) status("У нового типа нет поля «" + missing[0].value + "». Проверьте привязки на форме.", true);
-      else status("Изменён тип реквизита «" + node.name + "» · Ctrl+S");
+      else status("Изменён тип реквизита «" + node.name + "» · " + ideSettings.saveHint());
     }
-    else if (attribute) status("Перетащите реквизит на форму или нажмите «Добавить элемент» · Ctrl+S");
-    else status(purpose ? "Изменён тип формы · Ctrl+S" : "Добавлен элемент «" + node.name + "» · Ctrl+S");
+    else if (attribute) status("Перетащите реквизит на форму или нажмите «Добавить элемент» · " + ideSettings.saveHint());
+    else status(purpose ? "Изменён тип формы · " + ideSettings.saveHint() : "Добавлен элемент «" + node.name + "» · " + ideSettings.saveHint());
   }
   async function change(t, operation) {
     if (t.previewing) throw Error("Подождите завершения предыдущей операции");

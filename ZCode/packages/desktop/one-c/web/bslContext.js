@@ -1,6 +1,7 @@
 // Local Designer metadata is available while BSL Analyzer builds its project index.
 window.bslContext = (() => {
   const models = new WeakMap();
+  const expressions = new WeakMap();
   const key = s => (s || "").toLowerCase();
   const rpc = async (body, keepalive = false) => {
     try {
@@ -92,8 +93,8 @@ window.bslContext = (() => {
     const {result}=await rpc({action,path:t.path,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
     if (t.support && server===serverFor(t.path) && !model.isDisposed() && version===model.getVersionId() && !token.isCancellationRequested) return result;
   }
-  function group(type) {
-    return projects.group(type);
+  function group(type, source) {
+    return projects.group(type, source);
   }
   function children(owner) {
     return (owner?.children || []).filter(g=>["Attribute","Resource","Dimension","TabularSection","EnumValue"].includes(g.type)).flatMap(g=>g.children);
@@ -127,13 +128,13 @@ window.bslContext = (() => {
   }
   const memberPattern=/([\p{L}\d_]+(?:\s*\.\s*[\p{L}\d_]+)*)\s*\.\s*$/u;
   const receiver = before => memberPattern.exec(before)?.[1].split(/\s*\.\s*/).map(key) || [];
-  function methodOwner(chain) {
+  function methodOwner(chain, source) {
     if (chain.length===1) {
-      const obj=group("CommonModule").find(n=>key(n.label)===chain[0]);
+      const obj=group("CommonModule",source).find(n=>key(n.label)===chain[0]);
       if (obj) return {obj,file:"Module"};
     } else if (chain.length===2) {
       const collection=Object.keys(bslCollections).find(c=>key(c)===chain[0]);
-      const obj=collection && group(bslCollections[collection]).find(n=>key(n.label)===chain[1]);
+      const obj=collection && group(bslCollections[collection],source).find(n=>key(n.label)===chain[1]);
       if (obj) return {obj,file:"ManagerModule"};
     }
   }
@@ -289,7 +290,7 @@ window.bslContext = (() => {
     }
   }
   // 分析器只返回通用的“СправочникВыборка”，需要用当前作用域最后一次赋值找回具体元数据。
-  function selectionOwner(model, line, before, variable) {
+  function selectionOwner(model, line, before, variable, source) {
     const expr = lastAssignment(model, line, before, variable);
     if (!expr) return;
     const call = selectionCall.exec(expr);
@@ -307,7 +308,7 @@ window.bslContext = (() => {
     if (method === "выбратьиерархически" && !hierarchical.has(kind)) return;
     if (method === "выбратьпорегистратору" && !kind.endsWith("Register")) return;
     if (method === "выбратьпоссылкам" && (kind.endsWith("Register") || kind === "DocumentJournal")) return;
-    return group(kind).find(n => key(n.label) === key(call[2]));
+    return group(kind, source).find(n => key(n.label) === key(call[2]));
   }
   async function selectionMembers(obj, add) {
     const k = monaco.languages.CompletionItemKind;
@@ -327,9 +328,9 @@ window.bslContext = (() => {
     const k=monaco.languages.CompletionItemKind;
     const chain=receiver(before);
     if(!chain.length && before.trimEnd().endsWith(".")) return;
-    const [first,second]=chain;
+    const [first]=chain;
     if (chain.length === 1) {
-      const source = selectionOwner(model, line, before.replace(memberPattern, ""), first);
+      const source = selectionOwner(model, line, before.replace(memberPattern, ""), first, t.n);
       if (source) return selectionMembers(source, add);
     }
     const methods=async (obj,file)=>{
@@ -343,32 +344,41 @@ window.bslContext = (() => {
         }
       }
     };
-    const target=methodOwner(chain);
+    const target=methodOwner(chain,t.n);
     if (target) {
       await methods(target.obj,target.file);
       if (target.obj.kind==="Enum") for (const v of children(target.obj)) add(v.label,k.EnumMember,target.obj.label);
       return;
     }
     const form=t.formTab;
-    const owner=form ? (form.n.kind==="Form"?form.n.parent?.parent:null) : t.n.parent;
+    let owner=t.n.parent;
     const isObject=/\/(ObjectModule|RecordSetModule|ValueManagerModule)\.bsl$/i.test(t.path);
     const isForm=form && ["этаформа","этотобъект","thisobject","thisform"].includes(first);
-    if (form && (isForm || ["элементы","elements","команды"].includes(first) || !first)) {
+    if (form) {
       const doc=form.doc || await api("document",form.path);
-      const elements=["элементы","elements"].includes(first) || (isForm && second==="элементы");
-      const commands=first==="команды" || (isForm && second==="команды");
-      for (const n of doc.nodes) {
-        if((elements && n.group==="Элементы") || (commands && n.kind==="Command") ||
-          (!elements && !commands && n.kind==="Attribute" && n.parent==="0"))
-          add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || n.group);
+      const attribute = chain[isForm ? 1 : 0];
+      const bound = attribute && doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && key(n.name) === attribute);
+      if (bound) {
+        owner = formAttributeSource(form, bound);
+        if (!owner) return;
+        await expandMetadata(owner);
+      } else {
+        if (attribute && !["элементы","elements","команды"].includes(attribute)) return;
+        const elements = ["элементы","elements"].includes(attribute);
+        const commands = attribute === "команды";
+        for (const n of doc.nodes) {
+          if ((elements && n.group==="Элементы") || (commands && n.kind==="Command") ||
+              (!attribute && n.kind==="Attribute" && n.parent==="0"))
+            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || n.group);
+        }
+        if (!attribute) for (const label of ["Элементы","Команды","Параметры","Модифицированность"])
+          add(label,k.Property,"Форма");
+        return;
       }
-      if (!elements && !commands) for(const label of ["Элементы","Команды","Параметры","Модифицированность"]) add(label,k.Property,"Форма");
     }
     if (!owner || (!form && !isObject)) return;
-    const own = isObject ? ["этотобъект","thisobject","ссылка"].includes(first) :
-      ["объект","object","запись","наборзаписей"].includes(first);
-    if (first && !own && !(isForm && second==="объект")) return;
-    if (form && !first) return;
+    const own = !!form || ["этотобъект","thisobject","ссылка"].includes(first);
+    if (first && !own) return;
     let data=owner;
     for (const name of chain.slice(isForm?2:1)) {
       data=children(data).find(n=>key(n.label)===name);
@@ -417,17 +427,64 @@ window.bslContext = (() => {
     include(moduleScope, "!1_");
     if (local) include(local, "!0_");
   }
+  function attachExpression(model, readContext) {
+    let cached, source;
+    expressions.set(model, () => {
+      const context = readContext();
+      if (!cached?.valid()) {
+        source?.dispose();
+        cached = context;
+        cached.tab = (async () => {
+          if (!context.path) return;
+          const tab = tabs.find(t => t.path === context.path && t.mode === "bsl");
+          if (tab?.model) return tab;
+          // A frame can outlive its tab. Read the module without activating it or starting diagnostics.
+          const n = await resolveFileNode(context.path) || { path: context.path, workspaceId: projects.forPath(context.path)?.workspaceId };
+          const text = await moduleText(n);
+          if (!context.valid() || model.isDisposed()) return;
+          source = monaco.editor.createModel(text, "plaintext");
+          const form = n.parent && isForm(n.parent) && n.parent.children.find(c => c.kind === "xml");
+          return { n, path: n.path, model: source, formTab: form && { n: n.parent, path: form.path, changes: {} } };
+        })().catch(() => undefined);
+      }
+      return { ...context, tab: cached.tab };
+    });
+    model.onWillDispose(() => source?.dispose());
+  }
+
+  // Only a literal path can be inspected while typing, e.g. Items[0].Price.
+  const inspectable = /(?:^|[,(=+*/%<>-])\s*([\p{L}_][\p{L}\d_]*(?:\s*(?:\.\s*[\p{L}_][\p{L}\d_]*|\[\s*\d+\s*\]))*)\s*\.\s*$/u;
+  async function expressionMembers(scope, before) {
+    const match = inspectable.exec(before);
+    if (!match) return;
+    const chain = match[1].match(/[\p{L}_][\p{L}\d_]*|\d+/gu).map(s => /^\d/.test(s) ? Number(s) : s);
+    if (chain.some(part => typeof part === "number" && !Number.isSafeInteger(part))) return;
+    const local = chain.length === 1 && scope.locals.find(v => key(v.name) === key(chain[0]));
+    const result = await scope.properties(chain).catch(() => undefined);
+    if (!scope.valid()) return;
+    const type = result?.type || local?.type;
+    const members = await syntaxHelp.typeMembers(type, scope.path).catch(() => []);
+    return { type, members, fields: result?.values || [] };
+  }
+
   async function complete(model,position,context,token) {
-    const t=models.get(model);
+    const scope = expressions.get(model)?.();
     const version=model.getVersionId();
     const {startColumn,word}=model.getWordUntilPosition(position);
     const before=model.getLineContent(position.lineNumber).slice(0,startColumn-1);
     const dot=before.trimEnd().endsWith(".");
-    const local=bslCompletions(model,position).suggestions;
-    if (!t || !bslCodePrefix(before)) return {suggestions:local};
+    if (!bslCodePrefix(before)) return {suggestions:[]};
+    const t = scope ? await scope.tab : models.get(model);
+    const stale = () => model.isDisposed() || model.getVersionId() !== version || token.isCancellationRequested ||
+      (scope && (!scope.valid() || t?.model?.isDisposed()));
+    if (stale()) return {suggestions:[]};
+    const local=bslCompletions(model,position,t?.n).suggestions;
+    if (!t && !scope) return {suggestions:local};
+    const source = t?.model || model;
+    const line = scope ? Math.min(scope.line || 1, source.getLineCount()) : position.lineNumber;
     const range=new monaco.Range(position.lineNumber,startColumn,position.lineNumber,position.column);
     const kinds=monaco.languages.CompletionItemKind;
-    const suggestions=new Map(local.map(v=>[key(v.label),v]));
+    const suggestions=new Map(local.filter(v=>!scope || v.kind!==kinds.Snippet).map(v=>[key(v.label),v]));
     function add(label,kind,detail,args,priority="10_") {
       if (!label) return;
       const entry={label,kind,detail,range,insertText:label,sortText:priority+label};
@@ -438,13 +495,25 @@ window.bslContext = (() => {
       }
       suggestions.set(key(label),entry);
     }
-    const response=request("completion",model,position,token);
+    const response=scope ? null : request("completion",model,position,token);
+    const runtime = scope && dot && expressionMembers(scope, before);
     if(!dot) {
-      for(const n of group("CommonModule")) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,"Общий модуль");
+      for(const n of group("CommonModule",t?.n)) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,"Общий модуль");
+      if (scope && t) for (const method of bslOutline(source).methods) {
+        if (method.kind !== "Область") add(method.name, kinds.Method, method.kind + " · " + method.line, true);
+      }
     }
-    try {await members(t,before,add,model,position.lineNumber);} catch { /* Incomplete export: keep server results. */ }
+    try {if (t) await members(t,before,add,source,line);} catch { /* Incomplete export: keep server results. */ }
+    const inspected = await runtime;
     const result=await response;
-    if (model.isDisposed() || model.getVersionId()!==version || token.isCancellationRequested) return {suggestions:[]};
+    if (stale()) return {suggestions:[]};
+    if (inspected) {
+      for (const item of inspected.members) {
+        if (!suggestions.has(key(item.name)))
+          add(item.name, item.method ? kinds.Method : kinds.Property, inspected.type, item.method || null);
+      }
+      for (const row of inspected.fields) add(row.name, kinds.Field, row.type, null, "00_");
+    }
     const mapping={2:kinds.Method,3:kinds.Function,4:kinds.Constructor,5:kinds.Field,6:kinds.Variable,7:kinds.Class,9:kinds.Module,10:kinds.Property,13:kinds.Enum,14:kinds.Keyword,15:kinds.Snippet,20:kinds.EnumMember,21:kinds.Constant};
     for (const item of result?.items || result || []) {
       const name=key(item.label);
@@ -456,7 +525,10 @@ window.bslContext = (() => {
       if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:"Параметры"};
       suggestions.set(name,entry);
     }
-    if (!dot) prioritizeVariables(model, position.lineNumber, startColumn, word, suggestions, range);
+    if (!dot && t) prioritizeVariables(source, line, scope ? 1 : startColumn, word, suggestions, range);
+    if (!dot && scope) for (const v of scope.locals) {
+      if (v.type !== "Ошибка") add(v.name, kinds.Variable, v.type, null, "!0_");
+    }
     return {suggestions:Array.from(suggestions.values()),incomplete:!dot};
   }
   async function hover(model,pos,token) {
@@ -471,5 +543,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {attach,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

@@ -34,6 +34,7 @@
     <link href="exchange.css" rel="stylesheet" />
     <link href="xdto.css" rel="stylesheet" />
     <link href="panels.css" rel="stylesheet" />
+    <link href="ideSettings.css" rel="stylesheet" />
     <link href="syntaxHelp.css" rel="stylesheet" />
   </head>
   <body>
@@ -80,6 +81,7 @@
         data-icon="panel-right"
       ></button>
       <button id="syntaxButton" data-icon="book-open" title="Синтакс-помощник (Ctrl+F1)" aria-label="Синтакс-помощник"></button>
+      <button id="ideSettings" title="Настройки IDE" aria-label="Настройки IDE" data-icon="settings"></button>
       <button id="theme" data-icon="moon" title="Сменить тему"></button>
     </header>
     <div id="gitBar" class="gitRow" hidden>
@@ -459,6 +461,7 @@
           <div id="wsPanel" class="wsColumn" hidden>
             <div class="wsBar"><strong>Приложения</strong><span id="wsOwner"></span>
               <div class="fill"></div>
+              <button id="wsUpdate" title="Обновить" aria-label="Обновить" data-icon="database" disabled></button>
               <button id="wsLaunch" title="Запустить приложение по умолчанию" data-icon="play"></button>
               <button id="wsDebug" title="Запустить с отладкой" data-icon="bug"></button>
               <button id="wsAdd" title="Привязать базу" data-icon="plus"></button>
@@ -599,11 +602,13 @@
       </div>
     </main>
     <div id="dbgMenu" popover>
-      <button id="dbgStart">Запуск…</button>
-      <button id="dbgContinue">Продолжить <kbd>F5</kbd></button>
-      <button id="dbgStep">Шаг через <kbd>F10</kbd></button>
-      <button id="dbgIn">Шаг в <kbd>F11</kbd></button>
-      <button id="dbgOut">Шаг из <kbd>Shift+F11</kbd></button>
+      <button id="dbgStart">Запустить отладку</button>
+      <button id="dbgCustom">Запуск с параметрами…</button>
+      <button id="dbgProfiles">Конфигурации запуска…</button>
+      <button id="dbgContinue">Продолжить</button>
+      <button id="dbgStep">Шаг через</button>
+      <button id="dbgIn">Шаг в</button>
+      <button id="dbgOut">Шаг из</button>
       <hr>
       <button id="dbgMeasure">Начать замер</button>
       <button id="dbgDisconnect">Отключить</button>
@@ -1209,11 +1214,14 @@
     <script src="xdto.js"></script>
     <script src="dataEditors.js"></script>
     <script src="projectAssistant.js"></script>
+    <script src="ideSettings.js"></script>
+    <script src="debugLaunch.js"></script>
     <script src="platformCommands.js"></script>
     <script src="gitIndex.js"></script>
     <script src="gitPush.js"></script>
     <script src="git.js"></script>
     <script src="gitConnect.js"></script>
+    <script src="debugInspector.js"></script>
     <script src="debugValues.js"></script>
     <script src="debugger.js"></script>
     <script src="processes.js"></script>

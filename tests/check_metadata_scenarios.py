@@ -534,7 +534,7 @@ def via_ui(url, cases, validate, db, version, test_validation=True):
         page.select_option("#wsVersion", version)
         page.click("#wsApply")
         page.locator("#wsApps button").filter(has_text="Тестовый стенд").click(button="right")
-        page.locator("#wsMenu").get_by_text("Автоматически", exact=True).click()
+        page.locator("#wsMenu").get_by_role("menuitem", name="Обновить", exact=True).click()
         progress = page.locator("#wsProgress")
         expect(progress).to_be_visible()
         expect(progress).to_have_text(

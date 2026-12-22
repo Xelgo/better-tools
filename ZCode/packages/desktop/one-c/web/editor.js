@@ -197,7 +197,7 @@ function bslCodePrefix(prefix) {
   return !/(?:^\s*\|)|"|\/\//.test(prefix.replace(/"[^"]*"/g, ""));
 }
 
-function bslCompletions(model, position) {
+function bslCompletions(model, position, source) {
   const { lineNumber, column } = position;
   const { startColumn } = model.getWordUntilPosition(position);
   const range = new monaco.Range(lineNumber, startColumn, lineNumber, column);
@@ -212,7 +212,7 @@ function bslCompletions(model, position) {
     const collection = Object.keys(bslCollections).find((key) => key.toLowerCase() === owner);
     if (collection) {
       const type = bslCollections[collection];
-      for (const item of projects.group(type)) add(item.label, kinds.Field, collection);
+      for (const item of projects.group(type, source)) add(item.label, kinds.Field, collection);
     }
     return { suggestions };
   }

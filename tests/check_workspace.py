@@ -436,7 +436,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         comment.fill("Черновик")
         local.click(button="right")
         page.locator("#wsMenu").screenshot(path=".tools/update-menu.png")
-        page.get_by_role("menuitem", name="Автоматически", exact=True).click()
+        page.get_by_role("menuitem", name="Обновить", exact=True).click()
         expect(page.locator("#wsDialog")).to_be_hidden()
         expect(page.locator("#status")).to_contain_text("Сначала сохраните изменения")
         local.click(button="right")

@@ -256,7 +256,7 @@ def values(result, expression, path, view, offset):
     data = result.find("calculationResult")
     info = result.find("resultValueInfo")
     if view == "context":
-        return {"values": properties(data, path)}
+        return {"values": properties(data, path), "type": info.findtext("typeName", "") if info is not None else ""}
     if view == "none":
         return {"values": [dict(value(path[-1] if path else expression, info), path=path)]}
     if info is None or info.findtext("collectionSize") is None:

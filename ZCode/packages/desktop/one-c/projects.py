@@ -13,6 +13,7 @@ from bsl_service import LanguageServer
 from event_log import EventLog
 import ibcmd_auth
 from metadata import Dump, EXTERNAL_FORMATS
+import ide_settings
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
@@ -803,11 +804,22 @@ class Workspace:
                     raise ValueError("Выберите основную конфигурацию")
                 if sync:
                     return self.start_sync(app, projects, b)
+                if b["command"] in ("debugCheck", "debug") and any(p.review for p in self.platforms()):
+                    raise ValueError("Сначала завершите открытое сравнение")
+                if b["command"] == "debugCheck":
+                    return self.start_sync(app, projects, {"command": "update", "checkOnly": True})
                 self.release_connection(app["base"])
                 publish = self.export_attachment(s, app, b) if b["command"] in ("import", "importExtension") else None
                 self.platform.discard_review()
                 self.platform.start(app, projects, b, publish=publish)
-                return self.progress(self.platform)
+                result = self.progress(self.platform)
+                if b["command"] == "debug" and b.get("profile"):
+                    try:
+                        result["lastLaunched"] = ide_settings.remember_launch(self, b["profile"])
+                    except (OSError, ValueError) as exc:
+                        # Клиент уже запущен. Ошибка сохранения не должна приводить к повторному запуску.
+                        self.events.add("warning", "1С", "Не удалось сохранить последний профиль отладки", str(exc))
+                return result
             if op == "databaseExport":
                 app = self.require(apps, b["id"])
                 base = command_connection(app["base"], dict(b, command="import"))

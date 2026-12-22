@@ -52,6 +52,7 @@ from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
 import reader_processes
+import ide_settings
 import git_workspace
 import workspace_mcp
 
@@ -571,6 +572,8 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.progress()
         if path=='/api/pins':
             return read_pins(workspace)
+        if path=='/api/ide-settings':
+            return ide_settings.load(workspace)
         if path=='/api/layout':
             return read_layout(workspace)
         dump,rel,scope=workspace.resolve(rel or 'Configuration.xml')
@@ -630,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -739,6 +742,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload=workspace.change(body)
                 elif self.path == '/api/pins':
                     payload=write_pins(workspace,body.get('pins'))
+                elif self.path == '/api/ide-settings':
+                    payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}

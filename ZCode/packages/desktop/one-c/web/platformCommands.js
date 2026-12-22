@@ -1,5 +1,36 @@
 window.platformMenu = (e, app, helpers) => {
-  const { operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, configure } = helpers;
+  const { operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, details } = helpers;
+  function configure() {
+    const options = data.projects.filter((p) => p.id === app.owner || linkedExtension(p, app.owner));
+    modal(
+      "Обновляемые проекты",
+      note(app.base.name + " · " + details(app.base)) +
+        options
+          .map(
+            (p) =>
+              '<label class="wsCheck"><input type="checkbox" value="' +
+              esc(p.id) +
+              '" ' +
+              (app.updates.includes(p.id) ? "checked" : "") +
+              ">" +
+              esc(p.label) +
+              (p.owner ? " · расширение" : " · конфигурация") +
+              "</label>",
+          )
+          .join("") +
+        note(
+          "Сначала обновляется конфигурация, затем выбранные расширения. При ошибке следующие шаги не выполняются.",
+        ),
+      "Сохранить",
+      () =>
+        change({
+          op: "updates",
+          id: app.id,
+          updates: [...$("wsFields").querySelectorAll("input:checked")].map((i) => i.value),
+        }),
+    );
+  }
+
   const cmd = (title, glyph, key, disabled = false) =>
     [title, glyph, () => operation(app, key, title.replace("…", "")), disabled || busy(["update", "extension", "compare", "full"].includes(key) ? app : null)];
   const key = app.owner;
@@ -28,11 +59,12 @@ window.platformMenu = (e, app, helpers) => {
     null,
     ["Запустить Конфигуратор", "panels-top-left", () => launch(app, "designer"), busy()],
     null,
-    cmd("Автоматически", "refresh-cw", "update"),
+    ["Обновить", "database", () => operation(app, "update", "Обновить"), busy(app),
+      appFor(key) === app ? ideSettings.key("update") : "", "wsUpdateIcon"],
     cmd("Полное сравнение с базой", "git-compare", "compare"),
     cmd("Полное обновление из проекта", "database", "full"),
     cmd("Обновить расширение…", projectNode("extension"), "extension", !data.projects.some((p) => linkedExtension(p, key))),
-    ["Настроить обновляемые проекты…", "list-checks", () => configure(app)],
+    ["Настроить обновляемые проекты…", "list-checks", configure],
     null,
     cmd("Выгрузить конфигурацию в XML…", "folder-input", "import"),
     cmd("Выгрузить расширение в XML…", projectNode("extension"), "importExtension"),
@@ -62,8 +94,6 @@ window.platformCommand = (command) => {
   };
   const mode = modes[command];
   const info = {
-    debug:
-      "Для файловой базы можно оставить адрес пустым. Для кластера укажите сервер отладки. Убедитесь, что модули проекта совпадают с базой.",
     restore:
       "Файл DT → база. Конфигурация и данные базы будут полностью заменены. Убедитесь, что есть резервная копия.",
     backup: "База → новый файл DT вместе с данными.",
@@ -110,6 +140,7 @@ window.platformOperation = (app, command, title, helpers) => {
   if (["update", "extension", "compare", "full"].includes(command))
     return syncOperation(app, command, title, helpers);
 
+  if (command === "debug") return debugTools.launchDialog(app, helpers);
   const { details, modal, note, select, field, val, run } = helpers;
   const overwrite = command === "restore";
   const { mode, description } = window.platformCommand(command);
@@ -118,7 +149,6 @@ window.platformOperation = (app, command, title, helpers) => {
   if (chooseEngine) content += select("Выполнить через", "Engine", [
     ["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер (ibcmd)"],
   ], app.base.useStandalone ? "ibcmd" : "designer");
-  if (command === "debug") content += debugTools.launchFields(app, field);
   if (mode) content += field("Файл", "Target", "", mode);
   if (overwrite)
     content +=
@@ -127,14 +157,11 @@ window.platformOperation = (app, command, title, helpers) => {
       "»</label>";
   modal(title, content, overwrite ? "Выполнить" : "Начать", async () => {
     const target = mode ? val("Target") : "";
-    const debug = command === "debug" ? debugTools.options() : null;
     await run(app, command, {
       path: target,
       engine: chooseEngine ? val("Engine") : undefined,
-      ...debug,
       confirm: overwrite && $("wsConfirm").checked ? app.id : null,
     });
-    if (debug) await debugTools.started(debug.debugSettings);
   });
 };
 

@@ -548,7 +548,7 @@ function paintPalette(t) {
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;
   area.dataset.at = t.path + "#" + node.id;
   area.replaceChildren();
-  help.textContent = node.support === 0 ? "Только чтение по правилам поддержки" : "Изменения сохраняются по Ctrl+S";
+  help.textContent = node.support === 0 ? "Только чтение по правилам поддержки" : "Сохранение изменений · " + ideSettings.saveHint();
   if (t.formMember) help.textContent = !t.formMember.field && t.formMember.extensionOrigin === "source"
     ? "Основная конфигурация · Заимствовать — Alt+Shift+F2"
     : "Поле объекта · Перейти к реквизиту — F12";

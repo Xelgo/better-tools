@@ -149,7 +149,7 @@
   min-width: 0;
   border-radius: 4px;
   border: 1px solid var(--line);
-  padding: 6px 8px;
+  padding: var(--ui-pad) 8px;
   flex: 1;
   width: 100%;
 }
@@ -240,10 +240,10 @@
   background: #081e3544;
 }
 #wsDialog .wsBar {
-  padding: 14px 18px;
+  padding: var(--ui-inset);
 }
 #wsFields {
-  padding: 12px 18px;
+  padding: var(--ui-inset);
 }
 #wsFields p {
   margin: 5px 0 11px;
@@ -258,7 +258,7 @@
   display: grid;
   grid-template-columns: 125px minmax(0, 1fr);
   align-items: center;
-  margin: 9px 0;
+  margin: var(--ui-gap) 0;
   gap: 8px;
 }
 .wsCheck,
@@ -270,17 +270,17 @@
   min-width: 0;
 }
 .wsCheck {
-  margin: 9px 0;
+  margin: var(--ui-gap) 0;
   overflow-wrap: anywhere;
 }
 .wsFoot {
   border-top: 1px solid var(--line);
   justify-content: flex-end;
-  padding: 12px 18px;
+  padding: var(--ui-inset);
   background: var(--sidebg);
 }
 .wsFoot button {
-  padding: 6px 16px;
+  padding: var(--ui-pad) calc(var(--ui-pad) + 10px);
   background: var(--bg);
   border: 1px solid var(--line);
   color: var(--fg);

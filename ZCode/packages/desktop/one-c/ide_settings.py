@@ -1,0 +1,88 @@
+"""Validated workspace preferences and launch overrides for the local IDE."""
+
+import json
+import re
+
+from storage import checked, write_json
+
+
+CLIENTS = ("thin", "managed", "ordinary", "attach")
+AUTH = ("application", "prompt", "named")
+SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9])")
+
+
+def validate_profile(profile):
+    if not isinstance(profile, dict) or set(profile) != {
+        "name", "client", "auth", "user", "parameter", "url", "alias"
+    }:
+        raise ValueError("Проверьте поля конфигурации отладки")
+    for key, value in profile.items():
+        if not isinstance(value, str) or len(value) > (1024 if key == "parameter" else 160) or (
+            value and (not value.isprintable() or '"' in value)
+        ):
+            raise ValueError("Проверьте длину полей, кавычки и переносы строк в конфигурации отладки")
+    if not profile["name"].strip() or profile["client"] not in CLIENTS or profile["auth"] not in AUTH:
+        raise ValueError("Проверьте название, клиент и способ входа")
+    if profile["auth"] == "named" and not profile["user"].strip():
+        raise ValueError("Укажите имя пользователя 1С")
+    if profile["client"] == "attach" and not profile["url"]:
+        raise ValueError("Укажите сервер отладки для подключения без запуска")
+    if profile["url"] and not re.fullmatch(r"https?://[\w.-]+:\d{1,5}", profile["url"]):
+        raise ValueError("Пример адреса сервера отладки — http://localhost:1550")
+    for key in ("user", "parameter", "alias"):
+        if profile[key].lstrip().startswith(("/", "-")):
+            raise ValueError("Значение поля не должно быть ключом командной строки")
+    return profile
+
+
+def validate(data):
+    if not isinstance(data, dict) or set(data) - {"density", "lastLaunched"} != {"bindings", "profiles", "selected"}:
+        raise ValueError("Проверьте формат настроек IDE")
+    if data.get("density", "compact") not in ("compact", "medium", "large"):
+        raise ValueError("Выберите плотность интерфейса")
+    bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
+    if not isinstance(bindings, dict) or len(bindings) > 128:
+        raise ValueError("Проверьте список команд")
+    assigned = set()
+    for command, key in bindings.items():
+        if not re.fullmatch(r"[a-zA-Z]\w{0,63}", command) or not isinstance(key, str):
+            raise ValueError("Проверьте команду и сочетание клавиш")
+        if key:
+            if not SHORTCUT.fullmatch(key) or key in assigned or not re.search(r"F\d+$|Ctrl\+|Alt\+|Meta\+", key):
+                raise ValueError("Проверьте сочетания клавиш и повторы")
+            assigned.add(key)
+    if not isinstance(profiles, list) or len(profiles) > 64 or type(selected) is not int or not (
+        0 <= selected < max(1, len(profiles))
+    ):
+        raise ValueError("Выберите конфигурацию отладки из списка (до 64)")
+    if "lastLaunched" in data:
+        last = data["lastLaunched"]
+        if type(last) is not int or not 0 <= last < len(profiles):
+            raise ValueError("Проверьте последний профиль отладки")
+    names = {validate_profile(p)["name"].strip().casefold() for p in profiles}
+    if len(names) != len(profiles):
+        raise ValueError("Названия конфигураций отладки должны различаться")
+    return data
+
+
+def load(workspace):
+    try:
+        return validate(json.loads(checked(workspace.file.with_name("ide-settings.json")).read_text("utf8")))
+    except FileNotFoundError:
+        return {"bindings": {}, "profiles": [], "selected": 0}
+
+
+def save(workspace, data):
+    write_json(workspace.file.with_name("ide-settings.json"), validate(data))
+    return data
+
+
+def remember_launch(workspace, profile):
+    """Keep the last successful profile independent of the settings editor's selection."""
+    settings = load(workspace)
+    if profile not in settings["profiles"]:
+        return None
+    index = settings["profiles"].index(profile)
+    if settings.get("lastLaunched") != index:
+        save(workspace, dict(settings, lastLaunched=index))
+    return index
