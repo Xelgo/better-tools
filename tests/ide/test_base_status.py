@@ -364,6 +364,17 @@ class BaseStatusTest(unittest.TestCase):
             page.keyboard.press(key)
             expect(dialog).to_be_visible()
 
+        # Окно открыли снова раньше, чем пришло событие о закрытии.
+        page.evaluate("""async () => {
+            const dialog = document.getElementById("wsDialog");
+            const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+            const app = document.getElementById("wsBaseStatus").dataset.app;
+            dialog.close();
+            document.querySelector(`.wsApp[data-app="${app}"] .wsBase`).click();
+            await closed;
+        }""")
+        expect(dialog).to_be_visible()
+
         # Перерисовка строк при открытом окне и без него не теряет фокус.
         redraw = "fetch('/api/progress').then(r => r.json()).then(value => projects.progress(value))"
         page.evaluate(redraw)
