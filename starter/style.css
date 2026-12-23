@@ -228,6 +228,7 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 .package span { font-size: 13px; color: #107361; }
 .package .uninstall { color: #ab2633; border-color: transparent; }
 #analyzer:not([data-state="installed"]) span { color: var(--muted); }
+#analyzer { margin-top: 8px; }
 #analyzerNote { white-space: pre-line; }
 #progress { color: #135ca7; }
 #percent { width: 100%; margin-top: 6px; accent-color: var(--accent); }
