@@ -5,7 +5,6 @@ import re
 import threading
 import unittest
 from contextlib import contextmanager
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
