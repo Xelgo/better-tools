@@ -19,7 +19,7 @@ from properties import _LABELS
 from restructure_rules import (ABSENT, ELEMENTS, FILES, NEUTRAL, NEUTRAL_PREFIXES, NEUTRAL_SUFFIXES, NO, ORDERED, PHRASES,
                                PROPERTY_LABELS, UNKNOWN, YES, described_kinds, element_rule, neutral, object_rule,
                                property_rule)
-from storage import checked, prepare_private_dir
+from storage import checked, open_shared, prepare_private_dir
 from xml_profiles import PROFILES
 
 FORMAT = 2
@@ -301,8 +301,7 @@ class StructureCache:
         if found:
             return found
         try:
-            # Открытый файл мешает сохранению в Windows, поэтому разбор начинается после закрытия.
-            with (root / path).open("rb") as stream:
+            with open_shared(root / path) as stream:
                 raw = stream.read(MAX_SIZE + 1)
         except OSError:
             raise ValueError("не удалось прочитать файл описания") from None
@@ -442,7 +441,7 @@ class Forecast:
     def mentions_renamed(self, path):
         """The previous file is not kept, so a new name in the current one may be the whole difference."""
         try:
-            with (self.root / path).open("rb") as stream:
+            with open_shared(self.root / path) as stream:
                 raw = stream.read(MAX_SIZE + 1)
         except OSError:
             return True
