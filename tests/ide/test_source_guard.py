@@ -76,11 +76,14 @@ class GuardTest(unittest.TestCase):
                                          folder=self.folder / "sync", check_only=False)
                 activity = ProcessLog(lambda _: None, "test", 1)
                 self.module.write_bytes(b"later")
-                with patch.object(sync_hashes, "inventory", side_effect=AssertionError("full pass")):
+                # Without a reliable barrier macOS checks every file stamp and reads only the changed file.
+                barrier = sys.platform != "darwin"
+                full = AssertionError("full pass") if barrier else sync_hashes.inventory
+                with patch.object(sync_hashes, "inventory", side_effect=full):
                     hashes = Update.file_hashes(update, "", activity)
                 self.assertEqual(hashes[self.rel], sha256(b"later").hexdigest())
                 self.assertIn("Потоков: 3", activity.current["title"])
-                self.assertEqual(activity.current["reused"], 2)
+                self.assertEqual(activity.current["reused"], 2 if barrier else 1)
             self.module.unlink()
             self.until(lambda: self.rel not in self.index.hashes)
             self.assertTrue(self.guard.changes(0, "previous")["reset"])
