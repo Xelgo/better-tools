@@ -146,7 +146,7 @@ def write_pins(workspace, records):
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
-    optional = {'visible'} if nested else {'visible', 'perspectives'}
+    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives'}
     if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
             or type(data['version']) is not int or data['version'] not in (1, 2)):
         raise ValueError('Неизвестный формат расположения панелей')
@@ -173,6 +173,8 @@ def validate_layout(data, nested=False):
     if not isinstance(visible, list) or len(visible) > 128 or any(
             not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) for key in visible):
         raise ValueError('Неверная видимость панелей')
+    if type(data.get('inspector', True)) is not bool:
+        raise ValueError('Неверная видимость структуры модуля')
     if not nested:
         perspectives = data.get('perspectives', {})
         if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:

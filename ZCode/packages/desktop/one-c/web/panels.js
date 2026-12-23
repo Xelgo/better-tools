@@ -65,6 +65,7 @@ window.initPanels = function initPanels(saved) {
   };
   const visible = () => panels.filter(panel => !panel.hidden).map(panel => panel.id);
   defaults.visible = visible();
+  defaults.inspector = true;
   function normalize(layout, debug = false) {
     // Resolve only original dock children, including the old debugger's saved position.
     const registered = new Set(panels.map(panel => panel.id));
@@ -109,7 +110,7 @@ window.initPanels = function initPanels(saved) {
       active: id, tabs: [id, ...others], weight: weights[id] ?? 1000,
     }));
     return normalize({
-      version: 2, sizes, flipped: [], visible: [...left, ...bottom, ...right].flat(),
+      version: 2, sizes, flipped: [], inspector: false, visible: [...left, ...bottom, ...right].flat(),
       docks: {left: groups(left), bottom: groups(bottom), top: [], right: groups(right)},
     });
   }
@@ -152,10 +153,11 @@ window.initPanels = function initPanels(saved) {
     git: perspectives.git ? normalize(perspectives.git) : structuredClone(presets.git),
   };
   let perspective = "development", layout = layouts.development;
-  const inspector = {debug: layouts.debug.visible.includes("inspector"), git: layouts.git.visible.includes("inspector")};
-  if (saved?.visible) inspector.development = saved.visible.includes("inspector");
-  panelDock.bslInspector = () => inspector[perspective];
-  panelDock.rememberInspector = visible => { inspector[perspective] = visible; };
+  // The choice for modules is separate from `visible`: forms and other tabs hide the inspector themselves.
+  for (const item of Object.values(layouts))
+    item.inspector ??= item === layouts.development || item.visible.includes("inspector");
+  panelDock.bslInspector = () => layout.inspector;
+  panelDock.rememberInspector = visible => { layout.inspector = visible; };
   const areaOf = id => Object.values(layout.docks).flat().find(area => area.tabs.includes(id));
   const selected = area => !$(area.active).hidden ? area.active : area.tabs.find(id => !$(id).hidden);
   const tabs = new Map();
@@ -224,12 +226,10 @@ window.initPanels = function initPanels(saved) {
 
   function restore() {
     for (const panel of panels) panel.hidden = !layout.visible.includes(panel.id);
+    if (active?.mode === "bsl") $("inspector").hidden = !layout.inspector;
     $("applications").setAttribute("aria-expanded", String(!$("wsPanel").hidden || !$("wsBasesPanel").hidden));
     $("toggleProblems").setAttribute("aria-expanded", String(!$("problems").hidden));
-    if (active?.ready && active.mode === "bsl") {
-      active.panelClosed = $("inspector").hidden;
-      if (!active.panelClosed) paintPalette(active);
-    }
+    if (active?.ready && active.mode === "bsl" && layout.inspector) paintPalette(active);
     $("panelToggle").classList.toggle("pressed", !$("inspector").hidden);
     renderDocks();
     for (const edge of edges) {
@@ -389,7 +389,6 @@ window.initPanels = function initPanels(saved) {
     for (const choice of choices) option(...choice);
     option("Сбросить расположение панелей", "rotate-ccw", () => {
       layout = layouts[perspective] = structuredClone(presets[perspective]);
-      inspector[perspective] = layout.visible.includes("inspector");
       restore();
       save();
     });

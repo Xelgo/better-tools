@@ -379,7 +379,6 @@ function getDraft(n, mode) {
     } else if (mode === "bsl" && n.parent && isForm(n.parent) && n.parent.children.some(c => c.kind === "xml")) {
       t.formTab = getDraft(n.parent, "form");
       t.formTab.moduleTab = t;
-      t.panelClosed = true;
     }
     tabs.push(t);
   }
@@ -591,9 +590,7 @@ async function activate(t, jump = false) {
     } else {
       editor.setModel(t.model);
       updateEditorAccess(t);
-      showInspector(
-        mode === "bsl" && (panelDock.bslInspector() ?? (!t.panelClosed && (innerWidth >= 1240 || t.panelClosed === false))),
-      );
+      showInspector(mode === "bsl" && panelDock.bslInspector());
       editor.layout();
       if (t.view) editor.restoreViewState(t.view);
       if (mode === "bsl") updateMethods(t);
