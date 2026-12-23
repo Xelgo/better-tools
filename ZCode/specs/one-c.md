@@ -389,15 +389,15 @@ The local reader validates and atomically replaces a versioned snapshot per init
 
 ## Metadata navigator icons
 
-The desktop renderer uses the bundled Lucide sprite. Each metadata kind in the reader's LABELS has its own symbol. Groups use their type and objects use their kind, so the same symbol identifies both, including empty document subgroups. Unknown kinds retain generic icons. Keep the support badge separate.
+Metadata kinds use the project's own sprite `web/metadata-icons.svg`, drawn for this project without copying pictures of 1C. Its colors are the `--icon-*` variables of the page, set for the light and the dark theme. Everything else, including form elements, data types and actions, uses the bundled Lucide sprite. Each metadata kind in the reader's LABELS has its own symbol. A common module, form, template, command, attribute or picture has the same symbol as the nested one. Groups use their type and objects use their kind, so the same symbol identifies both, including empty document subgroups. Unknown kinds retain generic icons. Keep the support badge separate.
 
-`web/icons.js` alone assigns a glyph, theme color and fallback to a metadata kind. Pass the node or its kind to `nodeIcon`. Reference and object types follow the reader's type-to-owner maps. Primitive types and system enumerations use the same renderer. Changing a project's names or expanding a group cannot change its symbol.
+`web/icons.js` alone assigns a glyph, theme color and fallback to a metadata kind. A string names a symbol of the own sprite, a pair names a Lucide symbol and its color. Pass the node or its kind to `nodeIcon`. Reference and object types follow the reader's type-to-owner maps. Primitive types and system enumerations use the same renderer. Changing a project's names or expanding a group cannot change its symbol.
 
-    node / metadata kind / type owner → common icon registry → Lucide sprite + theme color
+    node / metadata kind / type owner → common icon registry → own sprite, or Lucide sprite + theme color
 
 Use this path for the navigator, tabs and menus, the object and form editors, project and metadata assistants, type picker, query sources and suggestions, rights, exchange, subsystems, support and diagnostics. Action buttons, disclosure arrows, support states and pictures specified by a managed form have independent meanings. Verify that the same kind has the same sprite reference and computed color across views and both themes, including search results, nested fields and previously unopened groups.
 
-Check every group and object against the local sprite in light and dark themes. Verify that expanded, selected and filtered rows keep their icons and that opening a branch does not move the labels.
+Check every group and object against both local sprites in light and dark themes. Verify that expanded, selected and filtered rows keep their icons and that opening a branch does not move the labels.
 
 ## Document groups
 
@@ -852,7 +852,7 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 На вкладке «Реквизиты» щелчок выбирает строку и открывает её свойства в редакторе формы. Поля объекта доступны здесь для просмотра. «Перейти к реквизиту» (F12) открывает поле в его объекте, для самостоятельного реквизита показывает связанный элемент формы. Контекстное меню также предлагает добавление реквизита и колонки таблицы или дерева значений, изменение (F2), удаление (Alt+Shift+Del) и свойства (Alt+Enter). Нельзя удалить основной реквизит, поле объекта или используемый путь.
 
-Свойства реквизита объединяют имя, заголовок, тип и признак основного реквизита. При наличии основного реквизита остальные нельзя одновременно назначить основными. Переименование обновляет пути к данным и поля «Использовать всегда» в XML формы. Текст модуля остаётся без изменений. Проверить сохранение нового имени вместе с привязкой элемента.
+Свойства реквизита объединяют имя, заголовок, тип и признак основного реквизита. При наличии основного реквизита остальные нельзя одновременно назначить основными. Переименование обновляет пути к данным, поля «Использовать всегда» и «Сохранение» в XML формы. Текст модуля остаётся без изменений. Проверить сохранение нового имени вместе с привязкой элемента.
 
     выбор → вкладка формы → свойства строки
     изменение состава или типа → formSteps → проверка XML → черновик вкладки → дерево, пути и предпросмотр
@@ -1186,6 +1186,27 @@ Update → локальный индекс → сравнение с подтв�
 Проверить видимость, отмену, сохранение после перезапуска, разовый выбор, импорт через помощник, сверку и применение полного набора, отдельное расширение, CF и DT на временных файловых базах. Проверить отказ без подтверждения записи и сохранность существующих файлов.
 
 Acceptance uses two configurations and a related extension with overlapping names, persisted selection, scoped writes and rejected invalid associations. Check launcher parsing for both connection types, command construction, stale settings, destructive-action cancellation and a disposable file base. Never send a test operation to a user's database.
+
+### Состояние обновления базы
+
+Значок в строке приложения показывает, есть ли в проекте изменения для этой базы. Владелец состояния - BaseStatus в reader, один фоновый поток на Workspace. Сравнивать текущие SHA-256 исходников из SourceGuard с подтверждённым снимком этой базы: основную конфигурацию и только те расширения, которые включены в её обновление. Не запускать 1С, не обращаться к базе, не менять снимок и файлы проекта. Результат держать в памяти.
+
+    SourceGuard / сохранение привязок / конец операции Platform → очередь приложений → BaseStatus
+        → номер baseStatus в /api/source-changes → /api/base-status → значок и окно
+
+| state | Когда | Значок |
+|---|---|---|
+| none | Хеши всех целей равны снимкам | Контур |
+| pending | Есть отличия хотя бы в одной цели | Синий с заливкой, "Ожидают изменения: N" |
+| unknown | Отличий нет, но у цели нет подходящего снимка или файлы не прочитаны | Контур и "?" |
+
+Признак calculating не зависит от state: на время расчёта сохранять прежний значок и добавлять точки. Причина неизвестного состояния указана в problem цели: missing - снимка нет, invalid - снимок повреждён или относится к другой конфигурации, failed - ошибка чтения. Замок на значке зарезервирован для ожидаемой реструктуризации, такого прогноза пока нет. Если способ обновления базы всегда требует монопольного доступа (ibcmd, ibsrv, агент Конфигуратора), писать об этом с причиной в окне, на значок это не влияет. Способ определять по сохранённым свойствам базы.
+
+Считать объекты метаданных верхнего уровня, а не файлы. Объект добавлен или удалён, если появился или исчез его файл описания, иначе изменён. Модули, формы и реквизиты входят в свой объект, корень конфигурации с каталогом Ext считается отдельно. Число файлов показывать рядом. В снимке нет содержимого файлов, поэтому вид изменения внутри объекта неизвестен.
+
+События объединять: расчёт начинать через 0,7 с после последнего, но не позже 3 с после первого. Новый обход каталогов не запускать, хеши брать из памяти SourceGuard. Пока идёт операция с этой базой или пересчёт хешей, расчёт ждёт её окончания. Перед публикацией сверить состояние рабочей области, номера версий хешей и признаки файлов снимков. Устаревший результат отбросить и рассчитать заново. Не держать блокировки рабочей области во время расчёта. Снимок перечитывать только после его изменения. При закрытии области остановить поток.
+
+Значок - отдельная кнопка с подсказкой и доступным именем вида 'Файловая база "Имя" · Ожидают изменения: 7'. Щелчок, Enter и Space открывают окно со сводкой по конфигурации и каждому расширению и временем снимка, Esc возвращает фокус на значок. Команд записи в окне нет. Перерисовка строк сохраняет фокус.
 
 ### Постоянное соединение с базой
 

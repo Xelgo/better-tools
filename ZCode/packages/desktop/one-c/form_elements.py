@@ -234,7 +234,10 @@ def update_attribute(raw, spec, remove, support, mode):
     for parent in root.iter():
         for index, item in enumerate(parent):
             ids[item] = f"{ids[parent]}.{index}"
-            if not (item.tag.endswith("DataPath") or (parent.tag == "UseAlways" and item.tag == "Field")):
+            if not (item.tag.endswith("DataPath") or (parent.tag in ("UseAlways", "Save") and item.tag == "Field")):
+                continue
+            if remove and not table and parent.tag == "Save":
+                # Список сохранения принадлежит самому реквизиту и удаляется вместе с ним.
                 continue
             path = (item.text or "").strip()
             if path.casefold() == key or path.casefold().startswith(key + "."):

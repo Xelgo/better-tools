@@ -13,7 +13,7 @@ import configuration_fields as configuration
 from subscriptions import source_tag
 
 from metadata import LABELS, object_path, type_summary, validate_name, xml
-from data_types import adopted_types, form_object, read_types
+from data_types import adopted_types, attribute_source, read_types
 from metadata_defaults import HTTP_DEFAULTS, INPUT_ATTRIBUTES
 from xml_schema import COLLECTIONS, Field, _LOCALIZED, _SWITCHES, form_fields, initial_fields, metadata_field
 
@@ -499,6 +499,15 @@ def _input_by_string(kind, name, props, field):
         return Field("choice", initial=value, choices=choices)
 
 
+def _saved_fields(field):
+    """List the saved form data paths, or None when the element holds anything else."""
+    if field.attrib or (field.text or "").strip() or any(
+            x.tag != "Field" or len(x) or x.attrib or not x.text or x.text != x.text.strip()
+            or (x.tail or "").strip() for x in field):
+        return None
+    return "\n".join(x.text for x in field)
+
+
 def _project(raw, changes=()):
     # Element indices are shared with Expat's start/end events during patching.
     if b"<!DOCTYPE" in raw or b"\x00" in raw:
@@ -516,6 +525,12 @@ def _project(raw, changes=()):
     service_types = web_service.type_names(raw, root) if service else {}
 
     value_tables = set()
+    marked = set()
+    if form and (b"<!" in raw or raw.count(b"<?") > 1):
+        # ElementTree отбрасывает комментарии и инструкции, поэтому они ищутся в исходном тексте списка.
+        saved_lists = {ids[x] for x in root.iterfind(".//Attribute/Save")}
+        marked = {ref for ref, (start, end) in _spans(raw, saved_lists, whole=True).items()
+                  if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
 
     def visit(el, parent, group, order_group=None):
         prop_root = el.find("Properties")
@@ -691,6 +706,13 @@ def _project(raw, changes=()):
                     fields[-1]["items"] = [dict(name=x.text, target=_target(x.text)) for x in field]
                     editable[ids[field]] = (ids[field], "Field", selection.initial, key)
                     continue
+            if key == "Save" and el.tag == "Attribute" and mapping and ids[field] not in marked:
+                saved = _saved_fields(field)
+                if saved is not None:
+                    add(field, key, saved, mapping=mapping)
+                    fields[-1]["savedFields"] = True
+                    editable[ids[field]] = (ids[field], "Save", saved, name)
+                    continue
             collection=COLLECTIONS.get((el.tag,key))
             if collection and metadata_settings and not field.attrib and all(
                     item.tag==collection[0] and not len(item) and item.text for item in field):
@@ -711,7 +733,7 @@ def _project(raw, changes=()):
                         fields[-1]["types"] = read_types(field, form=form)
                     elif form and el.tag == "Attribute" and parent == "0":
                         types = read_types(field, form=True)
-                        source = form_object(types)
+                        source = attribute_source(el)
                         if source:
                             fields[-1]["sourceKind"] = source[0]
                         if types in ([{"type": "ValueTable"}], [{"type": "ValueTree"}]):
@@ -857,6 +879,10 @@ def _project(raw, changes=()):
                     value = spec.default or ""
                     add(el, key, value, spec.editor(value), suffix="@" + key,
                         insert_locale=spec.localized, mapping=spec)
+                    if key == "Save" and el.tag == "Attribute":
+                        fields[-1]["savedFields"] = True
+                        editable[fields[-1]["id"]] = (node_id, "Save", "", name)
+                        sparse[fields[-1]["id"]] = (key, spec, schema, el, None)
             rank = {key: i for i, key in enumerate(schema)}
             fields.sort(key=lambda f: rank.get(f["key"], -1 if f["key"] == "Name" else len(rank)))
 
@@ -1048,6 +1074,24 @@ def _apply_values(raw, editable, changes, sparse):
             continue
         if kind == "XDTOPackages":
             collections[path] = web_service.encode_packages(raw, path, before, value, _spans)
+            continue
+        if kind == "Save":
+            items, known = value.splitlines(), before.splitlines()
+            # Повторы из самого файла убираются при первой правке списка, новые недопустимы.
+            items = [item for i, item in enumerate(items) if known.count(item) < 2 or item not in items[:i]]
+            if len(set(items)) != len(items) or any(
+                    item not in known and not re.fullmatch(re.escape(insert_locale) + r"(?:\.\w+)*", item)
+                    for item in items):
+                raise ValueError("Укажите уникальные пути к данным реквизита формы")
+            owner = path + ".0" if key in sparse else path
+            content = _children_xml(raw, owner, [f"<Field>{escape(item)}</Field>" for item in items])
+            fragment = f"<Save>{content}</Save>".encode()
+            if key in sparse:
+                added.setdefault(path, (schema, element, {}))[2][tag] = fragment
+            elif items:
+                collections[path] = fragment
+            else:
+                removed.add(path)
             continue
         if kind == "Source":
             items = [s.strip() for s in value.splitlines() if s.strip()]

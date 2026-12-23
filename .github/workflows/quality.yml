@@ -70,6 +70,8 @@ jobs:
 
   macos:
     name: Reader and IDE tests on macOS
+    # A branch with a pull request would otherwise wait for two scarce macOS machines.
+    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: macos-15
     timeout-minutes: 20
     permissions:

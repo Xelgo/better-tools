@@ -10,6 +10,9 @@ function formAttributeSource(t, node) {
   if (!type?.sourceKind) return;
   const owner = t.n.kind === "Form" && t.n.parent?.parent;
   if (owner && owner.path === type.target) return owner;
+  // Внешний объект лежит вне каталогов конфигурации, его имя может отличаться от имени файла.
+  if (type.sourceKind.startsWith("External"))
+    return owner?.kind === type.sourceKind && type.value.endsWith("." + owner.label) ? owner : undefined;
   return projects.objects(type.sourceKind, projects.forPath(t.path)).find(n => n.path === type.target);
 }
 function formObjectFields(obj, standard = false) {
@@ -201,6 +204,38 @@ function formElements(t, groups, lineage, focus) {
   };
   if (focus) outline.querySelector(".picked")?.scrollIntoView({block:"nearest"});
 }
+// Флажок получают типы, которые встречаются в списках сохранения выгрузок 1С. Динамические списки,
+// документы, наборы записей, оформление, колонки таблиц и стандартные реквизиты там не встречаются.
+const savedType = /^(Строка|Число|Булево|Дата|Время|Дата и время|УникальныйИдентификатор|СписокЗначений|ТаблицаЗначений|ДеревоЗначений|СтандартныйПериод|СтандартнаяДатаНачала|Произвольный|[^., ]+Ссылка(\.[^., ]+)?|(ОпределяемыйТип|Характеристика)\.[^., ]+)$/;
+function canSaveField(type) {
+  return type.replace(/ \([^)]*\)/g, "").split(", ").every(part => savedType.test(part));
+}
+function toggleSavedField(t, root, path, checked) {
+  const prop = root.props.find(p => p.savedFields);
+  const before = valueOfProp(t, prop);
+  const inside = field => field === path || field.startsWith(path + ".");
+  const lines = value => value ? value.split("\n") : [];
+  const stored = lines(prop.value);
+  let fields = lines(before);
+  if (checked) {
+    // Повторная установка возвращает вложенные пути из файла, строки файла остаются на своих местах.
+    const wanted = new Set([...fields, path, ...stored.filter(inside)]);
+    fields = stored.filter(field => wanted.has(field));
+    for (const added of wanted) {
+      if (stored.includes(added)) continue;
+      // Конфигуратор хранит пути по возрастанию.
+      const index = fields.findIndex(field => field > added);
+      fields.splice(index < 0 ? fields.length : index, 0, added);
+    }
+  } else fields = fields.filter(field => !inside(field));
+  const after = fields.join("\n");
+  t.history.push({ ref: root.id, id: prop.id, before, after });
+  t.redo = [];
+  applyValue(t, prop, after);
+  mark(t);
+  paintOutline(t);
+  if (t.ref === root.id && !t.panelClosed) paintPalette(t);
+}
 function attributeActions(t, node, member) {
   const column = node?.kind === "Column";
   const root = column ? t.byId.get(node.parent) : node;
@@ -263,9 +298,27 @@ function formDataRows(t, groups, focus) {
   const entries = (groups.get("0")?.get(tab) || []).filter(n => !attr || n.kind === "Attribute");
   if (attr) entries.push(...(t.doc.baseFormAttributes || []));
   const main = n => formProp(t,n,"MainAttribute")==="true";
+  const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
   const members = new Map();
   const loading = new Set();
+  function savedCell(n, depth, path, root, type) {
+    const prop = root.props.find(p => p.key === "Save");
+    const fields = prop ? valueOfProp(t, prop).split("\n") : [];
+    const checked = fields.includes(path);
+    const nested = fields.filter(field => field.startsWith(path + "."));
+    const rootType = depth ? formProp(t,root,"Type") : "";
+    const suitable = canSaveField(type) && (!depth || (depth === 1 && n.owner &&
+      !["StandardAttribute","TabularSection"].includes(n.kind) && /Объект\.|МенеджерЗаписи\./.test(rootType)));
+    const partial = !checked && nested.length && (suitable || depth || !formAttributeSource(t,n));
+    if (!suitable && !checked && !partial) return '<span class="saved"></span>';
+    const available = t.support && root.support && prop?.savedFields && (suitable || checked) &&
+      (!depth || !borrowedForm(t) || Object.hasOwn(t.doc.formPaths || {},path));
+    const hint = "Сохранение · " + path + (nested.length ? " · Вложенные поля — " + nested.join(", ") : "");
+    return '<span class="saved"><input type="checkbox" data-saved="'+esc(path)+'" data-root="'+esc(root.id)+'"'+
+      (checked?" checked":"")+(partial?' data-partial':"")+(available?"":" disabled")+
+      ' title="'+esc(hint)+'" aria-label="'+esc("Сохранение · "+path)+'"></span>';
+  }
   function row(n, depth=0, prefix="", root=n) {
     const fromOwner = !!n.owner;
     const get = key => fromOwner ? "" : formProp(t,n,key);
@@ -300,13 +353,16 @@ function formDataRows(t, groups, focus) {
     return '<div'+drag+' class="dataRow '+(n.extensionOrigin === "source" ? "inheritedField " : "")+((t.formMember?.id || t.ref)===id?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
       (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(text)?"▫":"")+'</span>':"")+
+      (listed?savedCell(n,depth,path,root,type):"")+
       (cmd && type ? '<button class="formActionLink" data-handler="'+esc(type)+'" title="Открыть обработчик · '+esc(type)+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
       '<span title="'+esc(type)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
   }
   host.classList.toggle("attributeList",attr);
+  host.classList.toggle("withSaved",listed);
   host.innerHTML = '<div class="dataRow dataHead"><span>'+(attr?"Реквизит":cmd?"Команда":"Параметр")+'</span>'+
-    (attr?'<span>Использовать всегда</span>':"")+'<span>'+(cmd?"Действие":"Тип")+'</span></div>'+
+    (attr?'<span>Использовать всегда</span>':"")+(listed?'<span>Сохранение</span>':"")+'<span>'+(cmd?"Действие":"Тип")+'</span></div>'+
     (entries.map(n=>row(n)).join("") || '<p>'+(q?"Ничего не найдено":"Нет записей")+'</p>');
+  for (const box of host.querySelectorAll("[data-partial]")) box.indeterminate = true;
   if (loading.size && t.loadingAttributeSources !== t.doc) {
     const doc = t.doc;
     t.loadingAttributeSources = doc;
@@ -350,7 +406,19 @@ function formDataRows(t, groups, focus) {
     const action = attributeActions(t, t.byId.get(t.ref), t.formMember).find(item => item[4] === shortcut);
     if (action && !action[2]) action[3]();
   } : null;
+  host.onchange = e => {
+    const box = e.target.closest("[data-saved]");
+    if (!box) return;
+    if (active !== t || t.saving || t.previewing) {
+      box.checked = !box.checked;
+      return;
+    }
+    const {saved, root} = box.dataset;
+    toggleSavedField(t, t.byId.get(root), saved, box.checked);
+    [...host.querySelectorAll("[data-saved]")].find(item => item.dataset.saved === saved)?.focus({preventScroll:true});
+  };
   host.onclick = e => {
+    if (e.target.closest("[data-saved]")) return;
     const handler=e.target.closest("[data-handler]")?.dataset.handler;
     if(handler) return openHandler(t,handler);
     const key = e.target.closest("[data-expand]")?.dataset.expand;
@@ -408,6 +476,7 @@ document.addEventListener("keydown", (event) => {
 });
 $("formProperties").onclick=()=>$("panelToggle").click();
 for(const id of ["outline","formData"]) $(id).ondblclick = e=>{
+  if (e.target.closest("[data-saved]")) return;
   const row = e.target.closest(id === "formData" ? ".dataRow" : "[data-ref]");
   const ref = id === "formData" ? row?.querySelector("[data-field]")?.dataset.field : row?.dataset.ref;
   const target = active?.byId?.get(ref);

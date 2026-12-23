@@ -236,6 +236,7 @@ TYPE_NAMES = dict(string='Строка', decimal='Число', boolean='Буле
     DocumentObject='ДокументОбъект', CatalogObject='СправочникОбъект', FormattedString='ФорматированнаяСтрока',
     ValueListType='СписокЗначений', ValueTable='ТаблицаЗначений', ValueTree='ДеревоЗначений',
     DynamicList='ДинамическийСписок', DataProcessorObject='ОбработкаОбъект', ReportObject='ОтчетОбъект',
+    ExternalDataProcessorObject='ВнешняяОбработкаОбъект', ExternalReportObject='ВнешнийОтчетОбъект',
     Date='Дата', Time='Время', DateTime='Дата и время', CatalogRef='СправочникСсылка',
     DocumentRef='ДокументСсылка', EnumRef='ПеречислениеСсылка', DefinedType='ОпределяемыйТип',
     ChartOfAccountsRef='ПланСчетовСсылка', ChartOfCalculationTypesRef='ПланВидовРасчётаСсылка',

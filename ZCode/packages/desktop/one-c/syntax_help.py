@@ -153,6 +153,9 @@ class Article(HTMLParser):
 def request(platform, body):
     folder = platform.version_folder(body.get("version", ""))
     version = build_number(folder)
+    if not (folder / "shcntx_ru.hbk").is_file():
+        raise ValueError(f"В платформе 1С {version} нет файла справки shcntx_ru.hbk. "
+                         "Установите толстый клиент этой версии вместе со справкой на русском языке.")
     try:
         with lock:
             rows, pages, links = catalog(folder)
