@@ -123,7 +123,7 @@ self.createTreeSearch = function createTreeSearch() {
     function visit(n, owner) {
       n.parent = owner;
       n.workspaceId = owner?.workspaceId || n.workspaceId || "main";
-      if (n.kind !== "group" && !isObjectModule(n)) {
+      if (n.kind !== "group" && !isInlineModule(n)) {
         n.searchId ??= nextId++;
         const top = owner?.type === n.kind && (owner.parent?.project || isSubgroup(owner));
         entries.push([n.searchId, n.label, n.tip, top ? n.kind : undefined]);

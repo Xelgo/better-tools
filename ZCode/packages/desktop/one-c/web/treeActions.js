@@ -1,5 +1,5 @@
 function treeSelection() {
-  return selected && isObjectModule(selected) ? selected.parent : selected;
+  return selected && isInlineModule(selected) ? selected.parent : selected;
 }
 
 window.installTreeActions = function installTreeActions() {
@@ -19,7 +19,7 @@ window.installTreeActions = function installTreeActions() {
     const request = ++treeRequest;
     selected = n;
     try {
-      if (n.kind!=="Configuration" && branch(n) && !n.children) await expand(n);
+      if (n.kind!=="Configuration" && (branch(n) || n.kind === "CommonModule") && !n.children) await expand(n);
       if (request !== treeRequest) return;
       paint();
       const menu = $("context");
@@ -40,6 +40,10 @@ window.installTreeActions = function installTreeActions() {
       if (original) action(...original);
       if (projects.borrowTargets(n).length)
         action("Добавить в расширение", "file-plus", () => projects.borrow(n), "Alt+Shift+F2");
+      // The tree has no row for the code of a common module, so its commands are here.
+      const code = n.kind === "CommonModule" && n.children.find(isInlineModule);
+      if (code && projects.borrowTargets(code).length)
+        action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
       const removeForm = attributeRemoval.formAction(n);
       if (removeForm) {
         const [label, glyph, remove, , shortcut] = removeForm;
@@ -68,6 +72,8 @@ window.installTreeActions = function installTreeActions() {
           action("Исходный XML", { kind: "xml" }, () => show(n, "xml"));
         if (n.path && !n.owner && projects.forPath(n.path)?.project?.gitRoot)
           action("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path));
+        if (code && projects.forPath(code.path)?.project?.gitRoot)
+          action("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path));
         if (n.supportId) action("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId));
       }
       menu.hidden = false;
@@ -177,8 +183,9 @@ window.installTreeActions = function installTreeActions() {
       rows.findIndex((r) => r.n === current),
     );
     const n = rows[focusIndex].n;
-    if (selected === n && projects.borrowShortcut(e, n)) return;
-    if (e.key === "Delete" && !e.repeat && selected === n &&
+    const own = selected === n || (current === n && n.kind === "CommonModule");
+    if (own && projects.borrowShortcut(e, n)) return;
+    if (e.key === "Delete" && !e.repeat && own &&
         (attributeRemoval.available(n) || attributeRemoval.object(n) || attributeRemoval.formAction(n))) {
       e.preventDefault();
       e.stopPropagation();
