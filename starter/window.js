@@ -435,10 +435,10 @@ search.oninput = () => render();
 document.addEventListener("keydown", (event) => {
   if ($("dialog[open]") || pending || event.isComposing) return;
   const active = $(".selected");
-  if (event.ctrlKey && event.code === "KeyF") {
+  if ((event.ctrlKey || event.metaKey) && event.code === "KeyF") {
     search.focus();
     search.select();
-  } else if (event.ctrlKey && event.code === "KeyN") {
+  } else if ((event.ctrlKey || event.metaKey) && event.code === "KeyN") {
     void showEditor(true);
   } else if (event.key === "Escape") {
     search.value = "";
