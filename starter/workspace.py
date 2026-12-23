@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
@@ -34,6 +35,50 @@ def ready(config, port):
     raise ValueError(f"Порт {port} занят другим сервером. Проверьте настройки рабочей области.")
 
 
+def analyzer_status(installer):
+    """What the IDE of this workspace will find. Creates no folders or files."""
+    from bsl_install import VERSION
+    state = message = ""
+    if os.environ.get("ONEC_NO_LSP"):
+        state, message = "disabled", "Анализатор отключён переменной ONEC_NO_LSP."
+    elif os.environ.get("ONEC_BSL_ANALYZER"):
+        state, message = "override", "Файл анализатора задан переменной ONEC_BSL_ANALYZER."
+    elif not installer.asset:
+        state, message = "unsupported", f"Для этой системы нет готовой сборки BSL Analyzer {VERSION}."
+    else:
+        try:
+            state = "installed" if installer.installed() else "missing"
+        except (OSError, ValueError) as exc:
+            state, message = "damaged", f"{exc}\n{installer.path}"
+    return dict(state=state, message=message, version=VERSION, size=installer.asset.size if installer.asset else 0)
+
+
+def analyzer(root, install):
+    from bsl_install import AnalyzerInstall
+    from storage import prepare_private_dir, runtime, workspace_scope
+    folder = runtime(root)
+    installer = AnalyzerInstall(folder)
+    status = analyzer_status(installer)
+    if not install:
+        return status
+    if not installer.available():
+        raise ValueError(status["message"])
+    last = None
+
+    def report(snapshot):
+        nonlocal last
+        step = snapshot["process"]["steps"][-1]
+        progress = dict(step=step["title"], percent=step.get("percent"))
+        if snapshot["state"] == "running" and progress != last:
+            last = progress
+            print(json.dumps(dict(progress=progress)), flush=True)
+
+    prepare_private_dir(folder)
+    with workspace_scope(SimpleNamespace(runtime=folder)):
+        installer.install(notify=report)
+    print(json.dumps(analyzer_status(installer)))
+
+
 def main():
     os.environ.setdefault("ZCODE_DATA_BASE_DIR", str(BASE / ".profile"))
     parser = argparse.ArgumentParser(description="Рабочие области better tools и подключение MCP")
@@ -45,6 +90,7 @@ def main():
         ("serve", "Запустить сервер без окна до Ctrl+C"),
         ("config", "Получить JSON подключения для MCP-клиента"),
         ("mcp", "Подключиться по stdio или запустить автономный сервер"),
+        ("analyzer", "Проверить или скачать BSL Analyzer для рабочей области"),
     ):
         command = commands.add_parser(action, help=description, description=description)
         command.add_argument("root", type=Path, help="Папка рабочей области")
@@ -57,6 +103,8 @@ def main():
                 toggle.add_argument("--disable", dest="enabled", action="store_false", help="Отключить MCP")
         if action in ("start", "serve"):
             command.add_argument("--create", action="store_true", help="Создать папку, если её ещё нет")
+        if action == "analyzer":
+            command.add_argument("--install", action="store_true", help="Скачать официальный выпуск с GitHub")
         if action == "settings":
             command.add_argument("--forget", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -72,6 +120,8 @@ def main():
             raise ValueError("Такая папка уже есть. Используйте «Добавить» или измените название.") from None
     elif not root.is_dir():
         raise ValueError(f"Нет папки рабочей области: {root}")
+    if args.action == "analyzer":
+        return analyzer(root, args.install)
     try:
         options = settings(root, getattr(args, "port", None), getattr(args, "enabled", None),
                            hash_threads=getattr(args, "hash_threads", None))

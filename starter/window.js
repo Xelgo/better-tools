@@ -11,6 +11,11 @@ let pending = false;
 let savedSettings;
 let info = { versions: [], releases: [] };
 const manager = $("#versions");
+let analyzer;
+const analyzerStates = {
+  installed: "Установлен", missing: "Не установлен", damaged: "Файл не прошёл проверку",
+  disabled: "Отключён", override: "Задан отдельный файл", unsupported: "Нет готовой сборки",
+};
 
 function fillVersions(preferred = "") {
   const versions = new Set(info.versions);
@@ -69,6 +74,34 @@ function displayPackages() {
   $("#starterUpdate").replaceChildren(...row.childNodes);
 }
 
+function displayAnalyzer() {
+  const row = $("#analyzer");
+  const note = $("#analyzerNote");
+  row.replaceChildren();
+  row.dataset.state = analyzer?.state || "";
+  note.textContent = "";
+  if (!selected) {
+    note.textContent = "Чтобы скачать анализатор, закройте это окно и выберите рабочую область.";
+    return;
+  }
+  if (!analyzer) return;
+  const { path, state, version, size, message } = analyzer;
+  const status = [analyzerStates[state], version, size && Math.round(size / 1048576) + " МБ"].filter(Boolean).join(" · ");
+  const install = ["missing", "damaged"].includes(state) && "analyzerInstall";
+  const name = entries.find(entry => entry.path === path)?.name || path;
+  row.append(...packageRow("Рабочая область: " + name, status, install, "Скачать").childNodes);
+  row.title = path;
+  note.textContent = message || "";
+  if (install) row.querySelector("button").onclick = () => manage(install, { path });
+}
+
+// The selection can change while another command is running, so check it after every command.
+function readAnalyzer() {
+  if (pending || !manager.open || !selected || analyzer?.path === selected) return;
+  analyzer = { path: selected };
+  void manage("analyzer", { path: selected });
+}
+
 function showManager(result) {
   info = result.info;
   if (result.entries) {
@@ -78,9 +111,12 @@ function showManager(result) {
   }
   if (!result.entries) render();
   displayPackages();
+  analyzer = undefined;
+  displayAnalyzer();
   $("#progress").textContent = "";
   $("#versions .error").textContent = "";
   if (!manager.open) manager.showModal();
+  readAnalyzer();
 }
 
 async function manage(action, data) {
@@ -91,13 +127,19 @@ async function manage(action, data) {
   progress.textContent = ({
     online: "Проверяем выпуски на GitHub…", uninstall: "Удаляем IDE…",
     install: info.source ? "Проверяем и устанавливаем пакет…" : "Скачиваем и проверяем пакет…",
+    analyzer: "Проверяем BSL Analyzer…", analyzerInstall: "Скачиваем BSL Analyzer…",
   })[action] || "";
+  const focused = document.activeElement;
   manager.ariaBusy = "true";
   for (const b of manager.querySelectorAll("button")) b.disabled = true;
   try {
     const result = await window.starter.command(action, data);
     progress.textContent = "";
     if (result.error) throw Error(result.error);
+    if (result.analyzer) {
+      analyzer = { path: data.path, ...result.analyzer };
+      displayAnalyzer();
+    }
     if (result.info) {
       info = result.info;
       render();
@@ -112,10 +154,22 @@ async function manage(action, data) {
   } finally {
     pending = false;
     manager.ariaBusy = "false";
+    $("#percent").hidden = true;
     for (const b of manager.querySelectorAll("button")) b.disabled = false;
+    // A disabled button loses the focus, and the retry needs it.
+    if (focused.isConnected) focused.focus();
+    readAnalyzer();
   }
 }
 
+window.starter.onProgress(({ step, percent }) => {
+  const text = "BSL Analyzer · " + step;
+  // The status is a live region: announce the steps, not every percent.
+  if ($("#progress").textContent !== text) $("#progress").textContent = text;
+  const bar = $("#percent");
+  bar.hidden = percent === null;
+  bar.value = percent ?? 0;
+});
 window.starter.onManage(showManager);
 manager.oncancel = event => { if (pending) event.preventDefault(); };
 $("#done").onclick = () => manager.close();
@@ -259,6 +313,7 @@ async function command(action, values = {}) {
     error.textContent = err.message;
   } finally {
     pending = false;
+    readAnalyzer();
   }
 }
 

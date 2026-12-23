@@ -1,0 +1,292 @@
+"""BSL Analyzer in the starter: the command, the packaged files and the settings dialog."""
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+BASE = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "packaging")]
+from playwright.sync_api import expect, sync_playwright
+import bsl_install
+from clean_dump import launch
+from metadata import Dump
+from projects import Workspace
+from starter import workspace
+
+DATA = b"analyzer" * 400_000
+ASSET = bsl_install.Asset("test-x64", len(DATA), sha256(DATA).hexdigest())
+CONFIG = (b"<MetaDataObject><Configuration><Properties><Name>Test</Name></Properties>"
+          b"</Configuration></MetaDataObject>")
+
+
+class Download(BytesIO):
+    status = 200
+    url = "https://example.org/file"
+
+
+class Broken(Download):
+    def read(self, size=-1):
+        if self.tell():
+            raise ConnectionResetError("Соединение разорвано")
+        return super().read(size)
+
+
+def files(folder):
+    return {p.relative_to(folder): (p.stat().st_mtime_ns, p.stat().st_mode) for p in folder.rglob("*")}
+
+
+class Command(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.root = self.base / "Рабочая область"
+        self.root.mkdir()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.base / "profile"),
+                                     LOCALAPPDATA=str(self.base / "empty"), ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""))
+        self.asset = self.enterContext(patch.object(bsl_install, "current_asset", return_value=ASSET))
+        self.urlopen = self.enterContext(patch.object(bsl_install, "urlopen"))
+        self.urlopen.side_effect = lambda *args, **kwargs: Download(DATA)
+        self.runtime = self.root / ".metadata/BetterTools"
+        self.target = self.runtime / "tools/bsl-analyzer/upstream" / f"v{bsl_install.VERSION}" / "test-x64" / ASSET.name
+
+    def status(self, root=None):
+        with patch.object(sys, "argv", ["workspace.py", "analyzer", str(root or self.root)]):
+            return workspace.main()
+
+    def install(self, root=None):
+        output = StringIO()
+        with patch.object(sys, "argv", ["workspace.py", "analyzer", str(root or self.root), "--install"]), \
+                redirect_stdout(output):
+            self.assertIsNone(workspace.main())
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def assert_clean(self):
+        self.assertEqual(list((self.runtime / "tmp").iterdir()), [])
+
+    def test_status_only_reads(self):
+        before = files(self.base)
+        self.assertEqual(self.status(), dict(state="missing", message="", version=bsl_install.VERSION, size=len(DATA)))
+        self.assertEqual(files(self.base), before)
+        self.install()
+        before = files(self.base)
+        self.assertEqual(self.status()["state"], "installed")
+        self.assertEqual(files(self.base), before)
+        self.assertEqual(self.urlopen.call_count, 1)
+
+    def test_install_and_progress(self):
+        *lines, result = self.install()
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(self.target.read_bytes(), DATA)
+        steps = [line["progress"] for line in lines]
+        self.assertEqual(list(dict.fromkeys(s["step"] for s in steps)),
+                         ["Скачивание с GitHub", "Проверка SHA-256", "Установка в рабочую область"])
+        percents = [s["percent"] for s in steps if s["percent"] is not None]
+        self.assertEqual(percents, sorted(set(percents)))
+        self.assertGreater(len(percents), 2)
+        self.assertEqual(percents[-1], 100)
+        self.assertEqual((self.runtime / ".gitignore").read_text("ascii"), "*\n")
+        self.assert_clean()
+        self.assertEqual(self.install()[-1]["state"], "installed")
+        self.assertEqual(self.urlopen.call_count, 1)
+
+    def test_failed_download_and_retry(self):
+        for response, message in ((Download(DATA[:-1] + b"?"), "SHA-256"), (Download(DATA[:-1]), "не полностью"),
+                                  (Broken(DATA), "Соединение разорвано")):
+            with self.subTest(message):
+                self.urlopen.side_effect = [response]
+                with self.assertRaisesRegex(ValueError, message):
+                    self.install()
+                self.assertFalse(self.target.exists())
+                self.assert_clean()
+                self.assertEqual(self.status()["state"], "missing")
+        self.urlopen.side_effect = [Download(DATA)]
+        self.assertEqual(self.install()[-1]["state"], "installed")
+
+    def test_damaged_file_is_kept(self):
+        self.install()
+        self.target.write_bytes(b"other")
+        status = self.status()
+        self.assertEqual(status["state"], "damaged")
+        self.assertIn(str(self.target), status["message"])
+        with self.assertRaisesRegex(ValueError, "Переместите файл"):
+            self.install()
+        self.assertEqual(self.target.read_bytes(), b"other")
+
+    def test_unavailable(self):
+        for state, env, asset in (("disabled", dict(ONEC_NO_LSP="1"), ASSET),
+                                  ("override", dict(ONEC_BSL_ANALYZER="custom"), ASSET), ("unsupported", {}, None)):
+            with self.subTest(state), patch.dict(os.environ, env):
+                self.asset.return_value = asset
+                status = self.status()
+                self.assertEqual(status["state"], state)
+                with self.assertRaises(ValueError) as error:
+                    self.install()
+                self.assertEqual(str(error.exception), status["message"])
+        with self.assertRaisesRegex(ValueError, "Нет папки"):
+            self.status(self.base / "нет")
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.urlopen.assert_not_called()
+
+    def reader(self, root):
+        ws = Workspace(Dump(root))
+        self.addCleanup(ws.close)
+        return ws
+
+    def test_reader_with_external_project(self):
+        # Another disk where the runner has one: tmpfs on Linux, the work drive on Windows.
+        places = [Path(p) for p in ("/dev/shm", os.environ.get("RUNNER_TEMP", "")) if p and Path(p).is_dir()]
+        other = next((p for p in places if p.stat().st_dev != self.base.stat().st_dev), self.base)
+        print("Another disk:", other != self.base)
+        project = Path(self.enterContext(TemporaryDirectory(dir=other))).resolve() / "Проект"
+        project.mkdir()
+        (project / "Configuration.xml").write_bytes(CONFIG)
+        self.install()
+        ws = self.reader(self.root)
+        ws.change(dict(op="project", path=str(project), kind="configuration", revision=ws.state["revision"]))
+        self.assertEqual(ws.analyzer.select(), ("upstream", self.target))
+        self.assertFalse((project / ".metadata").exists())
+        self.assertEqual(self.urlopen.call_count, 1)
+
+    def test_reader_opens_dump_directly(self):
+        (self.root / "Configuration.xml").write_bytes(CONFIG)
+        self.install()
+        self.assertEqual(self.reader(self.root).analyzer.select(), ("upstream", self.target))
+        # The same dump inside another area does not share its analyzer.
+        self.assertEqual(self.status(self.base)["state"], "missing")
+
+
+class Package(unittest.TestCase):
+    def test_packaged_command(self):
+        import build
+        base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        root = base / "Область"
+        root.mkdir()
+        build.build_app(base / "app", "starter", "1.2.3")
+        env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="", ONEC_BSL_ANALYZER="",
+                   https_proxy="http://127.0.0.1:1", no_proxy="")
+
+        def run(*args):
+            return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", base / "app/starter/workspace.py",
+                                   "analyzer", root, *args], env=env, capture_output=True, encoding="utf8")
+
+        status = run()
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout)["state"], "missing")
+        self.assertEqual(list(root.iterdir()), [])
+        failed = run("--install")
+        self.assertEqual(failed.returncode, 1)
+        self.assertRegex(failed.stderr, "^Не удалось скачать BSL Analyzer")
+
+
+BRIDGE = (BASE / "starter/native/src/bridge.js").read_text("utf8")
+AREAS = [dict(path=f"/areas/{n}", name=name, pinned=False, lastUsed=9 - n, ideVersion="")
+         for n, name in enumerate(("Первая", "Вторая"))]
+INFO = dict(versions=[], releases=[], resolved={}, paths={}, directory="/ide", source="", packaged=True,
+            starterVersion="1.2.3", update=None)
+MISSING = dict(state="missing", message="", version="0.4.10", size=88620544)
+
+
+class Dialog(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = launch(pw)
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        # The real page and bridge of the native starter. Only the Rust side is replaced.
+        self.page = self.browser.new_page(viewport=dict(width=620, height=600))
+        self.addCleanup(self.page.close)
+        self.errors = []
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.route("http://starter.test/**", lambda route: route.fulfill(
+            path=BASE / route.request.url.removeprefix("http://starter.test/")))
+        self.page.add_init_script("window.sent = []; window.ipc = {postMessage: s => sent.push(JSON.parse(s))};" + BRIDGE)
+        self.page.goto("http://starter.test/starter/index.html")
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def request(self, action, path=None):
+        self.page.wait_for_function("sent.length")
+        sent = self.page.evaluate("sent.splice(0)")
+        self.assertEqual([r["action"] for r in sent], [action])
+        if path:
+            self.assertEqual(sent[0]["data"]["path"], path)
+        return sent[0]["id"]
+
+    def reply(self, number, **result):
+        self.page.evaluate("([id, result]) => starter.receive(id, result)", [number, result])
+
+    def open(self, entries):
+        self.reply(self.request("list"), entries=entries, info=INFO, separator="/")
+        self.page.click("#manager")
+        self.reply(self.request("manager"), info=INFO, manage=True)
+        expect(self.page.locator("#versions")).to_be_visible()
+
+    def test_download_error_and_retry(self):
+        self.open(AREAS)
+        self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)
+        row = self.page.locator("#analyzer")
+        expect(row).to_contain_text("Рабочая область: Первая")
+        expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
+        button = row.get_by_role("button", name="Скачать")
+        bar = self.page.get_by_role("progressbar", name="Скачивание BSL Analyzer")
+        button.focus()
+        self.page.keyboard.press("Enter")
+        number = self.request("analyzerInstall", "/areas/0")
+        expect(button).to_be_disabled()
+        self.reply(0, progress=dict(step="Скачивание с GitHub", percent=37))
+        expect(bar).to_have_js_property("value", 37)
+        expect(self.page.locator("#progress")).to_have_text("BSL Analyzer · Скачивание с GitHub")
+        if folder := os.environ.get("STARTER_SCREENSHOTS"):
+            self.page.screenshot(path=Path(folder) / "progress.png")
+        self.reply(0, progress=dict(step="Проверка SHA-256", percent=None))
+        expect(bar).to_be_hidden()
+        self.reply(number, error="Не удалось скачать BSL Analyzer с GitHub.")
+        expect(self.page.locator("#versions .error")).to_have_text("Не удалось скачать BSL Analyzer с GitHub.")
+        expect(self.page.locator("#progress")).to_be_empty()
+        expect(button).to_be_focused()
+        if folder:
+            self.page.screenshot(path=Path(folder) / "error.png")
+        self.page.keyboard.press("Enter")
+        self.reply(self.request("analyzerInstall", "/areas/0"), analyzer=dict(MISSING, state="installed"))
+        expect(row).to_contain_text("Установлен · 0.4.10")
+        expect(button).to_have_count(0)
+        expect(self.page.locator("#versions .error")).to_be_empty()
+
+    def test_no_workspace(self):
+        self.open([])
+        expect(self.page.locator("#analyzerNote")).to_contain_text("выберите рабочую область")
+        expect(self.page.locator("#analyzer")).to_be_empty()
+        self.assertEqual(self.page.evaluate("sent"), [])
+
+    def test_late_status_of_another_workspace(self):
+        self.open(AREAS)
+        number = self.request("analyzer", "/areas/0")
+        # A second start of the program selects another area while the first status is being read.
+        self.reply(0, manage=True, info=INFO, entries=AREAS, selected="/areas/1")
+        self.reply(number, analyzer=dict(MISSING, state="installed"))
+        self.reply(self.request("analyzer", "/areas/1"), analyzer=MISSING)
+        row = self.page.locator("#analyzer")
+        expect(row).to_contain_text("Рабочая область: Вторая")
+        row.get_by_role("button", name="Скачать").click()
+        self.request("analyzerInstall", "/areas/1")
+
+    def test_unavailable(self):
+        self.open(AREAS)
+        self.reply(self.request("analyzer"), analyzer=dict(MISSING, state="disabled", message="Причина"))
+        expect(self.page.locator("#analyzer")).to_contain_text("Отключён")
+        expect(self.page.locator("#analyzerNote")).to_have_text("Причина")
+        expect(self.page.locator("#analyzer button")).to_have_count(0)
+
+
+if __name__ == "__main__":
+    unittest.main()

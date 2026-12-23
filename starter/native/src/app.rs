@@ -4,8 +4,9 @@ use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
     env,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -38,7 +39,21 @@ fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
     versions.first().copied()
 }
 
-fn helper(script: &str, args: &[&str]) -> Result<Value> {
+/// Progress comes as separate JSON lines, the rest of the output is the result.
+fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
+    let mut result = String::new();
+    for line in output.lines() {
+        let line = line?;
+        if line.starts_with("{\"progress\"") {
+            report(serde_json::from_str(&line)?);
+        } else {
+            result += &line;
+        }
+    }
+    Ok(result)
+}
+
+fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> {
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
     let base = if cfg!(target_os = "macos") {
@@ -52,25 +67,31 @@ fn helper(script: &str, args: &[&str]) -> Result<Value> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let result = cmd
+    let mut child = cmd
         .args(["-I", "-B", "-X", "utf8"])
         .arg(base.join(script))
         .args(args)
         .current_dir(&base)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("Проверьте установку Python 3.11 или новее")?;
+    let stdout = child.stdout.take().context("Нет вывода команды")?;
+    let result = read_result(BufReader::new(stdout), report)?;
+    let output = child.wait_with_output()?;
     ensure!(
-        result.status.success(),
+        output.status.success(),
         "{}",
-        String::from_utf8_lossy(&result.stderr).trim()
+        String::from_utf8_lossy(&output.stderr).trim()
     );
-    Ok(serde_json::from_slice(&result.stdout)?)
+    Ok(serde_json::from_str(&result)?)
 }
 fn packages(args: &[&str]) -> Result<Value> {
-    helper("starter/packages.py", args)
+    helper("starter/packages.py", args, &|_| ())
 }
 fn workspace(args: &[&str]) -> Result<Value> {
-    helper("starter/workspace.py", args)
+    helper("starter/workspace.py", args, &|_| ())
 }
 
 pub struct App {
@@ -169,7 +190,7 @@ impl App {
         self.exit = true;
         Ok(json!({}))
     }
-    pub fn run(&mut self, action: &str, d: &Value) -> Result<Value> {
+    pub fn run(&mut self, action: &str, d: &Value, report: &dyn Fn(Value)) -> Result<Value> {
         let path = Path::new(text(&d["path"]));
         let root = text(&d["path"]);
         let version = text(&d["ideVersion"]);
@@ -285,6 +306,12 @@ impl App {
                     "readSettings" => {
                         return Ok(json!({"settings":workspace(&["settings",root])?}))
                     }
+                    "analyzer" => return Ok(json!({"analyzer":workspace(&["analyzer",root])?})),
+                    "analyzerInstall" => {
+                        let args = ["analyzer", root, "--install"];
+                        let status = helper("starter/workspace.py", &args, report)?;
+                        return Ok(json!({"analyzer":status}));
+                    }
                     "settings" => {
                         workspace(&[
                             "settings",
@@ -372,5 +399,14 @@ mod tests {
         }
         assert_eq!(choose("1.2.0", &[]), None);
         assert!(parse("01.2.3").is_none());
+    }
+    #[test]
+    fn progress_and_result() {
+        let seen = std::cell::RefCell::new(vec![]);
+        let output = "{\"progress\": {\"percent\": 1}}\r\n{\"progress\": {\"percent\": 2}}\n{\n  \"port\": 3\n}\n";
+        let result = read_result(output.as_bytes(), &|v| seen.borrow_mut().push(v)).unwrap();
+        assert_eq!(result, "{  \"port\": 3}");
+        assert_eq!(seen.borrow().len(), 2);
+        assert_eq!(seen.borrow()[1]["progress"]["percent"], 2);
     }
 }
