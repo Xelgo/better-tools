@@ -150,7 +150,8 @@ def partial_export(folder, raw, button, png):
     image.parent.mkdir(parents=True)
     (folder / path).write_bytes(raw)
     (folder / module).write_bytes(b"")
-    assert selected_files(folder, older, newer) is None
+    # Missing pictures are checked when applying the form, without expanding the export.
+    assert selected_files(folder, older, newer) == {path, module}
     image.write_bytes(png)
     assert selected_files(folder, older, newer) == {path, module}
     image.unlink()

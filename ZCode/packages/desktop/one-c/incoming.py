@@ -1,10 +1,10 @@
-"""Translate changes in the platform index into a closed set of XML export paths."""
+"""Match changed platform index entries to files in the incremental export."""
 
 from dataclasses import dataclass
 
-from form_resources import picture_paths, safe_file, valid_form
 from object_kinds import plural
 from merge_support import RULES
+from sources import inventory
 from storage import checked
 
 
@@ -45,6 +45,8 @@ def selection(previous, current):
         elif uid in paths:
             files.add(paths[uid])
             objects.add(name)
+        elif len(parts) == 3 and parts[0] == "CommonForm" and parts[2] == "Form":
+            files.add(f"CommonForms/{parts[1]}/Ext/Form.xml")
         elif len(parts) == 3 and parts[2] in SINGLE_XML:
             base = f"{plural(parts[0])}/{parts[1]}"
             if base + ".xml" not in current.descriptors:
@@ -61,23 +63,24 @@ def selection(previous, current):
     return Selection(sorted(objects), files)
 
 
-def selected_files(output, previous, current):
-    scope = selection(previous, current)
-    if not scope or not all(checked(output / rel).is_file() for rel in scope.files):
-        return None
-    for path in list(scope.files):
-        if path.endswith("/Ext/Form.xml"):
-            if valid_form(path):
-                raw = safe_file(output, path).read_bytes()
-                if b"BaseForm" in raw and any(
-                    not safe_file(output, item).is_file() for item in picture_paths(raw, path, borrowed_only=True)
-                ):
-                    # No standalone version for Items. Retry a full export of this extension.
-                    return None
-            module = path[:-4] + "/Module.bsl"
-            if checked(output / module).is_file():
-                scope.files.add(module)
-            else:
-                # Формы могут объединять разметку и код в одной версии платформы.
-                return None
-    return scope.files
+def selected_files(output, previous, current, *, designer=False, stop=None):
+    if scope := selection(previous, current):
+        if files := matching_files(output, scope):
+            return files
+    # 设计器返回的复合资源不一定有独立版本。仅在未删除或重命名对象时使用实际增量文件。
+    if (designer and previous.configuration and previous.configuration == current.configuration
+            and not previous.removed_from(current)
+            and all(current.rows[uid][0] == row[0] for uid, row in previous.rows.items())):
+        return set(inventory(output, stop=stop)) or None
+
+
+def matching_files(output, scope):
+    files = set()
+    for path in scope.files:
+        # 表单布局和模块共用版本号，--update 可以只返回其中之一。缺少另一份文件不代表删除。
+        candidates = (path, path[:-4] + "/Module.bsl") if path.endswith("/Ext/Form.xml") else (path,)
+        received = {rel for rel in candidates if checked(output / rel).is_file()}
+        if not received:
+            return None
+        files.update(received)
+    return files

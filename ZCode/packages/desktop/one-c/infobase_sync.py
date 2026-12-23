@@ -461,8 +461,9 @@ class Update:
         source = review.folder / f"full-{number}"
         if not source.is_dir() and previous and self.mode == "auto" and self.generations.get(name):
             partial = review.folder / f"index-{number}"
-            paths = selected_files(partial, previous, current)
             execution = current_execution(base)
+            paths = selected_files(partial, previous, current, designer=not execution.ibsrv and not execution.ibcmd,
+                                   stop=activity.control.stopped)
             if not paths and execution.ibsrv and (scope := selection(previous, current)):
                 # 部分平台只导出对象描述而省略关联文件，按元数据名补取后重新验证闭包。
                 activity.step(self.projects[name]["label"] + " · Выгрузка объектов",

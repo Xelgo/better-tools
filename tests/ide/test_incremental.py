@@ -758,6 +758,95 @@ class Incremental(unittest.TestCase):
         (self.root / "Catalogs/Тест/Ext/Help.xml").write_bytes(b"<Help/>")
         self.assertIsNone(selected_files(self.root, self.index, current))
 
+    def test_designer_delta_keeps_structural_checks(self):
+        self.sync_fixture()
+        entry = '<Metadata name="Catalog.Тест.Help" id="help" configVersion="a"/>'
+        current = self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>")
+        for invalid in (current.replace('"cfg"', '"other"'), current.replace("Тест", "Другой"),
+                        current.replace('id="different-id"', 'id="new-id"')):
+            self.assertIsNone(selected_files(self.root, self.index, VersionIndex(invalid), designer=True))
+
+    def test_common_form_module_without_layout(self):
+        self.sync_fixture()
+        entry = '<Metadata name="CommonForm.Выбор.Form" id="common.0" configVersion="a"/>'
+        current = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+        module = "CommonForms/Выбор/Ext/Form/Module.bsl"
+        (self.root / module).parent.mkdir(parents=True)
+        (self.root / module).write_bytes(b"// incoming")
+        self.assertEqual(selected_files(self.root, self.index, current), {module})
+
+    def test_designer_uses_returned_resource_without_another_export(self):
+        update = self.sync_fixture()
+        entry = '<Metadata name="Catalog.Тест.Help" id="help" configVersion="a"/>'
+        current = self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>")
+        rel = "Catalogs/Тест/Ext/Help.xml"
+
+        def delta(folder, base, output, name, previous, callback):
+            (output / rel).parent.mkdir(parents=True)
+            (output / rel).write_bytes(b"<Help/>")
+            (output / "ConfigDumpInfo.xml").write_text(current, "utf8")
+            (output / "designer.log").write_bytes(b"ignored")
+
+        with patch("platform_execution.active_session", return_value=SimpleNamespace(autonomous=False, label="Designer")), \
+                patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.export_delta", side_effect=delta), \
+                patch("infobase_sync.export", side_effect=AssertionError("unexpected full export")), \
+                closing(update.before(self.folder, update.base, self.activity)) as review:
+            self.assertEqual([r["file"] for r in review.rows], [rel])
+
+    def test_designer_extension_compares_only_returned_form_files(self):
+        self.configure_source()
+        self.workspace.state["projects"] = self.projects
+        self.projects[0]["kind"] = "extension"
+        config = self.root / "Configuration.xml"
+        config.write_text(config.read_text("utf8").replace(
+            "</Properties>", "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose></Properties>"),
+            encoding="utf8")
+        entry = '<Metadata name="Catalog.Тест.Form.Выбор.Form" id="form.0" configVersion="old"/>'
+        previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+        current = previous.text.replace('configVersion="old"', 'configVersion="new"')
+        xml = "Catalogs/Тест/Forms/Выбор/Ext/Form.xml"
+        module = xml[:-4] + "/Module.bsl"
+        descriptor = self.root / "Catalogs/Тест/Forms/Выбор.xml"
+        descriptor.parent.mkdir(parents=True)
+        descriptor.write_bytes(b"<MetaDataObject><Form/></MetaDataObject>")
+        original = {xml: b"<Form/>", module: b"\xef\xbb\xbf"}
+        changed = {xml: b'<Form id="2"/>', module: b"// incoming"}
+        agent = SimpleNamespace(autonomous=False, label="Designer")
+
+        def delta(folder, base, output, name, baseline, callback):
+            self.assertEqual(name, "Демо")
+            for rel in returned:
+                (output / rel).parent.mkdir(parents=True, exist_ok=True)
+                (output / rel).write_bytes(changed[rel])
+            (output / "ConfigDumpInfo.xml").write_text(current, "utf8")
+
+        for direct in (True, False):
+            workspace = self.root if direct else self.folder / "workspace"
+            self.workspace.runtime = runtime(workspace)
+            for returned in ({xml}, {module}, {xml, module}):
+                with self.subTest(direct=direct, returned=returned), workspace_scope(self.workspace):
+                    for rel, data in original.items():
+                        (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                        (self.root / rel).write_bytes(data)
+                    update = Update(self.workspace, self.app, self.projects, dict(command="extension", extension="main"))
+                    update.generations["Демо"] = "a" * 40
+                    update.record("Демо", previous)
+                    with patch("platform_execution.active_session", return_value=agent), \
+                            patch("infobase_sync.generation_id", return_value="b" * 40), \
+                            patch("infobase_sync.export_delta", side_effect=delta) as request, \
+                            patch("infobase_sync.export_objects", side_effect=AssertionError("extra export")), \
+                            patch("infobase_sync.export", side_effect=AssertionError("full export")), \
+                            closing(update.before(self.folder, update.base, self.activity)) as review:
+                        request.assert_called_once()
+                        self.assertTrue(review.folder.is_relative_to(self.workspace.runtime))
+                        self.assertEqual({r["file"] for r in review.rows}, returned)
+                        self.assertEqual(review.apply([r["id"] for r in review.rows]), len(returned))
+                        for rel in original:
+                            expected = changed[rel] if rel in returned else original[rel]
+                            self.assertEqual((self.root / rel).read_bytes(), expected)
+                            self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
+
     def test_incoming_indexes_and_form_use_existing_delta(self):
         update = self.sync_fixture()
         form = "Catalogs/Тест/Forms/Элемент"
