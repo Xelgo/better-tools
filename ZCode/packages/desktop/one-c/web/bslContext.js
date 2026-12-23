@@ -6,8 +6,16 @@ window.bslContext = (() => {
   const rpc = async (body, keepalive = false) => {
     try {
       if (!body.path && configuration) body.path=configuration.path;
+      const current = body.path && serverFor(body.path);
       const response = await fetch("/api/bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
-      if (response.ok) return await response.json();
+      if (!response.ok) return {};
+      const result = await response.json();
+      if (result.state === "failed" && current?.state === "ready" && current === serverFor(body.path)) {
+        Object.assign(current, result, {ready: Promise.resolve("failed")});
+        showServer();
+        window.bslDiagnostics?.serverFailed(rootOf(body.path));
+      }
+      return result;
     } catch { /* The local reader can disappear while closing the window. */ }
     return {};
   };
@@ -21,6 +29,7 @@ window.bslContext = (() => {
     if (!info) return;
     const badge = $("bslStatus");
     badge.dataset.state = info.state;
+    badge.disabled = !unavailable(info);
     if (info.state === "ready") {
       badge.textContent = engineName + " " + (info.version || "");
       badge.title = "Ctrl+Пробел — подсказки";
@@ -28,8 +37,64 @@ window.bslContext = (() => {
       badge.textContent = engineName + " · запуск…";
       badge.title = "";
     } else {
-      badge.textContent = engineName + " · локальные подсказки";
-      badge.title = info.state === "missing" ? engineName + " не найден или отключён" : "Не удалось запустить " + engineName;
+      badge.textContent = engineName + " · " + actionLabel(active.path);
+      badge.title = info.reason || "Сервер BSL недоступен";
+    }
+  }
+  const unavailable = info => info?.state === "missing" || info?.state === "failed";
+  function actionLabel(path) {
+    const info = serverFor(path);
+    if (info?.state === "missing" && info.installPath) return "Не установлен · Установить…";
+    return info?.state === "missing" ? "Недоступен · Подробнее…" : "Ошибка · Подробнее…";
+  }
+  const dialog = document.getElementById("bslDialog");
+  const retry = document.getElementById("bslRetry");
+  const installPath = document.getElementById("bslInstallPath");
+  installPath.onclick = () => installPath.select();
+  const download = document.getElementById("bslDownload");
+  function details(path) {
+    const root = rootOf(path);
+    const info = servers.get(root);
+    if (!unavailable(info)) return;
+    dialog.dataset.root = root;
+    $("bslTitle").textContent = engineName + " " + (info.release || "");
+    $("bslReason").textContent = info.reason || "Не удалось связаться с сервером BSL.";
+    installPath.value = info.installPath || "";
+    $("bslManual").hidden = download.hidden = !info.installPath;
+    retry.onclick = () => restart(root, "retry");
+    download.onclick = () => restart(root, "install");
+    if (!dialog.open) dialog.showModal();
+  }
+  document.getElementById("bslDismiss").onclick = () => dialog.close();
+  document.getElementById("bslStatus").onclick = () => details(active.path);
+  async function restart(root, action) {
+    retry.disabled = download.disabled = true;
+    $("bslReason").textContent = action === "install" ? "Загрузка и проверка файла…" : "Проверка файла…";
+    try {
+      const result = await rpc({action, path:root});
+      if (!result.retry) {
+        if (dialog.dataset.root === root)
+          $("bslReason").textContent = result.error || "Нет ответа от службы рабочей области.";
+        return;
+      }
+      // 旧的 Promise 已经以 missing 结束。仅重建失败的项目，重新检查 Monaco 中的草稿。
+      const failed = [...servers].filter(([, info]) => unavailable(info));
+      for (const [path] of failed) {
+        servers.delete(path);
+        const project = projects.forPath(path);
+        if (project?.cfg?.path !== path) continue;
+        void ensureStarted(path);
+        window.bslDiagnostics?.recheckProject(project.workspaceId);
+      }
+      if (dialog.dataset.root !== root) return;
+      $("bslReason").textContent = "Запуск BSL Analyzer…";
+      const next = servers.get(root);
+      await next?.ready;
+      if (!dialog.open || dialog.dataset.root !== root || servers.get(root) !== next) return;
+      if (unavailable(next)) details(root);
+      else dialog.close();
+    } finally {
+      retry.disabled = download.disabled = false;
     }
   }
   async function start(path, info) {
@@ -545,5 +610,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

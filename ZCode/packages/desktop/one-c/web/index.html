@@ -442,6 +442,7 @@
               <b>Проблемы BSL</b>
               <span id="problemTotal"></span>
               <button id="checkProject" disabled>Проверить проект</button>
+              <button id="bslDetails" hidden></button>
               <span id="projectProgress">Открытые модули</span>
               <div class="fill"></div>
               <label class="search">
@@ -743,8 +744,27 @@
       </button>
       <span id="status" role="status">Локальная выгрузка</span>
       <div class="fill"></div>
-      <span id="bslStatus" hidden></span><span id="position"></span><span id="language"></span><span>UTF-8</span>
+      <button id="bslStatus" aria-haspopup="dialog" hidden></button><span id="position"></span><span id="language"></span><span>UTF-8</span>
     </footer>
+    <dialog id="bslDialog" aria-labelledby="bslTitle">
+      <div class="metadataHead">
+        <strong id="bslTitle" class="fill">BSL Analyzer</strong>
+        <button id="bslDismiss" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div class="metadataInputs">
+        <div id="bslReason" role="status"></div>
+        <div id="bslManual">
+          <p>IDE скачает официальный файл с GitHub для всех проектов рабочей области только по кнопке «Скачать и установить».</p>
+          <p>Без сети скопируйте файл по указанному пути и нажмите «Проверить и запустить».</p>
+          <textarea id="bslInstallPath" readonly rows="4" aria-label="Путь для ручной установки"></textarea>
+          <small>Перед запуском IDE проверит SHA-256 файла.</small>
+        </div>
+      </div>
+      <div class="metadataFoot">
+        <button id="bslRetry">Проверить и запустить</button>
+        <button id="bslDownload">Скачать и установить</button>
+      </div>
+    </dialog>
     <dialog id="metadataDialog" aria-labelledby="metadataTitle">
       <form id="metadataForm">
         <div class="metadataHead"><span id="metadataIcon"></span><div>

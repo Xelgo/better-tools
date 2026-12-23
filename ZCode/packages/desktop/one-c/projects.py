@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
+from bsl_install import AnalyzerInstall
 from bsl_service import LanguageServer
 from base_status import BaseStatus
 from event_log import EventLog
@@ -121,6 +122,7 @@ class Workspace:
         for project in self.state["projects"]:
             project.pop("hashThreads", None)
         self.runtime = prepare_private_dir(runtime(dump.root))
+        self.analyzer = AnalyzerInstall(self.runtime, analyzer_host is not None)
         checked(self.runtime / "tmp").mkdir(exist_ok=True)
         if self.file == self.index:
             prepare_private_dir(local_dir(dump.root))
@@ -402,13 +404,29 @@ class Workspace:
             worker.enqueue_build(Path(project["path"]), base)
             return self.progress()
 
+    def retry_analyzer(self, download):
+        # 下载不能占用工作区写锁。只淘汰失败的会话，保留其他项目的索引和草稿。
+        if download:
+            try:
+                self.analyzer.install()
+            except (OSError, ValueError) as exc:
+                self.events.add("error", "BSL", str(exc))
+                return dict(error=str(exc))
+            self.events.add("info", "BSL", "Официальный файл BSL Analyzer установлен и проверен")
+        with self.guard:
+            for source, server in list(self.languages.items()):
+                if server.state in ("failed", "missing"):
+                    self.languages.pop(source).close()
+        return dict(retry=True)
+
     def language(self, dump):
         with self.guard:
             previous = self.languages.get(dump)
             if previous and previous.base_dump is not getattr(dump, "base_dump", None):
                 self.languages.pop(dump).close()
             if dump not in self.languages:
-                self.languages[dump] = LanguageServer(dump, self.analyzer_host)
+                self.languages[dump] = LanguageServer(dump, self.analyzer_host,
+                                                       install=self.analyzer, events=self.events)
             return self.languages[dump]
 
     def release_indexer(self, dump):

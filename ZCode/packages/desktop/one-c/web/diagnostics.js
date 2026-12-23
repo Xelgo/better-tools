@@ -125,6 +125,12 @@ window.bslDiagnostics = (() => {
     additions = [];
   }
   function tools() {
+    const details = $("bslDetails");
+    details.hidden = scan?.running || !["missing", "failed"].includes(context.state);
+    if (!details.hidden) {
+      details.textContent = bslContext.actionLabel(context.path);
+      details.onclick = () => bslContext.details(context.path);
+    }
     if (scan?.running) {
       run.textContent = "Остановить";
       run.disabled = !!scan.stop;
@@ -141,7 +147,7 @@ window.bslDiagnostics = (() => {
     const roots = targets();
     const key = roots.map((p) => p.workspaceId).join("/");
     if (key !== context?.key) {
-      const next = (context = { key, state: roots.length ? "starting" : "blocked" });
+      const next = (context = { key, path: roots[0]?.cfg.path, state: roots.length ? "starting" : "blocked" });
       if (roots.length)
         bslContext.ensureStarted(roots[0].cfg.path).then((state) => {
           if (next !== context) return;
@@ -303,5 +309,10 @@ window.bslDiagnostics = (() => {
     context = { key: null, state: "starting" };
     refresh();
   }
-  return { attach, detach, selectionChanged, forgetProject, recheckProject };
+  function serverFailed(path) {
+    if (context?.path !== path) return;
+    context.state = "failed";
+    tools();
+  }
+  return { attach, detach, selectionChanged, forgetProject, recheckProject, serverFailed };
 })();

@@ -731,6 +731,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/bsl':
                 try:
                     dump,body['path'],scope=workspace.resolve(body.get('path','Configuration.xml'))
+                    if body.get("action") in ("install", "retry"):
+                        self.reply(workspace.retry_analyzer(body["action"] == "install"))
+                        return
                     language=workspace.language(dump)
                     if body.get('action')!='close':
                         language.status()
