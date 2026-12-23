@@ -268,6 +268,7 @@ window.projects = (() => {
     ]);
   }
   function modal(title, content, button, action, back, cancel) {
+    $("wsCancel").textContent = "Отмена";
     $("wsBack").hidden = !back;
     $("wsBack").onclick = back || null;
     $("wsTitle").textContent = title;
@@ -375,7 +376,7 @@ window.projects = (() => {
   const note = (s) => "<p>" + esc(s) + "</p>";
   const { loginFields, loginControls } = window.createPlatformLogin(field, val, dialog, () => data?.windowsAuthSupported);
   const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
-  const baseStatus = window.createBaseStatus({ modal, note, projects: () => data.projects });
+  const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
     appFor, externalName, popup, alertError, modal, note, select, val, change, objects, group, currentProject: () => current,

@@ -20,7 +20,7 @@ from merge_support import DatabaseRules, RULES, link_choices
 from properties import _LABELS, _spans
 from reader_core import core
 from sources import METADATA_DIRS, configuration_descriptor, inventory
-from storage import atomic_write, checked, project_data
+from storage import atomic_write, checked, project_data, remember_source
 
 DIR_LABEL = {plural(k): v for k, v in LABELS.items()}
 GENERAL_DIRS = {plural(k) for k in GENERAL}
@@ -889,6 +889,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
                 activity.control.check()
             if old is not None:
                 root = next(p for p in path.parents if (p / CONFIG).is_file())
+                remember_source(root, path, old)
                 backup = project_data(root) / "merge" / token / path.relative_to(root)
                 atomic_write(backup, old)
         for path, (old, new) in writes.items():

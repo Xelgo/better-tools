@@ -94,6 +94,23 @@ def workspace_service_dirs():
     return (workspace.runtime, local_dir(root))
 
 
+TEXT_SOURCES = (".bsl", ".xml", ".txt", ".html")
+MAX_DIFF_BYTES = 32 * 1024 * 1024
+
+
+def remember_source(root, path, raw):
+    """Save a pre-edit source only for applications of the active workspace."""
+    status = getattr(_workspace.get(), "base_status", None)
+    if status and raw is not None and path.suffix.lower() in TEXT_SOURCES and len(raw) <= MAX_DIFF_BYTES:
+        status.remember(root, path.relative_to(root).as_posix(), raw)
+
+
+def source_version(workspace, digest):
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("Некорректная версия исходника")
+    return checked(workspace.runtime / "sync" / "originals" / digest[:2] / digest)
+
+
 def project_data(source, workspace=None, projects=None):
     ws = workspace or _workspace.get()
     source = Path(source)

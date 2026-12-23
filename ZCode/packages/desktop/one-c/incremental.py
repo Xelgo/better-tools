@@ -124,7 +124,7 @@ class VersionIndex:
             children.keys() - other.children.get(uid, {}).keys() for uid, children in self.children.items()
         )
 
-    def same_descriptor(self, root, rel, *, dependencies=None):
+    def same_descriptor(self, root, rel, *, plan=None):
         uid = self.descriptors.get(rel)
         if not uid:
             return False
@@ -147,13 +147,26 @@ class VersionIndex:
                     linked = f"{rel[:-4]}/{object_path(child.tag, child.text.strip())}"
                     if not checked(root / linked).is_file():
                         return False
-                    if dependencies is not None:
-                        dependencies.add(linked)
+                    if plan is not None and "Configuration.xml" in plan.files:
+                        plan.dependencies.add(linked)
                     continue
-                full = prefix + "." + child.tag + "." + child.findtext("Properties/Name", "")
-                children[child.get("uuid")] = full
+                child_id = child.get("uuid")
+                child_name = child.findtext("Properties/Name")
+                if not child_name or child_id in children or child_id in self.rows:
+                    return False
+                full = prefix + "." + child.tag + "." + child_name
+                children[child_id] = full
                 pending.append((child, full))
-        return children == self.children.get(uid, {})
+        previous = self.children.get(uid, {})
+        if children == previous:
+            return True
+        # 内嵌属性随所有者 XML 一起写入，无需单独上传或在成功后再次核对。
+        if plan is None or len(set(children.values())) != len(children):
+            return False
+        for _, path in children.items() ^ previous.items():
+            if not path or not path.startswith(name + ".") or path.split(".")[-2] != "Attribute":
+                return False
+        return True
 
     def register_new(self, root, rel, name, plan):
         descriptor = xml(checked(root / rel))
@@ -287,7 +300,8 @@ class VersionIndex:
         # 1С 不导出空模块。首次写入代码时按已有对象的描述和允许的模块类型确认归属。
         for rel in sorted(added):
             owner = module_descriptor(rel)
-            if owner in previous and rel not in self.modules and self.same_descriptor(root, owner):
+            if (owner in previous and owner in self.descriptors and rel not in self.modules
+                    and (owner in changed or self.same_descriptor(root, owner))):
                 plan.existing.add(self.descriptors[owner])
                 plan.new_modules.add(rel)
                 added.remove(rel)
@@ -301,7 +315,7 @@ class VersionIndex:
                 owner = rel.split("/Ext/")[0] + ".xml"
                 if owner in self.descriptors:
                     plan.existing.add(self.descriptors[owner])
-            elif self.same_descriptor(root, rel, dependencies=plan.dependencies):
+            elif self.same_descriptor(root, rel, plan=plan):
                 plan.existing.add(self.descriptors[rel])
             elif rel in self.descriptors:
                 return FullPlan("изменено имя, UUID или состав объекта " + rel)

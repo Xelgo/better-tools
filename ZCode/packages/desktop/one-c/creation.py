@@ -1,7 +1,9 @@
 """Designer descriptors and structural edits. Only the reader builds XML."""
 
+from copy import deepcopy
 import hashlib
 import templates
+import tree_edits
 import managed_forms
 import attribute_removal
 import filter_criterion
@@ -13,7 +15,7 @@ from object_kinds import KINDS
 from xml_profiles import PROFILES, VERSIONS, active
 import re
 import shutil
-from storage import temporary_directory, publish_new, replace_file
+from storage import temporary_directory, publish_new, remember_source, replace_file
 import time
 from pathlib import Path
 from uuid import NAMESPACE_OID, uuid4, uuid5
@@ -438,7 +440,12 @@ def create(dump, body, conflict, release=None):
     if any((e.text or "").strip().casefold() == name.casefold() for e in children.findall(kind)):
         raise ValueError("Объект с таким именем уже существует")
     header = raw if top else dump.path("Configuration.xml").read_bytes()
-    descriptor_bytes = descriptor(header, body, ancestors, None if top else cfg.tag)
+    copy_files = {}
+    verify_copy = None
+    if top and "copyFrom" in body:
+        descriptor_bytes, copy_files, verify_copy = tree_edits.clone_object(dump, cfg, body)
+    else:
+        descriptor_bytes = descriptor(header, body, ancestors, None if top else cfg.tag)
     # 独立文件的引用放在 Designer 的稳定位置，不打乱同类对象的手工顺序。
     order = (
         {k: i for i, k in enumerate(KINDS)}
@@ -491,7 +498,13 @@ def create(dump, body, conflict, release=None):
             files = {dst: descriptor_bytes}
             # Designer 省略空的表单模块，首次保存时由已有的虚拟模块路径创建。
             modules = () if kind in ("Form", "CommonForm") else SLOTS.get(kind, ())
-            if extra or modules:
+            if verify_copy:
+                directories = {parent for file in copy_files for parent in file.parents}
+                for directory in sorted(directories, key=lambda p: len(p.parts)):
+                    (folder / directory).mkdir()
+                    created_dirs.append(folder / directory)
+                files.update({folder / path: content for path, content in copy_files.items()})
+            elif extra or modules:
                 for directory in (folder, folder / "Ext"):
                     directory.mkdir()
                     created_dirs.append(directory)
@@ -515,6 +528,8 @@ def create(dump, body, conflict, release=None):
                 published[target] = content
 
             def verify_owner():
+                if verify_copy:
+                    verify_copy()
                 if (
                     dump.support is not data
                     or cfgfile.resolve() != cfgfile
@@ -525,6 +540,7 @@ def create(dump, body, conflict, release=None):
                 ):
                     raise conflict(message)
 
+            remember_source(dump.root, cfgfile, raw)
             replace_checked(tmp, cfgfile, verify_owner, release)
         except BaseException:
             for path, content in published.items():
@@ -545,6 +561,10 @@ def create(dump, body, conflict, release=None):
 def project(dump, raw, draft, data, mode, rel="", verify=False):
     if not isinstance(draft, dict) or not isinstance(draft.get("attributeSteps", []), list):
         raise ValueError("Некорректная структура изменений")
+    if "treeOrder" in draft:
+        if rel != "Configuration.xml" or set(draft) != {"treeOrder"} or not mode:
+            raise ValueError("Изменение порядка недоступно")
+        return tree_edits.reorder(dump, raw, draft["treeOrder"], data)
     for step in draft.get("attributeSteps", []):
         if not isinstance(step, dict):
             raise ValueError("Нет подтверждения удаления")
@@ -624,6 +644,11 @@ def project_fields(dump, raw, draft, data, mode, rel):
     types = draft.get("types", {})
     if not isinstance(additions, list) or not isinstance(types, dict):
         raise ValueError("Некорректная структура изменений")
+    # 按添加顺序复制，这样尚未保存的新字段也能作为后续复制的源。
+    if len(additions) > 1 and any(isinstance(a, dict) and "copyFrom" in a for a in additions):
+        for item in additions:
+            raw = project_fields(dump, raw, {"add": [item]}, data, mode, rel)
+        additions = []
     nodes = inspect_xml(raw)["nodes"]
     root = xml(raw)
     owner = root[0]
@@ -685,9 +710,21 @@ def project_fields(dump, raw, draft, data, mode, rel):
         # A draft keeps its UUID across repeated preview requests and final save.
         token = spec.get("token")
         uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
-        content = fragment(spec, cfg, owner, uid, Path(rel).with_suffix("").parts[1::2] if rel else (),
-                           version=root.get("version", "2.20"), in_section=parent.tag == "TabularSection")
-        entry = xml(('<root xmlns:v8="v8" xmlns:xr="xr" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+        copying = "copyFrom" in spec
+        if copying:
+            source = next((e for e in children if e.tag == kind and
+                           e.findtext("Properties/Name") == spec["copyFrom"]), None)
+            if source is None or not uid:
+                raise ValueError("Не найден исходный элемент для копирования")
+            content = tree_edits.clone_member(raw, source, f"{base}.{list(children).index(source)}", name, uid)
+        else:
+            content = fragment(spec, cfg, owner, uid, Path(rel).with_suffix("").parts[1::2] if rel else (),
+                               version=root.get("version", "2.20"), in_section=parent.tag == "TabularSection")
+        if copying:
+            entry = deepcopy(source)
+            entry.find("Properties/Name").text = name
+        else:
+            entry = xml(('<root xmlns:v8="v8" xmlns:xr="xr" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
                      + content + "</root>").encode())[0]
         item_id = f"{base}.{len(children)}"
         children.append(entry)
@@ -696,7 +733,7 @@ def project_fields(dump, raw, draft, data, mode, rel):
         if kind in EMBEDDED:
             parents[item_id] = entry
             writable.add(item_id)
-        pending.setdefault(base, []).append(formatted(content, base.count(".") + 1))
+        pending.setdefault(base, []).append(content if copying else formatted(content, base.count(".") + 1))
     for base, items in pending.items():
         raw = insert(raw, base, ("\r\n" + "\t" * (base.count(".") + 1)).join(items))
     if initial_properties:

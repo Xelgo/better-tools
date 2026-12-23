@@ -60,6 +60,13 @@ Browser sessions and file pickers keep using POST /api/browse.
 
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.
+Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only
+commands, but never global commands. Menu hints and keyboard dispatch share one command
+list. The reader validates named keys and the same conflict rules within each workspace.
+The reader resolves tree-property requests against registered owners. /api/save validates
+the owner and resource revision before publishing characteristics, indexes or a help page.
+Tree duplication uses /api/create for files and /api/preview for embedded members.
+Search-only reports cannot authorize removal.
 After a successful debug start or attach the reader records lastLaunched separately from
 the settings selection. F5 and the launch dialog use that profile, falling back to selected
 when there is no launch history. Deleting a profile remaps or clears the history index.

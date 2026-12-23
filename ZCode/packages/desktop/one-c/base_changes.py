@@ -1,4 +1,4 @@
-"""Rows of the change diagram for one project in one base. Built once per calculation and never changed after that."""
+"""Change tree for one project in one base. Built once per calculation and never changed after that."""
 
 from hashlib import sha256
 
@@ -6,6 +6,7 @@ from metadata import EXTRAS, MODULES
 from object_kinds import LABELS
 from restructure import KIND, RECALCULATION, described
 from restructure_rules import UNKNOWN, YES
+from storage import TEXT_SOURCES
 
 PAGE = 200
 MAX_PAGE = 500
@@ -20,21 +21,22 @@ PARTS = {"Forms": "Форма", "Templates": "Макет", "Commands": "Моду
 
 
 def part(owner, path):
-    """Path without a suffix and a title of the form, template or another part that owns the file."""
+    """Path, title and metadata kind of the form, template or another part that owns the file."""
     prefix = "" if owner == ROOT else owner.removesuffix(".xml") + "/"
     names = path[len(prefix):].split("/")
     label, title = "", []
     while len(names) > 1 and names[0] in PARTS:
-        label = PARTS[names[0]]
+        folder = names[0]
+        label = PARTS[folder]
         title.append(names[1].removesuffix(".xml"))
         prefix += names[0] + "/" + title[-1] + "/"
         names = names[2:]
     if title:
-        return prefix[:-1], label + " " + ".".join(title)
+        return prefix[:-1], label + " " + ".".join(title), folder.removesuffix("s")
     name = "/".join(names)
     stem, _, suffix = names[-1].rpartition(".")
     known = {"bsl": MODULES, "xml": EXTRAS}.get(suffix, {}) if names[:-1] == ["Ext"] else {}
-    return path, known.get(stem) or "Файл " + name
+    return path, known.get(stem) or "Файл " + name, "bsl" if suffix == "bsl" else "xml"
 
 
 def folder_of(owner):
@@ -63,6 +65,7 @@ class ChangeList:
         self.marks, self.compared, self.replaced = forecast.marks, forecast.compared, forecast.replacements
         self.renamed = {**forecast.renames, **{old: new for new, old in forecast.renames.items()}}
         self.added, self.deleted = set(), set()
+        self.texts = {}
         folders = {}
         # Номер зависит только от содержимого: повторный расчёт с тем же итогом не сбрасывает открытый список.
         version = sha256()
@@ -70,6 +73,8 @@ class ChangeList:
             folders.setdefault(folder_of(owner), []).append(owner)
             for path in sorted(objects[owner]):
                 before, after = saved.get(path), current.get(path)
+                if path.lower().endswith(TEXT_SOURCES):
+                    self.texts[path] = before, after
                 if before is None:
                     self.added.add(path)
                 elif after is None:
@@ -86,7 +91,8 @@ class ChangeList:
         for owner in owners:
             counts[self.change(owner)] += 1
         root = "Расширение" if self.extension else "Конфигурация"
-        return dict(counts, kind=folder, title=LABELS.get(KIND.get(folder), folder) or root,
+        return dict(counts, kind=folder, type=KIND.get(folder, "Extension" if self.extension else "Configuration"),
+                    title=LABELS.get(KIND.get(folder), folder) or root,
                     restructure=sum(owner in restructured for owner in owners),
                     unjudged=sum(any(mark[0] == UNKNOWN for mark in self.marks.get(owner, ())) for owner in owners))
 
@@ -109,8 +115,9 @@ class ChangeList:
             rows = self.parts(owner)
             if owner in self.objects[owner]:
                 result["attributes"] = self.attributes(owner)
-            return dict(result, total=len(rows), rows=[dict(title=title, change=change, **marked(marks))
-                                                       for title, change, marks in rows[offset:offset + limit]])
+            return dict(result, total=len(rows), rows=[
+                dict(title=title, change=change, type=tag, files=[p for p in paths if p in self.texts], **marked(marks))
+                for title, change, marks, tag, paths in rows[offset:offset + limit]])
         owners = self.folders[kind]
         return dict(result, total=len(owners), rows=[self.row(path) for path in owners[offset:offset + limit]])
 
@@ -121,6 +128,8 @@ class ChangeList:
             title = "Свойства расширения" if self.extension else "Свойства конфигурации"
         row = dict(id=owner, title=title, change=change,
                    **marked(map(named, self.marks.get(owner, ())), SHORT_MARKS if change == "changed" else MAX_MARKS))
+        if change != "changed":
+            row["files"] = sorted(p for p in self.objects[owner] if p in self.texts)
         if other := self.renamed.get(owner):
             row["renamed"] = other.partition("/")[2].removesuffix(".xml")
         return row
@@ -132,8 +141,8 @@ class ChangeList:
             return []
         files, elements, common = {}, {}, []
         for path in sorted(set(self.objects[owner]) - {owner}):
-            key, title = part(owner, path)
-            files.setdefault(key, (title, [], []))[1].append(path)
+            key, title, tag = part(owner, path)
+            files.setdefault(key, (title, [], [], tag))[1].append(path)
         for mark in self.marks.get(owner, ()):
             place = mark[2]
             if place is None:
@@ -145,12 +154,13 @@ class ChangeList:
         rows = []
         if common or owner in self.objects[owner] and not elements:
             title = "Описание " + ("объекта" if owner != ROOT else "расширения" if self.extension else "конфигурации")
-            rows.append((title, "changed", common))
-        rows += [(title[:1].upper() + title[1:], change, marks) for (title, change), marks in elements.items()]
-        for key, (title, paths, marks) in files.items():
+            rows.append((title, "changed", common, "xml", [owner]))
+        rows += [(title[:1].upper() + title[1:], change, marks, tag, [owner])
+                 for (title, change, tag), marks in elements.items()]
+        for key, (title, paths, marks, tag) in files.items():
             # У формы и макета есть файл описания: без его появления или удаления изменилось только содержимое.
             changes = {self.change(path) for path in paths}
             own = key in paths or "/Commands/" in key
             change = changes.pop() if own and len(changes) == 1 else self.change(key + ".xml")
-            rows.append((title, change, marks))
+            rows.append((title, change, marks, tag, paths))
         return rows

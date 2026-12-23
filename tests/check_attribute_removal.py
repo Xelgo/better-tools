@@ -62,7 +62,7 @@ def check(c,root,page,url):
     page.keyboard.press("Control+z")
     expect(item).to_be_visible()
     page.locator("#tree .label").filter(has_text="ТестовоеПоле").first.click(button="right")
-    page.click("#context button:has-text('Удалить реквизит')")
+    page.click("#context [data-command='treeDelete']")
     expect(page.locator("#attributeConfirm")).to_be_enabled()
     page.click("#attributeConfirm")
     expect(page.locator("#attributeReview")).not_to_be_visible()

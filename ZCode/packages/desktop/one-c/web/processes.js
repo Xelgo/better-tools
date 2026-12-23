@@ -10,6 +10,10 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   const cancel = $("sessionCancel");
   const list = $("processChains");
   const stopping = new Set();
+  const cleared = new Set();
+  const deadlines = new Map();
+  let expiry;
+  let activeJobs = [];
   let selected;
   let expanded = false;
   let snapshot;
@@ -55,13 +59,36 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     return value.chains || (value.state === "idle" ? [] : [value]);
   }
 
+  // BSL 会复用链 ID，清理旧行时不能隐藏下一次启动。面板只过滤显示，不修改队列或日志。
+  const runKey = item => JSON.stringify([item.chainId, item.process?.started]);
+  const finished = item => ["done", "error", "cancelled"].includes(item.state);
+  function visible(value) {
+    clearTimeout(expiry);
+    const now = Date.now();
+    let next = Infinity;
+    const jobs = items(value).filter(item => {
+      if (!finished(item)) return true;
+      const key = runKey(item);
+      if (cleared.has(key)) return false;
+      if (item.state !== "done") return true;
+      const end = item.process?.ended;
+      if (!deadlines.has(key)) deadlines.set(key, (end ? end * 1000 : now) + 60000);
+      const due = deadlines.get(key);
+      if (due <= now) return false;
+      next = Math.min(next, due);
+      return true;
+    });
+    if (next < Infinity) expiry = setTimeout(() => render(snapshot), next - now);
+    return jobs;
+  }
+
   function render(value, pick) {
-    const jobs = items(value);
+    const jobs = visible(value);
     const fresh = snapshot !== value;
     snapshot = value;
     const choice = (fresh && value.selectedChain) || selected;
     const job = pick || jobs.find((item) => item.chainId === choice) ||
-      jobs.find((item) => item.chainId === value.chainId) || jobs[0] || value;
+      jobs.find((item) => item.chainId === value.chainId) || jobs[0] || {state: "idle", message: ""};
     if (pick) expanded = job.chainId !== selected || !expanded;
     else if (job.chainId !== selected || !jobs.length) expanded = false;
     selected = job.chainId;
@@ -120,9 +147,14 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       cancel.title = item.cache ? "Остановить расчёт кеша" : "Остановить принудительно. Возможна частичная запись изменений.";
       cancel.onclick = () => stop(item);
       select.onclick = () => render(snapshot, item);
+      row.oncontextmenu = finished(item) ? event => projects.menuAt(event, [["Очистить", "trash-2", () => {
+        cleared.add(runKey(item));
+        render(snapshot);
+      }]]) : null;
       if (chosen && (pick || (fresh && value.selectedChain))) row.scrollIntoView({ block: "nearest" });
     }
     for (const row of rows.values()) row.remove();
+    indicator(value, jobs, activeJobs, fresh);
     const promptAllowed = !stopping.has(stopRequest(job)?.token) && ((pick && expanded) ||
       !jobs.some((other) => other !== job && !other.cache && !other.bsl && ["running", "review", "question"].includes(other.state)));
     details(job, promptAllowed);
@@ -280,10 +312,19 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       job = {...job, chains: [...items(job), ...bsl]};
       active = [...active, ...bsl.filter(item => item.state === "running")];
     }
+    const keys = new Set([...items(job), ...(job.bslProcesses || [])].map(runKey));
+    for (const key of cleared) if (!keys.has(key)) cleared.delete(key);
+    for (const key of deadlines.keys()) if (!keys.has(key)) deadlines.delete(key);
+    activeJobs = active;
     render(job);
+    return active.length > 0 || bslContext.installing;
+  }
+
+  function indicator(job, jobs, active, fresh) {
     const indicator = $("wsProgress");
     const current = active.find((item) => !item.cache && !item.bsl) || active[0] ||
-      (job.state === "idle" && bsl.find(item => item.state === "error")) || job;
+      jobs.find(item => item.chainId === job.chainId) || jobs.find(item => item.state === "error") ||
+      jobs.find(item => !item.bsl && !item.cache) || {state: "idle", message: ""};
     indicator.hidden = current.state === "idle";
     indicator.classList.toggle("warning", current.state === "error");
     indicator.title = current.message;
@@ -299,8 +340,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     else if (current.state === "error") text = current.build ? "Ошибка сборки" : "Ошибка команды";
     else if (current.state === "cancelled") text = "Операция отменена";
     indicator.textContent = text || "";
-    if (!indicator.hidden && !current.cache && !current.bsl) status(current.message.split("\n")[0], current.state === "error", false);
-    return active.length > 0 || bslContext.installing;
+    if (fresh && !indicator.hidden && !current.cache && !current.bsl)
+      status(current.message.split("\n")[0], current.state === "error", false);
   }
 
   return { update, show };

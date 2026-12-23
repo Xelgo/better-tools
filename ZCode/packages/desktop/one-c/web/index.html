@@ -35,6 +35,7 @@
     <link href="xdto.css" rel="stylesheet" />
     <link href="panels.css" rel="stylesheet" />
     <link href="ideSettings.css" rel="stylesheet" />
+    <link href="treeProperties.css" rel="stylesheet" />
     <link href="syntaxHelp.css" rel="stylesheet" />
   </head>
   <body>
@@ -723,6 +724,16 @@
       <form id="wsForm">
         <div class="wsBar"><strong id="wsTitle"></strong></div>
         <div id="wsFields"></div>
+        <section id="wsSourceDiff" aria-label="Сравнение файла" hidden>
+          <div class="wsBar">
+            <span id="wsDiffPath"></span>
+            <select id="wsDiffFile" aria-label="Файл для сравнения"></select>
+            <button id="wsCloseDiff" type="button" title="Закрыть сравнение" aria-label="Закрыть сравнение" data-icon="x"></button>
+          </div>
+          <div id="wsDiffMessage" role="status"></div>
+          <div id="wsDiffLabels"><span>До правок</span><span>В проекте</span></div>
+          <div id="wsDiffEditor"></div>
+        </section>
         <div id="wsError" role="alert"></div>
         <div class="wsFoot"><button id="wsBack" type="button" hidden>Назад</button>
           <button id="wsApply" type="submit">Сохранить</button>
@@ -1232,6 +1243,8 @@
     <script src="attributeRemoval.js"></script>
     <script src="palette.js"></script>
     <script src="treeSearch.js"></script>
+    <script src="treeProperties.js"></script>
+    <script src="treeOperations.js"></script>
     <script src="treeActions.js"></script>
     <script src="tabs.js"></script>
     <script src="support.js"></script>

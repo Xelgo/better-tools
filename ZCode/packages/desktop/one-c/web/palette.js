@@ -133,33 +133,6 @@ window.prepareDocument = function prepareDocument(t, doc, restore = false) {
 function valueOfProp(t, p) {
   return t.changes[p.id] ?? p.value;
 }
-function ordered(t, list, key) {
-  if (!Object.keys(t.orders).length) return list;
-  const swapped = new Map(list.map((n) => [t.orders[n[key]] || n[key], n]));
-  return list.map((n) => swapped.get(n[key]) || n);
-}
-function moveAdjacent(step) {
-  const t = active,
-    node = t.byId.get(t.ref);
-  if (!node?.orderGroup || t.saving || node.support === 0) return;
-  const siblings = ordered(
-    t,
-    t.doc.nodes.filter((n) => n.orderGroup === node.orderGroup),
-    "id",
-  );
-  const visible = siblings.filter(n => !t.removed.includes(n.id));
-  const other = visible[visible.indexOf(node) + step];
-  if (!other || other.support === 0) return;
-  const next = { ...t.orders };
-  next[other.id] = t.orders[node.id] || node.id;
-  next[node.id] = t.orders[other.id] || other.id;
-  for (const k of [node.id, other.id]) if (next[k] === k) delete next[k];
-  t.history.push({ orders: next, previous: t.orders, ref: t.ref });
-  t.redo = [];
-  t.orders = next;
-  mark(t);
-  paintDocument(t, true);
-}
 $("moveUp").onclick = () => moveAdjacent(-1);
 $("moveDown").onclick = () => moveAdjacent(1);
 window.historyStep = function historyStep(redo) {
@@ -189,7 +162,10 @@ window.historyStep = function historyStep(redo) {
   else if (h.batch) formSelection.history(t,h,redo);
   else if (h.removed) formRemoval.history(t,h,redo);
   else if (h.structure) metadataTools.restore(t, redo ? h.after : h.before);
-  else if (h.orders) t.orders = redo ? h.orders : h.previous;
+  else if (h.orders) {
+    t.orders = redo ? h.orders : h.previous;
+    if (t.mode === "object") paint();
+  }
   else applyValue(t, t.props.get(h.id), redo ? h.after : h.before);
   mark(t);
   paintDocument(t, true);

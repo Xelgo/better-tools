@@ -384,7 +384,7 @@ class BaseStatusTest(unittest.TestCase):
         # Мышь, клавиатура и возврат фокуса.
         dialog, button = page.locator("#wsDialog"), self.icon(page, "Ibcmd", pending)
         button.click()
-        expect(dialog).to_contain_text("Обновление этой базы всегда требует монопольного доступа: автономный сервер (ibcmd)")
+        self.assertIn("автономный сервер (ibcmd)", dialog.locator(".wsSummary").get_attribute("title"))
         expect(dialog.locator("dd")).to_have_text(["0", "1", "0"])
         expect(page.locator("#wsApply")).to_be_hidden()
         self.screenshot(page, "window")
@@ -423,10 +423,12 @@ class BaseStatusTest(unittest.TestCase):
 
         # Открытое окно следует за расчётом.
         self.icon(page, "Batch", pending).click()
-        expect(dialog).to_contain_text("Изменено")
+        expect(dialog.locator(".wsChanges summary")).to_be_visible()
         expect(dialog).not_to_contain_text("монопольного доступа")
         write(self.root, MODULE, "// 1")
-        expect(dialog).to_contain_text("Проект совпадает с последним обновлением этой базы.")
+        expect(dialog.locator(".wsSummary")).to_have_text("Изменений к обновлению нет")
+        expect(dialog).not_to_contain_text("Проект совпадает")
+        expect(dialog.locator(".wsProject svg.Configuration")).to_be_visible()
         expect(dialog.locator("dd")).to_have_count(0)
         self.screenshot(page, "empty")
         page.keyboard.press("Escape")

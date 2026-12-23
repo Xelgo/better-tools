@@ -86,7 +86,7 @@ def exercise(root, version, mode, outside):
                 assert len(commands) == 1 and "файлов 1" in commands[0]["title"], result
                 command = commands[0]["command"]
                 assert "-partial" in command, command
-                assert ("Агент" in command) == keep and ("-UpdateConfigDumpInfo" in command) == (mode == "ibsrv")
+                assert ("Агент" in command) == keep and ("-UpdateConfigDumpInfo" in command) == keep
                 assert ("ibcmd" in command) == (mode == "ibcmd")
 
             def external(rel, value):

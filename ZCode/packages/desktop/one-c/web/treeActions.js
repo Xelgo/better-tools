@@ -15,70 +15,14 @@ window.installTreeActions = function installTreeActions() {
     projects.focus(n);
     window.bslDiagnostics?.selectionChanged();
     if (n.project) return projects.menu(n,e);
-    if (n.kind === "group" && !metadataTools.canCreate(n)) return;
+    if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length) return;
     const request = ++treeRequest;
     selected = n;
     try {
       if (n.kind!=="Configuration" && (branch(n) || n.kind === "CommonModule") && !n.children) await expand(n);
       if (request !== treeRequest) return;
       paint();
-      const menu = $("context");
-      menu.replaceChildren();
-      function action(label, glyph, fn, shortcut) {
-        const b = document.createElement("button");
-        b.innerHTML = icon(glyph) + esc(label);
-        if (shortcut) b.insertAdjacentHTML("beforeend", '<small aria-hidden="true">' + esc(shortcut) + '</small>');
-        b.onclick = () => {
-          menu.hidden = true;
-          fn();
-        };
-        menu.append(b);
-      }
-      if (isForm(n)) action("Открыть форму", n, () => choose(n));
-      if (metadataTools.canCreate(n)) metadataTools.actions(n,action);
-      const original = projects.originalAction(n);
-      if (original) action(...original);
-      if (projects.borrowTargets(n).length)
-        action("Добавить в расширение", "file-plus", () => projects.borrow(n), "Alt+Shift+F2");
-      // The tree has no row for the code of a common module, so its commands are here.
-      const code = n.kind === "CommonModule" && n.children.find(isInlineModule);
-      if (code && projects.borrowTargets(code).length)
-        action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
-      const removeForm = attributeRemoval.formAction(n);
-      if (removeForm) {
-        const [label, glyph, remove, , shortcut] = removeForm;
-        action(label, glyph, () => {
-          // The dialog restores focus to the element that was focused when it opened.
-          tree.focus({preventScroll:true});
-          remove();
-        }, shortcut);
-      }
-      if (attributeRemoval.object(n)) action("Удалить объект…", "trash-2", () => attributeRemoval.fromTree(n));
-      if (attributeRemoval.available(n)) action("Удалить реквизит…", "trash-2", () => attributeRemoval.fromTree(n));
-      if (n.kind !== "group") {
-        if (!documentKinds.includes(n.kind))
-          action("Свойства", "list", () => (n.owner ? choose(n) : show(n, "object")));
-        else action("Открыть", n, () => choose(n));
-        if(n.kind==="Role") action("Права роли",n,()=>choose(n));
-        const data = n.children?.find(c => ["predefined","exchange","xdto"].includes(c.kind));
-        if (data) action(data.label, data, () => choose(data));
-        const schema = n.children?.find(c => c.kind === "dcs");
-        if (schema) action("Открыть СКД", schema, () => choose(schema));
-        const sheet = n.children?.find(c=>c.kind==="sheet" || templateModes.includes(c.kind));
-        if (sheet) action("Открыть макет",sheet,()=>choose(sheet));
-        for (const c of n.children || [])
-          if (c.kind === "bsl") action(c.label, c, () => choose(c));
-        if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
-          action("Исходный XML", { kind: "xml" }, () => show(n, "xml"));
-        if (n.path && !n.owner && projects.forPath(n.path)?.project?.gitRoot)
-          action("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path));
-        if (code && projects.forPath(code.path)?.project?.gitRoot)
-          action("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path));
-        if (n.supportId) action("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId));
-      }
-      menu.hidden = false;
-      menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + "px";
-      menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + "px";
+      showTreeMenu(n, e);
     } catch (err) {
       status(err.message, true);
     }
@@ -144,15 +88,7 @@ window.installTreeActions = function installTreeActions() {
       rows.findIndex((r) => r.n === current),
     );
     const n = rows[focusIndex].n;
-    const own = selected === n || (current === n && n.kind === "CommonModule");
-    if (own && projects.borrowShortcut(e, n)) return;
-    if (e.key === "Delete" && !e.repeat && own &&
-        (attributeRemoval.available(n) || attributeRemoval.object(n) || attributeRemoval.formAction(n))) {
-      e.preventDefault();
-      e.stopPropagation();
-      attributeRemoval.fromTree(n);
-      return;
-    }
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       choose(n);
@@ -167,6 +103,7 @@ window.installTreeActions = function installTreeActions() {
         ? rows.findIndex((r) => r.n === n.parent)
         : focusIndex + (e.key === "ArrowUp" ? -1 : 1);
     if (rows[idx]) {
+      ++treeRequest;
       selected = rows[idx].n;
       projects.focus(selected);
       paint();
@@ -194,3 +131,247 @@ window.installTreeActions = function installTreeActions() {
     clearSearch();
   };
 };
+
+// The same item owns its action, shortcut and enabled state for both input paths.
+function treeMenu(n) {
+  const items = [];
+  const owner = n.owner ? pathOf(n).find(p => p.path === n.owner) : n;
+  const file = ["Document", "Catalog"].includes(n.kind);
+  const table = n.kind === "TabularSection";
+  const member = table || n.kind === "Attribute";
+  const classic = file || member;
+  const additions = metadataTools.additions(n);
+  const command = (label, glyph, run, id, disabled = false) => ({label, glyph, run, id, disabled});
+  const action = (...args) => items.push(command(...args));
+  const line = () => { if (items.at(-1)) items.push(null); };
+  const sub = (label, name, children) => items.push({label, name, children});
+  const open = c => choose(c);
+  const props = () => n.owner ? choose(n) : show(n, "object");
+  if (file) {
+    for (const c of n.children || []) {
+      if (c.kind === "bsl" || c.kind === "predefined") {
+        const id = c.kind === "predefined" ? "treePredefined" :
+          c.path.endsWith("/ObjectModule.bsl") ? "treeObjectModule" : "treeManagerModule";
+        action("Открыть " + c.label.toLowerCase(), c, () => open(c), id);
+      }
+    }
+    line();
+    const forms = n.children?.find(c => c.type === "Form")?.children || [];
+    for (const [key, label] of [["Object","объекта"], ["Folder","группы"], ["List","списка"],
+      ["Choice","для выбора"], ["FolderChoice","для выбора группы"]]) {
+      if (n.kind !== "Catalog" && key.startsWith("Folder")) continue;
+      const form = forms.find(f => f.defaults?.includes("Default" + key + "Form"));
+      action("Открыть основную форму " + label, null, () => open(form), "tree" + key + "Form",
+        !form?.children?.some(c => c.kind === "xml"));
+    }
+    if (forms.length) sub("Открыть", "open", forms.map(f => command(f.label, f, () => open(f))));
+    line();
+  }
+  if (isForm(n)) action("Открыть форму", n, () => choose(n));
+  if (classic || n.kind === "group" && additions.length && (n.parent?.path || n.parent?.owner)) {
+    if (additions.length) {
+      const primary = table ? additions.find(a => !a.disabled) : additions.at(-1);
+      const commands = {Attribute:"treeAttribute", ColumnAttribute:"treeColumn", TabularSection:"treeSection",
+        Form:"treeForm", Template:"treeTemplate", Command:"treeCommand"};
+      const choices = additions.map(a => {
+        const item = command(a.label, {kind:a.kind}, a.run, commands[a.kind], a.disabled);
+        if (a === primary) item.primary = true;
+        return item;
+      });
+      if (choices.length === 1) items.push({...choices[0], label:"Добавить", glyph:"circle-plus"});
+      else {
+        choices.splice(-1, 0, null);
+        sub("Добавить", "add", choices);
+      }
+    }
+  } else if (metadataTools.canCreate(n)) {
+    metadataTools.actions(n, (label, glyph, run) => action(label, glyph, run, null));
+  }
+  if (classic) action("Изменить", "pencil", () => treeOperations.edit(n, owner), "treeEdit");
+  const original = projects.originalAction(n);
+  if (original) action(...original);
+  const borrow = projects.borrowTargets(n).length;
+  if (borrow)
+    action("Добавить в расширение", "file-plus", () => projects.borrow(n), "treeBorrow", !borrow);
+  const code = n.kind === "CommonModule" && n.children?.find(isInlineModule);
+  if (code && projects.borrowTargets(code).length)
+    action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
+  if (classic) action("Скопировать", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
+    !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
+  const remove = attributeRemoval.formAction(n);
+  const canRemove = attributeRemoval.object(n) || attributeRemoval.available(n) || remove ||
+    (table && n.support && !walkTree(n.children || [], c => c.support === 0));
+  if (classic || canRemove) {
+    action(classic ? "Удалить" : remove?.[0] || "Удалить объект…", "trash-2",
+      () => attributeRemoval.fromTree(n), "treeDelete", !canRemove);
+    if (!classic && !remove) items.at(-1).noHint = true;
+  }
+  if (classic) {
+    line();
+    const peers = treeOperations.siblings(n);
+    const movable = c => n.support && c?.support && (!file || configuration.support);
+    for (const [step, label, glyph, id] of [[-1,"Переместить вверх","arrow-up","treeUp"],
+      [1,"Переместить вниз","arrow-down","treeDown"]])
+      action(label, glyph, () => treeOperations.reorder(n, owner, peers, step), id,
+        !movable(peers[peers.indexOf(n) + step]));
+    action("Сортировать…", "arrow-down-a-z", () => treeOperations.sort(n, owner, peers), "treeSort",
+      peers.length < 2 || !peers.every(movable));
+    line();
+    if (file || table)
+      action("Стандартные реквизиты", "list", () => treeOperations.standard(n, owner), "treeStandard");
+    if (file) {
+      for (const [label, glyph, kind] of [["Характеристики","list-tree","Characteristics"],
+        ["Дополнительные индексы","network","Indexes"], ["Справочная информация","book-open","Help"]])
+        action(label, glyph, () => treeProperties.open(n, kind), "tree" + kind);
+    }
+    line();
+    action("Поиск ссылок на объект", "search", () => attributeRemoval.references(n), "treeReferences");
+    action("Поиск ссылок в объекте", "file-search", () => treeOperations.links(n, owner), "treeLinks");
+    line();
+    action("Дополнительно", "files", () => treeOperations.more(n, owner), "treeMore");
+    action("Свойства", "list", props, "treeProperties");
+  } else if (n.kind !== "group") {
+    if (!documentKinds.includes(n.kind))
+      action("Свойства", "list", props);
+    else action("Открыть", n, () => choose(n));
+    if (n.kind === "Role") action("Права роли", n, () => choose(n));
+    const data = n.children?.find(c => ["predefined","exchange","xdto"].includes(c.kind));
+    if (data) action(data.label, data, () => choose(data));
+    const schema = n.children?.find(c => c.kind === "dcs");
+    if (schema) action("Открыть СКД", schema, () => choose(schema));
+    const sheet = n.children?.find(c => c.kind === "sheet" || templateModes.includes(c.kind));
+    if (sheet) action("Открыть макет",sheet,()=>choose(sheet));
+    for (const c of n.children || [])
+      if (c.kind === "bsl") action(c.label, c, () => choose(c));
+  }
+  const extra = [];
+  if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
+    extra.push(command("Исходный XML", {kind:"xml"}, () => show(n, "xml")));
+  if (n.path && !n.owner && projects.forPath(n.path)?.project?.gitRoot)
+    extra.push(command("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path)));
+  if (code && projects.forPath(code.path)?.project?.gitRoot)
+    extra.push(command("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path)));
+  if (n.supportId) extra.push(command("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId)));
+  if (classic && extra.length) line();
+  items.push(...extra);
+  return items;
+}
+
+async function invokeTreeItem(item) {
+  if (!item || item.disabled) return;
+  $("context").hidden = true;
+  tree.focus({preventScroll:true});
+  try { await item.run(); }
+  catch (err) { status(err.message, true); }
+}
+
+window.runTreeCommand = async id => {
+  const n = treeSelection();
+  if (!n || n.project || !rows.some(row => row.n === n)) return;
+  projects.focus(n);
+  try {
+    const request = ++treeRequest;
+    if (branch(n) && !n.children) await bslContext.expandMetadata(n);
+    if (request !== treeRequest || treeSelection() !== n ||
+        document.activeElement !== tree && !document.activeElement?.closest("#context .treeOptions")) return;
+    const items = treeMenu(n).flatMap(item => item?.children || item).filter(Boolean);
+    if (id === "treeAdd" && !items.some(i => i.primary)) {
+      const choice = metadataTools.additions(n).at(-1);
+      if (choice) return invokeTreeItem(choice);
+    }
+    const item = items.find(i => i.id === id || id === "treeAdd" && i.primary);
+    if (item) return invokeTreeItem(item);
+    if (id === "treeEdit" && n.kind !== "group") return await choose(n);
+    if (id === "treeProperties" && n.kind !== "group" && !documentKinds.includes(n.kind))
+      return await (n.owner ? choose(n) : show(n, "object"));
+  } catch (err) { status(err.message, true); }
+};
+
+function showTreeMenu(n, e) {
+  const menu = $("context");
+  const main = document.createElement("div");
+  main.className = "treeOptions";
+  menu.replaceChildren(main);
+  let trigger, popup;
+  function hide() {
+    trigger?.setAttribute("aria-expanded", "false");
+    popup?.remove();
+    trigger = popup = null;
+  }
+  function render(parent, items) {
+    for (const item of items) {
+      if (!item) {
+        parent.append(document.createElement("hr"));
+        continue;
+      }
+      const b = document.createElement("button");
+      b.disabled = !!item.disabled;
+      b.setAttribute("role", "menuitem");
+      const hint = !item.noHint && [item.primary && ideSettings.hint("treeAdd"), ideSettings.hint(item.id)].filter(Boolean).join(" / ");
+      b.innerHTML = (item.glyph ? icon(item.glyph) : "<i></i>") + "<span>" + esc(item.label) + "</span>" +
+        (hint ? '<small aria-hidden="true">' + esc(hint) + '</small>' : "");
+      if (item.id) b.dataset.command = item.id;
+      if (item.id === (n.top ? "treeEdit" : "treeProperties")) b.className = "defaultAction";
+      parent.append(b);
+      if (!item.children) {
+        if (parent === main) b.onpointerenter = hide;
+        b.onclick = () => invokeTreeItem(item);
+        continue;
+      }
+      b.dataset.submenu = item.name;
+      b.setAttribute("aria-haspopup", "menu");
+      b.setAttribute("aria-expanded", "false");
+      b.insertAdjacentHTML("beforeend", icon("chevron-right", "submenuArrow"));
+      function showSubmenu() {
+        if (trigger === b) return;
+        hide();
+        trigger = b;
+        b.setAttribute("aria-expanded", "true");
+        popup = document.createElement("div");
+        popup.setAttribute("role", "menu");
+        popup.className = "treeOptions";
+        popup.onkeydown = keydown;
+        render(popup, item.children);
+        menu.append(popup);
+        const rect = b.getBoundingClientRect();
+        const x = rect.right + popup.offsetWidth < innerWidth - 4 ? rect.right : rect.left - popup.offsetWidth;
+        popup.style.left = Math.max(4, x) + "px";
+        popup.style.top = Math.max(4, Math.min(rect.top - 5, innerHeight - popup.offsetHeight - 4)) + "px";
+      }
+      b.onpointerenter = showSubmenu;
+      b.onclick = () => { showSubmenu(); popup.querySelector("button:enabled")?.focus(); };
+    }
+  }
+  render(main, treeMenu(n));
+  if (!main.children.length) return;
+  main.onscroll = hide;
+  menu.hidden = false;
+  menu.style.left = Math.max(4, Math.min(e.clientX, innerWidth - menu.offsetWidth - 6)) + "px";
+  menu.style.top = Math.max(4, Math.min(e.clientY, innerHeight - menu.offsetHeight - 6)) + "px";
+  main.querySelector("button:enabled")?.focus({preventScroll:true});
+  main.onkeydown = keydown;
+  function keydown(event) {
+    const button = event.target.closest("button");
+    const parent = button?.parentNode;
+    if (!parent) return;
+    const key = event.key;
+    if (key === "Escape" || key === "ArrowLeft" && parent === popup) {
+      if (parent === popup) {
+        menu.hidden = false;
+        trigger.focus();
+        hide();
+      } else {
+        menu.hidden = true;
+        tree.focus({preventScroll:true});
+      }
+    } else if (key === "ArrowRight" && button.dataset.submenu) {
+      button.click();
+    } else if (["ArrowUp","ArrowDown"].includes(key)) {
+      if (parent === main) hide();
+      const choices = [...parent.querySelectorAll("button:enabled")];
+      choices[(choices.indexOf(button) + (key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length].focus();
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}

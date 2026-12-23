@@ -45,6 +45,8 @@ function paint() {
   window.bslDiagnostics?.selectionChanged();
   const q = treeSearch.query;
   rows = [];
+  const drafts = new Map(tabs.filter(t => t.mode === "object" && Object.keys(t.orders).length)
+    .map(t => [t.path, t]));
   function append(n, depth, match) {
     if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
@@ -55,7 +57,11 @@ function paint() {
     const row = { n, depth, filtering, open: !!(n.open || filtering) };
     rows.push(row);
     if (row.open && n.cfg?.kind === "Configuration" && !subsystemPaths) append(n.cfg,depth+1,match || hit);
-    if (row.open) n.children?.forEach((c) => append(c, depth + 1, match || hit));
+    if (row.open && n.children) {
+      const draft = n.kind === "group" && drafts.get(n.children[0]?.owner);
+      const children = draft ? ordered(draft, n.children, "ref") : n.children;
+      children.forEach(c => append(c, depth + 1, match || hit));
+    }
     if (filtering && rows.length === pos + 1) rows.pop();
     else if (filtering && n.foldQuery === q) {
       rows.length = pos + 1;
@@ -716,7 +722,7 @@ document.addEventListener(
     const shortcut = e.ctrlKey || e.metaKey;
     if (document.querySelector("dialog[open]")) return;
     let action;
-    if (e.key === "Escape") $("context").hidden = true;
+    if (e.key === "Escape" && !e.target.closest(".treeOptions")) $("context").hidden = true;
     if (shortcut && $("gitDiff").hidden) action ??= visualShortcut(active,e);
     if (action) {
       e.preventDefault();

@@ -41,11 +41,13 @@ import object_removal
 import module_methods
 import module_slots
 import usages
+import tree_edits
+import tree_properties
 import subscriptions
 import standalone
 from projects import Workspace, qualify
 from sources import configuration_descriptor
-from storage import (checked, project_data, publication_dir, publish_new, root_key, temporary_directory,
+from storage import (checked, project_data, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
@@ -363,6 +365,7 @@ def commit(dump, rel, path, raw, updated, data, conflict, owner=None, *, resolve
             except FileExistsError:
                 raise Conflict(conflict) from None
         else:
+            remember_source(dump.root, path, raw)
             shutil.copymode(path, tmp)
             def verify_target():
                 if (dump.support is not data or resolve(rel) != path or path.read_bytes() != raw
@@ -406,6 +409,10 @@ def save(dump, body, preview=False):
         raise ValueError("Укажите элементы одной управляемой формы")
     path = dump.path(rel)
     conflict = 'Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.'
+    if "treeProperty" in body:
+        if preview or set(body) - {"path", "treeProperty", "revision", "rows", "text"}:
+            raise ValueError("Свойства дерева сохраняются отдельно")
+        return tree_properties.Property(dump, rel, body["treeProperty"]).save(body, commit, conflict)
     if "method" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
@@ -618,6 +625,12 @@ class Handler(BaseHTTPRequestHandler):
             return dump.common_attributes(rel)
         if path.startswith('/api/relations/'):
             return dump.relations(rel,path.removeprefix('/api/relations/'))
+        if path.startswith('/api/tree-property/'):
+            return tree_properties.Property(dump, rel, path.removeprefix('/api/tree-property/')).data
+        if path=='/api/tree-fields':
+            return tree_properties.tables(creation.xml(dump.path(rel))[0])
+        if path.startswith('/api/tree-links/'):
+            return tree_edits.links(dump, rel, path.removeprefix('/api/tree-links/'))
         if path=='/api/children':
             return dump.children(rel)
         if path=='/api/form':
@@ -852,6 +865,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/base-status':
                     bases = self.server.workspace.base_status
                     self.reply(bases.view() if bases else dict(revision=0, bases=[]))
+                    return
+                if path == '/api/base-status/diff':
+                    bases = self.server.workspace.base_status
+                    params = {key: values[0] for key, values in parse_qs(url.query).items()}
+                    self.reply(bases.difference(params.get('id'), params.get('group'), params.get('version'),
+                                                params.get('file')) if bases else dict(outdated=True))
                     return
                 if path == '/api/base-status/changes':
                     bases = self.server.workspace.base_status

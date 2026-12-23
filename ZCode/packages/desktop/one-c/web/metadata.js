@@ -7,7 +7,7 @@ window.metadataTools = (() => {
     Method: "Метод HTTP", Operation: "Операция", Parameter: "Параметр",
     Recalculation: "Перерасчёт", IntegrationServiceChannel: "Канал сервиса интеграции",
     Table: "Таблица", Cube: "Куб", DimensionTable: "Таблица измерения", Field: "Поле", Function: "Функция",
-    ColumnAttribute: "Колонка табличной части",
+    ColumnAttribute: "Реквизит табличной части",
     Column: "Графа журнала",
     AddressingAttribute: "Реквизит адресации",
     AccountingFlag: "Признак учёта",
@@ -168,6 +168,47 @@ window.metadataTools = (() => {
     add.hidden = !["Данные","Команды","Операции"].includes(page) || !members(t.n.kind).length;
     add.onclick = () => open(t, page === "Команды" ? "Command" :
       page === "Операции" && t.byId.get(t.ref)?.kind === "Operation" ? "Parameter" : undefined);
+  }
+  // 树节点的 owner 指向文件，parent 则保留同一文件内的分组和具体表格。
+  function additions(n) {
+    if (["ExternalDataProcessor", "ExternalReport"].includes(configuration?.kind)) return [];
+    const group = n.kind === "group" ? n : n.parent;
+    const container = group?.kind === "group" ? group.parent : null;
+    const root = pathOf(n).reverse().find(p => p.path && members(p.kind).length);
+    const result = [];
+    function add(kind, owner, parent) {
+      const disabled = !(owner || configuration).support || parent?.support === 0;
+      async function run() {
+        if (!owner) return open(null, kind);
+        const loading = show(owner, "object", false, parent?.ref);
+        const request = treeRequest;
+        const t = await loading;
+        if (request !== treeRequest || !t?.ready || active !== t || t.n !== owner) return;
+        if (parent && (t.ref !== parent.ref || t.byId.get(parent.ref)?.name !== parent.label))
+          throw Error("Состав объекта изменился. Выберите элемент заново.");
+        selected = n;
+        paint();
+        open(t, kind);
+      }
+      result.push({kind, run, disabled, label:title(kind)});
+    }
+    if (n.kind === "TabularSection" && root) {
+      add("ColumnAttribute", root, n);
+      add("TabularSection", root);
+    } else if (container?.kind === "TabularSection" && group.type === "Attribute" && root) {
+      add("ColumnAttribute", root, container);
+    } else if (container?.path && members(container.kind).includes(group.type)) {
+      add(group.type, container);
+    } else if (n.kind === "group" && (schema.kinds[n.type] || n.type === "General")) {
+      add(n.type);
+    } else if (n.top && schema.kinds[n.kind]) {
+      const allowed = members(n.kind);
+      const sequence = ["Attribute", "Form", "TabularSection", "Template", "Command"];
+      for (const kind of new Set([...sequence, ...allowed]))
+        if (allowed.includes(kind)) add(kind, n);
+      add(n.kind);
+    }
+    return result;
   }
   function canCreate(n) {
     if (["ExternalDataProcessor", "ExternalReport"].includes(configuration?.kind)) return false;
@@ -535,6 +576,11 @@ window.metadataTools = (() => {
     addButton,
     add: (t, k) => open(t, k),
     addFormColumn: (t, parent) => open(t, "Attribute", null, null, null, parent),
+    additions,
+    created,
+    duplicate(t, spec) {
+      return preview(t, {...t.structure, add:[...(t.structure?.add || []),spec]}, spec);
+    },
     canCreate,
     actions,
     typed,

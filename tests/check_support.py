@@ -230,7 +230,9 @@ def browser_check(root):
             page.wait_for_selector("#editor .view-line")
             page.wait_for_function('active?.ready && active.mode==="bsl"')
             assert page.evaluate('editor.getOption(monaco.editor.EditorOption.readOnly)')
-            assert not calls
+            # Startup probes the project even when the first module is locked.
+            assert all(r["action"] == "status" and r["path"] == "Configuration.xml" for r in calls), calls
+            calls.clear()
             expect(page.locator('#supportButton .supportIcon.rule0 .padlock')).to_be_visible()
             page.locator('#tree').evaluate('tree => tree.scrollTop = 0')
             expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule0')).to_have_attribute(
@@ -246,6 +248,17 @@ def browser_check(root):
             expect(page.locator('#moveUp')).to_be_disabled()
             expect(page.locator('#moveDown')).to_be_disabled()
             open_node(base+'.xml','object')
+            page.evaluate("""() => {
+                const table = active.n.children.find(g => g.type === 'TabularSection').children[0];
+                if (table.support !== 0 || !active.support) throw Error("Expected a locked section");
+                locate(table);
+                tree.focus();
+            }""")
+            page.keyboard.press("Insert")
+            expect(page.locator("#metadataDialog")).to_be_visible()
+            expect(page.locator("#metadataKind")).to_have_value("TabularSection")
+            expect(page.locator("#metadataDone")).to_be_enabled()
+            page.keyboard.press("Escape")
             comment = page.locator('#objectPage [data-key="Comment"] textarea')
             expect(comment).to_be_enabled()
             before = (root/(base+'.xml')).read_bytes()

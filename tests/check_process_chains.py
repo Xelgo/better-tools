@@ -77,6 +77,42 @@ def check_debug_progress(page, ws):
             read_database.set()
 
 
+def check_cleanup(page):
+    page.clock.install()
+    now = page.evaluate("Date.now() / 1000")
+    def item(key, state):
+        return dict(chainId=key, state=state, bsl=True, message=key, missing=state == "error",
+                    process=dict(title=key, started=now-5, ended=now, steps=[], done=1, total=1))
+
+    rows = [item("install", "done"), item("start", "error"), item("scan", "done")]
+    def publish():
+        page.evaluate("bslProcesses => projects.progress({state:'idle', message:'', chains:[], bslProcesses})", rows)
+
+    publish()
+    clear = page.get_by_role("menuitem", name="Очистить", exact=True)
+    scan = page.locator('.processChain[data-chain="scan"]')
+    scan.locator(".chainSelect").click()
+    scan.click(button="right")
+    clear.click()
+    expect(page.locator("#processDetails")).to_be_hidden()
+    page.clock.fast_forward(59000)
+    publish()
+    expect(scan).to_have_count(0)
+    expect(page.locator(".processChain")).to_have_count(2)
+    page.clock.fast_forward(1100)
+    expect(page.locator(".processChain")).to_have_count(1)
+    error = page.locator('.processChain[data-chain="start"]')
+    expect(error).to_contain_text("Не установлен")
+    error.click(button="right")
+    clear.click()
+    publish()
+    expect(page.locator("#processEmpty")).to_be_visible()
+    expect(page.locator("#wsProgress")).to_be_hidden()
+    rows[1]["process"]["started"] = now + 61
+    publish()
+    expect(error).to_be_visible()
+
+
 def exercise(tmp, browser):
     src = tmp / "src"
     src.mkdir()
@@ -145,6 +181,8 @@ def exercise(tmp, browser):
             expect(page.locator("#processHistory")).to_be_hidden()
             expect(page.locator("#processMessages")).to_be_hidden()
             expect(page.locator('.chainSelect[aria-expanded="false"]')).to_have_count(3)
+            first.click(button="right")
+            expect(page.get_by_role("menuitem", name="Очистить", exact=True)).to_have_count(0)
             first_title, second_title = [row.locator(".chainSelect") for row in (first, second)]
             first_title.locator("strong").click()
             expect(details).to_be_visible()
@@ -159,7 +197,7 @@ def exercise(tmp, browser):
             second_title.locator("strong").click()
             expect(details).to_be_visible()
             expect(page.locator("#processSteps")).to_contain_text("Проверка Вторая")
-            page.screenshot(path=".tools/chains.png")
+            page.screenshot(path=ws.runtime / "chains.png")
             one, two = (children[name].process for name in ("Первая", "Вторая"))
             assert one.poll() is None and two.poll() is None
             token = children["Первая"].token
@@ -214,6 +252,7 @@ def exercise(tmp, browser):
             page.click("#mergeCancel")
             expect(second).to_have_count(0)
             check_debug_progress(page, ws)
+            check_cleanup(page)
             assert not errors, errors
         finally:
             for name in ("Первая", "Вторая"):

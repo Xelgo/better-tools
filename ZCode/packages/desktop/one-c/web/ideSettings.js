@@ -1,4 +1,40 @@
 window.ideSettings = (() => {
+  const treeCommands = [
+    ["treeAdd", "Добавить", "Insert"],
+    ["treeEdit", "Изменить", "F2"],
+    ["treeBorrow", "Добавить в расширение", "Alt+Shift+F2"],
+    ["treeCopy", "Скопировать", "F9"],
+    ["treeDelete", "Удалить", "Delete"],
+    ["treeUp", "Переместить вверх", "Ctrl+Shift+ArrowUp"],
+    ["treeDown", "Переместить вниз", "Ctrl+Shift+ArrowDown"],
+    ["treeMore", "Дополнительно", "Alt+Shift+Enter"],
+    ["treeProperties", "Свойства", "Alt+Enter"],
+    ["treeSort", "Сортировать", ""],
+    ["treeStandard", "Стандартные реквизиты", ""],
+    ["treeCharacteristics", "Характеристики", ""],
+    ["treeIndexes", "Дополнительные индексы", ""],
+    ["treeHelp", "Справочная информация", ""],
+    ["treeReferences", "Поиск ссылок на объект", ""],
+    ["treeLinks", "Поиск ссылок в объекте", ""],
+    ["treeAttribute", "Добавить реквизит", ""],
+    ["treeColumn", "Добавить реквизит табличной части", ""],
+    ["treeSection", "Добавить табличную часть", ""],
+    ["treeForm", "Добавить форму", ""],
+    ["treeTemplate", "Добавить макет", ""],
+    ["treeCommand", "Добавить команду", ""],
+    ["treeObjectModule", "Открыть модуль объекта", ""],
+    ["treeManagerModule", "Открыть модуль менеджера", ""],
+    ["treePredefined", "Открыть предопределённые данные", ""],
+    ["treeObjectForm", "Открыть основную форму объекта", ""],
+    ["treeFolderForm", "Открыть основную форму группы", ""],
+    ["treeListForm", "Открыть основную форму списка", ""],
+    ["treeChoiceForm", "Открыть основную форму для выбора", ""],
+    ["treeFolderChoiceForm", "Открыть основную форму для выбора группы", ""],
+  ];
+  const inTree = id => id.startsWith("tree");
+  const editorOnly = id => id === "point" || id === "watch";
+  const overlaps = (id, other) => !(inTree(id) && editorOnly(other) || inTree(other) && editorOnly(id));
+  const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down)$/, "$1");
   const commands = [
     ["debug", "Запустить или продолжить отладку", "F5", "wsDebug"],
     ["update", "Обновить", "F7", "wsUpdate"],
@@ -18,6 +54,7 @@ window.ideSettings = (() => {
     ["searchTree", "Поиск по метаданным", "Ctrl+P"],
     ["sidebar", "Панель метаданных", "Ctrl+B", "sidebar"],
     ["ideSettings", "Настройки IDE", "", "ideSettings"],
+    ...treeCommands,
   ];
   const defaults = Object.fromEntries(commands.map(([id, , key]) => [id, key]));
   const sections = [
@@ -29,8 +66,10 @@ window.ideSettings = (() => {
   let bindings = defaults;
   let controls;
 
-  function keyName(e) {
-    const key = /^F([1-9]|1\d|2[0-4])$/.test(e.key) ? e.key :
+  function keyName(e, navigator = false) {
+    const key = navigator && (["Insert", "Delete"].includes(e.key) ||
+      (e.ctrlKey || e.altKey || e.metaKey) && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) ? e.key :
+      /^F([1-9]|1\d|2[0-4])$/.test(e.key) ? e.key :
       (e.ctrlKey || e.altKey || e.metaKey) && /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) : "";
     if (!key) return "";
     return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key]
@@ -42,14 +81,21 @@ window.ideSettings = (() => {
     // F5 must never reload the workspace, even after removing a binding.
     if (e.key === "F5") e.preventDefault();
     if (document.querySelector("dialog[open]")) return;
-    const key = keyName(e);
+    const navigator = e.target === tree || !!e.target.closest?.("#context .treeOptions");
+    const key = keyName(e, navigator);
     if (!key) return;
-    const command = commands.find(([id]) => bindings[id] === key) ||
+    const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
       commands.find(([id]) => ["save", "locate", "toggleProblems"].includes(id) &&
         bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+"));
     if (!command) return;
     const [id, , , button] = command;
-    if ((id === "point" || id === "watch") && !debugTools.editorFocused()) return;
+    if (editorOnly(id) && !debugTools.editorFocused()) return;
+    if (inTree(id)) {
+      if (!e.repeat) window.runTreeCommand(id);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
@@ -68,6 +114,11 @@ window.ideSettings = (() => {
     saved = settings;
     document.body.dataset.density = saved.density || "compact";
     bindings = { ...defaults, ...saved.bindings };
+    // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
+    for (const [id] of treeCommands) {
+      if (!(id in saved.bindings) && commands.some(([other]) => !inTree(other) && !editorOnly(other) &&
+          bindings[id] && bindings[id] === bindings[other])) bindings[id] = "";
+    }
     for (const [id, title, , button] of commands) {
       if (button) $(button).title = title + (bindings[id] ? " (" + bindings[id] + ")" : "");
     }
@@ -94,8 +145,9 @@ window.ideSettings = (() => {
     const keys = draft.bindings;
     host.innerHTML = `<div class="ideSectionHead"><strong>Горячие клавиши</strong>
       <button type="button" id="resetBindings">Сбросить все</button></div>
-      <p>Нажмите на сочетание и введите новое. Delete снимает назначение, Esc отменяет ввод.</p>` +
-      commands.map(([id, title]) => `<div class="ideBinding"><span>${title}</span>
+      <p>Нажмите на сочетание и введите новое. Backspace снимает назначение, Esc отменяет ввод.</p>` +
+      commands.map(([id, title]) => (id === "treeAdd" ? '<div class="ideSectionHead"><strong>Дерево метаданных</strong></div>' : "") +
+        `<div class="ideBinding"><span>${title}</span>
         <button type="button" data-binding="${id}" aria-label="Назначить · ${title}"></button>
         <button type="button" data-reset="${id}" title="По умолчанию · ${defaults[id] || "Без назначения"}"
           aria-label="Сбросить · ${title}">${icon("rotate-ccw")}</button></div>`).join("");
@@ -104,7 +156,7 @@ window.ideSettings = (() => {
       const id = button.dataset.binding;
       const reset = host.querySelector('[data-reset="' + id + '"]');
       function finish() {
-        button.textContent = keys[id] || "Назначить";
+        button.textContent = displayKey(keys[id]) || "Назначить";
         button.setAttribute("aria-pressed", "false");
         reset.disabled = keys[id] === defaults[id];
         error.textContent = "";
@@ -122,17 +174,17 @@ window.ideSettings = (() => {
         e.stopPropagation();
         if (e.key === "Escape") return finish();
         if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
-        if (["Delete", "Backspace"].includes(e.key)) return assign("");
-        const key = keyName(e);
+        if (e.key === "Backspace" || (!inTree(id) && e.key === "Delete")) return assign("");
+        const key = keyName(e, inTree(id));
         if (!key || /^(Ctrl|Meta)\+([ACNOVWRXYZ0]|F[14]|Shift\+T)$/.test(key) ||
-            ["Alt+F4", "Alt+Shift+F2", "Ctrl+Alt+1"].includes(key)) {
+            ["Alt+F4", "Ctrl+Alt+1"].includes(key) || !inTree(id) && key === "Alt+Shift+F2") {
           error.textContent = "Используйте свободную F-клавишу или букву либо цифру с Ctrl, Alt или Meta.";
           return;
         }
         assign(key);
       };
       function assign(key) {
-        const conflict = key && commands.find(([other]) => other !== id && keys[other] === key);
+        const conflict = key && commands.find(([other]) => other !== id && overlaps(id, other) && keys[other] === key);
         if (conflict) {
           error.textContent = key + " уже назначено команде «" + conflict[1] + "».";
           return;
@@ -269,7 +321,8 @@ window.ideSettings = (() => {
   }
 
   return {
-    init, open, dispatch, key: id => bindings[id],
+    init, open, dispatch, key: id => bindings[id], hint: id => displayKey(bindings[id]),
+    matches: (event, id) => !!bindings[id] && bindings[id] === keyName(event, inTree(id)),
     saveHint: () => bindings.save || "Сохранить",
     profile, profilePicker, profileSummary,
     launched(index) {

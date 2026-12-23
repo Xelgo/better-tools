@@ -719,9 +719,13 @@ class Dump:
                 dest=base+'/'+object_path(t,name)[:-4]
                 if t=='Form':
                     n=node(name,t,path=dest+'.xml',children=self.form_nodes(dest))
+                    if obj.tag in ('Document', 'Catalog'):
+                        ref_name = f"{obj.tag}.{obj.findtext('Properties/Name')}.Form.{name}"
+                        n['defaults'] = [p.tag for p in obj.findall('Properties/*')
+                                         if p.tag.startswith('Default') and p.tag.endswith('Form')
+                                         and (p.text or '').casefold() == ref_name.casefold()]
                     if obj.tag == 'Document':
-                        default = obj.findtext('Properties/DefaultObjectForm')
-                        n['defaultObjectForm'] = default == f"Document.{obj.findtext('Properties/Name')}.Form.{name}"
+                        n['defaultObjectForm'] = 'DefaultObjectForm' in n['defaults']
                         n['posting']=obj.findtext('Properties/Posting')=='Allow'
                 elif t in ('Template','Subsystem') or not len(child):
                     n=node(name,t,path=dest+'.xml')
@@ -753,6 +757,9 @@ class Dump:
                 elif "path" in n and obj.findtext("Properties/ObjectBelonging") == "Adopted":
                     self.mark_adoption(n)
                 groups[t].append(n)
+            if parent is obj and obj.tag in ('Document', 'Catalog'):
+                for kind in ('Attribute', 'TabularSection', 'Form', 'Command', 'Template'):
+                    groups.setdefault(kind, [])
             if obj.tag in ('HTTPService', 'WebService'):
                 return [item for items in groups.values() for item in items]
             return [group(t,groups[t]) for t in sorted(groups,key=lambda t:SECTION_ORDER.get(t,999))]

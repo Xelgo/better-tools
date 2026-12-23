@@ -1,0 +1,100 @@
+#wsDialog:has(.treeProperty) {
+  width: min(96vw, 1480px);
+}
+.treeProperty {
+  font-size: var(--control);
+  min-width: 0;
+}
+.treeProperty header, .treeProperty aside {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+}
+.treeProperty header button, .treeProperty aside button {
+  color: var(--fg);
+  padding: 5px;
+}
+.treeProperty button:disabled { color: var(--muted); opacity: .6; }
+.treeProperty svg { width: 16px; height: 16px; flex: none; }
+.treeProperty .indexLayout {
+  display: grid;
+  grid-template-columns: minmax(150px, .85fr) minmax(180px, 1fr) 30px minmax(190px, 1fr);
+  gap: 8px;
+  overflow: auto;
+  height: 60vh;
+}
+.treeProperty aside { flex-direction: column; padding-top: 66px; }
+.indexLayout section {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+.indexLayout section > div, .charScroll {
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.indexLayout section > b, .charScroll th {
+  font-weight: 500;
+  background: var(--sidebg);
+  text-align: left;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+}
+.indexLayout section > div button {
+  width: 100%;
+  display: flex;
+  justify-content: start;
+  align-items: center;
+  padding: 4px 8px;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.indexLayout section > div button[data-picked] { padding-left: 30px; }
+.indexLayout .indexGroup { font-weight: 600; }
+.treeProperty .picked, .treeProperty button.picked { background: var(--active); }
+.charScroll { height: 44vh; }
+.charScroll table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 1190px;
+  border-collapse: collapse;
+}
+.charScroll thead { position: sticky; top: 0; z-index: 1; }
+.charScroll :is(td,th) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  border: 1px solid var(--line);
+}
+#wsFields .charScroll :is(input:not([type="checkbox"]),select) {
+  border: none;
+  background: transparent;
+  border-radius: 0;
+  text-overflow: ellipsis;
+  padding: 5px;
+}
+#wsFields .charScroll :is(input,select):focus { outline: 1px solid var(--accent); outline-offset: -1px; }
+#wsFields .charScroll option { background: var(--bg); color: var(--fg); }
+#helpSource {
+  width: 100%;
+  height: 50vh;
+  border: 1px solid var(--line);
+  color: var(--fg);
+  background: var(--bg);
+  padding: var(--ui-inset);
+  font: inherit;
+  font-family: monospace;
+}
+#wsFields .charScroll .charValue input:not([type="checkbox"]) { width: calc(100% - 26px); }
+#wsFields .charScroll .charValue select { width: 26px; padding-inline: 0; }
+#wsFields .treeLink { display: flex; gap: 6px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.treeLink small { display: block; }

@@ -301,6 +301,13 @@ class PlatformSession:
             if reply.get("message"):
                 messages.append(reply["message"])
             kind = reply.get("type")
+            # 配置器将代次放在成功响应的数组里，其他记录只是数据库结构变更说明。
+            if kind == "success" and isinstance(body, list) and command.startswith("config update-db-cfg "):
+                for item in body:
+                    if isinstance(item, dict) and item.get("type") == "generation-id":
+                        value = item.get("body")
+                        if isinstance(value, str) and _GENERATION.fullmatch(value):
+                            messages.append(value)
             if kind == "error":
                 messages.extend(loading_issues(body))
             if kind in {"error", "canceled", "cancel", "question"}:
@@ -366,7 +373,7 @@ class PlatformSession:
                 except PlatformFailure as exc:
                     raise import_failure(self.label, self.base, name, scratch, exc) from exc
                 if result_dir:
-                    # ibsrv 在导入目录生成索引。仅交给本次更新，应用成功后才能发布。
+                    # 两种代理都在导入目录生成索引。仅交给本次更新，应用成功后才能发布。
                     index = checked(scratch / "input" / "ConfigDumpInfo.xml")
                     if not index.is_file():
                         raise ValueError("Агент не вернул ConfigDumpInfo.xml после загрузки")

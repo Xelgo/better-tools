@@ -735,26 +735,30 @@ class BaseForecastTest(unittest.TestCase):
         unjudged = ". Реструктуризацию оценить не удалось: 1"
         locked = self.icon(page, "Batch", "Ожидают изменения: 61. Ожидается реструктуризация базы" + unjudged)
         expect(locked.locator(".wsLock svg")).to_be_visible()
-        self.assertEqual(locked.locator(".wsLock svg").evaluate("el => getComputedStyle(el).color"), "rgb(220, 80, 80)")
+        expect(locked.locator(".wsLock svg")).to_have_css("color", "rgb(220, 80, 80)")
         self.screenshot(page, "lock")
         locked.focus()
         page.keyboard.press("Enter")
         dialog = page.locator("#wsDialog")
-        expect(dialog.locator(".wsReasons")).to_have_text(["Ожидается реструктуризация", "Оценить не удалось"])
-        rows = dialog.locator("li")
-        expect(rows).to_have_count(52)
-        expect(rows.first).to_have_text("Справочник Товары: изменён тип реквизита Артикул")
-        expect(rows.nth(50)).to_have_text("и ещё 11")
-        expect(rows.last).to_have_text("Справочник Товары: изменены предопределённые данные")
-        expect(dialog).to_contain_text("Прогноз приблизительный")
+        kinds = dialog.locator(".wsChanges > details")
+        expect(kinds).to_have_count(2)
+        dialog.get_by_text("Справочники", exact=True).click()
+        dialog.get_by_text("Товары", exact=True).click()
+        rows = dialog.locator(".wsRows .wsRows li")
+        expect(rows).to_have_count(2)
+        expect(rows.first.locator(".wsForecast")).to_have_attribute("title",
+            "Ожидается реструктуризация: изменён тип реквизита Артикул")
+        expect(rows.last.locator(".wsForecast")).to_have_attribute("title",
+            "Оценить не удалось: изменены предопределённые данные")
         expect(dialog).not_to_contain_text("монопольного доступа")
         for i in range(60):
             status.move(self.root / f"Constants/К{i:02}.xml", self.folder / f"К{i:02}.xml")
-        expect(rows).to_have_count(2)
+        expect(kinds).to_have_count(1)
         self.screenshot(page, "reasons")
         # Без причин замок исчезает, синий значок остаётся, а подсказка говорит о неоценённом изменении.
         write(self.root, CATALOG, self.catalog)
-        expect(rows).to_have_text(["Справочник Товары: изменены предопределённые данные"])
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Предопределённые данные")
         page.keyboard.press("Escape")
         button = self.icon(page, "Batch", "Ожидают изменения: 1" + unjudged)
         expect(button).to_be_focused()
@@ -762,7 +766,7 @@ class BaseForecastTest(unittest.TestCase):
         self.screenshot(page, "unjudged")
         write(self.root, CATALOG, self.wider)
         self.icon(page, "Agent", "Ожидают изменения: 1. Ожидается реструктуризация базы" + unjudged).click()
-        expect(dialog).to_contain_text("Обновление этой базы всегда требует монопольного доступа")
+        self.assertIn("монопольного доступа", dialog.locator(".wsSummary").get_attribute("title"))
 
 
 if __name__ == "__main__":

@@ -55,7 +55,7 @@ def exercise(c,root,page,url):
     row.click()
     page.wait_for_function("active?.ready && active.mode==='object'")
     row.click(button="right")
-    page.click("#context button:has-text('Удалить объект')")
+    page.click("#context [data-command='treeDelete']")
     expect(page.locator("#attributeConfirm")).to_be_enabled()
     expect(page.locator("#attributeList")).to_contain_text("Товары.Товар")
     expect(page.locator("#attributeList")).to_contain_text("Получатель")
@@ -63,7 +63,7 @@ def exercise(c,root,page,url):
     page.click("#attributeCancel")
     assert obj.exists() and assets.exists()
     row.click(button="right")
-    page.click("#context button:has-text('Удалить объект')")
+    page.click("#context [data-command='treeDelete']")
     def remove(route):
         body=route.request.post_data_json
         result=c.call("remove_metadata_object",fqn=item,revision=body["revision"],reviewToken=body["reviewToken"],confirmed=body["confirmed"])

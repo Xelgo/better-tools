@@ -1,5 +1,5 @@
-// The reader owns the state of every base. This file only draws the icon and the summary, baseChanges.js draws the list.
-window.createBaseStatus = ({ modal, note, projects }) => {
+// The reader owns the state of every base. This file draws the icon and the summary, baseChanges.js draws the tree.
+window.createBaseStatus = ({ modal, projects }) => {
   const dialog = $("wsDialog");
   const problems = {
     missing: "база ещё не обновлялась через IDE",
@@ -12,7 +12,6 @@ window.createBaseStatus = ({ modal, note, projects }) => {
     ibsrv: "через постоянное соединение с автономным сервером IDE запускает его без динамического обновления",
     agent: "через постоянное соединение с Конфигуратором IDE запускает его без динамического обновления",
   };
-  const limits = "Прогноз приблизительный: IDE оценивает вид изменений, точный ответ даёт 1С при обновлении.";
   const kinds = { added: "Добавлено", changed: "Изменено", deleted: "Удалено" };
   const time = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
   const buttons = new Map();
@@ -61,54 +60,42 @@ window.createBaseStatus = ({ modal, note, projects }) => {
     button.setAttribute("aria-label", text);
   }
 
-  function rows(title, items, count) {
-    if (!count) return "";
-    const rest = count - items.length;
-    return '<p class="wsReasons">' + esc(title) + "</p><ul>" +
-      items.map((item) => "<li>" + esc(item.object + ": " + item.text) + "</li>").join("") +
-      (rest ? "<li>и ещё " + rest.toLocaleString("ru") + "</li>" : "") + "</ul>";
-  }
-  function title(item) {
-    const project = projects().find((p) => p.id === item.project);
-    return (project?.kind === "extension" ? "Расширение · " : "Конфигурация · ") + (project?.label || "");
-  }
-  function group(item) {
-    if (item.state === "unknown")
-      return note("Состояние неизвестно: " + problems[item.problem] + (item.details ? ". " + item.details : ""));
-    const saved = "Снимок от " + time.format(item.baselineAt * 1000);
-    if (item.state === "none") return note("Проект совпадает с последним обновлением этой базы. " + saved);
-    return note("Файлов с отличиями: " + item.files.toLocaleString("ru") + ". " + saved) +
-      rows("Ожидается реструктуризация", item.reasons, item.reasonsTotal) +
-      rows("Оценить не удалось", item.unjudged, item.unjudgedTotal) +
-      (item.unlearned ? note("Прежнее описание неизвестно, если файл изменили до того, как IDE его запомнила. " +
-        "После обновления базы или отмены правки IDE сможет оценить следующие изменения объекта.") : "");
+  function projectGroup(item) {
+    const project = projects().find(p => p.id === item.project);
+    const extension = project?.kind === "extension";
+    const title = (extension ? "Расширение" : "Конфигурация") + (project?.label ? " · " + project.label : "");
+    const hint = item.state === "unknown" ? [problems[item.problem], item.details].filter(Boolean).join(". ") :
+      "Снимок от " + time.format(item.baselineAt * 1000) + (item.files ? " · Файлов с отличиями " + item.files : "");
+    return { item, title, hint, type: extension ? "Extension" : "Configuration" };
   }
   function summary() {
     const host = $("wsBaseStatus"), app = buttons.get(host?.dataset.app)?.app;
     if (!app) return;
-    const [status, , groups] = host.children;
-    const text = bases.get(app.id)?.calculating || diagram.ready(groups) ? describe(bases.get(app.id), app)
-      : "Изменения пересчитаны, обновляем список…";
+    const [status, groups] = host.children;
+    const base = bases.get(app.id);
+    const ready = diagram.ready(groups);
+    status.classList.toggle("wsTreeStatus", ready && !base?.calculating && ["pending", "restructure"].includes(base?.state));
+    const text = base?.calculating || ready ? describe(base, app) : "Изменения пересчитаны, обновляем список…";
     if (status.textContent !== text) status.textContent = text;
   }
   function draw(host, app) {
     const base = bases.get(app.id);
-    const changed = base?.groups.some((g) => g.state === "changed");
-    const reason = changed && exclusive[base.mode];
-    const [, access, groups, footer] = host.children;
-    access.innerHTML = reason ? note("Обновление этой базы всегда требует монопольного доступа: " + reason + ".") : "";
-    diagram.update(groups, app, (base?.groups || []).map((item) => ({ item, title: title(item), details: group(item) })));
+    const [status, groups] = host.children;
+    const reason = base?.groups.some(g => g.state === "changed") && exclusive[base.mode];
+    status.title = reason ? "Обновление требует монопольного доступа. " + reason : "";
+    diagram.update(groups, app, (base?.groups || []).map(item => {
+      const group = projectGroup(item);
+      if (status.title && item.state === "changed") group.hint += "\n" + status.title;
+      return group;
+    }));
     summary();
-    footer.innerHTML = (changed ? note(limits) : "") +
-      note("Счёт идёт по объектам метаданных. Модули, формы и реквизиты входят в свой объект, корень конфигурации " +
-        "считается отдельно. IDE сравнивает файлы проекта со снимком последнего обновления, поэтому правки, " +
-        "внесённые в базу вне IDE, здесь не видны.");
   }
   function show(app) {
-    modal("Изменения к обновлению · " + app.base.name, '<div id="wsBaseStatus"><p class="wsSummary" role="status"></p>' +
-      "<div></div><div></div><div></div></div>", "", () => {});
+    modal("Изменения к обновлению · " + app.base.name, '<div id="wsBaseStatus"><div class="wsSummary" role="status"></div>' +
+      "<div></div></div>", "", () => {});
     const host = $("wsBaseStatus");
     host.dataset.app = app.id;
+    $("wsCancel").textContent = "Закрыть";
     draw(host, app);
   }
   // Строки могли перерисоваться, пока окно открыто: прежней кнопки уже нет.

@@ -1,3 +1,24 @@
+window.createReadOnlyDiff = (host) => {
+  const view = monaco.editor.createDiffEditor(host, {
+    automaticLayout: true,
+    readOnly: true,
+    renderSideBySide: true,
+    renderSideBySideInlineBreakpoint: 620,
+    ignoreTrimWhitespace: false,
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    originalEditable: false,
+    enableSplitViewResizing: true,
+    contextmenu: false,
+  });
+  view.onDidUpdateDiff(() => {
+    const change = view.getLineChanges()?.[0];
+    if (change)
+      view.getModifiedEditor().revealLineInCenter(Math.max(1, change.modifiedStartLineNumber));
+  });
+  return view;
+};
+
 window.createMerge = ({ post, modal, field, select, note, val, progress, refreshProjects }) => {
   const dialog = $("mergeDialog"),
     list = $("mergeRows"),
@@ -118,27 +139,6 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     source.onchange();
   }
 
-  function createPreviewEditor() {
-    const view = monaco.editor.createDiffEditor($("mergeDiff"), {
-      automaticLayout: true,
-      readOnly: true,
-      renderSideBySide: true,
-      renderSideBySideInlineBreakpoint: 620,
-      ignoreTrimWhitespace: false,
-      minimap: { enabled: false },
-      scrollBeyondLastLine: false,
-      originalEditable: false,
-      enableSplitViewResizing: true,
-      contextmenu: false,
-    });
-    view.onDidUpdateDiff(() => {
-      const change = view.getLineChanges()?.[0];
-      if (change)
-        view.getModifiedEditor().revealLineInCenter(Math.max(1, change.modifiedStartLineNumber));
-    });
-    return view;
-  }
-
   function hidePreview() {
     ++request;
     // Monaco 0.52 的全局悬浮提示工厂引用比较编辑器的服务。销毁它会使主编辑器的菜单和补全失效。
@@ -178,7 +178,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         : row.file.endsWith(".xml")
           ? "xml"
           : "plaintext";
-      diff ??= createPreviewEditor();
+      diff ??= window.createReadOnlyDiff($("mergeDiff"));
       diff.setModel({
         original: monaco.editor.createModel(pair.left, lang),
         modified: monaco.editor.createModel(pair.right, lang),

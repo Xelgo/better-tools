@@ -1,10 +1,10 @@
 """Local estimate of the changes the next update would load into each base.
 
-The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C and writes only
-its own cache of descriptions.
+The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C.
 """
 
 import threading
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic, time
 from xml.etree import ElementTree as ET
@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from base_changes import ChangeList
 from infobase_sync import Update, confirmed, database_address
 from restructure import Forecast, StructureCache, described, outline
-from storage import in_workspace, open_shared
+from storage import MAX_DIFF_BYTES, atomic_write, checked, in_workspace, open_shared, source_version
 
 
 def update_mode(base):
@@ -155,6 +155,73 @@ class BaseStatus:
         if not found or found.version != version:
             return dict(outdated=True)
         return found.page(kind, owner, offset, limit)
+
+    def remember(self, root, rel, raw):
+        """One immutable pre-image per hash, shared by bases with the same starting version."""
+        state = self.workspace.state
+        project = next((p["id"] for p in state["projects"] if Path(p["path"]) == root), None)
+        if project is None:
+            return
+        digest = sha256(raw).hexdigest()
+        for app in state["apps"]:
+            if project not in app["updates"]:
+                continue
+            saved = self.snapshots.get((app["id"], project))
+            # 首次后台扫描未结束或刚同步时，先保留原文。预览只接受该应用快照内的哈希。
+            if saved and saved.files is not None and saved.current_stamp() == saved.stamp and not self.occupied(app["base"]):
+                if saved.files.get(rel) != digest:
+                    continue
+            target = source_version(self.workspace, digest)
+            if not target.exists():
+                atomic_write(target, raw)
+            break
+
+    def difference(self, key, project, version, rel):
+        """The client can only select a file in this application's published change list."""
+        with self.wake:
+            found = self.lists.get(key, {}).get(project)
+            saved = self.snapshots.get((key, project))
+            if not found or found.version != version or not saved or key in self.calculating:
+                return dict(outdated=True)
+        if rel not in found.texts:
+            raise ValueError("Нет такого файла в списке изменений")
+        before, after = found.texts[rel]
+        state = self.workspace.state
+        app = next((a for a in state["apps"] if a["id"] == key and project in a["updates"]), None)
+        entry = next((p for p in state["projects"] if p["id"] == project), None)
+        if (not app or not entry or saved.source[2:] != (app["base"], entry["path"]) or
+                saved.files is None or saved.files.get(rel) != before or saved.current_stamp() != saved.stamp):
+            return dict(outdated=True)
+        root = Path(entry["path"])
+        path = checked(root / rel)
+        if not path.is_relative_to(root) or path.relative_to(root).as_posix() != rel:
+            raise ValueError("Недопустимый путь файла")
+
+        def read(file):
+            with open_shared(file) as stream:
+                raw = stream.read(MAX_DIFF_BYTES + 1)
+            if len(raw) > MAX_DIFF_BYTES:
+                raise ValueError("Файл больше 32 МБ. Предпросмотр недоступен.")
+            return raw
+
+        try:
+            current = read(path)
+        except FileNotFoundError:
+            current = None
+        if (sha256(current).hexdigest() if current is not None else None) != after:
+            return dict(outdated=True)
+        original = b""
+        if before is not None:
+            try:
+                original = read(source_version(self.workspace, before))
+            except FileNotFoundError:
+                return dict(unavailable="Текст до первой правки не сохранён для этого приложения.")
+            if sha256(original).hexdigest() != before:
+                return dict(unavailable="Сохранённая версия повреждена.")
+        with self.wake:
+            if self.lists.get(key, {}).get(project) is not found or key in self.calculating:
+                return dict(outdated=True)
+        return dict(left=original.decode("utf-8-sig"), right=(current or b"").decode("utf-8-sig"))
 
     def batch(self):
         with self.wake:

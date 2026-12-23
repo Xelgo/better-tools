@@ -68,6 +68,19 @@ class AgentExecution(Execution):
     def __init__(self, session):
         self.session = session
 
+    def upload(self, root, name, label, plan, files, path, activity, index):
+        steps, _ = super().upload(root, name, label, plan, files, path, activity, index)
+        # 仅在持有文件库配置锁时才能把导入生成的索引与应用后的代次配对。
+        if not self.ibsrv and self.session.base["kind"] != "file":
+            return steps, None
+        load = steps[0][1]
+        if "-partial" in load and index is not None:
+            (load[1] / "ConfigDumpInfo.xml").write_text(index.text, encoding="utf-8-sig")
+        result_dir = path.with_suffix(".loaded")
+        result_dir.mkdir()
+        load.extend(["-UpdateConfigDumpInfo", result_dir])
+        return steps, result_dir
+
     def run(self, folder, base, common, title, flags, activity, event):
         # 已选中代理后，即使连接断开也不能用批处理重放同一条写命令。
         try:
@@ -100,16 +113,6 @@ class IbsrvAgent(AgentExecution):
             raise ValueError("Псевдоним отладки автономного сервера · " + agent.debug_alias)
         common[:2] = ["/WS", agent.client_url]
         return agent.debug_url, agent.debug_alias, agent
-
-    def upload(self, root, name, label, plan, files, path, activity, index):
-        steps, _ = super().upload(root, name, label, plan, files, path, activity, index)
-        load = steps[0][1]
-        if "-partial" in load and index is not None:
-            (load[1] / "ConfigDumpInfo.xml").write_text(index.text, encoding="utf-8-sig")
-        result_dir = path.with_suffix(".loaded")
-        result_dir.mkdir()
-        load.extend(["-UpdateConfigDumpInfo", result_dir])
-        return steps, result_dir
 
 
 def execution_for(base, session):

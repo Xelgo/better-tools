@@ -1,17 +1,13 @@
-// The diagram of one base: a bar per project and a list of kinds, objects and their parts, loaded in pages.
-// Every page belongs to one calculation. After a new one the list of the project is built again aside and replaces
-// the shown one when every row that was loaded in it is ready.
+// Project → kind → object → part. Expanded pages survive a background recalculation.
 window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   const PAGE = 200, MAX_PAGE = 500;
   const attributes = {
-    compared: "Изменения синонимов, комментариев и других свойств, которые не влияют на структуру базы, здесь не перечислены.",
-    replaced: "Это другой объект с тем же именем, поэтому реквизиты прежнего и нового IDE не сравнивает: показаны только файлы и формы.",
-    unknown: "Полностью сравнить описания не удалось: показаны файлы и формы, список реквизитов и свойств может быть неполным.",
-    skipped: "Реквизиты и свойства объектов этого вида IDE не сравнивает: показаны только файлы и формы.",
+    replaced: "Объект заменён. Доступны только файлы и формы.",
+    unknown: "Список свойств и реквизитов может быть неполным.",
+    skipped: "Для этого вида доступны только файлы и формы.",
   };
   const time = new Intl.DateTimeFormat("ru-RU", { timeStyle: "medium" });
   const number = (value) => value.toLocaleString("ru");
-  const present = (counts) => Object.keys(words).filter((key) => counts[key]);
 
   function make(tag, className, html = "") {
     const element = document.createElement(tag);
@@ -19,29 +15,123 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     element.innerHTML = html;
     return element;
   }
-  // Полоса только повторяет числа под ней, поэтому программам чтения с экрана она не нужна.
-  const bar = (counts) => '<div class="wsShares" aria-hidden="true">' + present(counts).map((key) =>
-    '<div data-change="' + key + '" style="flex-grow: ' + counts[key] + '"></div>').join("") + "</div>" +
-    "<dl>" + Object.entries(words).map(([key, name]) => '<div><i data-change="' + key + '" aria-hidden="true"></i><dt>' +
-      name + "</dt><dd>" + number(counts[key]) + "</dd></div>").join("") + "</dl>";
-
-  const forecast = (restructure, text) => '<span class="wsForecast">' + (restructure ? icon("lock") : "<b>?</b>") +
-    "<span>" + esc((restructure ? "Ожидается реструктуризация" : "Оценить не удалось") + text) + "</span></span>";
-  function line(row) {
-    const rest = row.marksTotal - row.marks.length;
-    return '<span class="wsRow"><span class="wsName">' + esc(row.title) + '</span> <span class="wsChange" data-change="' +
-      row.change + '">' + words[row.change].toLowerCase() + "</span>" +
-      (row.renamed ? ' <span class="wsNote">' + (row.change === "added" ? "Прежнее имя: " : "Новое имя: ") +
-        esc(row.renamed) + "</span>" : "") +
-      row.marks.map((mark) => " " + forecast(mark.restructure, ": " + mark.text)).join("") +
-      (rest ? ' <span class="wsNote">и ещё ' + number(rest) + "</span>" : "") + "</span>";
+  const symbols = { added: "+", changed: "~", deleted: "−" };
+  function counts(values) {
+    return '<dl>' + Object.entries(words).map(([key, name]) =>
+      '<div data-change="' + key + '" title="' + name + '"' + (values[key] ? "" : " hidden") +
+      '><dt aria-label="' + name + '">' + symbols[key] + '</dt><dd>' + number(values[key]) + '</dd></div>'
+    ).join("") + '</dl>';
   }
-  const kindLine = (kind) => '<span class="wsRow"><span class="wsName">' + esc(kind.title) + '</span> <span class="wsNote">' +
-    present(kind).map((key) => words[key].toLowerCase() + " " + number(kind[key])).join(", ") + "</span>" +
-    (kind.restructure ? " " + forecast(true, ": " + number(kind.restructure)) : "") +
-    (kind.unjudged ? " " + forecast(false, ": " + number(kind.unjudged)) : "") + "</span>";
+  function forecast(restructure, hint) {
+    return '<span class="wsForecast" role="img" aria-label="' + esc(hint) + '" title="' + esc(hint) + '">' +
+      (restructure ? icon("lock") : "?") + '</span>';
+  }
+  const name = (type, title, hint = title) => nodeIcon(type) + '<span class="wsName" title="' + esc(hint) + '">' +
+    esc(title) + '</span>';
+  function line(row, type) {
+    const reasons = row.marks.map(mark => (mark.restructure ? "Ожидается реструктуризация" : "Оценить не удалось") +
+      ": " + mark.text);
+    const rest = row.marksTotal - row.marks.length;
+    if (rest) reasons.push("и ещё " + number(rest));
+    const hint = row.renamed ? row.title + (row.change === "added" ? " · Прежнее имя " : " · Новое имя ") +
+      row.renamed : row.title;
+    return '<span class="wsRow">' + name(row.type || type, row.title, hint) +
+      (reasons.length ? forecast(row.marks.some(mark => mark.restructure), reasons.join("\n")) : "") +
+      '<span class="wsChange" data-change="' + row.change + '" aria-label="' + words[row.change] +
+      '" title="' + words[row.change] + '">' + symbols[row.change] + '</span></span>';
+  }
+  const kindLine = kind => '<span class="wsRow">' + name(kind.type, kind.title) +
+    (kind.restructure ? forecast(true, "Ожидается реструктуризация · " + number(kind.restructure)) : "") +
+    (kind.unjudged ? forecast(false, "Оценить не удалось · " + number(kind.unjudged)) : "") +
+    '<span class="wsNote">' + number(kind.added + kind.changed + kind.deleted) + '</span></span>';
 
   const outdated = Error("Изменения пересчитаны");
+  const preview = $("wsSourceDiff"), files = $("wsDiffFile"), message = $("wsDiffMessage");
+  let diff, selection, sequence = 0;
+  function clearDiff() {
+    ++sequence;
+    const pair = diff?.getModel();
+    if (pair) {
+      diff.setModel(null);
+      pair.original.dispose();
+      pair.modified.dispose();
+    }
+    $("wsDiffEditor").hidden = $("wsDiffLabels").hidden = true;
+  }
+  function closeDiff() {
+    clearDiff();
+    preview.hidden = true;
+    selection?.button.removeAttribute("aria-pressed");
+    selection = null;
+    files.replaceChildren();
+  }
+  $("wsCloseDiff").onclick = () => {
+    const button = selection?.button;
+    closeDiff();
+    button?.focus();
+  };
+  $("wsDialog").addEventListener("close", closeDiff);
+
+  async function compare() {
+    clearDiff();
+    const seq = sequence, file = files.value;
+    files.title = file;
+    files.hidden = files.length < 2;
+    $("wsDiffPath").hidden = !files.hidden;
+    $("wsDiffPath").textContent = $("wsDiffPath").title = file;
+    message.textContent = "Чтение файла…";
+    try {
+      const params = new URLSearchParams({ ...selection.query, file });
+      const response = await fetch("/api/base-status/diff?" + params);
+      const pair = await response.json();
+      if (seq !== sequence) return;
+      if (!response.ok) throw Error(pair.error);
+      if (pair.outdated) {
+        message.textContent = "Список изменился. Выберите файл заново.";
+        void refresh();
+        return;
+      }
+      if (pair.unavailable) {
+        message.textContent = pair.unavailable;
+        return;
+      }
+      await window.editorReady;
+      if (seq !== sequence) return;
+      const lang = file.toLowerCase().endsWith(".bsl") ? "bsl" : file.toLowerCase().endsWith(".xml") ? "xml" : "plaintext";
+      message.textContent = "";
+      $("wsDiffEditor").hidden = $("wsDiffLabels").hidden = false;
+      if (!diff) {
+        diff = window.createReadOnlyDiff($("wsDiffEditor"));
+        diff.updateOptions({ diffWordWrap: "on", lineNumbersMinChars: 3, renderOverviewRuler: false,
+          useInlineViewWhenSpaceIsLimited: false });
+      }
+      diff.setModel({
+        original: monaco.editor.createModel(pair.left, lang),
+        modified: monaco.editor.createModel(pair.right, lang),
+      });
+    } catch (error) {
+      if (seq === sequence) message.textContent = error.message;
+    }
+  }
+  files.onchange = compare;
+
+  function compareButton(row, query) {
+    const button = make("button", "wsCompare", icon("file-diff"));
+    button.type = "button";
+    button.title = "Сравнить " + (row.files.length === 1 ? row.files[0] : row.title);
+    button.setAttribute("aria-label", button.title);
+    button.onclick = () => {
+      closeDiff();
+      selection = { button, query };
+      button.setAttribute("aria-pressed", "true");
+      for (const path of row.files) files.add(new Option(path, path));
+      files.value = row.files.find(path => path.toLowerCase().endsWith(".bsl")) || row.files[0];
+      preview.hidden = false;
+      void compare();
+    };
+    return button;
+  }
+
   async function request(query) {
     const response = await fetch("/api/base-status/changes?" + new URLSearchParams(query));
     const data = await response.json();
@@ -51,7 +141,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   }
 
   // Branches collects every expandable row of one list by its key.
-  function branch(key, html, query, branches) {
+  function branch(key, html, query, branches, type) {
     const details = make("details", "", "<summary>" + html + "</summary>");
     const list = make("ul", "wsRows"), more = make("button", "wsMore");
     let loaded = 0, total, busy = false;
@@ -63,9 +153,9 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
 
     async function append(limit) {
       const page = await request({ ...query, offset: loaded, limit });
-      const rows = page.rows.map((row) => child(row, key, query, branches));
+      const rows = page.rows.map((row) => child(row, key, query, branches, type));
       if (total === undefined && attributes[page.attributes])
-        details.insertBefore(make("p", "", attributes[page.attributes]), list);
+        details.firstChild.querySelector(".wsName").title += "\n" + attributes[page.attributes];
       const focused = document.activeElement === more;
       list.append(...rows);
       loaded += rows.length;
@@ -109,14 +199,19 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     });
     return details;
   }
-  function child(row, parent, query, branches) {
+  function child(row, parent, query, branches, type) {
     const item = make("li", "");
     // Части показываем только у изменённого объекта, новый и удалённый - одна строка.
     if (row.id && row.change === "changed")
-      item.append(branch(parent + "|" + row.id, line(row), { ...query, object: row.id }, branches));
+      item.append(branch(parent + "|" + row.id, line(row, type), { ...query, object: row.id }, branches));
     else {
-      item.innerHTML = line(row);
+      item.innerHTML = line(row, type);
       item.dataset.key = parent + "|" + (row.id || row.change + " " + row.title);
+      if (row.files?.length) {
+        const button = compareButton(row, query);
+        item.firstChild.insertBefore(button, item.querySelector(".wsChange"));
+        item.querySelector(".wsName").onclick = () => button.click();
+      }
     }
     return item;
   }
@@ -130,7 +225,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   function replace(host, change) {
     const area = $("wsFields"), { top, bottom } = area.getBoundingClientRect();
     const active = host.contains(document.activeElement) ? document.activeElement : null;
-    const places = [...(active ? [active] : []), ...host.querySelectorAll("section > h3, [data-key], section > :last-child")]
+    const places = [...(active ? [active] : []), ...host.querySelectorAll("[data-key]")]
       .filter((element) => element.checkVisibility())
       .map((element) => ({ element, section: element.closest("section"), box: element.getBoundingClientRect() }))
       .filter(({ box }) => box.bottom > top && box.top < bottom);
@@ -160,17 +255,23 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
       places[0]?.element === active);
   }
 
-  function show({ children: [heading, shares, , , texts], group: { item, title, details } }) {
-    heading.textContent = title;
-    shares.innerHTML = item.kinds ? bar(item.counts) : "";
-    texts.innerHTML = details;
+  function show(section) {
+    const { item, title, hint, type } = section.group;
+    const root = section.firstChild, header = root.firstChild;
+    const changed = item.state === "changed";
+    header.innerHTML = name(type, title, title + "\n" + hint) + (changed ? counts(item.counts) :
+      item.state === "unknown" ? forecast(false, hint) : '<span class="wsClean" title="Нет изменений">' + icon("check") + '</span>');
+    if (!changed) root.open = false;
+    else if (!root.classList.contains("hasChanges")) root.open = true;
+    root.classList.toggle("hasChanges", changed);
+    header.tabIndex = changed ? 0 : -1;
   }
   const opened = (tree) => new Map([...tree.querySelectorAll("details[open]")]
     .map((node) => [node.firstChild.dataset.key, +node.dataset.loaded || 0]));
 
   // Shows the group at once or after its rows are loaded. A section has one pending list, the last one asked for.
   async function draw(section, app, group) {
-    const { item } = group, [, , notice, tree] = section.children;
+    const { item } = group, [, notice, tree] = section.firstChild.children;
     section.group = group;
     if (section.version === item.version) {
       section.pending = null;
@@ -180,7 +281,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     const pending = section.pending = { version: item.version };
     const branches = new Map();
     const query = { id: app.id, group: item.project, version: item.version };
-    const rows = (item.kinds || []).map((kind) => branch(kind.kind, kindLine(kind), { ...query, kind: kind.kind }, branches));
+    const rows = (item.kinds || []).map((kind) => branch(kind.kind, kindLine(kind), { ...query, kind: kind.kind }, branches, kind.type));
     // Прежний список остаётся целым. Пока новый загружается, в прежнем могли раскрыть или загрузить что-то ещё.
     const next = () => [...opened(tree)].find(([key, count]) => branches.get(key)?.lacks(count));
     try {
@@ -208,17 +309,21 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   }
 
   function update(host, app, groups) {
+    if (selection && !groups.some(({item}) => item.project === selection.query.group &&
+        item.version === selection.query.version && selection.query.id === app.id)) closeDiff();
     const sections = new Map([...host.children].map((section) => [section.dataset.project, section]));
     for (const group of groups) {
       const id = group.item.project;
       let section = sections.get(id);
       sections.delete(id);
       if (!section) {
-        section = make("section", "", '<h3></h3><div></div><p class="wsRecalculated" role="status"></p>' +
-          '<div class="wsChanges"></div><div></div>');
+        section = make("section", "", '<details class="wsProject"><summary data-key="project"></summary>' +
+          '<div class="wsRecalculated" role="status"></div><div class="wsChanges"></div></details>');
         section.dataset.project = id;
-        section.firstChild.id = "wsChanges-" + id;
-        section.setAttribute("aria-labelledby", section.firstChild.id);
+        const header = section.firstChild.firstChild;
+        header.id = "wsChanges-" + id;
+        header.onclick = event => { if (section.group.item.state !== "changed") event.preventDefault(); };
+        section.setAttribute("aria-labelledby", header.id);
         host.append(section);
       }
       void draw(section, app, group).then(done);

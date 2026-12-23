@@ -15,7 +15,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from event_log import EventLog
 from incremental import VersionIndex, zip_steps
-from incoming import selection
+from incoming import selected_files, selection
 from infobase_sync import Update
 from metadata_merge import Comparison
 from platform1c import Platform, batch
@@ -436,9 +436,25 @@ class Incremental(unittest.TestCase):
         session.invalidate_generation("First")
         self.assertEqual(session.generations, {"": "d" * 40, "Second": "c"})
 
+    def test_designer_nested_generation_after_apply(self):
+        agent = PlatformSession.__new__(PlatformSession)
+        agent.alive = lambda: True
+        agent.transport = Mock()
+        for values, expected in [(["a" * 40], "a" * 40), ([], None), (["bad"], None),
+                                 (["a" * 40, "b" * 40], None)]:
+            agent.generations = {"Example": "c" * 40}
+            body = [{"type": "dbstru", "body": "d" * 40}]
+            body.extend({"type": "generation-id", "body": value} for value in values)
+            agent.transport.request.return_value = [{"type": "success", "body": body}]
+            agent.execute(["/UpdateDBCfg", "-Extension", "Example"])
+            self.assertEqual(agent.generations.get("Example"), expected)
+        agent.transport.request.return_value = [{"type": "success", "body": "e" * 40}]
+        agent.execute(["/UpdateDBCfg"])
+        self.assertEqual(agent.generations[""], "e" * 40)
+
     def test_ibsrv_retains_returned_index_for_external_edit(self):
         first = self.sync_fixture()
-        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+        agent = SimpleNamespace(autonomous=True, label="ibsrv", generations={})
 
         def job():
             return Update(self.workspace, self.app, self.projects, first.body)
@@ -462,6 +478,7 @@ class Incremental(unittest.TestCase):
                 (candidate / "ConfigDumpInfo.xml").write_text(self.index.text.replace("v2", token), encoding="utf8")
                 self.assertNotEqual(update.saved("")["generationId"], token * 40)
                 generation.return_value = token * 40
+                agent.generations[""] = token * 40
                 update.after(self.folder, update.base, self.activity)
                 saved = update.saved("")
                 self.assertEqual(saved["generationId"], token * 40)
@@ -495,7 +512,8 @@ class Incremental(unittest.TestCase):
         update = self.sync_fixture()
         update.source_uuids[""] = "cfg"
         update.record("", None)
-        self.enterContext(patch("platform_execution.active_session", return_value=SimpleNamespace(autonomous=True, label="ibsrv")))
+        self.agent = SimpleNamespace(autonomous=True, label="ibsrv", generations={})
+        self.enterContext(patch("platform_execution.active_session", return_value=self.agent))
         self.generation = self.enterContext(patch("infobase_sync.generation_id", return_value="a" * 40))
         self.read_index = self.enterContext(patch.object(update, "read_index", return_value=self.index))
         return update
@@ -542,21 +560,21 @@ class Incremental(unittest.TestCase):
             update.after(self.folder, update.base, self.activity)
         self.assertEqual(update.state_file("").read_bytes(), original)
 
-    def test_ibsrv_unmodified_seed_is_not_accepted_on_external_difference(self):
+    def test_designer_success_does_not_recheck_generation_or_unchanged_index(self):
         update = self.sync_fixture()
-        original = update.state_file("").read_bytes()
-        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+        agent = SimpleNamespace(autonomous=False, label="Designer", base=update.base, generations={"": "b" * 40})
         (self.root / MODULE).write_bytes(b"// changed")
         with patch("platform_execution.active_session", return_value=agent), \
                 patch("infobase_sync.generation_id", return_value="a" * 40) as generation, \
-                patch("infobase_sync.configuration_changes", return_value="Modified: Catalog.Тест.ObjectModule"):
+                patch("infobase_sync.configuration_changes", side_effect=AssertionError("unexpected changes query")), \
+                patch.object(VersionIndex, "verify_partial", side_effect=AssertionError("unexpected XML check")):
             self.assertIsNone(update.before(self.folder, update.base, self.activity))
             update.prepare([("", self.root)], self.folder, self.activity)
             (update.load_indexes[""] / "ConfigDumpInfo.xml").write_text(self.index.text, "utf8")
-            generation.return_value = "b" * 40
-            with self.assertRaisesRegex(ValueError, "не обновил индекс"):
-                update.after(self.folder, update.base, self.activity)
-        self.assertEqual(update.state_file("").read_bytes(), original)
+            generation.reset_mock()
+            update.after(self.folder, update.base, self.activity)
+            generation.assert_not_called()
+        self.assertEqual(update.saved("")["generationId"], "b" * 40)
 
     def test_ibsrv_legacy_external_edit_needs_only_one_full_export(self):
         update = self.generation_fixture()
@@ -639,6 +657,70 @@ class Incremental(unittest.TestCase):
             change.side_effect = PlatformFailure("restore", "Требуется экспортировать конфигурацию полностью.")
             self.assertIs(update.read_delta(*args), self.index)
             full.assert_called_once()
+
+    def test_incoming_single_xml_requires_owner_and_file(self):
+        self.sync_fixture()
+        for kind, name, slot, directory in [
+            ("Document", "Заказ", "AdditionalIndexes", "Documents"),
+            ("Role", "Чтение", "Rights", "Roles"),
+            ("Catalog", "Товары", "Predefined", "Catalogs"),
+        ]:
+            with self.subTest(slot=slot):
+                owner = f"{kind}.{name}"
+                path = f"{directory}/{name}/Ext/{slot}.xml"
+                entry = (f'<Metadata name="{owner}" id="owner" configVersion="a"/>'
+                         f'<Metadata name="{owner}.{slot}" id="resource" configVersion="b"/>')
+                previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+                current = VersionIndex(previous.text.replace('configVersion="b"', 'configVersion="c"'))
+                self.assertIsNone(selected_files(self.root, previous, current))
+                (self.root / path).parent.mkdir(parents=True)
+                (self.root / path).write_bytes(b"<Resource/>")
+                self.assertEqual(selected_files(self.root, previous, current), {path})
+                self.assertIn(owner, selection(previous, current).objects)
+                current.descriptors.clear()
+                self.assertIsNone(selected_files(self.root, previous, current))
+
+    def test_incoming_compound_resource_cannot_use_xml_alone(self):
+        self.sync_fixture()
+        entry = '<Metadata name="Catalog.Тест.Help" id="help" configVersion="a"/>'
+        current = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+        (self.root / "Catalogs/Тест/Ext/Help.xml").write_bytes(b"<Help/>")
+        self.assertIsNone(selected_files(self.root, self.index, current))
+
+    def test_incoming_indexes_and_form_use_existing_delta(self):
+        update = self.sync_fixture()
+        form = "Catalogs/Тест/Forms/Элемент"
+        module = form + "/Ext/Form/Module.bsl"
+        indexes = "Catalogs/Тест/Ext/AdditionalIndexes.xml"
+        files = {DESCRIPTOR: XML, form + ".xml": "<Form/>", form + "/Ext/Form.xml": "<Form/>", module: "// old"}
+        for rel, text in files.items():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text(text, encoding="utf8")
+        entries = ('<Metadata name="Catalog.Тест.Form.Элемент" id="form" configVersion="v1"/>'
+                   '<Metadata name="Catalog.Тест.Form.Элемент.Form" id="form.0" configVersion="v1"/>')
+        previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entries + "</ConfigVersions>"))
+        update.record("", previous)
+        entry = '<Metadata name="Catalog.Тест.AdditionalIndexes" id="object.1d" configVersion="v3"/>'
+        changed = previous.text.replace("v1", "v3")
+        current = VersionIndex(changed.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+        self.assertEqual(len(previous.differences(current)), 4)
+
+        def export_delta(folder, base, output, name, baseline, callback):
+            for rel, text in files.items():
+                (output / rel).parent.mkdir(parents=True, exist_ok=True)
+                (output / rel).write_text("// new" if rel == module else text, encoding="utf8")
+            self.assertIsNone(selected_files(output, previous, current))
+            (output / indexes).parent.mkdir(parents=True)
+            (output / indexes).write_bytes(b"<AdditionalIndexes/>")
+            (output / "ConfigDumpInfo.xml").write_text(current.text, encoding="utf8")
+
+        with patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.export_delta", side_effect=export_delta), \
+                patch("infobase_sync.export", side_effect=AssertionError("unexpected full export")), \
+                closing(update.before(self.folder, update.base, self.activity)) as review:
+            self.assertEqual({(row["file"], row["origin"]) for row in review.rows},
+                             {(indexes, "База"), (module, "База")})
+            self.assertFalse((self.root / indexes).exists())
 
     def test_selective_receive_and_conflict(self):
         update = self.sync_fixture()
@@ -836,11 +918,26 @@ class Incremental(unittest.TestCase):
         self.assertIn("полная загрузка · удалён файл " + MODULE, title)
         self.assertNotIn(str(self.root), title)
 
-    def test_structural_changes_require_full_zip(self):
+    def test_attribute_changes_only_need_owner(self):
+        start = XML.index("<Attribute ")
+        end = XML.index("</Attribute>") + len("</Attribute>")
+        attr = XML[start:end]
+        for source in [
+            XML.replace("Поле", "Новое"),
+            XML.replace(attr, ""),
+            XML.replace(attr, attr + attr.replace("child", "extra").replace("Поле", "Новое")),
+        ]:
+            with self.subTest(source=source):
+                (self.root / DESCRIPTOR).write_text(source, encoding="utf-8")
+                plan = self.index.plan(self.root, {DESCRIPTOR: "old"}, {DESCRIPTOR: "new"})
+                self.assertEqual(plan.files, [DESCRIPTOR])
+                self.assertFalse(plan.dependencies)
+
+    def test_unconfirmed_owner_and_unsupported_structure_require_full_zip(self):
         previous = {DESCRIPTOR: "old"}
         current = {DESCRIPTOR: "new"}
         self.assertEqual(self.index.partial(self.root, previous, current).files, [DESCRIPTOR])
-        for before, after in [('uuid="child"', 'uuid="other"'), ("Поле", "Другое"), ("Тест", "Пример")]:
+        for before, after in [('uuid="object"', 'uuid="other"'), ("Attribute", "Dimension"), ("Тест", "Пример")]:
             (self.root / DESCRIPTOR).write_text(XML.replace(before, after), encoding="utf-8")
             self.assertIsNone(self.index.partial(self.root, previous, current))
         self.assertIsNone(self.index.partial(self.root, previous, {}))
@@ -907,13 +1004,27 @@ class Incremental(unittest.TestCase):
             (self.root / rel).write_text(body, encoding="utf-8")
         hashes = {rel: sha256((self.root / rel).read_bytes()).hexdigest()
                   for rel in (DESCRIPTOR, template, form, layout, extra, MODULE)}
-        plan = self.index.partial(self.root, {**hashes, DESCRIPTOR: "old"}, hashes)
-        self.assertEqual(plan.files, [DESCRIPTOR])
-        self.assertEqual(plan.dependencies, {template, form})
+        single = self.index.partial(self.root, {**hashes, DESCRIPTOR: "old"}, hashes)
+        self.assertEqual(single.files, [DESCRIPTOR])
+        self.assertFalse(single.dependencies)
         module_only = self.index.partial(self.root, {**hashes, MODULE: "old"}, hashes)
         self.assertEqual(module_only.files, [MODULE])
         self.assertFalse(module_only.dependencies)
-        expected = {DESCRIPTOR, template, form}
+        config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
+        before = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
+        extra_object = "Catalogs/Второй.xml"
+        (self.root / extra_object).write_text(XML.replace("Тест", "Второй").replace("object", "new")
+                                             .replace("child", "second"), encoding="utf-8")
+        (self.root / "Configuration.xml").write_text(
+            '<MetaDataObject><Configuration uuid="cfg"><Properties><Name>Демо</Name></Properties>'
+            '<ChildObjects><Catalog>Тест</Catalog><Catalog>Второй</Catalog></ChildObjects></Configuration>'
+            '</MetaDataObject>', encoding="utf-8")
+        previous = {**hashes, DESCRIPTOR: "old", "Configuration.xml": "old"}
+        for rel in ["Configuration.xml", extra_object]:
+            hashes[rel] = sha256((self.root / rel).read_bytes()).hexdigest()
+        plan = before.partial(self.root, previous, hashes)
+        self.assertEqual(plan.dependencies, {template, form})
+        expected = {DESCRIPTOR, template, form, "Configuration.xml", extra_object}
         for mode in ("agent", "designer", "ibcmd"):
             archive = self.folder / (mode + ".zip")
             steps = zip_steps(self.root, "Добавка", "Добавка", plan, hashes, mode == "ibcmd",
@@ -927,7 +1038,7 @@ class Incremental(unittest.TestCase):
             flags = steps[0][1]
             listing = ([arg for arg in flags if arg.endswith(".xml")] if mode == "ibcmd"
                        else archive.with_suffix(".txt").read_text("utf-8-sig").splitlines())
-            self.assertEqual(listing, [DESCRIPTOR])
+            self.assertCountEqual(listing, [DESCRIPTOR, "Configuration.xml", extra_object])
         with self.assertRaisesRegex(ValueError, "Печать.xml"):
             zip_steps(self.root, "", "cf", plan, {k: v for k, v in hashes.items() if k != template},
                       False, self.folder / "missing.zip", self.activity)

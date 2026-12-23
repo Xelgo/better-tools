@@ -8,6 +8,13 @@ from merge_support import RULES
 from storage import checked
 
 
+# Help, pictures, templates and WS definitions can have unversioned companion files.
+SINGLE_XML = {
+    "AdditionalIndexes", "CommandInterface", "Content", "Flowchart", "Predefined",
+    "Rights", "Schedule", "Style",
+}
+
+
 @dataclass
 class Selection:
     objects: list[str]
@@ -38,6 +45,11 @@ def selection(previous, current):
         elif uid in paths:
             files.add(paths[uid])
             objects.add(name)
+        elif len(parts) == 3 and parts[2] in SINGLE_XML:
+            base = f"{plural(parts[0])}/{parts[1]}"
+            if base + ".xml" not in current.descriptors:
+                return None
+            files.add(f"{base}/Ext/{parts[2]}.xml")
         elif len(parts) in (4, 5) and parts[2] == "Form" and (len(parts) == 4 or parts[4] == "Form"):
             form = f"{plural(parts[0])}/{parts[1]}/Forms/{parts[3]}"
             objects.add(".".join(parts[:4]))

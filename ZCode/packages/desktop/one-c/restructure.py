@@ -146,7 +146,7 @@ def changes(*args):
 
 def differences(kind, old, new, extension=False, names=None):
     """Verdict, wording and place of every difference. The place is None for the object itself, otherwise the title
-    of its part and what happened to it. One side is None for a borrowed object that appears or disappears.
+    of its part, what happened to it and its metadata kind. One side is None for a borrowed object that appears or disappears.
 
     Names map the kind and the previous name of every renamed object to its new name.
     """
@@ -182,7 +182,7 @@ def differences(kind, old, new, extension=False, names=None):
     for uid in [*after, *(key for key in before if key not in after)]:
         a, b = before.get(uid), after.get(uid)
         if a and b:
-            place = title(b, after, 2), "changed"
+            place = title(b, after, 2), "changed", b["tag"]
             yield from compare(a["properties"], b["properties"], " " + title(b, after, 3), place,
                                b["tag"], kind, bool(b["owner"]))
             if a["owner"] != b["owner"]:
@@ -192,7 +192,7 @@ def differences(kind, old, new, extension=False, names=None):
         owner = nodes.get(node["owner"])
         if owner and (node["owner"] in before) != (node["owner"] in after) and not borrowed(owner):
             continue
-        place = title(node, nodes, 2), "added" if b else "deleted"
+        place = title(node, nodes, 2), "added" if b else "deleted", node["tag"]
         if borrowed(node):
             if node["properties"].get("Type"):
                 yield property_rule(kind, "Type"), PHRASES["Type"] + " " + title(node, nodes, 3), place

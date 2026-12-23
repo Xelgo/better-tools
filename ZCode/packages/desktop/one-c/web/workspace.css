@@ -494,6 +494,47 @@ footer:has(.error) {
   font-size: var(--control);
   padding: 6px 11px;
 }
+#context .treeOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  max-height: calc(100vh - 24px);
+  max-width: calc(100vw - 24px);
+}
+#context .treeOptions[role="menu"] {
+  position: fixed;
+  z-index: 1;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px #13223d29;
+}
+#context .treeOptions hr {
+  height: 1px;
+  background: var(--line);
+  border: none;
+  flex: none;
+  width: calc(100% - 30px);
+  margin: 2px 0 2px 26px;
+}
+#context .treeOptions button {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+#context .treeOptions button:is(:hover:enabled,:focus-visible,[aria-expanded="true"]) {
+  background: var(--hover);
+}
+#context .treeOptions button:disabled { color: var(--muted); opacity: .65; }
+#context .treeOptions button.defaultAction { font-weight: 600; }
+#context .treeOptions button i { width: 16px; }
+#context .treeOptions button .submenuArrow { margin-left: auto; }
 #context button small, #wsMenu button small {
   margin-left: auto;
   padding-left: 16px;

@@ -71,14 +71,17 @@ def stamp(info):
 
 
 class Target:
-    def __init__(self, dump, rel, raw, edit, data, mode):
+    def __init__(self, dump, rel, raw, edit, data, mode, *, search=False):
         ref = edit.get("ref")
         nodes = inspect_xml(raw)["nodes"]
         data.annotate(nodes, mode)
         by_id = {n["id"]: n for n in nodes}
         node = by_id.get(ref)
-        if not node or node["kind"] != "Attribute" or not node["support"] or not mode:
-            raise ValueError("Выберите изменяемый реквизит объекта")
+        if not node or node["kind"] not in ("Attribute", "TabularSection") or not node.get("parent"):
+            raise ValueError("Выберите реквизит или табличную часть")
+        if not search and (not mode or not node["support"] or any(
+                not child["support"] and child["id"].startswith(ref + ".") for child in nodes)):
+            raise ValueError("Изменение элемента запрещено правилами поддержки")
         root = nodes[0]
         parent = by_id[node["parent"]]
         if root["kind"] == "Form" or (parent is not root and parent["kind"] != "TabularSection"):
@@ -89,7 +92,7 @@ class Target:
         self.fqn = root["kind"] + "." + self.owner + "."
         if self.table:
             self.fqn += "TabularSection." + self.table
-        self.fqn += "Attribute." + self.name
+        self.fqn += node["kind"] + "." + self.name
         orders = edit.get("orders", {})
         changes = edit.get("changes", {})
         if orders or changes:
@@ -99,7 +102,7 @@ class Target:
         element = xml(raw)
         for index in ref.split(".")[1:]:
             element = element[int(index)]
-        if element.tag != "Attribute" or element.findtext("Properties/Name") != self.name:
+        if element.tag != node["kind"] or element.findtext("Properties/Name") != self.name:
             raise ValueError("Реквизит изменился. Повторите проверку.")
         self.uid = element.get("uuid", "")
         self.needle = self.name.encode().translate(_FOLD) if re.fullmatch("[А-Яа-яЁёA-Za-z_0-9]+", self.name) else b""
@@ -227,7 +230,10 @@ def review(dump, body, project, object_target=None):
         mode, _ = dump.permission(rel, raw, data)
         if body.get("structure"):
             raw = project(dump, raw, body["structure"], data, mode, rel)
-        target = (object_target or Target)(dump, rel, raw, body, data, mode)
+        search = body.get("searchOnly") is True
+        target = (object_target or Target)(dump, rel, raw, body, data, mode, search=search)
+        if search:
+            target.key = b"search-only:" + target.key
         report = target.scan(dump)
         rows = [row for group in report["matches"].values() for row in group]
         for draft in body.get("drafts", []):

@@ -17,7 +17,7 @@ import base_changes
 import check_forms
 from base_changes import MAX_PAGE, PAGE, ChangeList
 from check_forms import descriptor as metadata, expect, sync_playwright
-from storage import root_key
+from storage import root_key, source_version, workspace_scope
 from test_restructure import ADOPTED, CATALOG, STRING, member
 
 KINDS = ("added", "changed", "deleted")
@@ -274,6 +274,107 @@ class DiagramTest(unittest.TestCase):
         self.assertEqual(self.page(second, group, kind="CommonModules"), dict(outdated=True))
         self.assertEqual(group["project"], extension)
 
+    def test_local_diff_by_application(self):
+        rel = "Catalogs/Товары/Ext/ObjectModule.bsl"
+        source = self.root / rel
+        for area in (None, self.outside):
+            with self.subTest(outside=bool(area)):
+                write(self.root, rel, "// первая\r\n")
+                ws, first = self.pair(area)
+                second = self.bind(ws, "Second")
+                self.synchronize(ws, second)
+                self.check(ws, second)
+                self.wait(ws, second, "none")
+                project = ws.state["projects"][0]["id"]
+
+                def edit(value):
+                    with workspace_scope(ws):
+                        app.save(ws.resolve(rel)[0], dict(path=rel, revision=app.revision(source.read_bytes()), text=value))
+
+                def version(key):
+                    return self.wait(ws, key, "pending")["groups"][0]["version"]
+
+                def diff(key, rev):
+                    return ws.base_status.difference(key, project, rev, rel)
+
+                edit("// вторая\n")
+                before = version(first)
+                self.assertEqual(diff(first, before)["left"].strip(), "// первая")
+                edit("// третья\n")
+                self.until(lambda: version(first) != before)
+                self.assertEqual(len(list((ws.runtime / "sync/originals").glob("*/*"))), 1)
+                self.assertTrue(diff(first, before)["outdated"])
+                self.assertEqual(diff(first, version(first))["left"].strip(), "// первая")
+                self.synchronize(ws, first)
+                self.check(ws, first)
+                self.wait(ws, first, "none")
+                edit("// четвёртая\n")
+                self.assertEqual(diff(first, version(first))["left"].strip(), "// третья")
+                self.assertEqual(diff(second, version(second))["left"].strip(), "// первая")
+                with self.assertRaises(ValueError):
+                    ws.base_status.difference(first, project, version(first), "../Configuration.xml")
+                ws.close()
+                ws = self.open(area)
+                self.assertEqual(diff(first, version(first))["right"].strip(), "// четвёртая")
+                self.assertEqual(diff(second, version(second))["left"].strip(), "// первая")
+                self.assertFalse((self.root / ".build").exists())
+                ws.close()
+
+    def test_form_module_diff_and_missing_source(self):
+        rel = "Catalogs/Товары/Forms/Карточка/Ext/Form/Module.bsl"
+        write(self.root, rel, "// первая")
+        ws, key = self.pair(self.outside)
+        project = ws.state["projects"][0]["id"]
+        path = self.root / rel
+        original = path.read_bytes()
+        with workspace_scope(ws):
+            app.save(ws.resolve(rel)[0], dict(path=rel, revision=app.revision(original), text="// новая"))
+        group, = self.wait(ws, key, "pending")["groups"]
+        version = group["version"]
+        row, = ws.base_status.changes(key, project, version, "Catalogs", CATALOG, 0, 10)["rows"]
+        self.assertEqual(row["files"], [rel])
+        self.assertEqual(row["type"], "Form")
+        def difference():
+            return ws.base_status.difference(key, project, version, rel)
+        self.assertEqual(difference(), dict(left="// первая", right="// новая"))
+        file = source_version(ws, app.revision(original))
+        file.write_bytes(b"wrong")
+        self.assertIn("unavailable", difference())
+        file.unlink()
+        self.assertIn("unavailable", difference())
+        write(self.root, rel, "// внешняя")
+        self.assertTrue(difference()["outdated"])
+        with workspace_scope(ws):
+            app.save(ws.resolve(rel)[0], dict(path=rel, revision=app.revision(path.read_bytes()), text="// ещё одна"))
+        self.until(lambda: self.wait(ws, key, "pending")["groups"][0]["version"] != version)
+        self.assertFalse(file.exists())
+        self.assertFalse((self.root / ".metadata").exists())
+
+    def test_module_diff_in_tree(self):
+        ws, key = self.pair(self.outside)
+        rel = "CommonModules/Расчёт/Ext/Module.bsl"
+        write(self.root, "CommonModules/Расчёт.xml", metadata("CommonModule", "Расчёт"))
+        write(self.root, rel, "// исходник")
+        self.synchronize(ws, key)
+        self.check(ws, key)
+        self.wait(ws, key, "none")
+        with workspace_scope(ws):
+            dump = ws.resolve(rel)[0]
+            app.save(dump, dict(path=rel, revision=app.revision(dump.path(rel).read_bytes()), text="// новая версия"))
+        self.wait(ws, key, "pending")
+        self.serve(ws)
+        with self.browser() as page:
+            page.locator("#wsApps .wsBase").click()
+            for title in ("Общие модули", "Расчёт"):
+                self.summary(page, title).click()
+            page.get_by_role("button", name="Сравнить " + rel).click()
+            view = page.locator("#wsSourceDiff")
+            expect(view.locator(".original .view-lines")).to_contain_text("исходник")
+            expect(view.locator(".modified .view-lines")).to_contain_text("новая")
+            page.locator("#wsCloseDiff").click()
+            expect(view).to_be_hidden()
+            expect(self.line(page, "Модуль").last).to_be_visible()
+
     @contextmanager
     def browser(self):
         with sync_playwright() as pw:
@@ -451,18 +552,19 @@ class DiagramTest(unittest.TestCase):
         badge.focus()
         page.keyboard.press("Enter")
         expect(dialog.locator("dd")).to_have_text(["450", "2", "1"])
-        shares = dialog.locator(".wsShares > div")
-        expect(shares).to_have_count(3)
-        self.assertEqual(shares.evaluate_all("items => items.map((el) => el.dataset.change + el.style.flexGrow)"),
-                         ["added450", "changed2", "deleted1"])
-        self.assertIn("gradient", shares.last.evaluate("el => getComputedStyle(el).backgroundImage"))
-        self.assertEqual(shares.first.evaluate("el => getComputedStyle(el).backgroundImage"), "none")
+        project = dialog.locator(".wsProject > summary")
+        expect(project.locator("svg.Configuration")).to_be_visible()
+        project.click()
+        expect(dialog.locator(".wsChanges")).to_be_hidden()
+        project.press("Enter")
+        expect(dialog.locator(".wsChanges")).to_be_visible()
         self.assertEqual(requests, [])
 
         # Клавиатура: Enter раскрывает, пробел сворачивает и раскрывает, второй раз строки не запрашиваются.
         tree = dialog.locator(".wsChanges")
         kind = tree.locator("summary").filter(has_text="Константы")
-        expect(kind).to_contain_text("добавлено 450")
+        expect(kind).to_contain_text("450")
+        expect(kind.locator("svg.Constant")).to_be_visible()
         kind.focus()
         page.keyboard.press("Enter")
         constants = tree.locator("details").filter(has=page.locator("summary", has_text="Константы"))
@@ -473,7 +575,8 @@ class DiagramTest(unittest.TestCase):
             page.keyboard.press("Space")
             expect(rows.first).to_be_hidden() if hidden else expect(rows.first).to_be_visible()
         self.assertEqual(len(requests), 1)
-        expect(rows.first).to_have_text("К0000 добавлено Ожидается реструктуризация: новый объект")
+        expect(rows.first.locator(".wsName")).to_have_text("К0000")
+        expect(rows.first.locator(".wsForecast")).to_have_attribute("title", "Ожидается реструктуризация: новый объект")
         expect(more).to_have_text("Показать ещё 200, осталось 250")
         more.focus()
         page.keyboard.press("Enter")
@@ -503,14 +606,17 @@ class DiagramTest(unittest.TestCase):
         product.focus()
         page.keyboard.press("Enter")
         parts = tree.locator("li li")
-        expect(parts.filter(has_text="Форма Карточка добавлено")).to_be_visible()
-        expect(parts.filter(has_text="Реквизит Артикул")).to_contain_text("Ожидается реструктуризация: изменён тип реквизита Артикул")
-        expect(parts.filter(has_text="Предопределённые данные")).to_contain_text("Оценить не удалось: изменены предопределённые")
+        expect(parts.filter(has_text="Форма Карточка").locator("svg.Form")).to_be_visible()
+        field = parts.filter(has_text="Реквизит Артикул")
+        expect(field.locator("svg.Attribute")).to_be_visible()
+        expect(field.locator(".wsForecast")).to_have_attribute("title", "Ожидается реструктуризация: изменён тип реквизита Артикул")
+        expect(parts.filter(has_text="Предопределённые данные").locator(".wsForecast")).to_have_attribute(
+            "title", "Оценить не удалось: изменены предопределённые данные")
         expect(parts.filter(has_text="Реквизит <img src=x onerror=alert(1)>")).to_be_visible()
         expect(dialog.locator("img")).to_have_count(0)
         self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth"))
         self.assertTrue(page.evaluate("$('wsFields').scrollWidth <= $('wsFields').clientWidth"))
-        expect(tree).to_contain_text("Изменения синонимов, комментариев и других свойств")
+        expect(tree).not_to_contain_text("Изменения синонимов")
 
         # Пересчёт без изменений оставляет те же элементы, новый результат строит список заново и говорит об этом.
         expect(product).to_be_focused()

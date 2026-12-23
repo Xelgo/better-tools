@@ -225,6 +225,17 @@ class Update:
         autonomous = execution.ibcmd
         callback = activity.returned if activity else None
         for number, (name, project) in enumerate(self.projects.items()):
+            if after and name in self.load_indexes:
+                # 文件库代理已确认导入和应用，直接使用两个命令的结果，不再访问数据库。
+                if session is None:
+                    raise ValueError("Сеанс загрузки завершён. Повторите сверку базы.")
+                index = VersionIndex.read(self.load_indexes[name])
+                if not index.configuration or index.configuration[0].lower() != self.source_uuids[name]:
+                    raise ValueError("После загрузки агент вернул индекс другой конфигурации · " + project["label"])
+                indexes[name] = index
+                state[name] = index.version
+                self.generations[name] = session.generations.get(name)
+                continue
             label = phase + " · " + project["label"]
             dest = out / f"index-{number}"
             saved = self.baselines.get(name, {})
@@ -243,18 +254,6 @@ class Update:
                     # 旧快照只有代次，调试检查无需为报告变化而先做一次全量导出。
                     state[name] = "changed"
                     continue
-                elif applied and name in self.load_indexes:
-                    # 只有整个计划应用成功后才使用导入命令返回的索引，旧索引不能配上新代次。
-                    if not execution.ibsrv:
-                        raise ValueError("Сеанс загрузки завершён. Повторите сверку базы.")
-                    index = VersionIndex.read(self.load_indexes[name])
-                    if not index.configuration or index.configuration[0].lower() != self.source_uuids[name]:
-                        raise ValueError("После загрузки агент вернул индекс другой конфигурации · " + project["label"])
-                    seed = self.indexes.get(name)
-                    if name in self.partial and seed and index.version == seed.version:
-                        # 若平台没有覆盖输入索引，必须确认它仍与数据库一致，不能仅凭文件存在就发布。
-                        if self.agent_changes(folder, base, out, number, name, label, seed, activity) != "":
-                            raise ValueError("Агент не обновил индекс после загрузки · " + project["label"])
                 elif (execution.ibsrv and previous and previous.version != "empty"
                       and self.mode == "auto" and not after and indexes is not None):
                     changes = self.agent_changes(folder, base, out, number, name, label, previous, activity)
@@ -388,7 +387,7 @@ class Update:
                     continue
                 self.partial[name] = archive
             self.inputs[name] = files
-            if ibsrv:
+            if execution.session and self.base["kind"] == "file":
                 raw = checked(path / "Configuration.xml").read_bytes()
                 cfg = ET.fromstring(raw).find("{*}Configuration")
                 if cfg is None or not cfg.get("uuid") or sha256(raw).hexdigest() != files.get("Configuration.xml"):
@@ -605,7 +604,7 @@ class Update:
                 if state[name] == "missing" or (state[name] == "empty" and
                         (name in self.inputs or indexes[name] is not self.baselines[name].get("index"))):
                     raise ValueError("Платформа не подтвердила обновление конфигурации")
-                if name in self.partial and indexes[name] is not None:
+                if name in self.partial and name not in self.load_indexes and indexes[name] is not None:
                     if self.indexes[name] is not None:
                         self.indexes[name].verify_partial(self.partial[name], indexes[name])
                     else:

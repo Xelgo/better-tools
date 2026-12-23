@@ -12,10 +12,10 @@ from attribute_removal import Target, _FOLD
 from metadata import xml, object_path, LABELS
 from properties import _spans
 from sources import linked
-from storage import checked, move_verified, project_data
+from storage import MAX_DIFF_BYTES, TEXT_SOURCES, checked, move_verified, project_data, remember_source
 
 
-def asset_digest(folder):
+def asset_digest(folder, *, remember_root=None):
     digest = sha256()
     if not folder.exists():
         if folder.is_symlink():
@@ -33,7 +33,12 @@ def asset_digest(folder):
                 if entry.is_dir():
                     queue.append(entry.path)
                 elif entry.is_file() and os.stat(entry.path, follow_symlinks=False).st_nlink == 1:
+                    path = Path(entry.path)
                     with open(entry.path, "rb") as stream:
+                        if remember_root and path.suffix.lower() in TEXT_SOURCES:
+                            content = stream.read(MAX_DIFF_BYTES + 1)
+                            digest.update(content)
+                            remember_source(remember_root, path, content)
                         while block := stream.read(1024 * 1024):
                             digest.update(block)
                 else:
@@ -42,10 +47,10 @@ def asset_digest(folder):
 
 
 class ObjectTarget(Target):
-    def __init__(self, dump, rel, raw, edit, data, mode):
+    def __init__(self, dump, rel, raw, edit, data, mode, *, search=False):
         parts = Path(rel).parts
         form = len(parts) >= 4 and parts[-2] == "Forms"
-        if dump.external or (not form and len(parts) != 2) or not mode:
+        if dump.external or (not form and len(parts) != 2) or (not search and not mode):
             raise ValueError("Выберите редактируемый объект конфигурации")
         self.source = rel
         self.path = dump.path(rel)
@@ -76,7 +81,7 @@ class ObjectTarget(Target):
         if (descriptor.tag != "MetaDataObject" or len(descriptor) != 1
                 or self.path != dump.root / rel or self.cfg != dump.root / self.rel
                 or self.path.stat().st_nlink != 1 or self.cfg.stat().st_nlink != 1
-                or not dump.permission(self.rel, self.raw, data)[0]):
+                or (not search and not dump.permission(self.rel, self.raw, data)[0])):
             raise ValueError("Неверный объект или изменение конфигурации запрещено")
         children = cfg.find("ChildObjects")
         refs = [i for i, e in enumerate(children) if e.tag == kind and (e.text or "").strip() == name]
@@ -86,16 +91,16 @@ class ObjectTarget(Target):
         self.span = _spans(self.raw, {ref}, whole=True)[ref]
         self.name = name
         self.uid = obj.get("uuid")
-        if not self.uid or any(not data.mode(el.get("uuid").lower()) for el in obj.iter() if el.get("uuid")):
+        if not search and (not self.uid or any(not data.mode(el.get("uuid").lower()) for el in obj.iter() if el.get("uuid"))):
             raise ValueError("Объект или часть его состава защищены от удаления")
         for key, uid in data.names.items():
-            if key.startswith(self.fqn+".") and not data.mode(uid):
+            if not search and key.startswith(self.fqn+".") and not data.mode(uid):
                 raise ValueError("Недоступно удаление вложенного объекта " + key)
-        self.assets = asset_digest(self.folder)
+        self.assets = b"" if search else asset_digest(self.folder)
         self.key = (str(dump.root) + "\0" + rel + "\0").encode() + sha256(raw).digest() + sha256(self.raw).digest() + self.assets
         self.generated = {e.get("name", "").casefold() for e in obj.findall("InternalInfo/GeneratedType")}
         self.generated.update((kind + suffix + "." + name).casefold() for suffix in ("Ref", "Object", "List", "Manager"))
-        self.ids = {self.uid.lower()}
+        self.ids = {self.uid.lower()} if self.uid else set()
         self.ids.update(e.text.strip().lower() for e in obj.findall("InternalInfo/GeneratedType/TypeId") if e.text)
         self.needle = name.encode().translate(_FOLD) if re.fullmatch("[А-Яа-яЁёA-Za-z_0-9]+", name) else b""
         self.uuid_bytes = [uid.encode().translate(_FOLD) for uid in self.ids]
@@ -186,8 +191,9 @@ def archive(dump, body, commit, conflict, release):
     descriptor.parent.mkdir(parents=True)
     (backup / target.rel).write_bytes(target.raw)
     release()
+    remember_source(dump.root, target.path, raw)
     if (dump.support is not data or checked(target.path).read_bytes() != raw
-            or asset_digest(target.folder) != target.assets or target.cfg.read_bytes() != target.raw):
+            or asset_digest(target.folder, remember_root=dump.root) != target.assets or target.cfg.read_bytes() != target.raw):
         raise conflict("Состав объекта изменился. Повторите проверку.")
     moved = []
     try:

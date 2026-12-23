@@ -198,10 +198,10 @@ window.attributeRemoval = (() => {
       offset + 1 + "–" + (offset + report.results.length) + " из " + report.total;
   }
 
-  function review(t, ref, whole = false) {
+  function review(t, ref, whole = false, search = false) {
     const node = whole ? t.n : t?.byId?.get(ref);
     if (
-      (!whole && (!available(node) || t.mode !== "object" || active !== t)) ||
+      (!whole && (!node || (!search && !available(node) && !(node.kind === "TabularSection" && node.support)) || t.mode !== "object" || active !== t)) ||
       t.saving ||
       t.previewing ||
       dialog.open
@@ -209,10 +209,13 @@ window.attributeRemoval = (() => {
       return;
     const form = whole && isForm(node);
     const extension = form && projects.forPath(node.path)?.project.kind === "extension";
-    $("attributeHeading").textContent = form ? "Удаление формы" : whole
+    const table = node.kind === "TabularSection";
+    confirm.hidden = search;
+    cancel.textContent = search ? "Закрыть" : "Отмена";
+    $("attributeHeading").textContent = search ? "Поиск ссылок на объект" : table ? "Удаление табличной части" : form ? "Удаление формы" : whole
       ? "Удаление объекта конфигурации"
       : "Удаление реквизита";
-    confirm.textContent = form ? "Удалить форму" : whole ? "Удалить объект" : "Удалить реквизит";
+    confirm.textContent = table ? "Удалить табличную часть" : form ? "Удалить форму" : whole ? "Удалить объект" : "Удалить реквизит";
     const serial = ++request;
     const doc = t.doc;
     const parent = t.byId?.get(node.parent);
@@ -240,7 +243,7 @@ window.attributeRemoval = (() => {
     function fail(err) {
       if (serial !== request) return;
       confirm.disabled = true;
-      $("attributeProgress").textContent = "Удаление не выполнено.";
+      $("attributeProgress").textContent = search ? "Поиск не выполнен." : "Удаление не выполнено.";
       error.hidden = false;
       error.textContent = err.message;
     }
@@ -256,6 +259,7 @@ window.attributeRemoval = (() => {
               structure: t.structure,
               changes: step.changes,
               orders: step.orders,
+              searchOnly: search,
               drafts: other,
             };
         const report = await metadataTools.post(whole ? "object-usage" : "attribute-usage", {
@@ -268,8 +272,11 @@ window.attributeRemoval = (() => {
         render(report, offset);
         $("attributeNext").onclick = () => load(offset + limit, report.reviewToken);
         $("attributePrev").onclick = () => load(offset - limit, report.reviewToken);
+        if (search) return;
         warning.hidden = false;
-        warning.textContent = form
+        warning.textContent = table
+          ? "Удалить табличную часть «" + name + "» со всеми реквизитами? Ссылки останутся. Изменение можно отменить до сохранения."
+          : form
           ? "Удалить форму «" + name + "»" + (extension ? " из расширения" : "") + "? " +
             (extension && node.extensionOrigin === "borrowed" ? "Оригинал в основной конфигурации останется без изменений. " : "") +
             "Форма, её модуль, ресурсы и копия описания владельца будут сохранены в архиве Removed рабочей области. Ссылки в других файлах останутся."
@@ -311,9 +318,9 @@ window.attributeRemoval = (() => {
             committing = false;
             close();
             status(
-              "Реквизит «" +
+              (table ? "Табличная часть «" : "Реквизит «") +
                 node.name +
-                "» удалён из черновика · Ctrl+Z — отменить · " + ideSettings.saveHint() + " — сохранить",
+                (table ? "» удалена" : "» удалён") + " из черновика · Ctrl+Z — отменить · " + ideSettings.saveHint() + " — сохранить",
             );
           } catch (err) {
             fail(err);
@@ -329,22 +336,22 @@ window.attributeRemoval = (() => {
     load().catch(fail);
   }
 
-  async function fromTree(n) {
-    if (object(n) || formAction(n)) {
+  async function fromTree(n, search = false) {
+    if (object(n) || formAction(n) || search && n.top) {
       try {
-        checkClean(n);
+        if (!search) checkClean(n);
         const doc = await api("document", n.path);
-        review({ n, path: n.path, revision: doc.revision }, null, true);
+        review({ n, path: n.path, revision: doc.revision }, null, true, search);
       } catch (err) {
         status(err.message, true);
       }
       return;
     }
-    if (!available(n)) return;
+    if (!search && !available(n) && !(n.kind === "TabularSection" && n.support)) return;
     const owner = pathOf(n).find((p) => p.path === n.owner);
     if (!owner) return;
     await show(owner, "object", false, n.ref);
-    if (active?.n === owner && active.byId?.get(n.ref)?.name === n.label) review(active, n.ref);
+    if (active?.n === owner && active.byId?.get(n.ref)?.name === n.label) review(active, n.ref, false, search);
   }
   button.onclick = () => review(active, active.ref);
   $("outline").addEventListener("keydown", (e) => {
@@ -373,5 +380,5 @@ window.attributeRemoval = (() => {
     menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + "px";
     menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + "px";
   });
-  return { toolbar, fromTree, available, object, formAction };
+  return { toolbar, fromTree, available, object, formAction, references: n => fromTree(n, true) };
 })();

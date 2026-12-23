@@ -8,7 +8,7 @@ from storage import checked, write_json
 
 CLIENTS = ("thin", "managed", "ordinary", "attach")
 AUTH = ("application", "prompt", "named")
-SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9])")
+SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]|Insert|Delete|Enter|ArrowUp|ArrowDown)")
 
 
 def validate_profile(profile):
@@ -43,14 +43,20 @@ def validate(data):
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
     if not isinstance(bindings, dict) or len(bindings) > 128:
         raise ValueError("Проверьте список команд")
-    assigned = set()
+    assigned = {}
     for command, key in bindings.items():
         if not re.fullmatch(r"[a-zA-Z]\w{0,63}", command) or not isinstance(key, str):
             raise ValueError("Проверьте команду и сочетание клавиш")
         if key:
-            if not SHORTCUT.fullmatch(key) or key in assigned or not re.search(r"F\d+$|Ctrl\+|Alt\+|Meta\+", key):
+            tree = command.startswith("tree")
+            scope = "tree" if tree else "editor" if command in ("point", "watch") else "global"
+            scopes = assigned.setdefault(key, set())
+            named = key.split("+")[-1] in ("Insert", "Delete", "Enter", "ArrowUp", "ArrowDown")
+            if (not SHORTCUT.fullmatch(key) or (named and not tree)
+                    or not re.search(r"F\d+$|Ctrl\+|Alt\+|Meta\+|Insert$|Delete$", key)
+                    or scope in scopes or "global" in scopes or (scope == "global" and scopes)):
                 raise ValueError("Проверьте сочетания клавиш и повторы")
-            assigned.add(key)
+            scopes.add(scope)
     if not isinstance(profiles, list) or len(profiles) > 64 or type(selected) is not int or not (
         0 <= selected < max(1, len(profiles))
     ):
