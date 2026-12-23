@@ -1,16 +1,16 @@
-"""Exercise editing with Edge on an isolated subset of the user's 1C export."""
+"""Exercise editing with Edge on an isolated subset of the given 1C dump or of a synthetic one."""
 from pathlib import Path
 from check_forms import name, descriptor, write
 from metadata import xml as read_xml
 import os, shutil, subprocess, sys, tempfile
 sys.path.insert(0, '.tools')
 from playwright.sync_api import sync_playwright, expect
+from clean_dump import dump, launch
 
-source = Path(sys.argv[1] if len(sys.argv)>1 else r'E:\ForZCode\cf')
 reader = Path('ZCode/packages/desktop/one-c/app.py')
 
 def exercise(pw, root, url):
-    browser = pw.chromium.launch(channel='msedge', headless=True)
+    browser = launch(pw, headless=True)
     page = browser.new_page(viewport={'width':1480,'height':920})
     errors = []
     page.on('pageerror',lambda e: errors.append(e.stack or str(e)))
@@ -220,8 +220,8 @@ def exercise(pw, root, url):
     assert 'Тестовое поле' in form.read_text(encoding='utf-8-sig')
     expect(page.locator('#preview .controlSelected').first).to_contain_text('Тестовое поле')
     page.locator('#outline [data-ref="0"]').first.click()
-    page.locator(f'#palette [data-key="OnCreateAtServer"] button[title*="{handler}"]').click()
-    page.wait_for_function("h=>editor.getModel().getLineContent(editor.getPosition().lineNumber).includes(h)", arg=handler)
+    page.locator(f'#palette [data-key="OnCreateAtServer"] button.openEvent[title*="{handler}"]').click()
+    page.wait_for_function("h=>editor.getModel()?.getLineContent(editor.getPosition().lineNumber).includes(h)", arg=handler)
     expect(page.locator('.tab.active')).to_contain_text(form_name)
     expect(page.locator('#formModule')).to_have_attribute('aria-selected','true')
     page.keyboard.press('Control+Home')
@@ -269,6 +269,7 @@ def exercise(pw, root, url):
     print('Editing OK')
 
 with tempfile.TemporaryDirectory() as temp:
+    source = Path(sys.argv[1]) if len(sys.argv)>1 else dump(Path(temp)/'source')
     root=Path(temp)/'src'
     for rel in ['Configuration.xml','Catalogs/Валюты.xml','Catalogs/Валюты','Subsystems','CommonAttributes',
                 'Documents/СчетНаОплатуПокупателю.xml','Documents/СчетНаОплатуПокупателю']:

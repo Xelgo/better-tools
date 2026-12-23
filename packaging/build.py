@@ -21,11 +21,19 @@ READER = DESKTOP / "one-c"
 RUNTIME = ZCODE / "node_modules/electron/dist"
 
 
-def bundle(source, target, *extra):
-    args = ["node", ZCODE / "node_modules/esbuild/bin/esbuild", source, "--bundle", "--platform=node",
+def bundle(source, target, *extra, modules=ZCODE / "node_modules"):
+    args = ["node", modules / "esbuild/bin/esbuild", source, "--bundle", "--platform=node",
             "--external:electron", "--format=cjs" if target.suffix == ".cjs" else "--format=esm",
             f"--outfile={target}", *extra]
     subprocess.run(args, cwd=ZCODE, check=True)
+
+
+def bundle_git(target, *extra, **options):
+    alias = ZCODE / "packages/services/src/git/gitService.ts"
+    bundle(DESKTOP / "src/main/oneC/gitWorker.ts", target,
+           f"--alias:@zcode/services/node={alias}", "--packages=bundle",
+           "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);",
+           *extra, **options)
 
 
 def build_app(app, kind, version):
@@ -50,10 +58,7 @@ def build_app(app, kind, version):
                 shutil.copyfile(file, reader / file.name)
         bundle(BASE / "packaging/ide.mjs", app / main)
         bundle(DESKTOP / "src/main/oneC/debugPreload.ts", app / "out/preload/oneCDebug.cjs")
-        alias = ZCODE / "packages/services/src/git/gitService.ts"
-        bundle(DESKTOP / "src/main/oneC/gitWorker.ts", app / "out/main/oneCGit.js",
-               f"--alias:@zcode/services/node={alias}", "--packages=bundle",
-               "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);")
+        bundle_git(app / "out/main/oneCGit.js")
         bundle(READER / "mcp.mjs", reader / "mcp.mjs",
                "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);")
         bundle(READER / "designerAgent.cjs", reader / "designerAgent.cjs", "--external:cpu-features")
