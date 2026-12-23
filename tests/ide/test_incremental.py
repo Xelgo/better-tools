@@ -20,7 +20,7 @@ from infobase_sync import Update
 from metadata_merge import Comparison
 from merge_support import RULES
 from metadata import Support
-from storage import project_data
+from storage import project_data, runtime, workspace_scope
 from platform1c import Platform, batch
 from platform_execution import DesignerAgent, DesignerBatch, IbcmdBatch, IbsrvAgent, current_execution
 from platform_session import PlatformSession, WorkspaceConnection, session_scope
@@ -599,9 +599,12 @@ class Incremental(unittest.TestCase):
                 result = [{"type": "generation-id", "body": "b" * 40}]
             return [{"type": "success", "body": result}]
 
-        with patch.object(PlatformSession, "start"):
+        # macOS 的系统临时路径 /var 含符号链接。与实际连接一样，在已解析的工作区内创建会话。
+        workspace = SimpleNamespace(runtime=runtime(self.folder))
+        with workspace_scope(workspace), patch.object(PlatformSession, "start"):
             agent = PlatformSession(self.folder, update.base)
         self.addCleanup(agent.close)
+        self.assertEqual(agent.root.parent, workspace.runtime / "tmp")
         agent.files = agent.root
         agent.alive = lambda: True
         agent.transport = Mock()
