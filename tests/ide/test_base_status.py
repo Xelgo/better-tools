@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import test_base_connection as connection
 import app
-from base_status import BaseStatus, count_changes, descriptor
+from base_status import BaseStatus, changed_objects, count_changes, descriptor
 from check_forms import descriptor as metadata, expect, sync_playwright, write
 from infobase_sync import Update
 from storage import root_key
@@ -97,12 +97,12 @@ class BaseStatusTest(unittest.TestCase):
                 self.check(ws, keys["Batch"])
                 expected = {name: mode for name, (mode, _) in MODES.items()} | {"Server": "designer", "Server agent": "agent"}
                 for key in keys.values():
-                    self.wait(ws, key, "none", counts=dict(added=0, changed=0, deleted=0))
+                    self.wait(ws, key, "none", counts=dict(added=0, changed=0, deleted=0, restructure=0))
                 files = sorted(self.root.rglob("*")) if area else None
                 original = (self.root / MODULE).read_bytes()
                 (self.root / MODULE).write_bytes(b"// 2")
                 for name, mode in expected.items():
-                    self.wait(ws, keys[name], "pending", mode=mode, counts=dict(added=0, changed=1, deleted=0))
+                    self.wait(ws, keys[name], "pending", mode=mode, counts=dict(added=0, changed=1, deleted=0, restructure=0))
                 (self.root / MODULE).write_bytes(original)
                 for key in keys.values():
                     self.wait(ws, key, "none")
@@ -119,7 +119,8 @@ class BaseStatusTest(unittest.TestCase):
             "Subsystems/A/Subsystems/B.xml": "Subsystems/A.xml",
         }.items():
             self.assertEqual(descriptor(path), owner)
-        self.assertEqual(count_changes({}, {}), (dict(added=0, changed=0, deleted=0), 0))
+        self.assertEqual(changed_objects({}, {}), {})
+        self.assertEqual(count_changes({}, {}, {}), dict(added=0, changed=0, deleted=0))
         ws, key = self.pair()
         write(self.root, "Catalogs/Новый.xml", metadata("Catalog", "Новый"))
         write(self.root, "Catalogs/Новый/Ext/ObjectModule.bsl", "// 1")
@@ -127,7 +128,7 @@ class BaseStatusTest(unittest.TestCase):
         (self.root / "Catalogs/Склады").rename(self.folder / "Склады")
         (self.root / MODULE).write_bytes(b"// 2")
         write(self.root, "Catalogs/Товары/Ext/ManagerModule.bsl", "// 1")
-        row = self.wait(ws, key, "pending", counts=dict(added=1, changed=1, deleted=1))
+        row = self.wait(ws, key, "restructure", counts=dict(added=1, changed=1, deleted=1, restructure=2))
         self.assertEqual(row["groups"][0]["files"], 6)
 
     def test_extension_included_in_one_base(self):

@@ -197,11 +197,12 @@
   width: 32px;
   position: relative;
 }
-.wsBase[data-state="none"] svg:first-child,
-.wsBase[data-state="unknown"] svg:first-child {
+.wsBase[data-state="none"] > svg:first-child,
+.wsBase[data-state="unknown"] > svg:first-child {
   color: var(--muted);
 }
-.wsBase[data-state="pending"] svg:first-child {
+.wsBase[data-state="pending"] > svg:first-child,
+.wsBase[data-state="restructure"] > svg:first-child {
   fill: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .wsBase .wsBadge {
@@ -215,6 +216,24 @@
   font-size: 11px;
   line-height: 12px;
   text-align: center;
+}
+.wsList .wsBase .wsLock svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+  color: #dc5050;
+}
+#wsBaseStatus .wsReasons {
+  color: var(--fg);
+  margin: 8px 0 2px;
+}
+#wsBaseStatus ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+#wsBaseStatus li {
+  overflow-wrap: anywhere;
 }
 #wsBaseStatus h3 {
   font-size: inherit;

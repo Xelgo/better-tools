@@ -1,6 +1,7 @@
 """Local estimate of the changes the next update would load into each base.
 
-The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C and writes nothing.
+The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C and writes only
+its own cache of descriptions.
 """
 
 import threading
@@ -9,6 +10,7 @@ from time import monotonic, time
 from xml.etree import ElementTree as ET
 
 from infobase_sync import Update, confirmed, database_address
+from restructure import Forecast, StructureCache, described, outline
 from storage import in_workspace
 
 
@@ -36,14 +38,21 @@ def descriptor(path):
     return folder + "/" + rest.partition("/")[0].removesuffix(".xml") + ".xml"
 
 
-def count_changes(saved, current):
-    files = [path for path, digest in current.items() if saved.get(path) != digest]
-    files.extend(saved.keys() - current.keys())
+def changed_objects(saved, current):
+    """Changed files by the description of their top-level object."""
+    objects = {}
+    for path in [*(path for path, digest in current.items() if saved.get(path) != digest),
+                 *(saved.keys() - current.keys())]:
+        objects.setdefault(descriptor(path), []).append(path)
+    return objects
+
+
+def count_changes(objects, saved, current):
     counts = dict(added=0, changed=0, deleted=0)
-    for path in {descriptor(path) for path in files}:
+    for path in objects:
         before, after = path in saved, path in current
         counts["changed" if before == after else "added" if after else "deleted"] += 1
-    return counts, len(files)
+    return counts
 
 
 def file_stamp(path):
@@ -62,12 +71,13 @@ class Snapshot:
         self.name, = update.projects
         self.uuid = source_uuid(root)
         self.stamp = self.files = None
+        self.outlines = {}
 
     def current_stamp(self):
         return file_stamp(self.update.snapshot_file(self.name))
 
     def load(self, stamp, current):
-        self.files = None
+        self.files, self.outlines = None, {}
         data = self.update.saved(self.name) if stamp else {}
         if confirmed(data):
             # Совпавшие строки берём из индекса исходников: копии для каждой базы не нужны.
@@ -77,6 +87,16 @@ class Snapshot:
             files.update((path, saved[path]) for path in saved.keys() - files.keys())
             self.files = files
         self.stamp = stamp
+
+    def recall(self, paths):
+        """Take what the 1C index knows about descriptions that were changed before the first calculation."""
+        paths = [path for path in paths if path not in self.outlines]
+        if not paths:
+            return
+        index = self.update.saved(self.name).get("index")
+        for path in paths:
+            uid = index and index.descriptors.get(path)
+            self.outlines[path] = outline(uid, index.children.get(uid, {})) if uid else None
 
 
 class BaseStatus:
@@ -92,6 +112,8 @@ class BaseStatus:
         self.calculating = set()
         self.results = {}
         self.snapshots = {}
+        self.structure = None
+        self.descriptions = {}
         self.worker = threading.Thread(target=in_workspace(self.run), name="base-status", daemon=True)
         self.worker.start()
         self.changed()
@@ -131,13 +153,51 @@ class BaseStatus:
         return None
 
     def run(self):
-        while keys := self.batch():
-            self.prune()
-            sources = {}
-            for key in keys:
-                if self.stopped:
+        self.structure = StructureCache(self.workspace.runtime / "base-status")
+        try:
+            while keys := self.batch():
+                self.prune()
+                sources = {}
+                for key in keys:
+                    if self.stopped:
+                        return
+                    self.refresh(key, sources)
+                self.learn(sources)
+        finally:
+            self.structure.close()
+
+    def learn(self, sources):
+        """Remember current descriptions before they change. A waiting calculation goes first, then this continues."""
+        for project, settled in sources.items():
+            if settled and settled[1] is not None:
+                self.descriptions[project] = {path: digest for path, digest in settled[1].items() if described(path)}
+        roots = {p["id"]: Path(p["path"]) for p in self.workspace.state["projects"]}
+        count = 0
+        for project, files in self.descriptions.items():
+            for path, digest in files.items():
+                if self.stopped or self.dirty:
+                    self.structure.commit()
                     return
-                self.refresh(key, sources)
+                if digest in self.structure.known or project not in roots:
+                    continue
+                try:
+                    self.structure.read(roots[project], path, digest)
+                except ValueError:
+                    # Файл занят, повреждён или уже изменился. Следующий расчёт попробует снова.
+                    continue
+                count += 1
+                if not count % 100:
+                    self.structure.commit()
+                    with self.wake:
+                        self.wake.wait_for(lambda: self.stopped or self.dirty, 0.02)
+        self.structure.commit()
+        saved = [self.snapshots.get((app["id"], project)) for app in self.workspace.state["apps"]
+                 for project in app["updates"]]
+        if all(item and (item.files is not None or not item.stamp) for item in saved):
+            needed = {digest for files in self.descriptions.values() for digest in files.values()}
+            for item in saved:
+                needed.update(digest for path, digest in (item.files or {}).items() if described(path))
+            self.structure.prune(needed)
 
     def occupied(self, base):
         address = database_address(base)
@@ -165,7 +225,7 @@ class BaseStatus:
                 return
         result = dict(state=self.summary(groups), mode=update_mode(app["base"]), groups=groups,
                       counts={kind: sum(g["counts"][kind] for g in groups if "counts" in g)
-                              for kind in ("added", "changed", "deleted")},
+                              for kind in ("added", "changed", "deleted", "restructure")},
                       calculatedAt=time())
         current = self.current(key, state, guard, groups, sources)
         with self.wake:
@@ -192,6 +252,8 @@ class BaseStatus:
             self.calculating &= apps.keys()
         self.snapshots = {(key, project): value for (key, project), value in self.snapshots.items()
                           if project in apps.get(key, ())}
+        targets = {project for updates in apps.values() for project in updates}
+        self.descriptions = {key: value for key, value in self.descriptions.items() if key in targets}
 
     def current(self, key, state, guard, groups, sources):
         """Nothing the result depends on has changed since the calculation started."""
@@ -209,6 +271,8 @@ class BaseStatus:
     @staticmethod
     def summary(groups):
         states = {g["state"] for g in groups}
+        if any(g.get("reasonsTotal") for g in groups):
+            return "restructure"
         if "changed" in states:
             return "pending"
         return "none" if states == {"none"} else "unknown"
@@ -219,14 +283,18 @@ class BaseStatus:
             return dict(group, problem="failed")
         try:
             saved = self.snapshot(app, project, guard, hashes, state)
+            if saved.files is None:
+                return dict(group, problem="invalid" if saved.stamp else "missing")
+            objects = changed_objects(saved.files, hashes)
+            forecast = Forecast(self.structure, saved, hashes, Path(project["path"]), project["kind"] == "extension",
+                                lambda: self.stopped or app["id"] in self.dirty)
+            reasons = forecast.result(objects)
         except Exception as error:
             # Любая ошибка чтения оставляет состояние неизвестным. Поток нужен остальным базам.
             return dict(group, problem="failed", details=str(error))
-        if saved.files is None:
-            return dict(group, problem="invalid" if saved.stamp else "missing")
-        counts, files = count_changes(saved.files, hashes)
-        return dict(group, state="changed" if files else "none", counts=counts, files=files,
-                    baselineAt=saved.stamp[1] / 1e9)
+        return dict(group, state="changed" if objects else "none", files=sum(map(len, objects.values())),
+                    counts=dict(count_changes(objects, saved.files, hashes), restructure=len(forecast.objects)),
+                    baselineAt=saved.stamp[1] / 1e9, **reasons)
 
     def snapshot(self, app, project, guard, hashes, state):
         key = app["id"], project["id"]
