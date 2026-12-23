@@ -151,7 +151,12 @@ def form_object(types):
 
 def attribute_source(attr):
     field = attr.find("Type")
-    return form_object(read_types(field, form=True)) if field is not None else None
+    if field is None:
+        return None
+    # Внешний объект доступен только в собственных формах, поэтому его нет в списках выбора типа.
+    external = len(field) == 1 and re.fullmatch(
+        r"cfg:(External(?:DataProcessor|Report))Object\.(\w+)", (field[0].text or "").strip())
+    return external.groups() if external else form_object(read_types(field, form=True))
 
 
 def description(spec, cfg, numeric=False, *, form=False):
