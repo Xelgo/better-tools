@@ -20,6 +20,7 @@ sys.path.insert(0, str(BASE / "tests"))
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
 import app
 import check_forms
+import projects
 from check_forms import expect, sync_playwright
 from platform_execution import DesignerBatch, IbcmdBatch, current_execution
 from platform_session import identity
@@ -208,9 +209,8 @@ class BaseConnection(unittest.TestCase):
         ws.platform.debug_session = debug
         self.assertIs(ws.debug_execution(self.base("First")).session, self.sessions[0])
         self.assertIsNone(self.check(ws, second).session)
-        for body in (dict(op="default", id=second), dict(op="unbind", id=first)):
-            with self.assertRaisesRegex(ValueError, "Завершите отладку"):
-                self.change(ws, **body)
+        with self.assertRaisesRegex(ValueError, "Завершите отладку"):
+            self.change(ws, op="unbind", id=first)
         with self.assertRaisesRegex(ValueError, "Завершите отладку"):
             self.bind(ws, "First", first, useStandalone=True)
         self.assertEqual(self.flags(ws), {"First": True, "Second": True})
@@ -218,6 +218,152 @@ class BaseConnection(unittest.TestCase):
         debug.active = lambda: False
         self.change(ws, op="default", id=second)
         self.held(ws, "Second")
+
+    def moved(self):
+        """Two flagged bases. The session has moved from the main base to the second one."""
+        ws = self.workspace()
+        first = self.bind(ws, "First", keepConnection=True)
+        second = self.bind(ws, "Second", keepConnection=True)
+        self.held(ws, "First")
+        self.check(ws, second)
+        self.held(ws, "Second")
+        return ws, first, second
+
+    def test_saving_discards_the_comparison_before_connecting(self):
+        ws, first, second = self.moved()
+        warmed = threading.Event()
+        ensure = ws.main_connection.ensure
+
+        def warm(*args, **kwargs):
+            try:
+                return ensure(*args, **kwargs)
+            finally:
+                warmed.set()
+
+        def compared():
+            ws.platform.agent_base = ws.kept_base(ws.require(ws.state["apps"], second))
+            # Закрытие ждёт фоновое подключение, если оно началось раньше.
+            ws.platform.review = SimpleNamespace(close=lambda: early.append(warmed.wait(0.5)), token="review")
+
+        early = []
+        compared()
+        with patch("projects.save_registry", side_effect=OSError), self.assertRaises(OSError):
+            self.bind(ws, "First", first, keepConnection=True, user="Tester")
+        self.assertIsNotNone(ws.platform.review)
+        self.held(ws, "Second")
+        with patch.object(ws.main_connection, "ensure", warm):
+            self.bind(ws, "First", first, keepConnection=True, user="Tester")
+            self.assertTrue(warmed.wait(8))
+        self.assertEqual(early, [False])
+        self.assertIsNone(ws.platform.review)
+        self.held(ws, "First")
+        self.assertEqual(self.sessions[-1].base["user"], "Tester")
+
+    def test_debugger_allows_changes_of_another_base(self):
+        ws, first, second = self.moved()
+        session = self.sessions[-1]
+        debug = SimpleNamespace(agent=session, active=lambda: True, close=lambda: None, base=self.base("Second"))
+        ws.platform.debug_session = debug
+        self.bind(ws, "First", first, keepConnection=True, user="Tester")
+        self.until(lambda: any("Оно откроется при следующем обновлении" in e["message"]
+                               for e in ws.events.read(0)["entries"]))
+        self.bind(ws, "First", first)
+        self.bind(ws, "First", first, keepConnection=True)
+        self.assertIs(ws.main_connection.session, session)
+        self.held(ws, "Second")
+        for change in (lambda: self.bind(ws, "Second", second),
+                       lambda: self.bind(ws, "Second", second, keepConnection=True, user="Tester"),
+                       lambda: self.change(ws, op="unbind", id=second)):
+            with self.assertRaisesRegex(ValueError, "Завершите отладку"):
+                change()
+        self.held(ws, "Second")
+        debug.active = lambda: False
+        self.check(ws, first)
+        self.held(ws, "First")
+
+    def test_connection_started_while_saving(self):
+        ws = self.workspace()
+        first = self.bind(ws, "First", keepConnection=True)
+        self.held(ws, "First")
+        ws.main_connection.pause()
+        save = projects.save_registry
+
+        def slow(*args):
+            ws.start_main_connection()
+            self.held(ws, "First")
+            return save(*args)
+
+        with patch("projects.save_registry", slow):
+            self.bind(ws, "First", first)
+        self.assertFalse(any(s.open for s in self.sessions))
+
+        # Флажок снят между проверкой настройки и открытием сеанса.
+        self.bind(ws, "First", first, keepConnection=True)
+        self.held(ws, "First")
+        ws.main_connection.pause()
+        release, count = ws.main_connection.release, len(self.sessions)
+
+        def late():
+            release()
+            if self.flags(ws)["First"]:
+                self.bind(ws, "First", first)
+
+        base = ws.main_base()
+        with patch.object(ws.main_connection, "release", late):
+            self.assertIsNone(ws.main_connection.ensure(self.folder, base, current=lambda: ws.main_base() == base))
+        self.assertEqual(len(self.sessions), count)
+        self.assertIsNone(ws.main_connection.base)
+
+    def test_closing_session_is_visible_until_it_stops(self):
+        ws = self.workspace()
+        self.bind(ws, "First", keepConnection=True)
+        self.held(ws, "First")
+        session, base = ws.main_connection.session, ws.main_base()
+        seen = []
+
+        def close():
+            seen.append(ws.main_connection.base)
+            session.open = False
+            raise OSError
+
+        with patch.object(session, "close", close), self.assertRaises(OSError):
+            ws.release_connection(base)
+        self.assertEqual(seen, [base])
+        self.assertIsNone(ws.main_connection.base)
+
+        # Другой поток ждёт завершения процесса.
+        ws.start_main_connection()
+        self.held(ws, "First")
+        session = ws.main_connection.session
+        closing, stop, waiting = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(stop.set)
+        pause, order = ws.main_connection.pause, []
+
+        def slow():
+            closing.set()
+            stop.wait(8)
+            order.append("closed")
+
+        def waits():
+            waiting.set()
+            pause()
+
+        def second():
+            ws.release_connection(base)
+            order.append("released")
+            waiting.set()
+
+        session.close = slow
+        threads = [threading.Thread(target=pause), threading.Thread(target=second)]
+        threads[0].start()
+        self.assertTrue(closing.wait(8))
+        with patch.object(ws.main_connection, "pause", waits):
+            threads[1].start()
+            self.assertTrue(waiting.wait(8))
+            stop.set()
+            for thread in threads:
+                thread.join(8)
+        self.assertEqual(order, ["closed", "released"])
 
     def test_workspace_value_moves_once(self):
         for area in (None, self.outside):

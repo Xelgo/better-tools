@@ -396,6 +396,10 @@ class WorkspaceConnection:
                 on_connect()
             self.release()
             self.base = base
+            # Сохранение могло снять флажок до того, как база стала видна.
+            if current is not None and not current():
+                self.release()
+                return None
             try:
                 self.session = PlatformSession(folder, base)
                 with session_scope(self.session):
@@ -441,9 +445,13 @@ class WorkspaceConnection:
             return self._matching_session(base)
 
     def release(self):
-        session, self.session, self.base = self.session, None, None
-        if session:
-            session.close()
+        session, self.session = self.session, None
+        try:
+            if session:
+                session.close()
+        finally:
+            # Пока процесс закрывается, он держит файл базы. Другие потоки должны ждать.
+            self.base = None
 
     def pause(self):
         with self.lock:

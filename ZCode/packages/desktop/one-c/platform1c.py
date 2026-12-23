@@ -361,6 +361,7 @@ class Platform:
 
     def discard_review(self):
         self.update_ticket = None
+        self.agent_base = None
         if self.review:
             self.review.close()
             self.review = None

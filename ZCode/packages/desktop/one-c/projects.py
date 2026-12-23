@@ -195,7 +195,6 @@ class Workspace:
                                        before_update=self.stop_debug_clients)
         worker.discard_review()
         kept = self.kept_base(app)
-        worker.agent_base = None
         if kept and session_identity(kept) == session_identity(update.base):
             if self.connection_used(kept):
                 self.events.add("warning", "1С", kept["name"] + " · Постоянное соединение занято другой базой. "
@@ -336,10 +335,19 @@ class Workspace:
         if not (base := self.main_base()):
             return
 
+        def current():
+            main = self.main_base()
+            if not main or session_identity(main) != session_identity(base):
+                return False
+            if self.connection_used(base):
+                self.events.add("info", "1С", base["name"] + " · Постоянное соединение занято другой базой. "
+                                "Оно откроется при следующем обновлении или сравнении.")
+                return False
+            return True
+
         def warm():
             try:
-                self.main_connection.ensure(self.platform.platform_folder(base), base,
-                                            current=lambda: self.main_base() == base and not self.connection_used(base))
+                self.main_connection.ensure(self.platform.platform_folder(base), base, current=current)
             except (OSError, ValueError) as exc:
                 self.events.add("warning", "1С", "Не удалось открыть соединение с основной базой", str(exc))
 
@@ -476,20 +484,26 @@ class Workspace:
                 and (new_app or p["id"] not in previous_projects)
             )
 
-    def connection_changed(self, state):
-        """Keep the session until its base changes or another main base asks for it."""
-        previous, current, held = self.main_base(), self.main_base(state), self.main_connection.base
-        if not held or self.kept_application(held, state):
-            if not current or any(base and session_identity(base) == session_identity(current)
-                                  for base in (previous, held)):
-                return False
-        debug = self.platform.debug_session
-        if held and debug and debug.agent and debug.active():
+    def check_debugged_base(self, state):
+        held, debug = self.main_connection.base, self.platform.debug_session
+        if held and debug and debug.agent and debug.active() and not self.kept_application(held, state):
             raise ValueError("Отладка использует постоянное соединение с базой. Завершите отладку и повторите.")
-        return True
+
+    def update_connection(self, previous):
+        """Keep the session until its base changes or another main base asks for it."""
+        # Сеанс читать после смены состояния: он мог открыться во время сохранения.
+        current, held = self.main_base(), self.main_connection.base
+        lost = held and not self.kept_application(held)
+        if lost:
+            self.main_connection.pause()
+        if lost or current and not any(base and session_identity(base) == session_identity(current)
+                                       for base in (previous, held)):
+            # Сравнение устарело после сохранения и не должно занимать соединение.
+            self.platform.discard_review()
+            self.start_main_connection()
 
     def save(self, state):
-        reconnect = self.connection_changed(state)
+        self.check_debugged_base(state)
         self.select_new_extensions(state)
         existing = {p["path"] for p in self.state["projects"]}
         self.prepare_projects(p for p in state["projects"] if p["path"] not in existing)
@@ -498,11 +512,8 @@ class Workspace:
         def watched(projects):
             return [(p["id"], p["path"]) for p in projects]
 
-        previous = self.state["projects"]
+        previous, previous_base = self.state["projects"], self.main_base()
         self.state = state
-        if reconnect:
-            self.main_connection.pause()
-            self.start_main_connection()
         owners = {p["id"]: p["owner"] for p in state["projects"] if p["kind"] == "extension"}
         for project in previous:
             key = project["id"]
@@ -511,6 +522,7 @@ class Workspace:
         if self.sources and watched(previous) != watched(state["projects"]):
             self.sources.close()
             self.start_guard()
+        self.update_connection(previous_base)
 
     def project_source(self, path, kind, projects, project_label, owner, version=""):
         if kind != "external":
