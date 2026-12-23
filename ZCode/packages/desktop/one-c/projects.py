@@ -146,11 +146,11 @@ class Workspace:
         if not self.file.exists():
             write_json(self.file, self.state)
         publish_registry(self.index, dump.root, self.file, self.state)
+        self.migrate_connection(dump.root)
         if any(p["id"] == "main" and Path(p["path"]) == dump.root for p in self.state["projects"]):
             self.dumps["main"] = dump
         self.events = EventLog(dump.root)
-        self.main_connection = (WorkspaceConnection(self.events, self.main_extension_paths)
-                                if keep_main_connection(self.home, dump.root) else None)
+        self.main_connection = WorkspaceConnection(self.events, self.connection_extension_paths)
         self.platform = Platform(self.guard, self.events,
                                  on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
                                  before_update=self.stop_debug_clients)
@@ -211,9 +211,14 @@ class Workspace:
             worker = owner or Platform(self.guard, self.events, versions=self.platform.versions,
                                        before_update=self.stop_debug_clients)
         worker.discard_review()
-        main = self.main_base() if self.main_connection else None
-        if main and session_identity(main) == session_identity(update.base):
-            update.connection = self.main_connection
+        kept = self.kept_base(app)
+        if kept and session_identity(kept) == session_identity(update.base):
+            if self.connection_used(kept):
+                self.events.add("warning", "1С", kept["name"] + " · Постоянное соединение занято другой базой. "
+                                "Используется пакетный режим.")
+            else:
+                update.connection, worker.agent_base = self.main_connection, kept
+        if update.connection:
             if update.base["kind"] == "server":
                 update.body = dict(update.body, verifyReview=True)
         else:
@@ -276,10 +281,11 @@ class Workspace:
                     dump.base_dump = None
             return self.dumps[key], address, scope
 
-    def default_application(self, owner):
-        default = self.state["defaults"].get(owner)
+    def default_application(self, owner, state=None):
+        state = state or self.state
+        default = state["defaults"].get(owner)
         if owner and default:
-            for app in self.state["apps"]:
+            for app in state["apps"]:
                 if app["id"] == default and app["owner"] == owner:
                     return app
 
@@ -287,19 +293,53 @@ class Workspace:
         app = self.default_application(owner)
         return app["base"] if app else None
 
-    def main_application(self):
-        configurations = [p for p in self.state["projects"] if p["kind"] == "configuration"]
+    def main_application(self, state=None):
+        state = state or self.state
+        configurations = [p for p in state["projects"] if p["kind"] == "configuration"]
         if not configurations:
             return None
         primary = next((p for p in configurations if p["id"] == "main"), configurations[0])
-        return self.default_application(primary["id"])
+        return self.default_application(primary["id"], state)
 
-    def main_base(self):
-        app = self.main_application()
-        return command_connection(app["base"], {"command": "update"}) if app else None
+    def migrate_connection(self, root):
+        # Прежняя настройка области остаётся для старых версий IDE, отметка в реестре исключает повторный перенос.
+        if self.state.get("connectionMigrated") or not keep_main_connection(self.home, root):
+            return
+        state = deepcopy(self.state)
+        state["connectionMigrated"] = True
+        if app := self.main_application(state):
+            app["base"]["keepConnection"] = True
+        save_registry(self.index, self.file, state, self.state)
+        self.state = state
 
-    def main_extension_paths(self):
-        app = self.main_application()
+    @staticmethod
+    def kept_base(app):
+        if app and app["base"].get("keepConnection"):
+            try:
+                return command_connection(app["base"], {"command": "update"})
+            except ValueError:
+                # Реестр мог прийти из другой ОС. Причину покажет команда, открытию области она не мешает.
+                return None
+
+    def main_base(self, state=None):
+        return self.kept_base(self.main_application(state))
+
+    def kept_application(self, base, state=None):
+        for app in (state or self.state)["apps"]:
+            kept = self.kept_base(app)
+            if kept and session_identity(kept) == session_identity(base):
+                return app
+
+    def connection_used(self, base):
+        """The only session serves an update, an open comparison or a debugger of another base."""
+        debug = self.platform.debug_session
+        bases = [p.agent_base for p in self.platforms() if p.agent_base and (p.busy() or p.review)]
+        if debug and debug.agent and debug.active():
+            bases.append(debug.agent.base)
+        return any(database_address(used) != database_address(base) for used in bases)
+
+    def connection_extension_paths(self, base):
+        app = self.kept_application(base)
         if app:
             selected = set(app["updates"])
             for project in self.state["projects"]:
@@ -309,27 +349,37 @@ class Workspace:
 
     @workspace_method
     def start_main_connection(self):
-        if not self.main_connection or not (base := self.main_base()):
+        if not (base := self.main_base()):
             return
+
+        def current():
+            main = self.main_base()
+            if not main or session_identity(main) != session_identity(base):
+                return False
+            if self.connection_used(base):
+                self.events.add("info", "1С", base["name"] + " · Постоянное соединение занято другой базой. "
+                                "Оно откроется при следующем обновлении или сравнении.")
+                return False
+            return True
 
         def warm():
             try:
-                self.main_connection.ensure(self.platform.platform_folder(base), base,
-                                            current=lambda: self.main_base() == base)
+                self.main_connection.ensure(self.platform.platform_folder(base), base, current=current)
             except (OSError, ValueError) as exc:
                 self.events.add("warning", "1С", "Не удалось открыть соединение с основной базой", str(exc))
 
         threading.Thread(target=in_workspace(warm), name="main-infobase-connection", daemon=True).start()
 
     def release_connection(self, base):
-        if self.main_connection and (main := self.main_base()) and database_address(main) == database_address(base):
+        held = self.main_connection.base
+        if held and database_address(held) == database_address(base):
             self.main_connection.pause()
 
     def debug_execution(self, base):
-        main = self.main_base() if self.main_connection else None
+        held = self.main_connection.base
         session = None
-        if main and database_address(main) == database_address(base):
-            session = self.main_connection.connected(main)
+        if held and database_address(held) == database_address(base):
+            session = self.main_connection.connected(held)
         return execution_for(base, session)
 
     def stop_debug_clients(self, base, activity):
@@ -400,8 +450,7 @@ class Workspace:
             server.close()
         for worker in self.platforms():
             worker.close()
-        if self.main_connection:
-            self.main_connection.close()
+        self.main_connection.close()
         self.events.close()
 
     @staticmethod
@@ -466,8 +515,26 @@ class Workspace:
                 and (new_app or p["id"] not in previous_projects)
             )
 
+    def check_debugged_base(self, state):
+        held, debug = self.main_connection.base, self.platform.debug_session
+        if held and debug and debug.agent and debug.active() and not self.kept_application(held, state):
+            raise ValueError("Отладка использует постоянное соединение с базой. Завершите отладку и повторите.")
+
+    def update_connection(self, previous):
+        """Keep the session until its base changes or another main base asks for it."""
+        # Сеанс читать после смены состояния: он мог открыться во время сохранения.
+        current, held = self.main_base(), self.main_connection.base
+        lost = held and not self.kept_application(held)
+        if lost:
+            self.main_connection.pause()
+        if lost or current and not any(base and session_identity(base) == session_identity(current)
+                                       for base in (previous, held)):
+            # Сравнение устарело после сохранения и не должно занимать соединение.
+            self.platform.discard_review()
+            self.start_main_connection()
+
     def save(self, state):
-        previous_base = self.main_base() if self.main_connection else None
+        self.check_debugged_base(state)
         normalize_contexts(state["projects"])
         self.select_new_extensions(state)
         existing = {p["path"] for p in self.state["projects"]}
@@ -477,14 +544,8 @@ class Workspace:
         def watched(projects):
             return [(p["id"], p["path"]) for p in projects]
 
-        previous = self.state["projects"]
+        previous, previous_base = self.state["projects"], self.main_base()
         self.state = state
-        if self.main_connection:
-            current_base = self.main_base()
-            if (session_identity(previous_base) if previous_base else None) != (
-                    session_identity(current_base) if current_base else None):
-                self.main_connection.pause()
-                self.start_main_connection()
         current = {p["id"]: p for p in state["projects"]}
         for project in previous:
             key = project["id"]
@@ -499,6 +560,7 @@ class Workspace:
         if self.sources and watched(previous) != watched(state["projects"]):
             self.sources.close()
             self.start_guard()
+        self.update_connection(previous_base)
 
     def project_source(self, path, kind, projects, project_label, owner, version=""):
         if kind != "external":

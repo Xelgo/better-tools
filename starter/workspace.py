@@ -54,8 +54,6 @@ def main():
             toggle.add_argument("--enable", dest="enabled", action="store_true", default=None, help="Включить MCP")
             if action in ("create", "settings"):
                 command.add_argument("--hash-threads", type=int, help="Число потоков SHA-256 (1–32)")
-                command.add_argument("--keep-main-connection", action=argparse.BooleanOptionalAction,
-                                     help="Держать соединение с основной базой")
                 toggle.add_argument("--disable", dest="enabled", action="store_false", help="Отключить MCP")
         if action in ("start", "serve"):
             command.add_argument("--create", action="store_true", help="Создать папку, если её ещё нет")
@@ -76,8 +74,7 @@ def main():
         raise ValueError(f"Нет папки рабочей области: {root}")
     try:
         options = settings(root, getattr(args, "port", None), getattr(args, "enabled", None),
-                           hash_threads=getattr(args, "hash_threads", None),
-                           keep_connection=getattr(args, "keep_main_connection", None))
+                           hash_threads=getattr(args, "hash_threads", None))
     except (ValueError, OSError, sqlite3.Error):
         if create:
             root.rmdir()

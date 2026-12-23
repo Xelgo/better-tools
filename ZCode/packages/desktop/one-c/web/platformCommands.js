@@ -167,9 +167,11 @@ window.platformOperation = (app, command, title, helpers) => {
 
 // Shared by application properties and the database import assistant.
 window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
-  const loginFields = () =>
+  const loginFields = (application) =>
     '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
-    "Использовать автономный сервер (ibcmd) для выгрузки и загрузки</label>" +
+    "Использовать автономный сервер</label>" +
+    (application ? '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
+      "Держать соединение с базой</label>" : "") +
     '<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">Вход Windows (в том числе доменный)</label>' +
     field("Пользователь 1С", "User", "", "", "По умолчанию") +
     '<label class="wsField"><span>Пароль 1С</span><span class="wsInput">' +
@@ -179,7 +181,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
 
   function loginControls(changed) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
-    const password = $("wsPassword"), keep = $("wsKeepPassword");
+    const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
     let savedId, selected;
     function show() {
       const active = !engine.closest("label").hidden && engine.checked;
@@ -210,6 +212,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
         selected = !!entry;
         engine.closest("label").hidden = entry?.kind !== "file";
         engine.checked = entry?.useStandalone === true;
+        if (connection) connection.checked = entry?.keepConnection === true;
         windows.checked = supportsWindowsAuth() && entry?.windowsAuth === true;
         user.value = entry?.user || "";
         password.value = "";
@@ -222,6 +225,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
         const useStandalone = !engine.closest("label").hidden && engine.checked;
         const windowsAuth = !useStandalone && windows.checked;
         const params = { useStandalone, windowsAuth, user: windowsAuth ? "" : val("User") };
+        params.keepConnection = !!connection?.checked;
         if (selected && !windowsAuth) {
           if (keep.checked) params.passwordFrom = savedId;
           else params.password = password.value;

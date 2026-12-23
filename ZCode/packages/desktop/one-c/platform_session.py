@@ -372,6 +372,8 @@ class WorkspaceConnection:
         self.extension_paths = extension_paths
         self.lock = threading.Lock()
         self.session = None
+        # База открытого или открываемого сеанса.
+        self.base = None
         self.closed = False
 
     def ensure(self, folder, base, *, current=None, on_connect=None):
@@ -393,17 +395,22 @@ class WorkspaceConnection:
             if on_connect:
                 on_connect()
             self.release()
+            self.base = base
+            # Сохранение могло снять флажок до того, как база стала видна.
+            if current is not None and not current():
+                self.release()
+                return None
             try:
                 self.session = PlatformSession(folder, base)
                 with session_scope(self.session):
                     generation_id(folder, base, "", None, base["name"], timeout=20)
                     if base["kind"] == "file" and self.extension_paths:
                         self.warm_extensions(folder, base)
-                self.events.add("info", "1С", self.session.label + " · открыто постоянное соединение с основной базой")
+                self.events.add("info", "1С", self.session.label + " · открыто постоянное соединение с базой")
                 return self.session
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 self.release()
-                self.events.add("warning", "1С", "Не удалось удержать соединение с основной базой. Используется пакетный режим.", str(exc))
+                self.events.add("warning", "1С", "Не удалось удержать соединение с базой. Используется пакетный режим.", str(exc))
             except BaseException:
                 self.release()
                 raise
@@ -417,7 +424,7 @@ class WorkspaceConnection:
 
         # Имя проекта в дереве может отличаться от имени расширения в ИБ.
         # Пока читаются поколения, первая операция ждёт освобождения блокировки соединения.
-        for path in self.extension_paths():
+        for path in self.extension_paths(base):
             try:
                 name = extension_name(path)
                 generation_id(folder, base, name, None, name, timeout=20)
@@ -439,8 +446,12 @@ class WorkspaceConnection:
 
     def release(self):
         session, self.session = self.session, None
-        if session:
-            session.close()
+        try:
+            if session:
+                session.close()
+        finally:
+            # Пока процесс закрывается, он держит файл базы. Другие потоки должны ждать.
+            self.base = None
 
     def pause(self):
         with self.lock:

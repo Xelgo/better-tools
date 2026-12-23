@@ -537,7 +537,7 @@ window.projects = (() => {
         field("Имя базы", "Ref", b.ref) +
         select("Платформа", "Version", versions, b.version) +
         '<p id="wsPlatformHint" role="status" hidden></p>' +
-        loginFields(),
+        loginFields(true),
       app ? "Сохранить" : "Привязать",
       () =>
         change({

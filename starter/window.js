@@ -300,7 +300,6 @@ function openEditor(create) {
   fillVersions(create ? "" : item.ideVersion);
   $("#pin").checked = !create && item.pinned;
   $("#hashThreads").value = create ? 16 : savedSettings.hashThreads;
-  $("#keepMainConnection").checked = !create && savedSettings.keepMainConnection === true;
   $("#mcpEnabled").checked = create || savedSettings.enabled;
   $("#mcpPort").value = create ? "" : savedSettings.port;
   updateMcp();
@@ -353,7 +352,6 @@ $("form").onsubmit = (event) => {
     ideVersion: $("#ideVersion").value,
     pinned: $("#pin").checked,
     hashThreads: $("#hashThreads").value,
-    keepMainConnection: $("#keepMainConnection").checked,
     port: $("#mcpPort").value,
     enabled: $("#mcpEnabled").checked,
   });
