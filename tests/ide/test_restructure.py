@@ -735,6 +735,7 @@ class BaseForecastTest(unittest.TestCase):
         unjudged = ". Реструктуризацию оценить не удалось: 1"
         locked = self.icon(page, "Batch", "Ожидают изменения: 61. Ожидается реструктуризация базы" + unjudged)
         expect(locked.locator(".wsLock svg")).to_be_visible()
+        # Список перерисовывается в фоне, у заменённого значка стиля уже нет. Проверка с ожиданием находит новый.
         expect(locked.locator(".wsLock svg")).to_have_css("color", "rgb(220, 80, 80)")
         self.screenshot(page, "lock")
         locked.focus()

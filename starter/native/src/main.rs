@@ -153,7 +153,9 @@ fn run() -> Result<()> {
                     let action = request["action"].as_str().unwrap_or("");
                     (
                         request["id"].as_u64().unwrap_or(0),
-                        app.run(action, &request["data"]),
+                        app.run(action, &request["data"], &|progress| {
+                            let _ = proxy.send_event(Ui::Reply(0, progress));
+                        }),
                     )
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
