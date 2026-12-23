@@ -14,6 +14,9 @@ from storage import checked
 
 LIMIT = 16 * 1024 * 1024
 DENSITIES = ("bldpi", "ldpi", "aldpi", "mdpi", "amdpi", "hdpi", "xdpi", "udpi")
+THUMBNAIL_LIMIT = 1024 * 1024
+# Normal density first: the navigator shows the picture at 16 px.
+THUMBNAIL_DENSITIES = ("ldpi", "aldpi", "mdpi", "hdpi", "bldpi", "amdpi", "xdpi", "udpi")
 SIGNATURES = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "gif": b"GIF8",
               "bmp": b"BM", "ico": b"\0\0\1\0"}
 
@@ -117,6 +120,37 @@ def read(dump, rel):
         return project(meta, path, data, revision)
     except READ_ERRORS as error:
         return dict(error="Не удалось открыть картинку. " + str(error))
+
+
+def stamp(dump, rel):
+    """Cheap change mark of the picture files. It never reads their content."""
+    folder = (dump.root / rel).with_suffix("") / "Ext"
+    parts = []
+    for file in (folder / "Picture.xml", *(folder / "Picture" / ("Picture." + e) for e in (*PICTURE_TYPES, "zip"))):
+        try:
+            info = file.stat()
+        except OSError:
+            continue
+        parts.append(f"{file.name}:{info.st_ino}:{info.st_mtime_ns}:{info.st_size}")
+    return ";".join(parts)
+
+
+def thumbnail(dump, rel):
+    """Bytes and MIME type of the variant shown in the navigator, or None to keep the icon."""
+    def preference(v):
+        density = v["density"]
+        rank = THUMBNAIL_DENSITIES.index(density) if density in THUMBNAIL_DENSITIES else len(THUMBNAIL_DENSITIES)
+        return bool(v["interface"]), bool(v["theme"]), rank
+
+    try:
+        _, meta, path, data, revision = resource(dump, rel)
+        # The same validation as in the editor.
+        head, content = min(project(meta, path, data, revision)["variants"], key=preference)["data"].split(",", 1)
+        content = b64decode(content)
+    except READ_ERRORS:
+        return None
+    if len(content) <= THUMBNAIL_LIMIT:
+        return content, head.removeprefix("data:").partition(";")[0]
 
 
 def encode(draft, previous, extras):
