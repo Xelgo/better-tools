@@ -138,7 +138,8 @@ class LanguageServer:
 
     def _fail(self, reason, state="failed"):
         with self.lifecycle:
-            if self.closed or self.reason:
+            # Electron 关闭窗口时先断开所有通道，再关闭工作区。这是正常退出。
+            if self.closed or self.reason or (self.analyzer_host and self.analyzer_host.closed):
                 return
             self.reason = reason
             if self.activity:

@@ -11,7 +11,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 BASE = Path(__file__).resolve().parents[2]
 IDE = BASE / "ZCode/packages/desktop/one-c"
@@ -208,6 +208,24 @@ class McpCheck(unittest.TestCase):
         self.assertIn("error", foreign)
         self.assertIn("Расширение", unknown["error"])
         self.assertIn("нет файла", empty["error"])
+
+    def test_electron_shutdown_is_not_an_analyzer_error(self):
+        for shutdown in (True, False):
+            with self.subTest(shutdown=shutdown):
+                host = app.ElectronHost()
+                events = Mock()
+                language = bsl_service.LanguageServer(app.Dump(self.root), host, events=events)
+                with patch.object(host, "send"):
+                    channel = host.open("override", sys.executable)
+                language.process = channel
+                host.closed = shutdown
+                host.finish(channel.key, reason="" if shutdown else "unexpected exit")
+                language._read()
+                language.close()
+                if shutdown:
+                    events.add.assert_not_called()
+                else:
+                    events.add.assert_called_once_with("error", "BSL", "unexpected exit", "")
 
     def test_analyzer_fails_during_check(self):
         self.serve()
