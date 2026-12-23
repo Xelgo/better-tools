@@ -4,6 +4,7 @@ import codecs
 from contextlib import nullcontext
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 import json
 import mimetypes
 import os
@@ -956,6 +957,11 @@ class WorkspaceServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     # Страница открывает много коротких соединений. При полной очереди Windows сразу отказывает браузеру.
     request_queue_size = 128
+
+    def server_bind(self):
+        # HTTPServer спрашивает у DNS имя адреса 127.0.0.1. Без ответа (macOS, VPN, нет сети) запуск ждёт десятки секунд.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def run(root,port=None,stdio_parent=False,electron_bsl=False):
