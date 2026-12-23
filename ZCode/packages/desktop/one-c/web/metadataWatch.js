@@ -193,6 +193,7 @@ window.watchMetadata = () => {
       revision = changes.revision;
       return;
     }
+    await window.thumbnails.refresh(changes, manual);
     const loaded = targets();
     const contextChanges = new Set(changes.roots);
     const affected = new Set();

@@ -38,6 +38,7 @@ import extension_fields
 from extension_borrow import form_stamp
 import attribute_removal
 import object_removal
+import module_methods
 import module_slots
 import subscriptions
 import standalone
@@ -84,6 +85,8 @@ def metadata_stamp(dump, rel):
         return form_stamp(dump, rel)
     if not dump.external and scheduled_jobs.matches(rel):
         stamp += "/" + str(metadata_stamp(dump, rel[:-4] + "/Ext/Schedule.xml"))
+    if not dump.external and pictures.matches(rel):
+        stamp += "/" + pictures.stamp(dump, rel)
     return stamp
 
 
@@ -376,6 +379,16 @@ def encode_text(raw, text, *, empty_eol="\n"):
     return (codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b'') + text.encode('utf-8')
 
 
+def module_update(raw, body):
+    if "method" in body:
+        return module_methods.edit(raw, body["method"])
+    text = body.get("text")
+    if not isinstance(text, str) or "\x00" in text:
+        raise ValueError("Некорректный текст модуля")
+    # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
+    return encode_text(raw, text, empty_eol="\r\n"), None
+
+
 def save(dump, body, preview=False):
     rel = body.get('path')
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
@@ -389,6 +402,8 @@ def save(dump, body, preview=False):
         raise ValueError("Укажите элементы одной управляемой формы")
     path = dump.path(rel)
     conflict = 'Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.'
+    if "method" in body:
+        conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
                                or body.get('structure') or set(body) - {'path', 'revision', 'changes', 'orders', 'structure', 'schedule'}):
         raise ValueError("Выберите регламентное задание")
@@ -448,12 +463,9 @@ def save(dump, body, preview=False):
         data = dump.support
         if not dump.permission(rel, None, data)[0]:
             raise ValueError("Модуль недоступен по правилам поддержки")
-        text = body.get("text")
-        if not isinstance(text, str) or "\x00" in text:
-            raise ValueError("Некорректный текст модуля")
-        updated = encode_text(codecs.BOM_UTF8, text, empty_eol="\r\n")
+        updated, lines = module_update(codecs.BOM_UTF8, body)
         commit(dump, rel, path, None, updated, data, conflict)
-        return document(dump, rel, updated)
+        return dict(document(dump, rel, updated), **({"method": lines} if lines else {}))
     if not path.is_file() or path != dump.root / rel or path.stat().st_nlink != 1:
         raise ValueError('Файл отсутствует или является ссылкой')
     raw = path.read_bytes()
@@ -469,7 +481,7 @@ def save(dump, body, preview=False):
         result = form_commands.save(dump, rel, raw, body["bindCommand"], data, revision, document, commit, conflict)
         result["stamp"] = metadata_stamp(dump, rel)
         return result
-    added_name = None
+    added_name = method_lines = None
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
         if "formFields" in body:
             raise ValueError("Сначала сохраните изменения формы")
@@ -505,11 +517,7 @@ def save(dump, body, preview=False):
     else:
         projected=raw
     if path.suffix.lower() == '.bsl':
-        text = body.get('text')
-        if not isinstance(text, str) or '\x00' in text:
-            raise ValueError('Некорректный текст модуля')
-        # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-        updated = encode_text(raw, text, empty_eol="\r\n")
+        updated, method_lines = module_update(raw, body)
     elif spreadsheet.is_template(path):
         writer = dcs if dcs.read(raw) is not None else spreadsheet
         updated = writer.patch(raw, body.get('changes'))
@@ -518,6 +526,8 @@ def save(dump, body, preview=False):
                                                   data, mode, removals)
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated)
+    if method_lines:
+        result["method"] = method_lines
     if added_name:
         result['addedElement'] = added_name
     # 同一份 XML 同时生成属性和导航节点，避免重排后用旧位置打开相邻的字段。
@@ -839,6 +849,22 @@ class Handler(BaseHTTPRequestHandler):
                             raise Conflict("Макет изменён на диске. Откройте его заново.")
                     self.reply(resource.raw, 200, "application/octet-stream")
                     return
+                if path == "/api/thumbnail":
+                    with self.server.writer:
+                        dump, rel, _ = self.server.workspace.resolve(rel)
+                        if dump.external or not pictures.matches(rel):
+                            raise ValueError("Миниатюра есть только у общих картинок")
+                        # The stamp is taken first: a later change is then noticed by the client.
+                        stamp = metadata_stamp(dump, rel)
+                        image = pictures.thumbnail(dump, rel) if stamp else None
+                    content, mime = image or (b"", "application/octet-stream")
+                    # An SVG from the sources is untrusted, even when opened directly.
+                    headers = [("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")]
+                    if stamp:
+                        headers.append(("ETag", f'"{stamp}"'))
+                    # 204 keeps the generic icon without an error in the browser console.
+                    self.reply(content, 200 if image else 204, mime, headers)
+                    return
                 # Windows 读取描述文件时禁止替换。读写同一份元数据须在同一个锁内完成。
                 if path == '/api/subsystem-synonyms':
                     with self.server.writer:
@@ -861,7 +887,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
 
-    def reply(self,payload,status=200,mime='application/json; charset=utf-8'):
+    def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
         try:
             self.send_response(status)
@@ -871,6 +897,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Cross-Origin-Resource-Policy','same-origin')
             self.send_header('X-Frame-Options','DENY')
+            for name, value in headers:
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
         except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):

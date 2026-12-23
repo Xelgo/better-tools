@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 
 def check(root, pw):
@@ -32,7 +33,7 @@ def check(root, pw):
                                env=dict(os.environ, ONEC_NO_LSP="1", ZCODE_DATA_BASE_DIR=str(root.parent / "profile")))
     try:
         url = process.stdout.readline().strip()
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1320, "height": 810})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -316,7 +317,7 @@ def check(root, pw):
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    project = Path(tmp) / "Проект"
+    project = Path(tmp).resolve() / "Проект"
     project.mkdir()
     check(project, pw)
 print("Perspectives and Git OK")

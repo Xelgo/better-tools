@@ -1,9 +1,9 @@
 """Exercise the module panel in Edge with an unsaved draft."""
-import subprocess
 import sys
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch, open_module, serve
 
 
 draft = """#Область Данные
@@ -31,7 +31,7 @@ def check(page, url):
     page.on("pageerror", lambda exc: errors.append(exc.stack))
     page.route("**/api/save", lambda route: route.abort())
     page.goto(url)
-    page.wait_for_selector("#editor .view-line")
+    open_module(page)
     page.evaluate("text => editor.setValue(text)", draft)
     panel = page.locator("#palette")
     variables = panel.locator(".variable")
@@ -94,17 +94,8 @@ def check(page, url):
 
 
 if __name__ == "__main__":
-    root = sys.argv[1] if len(sys.argv) > 1 else r"E:\ForZCode\cf"
-    server = subprocess.Popen(
-        [sys.executable, "-I", "ZCode/packages/desktop/one-c/app.py", root, "--port", "0"],
-        stdout=subprocess.PIPE, text=True,
-    )
-    try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="msedge", headless=True)
-            check(browser.new_page(viewport={"width": 1500, "height": 920}), server.stdout.readline().strip())
-            browser.close()
-            print("Module structure OK")
-    finally:
-        server.terminate()
-        server.wait()
+    with serve(sys.argv[1] if len(sys.argv) > 1 else None) as url, sync_playwright() as pw:
+        browser = launch(pw, headless=True)
+        check(browser.new_page(viewport={"width": 1500, "height": 920}), url)
+        browser.close()
+        print("Module structure OK")

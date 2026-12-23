@@ -1,10 +1,9 @@
 """Exercise Monaco definition links in Edge without saving the test drafts."""
-import os
-import subprocess
 import sys
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch, open_module, serve
 
 
 def check(page, url):
@@ -13,7 +12,7 @@ def check(page, url):
     page.on("pageerror", lambda error: errors.append(error.stack))
     page.route("**/api/save", lambda route: route.abort())
     page.goto(url)
-    page.wait_for_selector(".view-line")
+    open_module(page)
     if "--lsp" in sys.argv:
         page.wait_for_selector('#bslStatus[data-state="ready"]', timeout=120000)
     code = """проверитьПереход();
@@ -124,16 +123,9 @@ def check(page, url):
 
 
 if __name__ == "__main__":
-    server = subprocess.Popen(
-        [sys.executable, "-I", "ZCode/packages/desktop/one-c/app.py", r"E:\ForZCode\cf", "--port", "0"],
-        stdout=subprocess.PIPE, text=True,
-        env=None if "--lsp" in sys.argv else {**os.environ, "ONEC_NO_LSP": "1"})
-    try:
-        url = server.stdout.readline().strip()
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="msedge", headless=True)
-            check(browser.new_page(viewport={"width": 1550, "height": 970}), url)
-            browser.close()
-    finally:
-        server.terminate()
-        server.wait()
+    lsp = "--lsp" in sys.argv
+    root = next((arg for arg in sys.argv[1:] if arg != "--lsp"), None)
+    with serve(root, **({} if lsp else {"ONEC_NO_LSP": "1"})) as url, sync_playwright() as pw:
+        browser = launch(pw, headless=True)
+        check(browser.new_page(viewport={"width": 1550, "height": 970}), url)
+        browser.close()

@@ -266,6 +266,45 @@ class Reader(unittest.TestCase):
         self.assertNotIn("// Текст", str(entries))
         self.assertEqual(self.api("events", after=entries[-1]["id"])["entries"], [])
 
+    def test_module_method_edit(self):
+        key = name()
+        self.api(
+            "create",
+            dict(revision=self.api("metadata")["revision"], name=key, kind="Document"),
+        )
+        path = f"Documents/{key}/Ext/ObjectModule.bsl"
+        file = self.root / path
+        first = "Процедура А()\r\nКонецПроцедуры"
+        # An omitted module is created with its first method.
+        file.replace(file.with_suffix(".old"))
+        doc = self.api("document", path=path)
+        self.assertTrue(doc["missing"])
+        edit = dict(
+            path=path,
+            revision=doc["revision"],
+            method=dict(action="add", name="А", source=first),
+        )
+        saved = self.api("save", edit)
+        self.assertEqual(saved["method"], dict(startLine=1, endLine=2))
+        self.assertEqual(file.read_bytes(), (first + "\r\n").encode("utf-8-sig"))
+
+        # Another program changed the file: nothing is written by the old revision.
+        changed = ("// Чужая правка\n" + first + "\r\n").encode("utf-8-sig")
+        file.write_bytes(changed)
+        delete = dict(
+            path=path, revision=saved["revision"], method=dict(action="delete", name="А")
+        )
+        self.assertIn("изменён на диске", self.api("save", delete, 409)["error"])
+        self.assertEqual(file.read_bytes(), changed)
+        delete["revision"] = self.api("document", path=path)["revision"]
+        with patch.object(app.Dump, "permission", return_value=(0, None)):
+            self.assertIn("поддержки", self.api("save", delete, 400)["error"])
+        self.assertEqual(file.read_bytes(), changed)
+        self.assertEqual(
+            self.api("save", delete)["method"], dict(startLine=1, endLine=3)
+        )
+        self.assertEqual(file.read_bytes(), b"\xef\xbb\xbf")
+
     def test_workspace_event_history(self):
         self.api("events", {"message": "test", "level": "info"}, 400)
         self.api("events", {"level": "error", "message": "Ошибка", "source": "1С"}, 400)
@@ -386,5 +425,40 @@ class Reader(unittest.TestCase):
                 messages = [entry["message"] for entry in self.api("events")["entries"]]
                 self.assertTrue(any(message.endswith("Проверочное исключение") for message in messages), messages)
                 self.assertNotIn(resize_message, messages)
+            finally:
+                browser.close()
+
+    def test_browser_git_menu_failure(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        self.api("workspace")
+        snapshot = dict.fromkeys(
+            ("branches", "refs", "unstagedChanges", "stagedChanges", "commits", "remotes", "stashes"), []
+        )
+        snapshot["summary"] = dict(repoRoot="repo", branchName="main", trackingBranchName="", ahead=0, behind=0)
+        errors = ["Сбой при открытии Git", "Сбой в открытом Git"]
+        failures = iter(errors)
+
+        def git(route):
+            if route.request.post_data_json["op"] == "status":
+                route.fulfill(json=snapshot)
+            else:
+                route.fulfill(status=400, json={"error": next(failures)})
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.route("**/api/git", git)
+                page.goto(f"http://127.0.0.1:{self.server.server_port}/")
+                page.wait_for_selector(".dockTab", state="attached")
+                for message in errors:
+                    page.evaluate("""() => {
+                        const node = projects.nodes[0];
+                        node.project.gitRoot = 'repo';
+                        gitTools.select(node.workspaceId, null, 'push', 'Отправить');
+                    }""")
+                    expect(page.locator("#gitStatus")).to_have_text(message)
+                    expect(page.locator("#gitAction")).to_be_enabled()
             finally:
                 browser.close()

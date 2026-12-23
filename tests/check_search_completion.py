@@ -8,6 +8,7 @@ from uuid import uuid4
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 
 def members(root, name):
@@ -87,6 +88,7 @@ def nested_search(page, field, choices, name, count):
     expect(choices).to_have_count(4 * count)
     choices.filter(has_text="Реквизиты").first.click()
     expect(field).to_have_value(owner + "Реквизиты.")
+    expect(choices.first).to_contain_text("Поле" + name)
     field.press("Tab")
     expect(field).to_have_value(owner + "Реквизиты.Поле" + name)
     field.press("Enter")
@@ -218,7 +220,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         project(source, name)
     workspace = base / "Область"
     workspace.mkdir()
-    browser = pw.chromium.launch(channel="msedge", headless=True)
+    browser = launch(pw, headless=True)
     exercise(browser, workspace, sources, name)
     exercise(browser, sources[0], [], name)
     browser.close()

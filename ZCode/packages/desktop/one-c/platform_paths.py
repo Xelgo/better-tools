@@ -19,7 +19,7 @@ def build_number(folder):
 
 
 def bases_file():
-    if sys.platform.startswith("linux"):
+    if sys.platform == "darwin" or sys.platform.startswith("linux"):
         return Path.home() / ".1C/1cestart/ibases.v8i"
     return Path(os.environ.get("APPDATA", Path.home())) / "1C/1CEStart/ibases.v8i"
 

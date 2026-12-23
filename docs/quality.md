@@ -35,3 +35,28 @@ python ci/check.py
 ```
 
 Загрузчик проверяет контрольные суммы пакетов и расширения 1C Syntax. Без флага сохранён прежний режим с локальным расширением VS Code. Каталог `reports/` исключён из Git. Точный запуск Sonar выполняется через **Run workflow**. Скрипт `ci/sonar.sh` рассчитан на одноразовый Linux runner, меняет лимиты для Elasticsearch и требует Java 25.
+
+## Браузерные сценарии на чистом checkout
+
+Эти сценарии не входят в `ci/check.py`. Их запускают отдельно из корня репозитория после установки из предыдущего раздела. Нужен Git. Проекты, репозитории и профили сценарии создают во временных каталогах, снимки экрана сохраняют в `.tools/`. В Windows открывается Edge, в других системах Chromium из Playwright.
+
+```sh
+python -B tests/check.py
+python -B tests/check_definition.py
+python -B tests/check_module_structure.py
+python -B tests/check_edit.py
+python -B tests/check_search_completion.py
+```
+
+Первые четыре сценария без аргумента работают на выгрузке из [tests/clean_dump.py](../tests/clean_dump.py). Чтобы проверить свою выгрузку, передайте её каталог: `python -B tests/check_edit.py "C:\Projects\Demo\cf"`. В ней нужны документ `СчетНаОплатуПокупателю`, справочник `Валюты` и другие объекты, к которым сценарий обращается по имени. `check.py` принимает и адрес запущенного сервера, например `http://127.0.0.1:8741`. `check_edit.py` правит копию выгрузки, `check_definition.py` и `check_module_structure.py` блокируют запись модулей.
+
+Git-сценариям нужен модуль `ZCode/packages/desktop/out/main/oneCGit.js`. Его собирает одна команда, после неё можно запускать проверки:
+
+```sh
+python -B packaging/git_worker.py
+python -B tests/check_git_projects.py
+python -B tests/check_git_publish.py
+python -B tests/check_perspectives.py
+```
+
+Для сборки хватает пакетов, которые ставит `npm ci --prefix ci --ignore-scripts`: esbuild с исполняемым файлом для текущей системы и zod. Полная установка `ZCode` через pnpm не нужна. Версии в `ci/package.json` совпадают с `ZCode/pnpm-lock.yaml`, при обновлении меняйте их вместе. Ключ `--ignore-scripts` обязателен: скрипт установки esbuild заменяет обёртку на JavaScript, которую запускает сборка.

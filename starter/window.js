@@ -383,7 +383,7 @@ document.addEventListener("keydown", (event) => {
     search.focus();
     search.select();
   } else if (event.ctrlKey && event.code === "KeyN") {
-    showEditor(true);
+    void showEditor(true);
   } else if (event.key === "Escape") {
     search.value = "";
     render();
@@ -394,7 +394,7 @@ document.addEventListener("keydown", (event) => {
   } else if (active && event.key === "Enter" && event.target.tagName !== "BUTTON") {
     void command("launch");
   } else if (active && event.key === "F2") {
-    showEditor(false);
+    void showEditor(false);
   } else if (active && event.key === "Delete" && event.target !== search) {
     $("#remove").click();
   } else return;

@@ -4,13 +4,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from tkinter.messagebox import showerror
 
 
 def desktop_executable(repo):
-    """Prepare the Windows image next to Electron's DLLs and resources."""
+    """Prepare the Windows image next to Electron's DLLs and resources. Other systems run stock Electron."""
     modules = repo / "node_modules"
     dist = modules / "electron/dist"
+    if sys.platform != "win32":
+        stock = dist / ("Electron.app/Contents/MacOS/Electron" if sys.platform == "darwin" else "electron")
+        if not stock.is_file():
+            raise FileNotFoundError(
+                f'Electron не установлен. Выполните "pnpm install --frozen-lockfile" в папке ZCode.\n{stock}')
+        return stock
+
     original = dist / "electron.exe"
     icon = repo / "packages/desktop/one-c/web/brand/better-tools.ico"
     name = "better tools"
@@ -72,4 +78,5 @@ if __name__ == "__main__":
     except Exception as exc:
         if sys.stderr is not None:
             sys.exit(str(exc))
+        from tkinter.messagebox import showerror
         showerror("better tools", str(exc))
