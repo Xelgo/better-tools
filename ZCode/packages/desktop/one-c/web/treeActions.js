@@ -19,7 +19,7 @@ window.installTreeActions = function installTreeActions() {
     const request = ++treeRequest;
     selected = n;
     try {
-      if (n.kind!=="Configuration" && (branch(n) || n.kind === "CommonModule") && !n.children) await expand(n);
+      if (n.kind!=="Configuration" && (branch(n) || ["CommonModule", "CommonForm"].includes(n.kind)) && !n.children) await expand(n);
       if (request !== treeRequest) return;
       paint();
       showTreeMenu(n, e);
@@ -193,7 +193,8 @@ function treeMenu(n) {
   const borrow = projects.borrowTargets(n).length;
   if (borrow)
     action("Добавить в расширение", "file-plus", () => projects.borrow(n), "treeBorrow", !borrow);
-  const code = n.kind === "CommonModule" && n.children?.find(isInlineModule);
+  const code = (n.kind === "CommonModule" || isForm(n)) && n.children?.find(c => c.kind === "bsl" && isInlineModule(c));
+  const layout = isForm(n) && n.children?.find(c => c.kind === "xml" && isInlineModule(c));
   if (code && projects.borrowTargets(code).length)
     action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
   if (classic) action("Скопировать", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
@@ -242,7 +243,7 @@ function treeMenu(n) {
     const sheet = n.children?.find(c => c.kind === "sheet" || templateModes.includes(c.kind));
     if (sheet) action("Открыть макет",sheet,()=>choose(sheet));
     for (const c of n.children || [])
-      if (c.kind === "bsl") action(c.label, c, () => choose(c));
+      if (c.kind === "bsl" || c === layout) action(c.label, c, () => choose(c));
   }
   const extra = [];
   if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
@@ -251,6 +252,8 @@ function treeMenu(n) {
     extra.push(command("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path)));
   if (code && projects.forPath(code.path)?.project?.gitRoot)
     extra.push(command("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path)));
+  if (layout && projects.forPath(layout.path)?.project?.gitRoot)
+    extra.push(command("Сравнить или заменить описание формы из Git…", "git-compare", () => gitTools.select(n.workspaceId, layout.path)));
   if (n.supportId) extra.push(command("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId)));
   if (classic && extra.length) line();
   items.push(...extra);

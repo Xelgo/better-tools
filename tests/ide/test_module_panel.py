@@ -179,13 +179,7 @@ class ModulePanel(Browser):
             self.closed(page, COMMON)
 
 
-class CommonModuleTree(Browser):
-    def setUp(self):
-        super().setUp()
-        # Designer omits the file of an empty module.
-        write(self.root, "CommonModules/Пустой.xml", descriptor("CommonModule", "Пустой", "", "<Server>true</Server>"))
-        self.register(self.root, "<CommonModule>Пустой</CommonModule>")
-
+class Tree(Browser):
     def register(self, root, text):
         file = root / "Configuration.xml"
         file.write_text(file.read_text("utf-8-sig").replace("<ChildObjects>", "<ChildObjects>" + text, 1), "utf-8-sig")
@@ -201,14 +195,22 @@ class CommonModuleTree(Browser):
         expect(row.locator(".arrow svg")).to_have_count(0)
         expect(self.row(page, "Модуль")).to_have_count(0)
 
+    def menu(self, page, label):
+        self.row(page, label).click(button="right")
+        return page.locator("#context")
+
+
+class CommonModuleTree(Tree):
+    def setUp(self):
+        super().setUp()
+        # Designer omits the file of an empty module.
+        write(self.root, "CommonModules/Пустой.xml", descriptor("CommonModule", "Пустой", "", "<Server>true</Server>"))
+        self.register(self.root, "<CommonModule>Пустой</CommonModule>")
+
     def opened(self, page, name):
         page.wait_for_function("path => active?.ready && active.path === path && active.mode === 'bsl'",
                                arg=f"CommonModules/{name}/Ext/Module.bsl")
         self.leaf(page, name)
-
-    def menu(self, page, label):
-        self.row(page, label).click(button="right")
-        return page.locator("#context")
 
     def test_row_opens_code(self):
         with self.session() as page:
@@ -297,6 +299,75 @@ class CommonModuleTree(Browser):
             expect(self.menu(page, "ОбщегоНазначения").locator("button")).to_have_text([
                 "Создать объект…", re.compile("^Добавить в расширение"), "Добавить модуль в расширение",
                 "Удалить объект…", "Свойства", "Модуль", "Исходный XML"])
+
+
+class FormTree(Tree):
+    """A form is one row: its module opens with it, the layout file is in the menu."""
+
+    def setUp(self):
+        super().setUp()
+        layout = (self.root / f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form.xml").read_text("utf-8-sig")
+        for name in ("Общая", "БезМакета"):
+            write(self.root, f"CommonForms/{name}.xml", descriptor("CommonForm", name))
+            write(self.root, f"CommonForms/{name}/Ext/Form/Module.bsl", "Процедура Проба()\nКонецПроцедуры\n")
+        write(self.root, "CommonForms/Общая/Ext/Form.xml", layout)
+        self.register(self.root, "<CommonForm>Общая</CommonForm><CommonForm>БезМакета</CommonForm>")
+
+    def leaf(self, page, label):
+        super().leaf(page, label)
+        for file in ("Модуль формы", "Описание формы"):
+            expect(self.row(page, file)).to_have_count(0)
+
+    def form(self, page, path):
+        page.wait_for_function("path => active?.ready && active.mode === 'form' && active.n.path === path", arg=path)
+
+    def files(self, page, label, path):
+        """The menu opens both files, and the row of the form stays selected."""
+        for name, file, mode in (("Описание формы", ".xml", "xml"), ("Модуль формы", "/Module.bsl", "bsl")):
+            self.menu(page, label).get_by_text(name, exact=True).click()
+            page.wait_for_function("([path, mode]) => active?.ready && active.path === path && active.mode === mode",
+                                   arg=[path[:-4] + "/Ext/Form" + file, mode])
+            page.click("#locate")
+            self.leaf(page, label)
+
+    def test_object_form(self):
+        path = f"Documents/{DOCUMENT}/Forms/{FORM}.xml"
+        with self.session() as page:
+            page.evaluate("path => window.openReference(path)", path)
+            self.form(page, path)
+            self.leaf(page, FORM)
+            self.files(page, FORM, path)
+            page.click("#formDesign")
+            self.form(page, path)
+            page.click("#formModule")
+            page.wait_for_function("active?.ready && active.mode === 'bsl'")
+            page.fill("#filter", "Описание формы")
+            page.wait_for_function("treeSearch.query && !tree.hasAttribute('aria-busy')")
+            expect(page.locator("#tree .row")).to_have_count(0)
+
+    def test_common_form(self):
+        with self.session() as page:
+            page.fill("#filter", "Общая")
+            row = self.row(page, "Общая")
+            expect(row).to_have_count(1)
+            # Its files are not read yet, and there must be no arrow that would disappear later.
+            expect(row.locator(".arrow svg")).to_have_count(0)
+            row.click()
+            self.form(page, "CommonForms/Общая.xml")
+            page.click("#clear")
+            self.leaf(page, "Общая")
+            self.files(page, "Общая", "CommonForms/Общая.xml")
+
+    def test_module_without_layout_keeps_its_row(self):
+        with self.session() as page:
+            page.fill("#filter", "БезМакета")
+            expect(self.row(page, "БезМакета")).to_have_count(1)
+            self.row(page, "БезМакета").click()
+            page.wait_for_function("active?.ready && active.path === 'CommonForms/БезМакета.xml'")
+            page.click("#clear")
+            self.row(page, "Модуль формы").click()
+            page.wait_for_function("active?.ready && active.path === 'CommonForms/БезМакета/Ext/Form/Module.bsl'")
+            expect(self.row(page, "Описание формы")).to_have_count(0)
 
 
 if __name__ == "__main__":

@@ -802,10 +802,12 @@ class Dump:
 
     def form_nodes(self,base):
         result=[]
+        # The tree shows a form with a layout as one row. A module without a layout opens only from its own row.
+        layout=self.path(base+"/Ext/Form.xml").is_file()
         for name,label,kind in [('Form/Module.bsl','Модуль формы','bsl'),('Form.xml','Описание формы','xml')]:
             rel=f'{base}/Ext/{name}'
-            if self.path(rel).is_file() or kind=="bsl" and not self.external and self.path(base+"/Ext/Form.xml").is_file():
-                result.append(node(label,kind,path=rel))
+            if self.path(rel).is_file() or kind=="bsl" and not self.external and layout:
+                result.append(node(label,kind,path=rel,inline=layout))
         return result
 
     def preview_picture(self, ref):
