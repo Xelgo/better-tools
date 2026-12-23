@@ -266,6 +266,45 @@ class Reader(unittest.TestCase):
         self.assertNotIn("// Текст", str(entries))
         self.assertEqual(self.api("events", after=entries[-1]["id"])["entries"], [])
 
+    def test_module_method_edit(self):
+        key = name()
+        self.api(
+            "create",
+            dict(revision=self.api("metadata")["revision"], name=key, kind="Document"),
+        )
+        path = f"Documents/{key}/Ext/ObjectModule.bsl"
+        file = self.root / path
+        first = "Процедура А()\r\nКонецПроцедуры"
+        # An omitted module is created with its first method.
+        file.replace(file.with_suffix(".old"))
+        doc = self.api("document", path=path)
+        self.assertTrue(doc["missing"])
+        edit = dict(
+            path=path,
+            revision=doc["revision"],
+            method=dict(action="add", name="А", source=first),
+        )
+        saved = self.api("save", edit)
+        self.assertEqual(saved["method"], dict(startLine=1, endLine=2))
+        self.assertEqual(file.read_bytes(), (first + "\r\n").encode("utf-8-sig"))
+
+        # Another program changed the file: nothing is written by the old revision.
+        changed = ("// Чужая правка\n" + first + "\r\n").encode("utf-8-sig")
+        file.write_bytes(changed)
+        delete = dict(
+            path=path, revision=saved["revision"], method=dict(action="delete", name="А")
+        )
+        self.assertIn("изменён на диске", self.api("save", delete, 409)["error"])
+        self.assertEqual(file.read_bytes(), changed)
+        delete["revision"] = self.api("document", path=path)["revision"]
+        with patch.object(app.Dump, "permission", return_value=(0, None)):
+            self.assertIn("поддержки", self.api("save", delete, 400)["error"])
+        self.assertEqual(file.read_bytes(), changed)
+        self.assertEqual(
+            self.api("save", delete)["method"], dict(startLine=1, endLine=3)
+        )
+        self.assertEqual(file.read_bytes(), b"\xef\xbb\xbf")
+
     def test_workspace_event_history(self):
         self.api("events", {"message": "test", "level": "info"}, 400)
         self.api("events", {"level": "error", "message": "Ошибка", "source": "1С"}, 400)

@@ -42,6 +42,16 @@ def check(c,root):
     c.call("write_module_source",modulePath=path,revision=doc["revision"],source="// тест")
     c.call("write_module_source",True,modulePath=path,revision=doc["revision"],source="// конфликт")
     assert c.call("read_module_source",modulePath=path)["source"]=="// тест"
+    edit=dict(modulePath=path,revision=c.call("read_module_source",modulePath=path)["revision"],name="Тест")
+    method="Процедура Тест()\nКонецПроцедуры"
+    added=c.call("edit_module_method",**edit,action="add",source=method)
+    assert (added["startLine"],added["endLine"])==(3,4) and "source" not in added
+    c.call("edit_module_method",True,**edit,action="delete")
+    edit["revision"]=added["revision"]
+    edit["revision"]=c.call("edit_module_method",**edit,action="replace",source=method.replace("()","(А)"))["revision"]
+    assert "Процедура Тест(А)" in c.call("read_module_source",modulePath=path)["source"]
+    c.call("edit_module_method",**edit,action="delete")
+    assert c.call("read_module_source",modulePath=path)["source"].strip()=="// тест"
     c.call("read_module_source",True,modulePath=path.replace("ManagerModule","RecordSetModule"))
     c.call("read_module_source",True,modulePath=path.replace("АвансовыйОтчет","Несуществующий"))
     print("Missing module, first save, stale revision and invalid path OK")
