@@ -50,6 +50,7 @@ from storage import (checked, project_data, publication_dir, publish_new, root_k
 import syntax_help
 from platform1c import choose_path
 from properties import inspect_xml
+from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
@@ -842,6 +843,14 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/base-status':
                     bases = self.server.workspace.base_status
                     self.reply(bases.view() if bases else dict(revision=0, bases=[]))
+                    return
+                if path == '/api/base-status/changes':
+                    bases = self.server.workspace.base_status
+                    params = {key: values[0] for key, values in parse_qs(url.query).items()}
+                    self.reply(bases.changes(
+                        params.get('id'), params.get('group'), params.get('version'), params.get('kind', ''),
+                        params.get('object', ''), int(params.get('offset', 0)), int(params.get('limit', PAGE)),
+                    ) if bases else dict(outdated=True))
                     return
                 if path == '/api/events':
                     after = int(parse_qs(url.query).get('after', ['0'])[0])
