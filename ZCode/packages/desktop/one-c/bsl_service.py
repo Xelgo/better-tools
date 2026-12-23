@@ -12,6 +12,7 @@ from storage import runtime, in_workspace, temporary_directory, process_env, wor
 from reader_core import core
 import threading
 import tomllib
+from queue import SimpleQueue
 import weakref
 from contextlib import suppress
 
@@ -341,9 +342,17 @@ class LanguageServer:
             self.process.stdin.write(data)
             self.process.stdin.flush()
 
+    def _answer(self, replies):
+        with suppress(OSError, RuntimeError):
+            while (reply := replies.get()) is not None:
+                self._send(**reply)
+
     def _read(self):
         reason = ""
         pipe = self.process.stdout
+        # Читающий поток не должен ждать записи: анализатор не примет её, пока мы не прочитаем его вывод.
+        replies = SimpleQueue()
+        threading.Thread(target=self._answer, args=(replies,), daemon=True).start()
         try:
             while True:
                 headers = {}
@@ -371,11 +380,11 @@ class LanguageServer:
                 if 'method' in msg:
                     method = msg['method']
                     if method == 'workspace/configuration':
-                        self._send(id=msg['id'],result=[{} for _ in msg['params']['items']])
+                        replies.put(dict(id=msg['id'],result=[{} for _ in msg['params']['items']]))
                     elif method in ('window/workDoneProgress/create','client/registerCapability','window/showMessageRequest'):
-                        self._send(id=msg['id'],result=None)
+                        replies.put(dict(id=msg['id'],result=None))
                     else:
-                        self._send(id=msg['id'],error=dict(code=-32601,message='Unsupported request'))
+                        replies.put(dict(id=msg['id'],error=dict(code=-32601,message='Unsupported request')))
                     continue
                 future = self.pending.pop(msg['id'], None)
                 if future:
@@ -386,6 +395,7 @@ class LanguageServer:
         except (ValueError, OSError, RuntimeError) as exc:
             reason = str(exc)
         finally:
+            replies.put(None)
             if not self.closed:
                 reason = reason or getattr(self.process, "reason", "")
                 code = self.process.poll()
