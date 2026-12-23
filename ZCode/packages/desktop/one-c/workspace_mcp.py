@@ -100,11 +100,12 @@ def workspace_threads(home, root, projects):
 
 
 def keep_main_connection(home, root):
+    """Legacy workspace value, written by older starters. The setting now belongs to each base."""
     with settings_db(home) as db:
         return bool(db.execute("SELECT 1 FROM persistent_connections WHERE workspace = ?", (root_key(root),)).fetchone())
 
 
-def settings(root, port=None, enabled=None, *, hash_threads=None, keep_connection=None, forget=False):
+def settings(root, port=None, enabled=None, *, hash_threads=None, forget=False):
     key = root_key(root)
     with settings_db(profile()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS settings (workspace TEXT PRIMARY KEY, "
@@ -114,11 +115,6 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, keep_connectio
             db.execute("DELETE FROM hash_settings WHERE workspace = ?", (key,))
             db.execute("DELETE FROM persistent_connections WHERE workspace = ?", (key,))
             return
-        if keep_connection is True:
-            db.execute("INSERT OR IGNORE INTO persistent_connections VALUES (?)", (key,))
-        elif keep_connection is False:
-            db.execute("DELETE FROM persistent_connections WHERE workspace = ?", (key,))
-        keep = bool(db.execute("SELECT 1 FROM persistent_connections WHERE workspace = ?", (key,)).fetchone())
         threads = resolve_threads(db, key, count=hash_threads)
         saved = db.execute("SELECT port, enabled FROM settings WHERE workspace = ?", (key,)).fetchone()
         if not saved or port is not None and port != saved[0]:
@@ -130,4 +126,4 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, keep_connectio
         if saved != (port, enabled):
             db.execute("INSERT INTO settings VALUES (?, ?, ?) ON CONFLICT(workspace) DO UPDATE "
                        "SET port=excluded.port, enabled=excluded.enabled", (key, port, enabled))
-    return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads, keepMainConnection=keep)
+    return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads)

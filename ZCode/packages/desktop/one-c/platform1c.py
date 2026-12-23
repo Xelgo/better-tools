@@ -55,6 +55,8 @@ def connection(row):
         base.update(server=server, ref=ref)
     else:
         raise ValueError("Выберите файловую или серверную базу")
+    if row.get("keepConnection") is True:
+        base["keepConnection"] = True
     return base
 
 
@@ -244,6 +246,7 @@ class Platform:
         self.active = None
         self.versions = installed() if versions is None else versions
         self.sync_app = None
+        self.agent_base = None
         self.chain_id = uuid4().hex
         self.merging = False
         self.debug_session = None
@@ -358,6 +361,7 @@ class Platform:
 
     def discard_review(self):
         self.update_ticket = None
+        self.agent_base = None
         if self.review:
             self.review.close()
             self.review = None
@@ -493,7 +497,7 @@ class Platform:
                     # 比较时若回退到批处理，确认时也不能静默切换到刚刚重连的代理。
                     session = current_execution(base).session
                     if session is not update.connection_session or (session is not None and not session.alive()):
-                        raise ValueError("Сеанс основной базы изменился. Повторите сравнение.")
+                        raise ValueError("Сеанс базы изменился. Повторите сравнение.")
                 if update.body.get("verifyReview"):
                     update.verify_review(self.platform_folder(base), activity)
                 count = view.apply_selection(selection, activity, writer, update_identities)

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from check_incremental import Dump, Update, VersionIndex, Workspace, catalog, create, installed, settings, standalone
+from check_incremental import Dump, Update, VersionIndex, Workspace, catalog, create, installed, standalone
 from project_setup import generation_id
 from storage import runtime, temporary_directory, workspace_scope
 
@@ -30,7 +30,8 @@ def exercise(root, version, mode, outside):
     with workspace_scope(SimpleNamespace(runtime=runtime(workspace))), temporary_directory(prefix="sync-") as scratch:
         tmp = Path(scratch)
         folder = installed()[version]
-        base = dict(name="Sync", kind="file", folder=str(tmp / "db"), version=version, useStandalone=autonomous)
+        base = dict(name="Sync", kind="file", folder=str(tmp / "db"), version=version, useStandalone=autonomous,
+                    keepConnection=keep)
         standalone.run(folder, base, "infobase", "create")
         seed = tmp / "seed"
         standalone.export(folder, base, seed)
@@ -51,7 +52,6 @@ def exercise(root, version, mode, outside):
         shutil.copytree(initial, src, dirs_exist_ok=True)
 
         with patch.dict(os.environ, {"ZCODE_DATA_BASE_DIR": str(tmp / "profile")}):
-            settings(workspace, keep_connection=keep)
             ws = Workspace(Dump(workspace))
             ws.start_guard()
 
@@ -70,7 +70,7 @@ def exercise(root, version, mode, outside):
                     assert agent and agent.autonomous == autonomous and agent.alive()
                     assert agent.generations.get("")
                 else:
-                    assert not ws.main_connection
+                    assert not ws.main_connection.base
                 return result
 
             def update(expected="done"):

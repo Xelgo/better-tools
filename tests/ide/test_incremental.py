@@ -203,7 +203,7 @@ class Incremental(unittest.TestCase):
                 if reconnected:
                     self.assertTrue(done.wait(5))
                     self.assertEqual(platform.progress["state"], "error")
-                    self.assertIn("Сеанс основной базы изменился", platform.progress["message"])
+                    self.assertIn("Сеанс базы изменился", platform.progress["message"])
                     self.assertFalse(started.is_set())
                     self.assertEqual((self.root / MODULE).read_bytes(), b"// first")
                     prepare.assert_not_called()
@@ -348,7 +348,8 @@ class Incremental(unittest.TestCase):
                                       owner="other" if name == "Foreign" else "main"))
             if name != "Disabled":
                 self.app["updates"].append(name)
-        connection = WorkspaceConnection(Mock(), ws.main_extension_paths)
+        connection = WorkspaceConnection(Mock(), ws.connection_extension_paths)
+        self.app["base"]["keepConnection"] = True
         base = ws.main_base()
         agent = Mock(autonomous=True, label="agent", generations={})
 

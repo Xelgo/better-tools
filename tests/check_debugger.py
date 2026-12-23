@@ -11,7 +11,6 @@ import tempfile
 from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
-from unittest.mock import patch
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -21,7 +20,6 @@ sys.path.insert(0, "ZCode/packages/desktop/one-c")
 from platform1c import Platform
 from platform_paths import installed, program
 from storage import process_env, runtime, temporary_directory, workspace_scope
-from workspace_mcp import settings
 
 expect.set_options(timeout=20000)
 
@@ -398,9 +396,6 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
         run("config", "apply")
     shutil.copytree(exported, src, dirs_exist_ok=True)
     env = process_env(dict(os.environ, ZCODE_DATA_BASE_DIR=str(scratch / "profile"), ONEC_NO_LSP="1"))
-    if keep_connection:
-        with patch.dict(os.environ, {"ZCODE_DATA_BASE_DIR": env["ZCODE_DATA_BASE_DIR"]}):
-            settings(workspace, keep_connection=True)
     proc = subprocess.Popen(
         [sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", workspace, "--port", "0", "--stdio-parent"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -429,7 +424,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
                 state = res.json()
                 owner = state["projects"][0]["id"]
             base = {"kind": "file", "folder": str(db), "version": version, "name": "Проверка",
-                    "useStandalone": launch and not designer_agent}
+                    "useStandalone": launch and not designer_agent, "keepConnection": keep_connection}
             if named_agent:
                 base["user"] = "AgentProbe"
             res = page.request.post(
@@ -444,7 +439,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
                 agent_directory = None
                 if keep_connection:
                     label = "Агент Конфигуратора" if designer_agent else "Агент ibsrv"
-                    opened = label + " · открыто постоянное соединение с основной базой"
+                    opened = label + " · открыто постоянное соединение с базой"
                     wait_api(page, url + "api/events", lambda result: any(
                         event["message"] == opened for event in result["entries"]
                     ), timeout=65)

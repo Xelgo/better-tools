@@ -298,7 +298,6 @@ async function run(action, data) {
       "create", root, "--hash-threads", data.hashThreads,
       ...(data.port ? ["--port", data.port] : []),
       ...(data.enabled === false ? ["--disable"] : []),
-      ...(data.keepMainConnection === true ? ["--keep-main-connection"] : []),
     );
     return { selected: await add(root, version), entries, info: versionInfo() };
   }
@@ -329,7 +328,6 @@ async function run(action, data) {
       await workspaceCommand(
         "settings", item.path, "--port", data.port, data.enabled ? "--enable" : "--disable",
         "--hash-threads", data.hashThreads,
-        data.keepMainConnection === true ? "--keep-main-connection" : "--no-keep-main-connection",
       );
       await save(
         entries.map((other) => (other === item ? { ...item, name, pinned: !!data.pinned, ideVersion } : other)),

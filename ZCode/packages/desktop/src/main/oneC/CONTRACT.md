@@ -7,7 +7,8 @@ Only the current revision may update the tree or complete a hint request. Load e
 from the IDE distribution or an explicitly installed development build, never from a 1C project.
 
 workspace_mcp owns the profile's loopback port assignments keyed by canonical workspace root.
-It also stores the default-off keepMainConnection setting under the same workspace key.
+Its persistent_connections table is the legacy workspace value of base.keepConnection. The reader copies it
+once to the default application of the main configuration and sets connectionMigrated in the registry.
 Starter and CLI request settings through the same Python entry point. The reader binds the
 saved port before opening the workspace. Explicit test ports remain transient. Generated
 stdio client configs pin requests to the workspace key, including after a port is reassigned.
@@ -253,6 +254,8 @@ revision. Code search and the language server continue to enumerate physical fil
 The registry accepts an optional boolean base.useStandalone on file bindings. Platform resolves
 each XML, CF or DT transfer from this preference (default Designer) and an optional one-command
 engine override. The database import wizard uses the selected connection for discovery and export.
+Any binding may also set the optional boolean base.keepConnection. Workspace owns one session: it opens the
+default application of the main configuration and moves to another such base when that base is used.
 On Windows each workspace reader owns a kill-on-close job. All batch Designer and ibcmd
 commands inherit it at process creation. A failed job assignment blocks batch launches.
 Closing the Electron input pipe prevents new commands and stops active batch processes

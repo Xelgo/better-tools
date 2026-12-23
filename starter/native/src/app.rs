@@ -274,9 +274,6 @@ impl App {
                 if d["enabled"] == false {
                     args.push("--disable");
                 }
-                if d["keepMainConnection"] == true {
-                    args.push("--keep-main-connection");
-                }
                 workspace(&args)?;
                 self.cat.add(&dir, version)?;
                 return Ok(self.list(Some(&dir)));
@@ -301,11 +298,6 @@ impl App {
                             },
                             "--hash-threads",
                             text(&d["hashThreads"]),
-                            if d["keepMainConnection"] == true {
-                                "--keep-main-connection"
-                            } else {
-                                "--no-keep-main-connection"
-                            },
                         ])?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);
