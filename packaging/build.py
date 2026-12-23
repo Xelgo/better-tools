@@ -46,7 +46,9 @@ def build_app(app, kind, version):
         shutil.copyfile(BASE / "starter/workspace.py", app / "starter/workspace.py")
         shared = app / READER.relative_to(BASE)
         shared.mkdir(parents=True)
-        for name in ("workspace_mcp.py", "storage.py"):
+        # The second line is what bsl_install.py imports, directly or through process_log.py.
+        for name in ("workspace_mcp.py", "storage.py", "bsl_install.py",
+                     "process_log.py", "reader_processes.py", "client_auth.py", "ibcmd_auth.py", "platform_paths.py"):
             shutil.copyfile(READER / name, shared / name)
 
     else:

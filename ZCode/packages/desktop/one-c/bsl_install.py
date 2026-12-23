@@ -61,8 +61,9 @@ def verify(path, asset):
 
 class BslActivity:
     """Process tab snapshots independent of the platform command queue."""
-    def __init__(self, key, title, count):
+    def __init__(self, key, title, count, notify=None):
         self.key = key
+        self.notify = notify
         self.snapshot = None
         self.log = ProcessLog(self.publish, title, count)
 
@@ -74,6 +75,8 @@ class BslActivity:
             run["done"] = sum(step["state"] == "done" for step in run["steps"])
         self.snapshot = dict(chainId=self.key, state=state, bsl=True, process=run,
                              message=message or run["steps"][-1]["title"])
+        if self.notify:
+            self.notify(self.snapshot)
 
     def finish(self, state, message):
         self.publish(self.log.finish(state), state, message)
@@ -164,12 +167,12 @@ class AnalyzerInstall:
         return bool(self.asset and not os.environ.get("ONEC_NO_LSP")
                     and not os.environ.get("ONEC_BSL_ANALYZER"))
 
-    def install(self, stream=None, size=0):
+    def install(self, stream=None, size=0, notify=None):
         if not self.available():
             raise ValueError("Установка недоступна для текущей системы или настроек запуска.")
         if not self.lock.acquire(blocking=False):
             raise ValueError("Установка BSL Analyzer уже выполняется.")
-        activity = self.activity = BslActivity("bsl-install", "BSL Analyzer · Установка " + VERSION, 3)
+        activity = self.activity = BslActivity("bsl-install", "BSL Analyzer · Установка " + VERSION, 3, notify)
         try:
             log = activity.log
             if self.path.exists() and stream is None:

@@ -221,13 +221,17 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 .workspace .ideBadge.missing { color: var(--muted); background: #eff1f4; }
 #versions { width: min(540px, 95vw); padding: 18px; }
 .versionHeading strong, .package strong { margin-right: auto; }
-#source:empty, #progress:empty, .ideBadge:empty { display: none; }
+#source:empty, #progress:empty, #analyzer:empty, #analyzerNote:empty, .ideBadge:empty { display: none; }
 #packages { max-height: 30vh; overflow-y: auto; margin-top: 10px; }
 #packages p { padding: 12px; margin: 0; background: #f4f7fb; border-radius: 6px; }
 .package { min-height: 48px; border-top: 1px solid var(--line); padding: 6px 0; }
 .package span { font-size: 13px; color: #107361; }
 .package .uninstall { color: #ab2633; border-color: transparent; }
+#analyzer:not([data-state="installed"]) span { color: var(--muted); }
+#analyzer { margin-top: 8px; }
+#analyzerNote { white-space: pre-line; }
 #progress { color: #135ca7; }
+#percent { width: 100%; margin-top: 6px; accent-color: var(--accent); }
 #versions .actions { margin-top: 12px; }
 #versions button { font-size: 13px; }
 #versions[aria-busy=true] { cursor: progress; }

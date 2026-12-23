@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { once } = require("node:events");
 const { createHash } = require("node:crypto");
+const { createInterface } = require("node:readline");
 
 const repo = path.resolve(__dirname, "../ZCode");
 const desktop = path.join(repo, "packages/desktop");
@@ -66,13 +67,18 @@ let entries, win;
 let busy = false;
 
 async function workspaceCommand(action, root, ...args) {
+  const isProgress = line => line.startsWith('{"progress"');
   try {
-    const { stdout } = await execFile(
+    const running = execFile(
       process.platform === "win32" ? "py" : "python3",
       ["-I", "-B", "-X", "utf8", path.join(__dirname, "workspace.py"), action, root, ...args],
       { windowsHide: true, env: { ...process.env, ZCODE_DATA_BASE_DIR: profile } },
     );
-    return JSON.parse(stdout);
+    createInterface({ input: running.child.stdout }).on("line", line => {
+      if (isProgress(line) && win && !win.isDestroyed()) win.webContents.send("progress", JSON.parse(line).progress);
+    });
+    const { stdout } = await running;
+    return JSON.parse(stdout.split("\n").filter(line => !isProgress(line)).join("\n"));
   } catch (error) {
     throw new Error(error.stderr?.trim() || error.message);
   }
@@ -307,6 +313,10 @@ async function run(action, data) {
   switch (action) {
     case "readSettings":
       return { settings: await workspaceCommand("settings", item.path) };
+    case "analyzer":
+      return { analyzer: await workspaceCommand("analyzer", item.path) };
+    case "analyzerInstall":
+      return { analyzer: await workspaceCommand("analyzer", item.path, "--install") };
     case "copyMcp": {
       applications = await packages("list");
       const target = resolveIDE(item);
