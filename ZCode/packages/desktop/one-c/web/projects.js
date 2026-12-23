@@ -35,20 +35,6 @@ window.projects = (() => {
   const baseKind = (b) => (b.kind === "file" ? "Файловая" : "Серверная");
   const externalName = (n) => n.data?.kind === "ExternalReport" ? "Внешний отчёт" : "Внешняя обработка";
   const linkedExtension = (p, id) => p.kind === "extension" && p.owner === id;
-  function detail(n) {
-    const b = appFor(n.project.owner || n.workspaceId)?.base;
-    if (n.error) return '<small class="wsMissing">Недоступен</small>';
-    if (n.project.kind === "external") {
-      const build = b ? " · база сборки «" + esc(b.name) + "»" : " · без сборки";
-      return "<small>" + externalName(n) + build + "</small>";
-    }
-    if (n.project.kind === "extension" && !n.project.owner) return "<small>Без конфигурации</small>";
-    return n.project.owner
-      ? '<small class="wsBound">↳ ' + esc(byId.get(n.project.owner)?.project.label) + "</small>"
-      : b
-        ? '<small class="wsBound">&lt;' + esc(b.name) + "&gt;</small>"
-        : "<small>Конфигурация</small>";
-  }
   async function load(project) {
     const path = project.prefix + project.entry;
     const n = { kind: "group", workspaceId: project.id, project, children: [], open: true };
@@ -392,7 +378,7 @@ window.projects = (() => {
   const baseStatus = window.createBaseStatus({ modal, note, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
-    popup, alertError, modal, note, select, val, change, objects, group, currentProject: () => current,
+    appFor, externalName, popup, alertError, modal, note, select, val, change, objects, group, currentProject: () => current,
   });
   const merge = window.createMerge({
     post, modal, field, select, note, val, progress, refreshProjects: (ids) => render(data, ids),
@@ -802,7 +788,6 @@ window.projects = (() => {
     isConfiguration,
     ...extensions,
     compareSupplier: () => merge.choose(current, true),
-    detail,
     settings,
     modal,
     replacing: (id) => merge.refreshing(id),

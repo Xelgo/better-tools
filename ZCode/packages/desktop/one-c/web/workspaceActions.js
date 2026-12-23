@@ -1,8 +1,22 @@
 // All metadata entry points resolve the current workspace binding on submission.
 window.workspaceActions = ({
   nodes, byId, currentRevision, isConfiguration, linkedExtension, forPath, post, busy,
-  popup, alertError, modal, note, select, val, change, objects, group, currentProject,
+  appFor, externalName, popup, alertError, modal, note, select, val, change, objects, group, currentProject,
 }) => {
+  function detail(n) {
+    const b = appFor(n.project.owner || n.workspaceId)?.base;
+    if (n.error) return '<small class="wsMissing">Недоступен</small>';
+    if (n.project.kind === "external") {
+      const build = b ? " · база сборки «" + esc(b.name) + "»" : " · без сборки";
+      return "<small>" + externalName(n) + build + "</small>";
+    }
+    if (n.project.kind === "extension" && !n.project.owner) return "<small>Без конфигурации</small>";
+    return n.project.owner
+      ? '<small class="wsBound">↳ ' + esc(byId.get(n.project.owner)?.project.label) + "</small>"
+      : b
+        ? '<small class="wsBound">&lt;' + esc(b.name) + "&gt;</small>"
+        : "<small>Конфигурация</small>";
+  }
   // Only BSL and query design may use these extra names. Property editors,
   // borrowing and application updates still operate on their original scope.
   function contextProjects(source = active?.n) {
@@ -223,5 +237,5 @@ window.workspaceActions = ({
     if (!e.repeat) borrow(n);
     return true;
   }
-  return {menuAt, contextSettings, contextGroup, contextProjects, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
+  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
 };
