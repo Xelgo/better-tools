@@ -1,5 +1,5 @@
 // One private watcher for the reader's registered sources. EOF means the reader exited.
-import { lstatSync, readdirSync, watch } from "node:fs";
+import { lstatSync, readdirSync, statSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 import { basename, dirname, join, sep } from "node:path";
 
@@ -11,46 +11,71 @@ const watchers = new Map();
 // Where the OS has no recursive watch, Node follows every file and loses it after an atomic replacement.
 // A watch on each directory reports names, so it survives any number of replacements.
 function watchFolders(root, accepts, report, fail) {
-  const folders = new Map();
+  const top = new Map();
+  let watched;
   let failed = false;
+  // A new directory can get the inode number of a deleted one, so the creation time is compared as well.
+  function identity() {
+    try {
+      const info = statSync(root, { bigint: true });
+      return [info.dev, info.ino, info.birthtimeNs].join();
+    } catch {
+      return null;
+    }
+  }
+  function close(folders, path) {
+    const folder = folders.get(path);
+    if (!folder) return;
+    folders.delete(path);
+    folder.observer.close();
+    for (const nested of folder.nested.keys()) close(folder.nested, nested);
+  }
   function stop() {
-    for (const observer of folders.values()) observer.close();
-    folders.clear();
+    close(top, "");
     if (!failed) fail();
     failed = true;
   }
-  function add(folder, created) {
+  function add(folders, path, created) {
     if (failed) return;
     try {
-      const observer = watch(join(root, folder), (event, name) => {
-        const rel = name && (folder ? folder + "/" + name : name);
+      if (created && !lstatSync(join(root, path)).isDirectory()) return;
+      const nested = new Map();
+      const observer = watch(join(root, path), (event, name) => {
+        // The root reports its own removal under its own name, which a child can have too.
+        if (!path && event === "rename" && identity() !== watched) name = null;
+        const rel = name && (path ? path + "/" + name : name);
         report(event, rel);
         if (!rel || event !== "rename" || !accepts(rel)) return;
         // The name may now belong to another directory, or to none.
-        if (folders.has(rel)) {
-          for (const [key, stale] of folders) {
-            if (key !== rel && !key.startsWith(rel + "/")) continue;
-            stale.close();
-            folders.delete(key);
-          }
-        }
-        if (lstatSync(join(root, rel), { throwIfNoEntry: false })?.isDirectory()) add(rel, true);
+        close(nested, rel);
+        add(nested, rel, true);
       });
-      folders.set(folder, observer);
+      folders.set(path, { observer, nested });
       observer.on("error", stop);
-      for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
-        const rel = folder ? folder + "/" + entry.name : entry.name;
+      for (const entry of readdirSync(join(root, path), { withFileTypes: true })) {
+        const rel = path ? path + "/" + entry.name : entry.name;
         if (!accepts(rel)) continue;
         if (created) report("rename", rel);
-        if (entry.isDirectory() && !folders.has(rel)) add(rel, created);
+        if (entry.isDirectory()) add(nested, rel, created);
       }
     } catch (error) {
-      // A nested directory can disappear before it is read. Its parent reports the removal.
-      if (!folder || error.code !== "ENOENT") stop();
+      // A nested directory can disappear or become a file before it is read. Its parent reports that.
+      if (!path || !["ENOENT", "ENOTDIR"].includes(error.code)) stop();
+      else close(folders, path);
     }
   }
-  add("", false);
-  return !failed;
+  function restart() {
+    close(top, "");
+    watched = identity();
+    add(top, "", false);
+  }
+  restart();
+  // The OS drops events silently when its queue is full, so after a mass change every watch is set again.
+  return (lost) => {
+    if (failed || (!lost && identity() === watched)) return lost;
+    restart();
+    return true;
+  };
 }
 
 input.once("line", (line) => {
@@ -62,9 +87,11 @@ input.once("line", (line) => {
     const renamed = new Set();
     let timer;
     let overflow = false;
+    let renew = (lost) => lost;
     function flush() {
       clearTimeout(timer);
       timer = undefined;
+      overflow = renew(overflow);
       // Some file systems also report the parent directory when only a child changed.
       for (const path of pending) {
         for (let i = path.indexOf("/"); i > 0; i = path.indexOf("/", i + 1)) {
@@ -99,7 +126,14 @@ input.once("line", (line) => {
           observer.close();
           send({ id, failed: true });
         });
-      } else if (!watchFolders(root, accepts, report, () => send({ id, failed: true }))) continue;
+      } else {
+        let failed = false;
+        renew = watchFolders(root, accepts, report, () => {
+          failed = true;
+          send({ id, failed });
+        });
+        if (failed) continue;
+      }
       watchers.set(id, flush);
       send({ id, ready: true });
     } catch {
