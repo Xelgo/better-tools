@@ -299,6 +299,12 @@ class CommonModuleTree(Tree):
             expect(self.menu(page, "ОбщегоНазначения").locator("button")).to_have_text([
                 "Создать объект…", re.compile("^Добавить в расширение"), "Добавить модуль в расширение",
                 "Удалить объект…", "Свойства", "Модуль", "Исходный XML"])
+            page.keyboard.press("Escape")
+            page.evaluate("path => window.openReference(path)", f"Documents/{DOCUMENT}/Forms/{FORM}.xml")
+            page.wait_for_function("active?.ready && active.mode === 'form'")
+            menu = self.menu(page, FORM)
+            for label in ("Добавить модуль в расширение", "Модуль формы", "Описание формы"):
+                expect(menu.get_by_text(label, exact=True)).to_have_count(1)
 
 
 class FormTree(Tree):
