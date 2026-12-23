@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import "./web/formCommon.js";
 
@@ -17,11 +18,11 @@ async function project() {
 function tool(name, description, schema, fn, scoped = true) {
   const inputSchema = z.strictObject(scoped ? { projectName: z.string(), ...schema } : schema);
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
-  server.registerTool(name, { description, inputSchema }, async (args) => {
+  server.registerTool(name, { description, inputSchema }, async (args, context) => {
     try {
       if (scoped && (await project()).name !== args.projectName)
         throw Error("Проверьте projectName в list_projects.");
-      const data = await fn(args);
+      const data = await fn(args, context);
       return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
     } catch (error) {
       return { isError: true, content: [{ type: "text", text: error.message }] };
@@ -778,5 +779,26 @@ tool(
     limit: page.limit,
   },
   (args) => api("search", "Configuration.xml", args),
+);
+tool(
+  "find_usages",
+  "Где используется объект (fqn) или метод (modulePath, method) в конфигурации и её расширениях. Группа \"возможно\": тип переменной неизвестен. Не видит Выполнить, Вычислить и имена, собранные из частей: пустой ответ не доказывает, что код не нужен. kind — одна группа из kinds. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
+  {
+    fqn: fqn.optional(),
+    modulePath: modulePath.optional(),
+    method: z.string().min(1).optional(),
+    kind: z.string().optional(),
+    searchId: z.uuid().optional(),
+    ...page,
+  },
+  async ({ searchId = randomUUID(), ...args }, { mcpReq }) => {
+    const stop = () => api("usages", undefined, { searchId, stop: true }).catch(() => {});
+    mcpReq.signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await api("usages", undefined, { searchId, ...args });
+    } finally {
+      mcpReq.signal.removeEventListener("abort", stop);
+    }
+  },
 );
 await server.connect(new StdioServerTransport());

@@ -1,0 +1,402 @@
+"""Usages of methods and metadata objects on a synthetic configuration with an extension."""
+
+import os
+import re
+import sys
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
+)
+import app
+import usages
+from check_forms import descriptor
+
+# [[key kind]] marks an expected row of the target with this key. The marks are not written to files.
+MARK = re.compile(r"\[\[(\w+) ([^]]+)]]")
+TARGETS = {
+    "common": dict(modulePath="CommonModules/Общий/Ext/Module.bsl", method="посчитать"),
+    "global": dict(modulePath="CommonModules/Глобальный/Ext/Module.bsl", method="Известить"),
+    "object": dict(modulePath="Documents/Заказ/Ext/ObjectModule.bsl", method="Рассчитать"),
+    "manager": dict(modulePath="Catalogs/Товары/Ext/ManagerModule.bsl", method="Найти"),
+    "form": dict(modulePath="Documents/Заказ/Forms/Форма/Ext/Form/Module.bsl", method="Обработать"),
+    "private": dict(modulePath="CommonModules/Общий/Ext/Module.bsl", method="Скрытый"),
+    "service": dict(modulePath="HTTPServices/Обмен/Ext/Module.bsl", method="Принять"),
+    "goods": dict(fqn="Справочник.товары"),
+    "register": dict(fqn="AccumulationRegister.Остатки"),
+    "option": dict(fqn="ФункциональнаяОпция.Склады"),
+    "module": dict(fqn="CommonModule.Общий"),
+}
+
+
+def attribute(name, *types):
+    items = "".join(f"\n<v8:Type>{kind}</v8:Type>" for kind in types)
+    return f'<Attribute uuid="{uuid4()}"><Properties><Name>{name}</Name><Type>{items}</Type></Properties></Attribute>'
+
+
+MAIN = {
+    "Configuration.xml": descriptor("Configuration", "Пример", "".join(
+        f"<{kind}>{name}</{kind}>" for kind, name in [
+            ("Subsystem", "Продажи"), ("CommonModule", "Общий"), ("CommonModule", "Другой"),
+            ("CommonModule", "Глобальный"), ("Role", "Менеджер"), ("EventSubscription", "ПриЗаписи"),
+            ("ScheduledJob", "Пересчет"), ("FunctionalOption", "Склады"), ("DefinedType", "Владелец"),
+            ("HTTPService", "Обмен"), ("Catalog", "Товары"), ("Catalog", "Склады"), ("Document", "Заказ"),
+            ("Report", "Продажи"), ("AccumulationRegister", "Остатки")])),
+    "CommonModules/Общий.xml": descriptor("CommonModule", "Общий", "", "<Global>false</Global>"),
+    "CommonModules/Другой.xml": descriptor("CommonModule", "Другой"),
+    "CommonModules/Глобальный.xml": descriptor("CommonModule", "Глобальный", "", "<Global>true</Global>"),
+    "CommonModules/Общий/Ext/Module.bsl": """
+Функция Посчитать(А, Б = Неопределено) Экспорт
+    // Посчитать(1), Общий.Посчитать(1)
+    Возврат ПОСЧИТАТЬ(А - 1); [[common вызов]]
+КонецФункции
+
+Процедура Скрытый()
+    Посчитать = 1; Структура.Посчитать = 2; Текст = "Посчитать(1) Общий.Посчитать(2)";
+КонецПроцедуры
+
+Скрытый(); [[private вызов]]
+""",
+    "CommonModules/Глобальный/Ext/Module.bsl": """
+Процедура Известить(Текст) Экспорт
+КонецПроцедуры
+""",
+    # The same method name in another module is a different method.
+    "CommonModules/Другой/Ext/Module.bsl": """
+Функция Посчитать(А) Экспорт
+    Возврат Посчитать(А) + Другой.Посчитать(А);
+КонецФункции
+
+&НаСервере
+Асинх Процедура Вызовы(Параметр, Знач Модуль = Неопределено) Экспорт
+    Перем Итог;
+    А = общий.посчитать(1) + Общий . Посчитать(2); [[common вызов]] [[module код]]
+    А = Общий. [[module код]]
+        // между частями
+        Посчитать [[common вызов]]
+        (3);
+    Модуль.Посчитать(1); [[common возможно]]
+    Модуль.Скрытый();
+    Структура.Общий.Посчитать(1); [[common возможно]]
+    ПолучитьМодуль(1).Посчитать(1); [[common возможно]]
+    Известить("А"); [[global вызов]]
+    ФоновыеЗадания.Выполнить("Общий.Посчитать", Параметры); [[common фоновое задание]] [[module имя в строке]]
+    Длительные.Запустить(Ид, "Общий.Посчитать"); [[common имя в строке]] [[module имя в строке]]
+    О = Новый ОписаниеОповещения("Посчитать", Общий, Новый Структура("А, Б", 1, 2)); [[common обработчик оповещения]]
+    О = Новый ОписаниеОповещения("Посчитать", Другой);
+    О = Новый ОписаниеОповещения("Посчитать", Модуль); [[common возможно]]
+    О = Новый NotifyDescription("Готово", ЭтотОбъект, , "Посчитать", Общий); [[common обработчик оповещения]]
+    М = ОбщегоНазначения.ОбщийМодуль("Общий"); [[module код]]
+    Справочники.Товары.Найти(1); [[manager вызов]] [[goods код]]
+    Catalogs.Товары.Найти(1); [[manager вызов]] [[goods код]]
+    Справочники.Склады.Найти(1);
+    Справочники.Товары.СоздатьЭлемент().Найти(1); [[manager возможно]] [[goods код]]
+    ЗаказОбъект.Рассчитать(); [[object возможно]]
+    Форма.Обработать(); [[form возможно]]
+    ДобавитьОбработчик Заказ.ПриЗаписи, Общий.Посчитать; [[common обработчик события]] [[module код]]
+КонецПроцедуры
+
+Процедура Скрывает(Знач Общий, Б) Экспорт
+    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+КонецПроцедуры
+
+Процедура СвояПеременная()
+    Если Общий = 1 Тогда Б = 1; КонецЕсли;
+    Общий.Посчитать(1); [[common вызов]] [[module код]]
+    Для Каждого Справочники Из Список Цикл
+        Справочники.Товары.Найти(1); [[manager возможно]] [[goods возможно]]
+    КонецЦикла;
+КонецПроцедуры
+
+Function English(Value) Export
+    Return Общий.Посчитать(Value); EndFunction [[common вызов]] [[module код]]
+
+Procedure Shadow()
+    Общий = Неопределено;
+    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+EndProcedure
+
+Процедура Ссылки()
+    // Справочники.Товары, "Справочник.Товары"
+    А = Справочники["Товары"]; [[goods код]]
+    А = Метаданные.Справочники.Товары; [[goods код]]
+    А = Структура.Справочники.Товары; [[goods возможно]]
+    А = Тип("СправочникСсылка.Товары"); [[goods тип в коде]]
+    А = New("CatalogObject.Товары"); [[goods тип в коде]]
+    А = "Товары"; Товары = 1; Документы.Товары.Код();
+    ОткрытьФорму("Справочник.Товары.Форма.Список"); [[goods имя в строке]]
+    А = "Элемент Справочник.Товары не найден"; [[goods возможно]]
+    Запрос.Текст = "ВЫБРАТЬ ""//"", Т.Ссылка
+        // комментарий "между строками
+        |ИЗ
+        |   Справочник.Товары КАК Т [[goods запрос]]
+        |   // ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Товары
+        |ГДЕ Т.Вид = ЗНАЧЕНИЕ(Справочник.ТоварыДругие.А)";
+    Запрос.Текст = Запрос.Текст + " JOIN Catalog.Товары"; [[goods запрос]]
+    Если ПолучитьФункциональнуюОпцию("Склады") Тогда [[option код]]
+        Движение = Документ.Движения.Остатки.Добавить(); [[register возможно]]
+        РегистрыНакопления.Остатки.СоздатьНаборЗаписей(); [[register код]]
+    КонецЕсли;
+КонецПроцедуры
+
+Общий.Посчитать(5); [[common вызов]] [[module код]]
+""",
+    "CommonModules/Другой/Ext/Text.txt": "Общий.Посчитать(1)",
+    "Subsystems/Продажи.xml": descriptor("Subsystem", "Продажи", "", """<Content>
+        <xr:Item xsi:type="xr:MDObjectRef">Catalog.Товары</xr:Item> [[goods подсистема]]
+        <xr:Item xsi:type="xr:MDObjectRef">Catalog.Склады</xr:Item></Content>"""),
+    "Subsystems/Продажи/Ext/CommandInterface.xml": """<CommandInterface>
+        <Command name="Catalog.Товары.StandardCommand.OpenList"/> [[goods командный интерфейс]]
+        <!-- Catalog.Товары --></CommandInterface>""",
+    "Roles/Менеджер/Ext/Rights.xml": """<Rights><object>
+        <name>Catalog.Товары</name><right><name>Read</name><value>true</value> [[goods права роли]]
+        <restrictionByCondition><condition>Т ГДЕ Т.Ссылка В
+        (ВЫБРАТЬ Т.Ссылка ИЗ Справочник.Товары КАК Т) [[goods запрос]]
+        </condition></restrictionByCondition></right></object>
+        <object><name>Catalog.Товары.Attribute.Вес</name></object></Rights>""",
+    "EventSubscriptions/ПриЗаписи.xml": descriptor("EventSubscription", "ПриЗаписи", "", """<Source>
+        <v8:Type>cfg:CatalogObject.Товары</v8:Type></Source> [[goods подписка на событие]]
+        <Handler>CommonModule.Общий.Посчитать</Handler> [[common подписка на событие]] [[module подписка на событие]]"""),
+    "ScheduledJobs/Пересчет.xml": descriptor("ScheduledJob", "Пересчет", "", """
+        <MethodName>CommonModule.Общий.Посчитать</MethodName> [[common регламентное задание]] [[module свойство]]"""),
+    "FunctionalOptions/Склады.xml": descriptor("FunctionalOption", "Склады", "", """<Content>
+        <xr:Object>Catalog.Товары.Attribute.Вес</xr:Object></Content>"""  # A child names its owner.
+        " [[goods функциональная опция]]"),
+    "DefinedTypes/Владелец.xml": descriptor("DefinedType", "Владелец", "", """<Type>
+        <v8:Type>cfg:CatalogRef.Товары</v8:Type></Type> [[goods определяемый тип]]"""),
+    "HTTPServices/Обмен.xml": descriptor("HTTPService", "Обмен", """<URLTemplate uuid="1"><Properties><Name>Принять</Name>
+        </Properties><ChildObjects><Method uuid="2"><Properties><Name>POST</Name>
+        <Handler>Принять</Handler> [[service обработчик сервиса]]
+        </Properties></Method></ChildObjects></URLTemplate>"""),
+    "HTTPServices/Обмен/Ext/Module.bsl": "Функция Принять(Запрос)\nКонецФункции",
+    "Catalogs/Товары.xml": f"""<MetaDataObject xmlns:xr="xr" xmlns:v8="v8"><Catalog uuid="{uuid4()}"><InternalInfo>
+        <xr:GeneratedType name="CatalogRef.Товары" category="Ref"><xr:TypeId>{uuid4()}</xr:TypeId></xr:GeneratedType>
+        </InternalInfo><Properties><Name>Товары</Name>
+        <DefaultListForm>Catalog.Товары.Form.Список</DefaultListForm> [[goods свой состав]]
+        </Properties><ChildObjects/></Catalog></MetaDataObject>""",
+    "Catalogs/Товары/Ext/ManagerModule.bsl": """
+Функция Найти(Код) Экспорт
+    Б = Найти("строка", Код) + ЭтотОбъект.Найти(1); [[manager вызов]]
+    Возврат Справочники.Товары.НайтиПоКоду(Код); [[goods свой состав]]
+КонецФункции
+""",
+    "Catalogs/Склады.xml": descriptor("Catalog", "Склады", attribute("Товар", "cfg:CatalogRef.Товары", "xs:string")
+                                      .replace("Товары</v8:Type>", "Товары</v8:Type> [[goods тип реквизита]]"), """
+        <Owners><xr:Item xsi:type="xr:MDObjectRef">Catalog.Товары</xr:Item></Owners> [[goods свойство]]
+        <Comment>Товары и Catalog.Товары</Comment> [[goods возможно]]"""),
+    "Documents/Заказ.xml": descriptor("Document", "Заказ", "<Form>Форма</Form>", """<RegisterRecords>
+        <xr:Item xsi:type="xr:MDObjectRef">AccumulationRegister.Остатки</xr:Item></RegisterRecords> [[register регистратор]]"""),
+    "Documents/Заказ/Ext/ObjectModule.bsl": """
+Перем Общий;
+
+Процедура Рассчитать() Экспорт
+    Рассчитать(); [[object вызов]]
+    ЭтотОбъект.Рассчитать(); [[object вызов]]
+    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+КонецПроцедуры
+
+Процедура ОбработкаПроведения(Отказ, Режим)
+    Движения.Остатки.Записывать = Истина; [[register код]]
+КонецПроцедуры
+""",
+    "Documents/Заказ/Ext/ManagerModule.bsl": """
+Процедура Рассчитать() Экспорт
+    Рассчитать();
+КонецПроцедуры
+
+Процедура Известить(Текст)
+    Известить("своя процедура");
+КонецПроцедуры
+""",
+    "Documents/Заказ/Forms/Форма.xml": descriptor("Form", "Форма"),
+    "Documents/Заказ/Forms/Форма/Ext/Form.xml": """<Form xmlns:v8="v8"><Events>
+        <Event name="OnOpen">Обработать</Event></Events> [[form обработчик формы]]
+        <ChildItems><InputField name="Обработать"/></ChildItems><Attributes><Attribute name="Товар"><Type>
+        <v8:Type>cfg:CatalogRef.Товары</v8:Type></Type></Attribute> [[goods форма]]
+        <Attribute name="Список"><Settings><QueryText>ВЫБРАТЬ &quot;//&quot;,
+        * ИЗ Справочник.Товары // Справочник.Товары</QueryText></Settings></Attribute></Attributes> [[goods запрос]]
+        <Commands><Command name="Обработать">
+        <Action>Обработать</Action></Command></Commands></Form> [[form обработчик формы]]""",
+    "Documents/Заказ/Forms/Форма/Ext/Form/Module.bsl": """
+&НаКлиенте
+Процедура Обработать(Команда) Экспорт
+    ПодключитьОбработчикОжидания("Обработать", 1); [[form обработчик ожидания]]
+    Элементы.Код.УстановитьДействие("ПриИзменении", "Обработать"); [[form обработчик формы]]
+    Команды.Код.Действие = "Обработать"; [[form обработчик формы]]
+    О = Новый ОписаниеОповещения("Обработать", ЭтаФорма); [[form обработчик оповещения]]
+    Сообщить("Обработать");
+КонецПроцедуры
+""",
+    "Reports/Продажи/Templates/Схема/Ext/Template.xml": """<DataCompositionSchema xmlns:v8="v8"><dataSet><query>
+        ВЫБРАТЬ * ИЗ Справочник.Товары [[goods запрос]]
+        </query></dataSet><field><expression>
+        Общий.Посчитать(1)</expression></field><parameter><valueType> [[common выражение в макете]] [[module макет]]
+        <v8:Type>d5p1:CatalogRef.Товары</v8:Type></valueType></parameter></DataCompositionSchema> [[goods макет]]""",
+    "AccumulationRegisters/Остатки.xml": descriptor("AccumulationRegister", "Остатки"),
+}
+EXTENSION = {
+    "Configuration.xml": descriptor("Configuration", "Доработка", "<CommonModule>Общий</CommonModule>"
+                                    "<Catalog>Товары</Catalog>",
+                                    "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"),
+    "CommonModules/Общий.xml": descriptor("CommonModule", "Общий").replace("<Properties>", """<Properties>
+        <ObjectBelonging>Adopted</ObjectBelonging>""").replace("<Name>Общий</Name>",
+                                                               "<Name>Общий</Name> [[module заимствован в расширении]]"),
+    "CommonModules/Общий/Ext/Module.bsl": """
+&Вместо("Посчитать") [[common расширение]]
+Функция Расш_Посчитать(А, Б)
+    Возврат ПродолжитьВызов(А, Б) + Посчитать(А); [[common вызов]]
+КонецФункции
+
+&После("Скрытый") [[private расширение]]
+Процедура Расш_Скрытый()
+    Сообщить("Посчитать");
+КонецПроцедуры
+""",
+    # An extension keeps a copy of the main form next to its own changes.
+    "Documents/Заказ/Forms/Форма/Ext/Form.xml": """<Form xmlns:v8="v8"><Events>
+        <Event name="OnOpen" callType="After">Обработать</Event></Events> [[form обработчик формы]]
+        <BaseForm><Events><Event name="OnOpen">Обработать</Event></Events><Attributes><Attribute name="Товар">
+        <Type><v8:Type>cfg:CatalogRef.Товары</v8:Type></Type></Attribute></Attributes></BaseForm></Form>""",
+    "Catalogs/Товары.xml": descriptor("Catalog", "Товары", attribute("Расш_Замена", "cfg:CatalogRef.Товары").replace(
+        "Товары</v8:Type>", "Товары</v8:Type> [[goods свой состав]]")).replace(
+        "<Name>Товары</Name>", "<ObjectBelonging>Adopted</ObjectBelonging><Name>Товары</Name> [[goods заимствован в расширении]]"),
+}
+UNRELATED = {
+    "Configuration.xml": MAIN["Configuration.xml"],
+    "CommonModules/Другой/Ext/Module.bsl": "Общий.Посчитать(1);\nСправочники.Товары.Найти(1);",
+}
+
+
+class Usages(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        env = patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.base / "profile"), ONEC_NO_LSP="1")
+        env.start()
+        self.addCleanup(env.stop)
+        self.expected = {key: set() for key in TARGETS}
+        for project, source in (("Доработка", EXTENSION), ("Чужой", UNRELATED), ("", MAIN)):
+            for path, text in source.items():
+                for number, line in enumerate(text.split("\n"), 1):
+                    for key, kind in MARK.findall(line):
+                        self.expected[key].add((project, path, number, kind))
+                file = self.base / (project or "Основная") / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(re.sub(r" ?\[\[[^]]+]]", "", text).replace("\n", "\r\n").encode("utf-8-sig"))
+        self.workspace = app.Workspace(app.Dump(self.base / "Основная"))
+        self.addCleanup(self.workspace.close)
+        state = self.workspace.change(dict(op="project", revision=0, kind="extension", owner="main",
+                                           label="Доработка", path=str(self.base / "Доработка")))
+        self.workspace.change(dict(op="project", revision=state["revision"], kind="configuration",
+                                   label="Чужой", path=str(self.base / "Чужой")))
+
+    def find(self, **body):
+        return usages.request(self.workspace, dict(dict(searchId=str(uuid4())), **body))
+
+    def test_every_kind(self):
+        for key, target in TARGETS.items():
+            with self.subTest(target=key):
+                found = self.find(limit=1000, **target)
+                rows = {(r.get("project", ""), r["path"], r["line"], r["kind"]) for r in found["results"]}
+                self.assertEqual(sorted(rows), sorted(self.expected[key]))
+                self.assertEqual(len(rows), found["total"])
+                self.assertFalse(found["hasMore"])
+                kinds = [r["kind"] for r in found["results"]]
+                self.assertEqual(kinds, sorted(kinds, key=lambda k: (k == "возможно", k == "свой состав", k)))
+
+    def test_context_of_a_row(self):
+        rows = self.find(limit=1000, **TARGETS["common"])["results"]
+        places = {(r["path"].split("/")[1], r.get("project", ""), r["line"]): r.get("method") for r in rows}
+        self.assertEqual(places["Общий", "", 4], "Посчитать")
+        self.assertEqual(places["Общий", "Доработка", 2], "Расш_Посчитать")
+        self.assertEqual(places["Другой", "", 9], "Вызовы")
+        self.assertEqual({v for k, v in places.items() if k[0] == "Другой"},
+                         {"Вызовы", "Скрывает", "СвояПеременная", "English", "Shadow", "<тело модуля>"})
+        call = next(r for r in rows if r["line"] == 4 and "project" not in r)
+        self.assertEqual(call["text"], "Возврат ПОСЧИТАТЬ(А - 1);")
+        rows = self.find(limit=1000, **TARGETS["goods"])["results"]
+        self.assertEqual({r["element"] for r in rows if r["kind"] == "тип реквизита"}, {"Товар"})
+        self.assertEqual([r["mentions"] for r in rows if r["kind"] == "права роли"], [2])
+
+    def test_flags_of_a_method(self):
+        path = TARGETS["object"]["modulePath"]
+        found = self.find(modulePath=path, method="ОбработкаПроведения")
+        self.assertTrue(found["declared"] and found["platformEvent"])
+        self.assertEqual((found["total"], found["results"]), (0, []))
+        # Callers of a deleted method are still worth finding.
+        found = self.find(modulePath=path, method="Удаленный")
+        self.assertFalse(found["declared"])
+
+    def test_pages(self):
+        full = self.find(limit=1000, **TARGETS["common"])
+        key, offset, rows = str(uuid4()), 0, []
+        while offset is not None:
+            page = self.find(searchId=key, offset=offset, limit=4, **({} if rows else TARGETS["common"]))
+            self.assertLessEqual(len(page["results"]), 4)
+            self.assertEqual((page["total"], page["hasMore"]), (full["total"], page["nextOffset"] is not None))
+            rows += page["results"]
+            offset = page["nextOffset"]
+        self.assertEqual(rows, full["results"])
+        self.assertEqual(sum(full["kinds"].values()), full["total"])
+        only = self.find(searchId=key, kind="возможно")
+        self.assertEqual({r["kind"] for r in only["results"]}, {"возможно"})
+        self.assertEqual(only["total"], full["kinds"]["возможно"])
+
+    def test_long_search_continues_and_stops(self):
+        real, gate = usages.files, usages.threading.Event()
+
+        def slow(dump):
+            gate.wait(10)
+            yield from real(dump)
+
+        with patch("usages.files", slow):
+            key = str(uuid4())
+            self.assertEqual(self.find(searchId=key, wait=0, **TARGETS["common"])["state"], "running")
+            self.assertEqual(self.find(searchId=key, wait=0)["state"], "running")
+            stopped = str(uuid4())
+            self.find(searchId=stopped, wait=0, **TARGETS["common"])
+            self.find(searchId=stopped, stop=True)
+            forgotten = str(uuid4())
+            self.find(searchId=forgotten, wait=0, **TARGETS["common"])
+            usages._SEARCHES[forgotten].asked = time.monotonic() - usages.ABANDONED - 1
+            search = usages._SEARCHES[forgotten]
+            gate.set()
+            self.assertEqual(self.find(searchId=key)["state"], "done")
+            search.done.wait(10)
+            self.assertEqual(search.error, "Поиск остановлен.")
+            with self.assertRaisesRegex(ValueError, "остановлен"):
+                self.find(searchId=stopped)
+        with self.assertRaisesRegex(ValueError, "устарел"):
+            self.find()
+
+    def test_unreadable_file_is_reported(self):
+        (self.base / "Основная/CommonModules/Другой/Ext/Module.bsl").write_bytes(
+            "Общий.Посчитать(1); // ".encode() + b"\xff")
+        found = self.find(**TARGETS["common"])
+        self.assertEqual(found["unread"], ["CommonModules/Другой/Ext/Module.bsl"])
+
+    def test_bad_request(self):
+        path = TARGETS["common"]["modulePath"]
+        for body, message in (
+            (dict(fqn="Catalog.Нет"), "не найден"),
+            (dict(fqn="Catalog.Товары.Form.Список"), "верхнего уровня"),
+            (dict(fqn="Catalog.Товары", method="А"), "либо"),
+            (dict(modulePath=path), "имя метода"),
+            (dict(modulePath="CommonModules/Нет/Ext/Module.bsl", method="А"), "Модуль не найден"),
+            (dict(modulePath="../Module.bsl", method="А"), "Недопустимый путь"),
+            (dict(fqn="Catalog.Товары", limit=0), "Неверный запрос"),
+            (dict(fqn="Catalog.Товары", searchId="?"), "Неверный запрос"),
+        ):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, message):
+                self.find(**body)
+
+
+if __name__ == "__main__":
+    unittest.main()
