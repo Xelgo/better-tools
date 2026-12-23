@@ -29,7 +29,7 @@ def checked(path):
 
 
 def _shared(path, flags):
-    # Обычное чтение в Windows не даёт переименовать, удалить или заменить открытый файл.
+    # Обычное чтение в Windows не даёт переименовать или удалить открытый файл.
     import ctypes as ct
     import msvcrt
     from ctypes import wintypes as wt

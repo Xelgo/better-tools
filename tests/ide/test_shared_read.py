@@ -1,12 +1,13 @@
-"""Background reading must not stop anybody from replacing or renaming a source file."""
+"""Background reading must not stop anybody from renaming or saving a source file."""
 
-import os
 import sys
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from creation import replace_checked
 from storage import open_shared
 
 
@@ -23,13 +24,15 @@ class SharedRead(unittest.TestCase):
             self.assertEqual(stream.read(), b"old")
         self.assertFalse(self.file.exists())
 
-    def test_file_is_replaced_while_it_is_read(self):
-        # The editor saves a module in the same way.
+    def test_file_is_saved_while_it_is_read(self):
+        # Windows refuses to replace an open file. The editor repeats the attempt until the short reading ends.
         fresh = self.folder / "Новый.xml"
         fresh.write_bytes(b"new")
-        with open_shared(self.file) as stream:
-            os.replace(fresh, self.file)
-            self.assertEqual(stream.read(), b"old")
+        stream = open_shared(self.file)
+        timer = threading.Timer(0.03, stream.close)
+        timer.start()
+        self.addCleanup(timer.join)
+        replace_checked(fresh, self.file, lambda: None)
         self.assertEqual(self.file.read_bytes(), b"new")
 
     def test_missing_file(self):
