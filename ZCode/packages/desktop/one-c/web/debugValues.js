@@ -439,7 +439,8 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     bodies.watch.ondblclick = (e) => {
       const row = rowAt(e);
       if (!row || e.target.closest("button")) return;
-      if (!row.depth && e.target.closest("[data-dbg-name]")) editWatch(row.value.name);
+      if (!row.depth && e.target.closest("[data-dbg-name]"))
+        editWatch(row.value.name).catch((error) => status(error.message, true));
       else if (row.value.type) displayValue(row.value);
     };
     renderValues();

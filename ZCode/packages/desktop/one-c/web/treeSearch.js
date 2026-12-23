@@ -133,7 +133,7 @@ self.createTreeSearch = function createTreeSearch() {
     nodes.forEach((n) => visit(n, parent));
     // 只传新增或更新的名称和提示，避免每次输入都复制带父引用和 XML 的整棵树。
     worker.postMessage({ entries });
-    if (timer === undefined && resolving !== revision && normalized(filter.value)) submit();
+    if (timer === undefined && resolving !== revision && normalized(filter.value)) void submit();
     return nodes;
   }
 
@@ -156,7 +156,7 @@ self.createTreeSearch = function createTreeSearch() {
       reveal();
     } else {
       tree.setAttribute("aria-busy", "true");
-      if (enter) submit();
+      if (enter) void submit();
       else timer = setTimeout(submit, 300);
     }
   }
@@ -297,7 +297,7 @@ function createTreeHints(update, shortcut, members, ranks) {
     filter.value = (prefix || type.name + ".") + (node ? memberName(node) : "") + (group ? "." : "");
     // 只用节点 ID 定位要打开的实例，不能按所选项目过滤同名的配置和扩展对象。
     update(open && !!node && !group, node?.searchId);
-    if (!node || group) show(false);
+    if (!node || group) void show(false);
   }
 
   filter.onfocus = () => { shortcut.textContent = "Ctrl Space"; };
@@ -315,10 +315,10 @@ function createTreeHints(update, shortcut, members, ranks) {
     input(e) {
       const visible = choices.length > 0 || !!queued;
       update();
-      if (!e.isComposing && filter.value) show(visible);
+      if (!e.isComposing && filter.value) void show(visible);
     },
     keydown(e) {
-      if (e.ctrlKey && (e.code === "Space" || e.key === " ")) show(true);
+      if (e.ctrlKey && (e.code === "Space" || e.key === " ")) void show(true);
       else if (queued && e.key === "Escape") close();
       else if (queued && !e.shiftKey && ["ArrowDown", "ArrowUp", "Tab", "Enter"].includes(e.key))
         queued.push(e.key);
