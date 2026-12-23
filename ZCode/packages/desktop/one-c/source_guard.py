@@ -46,6 +46,8 @@ class ProjectIndex:
         self.initialized = threading.Event()
         self.hashes = None
         self.reusable = False
+        self.working = False
+        self.version = 0
 
     def accepts(self, rel):
         parts = rel.split("/")
@@ -91,8 +93,9 @@ class ProjectIndex:
 
 
 class SourceGuard:
-    def __init__(self, projects, folder, events, *, threads=DEFAULT_HASH_THREADS):
+    def __init__(self, projects, folder, events, *, threads=DEFAULT_HASH_THREADS, on_hashes=None):
         self.threads = threads
+        self.on_hashes = on_hashes
         self.token = uuid4().hex
         self.stopped = threading.Event()
         self.folder = folder
@@ -224,6 +227,23 @@ class SourceGuard:
                     "cacheRunning": self.activity is not None, "paths": sorted(paths),
                     "polling": any(not item.native for item in self.projects.values())}
 
+    def version(self, key):
+        item = self.projects.get(key)
+        return item.version if item else None
+
+    def settled(self, project):
+        """Current version and hashes without a barrier, or None while the index is being updated.
+
+        The hashes are None after a failed check. An event still on its way changes the version later.
+        """
+        item = self.projects.get(project["id"])
+        with self.lock:
+            if (not item or item.project["path"] != project["path"] or self.stopped.is_set() or item.working
+                    or project["id"] in self.pending or not item.initialized.is_set()):
+                return None
+            # Пока working снят под этой блокировкой, рабочий поток не меняет словарь.
+            return item.version, item.hashes.copy() if item.hashes is not None else None
+
     def snapshot(self, project, control=None):
         item = self.projects.get(project["id"])
         if not item or item.external or item.project["path"] != project["path"] or self.stopped.is_set():
@@ -277,11 +297,12 @@ class SourceGuard:
             if batch is None or self.stopped.is_set():
                 return
             key = batch.key
+            paths, marker = batch.paths, batch.marker
+            item = self.projects[key]
             with self.lock:
                 if self.pending.get(key) is batch:
                     del self.pending[key]
-            paths, marker = batch.paths, batch.marker
-            item = self.projects[key]
+                item.working = not item.external and not marker
             if item.external:
                 item.initialized.set()
                 continue
@@ -302,6 +323,7 @@ class SourceGuard:
                 self.cache = {"chainId": activity.control.token, "cache": True, "state": "running",
                               "message": title, "process": activity.snapshot()}
             outcome = "done"
+            updated = True
             try:
                 if paths and item.hashes is not None:
                     nested = item.update(paths, activity, self.threads)
@@ -314,6 +336,7 @@ class SourceGuard:
                 hashes = project_hashes(item.project, self.folder, activity, threads=self.threads, background=item)
                 activity.control.commit()
                 item.hashes = hashes
+                updated = previous != hashes
                 if previous is not None and previous != item.hashes:
                     changed = previous.keys() ^ item.hashes.keys()
                     changed.update(p for p, value in previous.items() if item.hashes.get(p) != value)
@@ -333,7 +356,11 @@ class SourceGuard:
                         message = "Расчёт кеша остановлен" if outcome == "cancelled" else "Не удалось проверить файлы проекта"
                         self.cache = dict(self.cache, state=outcome, process=activity.finish(outcome),
                                           stopping=False, message=message)
+                    item.working = False
+                    item.version += updated
                 item.initialized.set()
+                if self.on_hashes:
+                    self.on_hashes(key, updated)
 
     def close(self):
         self.stopped.set()

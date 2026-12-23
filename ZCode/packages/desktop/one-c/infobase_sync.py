@@ -52,6 +52,11 @@ def database_address(base):
     return ("server", base["server"].casefold(), base["ref"].casefold())
 
 
+def confirmed(saved):
+    """The snapshot was recorded after a successful synchronization with the base."""
+    return bool(saved.get("index") or (saved.get("generationId") and saved.get("sourceUuid")))
+
+
 class Update:
     def __init__(self, workspace, app, projects, body):
         self.app = app
@@ -108,13 +113,17 @@ class Update:
         ]
         return checked(self.legacy_folder / (sha256(json.dumps(identity).encode()).hexdigest() + ".json"))
 
+    def snapshot_file(self, name):
+        path = self.state_file(name)
+        if not path.is_file():
+            path = checked(self.previous_folder / path.name)
+        return path if path.is_file() else self.legacy_file(name)
+
     def saved(self, name):
         try:
-            path = self.state_file(name)
-            if not path.is_file():
-                path = checked(self.previous_folder / path.name)
-            legacy = not path.is_file()
-            saved = json.loads((self.legacy_file(name) if legacy else path).read_text("utf8"))
+            path = self.snapshot_file(name)
+            legacy = path == self.legacy_file(name)
+            saved = json.loads(path.read_text("utf8"))
             if not isinstance(saved, dict) or not isinstance(saved.get("files"), dict):
                 return {}
             text = saved.get("dump")
@@ -516,7 +525,7 @@ class Update:
         self.baselines = {name: self.saved(name) for name in self.projects}
         for name, project in self.projects.items():
             saved = self.baselines[name]
-            if not saved.get("index") and not (saved.get("generationId") and saved.get("sourceUuid")):
+            if not confirmed(saved):
                 reason = "Нет подтверждённой синхронизации с базой."
             elif self.file_hashes(name, activity) != saved["files"]:
                 reason = "Исходники изменились после обновления базы."

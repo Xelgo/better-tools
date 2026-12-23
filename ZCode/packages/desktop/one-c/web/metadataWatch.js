@@ -185,6 +185,7 @@ window.watchMetadata = () => {
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
+    await projects.updateBaseStatus(changes.baseStatus);
     const changed = new Set(changes.paths);
     const reset = (project) => changes.reset || changes.roots.includes(project.workspaceId);
     const retry = tabs.some(t => t.pendingMetadata && !editing(t));

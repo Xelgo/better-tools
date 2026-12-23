@@ -184,6 +184,61 @@
   width: 23px;
   height: 23px;
 }
+.wsApp {
+  display: flex;
+}
+.wsApp button:last-child {
+  flex: 1;
+  min-width: 0;
+}
+.wsApp .wsBase {
+  flex: none;
+  justify-content: center;
+  width: 32px;
+  position: relative;
+}
+.wsBase[data-state="none"] svg:first-child,
+.wsBase[data-state="unknown"] svg:first-child {
+  color: var(--muted);
+}
+.wsBase[data-state="pending"] svg:first-child {
+  fill: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.wsBase .wsBadge {
+  position: absolute;
+  right: 1px;
+  bottom: 2px;
+  background: var(--bg);
+  border-radius: 6px;
+  width: 12px;
+  height: 12px;
+  font-size: 11px;
+  line-height: 12px;
+  text-align: center;
+}
+#wsBaseStatus h3 {
+  font-size: inherit;
+  margin: 14px 0 4px;
+  overflow-wrap: anywhere;
+}
+#wsBaseStatus .wsSummary {
+  color: var(--fg);
+  font-weight: 600;
+}
+#wsBaseStatus dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0 0 4px;
+}
+#wsBaseStatus dl div {
+  display: flex;
+  gap: 6px;
+}
+#wsBaseStatus dd {
+  margin: 0;
+  font-weight: 600;
+}
 .wsList small {
   margin-left: auto;
   font-size: var(--caption);
