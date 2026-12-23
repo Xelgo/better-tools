@@ -242,7 +242,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   cancel.onclick = () => answer("cancel");
   prompt.oncancel = event => {
     event.preventDefault();
-    answer("cancel");
+    void answer("cancel");
   };
 
   function sessions(data) {
