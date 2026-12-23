@@ -19,10 +19,6 @@ body {
   --green: #11836c;
   --tree-purple: #8051ae;
   --tree-rose: #a63d69;
-  --icon-main: #3b6c9c;
-  --icon-accent: #ad6429;
-  --icon-neutral: #6c747f;
-  --icon-paper: #f4f5f7;
   --color-find-highlight: #bfecfa;
   --color-find-highlight-active: #86e8d5;
   --side: clamp(315px, 26vw, 430px);
@@ -47,10 +43,6 @@ body.dark {
   --green: #63caae;
   --tree-purple: #c6a0f5;
   --tree-rose: #ff9bc1;
-  --icon-main: #6f9fce;
-  --icon-accent: #cc8f56;
-  --icon-neutral: #8b929c;
-  --icon-paper: #2d3136;
   --color-find-highlight: #254778;
   --color-find-highlight-active: #14665c;
   color-scheme: dark;
