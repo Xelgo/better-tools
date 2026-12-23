@@ -207,6 +207,48 @@ class GuardTest(unittest.TestCase):
         self.until(lambda: self.index.hashes.get(moved) == sha256(b"replacement").hexdigest())
         self.assertFalse(self.logs)
 
+    @unittest.skipUnless(os.name == "nt" or shutil.which("node"), "No native watcher")
+    def test_native_repeated_atomic_replacement(self):
+        self.start()
+        self.assertTrue(self.index.native)
+        created = self.root / "Documents/New/Ext/ObjectModule.bsl"
+        created.parent.mkdir(parents=True)
+        for file in (self.module, self.config, created):
+            rel = file.relative_to(self.root).as_posix()
+            for i in range(3):
+                text = f"{rel} {i}".encode()
+                replacement = self.folder / "temp"
+                replacement.write_bytes(text)
+                replacement.replace(file)
+                self.until(lambda: self.index.hashes.get(rel) == sha256(text).hexdigest())
+        self.assertTrue(self.index.native)
+        self.assertFalse(self.logs)
+
+    @unittest.skipUnless(os.name == "nt" or shutil.which("node"), "No native watcher")
+    def test_native_external_scope(self):
+        descriptor = self.root / "Example.xml"
+        descriptor.write_bytes(b"xml")
+        self.project.update(kind="external", path=str(descriptor))
+        self.guard = SourceGuard([self.project], self.folder / "sync",
+                                 SimpleNamespace(add=lambda *args: self.logs.append(args)))
+        self.addCleanup(self.guard.close)
+        self.index = self.guard.projects["main"]
+        self.until(lambda: self.index.native)
+        module = self.root / "Example/Ext/ObjectModule.bsl"
+        module.parent.mkdir(parents=True)
+        for i in range(3):
+            self.module.write_bytes(b"neighbour")
+            for file in (module, descriptor):
+                revision = self.guard.revision
+                replacement = self.folder / "temp"
+                replacement.write_bytes(str(i).encode())
+                replacement.replace(file)
+                rel = file.relative_to(self.root).as_posix()
+                self.until(lambda: rel in self.guard.changes(revision, self.guard.token)["paths"])
+        paths = self.guard.changes(0, self.guard.token)["paths"]
+        self.assertEqual([p for p in paths if p.split("/")[0] not in ("Example", "Example.xml")], [])
+        self.assertFalse(self.logs)
+
     def test_fallback_and_scope(self):
         with patch("source_guard.watcher_command", return_value=None):
             self.start()
