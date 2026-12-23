@@ -216,7 +216,7 @@ function attributeActions(t, node, member) {
     $("filterProps").focus();
   };
   function go() {
-    if (target) openFormSource(target);
+    if (target) openFormSource(target).catch(err => status(err.message, true));
     else if (bound) selectItem(t, bound.id);
     else if (typeLink) bindingAction(t, typeLink)();
     else properties();

@@ -32,7 +32,7 @@ window.createDebugInspector = ({ request, debugContext, empty, table, cell }) =>
     if (rows.length && value.collection) {
       const columns = [...new Set(rows.flatMap(row => row.fields.map(f => f.name)))];
       const withValue = full || !columns.length || rows.some(row => !row.fields.length);
-      const headers = ["Индекс", ...(withValue ? ["Значение элемента", "Тип элемента"] : []), ...columns.map(esc)];
+      const headers = ["Индекс", ...(withValue ? ["Значение элемента", "Тип элемента"] : []), ...columns.map(name => esc(name))];
       view.columns = columns;
       content = table(headers, rows.map(row => {
         const fields = new Map(row.fields.map(field => [field.name, field.value]));
