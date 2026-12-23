@@ -187,7 +187,7 @@ window.syntaxHelp = (() => {
     const unfolded = openNodes().has(node);
     if (e.type === "click") {
       if (branch && e.target.closest(".syntaxToggle")) toggle(node);
-      else show(node);
+      else void show(node);
       return;
     }
     if (e.type === "dblclick") {
@@ -208,7 +208,7 @@ window.syntaxHelp = (() => {
         if (unfolded) toggle(node);
         else if (node.parent) next = rowFor(node.parent);
         break;
-      case "Enter": case " ": show(node); break;
+      case "Enter": case " ": void show(node); break;
       default: return;
     }
     e.preventDefault();
@@ -231,7 +231,7 @@ window.syntaxHelp = (() => {
     }
     $("syntaxCount").textContent = "Содержание";
     renderTree();
-    show(node);
+    void show(node);
   }
 
   function addMatches() {
@@ -283,7 +283,7 @@ window.syntaxHelp = (() => {
       tree.textContent = "Ничего не найдено";
       clear("Измените запрос или выберите другой раздел.");
     } else if (exact.length > 1 && preferred.length !== 1) clear("Уточните тип или выберите статью из списка.");
-    else show(hits[0]);
+    else void show(hits[0]);
   }
 
   async function load(kind = "") {
