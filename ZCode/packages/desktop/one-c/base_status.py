@@ -123,16 +123,20 @@ class BaseStatus:
     def changed(self, project=None, updated=True):
         """Queue the bases that include the project. An unchanged index matters only to those already waiting."""
         with self.wake:
-            keys = {a["id"] for a in self.workspace.state["apps"] if project is None or project in a["updates"]}
+            apps = self.workspace.state["apps"]
+            keys = {a["id"] for a in apps if project is None or project in a["updates"]}
             if not updated:
                 keys &= self.calculating
+            # Удалённую базу тоже ставим в очередь: перед расчётом prune() забудет её результат и список.
+            gone = (self.results.keys() | self.calculating) - {a["id"] for a in apps}
+            keys |= gone
             if self.stopped or not keys:
                 return
             self.last = monotonic()
             if not self.dirty:
                 self.first = self.last
             self.dirty |= keys
-            if not keys <= self.calculating:
+            if gone or not keys <= self.calculating:
                 self.calculating |= keys
                 self.revision += 1
             self.wake.notify()
@@ -203,7 +207,7 @@ class BaseStatus:
         self.structure.commit()
         saved = [self.snapshots.get((app["id"], project)) for app in self.workspace.state["apps"]
                  for project in app["updates"]]
-        if all(item and (item.files is not None or not item.stamp) for item in saved):
+        if saved and all(item and (item.files is not None or not item.stamp) for item in saved):
             needed = {digest for files in self.descriptions.values() for digest in files.values()}
             for item in saved:
                 needed.update(digest for path, digest in (item.files or {}).items() if described(path))

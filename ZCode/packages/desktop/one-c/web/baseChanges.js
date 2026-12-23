@@ -1,11 +1,15 @@
 // The diagram of one base: a bar per project and a list of kinds, objects and their parts, loaded in pages.
-// Every page belongs to one calculation. After a new one the whole list of the project is built again.
-window.createBaseChanges = ({ kinds: words, refresh }) => {
+// Every page belongs to one calculation. After a new one the list of the project is built again aside and replaces
+// the shown one when every row that was loaded in it is ready.
+window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   const PAGE = 200, MAX_PAGE = 500;
   const attributes = {
-    unknown: "Полностью сравнить описания не удалось: показаны файлы и формы, список реквизитов может быть неполным.",
-    skipped: "Реквизиты объектов этого вида IDE не сравнивает: показаны только файлы и формы.",
+    compared: "Изменения синонимов, комментариев и других свойств, которые не влияют на структуру базы, здесь не перечислены.",
+    replaced: "Это другой объект с тем же именем, поэтому реквизиты прежнего и нового IDE не сравнивает: показаны только файлы и формы.",
+    unknown: "Полностью сравнить описания не удалось: показаны файлы и формы, список реквизитов и свойств может быть неполным.",
+    skipped: "Реквизиты и свойства объектов этого вида IDE не сравнивает: показаны только файлы и формы.",
   };
+  const time = new Intl.DateTimeFormat("ru-RU", { timeStyle: "medium" });
   const number = (value) => value.toLocaleString("ru");
   const present = (counts) => Object.keys(words).filter((key) => counts[key]);
 
@@ -37,116 +41,170 @@ window.createBaseChanges = ({ kinds: words, refresh }) => {
     (kind.restructure ? " " + forecast(true, ": " + number(kind.restructure)) : "") +
     (kind.unjudged ? " " + forecast(false, ": " + number(kind.unjudged)) : "") + "</span>";
 
+  const outdated = Error("Изменения пересчитаны");
   async function request(query) {
     const response = await fetch("/api/base-status/changes?" + new URLSearchParams(query));
     const data = await response.json();
     if (!response.ok) throw Error(data.error);
+    if (data.outdated) throw outdated;
     return data;
   }
 
-  // Opened holds the keys of expanded rows with the number of rows loaded in each. It is used only for a rebuilt list.
-  function branch(key, html, query, opened) {
+  // Branches collects every expandable row of one list by its key.
+  function branch(key, html, query, branches) {
     const details = make("details", "", "<summary>" + html + "</summary>");
     const list = make("ul", "wsRows"), more = make("button", "wsMore");
-    const summary = details.firstChild;
-    let loaded = 0, busy = false;
-    summary.dataset.key = key;
+    let loaded = 0, total, busy = false;
+    details.firstChild.dataset.key = key;
+    more.dataset.key = key + "|";
     more.type = "button";
     more.hidden = true;
     details.append(list, more);
 
-    async function load(limit = PAGE) {
-      if (busy) return true;
+    async function append(limit) {
+      const page = await request({ ...query, offset: loaded, limit });
+      const rows = page.rows.map((row) => child(row, key, query, branches));
+      if (total === undefined && attributes[page.attributes])
+        details.insertBefore(make("p", "", attributes[page.attributes]), list);
+      const focused = document.activeElement === more;
+      list.append(...rows);
+      loaded += rows.length;
+      total = page.total;
+      details.dataset.loaded = loaded;
+      more.textContent = "Показать ещё " + number(Math.min(PAGE, total - loaded)) + ", осталось " + number(total - loaded);
+      more.hidden = loaded >= total;
+      // Кнопка исчезла вместе с последней страницей: продолжить с первой новой строки.
+      if (focused && more.hidden && rows.length) focus(rows[0].querySelector("summary") || rows[0]);
+    }
+    async function load() {
+      if (busy) return;
       busy = true;
       details.setAttribute("aria-busy", "true");
       more.hidden = false;
       more.textContent = "Загружаем…";
       try {
-        const page = await request({ ...query, offset: loaded, limit });
-        if (page.outdated) {
-          more.textContent = "Изменения пересчитаны, обновляем список…";
-          refresh();
-          return false;
-        }
-        const rows = page.rows.map((row) => child(row, query, opened));
-        const results = await Promise.all(rows.map((row) => row.ready));
-        if (attributes[page.attributes] && !loaded) details.insertBefore(make("p", "", attributes[page.attributes]), list);
-        const focused = document.activeElement === more;
-        list.append(...rows.map((row) => row.element));
-        loaded += rows.length;
-        details.dataset.loaded = loaded;
-        more.textContent = "Показать ещё " + number(Math.min(PAGE, page.total - loaded)) + ", осталось " + number(page.total - loaded);
-        more.hidden = loaded >= page.total;
-        // Кнопка исчезла вместе с последней страницей: продолжить с первой новой строки.
-        if (focused && more.hidden && rows.length) focus(rows[0].element.querySelector("summary") || rows[0].element);
-        return results.every(Boolean);
+        await append(PAGE);
       } catch (error) {
-        more.textContent = "Не удалось загрузить: " + error.message + ". Повторить";
-        return true;
+        const section = details.closest("section");
+        if (error !== outdated) more.textContent = "Не удалось загрузить: " + error.message + ". Повторить";
+        else if (section) {
+          more.textContent = "Изменения пересчитаны, обновляем список…";
+          // Даже если расчёт вернётся к этой версии, список нужно построить снова.
+          section.version = null;
+          void refresh();
+        }
       } finally {
         busy = false;
         details.removeAttribute("aria-busy");
       }
     }
-    more.onclick = () => load();
+    more.onclick = load;
     details.addEventListener("toggle", () => {
-      if (details.open && !loaded) load();
+      if (details.open && total === undefined) void load();
     });
-    let ready = true;
-    if (opened?.has(key)) {
-      ready = load(Math.min(Math.max(opened.get(key), PAGE), MAX_PAGE));
-      details.open = true;
-    }
-    return { element: details, ready };
+    branches.set(key, {
+      details,
+      lacks: (count) => total === undefined || loaded < Math.min(count, total),
+      fill: (count) => append(Math.min(Math.max(count - loaded, PAGE), MAX_PAGE)),
+    });
+    return details;
   }
-  function child(row, query, opened) {
+  function child(row, parent, query, branches) {
     const item = make("li", "");
     // Части показываем только у изменённого объекта, новый и удалённый - одна строка.
-    if (!row.id || row.change !== "changed") {
+    if (row.id && row.change === "changed")
+      item.append(branch(parent + "|" + row.id, line(row), { ...query, object: row.id }, branches));
+    else {
       item.innerHTML = line(row);
-      return { element: item, ready: true };
+      item.dataset.key = parent + "|" + (row.id || row.change + " " + row.title);
     }
-    const { element, ready } = branch(query.kind + "|" + row.id, line(row), { ...query, object: row.id }, opened);
-    item.append(element);
-    return { element: item, ready };
+    return item;
   }
 
-  function focus(element) {
+  function focus(element, scroll = true) {
     if (!element.matches("summary, button")) element.tabIndex = -1;
     element.focus({ preventScroll: true });
-    element.scrollIntoView({ block: "nearest" });
+    if (scroll) element.scrollIntoView({ block: "nearest" });
   }
-  function restore(section, key) {
-    // Строка могла исчезнуть: тогда фокус получает её вид, затем первая строка списка, затем кнопка окна.
-    const rows = [...section.querySelectorAll("summary")];
-    focus(rows.find((row) => row.dataset.key === key) || rows.find((row) => row.dataset.key === key.split("|")[0]) ||
-      rows[0] || $("wsCancel"));
+  // Replace rows so that what the user looks at stays in its place and the focus stays on the same row.
+  function replace(host, change) {
+    const area = $("wsFields"), { top, bottom } = area.getBoundingClientRect();
+    const active = host.contains(document.activeElement) ? document.activeElement : null;
+    const places = [...(active ? [active] : []), ...host.querySelectorAll("section > h3, [data-key], section > :last-child")]
+      .filter((element) => element.checkVisibility())
+      .map((element) => ({ element, section: element.closest("section"), box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.bottom > top && box.top < bottom);
+    const parents = [];
+    for (let node = active?.closest("details"); node; node = node.parentElement.closest("details"))
+      parents.push(node.firstChild);
+    const section = active?.closest("section");
+    const find = (owner, { dataset: { key } }) => key &&
+      [...owner.querySelectorAll("[data-key]")].find((row) => row.dataset.key === key && row.checkVisibility());
+
+    change();
+    for (const { element, section: owner, box } of places) {
+      const same = element.isConnected ? element : find(owner, element);
+      if (!same) continue;
+      const shift = same.getBoundingClientRect().top - box.top;
+      if (shift) area.scrollTop += shift;
+      break;
+    }
+    if (!active || active.isConnected) return;
+    const same = find(section, active);
+    if (same) return focus(same, false);
+    // Строки больше нет. Вместо кнопки фокус получает последняя строка её списка, вместо строки - её объект или вид.
+    const above = parents.map((row) => find(section, row)).find(Boolean);
+    const last = active.matches(".wsMore") && above?.dataset.key + "|" === active.dataset.key &&
+      above.parentElement.querySelector(":scope > .wsRows").lastElementChild;
+    focus(last ? last.querySelector("summary") || last : above || section.querySelector("summary") || $("wsCancel"),
+      places[0]?.element === active);
   }
 
-  async function draw(section, app, { item, title, details }) {
-    const [heading, shares, notice, tree, texts] = section.children;
-    const show = () => {
-      heading.textContent = title;
-      shares.innerHTML = item.kinds ? bar(item.counts) : "";
-      texts.innerHTML = details;
-    };
-    section.wanted = item;
-    if (section.version === item.version) return show();
-    const opened = new Map([...tree.querySelectorAll("details[open]")]
-      .map((node) => [node.firstChild.dataset.key, +node.dataset.loaded || 0]));
+  function show({ children: [heading, shares, , , texts], group: { item, title, details } }) {
+    heading.textContent = title;
+    shares.innerHTML = item.kinds ? bar(item.counts) : "";
+    texts.innerHTML = details;
+  }
+  const opened = (tree) => new Map([...tree.querySelectorAll("details[open]")]
+    .map((node) => [node.firstChild.dataset.key, +node.dataset.loaded || 0]));
+
+  // Shows the group at once or after its rows are loaded. A section has one pending list, the last one asked for.
+  async function draw(section, app, group) {
+    const { item } = group, [, , notice, tree] = section.children;
+    section.group = group;
+    if (section.version === item.version) {
+      section.pending = null;
+      return show(section);
+    }
+    if (section.pending && section.pending.version === item.version) return;
+    const pending = section.pending = { version: item.version };
+    const branches = new Map();
     const query = { id: app.id, group: item.project, version: item.version };
-    const rows = (item.kinds || []).map((kind) => branch(kind.kind, kindLine(kind), { ...query, kind: kind.kind }, opened));
-    // Прежний список остаётся целым, пока новый не загружен.
-    if (opened.size && !(await Promise.all(rows.map((row) => row.ready))).every(Boolean)) return;
-    if (section.wanted !== item || !section.isConnected) return;
-    opened.clear();
-    const active = tree.contains(document.activeElement) && document.activeElement;
-    const key = active && (active.dataset.key || active.closest("details")?.firstChild.dataset.key || "");
-    notice.textContent = section.version && item.version ? "Изменения пересчитаны, список обновлён." : "";
-    section.version = item.version;
-    show();
-    tree.replaceChildren(...rows.map((row) => row.element));
-    if (active) restore(section, key);
+    const rows = (item.kinds || []).map((kind) => branch(kind.kind, kindLine(kind), { ...query, kind: kind.kind }, branches));
+    // Прежний список остаётся целым. Пока новый загружается, в прежнем могли раскрыть или загрузить что-то ещё.
+    const next = () => [...opened(tree)].find(([key, count]) => branches.get(key)?.lacks(count));
+    try {
+      for (let row = next(); row; row = next()) {
+        await branches.get(row[0]).fill(row[1]);
+        if (section.pending !== pending || !section.isConnected) return;
+      }
+    } catch (error) {
+      if (section.pending !== pending || !section.isConnected) return;
+      section.pending = null;
+      if (error === outdated) void refresh();
+      else retry();
+      return;
+    }
+    const open = opened(tree);
+    for (const [key, { details }] of branches) details.open = open.has(key);
+    replace(section.parentElement, () => {
+      // Время отличает повторное сообщение от прежнего, иначе программа чтения с экрана его не произнесёт.
+      notice.textContent = tree.firstChild && rows.length ? "Изменения пересчитаны, список обновлён в " + time.format() + "." : "";
+      section.version = item.version;
+      section.pending = null;
+      show(section);
+      tree.replaceChildren(...rows);
+    });
   }
 
   function update(host, app, groups) {
@@ -163,7 +221,7 @@ window.createBaseChanges = ({ kinds: words, refresh }) => {
         section.setAttribute("aria-labelledby", section.firstChild.id);
         host.append(section);
       }
-      draw(section, app, group);
+      void draw(section, app, group).then(done);
     }
     for (const section of sections.values()) {
       const focused = section.contains(document.activeElement);
@@ -171,5 +229,7 @@ window.createBaseChanges = ({ kinds: words, refresh }) => {
       if (focused) focus($("wsCancel"));
     }
   }
-  return { update };
+  // Пока список одного из проектов прежний, общее число уже относится к новому расчёту.
+  const ready = (host) => [...host.children].every((section) => section.version === section.group.item.version);
+  return { update, ready };
 };

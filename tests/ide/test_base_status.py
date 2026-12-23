@@ -3,6 +3,7 @@
 import os
 import shutil
 import threading
+import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,6 +17,23 @@ from check_forms import descriptor as metadata, expect, sync_playwright, write
 from infobase_sync import Update
 from storage import root_key
 from sync_hashes import project_hashes
+
+
+def patiently(action, *args):
+    """Windows refuses to move a file while the background calculation reads it."""
+    deadline = time.monotonic() + 8
+    while True:
+        try:
+            return action(*args)
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
+
+
+def move(source, target):
+    patiently(os.replace, source, target)
+
 
 MODULE = "Catalogs/Товары/Ext/ObjectModule.bsl"
 EXTENSION = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
@@ -124,8 +142,8 @@ class BaseStatusTest(unittest.TestCase):
         ws, key = self.pair()
         write(self.root, "Catalogs/Новый.xml", metadata("Catalog", "Новый"))
         write(self.root, "Catalogs/Новый/Ext/ObjectModule.bsl", "// 1")
-        (self.root / "Catalogs/Склады.xml").rename(self.folder / "Склады.xml")
-        (self.root / "Catalogs/Склады").rename(self.folder / "Склады")
+        move(self.root / "Catalogs/Склады.xml", self.folder / "Склады.xml")
+        move(self.root / "Catalogs/Склады", self.folder / "Склады")
         (self.root / MODULE).write_bytes(b"// 2")
         write(self.root, "Catalogs/Товары/Ext/ManagerModule.bsl", "// 1")
         row = self.wait(ws, key, "restructure", counts=dict(added=1, changed=1, deleted=1, restructure=2))
@@ -290,6 +308,19 @@ class BaseStatusTest(unittest.TestCase):
         self.change(ws, op="unbind", id=key)
         self.until(lambda: key not in ws.base_status.results)
         self.assertEqual([b["applicationId"] for b in ws.base_status.view()["bases"]], [other])
+
+    def test_removing_the_only_base_frees_its_list(self):
+        ws, key = self.pair()
+        write(self.root, MODULE, "// 2")
+        self.wait(ws, key, "pending")
+        status = ws.base_status
+        self.assertTrue(status.lists[key])
+        known, revision = set(status.structure.known), status.revision
+        self.change(ws, op="unbind", id=key)
+        self.until(lambda: not status.lists and not status.results and not status.snapshots and not status.calculating)
+        self.assertGreater(status.revision, revision)
+        # Описания пригодятся, если базу подключат снова.
+        self.assertGreaterEqual(status.structure.known, known)
 
     def test_panel(self):
         ws = self.open(self.outside)

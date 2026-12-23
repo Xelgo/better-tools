@@ -338,7 +338,7 @@ class Forecast:
         self.unlearned = False
         self.objects = set()
         self.marks = {}
-        self.compared = set()
+        self.compared, self.replacements = set(), set()
         self.names = {}
         self.renames = {}
 
@@ -478,7 +478,7 @@ class Forecast:
         if before and (not old or not new and old.get("outline")):
             self.unknown_before(owner, title, place)
         elif before and after and self.replaced(owner, title, kind, old, new, place):
-            self.compared.add(path)
+            self.replacements.add(path)
         elif before and after or borrowed(new or old):
             rows = list(differences(kind, old, new, self.extension, self.names))
             for verdict, text, inner in rows:

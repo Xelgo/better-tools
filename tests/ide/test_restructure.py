@@ -617,7 +617,7 @@ class BaseForecastTest(unittest.TestCase):
         ws, key = self.before_first_pass()
         write(self.root, CATALOG, self.wider)
         write(self.root, "Catalogs/Новый.xml", metadata("Catalog", "Новый"))
-        (self.root / "Catalogs/Склады.xml").rename(self.folder / "Склады.xml")
+        status.move(self.root / "Catalogs/Склады.xml", self.folder / "Склады.xml")
         ws.start_guard()
         row = self.wait(ws, key, "restructure")
         self.assertEqual(self.reasons(row), ["Справочник Новый: новый объект", "Справочник Склады: объект удалён"])
@@ -749,7 +749,7 @@ class BaseForecastTest(unittest.TestCase):
         expect(dialog).to_contain_text("Прогноз приблизительный")
         expect(dialog).not_to_contain_text("монопольного доступа")
         for i in range(60):
-            (self.root / f"Constants/К{i:02}.xml").rename(self.folder / f"К{i:02}.xml")
+            status.move(self.root / f"Constants/К{i:02}.xml", self.folder / f"К{i:02}.xml")
         expect(rows).to_have_count(2)
         self.screenshot(page, "reasons")
         # Без причин замок исчезает, синий значок остаётся, а подсказка говорит о неоценённом изменении.

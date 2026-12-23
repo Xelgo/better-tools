@@ -1,10 +1,12 @@
 """The diagram of pending changes: rows, pages and the window. Projects are synthetic and 1C never starts."""
 
 import json
-import os
+import re
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -12,12 +14,19 @@ from urllib.request import urlopen
 import test_base_status as status
 import test_restructure as forecast
 import app
+import base_changes
+import check_forms
 from base_changes import MAX_PAGE, PAGE, ChangeList
-from check_forms import descriptor as metadata, expect, sync_playwright, write
+from check_forms import descriptor as metadata, expect, sync_playwright
 from storage import root_key
 from test_restructure import ADOPTED, CATALOG, STRING, member
 
 KINDS = ("added", "changed", "deleted")
+REBUILT = re.compile(r"^Изменения пересчитаны, список обновлён в \d+:\d\d:\d\d\.$")
+
+
+def write(*args):
+    status.patiently(check_forms.write, *args)
 
 
 class RowsTest(unittest.TestCase):
@@ -71,6 +80,9 @@ class RowsTest(unittest.TestCase):
         parts = [changes.page("Catalogs", CATALOG, offset, 5)["rows"] for offset in range(0, len(rows) + 5, 5)]
         self.assertEqual([len(rows) for rows in parts], [5, 5, 2, 0])
         self.assertEqual(sum(parts, []), page["rows"])
+        with patch.object(base_changes, "marked", wraps=base_changes.marked) as built:
+            changes.page("Catalogs", CATALOG, 5, 2)
+        self.assertEqual(built.call_count, 2)
 
     def test_new_deleted_and_renamed_objects_are_single_rows(self):
         old, module = metadata("Catalog", "Старый", member("Attribute", "А", STRING % 1)), "/Ext/ObjectModule.bsl"
@@ -118,6 +130,19 @@ class RowsTest(unittest.TestCase):
         self.assertEqual(self.rows(changes, "CalculationRegisters", base + ".xml"),
                          [("Перерасчёт П", "changed", ["изменён тип измерения А"])])
         self.assertEqual(self.rows(changes, "Subsystems", "Subsystems/А.xml"), [("Подсистема Б.В", "changed", [])])
+
+    def test_recalculation_of_a_renamed_register(self):
+        text, part = metadata("CalculationRegister", "Старый"), metadata("Recalculation", "П")
+        old = {"CalculationRegisters/Старый.xml": text, "CalculationRegisters/Старый/Recalculations/П.xml": part}
+        row = self.rows(self.list(old, {"CalculationRegisters/Новый.xml": text.replace("Старый", "Новый")}),
+                        "CalculationRegisters")[0]
+        self.assertEqual(row, ("Новый", "added", ["Перерасчёт П: объект удалён", "изменено имя"]))
+
+    def test_replaced_object(self):
+        changes = self.list(*({CATALOG: metadata("Catalog", "Товары", member("Attribute", name))} for name in "АБ"))
+        self.assertEqual(self.rows(changes, owner=CATALOG),
+                         [("Описание объекта", "changed", ["объект заменён другим с тем же именем"])])
+        self.assertEqual(changes.page("Catalogs", CATALOG, 0, 1)["attributes"], "replaced")
 
     def test_extension_and_unfamiliar_files(self):
         root = metadata("Configuration", "Р")
@@ -170,7 +195,7 @@ class DiagramTest(unittest.TestCase):
                 self.serve(ws)
                 self.constants(520)
                 write(self.root, CATALOG, self.wider)
-                (self.root / "Catalogs/Склады.xml").rename(self.folder / "Склады.xml")
+                status.move(self.root / "Catalogs/Склады.xml", self.folder / "Склады.xml")
                 counts = dict(added=520, changed=1, deleted=1, restructure=522)
                 group, = self.wait(ws, key, "restructure", counts=counts)["groups"]
                 self.assertEqual({name: sum(kind[name] for kind in group["kinds"]) for name in group["counts"]}, group["counts"])
@@ -191,16 +216,17 @@ class DiagramTest(unittest.TestCase):
                 for (offset, limit), size in sizes.items():
                     page = self.page(key, group, kind="Constants", offset=offset, limit=limit)
                     self.assertEqual((len(page["rows"]), page["total"]), (size, 520))
-                for values in (dict(kind="Неизвестный"), dict(kind="Constants", object="../А"), dict(kind="Constants", limit="x")):
+                for values in (dict(kind="Неизвестный"), dict(kind="Constants", object="../А"),
+                               dict(kind="Constants", object=CATALOG), dict(kind="Constants", limit="x")):
                     with self.assertRaises(HTTPError) as caught:
                         self.page(key, group, **values)
                     self.assertEqual(caught.exception.code, 400)
                     caught.exception.close()
                 self.assertFalse((self.root / ".build").exists())
                 ws.close()
-                (self.folder / "Склады.xml").rename(self.root / "Catalogs/Склады.xml")
+                status.move(self.folder / "Склады.xml", self.root / "Catalogs/Склады.xml")
                 for i in range(520):
-                    (self.root / f"Constants/К{i:04}.xml").rename(self.folder / f"К{i:04}.xml")
+                    status.move(self.root / f"Constants/К{i:04}.xml", self.folder / f"К{i:04}.xml")
 
     def test_result_changed_between_pages(self):
         ws, key = self.pair(self.outside)
@@ -249,6 +275,157 @@ class DiagramTest(unittest.TestCase):
         self.assertEqual(self.page(second, group, kind="CommonModules"), dict(outdated=True))
         self.assertEqual(group["project"], extension)
 
+    @contextmanager
+    def browser(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.on("dialog", lambda dialog: errors.append(dialog.message))
+                page.set_default_timeout(8000)
+                page.goto(self.address)
+                yield page
+                self.assertEqual(errors, [])
+            finally:
+                browser.close()
+
+    @contextmanager
+    def opened(self, constants):
+        """The window of a base with one changed catalog and new constants. Both kinds are expanded."""
+        ws, key = self.pair(self.outside)
+        self.learned(ws)
+        write(self.root, CATALOG, self.wider)
+        self.constants(constants)
+        self.wait(ws, key, "restructure", counts=dict(added=constants, changed=1, deleted=0, restructure=constants + 1))
+        self.serve(ws)
+        with self.browser() as page:
+            page.locator("#wsApps .wsBase").click()
+            for title in ("Справочники", "Товары", "Константы"):
+                self.summary(page, title).click()
+            expect(self.line(page, "К0000")).to_be_visible()
+            yield ws, key, page
+
+    def summary(self, page, title):
+        return page.locator(".wsChanges summary").filter(has=page.get_by_text(title, exact=True))
+
+    def line(self, page, title):
+        return page.locator(".wsChanges li").filter(has=page.get_by_text(title, exact=True))
+
+    @contextmanager
+    def stalled(self, page):
+        """The requests of the list wait for the end of the block."""
+        held, waiting = [], True
+        page.route("**/api/base-status/changes*", lambda route: held.append(route) if waiting else route.continue_())
+        yield held
+        waiting = False
+        for route in held:
+            route.continue_()
+
+    def requested(self, page, held):
+        self.until(lambda: page.wait_for_timeout(20) or held)
+
+    def test_rebuild_keeps_the_place(self):
+        top = "el => el.getBoundingClientRect().top"
+        with self.opened(1100) as (_, _, page):
+            numbers, more = page.locator("#wsDialog dd"), page.locator(".wsMore:visible")
+            for left in (900, 700, 500, 300):
+                expect(more).to_contain_text(f"осталось {left}")
+                more.focus()
+                page.keyboard.press("Enter")
+            expect(more).to_have_text("Показать ещё 100, осталось 100")
+            rows = page.locator(".wsChanges li").filter(has_text="К0")
+            for name, title in (("А1", "кнопка"), ("А2", "строка")):
+                with self.subTest(title):
+                    looked = more if title == "кнопка" else self.line(page, "К0600")
+                    looked.evaluate("el => el.scrollIntoView({ block: 'center' })")
+                    place = looked.evaluate(top)
+                    # Новые строки появляются выше: в справочниках и среди констант.
+                    write(self.root, f"Catalogs/{name}.xml", metadata("Catalog", name))
+                    expect(numbers.first).to_have_text(f"1 10{name[1]}")
+                    expect(self.line(page, name)).to_have_count(1)
+                    self.assertAlmostEqual(looked.evaluate(top), place, delta=1)
+                    expect(more).to_be_focused()
+                    expect(rows).to_have_count(1000)
+            # Загружены все строки, кнопки больше нет: фокус остаётся рядом, на последней строке.
+            for i in range(1000, 1100):
+                status.move(self.root / f"Constants/К{i:04}.xml", self.folder / f"К{i:04}.xml")
+            expect(numbers.first).to_have_text("1 002")
+            expect(more).to_have_count(0)
+            expect(self.line(page, "К0999")).to_be_focused()
+
+    def test_actions_during_a_rebuild(self):
+        with self.opened(250) as (ws, key, page):
+            numbers, summary = page.locator("#wsDialog dd"), page.locator(".wsSummary")
+            expect(summary).to_contain_text("Ожидают изменения: 251")
+            message = page.locator(".wsRecalculated")
+            # Область сообщения существует для программ чтения с экрана ещё до первого текста.
+            self.assertNotEqual(message.evaluate("el => getComputedStyle(el).display"), "none")
+            with self.stalled(page) as held:
+                write(self.root, "Catalogs/Новый.xml", metadata("Catalog", "Новый"))
+                self.requested(page, held)
+                expect(summary).to_have_text("Изменения пересчитаны, обновляем список…")
+                expect(numbers).to_have_text(["250", "1", "0"])
+                # Новый номер статуса с той же версией списка не начинает загрузку заново.
+                revision = ws.base_status.revision
+                ws.bases_changed()
+                self.until(lambda: ws.base_status.revision > revision and not self.row(ws, key)["calculating"])
+                page.evaluate("projects.updateBaseStatus(-5)")
+                page.wait_for_timeout(100)
+                self.assertEqual(len(held), 1)
+                self.summary(page, "Товары").click()
+            expect(message).to_have_text(REBUILT)
+            expect(summary).to_contain_text("Ожидают изменения: 252")
+            expect(numbers).to_have_text(["251", "1", "0"])
+            expect(self.line(page, "Новый")).to_be_visible()
+            expect(page.locator(".wsChanges details[open]")).to_have_count(2)
+            expect(self.summary(page, "Товары")).to_be_focused()
+            self.assertFalse(self.summary(page, "Товары").evaluate("el => el.parentElement.open"))
+
+            # Раскрытое во время загрузки тоже остаётся раскрытым.
+            self.summary(page, "Константы").click()
+            with self.stalled(page) as held:
+                write(self.root, "Catalogs/Второй.xml", metadata("Catalog", "Второй"))
+                self.requested(page, held)
+                self.summary(page, "Константы").click()
+            expect(numbers.first).to_have_text("252")
+            expect(self.line(page, "К0000")).to_be_visible()
+            expect(page.locator(".wsChanges details[open]")).to_have_count(2)
+
+            # Базу удалили в другом окне.
+            self.change(ws, op="unbind", id=key)
+            expect(summary).to_have_text("Этой базы больше нет в рабочей области")
+            expect(page.locator("#wsBaseStatus section")).to_have_count(0)
+            expect(page.locator("#wsCancel")).to_be_focused()
+
+    def test_failed_and_outdated_requests(self):
+        with self.opened(3) as (_, _, page):
+            tree, summary = page.locator(".wsChanges"), page.locator(".wsSummary")
+            failed = []
+
+            def fail(route):
+                failed.append(tree.inner_text())
+                route.abort()
+
+            page.route("**/api/base-status/changes*", fail, times=2)
+            write(self.root, "Catalogs/Новый.xml", metadata("Catalog", "Новый"))
+            expect(self.line(page, "Новый")).to_be_visible()
+            self.assertEqual(len(failed), 2)
+            self.assertTrue(all("К0002" in text and "Не удалось" not in text for text in failed))
+            expect(tree.locator("details[open]")).to_have_count(3)
+            expect(summary).to_contain_text("Ожидают изменения: 5")
+
+            # Сервер успел сменить результат и вернуться к прежнему: версия та же, но список строится снова.
+            write(self.root, "Catalogs/Склады/Ext/ObjectModule.bsl", "// 2")
+            stores = self.summary(page, "Склады")
+            expect(stores).to_be_visible()
+            page.route("**/api/base-status/changes*", lambda route: route.fulfill(json=dict(outdated=True)), times=1)
+            stores.click()
+            expect(tree.locator("li li").filter(has_text="Модуль объекта")).to_be_visible()
+            expect(page.locator("#wsDialog").get_by_text("обновляем список")).to_have_count(0)
+            expect(stores).to_be_focused()
+
     def test_window(self):
         # Имена с разметкой: в файле знаки < и > запрещены в Windows, поэтому там готовая сущность.
         self.entity = "Т&lt;b&gt;" + "ОченьДлинноеИмяСправочника" * 4
@@ -260,23 +437,12 @@ class DiagramTest(unittest.TestCase):
         write(self.root, f"Catalogs/{self.entity}/Ext/ObjectModule.bsl", "// 1")
         write(self.root, "Catalogs/Товары/Forms/Карточка.xml", "<a/>")
         write(self.root, "Catalogs/Товары/Ext/Predefined.xml", "<a/>")
-        (self.root / "Catalogs/Склады.xml").rename(self.folder / "Склады.xml")
+        status.move(self.root / "Catalogs/Склады.xml", self.folder / "Склады.xml")
         self.constants(450)
         self.wait(ws, key, "restructure", counts=dict(added=450, changed=2, deleted=1, restructure=452))
         self.serve(ws)
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            try:
-                page = browser.new_page(viewport={"width": 1280, "height": 900})
-                errors = []
-                page.on("pageerror", lambda exc: errors.append(str(exc)))
-                page.on("dialog", lambda dialog: errors.append(dialog.message))
-                page.set_default_timeout(8000)
-                page.goto(self.address)
-                self.window(page)
-                self.assertEqual(errors, [])
-            finally:
-                browser.close()
+        with self.browser() as page:
+            self.window(page)
 
     def window(self, page):
         requests = []
@@ -345,7 +511,7 @@ class DiagramTest(unittest.TestCase):
         expect(dialog.locator("img")).to_have_count(0)
         self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth"))
         self.assertTrue(page.evaluate("$('wsFields').scrollWidth <= $('wsFields').clientWidth"))
-        self.screenshot(page)
+        expect(tree).to_contain_text("Изменения синонимов, комментариев и других свойств")
 
         # Пересчёт без изменений оставляет те же элементы, новый результат строит список заново и говорит об этом.
         expect(product).to_be_focused()
@@ -357,32 +523,21 @@ class DiagramTest(unittest.TestCase):
         expect(message).to_be_empty()
         write(self.root, "Catalogs/Товары/Forms/Вторая.xml", "<a/>")
         expect(parts.filter(has_text="Форма Вторая")).to_be_visible()
-        expect(message).to_have_text("Изменения пересчитаны, список обновлён.")
+        expect(message).to_have_text(REBUILT)
         expect(product).to_be_focused()
         self.assertIsNone(page.evaluate("document.activeElement.mark ?? null"))
         expect(tree.locator("details[open]")).to_have_count(2)
 
         # Объект исчез из изменений: фокус переходит к его виду.
         for path in ("Forms/Вторая.xml", "Forms/Карточка.xml", "Ext/Predefined.xml"):
-            (self.root / "Catalogs/Товары" / path).rename(self.folder / path.replace("/", "-"))
+            status.move(self.root / "Catalogs/Товары" / path, self.folder / path.replace("/", "-"))
         write(self.root, CATALOG, self.catalog)
         expect(product).to_have_count(0)
         expect(catalogs).to_be_focused()
 
-        # Страница устаревшего расчёта: окно обновляет список и не смешивает строки.
-        page.route("**/api/base-status/changes*", lambda route: route.fulfill(json=dict(outdated=True)), times=1)
-        tree.locator("summary").filter(has_text=self.entity).click()
-        expect(tree.get_by_text("Изменения пересчитаны, обновляем список…")).to_be_visible()
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         expect(badge).to_be_focused()
-
-    def screenshot(self, page):
-        if folder := os.environ.get("BT_SCREENSHOTS"):
-            for _ in range(2):
-                theme = page.evaluate("document.body.classList.contains('dark') ? 'dark' : 'light'")
-                page.screenshot(path=str(Path(folder) / f"base-diagram-{theme}.png"))
-                page.evaluate("document.getElementById('theme').click()")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from metadata import EXTRAS, MODULES
 from object_kinds import LABELS
-from restructure import KIND, described
+from restructure import KIND, RECALCULATION, described
 from restructure_rules import UNKNOWN, YES
 
 PAGE = 200
@@ -37,6 +37,17 @@ def part(owner, path):
     return path, known.get(stem) or "Файл " + name
 
 
+def folder_of(owner):
+    return owner.partition("/")[0] if owner != ROOT else ""
+
+
+def named(mark):
+    """In the row of the whole object a reason of a recalculation needs its name."""
+    verdict, text, place = mark
+    match = RECALCULATION.fullmatch(place) if isinstance(place, str) else None
+    return (verdict, f"{PARTS['Recalculations']} {match[3]}: {text}", place) if match else mark
+
+
 def marked(marks, limit=MAX_MARKS):
     """Reasons of a restructuring go first."""
     rows = sorted(marks, key=lambda mark: mark[0] != YES)
@@ -49,14 +60,14 @@ class ChangeList:
 
     def __init__(self, objects, saved, current, forecast, extension):
         self.objects, self.extension = objects, extension
-        self.marks, self.compared = forecast.marks, forecast.compared
+        self.marks, self.compared, self.replaced = forecast.marks, forecast.compared, forecast.replacements
         self.renamed = {**forecast.renames, **{old: new for new, old in forecast.renames.items()}}
         self.added, self.deleted = set(), set()
         folders = {}
         # Номер зависит только от содержимого: повторный расчёт с тем же итогом не сбрасывает открытый список.
         version = sha256()
         for owner in sorted(objects, key=lambda path: (path.casefold(), path)):
-            folders.setdefault(owner.partition("/")[0] if owner != ROOT else "", []).append(owner)
+            folders.setdefault(folder_of(owner), []).append(owner)
             for path in sorted(objects[owner]):
                 before, after = saved.get(path), current.get(path)
                 if before is None:
@@ -64,7 +75,7 @@ class ChangeList:
                 elif after is None:
                     self.deleted.add(path)
                 version.update(f"{path}\0{before}\0{after}\0".encode())
-            version.update(repr((self.marks.get(owner), owner in self.compared)).encode())
+            version.update(repr((self.marks.get(owner), self.attributes(owner))).encode())
         self.version = version.hexdigest()
         self.folders = {folder: folders[folder] for folder in sorted(
             folders, key=lambda name: ORDER.get(KIND.get(name), len(ORDER)) if name else -1)}
@@ -82,17 +93,24 @@ class ChangeList:
     def change(self, path):
         return "added" if path in self.added else "deleted" if path in self.deleted else "changed"
 
+    def attributes(self, owner):
+        """How completely the parts of the description are known."""
+        if owner in self.replaced:
+            return "replaced"
+        return "compared" if owner in self.compared else "unknown" if described(owner) else "skipped"
+
     def page(self, kind, owner, offset, limit):
         """Objects of a kind, or parts of an object."""
         offset, limit = max(offset, 0), min(max(limit, 1), MAX_PAGE)
-        if kind not in self.folders or owner and owner not in self.objects:
+        if kind not in self.folders or owner and (owner not in self.objects or folder_of(owner) != kind):
             raise ValueError("Нет такой строки в списке изменений")
         result = dict(version=self.version, offset=offset)
         if owner:
             rows = self.parts(owner)
             if owner in self.objects[owner]:
-                result["attributes"] = "compared" if owner in self.compared else "unknown" if described(owner) else "skipped"
-            return dict(result, total=len(rows), rows=rows[offset:offset + limit])
+                result["attributes"] = self.attributes(owner)
+            return dict(result, total=len(rows), rows=[dict(title=title, change=change, **marked(marks))
+                                                       for title, change, marks in rows[offset:offset + limit]])
         owners = self.folders[kind]
         return dict(result, total=len(owners), rows=[self.row(path) for path in owners[offset:offset + limit]])
 
@@ -102,12 +120,13 @@ class ChangeList:
         if not title:
             title = "Свойства расширения" if self.extension else "Свойства конфигурации"
         row = dict(id=owner, title=title, change=change,
-                   **marked(self.marks.get(owner, ()), SHORT_MARKS if change == "changed" else MAX_MARKS))
+                   **marked(map(named, self.marks.get(owner, ())), SHORT_MARKS if change == "changed" else MAX_MARKS))
         if other := self.renamed.get(owner):
             row["renamed"] = other.partition("/")[2].removesuffix(".xml")
         return row
 
     def parts(self, owner):
+        """Title, change and reasons of every part."""
         # Новый и удалённый объект показан одной строкой.
         if self.change(owner) != "changed":
             return []
@@ -126,13 +145,12 @@ class ChangeList:
         rows = []
         if common or owner in self.objects[owner] and not elements:
             title = "Описание " + ("объекта" if owner != ROOT else "расширения" if self.extension else "конфигурации")
-            rows.append(dict(title=title, change="changed", **marked(common)))
-        rows += [dict(title=title[:1].upper() + title[1:], change=change, **marked(marks))
-                 for (title, change), marks in elements.items()]
+            rows.append((title, "changed", common))
+        rows += [(title[:1].upper() + title[1:], change, marks) for (title, change), marks in elements.items()]
         for key, (title, paths, marks) in files.items():
             # У формы и макета есть файл описания: без его появления или удаления изменилось только содержимое.
             changes = {self.change(path) for path in paths}
             own = key in paths or "/Commands/" in key
             change = changes.pop() if own and len(changes) == 1 else self.change(key + ".xml")
-            rows.append(dict(title=title, change=change, **marked(marks)))
+            rows.append((title, change, marks))
         return rows
