@@ -138,6 +138,9 @@ class EventLog:
             message = result["message"].removeprefix(process["title"] + " · ").split("\nВыполнено ранее")[0]
             if result.get("sessions"):
                 message = "База занята. Сведения о сеансах доступны в «Процессах»."
+            elif result.get("platformDetails"):
+                message = message.split("\n", 1)[0]
+                commands.insert(0, result["platformDetails"])
         else:
             level, message = "info", "Завершён импорт из базы" if "workspaceRevision" in result else "Команда платформы выполнена"
             if commands:

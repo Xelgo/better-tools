@@ -8,6 +8,44 @@ from check_forms import descriptor, expect, name, reader, sync_playwright, write
 from project_setup import external_xml
 
 
+def check_query_processing(page):
+    code = "Процедура Пример()\n    \nКонецПроцедуры"
+    page.evaluate("text => {editor.setValue(text); editor.setPosition({lineNumber:2,column:3}); editor.focus()}", code)
+    page.keyboard.press("Control+Alt+q")
+    option = page.get_by_role("checkbox", name="С обработкой результата")
+    option.check()
+    page.click("#queryExpand")
+    text = page.locator("#queryText")
+    text.fill("ВЫБРАТЬ &Дата КАК Период ПОМЕСТИТЬ Данные")
+    page.click("#queryApply")
+    expect(page.locator("#queryMessage")).to_contain_text("Последний запрос пакета должен возвращать выборку")
+    assert page.evaluate("editor.getValue()") == code
+    text.fill('ВЫБРАТЬ &Дата КАК Период ПОМЕСТИТЬ Данные;\n'
+              '// &Комментарий\nВЫБРАТЬ &дата КАК Период, "&Строка" КАК Текст ИТОГИ ПО ОБЩИЕ')
+    page.click("#queryApply")
+    updated = page.evaluate("editor.getValue()")
+    assert updated.count('УстановитьПараметр(') == 1 and 'УстановитьПараметр("Дата",' in updated
+    assert '\n    Запрос = Новый Запрос;' in updated and '""&Строка""' in updated
+    assert 'Запрос.Выполнить()' in updated and 'Выбрать(ОбходРезультатаЗапроса.ПоГруппировкам)' in updated
+    assert '\n    Пока ' in updated and updated.endswith('\nКонецПроцедуры')
+    page.evaluate("editor.trigger('test', 'undo', null)")
+    assert page.evaluate("editor.getValue()") == code
+    page.evaluate("editor.setPosition({lineNumber:2,column:5}); editor.focus()")
+    page.keyboard.press("Control+Alt+q")
+    expect(option).not_to_be_checked()
+    page.click("#queryCancel")
+    assert page.evaluate("editor.getValue()") == code
+    page.evaluate("""() => {
+        editor.setValue('Запрос.Текст = "ВЫБРАТЬ 1";');
+        editor.setPosition({lineNumber:1,column:20});
+        editor.focus();
+    }""")
+    page.keyboard.press("Control+Alt+q")
+    expect(page.locator("#queryDialog")).to_be_visible()
+    expect(page.locator("#queryProcessingOption")).to_be_hidden()
+    page.click("#queryCancel")
+
+
 def fixture(root):
     base, a, b = [root / part for part in ("Основа", "Первое", "Второе")]
     setup(base, a, False)
@@ -159,6 +197,7 @@ def exercise(browser, root):
         diagnostic(False)
         configure(a.name, True)
         verify(True)
+        check_query_processing(page)
         assert page.evaluate("""()=>bslContext.group('Catalog').filter(n=>n.label==='ТоварыТеста')
             .map(n=>n.workspaceId)""") == [owner]
         print("Extension OK")
@@ -231,6 +270,7 @@ def exercise(browser, root):
         open_module(path)
         diagnostic(False, changed)
         query(False)
+        check_query_processing(page)
         assert not list(root.rglob("*/.build/BetterTools"))
         assert all(p.is_relative_to(workspace / ".metadata") or p.is_relative_to(base / ".metadata")
                    for p in root.rglob("bsl-analyzer.toml"))

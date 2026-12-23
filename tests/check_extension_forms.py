@@ -64,6 +64,15 @@ def check(base, target):
     assert len(root.findall("Attributes/Attribute")) == 4
     assert len(root.findall("BaseForm/Attributes/Attribute")) == 1
     assert ("Document", data["doc"]) in form_dependencies(merged)
+    parameter, command = name(), data["command"]
+    base_with_parameter = original.replace(b"</Form>", (
+        f'<Parameters><Parameter name="{parameter}"/></Parameters></Form>').encode())
+    source.write_bytes(base_with_parameter)
+    local = updated.replace(b"<BaseForm", (
+        f'<Parameters><Parameter name="{parameter.lower()}"/></Parameters><BaseForm').encode(), 1)
+    assert [(n["kind"], n["name"]) for n in document(dump, rel, local)["baseFormMembers"]] == [
+        ("Command", command)]
+    assert path.read_bytes() == updated and source.read_bytes() == base_with_parameter
 
 
 def check_list(root):
@@ -113,11 +122,17 @@ def check_palette(folder, all_fields=False):
     layout = data["path"] + "/Ext/Form.xml"
     document_file = "Documents/" + data["doc"] + ".xml"
     extra, used, unused = name(), name(), name()
+    parameter, handler = name(), name()
     source = (base / layout).read_text(encoding="utf-8-sig")
     source = source.replace("</Attributes>",
         f'<Attribute name="{used}" id="2"><Type><Type>xs:boolean</Type></Type></Attribute>'
         f'<Attribute name="{unused}" id="3"><Type><Type>xs:boolean</Type></Type></Attribute></Attributes>')
     source = source.replace("<Pages ", f'<InputField name="{name()}" id="32"><DataPath>{used}</DataPath></InputField><Pages ')
+    source = source.replace(
+        f'<Command name="{data["command"]}" id="1"/>',
+        f'<Command name="{data["command"]}" id="1"><Action>{handler}</Action></Command>')
+    source = source.replace("</Form>", f'<Parameters><Parameter name="{parameter}"><Type><Type>xs:boolean</Type>'
+                            '</Type></Parameter></Parameters></Form>')
     write(base, layout, source)
     original = (base / document_file).read_text(encoding="utf-8-sig")
     write(base, document_file, original.replace("<Form>",
@@ -172,6 +187,21 @@ def check_palette(folder, all_fields=False):
         assert not list(xml(target / layout).iter("Attribute"))
         assert not xml(target / document_file)[0].findall("ChildObjects/Attribute")
         active_target(path, "form", data["form"])
+        if not all_fields:
+            panes = page.locator("#dataTabs")
+            panes.get_by_text("Команды", exact=True).click()
+            commands = page.locator("#formData .inheritedField")
+            expect(commands).to_contain_text(data["command"])
+            expect(commands).to_contain_text(handler)
+            expect(commands.locator("[data-handler]")).to_have_count(0)
+            commands.get_by_text(data["command"], exact=True).click()
+            expect(page.locator("#subject")).to_contain_text(data["command"])
+            expect(page.locator("#palette").get_by_role("button", name="Привязать команду…")).to_have_count(0)
+            panes.get_by_text("Параметры", exact=True).click()
+            expect(page.locator("#formData .inheritedField")).to_contain_text(parameter)
+            page.fill("#dataFilter", "ОтсутствующийПараметр")
+            expect(page.locator("#formData .inheritedField")).to_have_count(0)
+            panes.get_by_text("Реквизиты", exact=True).click()
         # Selecting a group in the base must keep the newly adopted form available.
         search = page.locator("#filter")
         hints = page.locator("#treeHints [role=option]")

@@ -549,12 +549,14 @@ function paintPalette(t) {
   area.dataset.at = t.path + "#" + node.id;
   area.replaceChildren();
   help.textContent = node.support === 0 ? "Только чтение по правилам поддержки" : "Сохранение изменений · " + ideSettings.saveHint();
-  if (t.formMember) help.textContent = !t.formMember.field && t.formMember.extensionOrigin === "source"
-    ? "Основная конфигурация · Заимствовать — Alt+Shift+F2"
-    : "Поле объекта · Перейти к реквизиту — F12";
+  if (t.formMember) help.textContent = t.formMember.field
+    ? "Поле объекта · Перейти к реквизиту — F12"
+    : t.formMember.kind === "Attribute"
+      ? "Основная конфигурация · Заимствовать — Alt+Shift+F2"
+      : "Основная конфигурация · Только чтение";
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node) : node.props.slice();
-  if (!compare?.only && !t.multi && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
+  if (!compare?.only && !t.multi && !t.formMember && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = "Привязать команду…";
     action.onclick = () => formBindings.launch(t, "bind");

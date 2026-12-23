@@ -759,6 +759,8 @@ class Platform:
             }
             if rows:
                 result["sessions"] = {"name": base["name"], "rows": rows}
+            elif isinstance(exc, PlatformFailure) and exc.details:
+                result["platformDetails"] = exc.details
         finally:
             try:
                 if archives:

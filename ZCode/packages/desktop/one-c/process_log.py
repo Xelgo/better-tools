@@ -8,10 +8,11 @@ from reader_processes import BatchControl
 class PlatformFailure(ValueError):
     """Keep the original 1C diagnostic available until session details have been extracted."""
 
-    def __init__(self, message, output, *, reason=None):
+    def __init__(self, message, output, *, reason=None, details=""):
         super().__init__(message)
         self.output = output
         self.reason = reason
+        self.details = details
 
 
 def command_name(flags, standalone):

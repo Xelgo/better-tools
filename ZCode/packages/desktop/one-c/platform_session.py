@@ -16,6 +16,7 @@ from time import monotonic
 from uuid import UUID, uuid4
 from xml.etree import ElementTree as ET
 
+import client_auth
 import ibcmd_auth
 from platform_paths import program
 from process_log import PlatformFailure
@@ -25,6 +26,43 @@ from storage import checked, process_env, temporary_directory
 
 _active = ContextVar("platform_session", default=None)
 _GENERATION = re.compile(r"(?<![\da-f])[\da-f]{40}(?![\da-f])", re.I)
+
+
+def loading_issues(body):
+    # 1С 将具体的文件错误放在 ConfigFilesError 的数组中，顶层通常只有通用提示。
+    if not isinstance(body, list):
+        return
+    for item in body:
+        if not isinstance(item, dict) or item.get("type") != "loading-issue":
+            continue
+        issue = item.get("body")
+        if isinstance(issue, dict) and isinstance(issue.get("message"), str):
+            yield issue["message"]
+
+
+def import_failure(label, base, name, scratch, error):
+    # 在删除临时目录和日志隐藏绝对路径之前，保留 XML 根目录下的相对路径。
+    output = error.output
+    for prefix in (scratch.as_posix(), "local:///" + scratch.name):
+        output = output.replace(prefix + "/input/", "")
+    output = output.replace(str(scratch / "input") + os.sep, "")
+    output = client_auth.redact(base, output)
+    context = "Расширение " + name if name else "Основная конфигурация"
+    if error.reason:
+        context += " · " + error.reason
+    details = [context, output[:2400] + ("…" if len(output) > 2400 else "")]
+    listing = scratch / "files.txt"
+    try:
+        if listing.is_file():
+            files = listing.read_text("utf-8-sig").splitlines()
+            details.append(f"Список частичной загрузки · файлов {len(files)}")
+            details.extend(files[:20])
+            if len(files) > 20:
+                details.append(f"… ещё {len(files) - 20}")
+    except (OSError, UnicodeError):
+        details.append("Не удалось прочитать список файлов")
+    return PlatformFailure(label + " · " + (output[:1400] or "команда не завершена"), output,
+                           reason=error.reason, details="\n".join(details))
 
 
 def active_session(base):
@@ -263,6 +301,8 @@ class PlatformSession:
             if reply.get("message"):
                 messages.append(reply["message"])
             kind = reply.get("type")
+            if kind == "error":
+                messages.extend(loading_issues(body))
             if kind in {"error", "canceled", "cancel", "question"}:
                 failed = True
                 reason = reply.get("error-type") or reason or (kind if kind in {"canceled", "cancel"} else None)
@@ -321,7 +361,10 @@ class PlatformSession:
                 result_dir = option(flags, "-UpdateConfigDumpInfo")
                 if result_dir:
                     args += " --update-config-dump-info"
-                output = self.command("config load-config-from-files" + args + extension, timeout)
+                try:
+                    output = self.command("config load-config-from-files" + args + extension, timeout)
+                except PlatformFailure as exc:
+                    raise import_failure(self.label, self.base, name, scratch, exc) from exc
                 if result_dir:
                     # ibsrv 在导入目录生成索引。仅交给本次更新，应用成功后才能发布。
                     index = checked(scratch / "input" / "ConfigDumpInfo.xml")

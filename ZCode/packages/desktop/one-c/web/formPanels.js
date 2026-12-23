@@ -297,6 +297,7 @@ function formDataRows(t, groups, focus) {
   $("dataFilter").value = t.dataQuery || "";
   const entries = (groups.get("0")?.get(tab) || []).filter(n => !attr || n.kind === "Attribute");
   if (attr) entries.push(...(t.doc.baseFormAttributes || []));
+  else entries.push(...(t.doc.baseFormMembers || []).filter(n => n.kind === (cmd ? "Command" : "Parameter")));
   const main = n => formProp(t,n,"MainAttribute")==="true";
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
@@ -328,17 +329,20 @@ function formDataRows(t, groups, focus) {
     const type = cmd ? get("Action") : n.dataType || get("Type") || (n.kind==="TabularSection"?"Табличная часть":"Произвольный");
     const title = get("Title") || n.synonym || "";
     const primary = !fromOwner && main(n);
+    const inherited = n.extensionOrigin === "source";
     const subs = fromOwner ? formObjectFields(n, true) : [...(groups.get(n.id)?.get("Колонки")||[])];
     if (fromOwner) {
       const props = [["Name", "Имя", name], ["Title", "Заголовок", title], ["Type", "Тип", type]]
         .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:"Основные" }));
       members.set(id, { id, parent:root.extensionOrigin === "source" ? root.parent : root.id,
         field:n, kind:n.kind, name, path, props, support:0, extensionOrigin:n.extensionOrigin });
-    } else if (attr && !depth) {
-      if (n.extensionOrigin === "source") members.set(id, {...n, path});
-      const source = formAttributeSource(t,n);
-      if (source && !source.children) loading.add(source);
-      subs.push(...formObjectFields(source, true));
+    } else {
+      if (inherited) members.set(id, {...n, path});
+      if (attr && !depth) {
+        const source = formAttributeSource(t,n);
+        if (source && !source.children) loading.add(source);
+        subs.push(...formObjectFields(source, true));
+      }
     }
     const open = !!q || t.openFields.has(id);
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
@@ -350,11 +354,11 @@ function formDataRows(t, groups, focus) {
     const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
-    return '<div'+drag+' class="dataRow '+(n.extensionOrigin === "source" ? "inheritedField " : "")+((t.formMember?.id || t.ref)===id?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
+    return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+((t.formMember?.id || t.ref)===id?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
       (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(text)?"▫":"")+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
-      (cmd && type ? '<button class="formActionLink" data-handler="'+esc(type)+'" title="Открыть обработчик · '+esc(type)+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
+      (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+'" title="Открыть обработчик · '+esc(type)+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
       '<span title="'+esc(type)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
   }
   host.classList.toggle("attributeList",attr);
@@ -433,7 +437,7 @@ function formDataRows(t, groups, focus) {
     if (e.detail === 2 && metadataTools.editableType(t, t.byId.get(id))) {
       // 第一次选择会重建行，浏览器可能不再向原节点发送 dblclick。
       metadataTools.changeType(t, t.byId.get(id));
-    } else pick(e,id,attr);
+    } else pick(e,id,attr || members.has(id));
   };
 }
 window.paintFormPanels = (t,groups,lineage,focus) => {

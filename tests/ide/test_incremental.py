@@ -4,6 +4,7 @@ import sys
 import threading
 import unittest
 from contextlib import closing
+from hashlib import sha256
 from shutil import copytree
 from unittest.mock import Mock, patch
 from pathlib import Path
@@ -12,7 +13,8 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from incremental import VersionIndex
+from event_log import EventLog
+from incremental import VersionIndex, zip_steps
 from incoming import selection
 from infobase_sync import Update
 from metadata_merge import Comparison
@@ -70,6 +72,59 @@ class ExecutionModes(unittest.TestCase):
                 mode(agent).run(None, {}, [], "", ["/UpdateDBCfg"], activity, None)
             agent.execute.assert_called_once_with(["/UpdateDBCfg"])
             activity.returned.assert_called_once_with(1)
+
+    def test_xml_agent_error_reaches_workspace_log(self):
+        for outside in (False, True):
+            with self.subTest(outside=outside), TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                source = root / "source"
+                source.mkdir()
+                workspace = root / "workspace" if outside else source
+                with closing(EventLog(workspace)) as events:
+                    base = dict(name="Test", kind="file", folder=str(root / "db"))
+                    agent = PlatformSession.__new__(PlatformSession)
+                    agent.base = base
+                    agent.matches = lambda db: db == base
+                    agent.files = workspace / ".metadata/BetterTools/tmp"
+                    agent.files.mkdir(parents=True)
+                    agent.generations = {}
+                    agent.autonomous = outside
+                    agent.alive = lambda: True
+                    agent.transport = Mock()
+                    missing = "Catalogs/Тест/Templates/Пример.xml"
+
+                    def request(timeout, command):
+                        folder = next(agent.files.glob("bt-command-*"))
+                        path = "local:///" + folder.name if outside else folder.as_posix()
+                        issue = dict(message=f"Нет файла - {path}/input/{missing}", level="error", data="private")
+                        body = [dict(type="loading-issue", body=issue), dict(type="unknown", body="private"),
+                                dict(type="loading-issue", body=dict(message="Строка 42\nPassword=secret"))]
+                        return [{"type": "error", "error-type": "ConfigFilesError", "message": "Ошибка",
+                                 "body": body if detailed else []}]
+
+                    agent.transport.request.side_effect = request
+                    platform = Platform(events=events)
+                    for detailed in (True, False):
+                        stage = agent.files.parent / "stage"
+                        stage.mkdir()
+                        listing = stage.with_suffix(".txt")
+                        listing.write_text(DESCRIPTOR + "\n" + MODULE, "utf-8-sig")
+                        flags = ["/LoadConfigFromFiles", stage, "-Extension", "Добавка", "-listFile", listing, "-partial"]
+                        with session_scope(agent):
+                            platform.execute(root, base, [], [("Импорт", flags)])
+                        entry = events.read(0)["entries"][-1]
+                        self.assertEqual(entry["level"], "error")
+                        details = entry["details"]
+                        for value in ("ConfigFilesError", "Добавка", DESCRIPTOR, MODULE, "код 1"):
+                            self.assertIn(value, details)
+                        for value in ("private", "secret", "bt-command-", str(root), "local:///"):
+                            self.assertNotIn(value, str(entry))
+                        self.assertEqual(missing in details, detailed)
+                        self.assertEqual("Строка 42" in details, detailed)
+                        self.assertFalse(list(agent.files.iterdir()))
+                    self.assertEqual(agent.transport.request.call_count, 2)
+                    if outside:
+                        self.assertFalse((source / ".metadata").exists())
 
     def test_only_ibsrv_uses_web_service_and_its_debug_server(self):
         agent = Mock(folder=Path("platform"), client_url="http://localhost/example",
@@ -838,6 +893,46 @@ class Incremental(unittest.TestCase):
         with self.assertRaises(ValueError):
             VersionIndex(INDEX.replace("different-id", "object"))
 
+    def test_partial_package_keeps_dependencies_out_of_the_change_list(self):
+        template = "Catalogs/Тест/Templates/Печать.xml"
+        form = "Catalogs/Тест/Forms/Элемент.xml"
+        layout = "Catalogs/Тест/Forms/Элемент/Ext/Form.xml"
+        extra = "Catalogs/Тест/Templates/Лишний.xml"
+        owner = XML.replace("</ChildObjects>", "<Form>Элемент</Form><Template>Печать</Template></ChildObjects>")
+        for rel, body in [(DESCRIPTOR, owner), (template, "<Template/>"), (form, "<Form/>"),
+                          (layout, "<Form/>"), (extra, "<Template/>")]:
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text(body, encoding="utf-8")
+        hashes = {rel: sha256((self.root / rel).read_bytes()).hexdigest()
+                  for rel in (DESCRIPTOR, template, form, layout, extra, MODULE)}
+        plan = self.index.partial(self.root, {**hashes, DESCRIPTOR: "old"}, hashes)
+        self.assertEqual(plan.files, [DESCRIPTOR])
+        self.assertEqual(plan.dependencies, {template, form})
+        module_only = self.index.partial(self.root, {**hashes, MODULE: "old"}, hashes)
+        self.assertEqual(module_only.files, [MODULE])
+        self.assertFalse(module_only.dependencies)
+        expected = {DESCRIPTOR, template, form}
+        for mode in ("agent", "designer", "ibcmd"):
+            archive = self.folder / (mode + ".zip")
+            steps = zip_steps(self.root, "Добавка", "Добавка", plan, hashes, mode == "ibcmd",
+                              archive, self.activity, agent=mode == "agent")
+            if mode == "agent":
+                stage = archive.with_suffix("")
+                self.assertEqual({p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}, expected)
+            else:
+                with ZipFile(archive) as z:
+                    self.assertCountEqual(z.namelist(), expected)
+            flags = steps[0][1]
+            listing = ([arg for arg in flags if arg.endswith(".xml")] if mode == "ibcmd"
+                       else archive.with_suffix(".txt").read_text("utf-8-sig").splitlines())
+            self.assertEqual(listing, [DESCRIPTOR])
+        with self.assertRaisesRegex(ValueError, "Печать.xml"):
+            zip_steps(self.root, "", "cf", plan, {k: v for k, v in hashes.items() if k != template},
+                      False, self.folder / "missing.zip", self.activity)
+        (self.root / template).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Печать.xml"):
+            zip_steps(self.root, "", "cf", plan, hashes, False, self.folder / "stale.zip", self.activity)
+
     def test_new_form_on_existing_owner(self):
         path = "Catalogs/Тест/Forms/Карточка"
         layout = path + "/Ext/Form.xml"
@@ -852,6 +947,7 @@ class Incremental(unittest.TestCase):
         (self.root / DESCRIPTOR).write_text(owner, encoding="utf-8")
         plan = self.index.partial(self.root, previous, current)
         self.assertEqual(set(plan.files), {DESCRIPTOR, path + ".xml", layout})
+        self.assertFalse(plan.dependencies)
         self.assertEqual(plan.added, {"extra": "Catalog.Тест.Form.Карточка"})
         delta = """<Metadata name="Catalog.Тест.Form.Карточка" id="extra" configVersion="01"/>
         <Metadata name="Catalog.Тест.Form.Карточка.Form" id="extra.0" configVersion="02"/>"""

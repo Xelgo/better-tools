@@ -10,7 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from form_resources import picture_paths, safe_file, valid_form
 from metadata import xml
 from module_slots import ROOT_MODULES, SLOTS
-from object_kinds import LABELS, plural
+from object_kinds import LABELS, object_path, plural
 from reader_core import core
 from storage import checked
 
@@ -26,6 +26,7 @@ class PartialPlan:
     existing: set[str]
     added: dict[str, str]
     new_modules: set[str] = field(default_factory=set)
+    dependencies: set[str] = field(default_factory=set)
 
 
 def module_descriptor(rel):
@@ -123,7 +124,7 @@ class VersionIndex:
             children.keys() - other.children.get(uid, {}).keys() for uid, children in self.children.items()
         )
 
-    def same_descriptor(self, root, rel):
+    def same_descriptor(self, root, rel, *, dependencies=None):
         uid = self.descriptors.get(rel)
         if not uid:
             return False
@@ -143,9 +144,11 @@ class VersionIndex:
                     # Referenced forms and templates have their own descriptors.
                     if child.tag not in ("Form", "Template") or not child.text:
                         return False
-                    linked = f"{rel[:-4]}/{plural(child.tag)}/{child.text}.xml"
+                    linked = f"{rel[:-4]}/{object_path(child.tag, child.text.strip())}"
                     if not checked(root / linked).is_file():
                         return False
+                    if dependencies is not None:
+                        dependencies.add(linked)
                     continue
                 full = prefix + "." + child.tag + "." + child.findtext("Properties/Name", "")
                 children[child.get("uuid")] = full
@@ -298,12 +301,13 @@ class VersionIndex:
                 owner = rel.split("/Ext/")[0] + ".xml"
                 if owner in self.descriptors:
                     plan.existing.add(self.descriptors[owner])
-            elif self.same_descriptor(root, rel):
+            elif self.same_descriptor(root, rel, dependencies=plan.dependencies):
                 plan.existing.add(self.descriptors[rel])
             elif rel in self.descriptors:
                 return FullPlan("изменено имя, UUID или состав объекта " + rel)
             else:
                 return FullPlan("частичная загрузка не поддерживается для " + rel)
+        plan.dependencies.difference_update(plan.files)
         return plan
 
     def verify_partial(self, plan, result):
@@ -376,10 +380,14 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
     kind = "XML" if agent else "ZIP"
     activity.step(f"{label} · Подготовка {kind} · {mode}" + reason)
     pictures = extension_pictures(root, name, files, hashes, activity) if name else set()
-    # Picture files travel in the archive alongside their layout, not as independent metadata objects.
+    # 同时加载 Configuration.xml 和所有者时，1С 还会读取未修改的子对象描述。
+    # 它们只随包传输，不作为独立修改写入 listFile 或 ibcmd 参数。
     selected = files
-    if partial and pictures:
-        selected = sorted(set(files) | pictures)
+    if partial and (pictures or plan.dependencies):
+        missing = [rel for rel in plan.dependencies if rel not in hashes]
+        if missing:
+            raise ValueError("В снимке проекта нет связанного файла · " + min(missing))
+        selected = sorted(set(files) | pictures | plan.dependencies)
         files = [rel for rel in files if rel not in pictures]
     if agent:
         staging = path.with_suffix("")

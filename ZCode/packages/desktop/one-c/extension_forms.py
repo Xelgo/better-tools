@@ -291,12 +291,18 @@ def base_attributes(dump, rel, root, source=..., nodes=None):
     source = original(dump, rel) if source is ... else source
     if source is None:
         return []
-    taken = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
     if nodes is None:
         nodes = inspect_xml(source[1])["nodes"]
+    return _inherited_members(root, nodes, {"Attribute": "Attributes"})
+
+
+def _inherited_members(root, nodes, sections):
+    taken = {kind: {item.get("name", "").casefold() for item in root.findall(f"{section}/{kind}")}
+             for kind, section in sections.items()}
     result = []
     for node in nodes:
-        if node["parent"] != "0" or node["kind"] != "Attribute" or node["name"].casefold() in taken:
+        kind = node["kind"]
+        if node["parent"] != "0" or kind not in taken or node["name"].casefold() in taken[kind]:
             continue
         key = "source-" + node["id"]
         props = [dict(id=key + "@" + p["id"], key=p["key"], label=p["label"], value=p["value"],
@@ -350,6 +356,7 @@ def describe(dump, rel, raw, doc):
     source = original(dump, rel)
     fields = inspect_xml(source[1])["nodes"] if source else []
     doc["baseFormAttributes"] = base_attributes(dump, rel, root, source, fields)
+    doc["baseFormMembers"] = _inherited_members(root, fields, {"Command": "Commands", "Parameter": "Parameters"})
     inherited = {(e.tag, e.get("id")) for e in base.iter() if e.get("id")}
     for node in doc["nodes"]:
         item = root

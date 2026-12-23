@@ -71,7 +71,7 @@ window.watchMetadata = () => {
       else {
         // 表单 XML 不变时，所属对象、模块和公共资源也会改变预览。保留选择和撤销栈。
         n.doc.stamp = doc.stamp;
-        const keys = ["layout", "bindingInfo", "formPaths", "documentPurpose", "baseFormAttributes", "extensionForm"];
+        const keys = ["layout", "bindingInfo", "formPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
         if (doc.baseFormAttributes || n.doc.baseFormAttributes) keys.push("nodes");
         for (const key of keys) {
           if (JSON.stringify(n.doc[key]) === JSON.stringify(doc[key])) continue;
@@ -80,7 +80,7 @@ window.watchMetadata = () => {
             n.byId = new Map(doc.nodes.map(node => [node.id, node]));
             n.props = new Map(doc.nodes.flatMap(node => node.props.map(p => [p.id, p])));
           }
-          if (key === "nodes" || key === "baseFormAttributes") n.formMember = null;
+          if (["nodes", "baseFormAttributes", "baseFormMembers"].includes(key)) n.formMember = null;
           repaint = true;
         }
       }

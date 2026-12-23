@@ -1,6 +1,40 @@
 window.queryEditor = (() => {
-  const { types, ident, decode, encode, sources } = window.queryModel;
+  const { types, ident, decode, encode, sources, split } = window.queryModel;
   const { capture, quote } = window.bslLiteral;
+
+  function withProcessing(target, text) {
+    const parameters = new Map();
+    const uncommented = text.replace(/"(?:""|[^"])*"|\/\/[^\r\n]*|&([\p{L}_][\p{L}\d_]*)/gu, (token, name) => {
+      if (name && !parameters.has(name.toLowerCase())) parameters.set(name.toLowerCase(), name);
+      return token.startsWith("//") ? "" : token;
+    });
+    const statements = split(uncommented, [";"]);
+    const last = statements?.findLast(([, statement]) => statement)?.[1];
+    const clauses = last && split(last, ["ПОМЕСТИТЬ", "INTO", "ДОБАВИТЬ", "APPEND TO", "ИТОГИ", "TOTALS"]);
+    if (!clauses || !/^(ВЫБРАТЬ|SELECT)\s/iu.test(last) ||
+        clauses.some(([key]) => ["ПОМЕСТИТЬ", "INTO", "ДОБАВИТЬ", "APPEND TO"].includes(key))) {
+      message("Последний запрос пакета должен возвращать выборку.");
+      return;
+    }
+    const { model, processingRange } = target;
+    const indent = model.getLineContent(processingRange.startLineNumber);
+    const { insertSpaces, tabSize } = model.getOptions();
+    const nested = insertSpaces ? " ".repeat(tabSize) : "\t";
+    const traversal = clauses.some(([key]) => key === "ИТОГИ" || key === "TOTALS")
+      ? "ОбходРезультатаЗапроса.ПоГруппировкам" : "";
+    const lines = [
+      "Запрос = Новый Запрос;",
+      "Запрос.Текст = " + quote({ indent }, text) + ";",
+      ...Array.from(parameters.values(), name =>
+        `Запрос.УстановитьПараметр("${name}", Неопределено); // Укажите значение параметра`),
+      `Выборка = Запрос.Выполнить().Выбрать(${traversal});`,
+      "Пока Выборка.Следующий() Цикл",
+      nested + "// Обработайте текущую строку выборки",
+      "КонецЦикла;",
+    ];
+    return indent + lines.join("\n" + indent);
+  }
+
   function replacement(target, text) {
     if (target.mode === "selection") return text;
     const literal = quote(target, text);
@@ -252,7 +286,12 @@ window.queryEditor = (() => {
       return;
     const selection = editor.getSelection();
     target = { model, version: model.getVersionId(), ...capture(model, selection) };
-    const tail = model.getLineContent(selection.endLineNumber).slice(selection.endColumn - 1);
+    const line = model.getLineContent(selection.endLineNumber);
+    const tail = line.slice(selection.endColumn - 1);
+    if (target.mode === "new" && !line.trim()) {
+      const row = selection.endLineNumber;
+      target.processingRange = new monaco.Range(row, 1, row, line.length + 1);
+    }
     target.terminated = /^\s*;/.test(tail);
     target.hasTail = !!tail.trim();
     start();
@@ -280,6 +319,8 @@ window.queryEditor = (() => {
     origin.textContent = title + (extra.size ? " · Контекст IDE · наличие таблиц в ИБ не проверено" : "");
     origin.title = [origin.textContent, ...extra.values()].join("\n");
     $("queryApply").textContent = target.project ? "Оставить черновик" : "ОК";
+    $("queryProcessingOption").hidden = !target.processingRange;
+    $("queryProcessing").checked = false;
     $("queryHint").textContent = target.project
       ? "Только проектирование · черновик хранится до закрытия окна IDE"
       : target.accept
@@ -317,9 +358,13 @@ window.queryEditor = (() => {
       return;
     }
     if (!original) {
+      const query = $("queryText").value;
+      const processing = target.processingRange && $("queryProcessing").checked;
+      const text = processing ? withProcessing(target, query) : replacement(target, query);
+      if (text === undefined) return;
       editor.pushUndoStop();
       editor.executeEdits("queryBuilder", [
-        { range, text: replacement(target, $("queryText").value), forceMoveMarkers: true },
+        { range: processing ? target.processingRange : range, text, forceMoveMarkers: true },
       ]);
       editor.pushUndoStop();
     }
