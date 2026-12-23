@@ -274,7 +274,6 @@ window.projects = (() => {
         ...mainActions(n, data.versions, busy()),
       ] : []),
       null,
-      ["Консоль запросов…", "database", () => queryEditor.openProject(n), !!n.error],
       ...(p.kind === "configuration" ? [] : [
         ["Настроить контекст…", "settings-2", () => contextSettings(p), !!n.error || busy()],
       ]),

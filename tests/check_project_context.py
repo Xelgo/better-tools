@@ -39,6 +39,7 @@ def exercise(browser, root):
 
     def configure(label, selected):
         project(label).click(button="right")
+        expect(page.locator("#wsMenu")).not_to_contain_text("Консоль запросов")
         page.locator("#wsMenu").get_by_text("Настроить контекст…").click()
         boxes = page.locator("#wsFields input[type=checkbox]")
         expect(boxes).to_have_count(1 if label == a.name else 2)
@@ -92,8 +93,7 @@ def exercise(browser, root):
 
     def query(visible, label=None):
         if label:
-            project(label).click(button="right")
-            page.locator("#wsMenu").get_by_text("Консоль запросов…").click()
+            page.evaluate("label=>queryEditor.openProject(projects.nodes.find(n=>n.label===label))", label)
         else:
             page.evaluate("editor.setValue('');editor.focus()")
             page.keyboard.press("Control+Alt+q")
@@ -110,7 +110,11 @@ def exercise(browser, root):
         expect(page.locator("#queryHints")).to_contain_text("ТоварыТеста")
         expect(page.locator("#queryHints").get_by_text(table, exact=True)).to_have_count(int(visible))
         page.keyboard.press("Escape")
-        page.click("#queryCancel")
+        # Let the dialog release the previous project's sources before reopening.
+        page.evaluate("""() => new Promise(resolve => {
+            document.getElementById("queryDialog").addEventListener("close", () => resolve(true), {once:true});
+            document.getElementById("queryCancel").click();
+        })""")
 
     def verify(selected):
         diagnostic(selected)
@@ -144,6 +148,10 @@ def exercise(browser, root):
             assert page.evaluate("""([id,key])=>projects.post({op:'projectContext',id,visibleExtensions:[key]})
                 .then(()=>false,e=>e.message.includes('расширения этой конфигурации'))""", [consumer, provider])
         open_module("CommonModules/БазовыйМодуль/Ext/Module.bsl")
+        project(base.name).click(button="right")
+        expect(page.locator("#wsMenu")).to_be_visible()
+        expect(page.locator("#wsMenu")).not_to_contain_text("Консоль запросов")
+        page.keyboard.press("Escape")
         complete("Справочники.", table, False)
         complete("Справочники.", "ТоварыТеста", True)
         open_module(path)
