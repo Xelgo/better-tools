@@ -27,7 +27,6 @@ from incremental import VersionIndex
 from infobase_sync import Update
 from projects import Workspace
 from storage import process_env, runtime, temporary_directory, workspace_scope
-from workspace_mcp import settings
 
 
 def prepare_catalog(target, name):
@@ -325,10 +324,9 @@ def exercise_named_agent(root, version, *, outside, sources=None):
         (config / other).write_text("// unchanged\n", "utf-8-sig")
         seed_agent_user(folder, base, config, scratch)
         shutil.copytree(config, src, dirs_exist_ok=True)
-        base.update(user="AgentProbe", useStandalone=True)
+        base.update(user="AgentProbe", useStandalone=True, keepConnection=True)
 
         with patch.dict(os.environ, {"ZCODE_DATA_BASE_DIR": str(scratch / "profile")}):
-            settings(workspace, keep_connection=True)
             ws = Workspace(Dump(workspace))
             ws.start_guard()
 
