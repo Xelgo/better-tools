@@ -34,6 +34,11 @@ TARGETS = {
     "module": dict(fqn="CommonModule.Общий"),
     "role": dict(fqn="Role.Менеджер"),
     "source": dict(fqn="ExternalDataSource.Склад"),
+    "twice": dict(modulePath="CommonModules/Ветки/Ext/Module.bsl", method="Обновить"),
+    "everyone": dict(fqn="CommonModule.Глобальный"),
+    "field": dict(fqn="CommonAttribute.Организация"),
+    "constant": dict(fqn="Constant.Валюта"),
+    "session": dict(fqn="SessionParameter.Пользователь"),
     "route": dict(modulePath="BusinessProcesses/Согласование/Ext/ObjectModule.bsl", method="ПередСтартом"),
 }
 
@@ -52,7 +57,8 @@ MAIN = {
             ("HTTPService", "Обмен"), ("Catalog", "Товары"), ("Catalog", "Склады"), ("Document", "Заказ"),
             ("Report", "Продажи"), ("AccumulationRegister", "Остатки"),
             ("CommonModule", "Строки"), ("Document", "Счет"), ("BusinessProcess", "Согласование"),
-            ("ExternalDataSource", "Склад")])),
+            ("ExternalDataSource", "Склад"), ("CommonModule", "Ветки"), ("CommonAttribute", "Организация"),
+            ("Constant", "Валюта"), ("SessionParameter", "Пользователь")])),
     "CommonModules/Общий.xml": descriptor("CommonModule", "Общий", "", "<Global>false</Global>"),
     "CommonModules/Другой.xml": descriptor("CommonModule", "Другой"),
     "CommonModules/Глобальный.xml": descriptor("CommonModule", "Глобальный", "", "<Global>true</Global>"),
@@ -89,15 +95,15 @@ MAIN = {
         (3);
     Модуль.Посчитать(1); [[common возможно]]
     Модуль.Скрытый();
-    Структура.Общий.Посчитать(1); [[common возможно]]
+    Структура.Общий.Посчитать(1); [[common возможно]] [[module возможно]]
     ПолучитьМодуль(1).Посчитать(1); [[common возможно]]
-    Известить("А"); [[global вызов]]
+    Известить("А"); [[global вызов]] [[everyone вызов]]
     ФоновыеЗадания.Выполнить("Общий.Посчитать", Параметры); [[common фоновое задание]] [[module имя в строке]]
     Длительные.Запустить(Ид, "Общий.Посчитать"); [[common имя в строке]] [[module имя в строке]]
-    О = Новый ОписаниеОповещения("Посчитать", Общий, Новый Структура("А, Б", 1, 2)); [[common обработчик оповещения]]
+    О = Новый ОписаниеОповещения("Посчитать", Общий, Новый Структура("А, Б", 1, 2)); [[common обработчик оповещения]] [[module код]]
     О = Новый ОписаниеОповещения("Посчитать", Другой);
     О = Новый ОписаниеОповещения("Посчитать", Модуль); [[common возможно]]
-    О = Новый NotifyDescription("Готово", ЭтотОбъект, , "Посчитать", Общий); [[common обработчик оповещения]]
+    О = Новый NotifyDescription("Готово", ЭтотОбъект, , "Посчитать", Общий); [[common обработчик оповещения]] [[module код]]
     М = ОбщегоНазначения.ОбщийМодуль("Общий"); [[module код]]
     Справочники.Товары.Найти(1); [[manager вызов]] [[goods код]]
     Catalogs.Товары.Найти(1); [[manager вызов]] [[goods код]]
@@ -113,7 +119,7 @@ MAIN = {
 КонецПроцедуры
 
 Процедура СвояПеременная()
-    Если Общий = 1 Тогда Б = 1; КонецЕсли;
+    Если Общий = 1 Тогда Б = 1; КонецЕсли; [[module код]]
     Общий.Посчитать(1); [[common вызов]] [[module код]]
     Для Каждого Справочники Из Список Цикл
         Справочники.Товары.Найти(1); [[manager возможно]] [[goods возможно]]
@@ -153,6 +159,78 @@ EndProcedure
 
 Общий.Посчитать(5); [[common вызов]] [[module код]]
 """,
+    "CommonModules/Ветки.xml": descriptor("CommonModule", "Ветки", "", "<Comment>Общий.Посчитать(1)</Comment>"
+                                          " [[common возможно]] [[module возможно]]"),
+    # Only one of the declarations is exported.
+    "CommonModules/Ветки/Ext/Module.bsl": """
+#Если Клиент Тогда
+Процедура Обновить()
+КонецПроцедуры
+#Иначе
+Процедура Обновить() Экспорт
+КонецПроцедуры
+#КонецЕсли
+""",
+    "CommonModules/Коллекции/Ext/Module.bsl": """
+Процедура Модули(Объект) Экспорт
+    Объект.Обновить(); [[twice возможно]]
+    М = Общий; [[module код]]
+    Запустить(Общий, 1); [[module код]]
+    Известить("А"); [[global вызов]] [[everyone вызов]]
+    Объект.Известить("А"); [[global возможно]]
+    Глобальный.Известить("А"); [[global вызов]] [[everyone код]]
+    ПодключитьОбработчикОжидания("Известить", 1); [[global обработчик ожидания]] [[everyone обработчик ожидания]]
+КонецПроцедуры
+
+Процедура Параметр(А, Общий)
+    Общий = 1;
+    Запустить(Общий); [[module возможно]]
+КонецПроцедуры
+
+Процедура Скобки(Справочники, Метаданные)
+    А = Справочники["Товары"]; [[goods возможно]]
+    А = Метаданные.Справочники.Товары; [[goods возможно]]
+КонецПроцедуры
+
+Процедура Запросы()
+    Запрос.Текст = "ВЫБРАТЬ ""https://example.org"" КАК Адрес ИЗ Справочник.Товары"; [[goods запрос]]
+    Запрос.Текст = "ВЫБРАТЬ ""А"" // Справочник.Товары";
+    Запрос.Текст = "ВЫБРАТЬ * ИЗ Справочник.
+        // между строками
+        |Товары"; [[goods запрос]]
+    Запрос.Текст = "ВЫБРАТЬ * ИЗ Справочник
+        |.Товары"; [[goods запрос]]
+КонецПроцедуры
+""",
+    # A member of an unknown value is a possible use, one row for a file.
+    "CommonModules/Поля/Ext/Module.bsl": """
+Процедура Поля(Коллекция, Строка) Экспорт
+    Документы.Товары.Код(); Метаданные.Документы.Товары.Код(); Коллекция.Товары(); Коллекция.Товары = 1;
+    Документ.Движения.Товары.Добавить(); Перечисления.Виды.Товары.Код();
+    М = Коллекция.Товары; [[goods возможно]]
+    Если Коллекция.Товары = М Тогда КонецЕсли;
+    Организация = 1; Справочники.Организация.Код(); Сообщить("Организация"); А = НСтр("ru = 'Организация'");
+    Строка.Организация = 1; [[field возможно]]
+    Запрос.Текст = "ВЫБРАТЬ Т.Организация ИЗ Справочник.Склады КАК Т";
+    А = НаборКонстант.Валюта; [[constant возможно]]
+    А = ПараметрыСеанса.Пользователь; [[session код]]
+КонецПроцедуры
+""",
+    "CommonModules/Поля2/Ext/Module.bsl": """
+    Запрос.Текст = "ВЫБРАТЬ 1 // Организация
+        |ИЗ Справочник.Склады КАК Т ГДЕ Т.Организация = 1"; [[field возможно]]
+""",
+    "CommonModules/Поля3/Ext/Module.bsl": "А = Значения(Ссылка, \"Код, Организация\"); [[field возможно]]",
+    "Catalogs/Склады/Ext/ObjectModule.bsl": """
+Процедура ПередЗаписью(Отказ)
+    Организация = 1; [[field возможно]]
+    ЭтотОбъект.Товары.Очистить(); Товар.Товары.Очистить();
+КонецПроцедуры
+""",
+    "Roles/Другая/Ext/Rights.xml": """<Rights><!-- <object><name>Catalog.Товары</name></object> --><object>
+        <name>Catalog.Склады.Attribute.Организация</name><right><restrictionByCondition><condition>
+        ГДЕ Т.Организация = &amp;Пользователь</condition> [[field возможно]] [[session запрос]]
+        </restrictionByCondition></right></object></Rights>""",
     # A name in a string is a possible use, one row for a file.
     "CommonModules/Строки/Ext/Module.bsl": """
 Процедура Имена(Команда, Форма) Экспорт
@@ -285,6 +363,12 @@ EndProcedure
         </query></dataSet><field><expression>
         Общий.Посчитать(1)</expression></field><parameter><valueType> [[common выражение в макете]] [[module макет]]
         <v8:Type>d5p1:CatalogRef.Товары</v8:Type></valueType></parameter></DataCompositionSchema> [[goods макет]]""",
+    "Reports/Продажи/Templates/Вторая/Ext/Template.xml": """<DataCompositionSchema><dataSet>
+        <query><![CDATA[ВЫБРАТЬ * ИЗ Справочник.Товары ГДЕ 1 < 2]]></query> [[goods запрос]]
+        </dataSet><field><title>Общий.Посчитать(1)</title> [[common возможно]] [[module возможно]]
+        <expression>НЕ Общий.Посчитать(1)</expression> [[common выражение в макете]] [[module макет]]
+        <expression>Известить(1)</expression> [[global возможно]] [[everyone возможно]]
+        <dataPath>Организация</dataPath></field></DataCompositionSchema> [[field возможно]]""",
     "AccumulationRegisters/Остатки.xml": descriptor("AccumulationRegister", "Остатки"),
 }
 EXTENSION = {
@@ -400,8 +484,37 @@ class Usages(unittest.TestCase):
         only = self.find(searchId=key, kind="возможно")
         self.assertEqual({r["kind"] for r in only["results"]}, {"возможно"})
         self.assertEqual(only["total"], full["kinds"]["возможно"])
+        self.assertEqual(self.find(searchId=key)["total"], full["total"])
         with self.assertRaisesRegex(ValueError, "Есть: .*вызов"):
             self.find(searchId=key, kind="вызовы")
+
+    def test_pages_of_a_group(self):
+        possible = [r for r in self.find(limit=1000, **TARGETS["common"])["results"] if r["kind"] == "возможно"]
+        key = str(uuid4())
+        page = self.find(searchId=key, kind="возможно", limit=2, **TARGETS["common"])
+        rows = page["results"]
+        with self.assertRaisesRegex(ValueError, "другой группы"):
+            self.find(searchId=key, kind="вызов", offset=2)
+        for extra in ({}, dict(kind="возможно")) * len(possible):
+            if page["nextOffset"] is None:
+                break
+            page = self.find(searchId=key, offset=page["nextOffset"], limit=2, **extra)
+            self.assertEqual(page["total"], len(possible))
+            rows += page["results"]
+        self.assertEqual(rows, possible)
+
+    def test_group_survives_a_long_search(self):
+        real, gate = usages.files, usages.threading.Event()
+
+        def slow(dump):
+            gate.wait(10)
+            yield from real(dump)
+
+        with patch("usages.files", slow):
+            key = str(uuid4())
+            self.assertEqual(self.find(searchId=key, wait=0, kind="вызов", **TARGETS["common"])["state"], "running")
+            gate.set()
+            self.assertEqual({r["kind"] for r in self.find(searchId=key)["results"]}, {"вызов"})
 
     def test_pages_belong_to_one_search(self):
         key = str(uuid4())
