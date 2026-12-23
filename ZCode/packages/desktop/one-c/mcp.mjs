@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { randomUUID } from "node:crypto";
+import { checkModule } from "./mcpCheck.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import "./web/formCommon.js";
@@ -726,7 +727,7 @@ tool(
 );
 tool(
   "write_module_source",
-  "Записать текст модуля объекта, включая пустой модуль. Сначала получите его revision через read_module_source.",
+  "Записать текст модуля объекта, включая пустой модуль. Сначала получите его revision через read_module_source. После записи вызовите check_module.",
   {
     modulePath,
     source: z.string(),
@@ -740,7 +741,7 @@ tool(
 );
 tool(
   "edit_module_method",
-  "Заменить, добавить или удалить один метод модуля по revision из read_module_source. source — один метод целиком, с директивами и именем name. Комментарий над методом при замене остаётся, если в source нет своего, при удалении удаляется. add ставит метод после метода after, в конец области region или после последнего метода. В ответе строки метода, для delete — удалённые.",
+  "Заменить, добавить или удалить один метод модуля по revision из read_module_source. source — один метод целиком, с директивами и именем name. Комментарий над методом при замене остаётся, если в source нет своего, при удалении удаляется. add ставит метод после метода after, в конец области region или после последнего метода. В ответе строки метода, для delete — удалённые. После записи вызовите check_module.",
   {
     modulePath,
     revision: z.string().min(1),
@@ -756,6 +757,19 @@ tool(
     const saved = await api("save", modulePath, { revision, method });
     return { modulePath, revision: saved.revision, ...saved.method };
   },
+);
+tool(
+  "check_module",
+  "Ошибки и предупреждения BSL Analyzer в сохранённом модуле без загрузки в 1С: строка, колонка, код правила. includeAll добавляет info и hint, их число в hidden. Проверка выполнена только при state=checked, иначе следуйте message. Читайте до nextOffset=null. Для расширения укажите его имя в projectName.",
+  {
+    projectName: z.string(),
+    modulePath,
+    includeAll: z.boolean().default(false),
+    ...page,
+    waitSeconds: z.int().min(0).max(30).default(20),
+  },
+  (args) => checkModule(api, args),
+  false,
 );
 tool(
   "get_module_structure",
