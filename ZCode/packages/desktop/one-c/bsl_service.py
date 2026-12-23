@@ -314,8 +314,13 @@ class LanguageServer:
                     process.close()
                     return
                 try:
-                    with self.writer:
+                    # Если анализатор перестал читать, запись держит замок, пока его процесс не завершён.
+                    if not self.writer.acquire(timeout=2):
+                        raise subprocess.TimeoutExpired("BSL Analyzer", 2)
+                    try:
                         process.stdin.close()
+                    finally:
+                        self.writer.release()
                     process.wait(timeout=2)
                 except (OSError,subprocess.TimeoutExpired):
                     process.kill()

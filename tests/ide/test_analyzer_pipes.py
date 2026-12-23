@@ -1,8 +1,10 @@
 """The reading thread of the analyzer session must never wait for the writing side."""
 
 import json
+import subprocess
 import sys
 import threading
+import time
 import unittest
 from concurrent.futures import Future
 from io import BytesIO
@@ -47,6 +49,28 @@ class AnalyzerPipes(unittest.TestCase):
         self.assertEqual(sent.getvalue(), b"".join([
             frame(id=7, result=[{}, {}]), frame(id=8, result=None),
             frame(id=9, error=dict(code=-32601, message="Unsupported request"))]))
+
+    def test_close_while_the_analyzer_does_not_read(self):
+        server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace())
+        server.process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(server.process.kill)
+
+        def write():
+            with self.assertRaises(OSError):
+                server._send(id=1, result="x" * 5_000_000)
+
+        writer = threading.Thread(target=write, daemon=True)
+        writer.start()
+        while not server.writer.locked():
+            time.sleep(0.01)
+        closing = threading.Thread(target=server.close, daemon=True)
+        closing.start()
+        closing.join(20)
+        self.assertFalse(closing.is_alive(), "close() waits for the blocked write")
+        self.assertIsNotNone(server.process.poll())
+        writer.join(5)
+        self.assertFalse(writer.is_alive())
 
 
 if __name__ == "__main__":
