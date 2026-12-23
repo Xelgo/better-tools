@@ -70,6 +70,7 @@ window.formPropertyGroups = (() => {
       for (const key of [...mainKeys, ...usageKeys]) {
         for (const p of props.filter(p => p.key === key)) {
           result.push({ ...p, group: mainKeys.includes(key) ? "Основные" : "Использование",
+            ...(p.savedFields && { display: valueOfProp(t, p).replaceAll("\n", ", ") }),
             label: captions[key] || p.label, disabled: p.disabled || (key === "MainAttribute" && otherMain) });
         }
       }

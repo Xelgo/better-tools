@@ -245,6 +245,23 @@ def check_palette(folder, all_fields=False):
         field(used).click(button="right")
         expect(menu.get_by_text("Заимствовать")).to_have_count(0)
         assert attributes() == {data["main"], used}
+        # Only attributes of the extension itself can be saved: a source attribute has to be borrowed first.
+        own = name()
+        write(target, layout, (target / layout).read_text(encoding="utf-8-sig").replace("</Attributes>",
+              f'<Attribute name="{own}" id="1000009"><Type><Type>xs:boolean</Type></Type></Attribute></Attributes>', 1))
+        page.reload()
+        expect(page.locator(".projectRow")).to_have_count(2)
+        page.evaluate("path => window.openReference(path)", "@" + ext + "/" + path)
+        expect(field(own)).to_have_count(1)
+        page.evaluate("""() => {
+            active.changes[active.doc.nodes[0].props.find(p => p.key === "SaveDataInSettings").id] = "UseList";
+            paintOutline(active);
+        }""")
+        def box(path):
+            return page.locator(f'#formData [data-saved="{path}"]')
+        expect(box(unused)).to_be_disabled()
+        for label in (own, used):
+            expect(box(label)).to_be_enabled()
         assert all((base / key).read_bytes() == raw for key, raw in saved.items())
         assert not errors, errors
         browser.close()

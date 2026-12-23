@@ -614,6 +614,10 @@ footer:has(.error) {
   grid-template-columns:minmax(170px,43fr) minmax(96px,17fr) minmax(155px,40fr);
   min-width:421px;
 }
+.attributeList.withSaved .dataRow {
+  grid-template-columns:minmax(130px,38fr) minmax(92px,15fr) minmax(84px,14fr) minmax(126px,33fr);
+  min-width:432px;
+}
 .dataRow>span, .dataRow button span {
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
@@ -633,6 +637,8 @@ footer:has(.error) {
 .dataRow.inheritedField:not(.picked), .dataRow.inheritedField:not(.picked) button {color:var(--muted)}
 .dataRow.inheritedField:not(.picked) svg {color:var(--muted)}
 .dataRow .usage {color:var(--muted)}
+.dataRow .saved {display:flex;align-items:center}
+.dataRow .saved input {margin:0;padding:0;flex:none;width:auto;accent-color:var(--accent)}
 .dataRow button,#outline .elementLine button {
   border:0;
   padding:2px 4px;

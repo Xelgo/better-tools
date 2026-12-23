@@ -21,15 +21,16 @@ def exercise(pw, root, url):
     page.wait_for_selector("#tree .row")
     missing = page.evaluate("""async () => {
       const schema = projects.nodes[0].schema;
-      const sprite = await (await fetch("vendor/lucide-static/sprite.svg")).text();
+      const sprites = Object.fromEntries(await Promise.all(["vendor/lucide-static/sprite.svg", "metadata-icons.svg"]
+        .map(async file => [file, await (await fetch(file)).text()])));
       const kinds = new Set([...Object.keys(schema.kinds), ...Object.values(schema.folders),
         ...Object.keys(schema.groups), ...Object.keys(schema.typeLabels), ...Object.keys(schema.formTypeLabels)]);
       return [...kinds].filter(key => {
         const type = schema.typeGroups[key] || schema.formTypeGroups[key] || key;
         const holder = document.createElement("div");
         holder.innerHTML = nodeIcon({kind: type});
-        const glyph = holder.querySelector("use").getAttribute("href").split("#")[1];
-        return holder.querySelector(".Unknown") || !sprite.includes('id="' + glyph + '"')
+        const [file, glyph] = holder.querySelector("use").getAttribute("href").split("#");
+        return holder.querySelector(".Unknown") || !sprites[file].includes('id="' + glyph + '"')
           || nodeIcon({kind: "group", type}) !== nodeIcon({kind: type});
       });
     }""")
