@@ -143,8 +143,9 @@ class McpCheck(unittest.TestCase):
 
     def test_open_tab_without_changes(self):
         self.serve()
-        self.write("ЗОВЁТ\r\nВНИМАНИЕ")
         self.write("Чисто", self.other)
+        # The file has the line ends of Windows, the tab those of the editor.
+        (self.root / self.module).write_bytes("ЗОВЁТ\r\nВНИМАНИЕ".encode())
         self.check()
         self.assertEqual(self.draft("ЗОВЁТ\nВНИМАНИЕ"), ["НетМетода", "ВНИМАНИЕ"])
         # The other module gets the method, so the report of the open tab is out of date.
