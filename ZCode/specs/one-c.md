@@ -389,15 +389,15 @@ The local reader validates and atomically replaces a versioned snapshot per init
 
 ## Metadata navigator icons
 
-Metadata kinds use the project's own sprite `web/metadata-icons.svg`, drawn for this project without copying pictures of 1C. Its colors are the `--icon-*` variables of the page, set for the light and the dark theme. Everything else, including form elements, data types and actions, uses the bundled Lucide sprite. Each metadata kind in the reader's LABELS has its own symbol. A common module, form, template, command, attribute or picture has the same symbol as the nested one. Groups use their type and objects use their kind, so the same symbol identifies both, including empty document subgroups. Unknown kinds retain generic icons. Keep the support badge separate.
+The desktop renderer uses the bundled Lucide sprite. Each metadata kind in the reader's LABELS has its own symbol. Groups use their type and objects use their kind, so the same symbol identifies both, including empty document subgroups. Unknown kinds retain generic icons. Keep the support badge separate.
 
-`web/icons.js` alone assigns a glyph, theme color and fallback to a metadata kind. A string names a symbol of the own sprite, a pair names a Lucide symbol and its color. Pass the node or its kind to `nodeIcon`. Reference and object types follow the reader's type-to-owner maps. Primitive types and system enumerations use the same renderer. Changing a project's names or expanding a group cannot change its symbol.
+`web/icons.js` alone assigns a glyph, theme color and fallback to a metadata kind. Pass the node or its kind to `nodeIcon`. Reference and object types follow the reader's type-to-owner maps. Primitive types and system enumerations use the same renderer. Changing a project's names or expanding a group cannot change its symbol.
 
-    node / metadata kind / type owner → common icon registry → own sprite, or Lucide sprite + theme color
+    node / metadata kind / type owner → common icon registry → Lucide sprite + theme color
 
 Use this path for the navigator, tabs and menus, the object and form editors, project and metadata assistants, type picker, query sources and suggestions, rights, exchange, subsystems, support and diagnostics. Action buttons, disclosure arrows, support states and pictures specified by a managed form have independent meanings. Verify that the same kind has the same sprite reference and computed color across views and both themes, including search results, nested fields and previously unopened groups.
 
-Check every group and object against both local sprites in light and dark themes. Verify that expanded, selected and filtered rows keep their icons and that opening a branch does not move the labels.
+Check every group and object against the local sprite in light and dark themes. Verify that expanded, selected and filtered rows keep their icons and that opening a branch does not move the labels.
 
 ## Document groups
 
