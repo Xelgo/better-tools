@@ -749,9 +749,27 @@ Workspace определяет единственную основную кон�
 
 Проверить на временных проектах до и после заимствования, с общим модулем, модулем менеджера, неизвестными именами, сменой и снятием привязки. Не подавлять диагностику неизвестных имён. Состав автодополнения формируют существующие механизмы редактора и Rust без дополнительного объединения полей.
 
-BSL Analyzer (Rust) is the only language server in every workspace. Neither the starter nor project settings expose a choice. Ignore earlier engine preferences. Launch the installed native application directly over private stdio on first use per project. File discovery and search do not need a server. Bound background indexing parallelism per child without changing system settings. Show the analyzer version and load state. Missing binaries leave local suggestions available.
+BSL Analyzer (Rust) is the only language server in every workspace. Neither the starter nor project settings expose a choice. Ignore earlier engine preferences. Start the current project over private stdio in the background on IDE startup. Other projects start on first use. File discovery and search do not need a server. Bound background indexing parallelism per child without changing system settings. Show the analyzer version and load state. Missing binaries leave local suggestions available.
 
-Desktop Electron main owns the reader and all native BSL processes for its window as direct children. On Windows each project runs the Rust LSP library inside a dedicated Electron child so Task Manager groups its resource usage with the IDE. No separate analyzer executable or fallback is launched on Windows desktop. The reader requests a channel per project over its private stdio and remains the LSP client. Only the fixed analyzer command may be started. Window close or reader exit releases all channels. A cancelled close keeps them alive. A standalone reader without Electron starts its own child. Verify the executable image, native module, PID ancestry, session, isolation and cleanup in Electron with two projects, and inspect Windows Task Manager grouping.
+Desktop Electron main owns the reader and all native BSL processes for its window as direct children. The reader requests a channel per project over private stdio and remains the LSP client. Only a fixed analyzer command may be started. Window close or reader exit releases all channels. A cancelled close keeps them alive. A standalone reader without Electron starts its own child.
+
+### Установка и поставки BSL Analyzer (#67)
+
+Одна установка на рабочую область, включая добавленные извне проекты. Reader выбирает поставку. В Electron на Windows сохраняется приоритет локального better-tools-bsl.node из прежнего каталога разработчика. Явная переменная ONEC_BSL_ANALYZER задаёт отдельную сборку приложения. ONEC_NO_LSP запрещает запуск и загрузку. Штатная поставка хранится через storage.py в tools/bsl-analyzer/upstream/v<версия>/<система-архитектура>/ внутри runtime Workspace. Имена, размеры и SHA-256 зафиксированы в IDE. Манифест из проекта не исполняется. Старые установки не перемещаются и не удаляются.
+
+Исправления диагностик и дополнения BetterTools используют общий слой над LSP для обеих поставок. Правила BetterTools поставляются с IDE. Текстовые параметры проекта остаются в .BetterTools, производные индексы принадлежат проекту внутри runtime Workspace. Для будущей модификации Rust зарезервирован соседний путь tools/bsl-analyzer/better-tools/v<версия upstream>/<версия сборки BetterTools>/<система-архитектура>/ со своими контрольными суммами. Наличие файла в этом каталоге само по себе не разрешает его запуск. Обновление upstream не может подменять модуль, собственные правила, настройки bsl-analyzer.toml или рабочие данные проектов.
+
+```text
+редактор / Проблемы → status → Workspace.language(dump) → проверка файла → LSP проекта
+явная установка → блокировка установки Workspace → HTTPS → временный файл → SHA-256 → публикация
+локальный файл или ZIP → поток в рабочей области → проверка того же файла без сети ──┘
+успех → сброс только неработающих сеансов → status → initialize → диагностика текущих черновиков
+ошибка → журнал Workspace + причина в окне → локальные подсказки
+```
+
+После загрузки дерева IDE запускает анализатор для первого доступного редактируемого проекта без ожидания готовности, в том числе при отсутствии вкладок BSL. Полную диагностику запускает только пользователь. В «Процессах» показываются ход запуска, установка и состояние ручной проверки с количеством модулей. Обновления не занимают очередь 1С, не открывают модальных окон и не меняют фокус редактора. Состояние установки принадлежит рабочей области, запуска — сеансу проекта, проверки открытых моделей и полного обхода — панели «Проблемы». После обновления страницы reader возвращает текущий снимок установки и запуска через /api/progress.
+
+Помощник показывает ссылку на официальный выпуск и имя файла для текущей платформы. Вместо пути в хранилище доступен выбор офлайн-архива. Принимается исходный файл приложения либо ZIP с одним подходящим файлом. Из ZIP читается только его содержимое, имена путей архива не используются для записи. Диалог закрывается сразу после выбора действия. Повторная установка не загружает проверенный файл. Отмена окна и смена проекта не переносят ответы между моделями. Сетевых действий от опроса статуса нет. Проверять прямое открытие и отдельный проект, отсутствие файла, повреждение, отказ сети, повтор без перезапуска, несохранённые изменения и журнал. Для Windows x64, Linux x64 и macOS arm64 используются файлы app версии 0.4.10. Для остальных систем показать отсутствие готовой сборки. Для .node проверить два прямых дочерних процесса, их изоляцию и завершение.
 
     First editable module or explicit check → reader → Electron opens analyzer channel → metadata loaded
         → diagnostics and suggestions for the current draft revision

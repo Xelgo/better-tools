@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
+from bsl_install import AnalyzerInstall
 from bsl_service import LanguageServer
 from base_status import BaseStatus
 from event_log import EventLog
@@ -138,6 +139,7 @@ class Workspace:
         for project in self.state["projects"]:
             project.pop("hashThreads", None)
         self.runtime = prepare_private_dir(runtime(dump.root))
+        self.analyzer = AnalyzerInstall(self.runtime, analyzer_host is not None)
         checked(self.runtime / "tmp").mkdir(exist_ok=True)
         if self.file == self.index:
             prepare_private_dir(local_dir(dump.root))
@@ -177,7 +179,18 @@ class Workspace:
                 cache = self.sources.cache_progress()
                 if cache:
                     jobs.append(cache)
-            return dict(current, chains=jobs, selectedChain=preferred.chain_id if preferred else None)
+            # BSL 任务只供进度面板展示，不参与数据库互斥、调试和合并调度。
+            bsl = []
+            if self.analyzer.activity and self.analyzer.activity.snapshot:
+                bsl.append(self.analyzer.activity.snapshot)
+            for project in self.state["projects"]:
+                server = self.languages.get(self.dumps.get(project["id"]))
+                if not server or not server.activity or not server.activity.snapshot:
+                    continue
+                bsl.append(dict(server.activity.snapshot, chainId="bsl-start-" + project["id"],
+                                operation=project["label"], bslProject=project["id"],
+                                missing=server.state == "missing" and self.analyzer.available()))
+            return dict(current, chains=jobs, bslProcesses=bsl, selectedChain=preferred.chain_id if preferred else None)
 
     def start_sync(self, app, projects, body):
         # 以真实连接地址互斥，同一项目可以向不同的库并行发送。
@@ -419,6 +432,21 @@ class Workspace:
             worker.enqueue_build(Path(project["path"]), base)
             return self.progress()
 
+    def retry_analyzer(self, download, stream=None, size=0):
+        # 下载不能占用工作区写锁。只淘汰失败的会话，保留其他项目的索引和草稿。
+        if download:
+            try:
+                self.analyzer.install(stream, size)
+            except (OSError, ValueError) as exc:
+                self.events.add("error", "BSL", str(exc))
+                return dict(error=str(exc))
+            self.events.add("info", "BSL", "Официальный файл BSL Analyzer установлен и проверен")
+        with self.guard:
+            for source, server in list(self.languages.items()):
+                if server.state in ("failed", "missing"):
+                    self.languages.pop(source).close()
+        return dict(retry=True)
+
     def language(self, dump, *, refresh=False):
         with self.guard:
             previous = self.languages.get(dump)
@@ -439,7 +467,8 @@ class Workspace:
                     except (OSError, ValueError, ET.ParseError):
                         # An offline dependency must not prevent analysis of the remaining roots.
                         continue
-                self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies))
+                self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies),
+                                                       install=self.analyzer, events=self.events)
             return self.languages[dump]
 
     def release_indexer(self, dump):

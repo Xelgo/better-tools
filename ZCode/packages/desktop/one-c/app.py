@@ -645,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
         raise ValueError('Нет такого запроса')
 
     def do_POST(self):
-        upload = (self.path in ("/api/create", "/api/save")
+        upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
         if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
@@ -657,6 +657,9 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if self.path == '/api/events' and size > 64 * 1024:
                 raise ValueError('Слишком большая запись журнала')
+            if upload and self.path == "/api/bsl":
+                self.reply(self.server.workspace.retry_analyzer(True, self.rfile, size))
+                return
             if upload:
                 body = templates.upload(self.rfile, size)
             else:
@@ -734,6 +737,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/bsl':
                 try:
                     dump,body['path'],scope=workspace.resolve(body.get('path','Configuration.xml'))
+                    if body.get("action") in ("install", "retry"):
+                        self.reply(workspace.retry_analyzer(body["action"] == "install"))
+                        return
                     refresh = body.get("action") == "status" and body.get("refresh") is True
                     language=workspace.language(dump, refresh=refresh)
                     if body.get('action')!='close':

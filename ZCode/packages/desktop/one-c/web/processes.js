@@ -82,6 +82,17 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       }
       rows.delete(key);
       const [select, cancel] = row.children;
+      let action = row.querySelector(".bslAction");
+      const path = item.bslProject && projects.nodes.find(p => p.workspaceId === item.bslProject)?.cfg?.path;
+      if (path && item.state === "error" && !bslContext.installing) {
+        if (!action) {
+          action = document.createElement("button");
+          action.className = "bslAction";
+          row.append(action);
+        }
+        action.textContent = item.missing ? "Установить…" : "Подробнее…";
+        action.onclick = () => bslContext.details(path);
+      } else action?.remove();
       const [, title, state, time] = select.children;
       const run = item.process;
       const name = run?.title || item.message.split("\n")[0];
@@ -97,6 +108,12 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       title.textContent = item.operation ? item.operation + " · " + name : name;
       select.title = title.textContent;
       state.textContent = waiting ? "Остановка…" : states[item.state];
+      if (item.bsl && item.state === "running") {
+        state.textContent = item.message;
+        const percent = run?.steps.at(-1)?.percent;
+        if (percent != null) state.textContent += " · " + percent + "%";
+      }
+      if (item.missing) state.textContent = "Не установлен";
       time.textContent = run ? duration(run.started, run.ended) : "";
       cancel.disabled = !request || waiting;
       cancel.setAttribute("aria-label", "Остановить операцию · " + title.textContent);
@@ -107,7 +124,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     }
     for (const row of rows.values()) row.remove();
     const promptAllowed = !stopping.has(stopRequest(job)?.token) && ((pick && expanded) ||
-      !jobs.some((other) => other !== job && !other.cache && ["running", "review", "question"].includes(other.state)));
+      !jobs.some((other) => other !== job && !other.cache && !other.bsl && ["running", "review", "question"].includes(other.state)));
     details(job, promptAllowed);
     if (job.review && promptAllowed) openReview(job.review);
   }
@@ -158,7 +175,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       history.replaceChildren();
       $("processHistory").scrollTop = 0;
       lastRun = run?.started;
-      if (run && panel.hidden && !job.build && !job.cache) show(true, false);
+      if (run && panel.hidden && !job.build && !job.cache && !job.bsl) show(true, false);
     }
     panel.dataset.state = job.state;
     $("processMessages").onclick = () => job.review ? openReview(job.review) :
@@ -174,6 +191,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     if (run && (run.done || job.state !== "running")) bar.value = run.done;
     else bar.removeAttribute("value");
     $("processCount").textContent = run ? "Этапов выполнено " + run.done + " из " + run.total : "";
+    if (run?.modules) $("processCount").textContent = job.message;
     if (run) renderSteps(run.steps);
     $("processSessions").hidden = !job.sessions?.rows.length && job.state !== "question";
     if (job.sessions) {
@@ -254,14 +272,25 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   }
 
   function update(job, active) {
+    // BSL 独立于平台命令，不能阻止更新、调试或修改工作区。
+    const bsl = (job.bslProcesses || []).filter(item => !item.missing || !bslContext.installing);
+    const scan = window.bslDiagnostics?.scanProcess();
+    if (scan) bsl.push(scan);
+    if (bsl.length) {
+      job = {...job, chains: [...items(job), ...bsl]};
+      active = [...active, ...bsl.filter(item => item.state === "running")];
+    }
     render(job);
     const indicator = $("wsProgress");
-    const current = active.find((item) => !item.cache) || active[0] || job;
+    const current = active.find((item) => !item.cache && !item.bsl) || active[0] ||
+      (job.state === "idle" && bsl.find(item => item.state === "error")) || job;
     indicator.hidden = current.state === "idle";
     indicator.classList.toggle("warning", current.state === "error");
     indicator.title = current.message;
     let text = states[current.state];
     if (active.length > 1) text = "Выполняется · " + active.length;
+    else if (current.bsl)
+      text = current.missing ? "Нет BSL Analyzer" : current.state === "error" ? "Ошибка BSL" : "BSL…";
     else if (current.state === "running")
       text = current.cache ? "Расчёт кеша…" : current.build ? "Сборка…" : "Команда выполняется…";
     else if (current.review) text = "Сравнить изменения базы…";
@@ -270,8 +299,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     else if (current.state === "error") text = current.build ? "Ошибка сборки" : "Ошибка команды";
     else if (current.state === "cancelled") text = "Операция отменена";
     indicator.textContent = text || "";
-    if (!indicator.hidden && !current.cache) status(current.message.split("\n")[0], current.state === "error", false);
-    return active.length > 0;
+    if (!indicator.hidden && !current.cache && !current.bsl) status(current.message.split("\n")[0], current.state === "error", false);
+    return active.length > 0 || bslContext.installing;
   }
 
   return { update, show };

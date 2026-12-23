@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { availableParallelism, homedir } from "node:os";
-import { join } from "node:path";
+import { availableParallelism } from "node:os";
+import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 type Analyzer = ChildProcessByStdio<Writable, Readable, null>;
@@ -27,21 +27,21 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
     for (const child of children.values()) child.stdout.resume();
   });
 
-  function start(id: string, version: string) {
-    if (children.has(id) || !/^\d+\.\d+\.\d+$/.test(version)) return;
-    const install = join(
-      process.env.LOCALAPPDATA || homedir(),
-      "BetterTools",
-      "bsl-analyzer",
-      "v" + version,
-    );
-    // Windows 任务管理器会把独立的分析器 EXE 单列。每个项目在 Electron
-    // 子进程中加载 Rust 模块，避免阻塞主进程，同时保留独立的 LSP 管道。
-    const embedded = process.platform === "win32";
-    const exe = embedded
-      ? process.execPath
-      : process.env.ONEC_BSL_ANALYZER || join(install, "bsl-analyzer-app.exe");
-    const args = embedded ? [join(install, "better-tools-bsl.node")] : ["lsp", "--mode", "stdio"];
+  function failed(id: string, reason: string) {
+    if (!closed) output.write(id + " close " + Buffer.from(reason).toString("base64") + "\n");
+  }
+
+  function start(id: string, value: string) {
+    if (children.has(id)) return;
+    // 旧版在 Windows 上总是启动 .node，导致已验证的官方应用无法运行。
+    // 只有私有 reader 管道能指定已解析的文件，命令参数由宿主固定。
+    const [provider, file] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    if (!["module", "upstream", "legacy", "override"].includes(provider) || !isAbsolute(file)) {
+      throw new Error("Неверная команда запуска BSL Analyzer");
+    }
+    const embedded = provider === "module";
+    const exe = embedded ? process.execPath : file;
+    const args = embedded ? [file] : ["lsp", "--mode", "stdio"];
     const workers = String(Math.min(4, availableParallelism()));
     const child = spawn(exe, args, {
       cwd,
@@ -59,15 +59,19 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
       },
     });
     children.set(id, child);
-    const ended = () => {
+    const ended = (reason: string) => {
       if (children.get(id) !== child) return;
       stop(id);
-      if (!closed) output.write(id + " close\n");
+      failed(id, reason);
     };
-    child.once("error", ended);
-    child.once("close", ended);
-    child.stdin.on("error", ended);
-    child.stdout.on("error", ended);
+    const name = embedded ? "better-tools-bsl.node" : "BSL Analyzer";
+    const onError = (error: Error) => ended(name + " · " + error.message);
+    child.once("error", onError);
+    child.once("close", (code, signal) =>
+      ended(name + (signal ? " · сигнал " + signal : " · код завершения " + code)),
+    );
+    child.stdin.on("error", onError);
+    child.stdout.on("error", onError);
     child.stdout.on("data", (chunk: Buffer) => {
       if (children.get(id) !== child) return;
       if (!output.write(id + " data " + chunk.toString("base64") + "\n")) child.stdout.pause();
@@ -81,8 +85,8 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
     if (op === "start" && value) {
       try {
         start(id, value);
-      } catch {
-        output.write(id + " close\n");
+      } catch (error) {
+        failed(id, String(error));
       }
     }
     if (op === "close") stop(id);

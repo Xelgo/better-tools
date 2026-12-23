@@ -755,6 +755,9 @@ async function init() {
   window.watchMetadata();
   paint();
   if (!projects.nodes.length) return;
+  // 在恢复标签前异步启动语言服务，启动本身不能发起全项目诊断。
+  const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
+  if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
   if (pins.length && await tabBar.restorePins(pins)) return;
   if (projects.nodes.length>1) return notice("Выберите объект в навигаторе");

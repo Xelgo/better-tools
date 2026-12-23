@@ -125,6 +125,12 @@ window.bslDiagnostics = (() => {
     additions = [];
   }
   function tools() {
+    const details = $("bslDetails");
+    details.hidden = scan?.running || !["missing", "failed"].includes(context.state);
+    if (!details.hidden) {
+      details.textContent = bslContext.actionLabel(context.path);
+      details.onclick = () => bslContext.details(context.path);
+    }
     if (scan?.running) {
       run.textContent = "Остановить";
       run.disabled = !!scan.stop;
@@ -141,7 +147,7 @@ window.bslDiagnostics = (() => {
     const roots = targets();
     const key = roots.map((p) => p.workspaceId).join("/");
     if (key !== context?.key) {
-      const next = (context = { key, state: roots.length ? "starting" : "blocked" });
+      const next = (context = { key, path: roots[0]?.cfg.path, state: roots.length ? "starting" : "blocked" });
       if (roots.length)
         bslContext.ensureStarted(roots[0].cfg.path).then((state) => {
           if (next !== context) return;
@@ -238,9 +244,10 @@ window.bslDiagnostics = (() => {
     const roots = targets();
     const job = (scan = {
       key: context.key, projects: roots.map((root) => root.workspaceId),
-      running: true, failed: 0, done: 0, total: 0,
+      running: true, started: Date.now() / 1000, failed: 0, done: 0, total: 0,
     });
     tools();
+    projects.processStarted();
     for (const root of roots) {
       if (job.stop) break;
       const path = root.cfg.path;
@@ -274,6 +281,7 @@ window.bslDiagnostics = (() => {
       }
     }
     job.running = false;
+    job.ended = Date.now() / 1000;
     job.summary =
       (job.stop
         ? "Остановлено · " + job.done
@@ -285,7 +293,19 @@ window.bslDiagnostics = (() => {
       (job.failed ? " · Сбоев " + job.failed : "");
     tools();
     render();
+    projects.processStarted();
   };
+
+  function scanProcess() {
+    if (!scan) return;
+    const {started, ended, done, total, failed, stop, running, summary} = scan;
+    const state = running ? "running" : stop ? "cancelled" : failed ? "error" : "done";
+    const message = summary || (stop ? "Остановка…" : total ? "Проверено " + done + " из " + total : "Поиск модулей");
+    return {chainId:"bsl-scan", bsl:true, state, message, process:{
+      title:"BSL · Проверка проекта", started, ended, done, total, modules:true,
+      steps:[{title:message, started, ended, state}],
+    }};
+  }
 
   function forgetProject(id, keepLive = false) {
     if (scan?.running && scan.projects.includes(id)) scan.stop = true;
@@ -303,5 +323,10 @@ window.bslDiagnostics = (() => {
     context = { key: null, state: "starting" };
     refresh();
   }
-  return { attach, detach, selectionChanged, forgetProject, recheckProject };
+  function serverFailed(path) {
+    if (context?.path !== path) return;
+    context.state = "failed";
+    tools();
+  }
+  return { scanProcess, attach, detach, selectionChanged, forgetProject, recheckProject, serverFailed };
 })();

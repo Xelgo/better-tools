@@ -1,7 +1,32 @@
+#bslReason {
+  overflow-wrap: anywhere;
+}
+#bslManual, #bslDialog button:disabled {
+  color: var(--muted);
+}
+#bslAsset, #bslRelease {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#bslAsset {
+  color: var(--fg);
+}
+#bslDialog .metadataFoot {
+  flex-wrap: wrap;
+}
+#bslStatus:enabled, #bslDetails, #bslRelease, .bslAction {
+  color: var(--accent);
+}
 #bslStatus {
+  padding-block: 0;
+  height: 100%;
+  cursor: default;
   color: var(--muted);
   margin-right: 12px;
   white-space: nowrap;
+}
+#bslStatus:enabled {
+  cursor: pointer;
 }
 #bslStatus:before {
   content: "";

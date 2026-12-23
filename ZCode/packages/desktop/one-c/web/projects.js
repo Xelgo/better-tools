@@ -779,17 +779,13 @@ window.projects = (() => {
     await baseStatus.update();
   }
   return {
-    init,
-    updateDefault,
-    debugDefault,
-    customDebug,
-    post,
+    init, post,
+    updateDefault, debugDefault, customDebug,
     get versions() { return data?.versions || []; },
     progress,
     updateBaseStatus: baseStatus.update,
-    processStarted() {
-      if (job && !job.chains?.some(running)) void refreshProgress();
-    },
+    showProcesses: () => processes.show(true),
+    processStarted() { if (job && !job.chains?.some(running)) void refreshProgress(); },
     // 新项目属于工作区，只有树的空白处显示创建和导入菜单。
     addMenu: (e) => menuAt(e, assistant.menuItems),
     nodes,

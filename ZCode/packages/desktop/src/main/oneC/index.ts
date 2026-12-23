@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog } from "electron";
+import { app, BrowserWindow, dialog, shell } from "electron";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -115,7 +115,12 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     });
     if (choice === 1) event.preventDefault();
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.10") {
+      void shell.openExternal(url).catch(() => dialog.showErrorBox("BSL Analyzer", url));
+    }
+    return { action: "deny" };
+  });
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   const script = join(app.getAppPath(), "one-c", "app.py");
   const reader = spawn(

@@ -442,6 +442,7 @@
               <b>Проблемы BSL</b>
               <span id="problemTotal"></span>
               <button id="checkProject" disabled>Проверить проект</button>
+              <button id="bslDetails" hidden></button>
               <span id="projectProgress">Открытые модули</span>
               <div class="fill"></div>
               <label class="search">
@@ -743,8 +744,28 @@
       </button>
       <span id="status" role="status">Локальная выгрузка</span>
       <div class="fill"></div>
-      <span id="bslStatus" hidden></span><span id="position"></span><span id="language"></span><span>UTF-8</span>
+      <button id="bslStatus" aria-haspopup="dialog" hidden></button><span id="position"></span><span id="language"></span><span>UTF-8</span>
     </footer>
+    <dialog id="bslDialog" aria-labelledby="bslTitle">
+      <div class="metadataHead">
+        <strong id="bslTitle" class="fill">BSL Analyzer</strong>
+        <button id="bslDismiss" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div class="metadataInputs">
+        <div id="bslReason" role="status"></div>
+        <div id="bslManual">
+          <p>Для ручной установки скачайте файл <strong id="bslAsset"></strong> со страницы выпуска.</p>
+          <a id="bslRelease" target="_blank" rel="noopener noreferrer"></a>
+          <p>Можно выбрать сам файл или ZIP с ним. IDE проверит SHA-256 и установит анализатор для всей рабочей области.</p>
+          <input id="bslFile" type="file" hidden />
+        </div>
+      </div>
+      <div class="metadataFoot">
+        <button id="bslRetry">Повторить запуск</button>
+        <button id="bslOffline">Выбрать офлайн-архив</button>
+        <button id="bslDownload">Скачать и установить</button>
+      </div>
+    </dialog>
     <dialog id="metadataDialog" aria-labelledby="metadataTitle">
       <form id="metadataForm">
         <div class="metadataHead"><span id="metadataIcon"></span><div>

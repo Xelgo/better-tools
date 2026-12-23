@@ -6,8 +6,16 @@ window.bslContext = (() => {
   const rpc = async (body, keepalive = false) => {
     try {
       if (!body.path && configuration) body.path=configuration.path;
+      const current = body.path && serverFor(body.path);
       const response = await fetch("/api/bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
-      if (response.ok) return await response.json();
+      if (!response.ok) return {};
+      const result = await response.json();
+      if (result.state === "failed" && current?.state === "ready" && current === serverFor(body.path)) {
+        Object.assign(current, result, {ready: Promise.resolve("failed")});
+        showServer();
+        window.bslDiagnostics?.serverFailed(rootOf(body.path));
+      }
+      return result;
     } catch { /* The local reader can disappear while closing the window. */ }
     return {};
   };
@@ -22,6 +30,7 @@ window.bslContext = (() => {
     if (!info) return;
     const badge = $("bslStatus");
     badge.dataset.state = info.state;
+    badge.disabled = !unavailable(info);
     if (info.state === "ready") {
       badge.textContent = engineName + " " + (info.version || "");
       badge.title = "Ctrl+Пробел — подсказки";
@@ -29,8 +38,75 @@ window.bslContext = (() => {
       badge.textContent = engineName + " · запуск…";
       badge.title = "";
     } else {
-      badge.textContent = engineName + " · локальные подсказки";
-      badge.title = info.state === "missing" ? engineName + " не найден или отключён" : "Не удалось запустить " + engineName;
+      badge.textContent = engineName + " · " + actionLabel(active.path);
+      badge.title = info.reason || "Сервер BSL недоступен";
+    }
+  }
+  let installing = false;
+  const unavailable = info => info?.state === "missing" || info?.state === "failed";
+  function actionLabel(path) {
+    const info = serverFor(path);
+    if (installing) return "Установка…";
+    if (info?.state === "missing" && info.asset) return "Не установлен · Установить…";
+    return info?.state === "missing" ? "Недоступен · Подробнее…" : "Ошибка · Подробнее…";
+  }
+  const dialog = document.getElementById("bslDialog");
+  const file = document.getElementById("bslFile");
+  function details(path) {
+    const root = rootOf(path);
+    const info = servers.get(root);
+    if (installing) return projects.showProcesses();
+    if (!unavailable(info)) return;
+    $("bslTitle").textContent = engineName + " " + (info.release || "");
+    $("bslReason").textContent = info.reason || "Не удалось связаться с сервером BSL.";
+    $("bslAsset").textContent = info.asset || "";
+    const link = $("bslRelease");
+    link.href = link.textContent = "https://github.com/itrous/bsl-analyzer/releases/tag/v" + info.release;
+    $("bslManual").hidden = $("bslOffline").hidden = $("bslDownload").hidden = !info.asset;
+    $("bslRetry").hidden = !!info.asset && info.state === "missing";
+    $("bslRetry").onclick = () => restart(root, "retry");
+    $("bslDownload").onclick = () => restart(root, "install");
+    $("bslOffline").onclick = () => file.click();
+    file.onchange = () => {
+      if (file.files[0]) void restart(root, "install", file.files[0]);
+    };
+    if (!dialog.open) dialog.showModal();
+  }
+  document.getElementById("bslDismiss").onclick = () => dialog.close();
+  document.getElementById("bslStatus").onclick = () => details(active.path);
+  async function restart(root, action, archive) {
+    if (installing) return;
+    dialog.close();
+    installing = true;
+    showServer();
+    projects.showProcesses();
+    try {
+      const request = archive ? fetch("/api/bsl", {
+        method: "POST", headers: {"Content-Type":"application/octet-stream", "X-1C-Editor":"1"},
+        body: archive,
+      }).then(response => response.json()) : rpc({action, path:root});
+      projects.processStarted();
+      const result = await request;
+      if (!result.retry) {
+        status(result.error || "Нет ответа от службы рабочей области.", true);
+        return;
+      }
+      // 旧的 Promise 已经以 missing 结束。仅重建失败的项目，重新检查 Monaco 中的草稿。
+      const failed = [...servers].filter(([, info]) => unavailable(info));
+      for (const [path] of failed) {
+        servers.delete(path);
+        const project = projects.forPath(path);
+        if (project?.cfg?.path !== path) continue;
+        void ensureStarted(path);
+        window.bslDiagnostics?.recheckProject(project.workspaceId);
+      }
+    } catch (error) {
+      status(error.message, true);
+    } finally {
+      installing = false;
+      file.value = "";
+      showServer();
+      projects.processStarted();
     }
   }
   async function start(path, info) {
@@ -39,6 +115,8 @@ window.bslContext = (() => {
       const result = await rpc({action:"status", path, refresh:refreshRoots.delete(path)});
       if (servers.get(path) !== info) return "closed";
       Object.assign(info, result, {state: result.state || "failed"});
+      if (!info.reported || info.state !== "starting") projects.processStarted();
+      info.reported = true;
       if (info.state === "starting") await new Promise(resolve => setTimeout(resolve, 1200));
     } while (info.state === "starting");
     showServer();
@@ -550,5 +628,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {get installing() { return installing; },details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

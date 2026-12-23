@@ -7,22 +7,14 @@ import os
 import shutil
 import stat
 import subprocess
-from storage import in_workspace, temporary_directory, process_env, workspace_service_dirs
+from bsl_install import AnalyzerInstall, BslActivity, VERSION
+from storage import runtime, in_workspace, temporary_directory, process_env, workspace_service_dirs
 from reader_core import core
 import threading
 import tomllib
 import weakref
 
 EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
-RUST_VERSION = '0.4.10'
-
-
-def command():
-    override = os.environ.get('ONEC_BSL_ANALYZER')
-    home = Path(os.getenv('LOCALAPPDATA') or Path.home())
-    install = home / 'BetterTools' / 'bsl-analyzer' / ('v' + RUST_VERSION)
-    file = Path(override) if override else install / 'bsl-analyzer-app.exe'
-    return [str(file.resolve()), 'lsp', '--mode', 'stdio'] if file.is_file() else []
 
 
 def analyzer_environment():
@@ -97,7 +89,12 @@ def search_code(dump, query, case_sensitive, limit):
 
 
 class LanguageServer:
-    def __init__(self, dump, analyzer_host=None, dependencies=()):
+    def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None):
+        self.install = install or AnalyzerInstall(runtime(dump.root), analyzer_host is not None)
+        self.events = events
+        self.reason = ""
+        self.provider = ""
+        self.activity = None
         self.dump = dump
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
@@ -126,8 +123,24 @@ class LanguageServer:
         with self.lifecycle:
             if self.state == 'idle' and not self.closed:
                 self.state = 'starting'
+                if not os.environ.get("ONEC_NO_LSP"):
+                    self.activity = BslActivity("bsl-start", "BSL Analyzer · Запуск", 3)
+                    self.activity.log.step("Проверка файла анализатора")
                 threading.Thread(target=in_workspace(self._start), daemon=True).start()
-        return dict(state=self.state, version=self.version, diagnostics=self.diagnostics)
+            return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
+                        reason=self.reason, provider=self.provider, release=VERSION,
+                        asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
+
+    def _fail(self, reason, state="failed"):
+        with self.lifecycle:
+            if self.closed or self.reason:
+                return
+            self.reason = reason
+            if self.activity:
+                self.activity.finish("error", reason)
+            self.state = state
+            if self.events:
+                self.events.add("warning" if state == "missing" else "error", "BSL", reason, self.provider)
 
     def _external_snapshot(self, root):
         # The analyzer expects exactly one descriptor per external root. Its real
@@ -226,21 +239,24 @@ class LanguageServer:
         return root
 
     def _start(self):
-        # Electron 自己加载 Rust 模块，不依赖独立版的可执行文件。
-        args = [] if self.analyzer_host else command()
-        if (not self.analyzer_host and not args) or os.environ.get('ONEC_NO_LSP'):
-            self.state = 'missing'
-            return
         try:
+            try:
+                self.provider, executable = self.install.select()
+            except FileNotFoundError as exc:
+                self._fail(str(exc), "missing")
+                return
             with self.lifecycle:
                 if self.closed:
                     return
+                if self.activity:
+                    self.activity.log.step("Запуск языкового сервера")
                 folder = self._analysis_root()
                 if self.analyzer_host:
-                    self.process = self.analyzer_host.open(RUST_VERSION)
+                    self.process = self.analyzer_host.open(self.provider, executable)
                 else:
                     self.process = subprocess.Popen(
-                        args, cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
+                        [str(executable), "lsp", "--mode", "stdio"],
+                        cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             threading.Thread(target=self._read, daemon=True).start()
@@ -261,12 +277,19 @@ class LanguageServer:
             self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
             self._send(method='initialized',params={})
             self.diagnostics = True
+            with self.lifecycle:
+                if self.activity and self.state == "starting":
+                    self.activity.log.step("Индексация модулей и метаданных")
             if not self.loaded.wait(300):
-                raise RuntimeError('BSL Analyzer loading timed out')
+                raise RuntimeError('Истекло время загрузки проекта BSL Analyzer.')
             with self.lifecycle:
                 if not self.closed and self.state == 'starting':
                     self.state = 'ready'
-        except (OSError, ValueError, RuntimeError, AttributeError):
+                    if self.activity:
+                        self.activity.finish("done", "BSL Analyzer " + self.version + " готов")
+        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+            reason = str(exc) or "Истекло время ожидания ответа BSL Analyzer."
+            self._fail(f"Не удалось запустить BSL Analyzer. {reason}")
             self.close()
 
     def close(self):
@@ -306,6 +329,7 @@ class LanguageServer:
             self.process.stdin.flush()
 
     def _read(self):
+        reason = ""
         pipe = self.process.stdout
         try:
             while True:
@@ -346,10 +370,14 @@ class LanguageServer:
                         future.set_exception(RuntimeError(msg['error'].get('message','LSP error')))
                     else:
                         future.set_result(msg.get('result'))
-        except (ValueError, OSError, RuntimeError):
-            pass
+        except (ValueError, OSError, RuntimeError) as exc:
+            reason = str(exc)
         finally:
-            self.state = 'failed'
+            if not self.closed:
+                reason = reason or getattr(self.process, "reason", "")
+                code = self.process.poll()
+                self._fail(reason or (f"BSL Analyzer завершился с кодом {code}." if code is not None
+                                      else "BSL Analyzer закрыл канал связи."))
             self.loaded.set()
             for future in list(self.pending.values()) + list(self.reports.values()):
                 if not future.done():
@@ -461,7 +489,7 @@ class LanguageServer:
         if action == 'status':
             return self.status()
         if self.state != 'ready':
-            return dict(state=self.state)
+            return dict(state=self.state, reason=self.reason)
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
             return dict(state='unsupported')
         if action == 'projectFiles':
