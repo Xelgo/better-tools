@@ -93,9 +93,12 @@ window.createBaseStatus = ({ modal, note, projects }) => {
     const host = $("wsBaseStatus");
     host.dataset.app = app.id;
     draw(host, app);
-    // Строки могли перерисоваться, пока окно открыто: прежней кнопки уже нет.
-    dialog.addEventListener("close", () => buttons.get(app.id)?.button.focus(), { once: true });
   }
+  // Строки могли перерисоваться, пока окно открыто: прежней кнопки уже нет.
+  // Событие приходит с задержкой, к этому времени окно могли открыть снова.
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) buttons.get($("wsBaseStatus")?.dataset.app)?.button.focus();
+  });
 
   function button(app) {
     const element = document.createElement("button");
