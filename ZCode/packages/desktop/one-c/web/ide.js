@@ -132,6 +132,7 @@ function renderTreeRows(force = false) {
   }
   for (let i = start; i < end; i++) html += rowHtml(i);
   tree.innerHTML = rows.length ? html + spacer(rows.length - end) : "<p>Объекты не найдены</p>";
+  window.thumbnails.paint(rows);
   const shifts = [];
   for (const mark of tree.querySelectorAll("mark:first-of-type")) {
     const label = mark.parentElement;

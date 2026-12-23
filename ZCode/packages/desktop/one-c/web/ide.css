@@ -316,6 +316,19 @@ section,
   width: 13px;
   stroke-width: 2;
 }
+/* The same box as the icon. The outline and the light backing keep transparent pictures visible. */
+.row img.CommonPicture {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  object-fit: contain;
+  border-radius: 2px;
+  filter: drop-shadow(0 0 1px #0008);
+}
+.dark .row img.CommonPicture {
+  background: #d8dde6;
+  filter: none;
+}
 .label,
 .tab span {
   overflow: hidden;

@@ -85,6 +85,8 @@ def metadata_stamp(dump, rel):
         return form_stamp(dump, rel)
     if not dump.external and scheduled_jobs.matches(rel):
         stamp += "/" + str(metadata_stamp(dump, rel[:-4] + "/Ext/Schedule.xml"))
+    if not dump.external and pictures.matches(rel):
+        stamp += "/" + pictures.stamp(dump, rel)
     return stamp
 
 
@@ -846,6 +848,22 @@ class Handler(BaseHTTPRequestHandler):
                             raise Conflict("Макет изменён на диске. Откройте его заново.")
                     self.reply(resource.raw, 200, "application/octet-stream")
                     return
+                if path == "/api/thumbnail":
+                    with self.server.writer:
+                        dump, rel, _ = self.server.workspace.resolve(rel)
+                        if dump.external or not pictures.matches(rel):
+                            raise ValueError("Миниатюра есть только у общих картинок")
+                        # The stamp is taken first: a later change is then noticed by the client.
+                        stamp = metadata_stamp(dump, rel)
+                        image = pictures.thumbnail(dump, rel) if stamp else None
+                    content, mime = image or (b"", "application/octet-stream")
+                    # An SVG from the sources is untrusted, even when opened directly.
+                    headers = [("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")]
+                    if stamp:
+                        headers.append(("ETag", f'"{stamp}"'))
+                    # 204 keeps the generic icon without an error in the browser console.
+                    self.reply(content, 200 if image else 204, mime, headers)
+                    return
                 # Windows 读取描述文件时禁止替换。读写同一份元数据须在同一个锁内完成。
                 if path == '/api/subsystem-synonyms':
                     with self.server.writer:
@@ -868,7 +886,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
 
-    def reply(self,payload,status=200,mime='application/json; charset=utf-8'):
+    def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
         try:
             self.send_response(status)
@@ -878,6 +896,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Cross-Origin-Resource-Policy','same-origin')
             self.send_header('X-Frame-Options','DENY')
+            for name, value in headers:
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
         except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):
