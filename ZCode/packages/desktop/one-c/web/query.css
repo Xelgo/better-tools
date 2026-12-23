@@ -4,7 +4,17 @@
 #bslManual, #bslDialog button:disabled {
   color: var(--muted);
 }
-#bslStatus:enabled, #bslDetails {
+#bslAsset, #bslRelease {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#bslAsset {
+  color: var(--fg);
+}
+#bslDialog .metadataFoot {
+  flex-wrap: wrap;
+}
+#bslStatus:enabled, #bslDetails, #bslRelease, .bslAction {
   color: var(--accent);
 }
 #bslStatus {

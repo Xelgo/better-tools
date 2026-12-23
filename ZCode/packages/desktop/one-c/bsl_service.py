@@ -6,7 +6,7 @@ import json
 import os
 import stat
 import subprocess
-from bsl_install import AnalyzerInstall, VERSION
+from bsl_install import AnalyzerInstall, BslActivity, VERSION
 from storage import runtime, in_workspace, temporary_directory, process_env, workspace_service_dirs
 from reader_core import core
 import threading
@@ -93,6 +93,7 @@ class LanguageServer:
         self.events = events
         self.reason = ""
         self.provider = ""
+        self.activity = None
         self.dump = dump
         self.analyzer_host = analyzer_host
         self.base_dump = getattr(dump, "base_dump", None)
@@ -119,16 +120,21 @@ class LanguageServer:
         with self.lifecycle:
             if self.state == 'idle' and not self.closed:
                 self.state = 'starting'
+                if not os.environ.get("ONEC_NO_LSP"):
+                    self.activity = BslActivity("bsl-start", "BSL Analyzer · Запуск", 3)
+                    self.activity.log.step("Проверка файла анализатора")
                 threading.Thread(target=in_workspace(self._start), daemon=True).start()
             return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
                         reason=self.reason, provider=self.provider, release=VERSION,
-                        installPath=str(self.install.path) if self.install.available() and self.provider != "module" else "")
+                        asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
 
     def _fail(self, reason, state="failed"):
         with self.lifecycle:
             if self.closed or self.reason:
                 return
             self.reason = reason
+            if self.activity:
+                self.activity.finish("error", reason)
             self.state = state
             if self.events:
                 self.events.add("warning" if state == "missing" else "error", "BSL", reason, self.provider)
@@ -191,6 +197,8 @@ class LanguageServer:
             with self.lifecycle:
                 if self.closed:
                     return
+                if self.activity:
+                    self.activity.log.step("Запуск языкового сервера")
                 folder = self._analysis_root()
                 if self.analyzer_host:
                     self.process = self.analyzer_host.open(self.provider, executable)
@@ -218,11 +226,16 @@ class LanguageServer:
             self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
             self._send(method='initialized',params={})
             self.diagnostics = True
+            with self.lifecycle:
+                if self.activity and self.state == "starting":
+                    self.activity.log.step("Индексация модулей и метаданных")
             if not self.loaded.wait(300):
                 raise RuntimeError('Истекло время загрузки проекта BSL Analyzer.')
             with self.lifecycle:
                 if not self.closed and self.state == 'starting':
                     self.state = 'ready'
+                    if self.activity:
+                        self.activity.finish("done", "BSL Analyzer " + self.version + " готов")
         except (OSError, ValueError, RuntimeError, AttributeError) as exc:
             reason = str(exc) or "Истекло время ожидания ответа BSL Analyzer."
             self._fail(f"Не удалось запустить BSL Analyzer. {reason}")

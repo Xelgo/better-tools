@@ -8,6 +8,10 @@ import platform
 import sys
 import threading
 from urllib.request import urlopen
+from zipfile import BadZipFile, ZipFile, is_zipfile
+from zlib import error as CompressionError
+
+from process_log import ProcessLog
 
 from storage import checked, publish_new, temporary_directory
 
@@ -55,11 +59,69 @@ def verify(path, asset):
         path.chmod(0o755)
 
 
+class BslActivity:
+    """Process tab snapshots independent of the platform command queue."""
+    def __init__(self, key, title, count):
+        self.key = key
+        self.snapshot = None
+        self.log = ProcessLog(self.publish, title, count)
+
+    def publish(self, run, state="running", message=None):
+        run.pop("stopToken", None)
+        if state == "done":
+            run["done"] = run["total"] = len(run["steps"])
+        if state != "done":
+            run["done"] = sum(step["state"] == "done" for step in run["steps"])
+        self.snapshot = dict(chainId=self.key, state=state, bsl=True, process=run,
+                             message=message or run["steps"][-1]["title"])
+
+    def finish(self, state, message):
+        self.publish(self.log.finish(state), state, message)
+
+
+def copy_input(stream, path, size, log):
+    with path.open("xb") as dst:
+        while dst.tell() < size:
+            part = stream.read(min(size - dst.tell(), 1024 * 1024))
+            if not part:
+                raise ValueError("Файл получен не полностью. Проверка SHA-256 не пройдена.")
+            dst.write(part)
+            log.current["percent"] = dst.tell() * 100 // size
+            log.publish(log.snapshot())
+
+
+def offline_file(stream, size, stage, asset, log):
+    if not 0 < size <= 128 * 1024 * 1024:
+        raise ValueError("Выберите файл приложения или ZIP размером до 128 МБ.")
+    source = stage.with_suffix(".upload")
+    copy_input(stream, source, size, log)
+    if not is_zipfile(source):
+        return source
+    # 不解压目录，也不信任压缩包中的路径。只读取当前平台的一个固定大小的文件。
+    try:
+        with ZipFile(source) as archive:
+            entries = [item for item in archive.infolist() if item.filename.split("/")[-1] == asset.name]
+            if len(entries) != 1:
+                raise ValueError(f"В ZIP должен быть ровно один файл {asset.name}.")
+            item = entries[0]
+            if item.file_size != asset.size:
+                raise ValueError("Проверка SHA-256 не пройдена. Размер файла в ZIP не соответствует выпуску.")
+            if item.flag_bits & 1 or item.compress_type not in (0, 8):
+                raise ValueError("Выберите обычный ZIP без пароля с методом Store или Deflate.")
+            with archive.open(item) as src, stage.open("xb") as dst:
+                while chunk := src.read(1024 * 1024):
+                    dst.write(chunk)
+        return stage
+    except (BadZipFile, CompressionError, EOFError, NotImplementedError) as exc:
+        raise ValueError("Не удалось прочитать ZIP с анализатором.") from exc
+
+
 class AnalyzerInstall:
     def __init__(self, runtime, electron=False):
         self.asset = current_asset()
         self.electron = electron
         self.lock = threading.Lock()
+        self.activity = None
         self.path = None
         if self.asset:
             self.path = (runtime / "tools" / "bsl-analyzer" / "upstream" / ("v" + VERSION)
@@ -87,8 +149,6 @@ class AnalyzerInstall:
         old = legacy / "bsl-analyzer-app.exe"
         if old.is_file() and (not self.electron or sys.platform != "win32"):
             return "legacy", old.resolve()
-        # Оставляем готовый каталог для ручной установки, в том числе без доступа к сети.
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         raise FileNotFoundError("BSL Analyzer не установлен. Доступны локальные подсказки.")
 
     def installed(self):
@@ -104,28 +164,49 @@ class AnalyzerInstall:
         return bool(self.asset and not os.environ.get("ONEC_NO_LSP")
                     and not os.environ.get("ONEC_BSL_ANALYZER"))
 
-    def install(self):
+    def install(self, stream=None, size=0):
         if not self.available():
             raise ValueError("Установка недоступна для текущей системы или настроек запуска.")
-        with self.lock:
-            if self.installed():
-                return
-            target, asset = self.path, self.asset
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with temporary_directory(prefix="bsl-install-") as folder:
-                stage = Path(folder) / asset.name
+        if not self.lock.acquire(blocking=False):
+            raise ValueError("Установка BSL Analyzer уже выполняется.")
+        activity = self.activity = BslActivity("bsl-install", "BSL Analyzer · Установка " + VERSION, 3)
+        try:
+            log = activity.log
+            if self.path.exists() and stream is None:
+                log.step("Проверка установленного файла")
+                if self.installed():
+                    activity.finish("done", "Официальный файл уже установлен")
+                    return
+            log.step("Чтение офлайн-архива" if stream is not None else "Скачивание с GitHub")
+            self._publish(stream, size, log)
+            activity.finish("done", "BSL Analyzer установлен и проверен")
+        except Exception as exc:
+            activity.finish("error", str(exc))
+            raise
+        finally:
+            self.lock.release()
+
+    def _publish(self, stream, size, log):
+        target, asset = self.path, self.asset
+        with temporary_directory(prefix="bsl-install-") as folder:
+            stage = Path(folder) / asset.name
+            if stream is not None:
+                stage = offline_file(stream, size, stage, asset, log)
+            else:
                 try:
-                    with urlopen(RELEASE + asset.name, timeout=45) as response, stage.open("xb") as out:
+                    with urlopen(RELEASE + asset.name, timeout=45) as response:
                         if response.status != 200 or not response.url.startswith("https://"):
                             raise ValueError("Сервер не вернул файл выпуска по HTTPS.")
-                        while chunk := response.read(1024 * 1024):
-                            if out.tell() + len(chunk) > asset.size:
-                                raise ValueError("Размер загрузки превышает размер официального файла.")
-                            out.write(chunk)
+                        copy_input(response, stage, asset.size, log)
+                        if response.read(1):
+                            raise ValueError("Размер загрузки превышает размер официального файла.")
                 except (OSError, HTTPException) as exc:
                     raise ValueError(f"Не удалось скачать BSL Analyzer с GitHub. {exc}") from exc
-                verify(stage, asset)
-                try:
-                    publish_new(stage, checked(target))
-                except FileExistsError:
-                    verify(target, asset)
+            log.step("Проверка SHA-256")
+            verify(stage, asset)
+            log.step("Установка в рабочую область")
+            checked(target).parent.mkdir(parents=True, exist_ok=True)
+            try:
+                publish_new(stage, checked(target))
+            except FileExistsError:
+                verify(target, asset)

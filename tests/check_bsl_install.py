@@ -1,8 +1,8 @@
 """Real reader + Monaco. Supply a release app file for offline acceptance or opt in with --download."""
 import argparse
 from pathlib import Path
-import shutil
 import sys
+from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, ".tools")
@@ -38,33 +38,43 @@ def check(browser, base, binary):
         page.click("#bslDetails")
         page.click("#bslDismiss")
         badge.click()
-        target = Path(page.locator("#bslInstallPath").input_value())
-        assert target.is_relative_to(runtime / "tools/bsl-analyzer/upstream/v0.4.10")
-        assert not target.exists()
-        assert target.parent.is_dir()
+        expect(page.locator("#bslRelease")).to_have_attribute(
+            "href", "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.10")
+        name = page.locator("#bslAsset").inner_text()
+        target = runtime / "tools/bsl-analyzer/upstream/v0.4.10"
+        assert not list(target.glob("*/*"))
+        install = page.locator('.processChain[data-chain="bsl-install"]')
         if binary:
             page.click("#bslDownload")
-            expect(page.locator("#bslReason")).to_contain_text("Не удалось скачать", timeout=12000)
-            assert not target.exists() and not list((runtime / "tmp").glob("bsl-install-*"))
-            shutil.copyfile(binary, target)
-            with target.open("r+b") as file:
-                first = file.read(1)[0]
-                file.seek(0)
-                file.write(bytes([first ^ 1]))
-        else:
-            target.write_bytes(b"wrong")
-        page.click("#bslRetry")
-        expect(page.locator("#bslReason")).to_contain_text("SHA-256")
-        with target.open("rb") as file:
-            assert file.read(1) == (bytes([first ^ 1]) if binary else b"w")
+            expect(page.locator("#bslDialog")).to_be_hidden()
+            expect(install).to_have_attribute("data-state", "error", timeout=15000)
+            assert not list((runtime / "tmp").glob("bsl-install-*"))
+            badge.click()
+        bad = base / "bad.zip"
+        with ZipFile(bad, "w") as archive:
+            archive.writestr(name, b"bad file")
+        with page.expect_file_chooser() as chooser:
+            page.click("#bslOffline")
+        chooser.value.set_files(bad)
+        expect(page.locator("#bslDialog")).to_be_hidden()
+        page.wait_for_function("async () => (await api('progress')).bslProcesses.some(x => x.message.includes('SHA-256') && x.state==='error')")
+        assert not list(target.glob("*/*"))
         entries = page.request.get(url + "/api/events?after=0").json()["entries"]
         assert any(e["source"] == "BSL" and "SHA-256" in e["message"] for e in entries)
-        target.unlink()
+        badge.click()
         if binary:
-            shutil.copyfile(binary, target)
-            page.click("#bslRetry")
+            packed = base / "offline.zip"
+            with ZipFile(packed, "w") as archive:
+                archive.write(binary, "release/" + name)
+                archive.writestr("../ignored", b"unrelated")
+            page.locator("#bslFile").set_input_files(packed)
         else:
             page.click("#bslDownload")
+        expect(page.locator("#bslDialog")).to_be_hidden()
+        page.evaluate("s => editor.setValue(s)", draft + "// В процессе")
+        page.evaluate("s => editor.setValue(s)", draft)
+        expect(install).to_have_attribute("data-state", "done", timeout=150000)
+        assert len(list(target.glob("*/*"))) == 1
         expect(badge).to_have_attribute("data-state", "ready", timeout=150000)
         expect(badge).to_contain_text("0.4.10")
         expect(page.locator("#checkProject")).to_be_enabled()
@@ -76,7 +86,25 @@ def check(browser, base, binary):
         assert not list((runtime / "tmp").glob("bsl-install-*"))
         assert not (root / ".build/BetterTools").exists()
         assert (root / OBJECT_MODULE).read_bytes() == original
+        if not page.locator("#checkProject").is_visible():
+            page.click("#toggleProblems")
+        page.click("#checkProject")
+        expect(page.locator('.processChain[data-chain="bsl-scan"]')).to_have_attribute("data-state", "done", timeout=60000)
         assert not errors, errors
+        page.close()
+
+    # Two projects and no pinned editors. Warming the server must not start a full scan.
+    with serve(root, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", LOCALAPPDATA=str(base / "empty"), **env) as url:
+        page = browser.new_page()
+        actions = []
+        page.on("request", lambda req: actions.append(req.post_data_json["action"])
+                if req.url.endswith("/api/bsl") else None)
+        page.goto(url)
+        expect(page.locator(".projectRow")).to_have_count(2)
+        expect(page.locator(".processChain[data-chain=bsl-start-main]")).to_have_attribute(
+            "data-state", "done", timeout=30000)
+        assert "status" in actions and not {"projectFiles", "checkFile", "install"}.intersection(actions), actions
+        assert not page.locator("dialog[open]").count()
         page.close()
 
 

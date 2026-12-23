@@ -754,14 +754,15 @@
       <div class="metadataInputs">
         <div id="bslReason" role="status"></div>
         <div id="bslManual">
-          <p>IDE скачает официальный файл с GitHub для всех проектов рабочей области только по кнопке «Скачать и установить».</p>
-          <p>Без сети скопируйте файл по указанному пути и нажмите «Проверить и запустить».</p>
-          <textarea id="bslInstallPath" readonly rows="4" aria-label="Путь для ручной установки"></textarea>
-          <small>Перед запуском IDE проверит SHA-256 файла.</small>
+          <p>Для ручной установки скачайте файл <strong id="bslAsset"></strong> со страницы выпуска.</p>
+          <a id="bslRelease" target="_blank" rel="noopener noreferrer"></a>
+          <p>Можно выбрать сам файл или ZIP с ним. IDE проверит SHA-256 и установит анализатор для всей рабочей области.</p>
+          <input id="bslFile" type="file" hidden />
         </div>
       </div>
       <div class="metadataFoot">
-        <button id="bslRetry">Проверить и запустить</button>
+        <button id="bslRetry">Повторить запуск</button>
+        <button id="bslOffline">Выбрать офлайн-архив</button>
         <button id="bslDownload">Скачать и установить</button>
       </div>
     </dialog>

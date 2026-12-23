@@ -162,7 +162,18 @@ class Workspace:
                 cache = self.sources.cache_progress()
                 if cache:
                     jobs.append(cache)
-            return dict(current, chains=jobs, selectedChain=preferred.chain_id if preferred else None)
+            # BSL 任务只供进度面板展示，不参与数据库互斥、调试和合并调度。
+            bsl = []
+            if self.analyzer.activity and self.analyzer.activity.snapshot:
+                bsl.append(self.analyzer.activity.snapshot)
+            for project in self.state["projects"]:
+                server = self.languages.get(self.dumps.get(project["id"]))
+                if not server or not server.activity or not server.activity.snapshot:
+                    continue
+                bsl.append(dict(server.activity.snapshot, chainId="bsl-start-" + project["id"],
+                                operation=project["label"], bslProject=project["id"],
+                                missing=server.state == "missing" and self.analyzer.available()))
+            return dict(current, chains=jobs, bslProcesses=bsl, selectedChain=preferred.chain_id if preferred else None)
 
     def start_sync(self, app, projects, body):
         # 以真实连接地址互斥，同一项目可以向不同的库并行发送。
@@ -404,11 +415,11 @@ class Workspace:
             worker.enqueue_build(Path(project["path"]), base)
             return self.progress()
 
-    def retry_analyzer(self, download):
+    def retry_analyzer(self, download, stream=None, size=0):
         # 下载不能占用工作区写锁。只淘汰失败的会话，保留其他项目的索引和草稿。
         if download:
             try:
-                self.analyzer.install()
+                self.analyzer.install(stream, size)
             except (OSError, ValueError) as exc:
                 self.events.add("error", "BSL", str(exc))
                 return dict(error=str(exc))
