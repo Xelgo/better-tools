@@ -53,7 +53,8 @@ class Command(unittest.TestCase):
         self.urlopen = self.enterContext(patch.object(bsl_install, "urlopen"))
         self.urlopen.side_effect = lambda *args, **kwargs: Download(DATA)
         self.runtime = self.root / ".metadata/BetterTools"
-        self.target = self.runtime / "tools/bsl-analyzer/upstream" / f"v{bsl_install.VERSION}" / "test-x64" / ASSET.name
+        self.home = self.base / "profile/one-c"
+        self.target = self.home / "tools/bsl-analyzer/upstream" / f"v{bsl_install.VERSION}" / "test-x64" / ASSET.name
 
     def status(self, root=None):
         with patch.object(sys, "argv", ["workspace.py", "analyzer", str(root or self.root)]):
@@ -87,7 +88,7 @@ class Command(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), DATA)
         steps = [line["progress"] for line in lines]
         self.assertEqual(list(dict.fromkeys(s["step"] for s in steps)),
-                         ["Скачивание с GitHub", "Проверка SHA-256", "Установка в рабочую область"])
+                         ["Скачивание с GitHub", "Проверка SHA-256", "Установка для всех рабочих областей"])
         percents = [s["percent"] for s in steps if s["percent"] is not None]
         self.assertEqual(percents, sorted(set(percents)))
         self.assertGreater(len(percents), 2)
@@ -160,8 +161,52 @@ class Command(unittest.TestCase):
         (self.root / "Configuration.xml").write_bytes(CONFIG)
         self.install()
         self.assertEqual(self.reader(self.root).analyzer.select(), ("upstream", self.target))
-        # The same dump inside another area does not share its analyzer.
-        self.assertEqual(self.status(self.base)["state"], "missing")
+        self.assertEqual(self.status(self.base)["state"], "installed")
+        self.assertEqual(self.install(self.base)[-1]["state"], "installed")
+        self.assertEqual(self.reader(self.base).analyzer.select(), ("upstream", self.target))
+        self.assertEqual(self.urlopen.call_count, 1)
+        self.assertFalse((self.runtime / "tools").exists())
+
+    def test_previous_install_from_another_workspace(self):
+        old = self.runtime / self.target.relative_to(self.home)
+        old.parent.mkdir(parents=True)
+        old.write_bytes(DATA)
+        self.home.mkdir(parents=True)
+        (self.home / "launcher.json").write_text(json.dumps([{"path": str(self.root)}]), "utf8")
+        other = self.base / "Другая"
+        other.mkdir()
+        before = files(self.base)
+        self.assertEqual(self.status(other)["state"], "installed")
+        self.assertEqual(files(self.base), before)
+        self.assertEqual(self.reader(other).analyzer.select(), ("upstream", self.target))
+        self.assertEqual(old.read_bytes(), DATA)
+        old.write_bytes(b"changed")
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.urlopen.assert_not_called()
+
+    def test_bad_previous_install_is_ignored(self):
+        old = self.runtime / self.target.relative_to(self.home)
+        old.parent.mkdir(parents=True)
+        old.write_bytes(DATA[:-1] + b"?")
+        self.assertEqual(self.status()["state"], "missing")
+        self.install()
+        self.assertEqual(self.urlopen.call_count, 1)
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertEqual(old.read_bytes(), DATA[:-1] + b"?")
+
+    def test_parallel_install_in_another_workspace(self):
+        other = self.base / "Другая"
+        other.mkdir()
+
+        def concurrent(*args, **kwargs):
+            with self.assertRaisesRegex(ValueError, "уже выполняется"):
+                self.install(other)
+            return Download(DATA)
+
+        self.urlopen.side_effect = concurrent
+        self.install()
+        self.assertEqual(self.status(other)["state"], "installed")
+        self.assertEqual(self.urlopen.call_count, 1)
 
 
 class Package(unittest.TestCase):
@@ -238,7 +283,7 @@ class Dialog(unittest.TestCase):
         self.open(AREAS)
         self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Рабочая область: Первая")
+        expect(row).to_contain_text("Для всех рабочих областей")
         expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
         button = row.get_by_role("button", name="Скачать")
         bar = self.page.get_by_role("progressbar", name="Скачивание BSL Analyzer")
@@ -270,7 +315,7 @@ class Dialog(unittest.TestCase):
         self.open(AREAS)
         self.reply(self.request("analyzer", "/areas/0"), error="Нет папки рабочей области")
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Рабочая область: Первая")
+        expect(row).to_contain_text("Для всех рабочих областей")
         expect(row).to_contain_text("Не удалось проверить")
         expect(self.page.locator("#versions .error")).to_have_text("Нет папки рабочей области")
         self.assertEqual(self.page.evaluate("sent"), [])
@@ -293,7 +338,7 @@ class Dialog(unittest.TestCase):
         self.reply(number, analyzer=dict(MISSING, state="installed"))
         self.reply(self.request("analyzer", "/areas/1"), analyzer=MISSING)
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Рабочая область: Вторая")
+        expect(row).to_contain_text("Для всех рабочих областей")
         row.get_by_role("button", name="Скачать").click()
         self.request("analyzerInstall", "/areas/1")
 

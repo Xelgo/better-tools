@@ -117,7 +117,7 @@ def serve(root=None, **env):
         reader = subprocess.Popen(
             [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(root), "--port", "0"],
             stdout=subprocess.PIPE, text=True,
-            env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(Path(tmp) / "profile"), **env))
+            env={**os.environ, "ZCODE_DATA_BASE_DIR": str(Path(tmp) / "profile"), **env})
         try:
             yield reader.stdout.readline().strip().rstrip("/")
         finally:

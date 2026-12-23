@@ -5,27 +5,15 @@ from pathlib import Path
 import socket
 import sqlite3
 
-from storage import load_registry, profile, root_key
+from storage import exclusive_lock, load_registry, profile, root_key
 
 DEFAULT_HASH_THREADS = 16
 
 
-@contextmanager
 def reader_lock(root):
     # 窗口关闭前用户可能已修改端口，锁定工作区路径才能避免重复启动。
-    directory = profile() / "readers"
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / (root_key(root) + ".lock")).open("a+b") as lock:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise ValueError("Рабочая область уже открыта. Перезапустите её для применения настроек MCP.") from exc
-        yield
+    return exclusive_lock(profile() / "readers" / (root_key(root) + ".lock"),
+                          "Рабочая область уже открыта. Перезапустите её для применения настроек MCP.")
 
 
 def client_config(root, port):

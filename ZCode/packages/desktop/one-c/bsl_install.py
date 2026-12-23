@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from hashlib import file_digest
 from http.client import HTTPException
+from itertools import chain
 import os
 from pathlib import Path
 import platform
@@ -13,7 +14,7 @@ from zlib import error as CompressionError
 
 from process_log import ProcessLog
 
-from storage import checked, publish_new, temporary_directory
+from storage import checked, exclusive_lock, known_runtimes, profile, publish_copy, publish_new, temporary_directory
 
 VERSION = "0.4.10"
 RELEASE = f"https://github.com/itrous/bsl-analyzer/releases/download/v{VERSION}/"
@@ -46,14 +47,14 @@ def current_asset():
     return ASSETS.get((sys.platform, {"amd64": "x86_64", "aarch64": "arm64"}.get(cpu, cpu)))
 
 
-def verify(path, asset):
+def verify(path, asset, *, executable=True):
     checked(path)
     if not path.is_file() or path.stat().st_size != asset.size:
         raise ValueError("Проверка SHA-256 не пройдена. Размер файла не совпадает с выпуском.")
     with path.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != asset.sha256:
             raise ValueError("SHA-256 файла не совпадает с официальным выпуском.")
-    if os.name != "nt" and not os.access(path, os.X_OK):
+    if executable and os.name != "nt" and not os.access(path, os.X_OK):
         if path.stat().st_nlink != 1:
             raise ValueError("Нельзя изменить права файла с несколькими жёсткими ссылками.")
         path.chmod(0o755)
@@ -127,8 +128,22 @@ class AnalyzerInstall:
         self.activity = None
         self.path = None
         if self.asset:
-            self.path = (runtime / "tools" / "bsl-analyzer" / "upstream" / ("v" + VERSION)
-                         / self.asset.target / self.asset.name)
+            # 官方程序属于应用配置目录，工作区只提供临时目录和旧版本安装位置。
+            self.runtime = runtime
+            self.relative = (Path("tools/bsl-analyzer/upstream") / ("v" + VERSION)
+                             / self.asset.target / self.asset.name)
+            self.path = profile() / self.relative
+
+    def previous(self):
+        """Never execute or change a file from a workspace, even on direct open."""
+        for folder in chain((self.runtime,), known_runtimes()):
+            file = folder / self.relative
+            try:
+                if file.is_file() and file.stat().st_size == self.asset.size:
+                    verify(file, self.asset, executable=False)
+                    return file
+            except (OSError, ValueError):
+                continue
 
     def select(self):
         if os.environ.get("ONEC_NO_LSP"):
@@ -156,7 +171,15 @@ class AnalyzerInstall:
 
     def installed(self):
         if not checked(self.path).exists():
-            return False
+            source = self.previous()
+            if not source:
+                return False
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                publish_copy(source, checked(self.path), lambda copy: verify(copy, self.asset))
+                return True
+            except FileExistsError:
+                pass  # Another reader published its copy first.
         try:
             verify(self.path, self.asset)
         except ValueError as exc:
@@ -175,13 +198,13 @@ class AnalyzerInstall:
         activity = self.activity = BslActivity("bsl-install", "BSL Analyzer · Установка " + VERSION, 3, notify)
         try:
             log = activity.log
-            if self.path.exists() and stream is None:
-                log.step("Проверка установленного файла")
-                if self.installed():
+            with exclusive_lock(self.path.parent.parent / (self.asset.target + ".lock"), "Установка BSL Analyzer уже выполняется."):
+                if stream is None and self.installed():
+                    log.step("Проверка установленного файла")
                     activity.finish("done", "Официальный файл уже установлен")
                     return
-            log.step("Чтение офлайн-архива" if stream is not None else "Скачивание с GitHub")
-            self._publish(stream, size, log)
+                log.step("Чтение офлайн-архива" if stream is not None else "Скачивание с GitHub")
+                self._publish(stream, size, log)
             activity.finish("done", "BSL Analyzer установлен и проверен")
         except Exception as exc:
             activity.finish("error", str(exc))
@@ -207,9 +230,9 @@ class AnalyzerInstall:
                     raise ValueError(f"Не удалось скачать BSL Analyzer с GitHub. {exc}") from exc
             log.step("Проверка SHA-256")
             verify(stage, asset)
-            log.step("Установка в рабочую область")
+            log.step("Установка для всех рабочих областей")
             checked(target).parent.mkdir(parents=True, exist_ok=True)
             try:
-                publish_new(stage, checked(target))
+                publish_new(stage, checked(target), validate_copy=lambda copy: verify(copy, asset))
             except FileExistsError:
                 verify(target, asset)

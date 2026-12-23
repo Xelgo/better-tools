@@ -82,16 +82,14 @@ function displayAnalyzer() {
   row.dataset.state = analyzer?.state || "";
   note.textContent = "";
   if (!selected) {
-    note.textContent = "Чтобы скачать анализатор, закройте это окно и выберите рабочую область.";
+    note.textContent = "Для временных файлов загрузки выберите рабочую область. Анализатор будет доступен во всех областях.";
     return;
   }
   if (!analyzer) return;
   const { path, state, version, size, message } = analyzer;
   const status = [analyzerStates[state], version, size && Math.round(size / 1048576) + " МБ"].filter(Boolean).join(" · ");
   const action = { missing: "analyzerInstall", damaged: "analyzerInstall", error: "analyzer" }[state];
-  const name = entries.find(entry => entry.path === path)?.name || path;
-  row.append(...packageRow("Рабочая область: " + name, status, action, state === "error" ? "Повторить" : "Скачать").childNodes);
-  row.title = path;
+  row.append(...packageRow("Для всех рабочих областей", status, action, state === "error" ? "Повторить" : "Скачать").childNodes);
   note.textContent = message || "";
   if (action) row.querySelector("button").onclick = () => manage(action, { path });
 }

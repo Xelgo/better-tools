@@ -28,6 +28,23 @@ def checked(path):
     return path
 
 
+@contextmanager
+def exclusive_lock(file, busy):
+    """Hold a non-blocking process lock until the file handle closes."""
+    checked(file).parent.mkdir(parents=True, exist_ok=True)
+    with file.open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError(busy) from exc
+        yield
+
+
 def _shared(path, flags):
     # Обычное чтение в Windows не даёт переименовать или удалить открытый файл.
     import ctypes as ct
@@ -84,6 +101,31 @@ def local_dir(root):
 
 def runtime(root):
     return checked(root / ".metadata" / "BetterTools")
+
+
+def known_runtimes():
+    """Read the starter catalog or its registry fallback without scanning project trees."""
+    home = profile()
+    try:
+        entries = json.loads(checked(home / "launcher.json").read_bytes())
+    except (OSError, ValueError):
+        entries = []
+    if not isinstance(entries, list) or not entries:
+        entries = []
+        for index in (home / "workspaces").glob("*.json"):
+            try:
+                entry = json.loads(checked(index).read_bytes())
+            except (OSError, ValueError):
+                continue
+            if isinstance(entry, dict):
+                entries.append({"path": entry.get("workspacePath")})
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if isinstance(path, str) and Path(path).is_absolute():
+            try:
+                yield runtime(Path(path))
+            except (OSError, ValueError):
+                continue
 
 
 def workspace_service_dirs():
@@ -159,15 +201,22 @@ def publication_dir(target):
     return target.parent
 
 
-def publish_new(source, target):
+def publish_new(source, target, *, validate_copy=None):
     """Create a file without replacing anything, including across volumes."""
     if source.stat().st_dev == target.parent.stat().st_dev:
         os.link(source, target)
         return
+    publish_copy(source, target, validate_copy)
+
+
+def publish_copy(source, target, validate=None):
+    """Publish an independent copy, even when source and target share a volume."""
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
         stage = Path(out.name)
     try:
         shutil.copyfile(source, stage)
+        if validate:
+            validate(stage)
         os.link(stage, target)
     finally:
         stage.unlink(missing_ok=True)

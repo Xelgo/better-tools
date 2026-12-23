@@ -36,8 +36,7 @@ def ready(config, port):
 
 
 def analyzer_status(installer):
-    """What the IDE of this workspace will find. Writes nothing and compares only the size:
-    the hash of the whole file is checked by the installation and by the IDE."""
+    """Read-only. Avoid rehashing a shared install every time settings open."""
     from bsl_install import VERSION
     from storage import checked
     state = message = ""
@@ -50,7 +49,7 @@ def analyzer_status(installer):
     else:
         try:
             file = checked(installer.path)
-            state = "installed" if file.exists() else "missing"
+            state = "installed" if file.exists() or installer.previous() else "missing"
             if file.exists() and (not file.is_file() or file.stat().st_size != installer.asset.size):
                 raise ValueError("Размер файла не совпадает с выпуском. Переместите файл из папки установки и повторите попытку.")
         except (OSError, ValueError) as exc:
@@ -97,7 +96,7 @@ def main():
         ("serve", "Запустить сервер без окна до Ctrl+C"),
         ("config", "Получить JSON подключения для MCP-клиента"),
         ("mcp", "Подключиться по stdio или запустить автономный сервер"),
-        ("analyzer", "Проверить или скачать BSL Analyzer для рабочей области"),
+        ("analyzer", "Проверить или скачать BSL Analyzer для всех рабочих областей"),
     ):
         command = commands.add_parser(action, help=description, description=description)
         command.add_argument("root", type=Path, help="Папка рабочей области")

@@ -19,7 +19,8 @@ def check(browser, base, binary):
     runtime = root / ".metadata/BetterTools"
     # Force the offline run through an unreachable loopback proxy.
     env = dict(https_proxy="http://127.0.0.1:1", no_proxy="") if binary else {}
-    with serve(root, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", LOCALAPPDATA=str(base / "empty"), **env) as url:
+    with serve(root, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", LOCALAPPDATA=str(base / "empty"),
+               ZCODE_DATA_BASE_DIR=str(base / "profile"), **env) as url:
         page = browser.new_page(viewport={"width": 1350, "height": 810})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -41,7 +42,8 @@ def check(browser, base, binary):
         expect(page.locator("#bslRelease")).to_have_attribute(
             "href", "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.10")
         name = page.locator("#bslAsset").inner_text()
-        target = runtime / "tools/bsl-analyzer/upstream/v0.4.10"
+        target = base / "profile/one-c/tools/bsl-analyzer/upstream/v0.4.10"
+        assert not (runtime / "tools").exists()
         assert not list(target.glob("*/*"))
         install = page.locator('.processChain[data-chain="bsl-install"]')
         if binary:
@@ -94,7 +96,8 @@ def check(browser, base, binary):
         page.close()
 
     # Two projects and no pinned editors. Warming the server must not start a full scan.
-    with serve(root, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", LOCALAPPDATA=str(base / "empty"), **env) as url:
+    with serve(root, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", LOCALAPPDATA=str(base / "empty"),
+               ZCODE_DATA_BASE_DIR=str(base / "profile"), **env) as url:
         page = browser.new_page()
         actions = []
         page.on("request", lambda req: actions.append(req.post_data_json["action"])
