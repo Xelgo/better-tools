@@ -416,13 +416,14 @@ def test(root, version):
 
             main = page.locator("#wsImportConfiguration")
             names = page.locator("#wsExtensions")
-            def export_dialog(item="расширение"):
+            def export_dialog():
                 page.locator("#wsApps button").first.click(button="right")
-                page.get_by_role("menuitem", name=f"Выгрузить {item} в XML…").click()
+                expect(page.locator("#wsMenu button").filter(has_text="в XML")).to_have_count(1)
+                page.get_by_role("menuitem", name="Выгрузить конфигурацию/расширение в XML…").click()
                 expect(page.locator("#wsAttach, #wsOwnerId, #wsBindOwner, #wsBase")).to_have_count(0)
                 expect(page.locator("#wsFields")).to_contain_text("Демо")
                 expect(page.locator("#wsApply")).to_have_text("Выгрузить")
-                assert main.is_checked() == (item == "конфигурацию")
+                expect(main).to_be_checked()
 
             def row(name):
                 return names.locator("tbody tr").filter(has_text=name)
@@ -441,6 +442,8 @@ def test(root, version):
 
             before = page.request.get(api).json()
             export_dialog()
+            main.uncheck()
+            page.click("#wsReadExtensions")
             expect(names).to_contain_text("Расширений нет", timeout=40000)
             expect(page.locator("#wsApply")).to_be_disabled()
             ib("config", "extension", "create", "--name=Пример", "--name-prefix=ПР_")
@@ -495,7 +498,7 @@ def test(root, version):
             target.select_option(index=1)
             page.click("#wsApply")
             expect(page.locator("#wsProgress")).to_have_text("Различий нет", timeout=40000)
-            export_dialog("конфигурацию")
+            export_dialog()
             initial, extra = root / "out-main", root / "out-addon"
             page.fill("#wsTarget", str(initial))
             page.select_option("#wsEngine", "designer")
@@ -511,6 +514,25 @@ def test(root, version):
             expect(page.locator("#tree")).not_to_contain_text("Дополнение")
             check_extension_description(root, addon, project, ib, page, open_update)
             check_database_rules(root, ib, page, open_update)
+            open_update("Импортировать конфигурацию/расширение в проект…")
+            expect(page.locator("#wsBase")).to_have_value("Демо · " + str(db))
+            expect(page.locator("#wsUseStandalone")).to_be_checked()
+            expect(page.locator("#wsApply")).to_have_text("Импорт")
+            expect(page.locator("#wsBack")).to_be_hidden()
+            page.fill("#wsPath", str(root))
+            page.fill("#wsLabel", "Копия")
+            page.click("#wsReadExtensions")
+            expect(names).to_contain_text("Дополнение", timeout=60000)
+            row("Дополнение").get_by_role("checkbox").check()
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            expect(page.locator("#processState")).to_have_text("Готово", timeout=120000)
+            imported = page.request.get(api).json()
+            config, extension = imported["projects"][-2:]
+            assert config["label"] == "Копия" and extension["label"] == "Дополнение"
+            assert extension["owner"] == config["id"] == imported["apps"][-1]["owner"]
+            assert imported["apps"][-1]["base"]["folder"] == str(db)
+            assert all((Path(p["path"]) / "Configuration.xml").is_file() for p in (config, extension))
             assert not errors, errors
             browser.close()
     finally:

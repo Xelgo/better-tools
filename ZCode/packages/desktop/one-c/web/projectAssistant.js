@@ -452,6 +452,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       if (list.hidden) show();
       else close();
     };
+    return choose;
   }
 
   function chooseExtensionOwner(configs) {
@@ -483,9 +484,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     });
   }
 
-  function database(app = null, extensionsOnly = false) {
-    const bases = [...state().bases];
+  function database({ exportApp: app, importApp } = {}) {
     const same = (a, b) => a.name === b.name && a.folder === b.folder && a.ref === b.ref && a.server === b.server;
+    const bases = importApp
+      ? [importApp.base, ...state().bases.filter((b) => !same(b, importApp.base))]
+      : [...state().bases];
     for (const { base } of state().apps)
       if (!bases.some((b) => same(b, base))) bases.push(base);
     let entry = app?.base, loading = null, rows = [];
@@ -512,7 +515,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     modal(
       app ? "Выгрузка конфигурации и расширений в XML" : "Импорт конфигурации и расширений",
       '<div class="wsWizard wsDatabase' + (app ? ' wsExport' : '') + '">' + connection + '<hr>' +
-        check("ImportConfiguration", app ? "Выгрузить основную конфигурацию" : "Импортировать основную конфигурацию", !extensionsOnly) +
+        check("ImportConfiguration", app ? "Выгрузить основную конфигурацию" : "Импортировать основную конфигурацию", true) +
         (app ? field("Папка XML", "Target", "", "folder") : field("Имя проекта", "Label")) +
         '<div id="wsLabelError" class="warning" role="alert"></div><hr>' +
         '<div class="wsSelectionBar"><strong>Расширения базы</strong><span id="wsCount"></span>' +
@@ -551,7 +554,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           })),
         });
       },
-      app ? null : () => { stopReading(); open(); },
+      app || importApp ? null : () => { stopReading(); open(); },
     );
     const main = $("wsImportConfiguration"), box = $("wsExtensions"), read = $("wsReadExtensions");
     const configuration = { box: main, input: $(app ? "wsTarget" : "wsLabel"), error: $("wsLabelError") };
@@ -639,7 +642,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const login = app ? null : loginControls(clear);
     function selectBase(value) {
       const matches = value ? state().apps.filter((a) => same(value, a.base)) : [];
-      const saved = matches.length === 1 ? matches[0] : null;
+      const saved = value === importApp?.base ? importApp : matches.length === 1 ? matches[0] : null;
       entry = saved?.base || value;
       login.reset(entry, saved?.id);
       const version = state().versions.find(
@@ -655,8 +658,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      basePicker(bases, selectBase);
-      selectBase(null);
+      const choose = basePicker(bases, selectBase);
+      if (importApp) choose(importApp.base);
+      else selectBase(null);
       $("wsVersion").onchange = clear;
       $("wsPath").oninput = changed;
     }
@@ -707,7 +711,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
             '<div class="warning" role="alert" id="wsExtError' + i + '"></div></td>';
           const [pick, input] = row.querySelectorAll("input");
           pick.value = name;
-          pick.checked = previous.get(name)?.checked ?? (extensionsOnly && result.extensions.length === 1);
+          pick.checked = previous.get(name)?.checked ?? false;
           input.value = previous.get(name)?.label ?? (app ? "" : name);
           input.setAttribute("aria-describedby", "wsExtError" + i);
           return { box: pick, input, error: row.querySelector(".warning") };
@@ -730,12 +734,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         if (loading) await stopReading();
         if (requested && box.isConnected && $("wsDialog").open && !loading) read.onclick();
       };
-      if (extensionsOnly) read.onclick();
-      else {
-        read.textContent = "Получить список";
-        validate();
-        configuration.input.focus();
-      }
+      read.textContent = "Получить список";
+      validate();
+      configuration.input.focus();
     }
   }
   function detach(n) {
@@ -782,7 +783,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     $("wsCancel").focus();
   }
   return {
-    buttons, detach, exportXml: database,
+    buttons, detach,
+    exportXml: (app) => database({ exportApp: app }),
+    importProject: (app) => database({ importApp: app }),
     menuItems: commands.map((command) => command?.action),
     navigator: () => choices($("projectAssistant"), true),
   };

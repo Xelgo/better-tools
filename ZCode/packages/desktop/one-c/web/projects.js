@@ -670,8 +670,8 @@ window.projects = (() => {
     });
   }
   function operation(app, command, title) {
-    if (command === "import" || command === "importExtension")
-      return assistant.exportXml(app, command === "importExtension");
+    if (command === "exportXml") return assistant.exportXml(app);
+    if (command === "importProject") return assistant.importProject(app);
     return window.platformOperation(app, command, title, {
       projects: data.projects, current, details, linkedExtension, modal, note, select, field, val, run, post,
     });

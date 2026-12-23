@@ -51,8 +51,9 @@ async function checkFolderPicker(desktop, page, win, tmp) {
     };
   }, { win, folder });
   await page.locator("#wsApps button").first().click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Выгрузить расширение в XML…" }).click();
-  await page.check("#wsImportConfiguration");
+  await page.getByRole("menuitem", { name: "Выгрузить конфигурацию/расширение в XML…" }).click();
+  assert.ok(await page.isChecked("#wsImportConfiguration"));
+  await page.click("#wsReadExtensions");
   const browse = page.locator('#wsTarget + [data-browse="folder"]');
   const target = page.locator("#wsTarget");
   try {
@@ -69,6 +70,7 @@ async function checkFolderPicker(desktop, page, win, tmp) {
   await browse.click();
   await page.waitForSelector('#wsTarget + button:enabled');
   assert.equal(await target.inputValue(), folder);
+  await page.check("#wsExtensions tbody input[type=checkbox]");
   const extension = page.getByLabel("Папка XML · Пример");
   await page.locator('#wsExtensions button[data-browse="folder"]').click();
   await page.waitForSelector("#wsExtensions button:enabled");
