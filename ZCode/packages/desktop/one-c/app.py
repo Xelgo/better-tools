@@ -917,6 +917,8 @@ class Handler(BaseHTTPRequestHandler):
 class WorkspaceServer(ThreadingHTTPServer):
     # Windows 的 SO_REUSEADDR 允许第二个进程抢占正在监听的端口。
     allow_reuse_address = os.name != "nt"
+    # Страница открывает много коротких соединений. При полной очереди Windows сразу отказывает браузеру.
+    request_queue_size = 128
 
 
 def run(root,port=None,stdio_parent=False,electron_bsl=False):
