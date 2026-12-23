@@ -3,10 +3,12 @@
 import json
 import os
 import shutil
+import signal
 import sys
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -205,6 +207,119 @@ class GuardTest(unittest.TestCase):
         replacement.write_bytes(b"replacement")
         replacement.replace(self.root / moved)
         self.until(lambda: self.index.hashes.get(moved) == sha256(b"replacement").hexdigest())
+        self.assertFalse(self.logs)
+
+    @unittest.skipUnless(os.name == "nt" or shutil.which("node"), "No native watcher")
+    def test_native_repeated_atomic_replacement(self):
+        self.start()
+        self.assertTrue(self.index.native)
+        created = self.root / "Documents/New/Ext/ObjectModule.bsl"
+        created.parent.mkdir(parents=True)
+        for file in (self.module, self.config, created):
+            rel = file.relative_to(self.root).as_posix()
+            for i in range(3):
+                text = f"{rel} {i}".encode()
+                replacement = self.folder / "temp"
+                replacement.write_bytes(text)
+                replacement.replace(file)
+                self.until(lambda: self.index.hashes.get(rel) == sha256(text).hexdigest())
+        self.assertTrue(self.index.native)
+        self.assertFalse(self.logs)
+
+    @contextmanager
+    def paused(self):
+        """The watcher sees everything done inside only afterwards, whatever the speed of the machine."""
+        self.guard.process.send_signal(signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            self.guard.process.send_signal(signal.SIGCONT)
+
+    def edits_are_seen(self, *files):
+        for file in files:
+            rel = file.relative_to(self.root).as_posix()
+            for text in (b"first " + rel.encode(), b"second " + rel.encode()):
+                file.write_bytes(text)
+                self.until(lambda: self.index.hashes.get(rel) == sha256(text).hexdigest())
+                # A scan still in progress gives no snapshot, but a stale one is never given.
+                hashes = self.guard.snapshot(self.project)
+                self.assertTrue(hashes is None or hashes[rel] == sha256(text).hexdigest())
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("node"), "One watch per directory")
+    def test_replaced_root(self):
+        self.start()
+        fresh = self.folder / "fresh"
+        shutil.copytree(self.root, fresh)
+        with self.paused():
+            self.root.rename(self.folder / "previous")
+            fresh.rename(self.root)
+            self.module.write_bytes(b"moved in")
+        self.until(lambda: self.index.hashes.get(self.rel) == sha256(b"moved in").hexdigest())
+        self.edits_are_seen(self.config, self.module)
+        with self.paused():
+            shutil.rmtree(self.root)
+            self.module.parent.mkdir(parents=True)
+            self.config.write_bytes(b"created again")
+            self.module.write_bytes(b"created again")
+        self.until(lambda: self.index.hashes.get(self.rel) == sha256(b"created again").hexdigest())
+        self.edits_are_seen(self.config, self.module)
+        self.assertTrue(self.index.native)
+        self.assertFalse(self.logs)
+        shutil.rmtree(self.root)
+        self.until(lambda: not self.index.native)
+        self.assertIsNone(self.guard.snapshot(self.project))
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("node"), "One watch per directory")
+    def test_mass_delete_overflows_system_queue(self):
+        documents = self.root / "Documents"
+        for i in range(6000):
+            (documents / str(i)).mkdir(parents=True)
+        self.start()
+        self.until(lambda: self.index.native)
+
+        def spent():
+            """Processor time of the watcher does not depend on the load of the machine."""
+            fields = Path(f"/proc/{self.guard.process.pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return int(fields[11]) + int(fields[12])
+
+        setup = spent()
+        # Three events for a folder overflow the queue of 16384, so the new folder is not reported.
+        with self.paused():
+            shutil.rmtree(documents)
+            created = self.root / "Catalogs/New/Ext/ObjectModule.bsl"
+            created.parent.mkdir(parents=True)
+            created.write_bytes(b"new")
+        rel = created.relative_to(self.root).as_posix()
+        self.until(lambda: rel in (self.guard.snapshot(self.project) or ()))
+        # Closing the watches costs about as much as setting them, not a pass over all of them for each folder.
+        self.assertLess(spent() - setup, setup * 2)
+        self.edits_are_seen(created, self.module)
+        self.assertTrue(self.index.native)
+        self.assertFalse(self.logs)
+
+    @unittest.skipUnless(os.name == "nt" or shutil.which("node"), "No native watcher")
+    def test_native_external_scope(self):
+        descriptor = self.root / "Example.xml"
+        descriptor.write_bytes(b"xml")
+        self.project.update(kind="external", path=str(descriptor))
+        self.guard = SourceGuard([self.project], self.folder / "sync",
+                                 SimpleNamespace(add=lambda *args: self.logs.append(args)))
+        self.addCleanup(self.guard.close)
+        self.index = self.guard.projects["main"]
+        self.until(lambda: self.index.native)
+        module = self.root / "Example/Ext/ObjectModule.bsl"
+        module.parent.mkdir(parents=True)
+        for i in range(3):
+            self.module.write_bytes(b"neighbour")
+            for file in (module, descriptor):
+                revision = self.guard.revision
+                replacement = self.folder / "temp"
+                replacement.write_bytes(str(i).encode())
+                replacement.replace(file)
+                rel = file.relative_to(self.root).as_posix()
+                self.until(lambda: rel in self.guard.changes(revision, self.guard.token)["paths"])
+        paths = self.guard.changes(0, self.guard.token)["paths"]
+        self.assertEqual([p for p in paths if p.split("/")[0] not in ("Example", "Example.xml")], [])
         self.assertFalse(self.logs)
 
     def test_fallback_and_scope(self):
