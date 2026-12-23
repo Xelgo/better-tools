@@ -939,20 +939,25 @@
         <button id="supportSave">Сохранить правила</button>
       </div>
     </dialog>
-    <dialog id="subDialog">
+    <dialog id="subDialog" aria-labelledby="subHeading">
       <div class="bar">
-        <b>Отбор по подсистемам</b>
+        <b id="subHeading">Отбор по подсистемам</b>
         <div class="fill"></div>
-        <button id="cancelSub" data-icon="x" title="Закрыть"></button>
+        <button id="closeSub" data-icon="x" title="Закрыть" aria-label="Закрыть"></button>
       </div>
       <div class="search">
         <span data-icon="search"></span
-        ><input id="subSearch" aria-label="Найти подсистему" placeholder="Найти подсистему" type="search" />
+        ><input id="subSearch" aria-label="Найти подсистему" placeholder="Найти подсистему" type="search" autofocus />
       </div>
-      <div id="subList"></div>
+      <label class="subOption" id="subOutside"><input type="checkbox" id="subNone" />Не входящие в подсистемы<small id="subNoneCount"></small></label>
+      <div id="subList" role="tree" aria-label="Подсистемы" aria-multiselectable="true" tabindex="0"></div>
+      <label class="subOption"><input type="checkbox" id="subChildren" />Включать объекты подчинённых подсистем</label>
+      <label class="subOption"><input type="checkbox" id="subParents" />Включать объекты родительских подсистем</label>
       <div class="bar">
         <button id="resetSub">Очистить</button>
         <div class="fill"></div>
+        <button id="offSub">Отключить</button>
+        <button id="cancelSub">Отмена</button>
         <button id="applySub">Применить</button>
       </div>
     </dialog>
@@ -1174,6 +1179,7 @@
     <script src="subscriptions.js"></script>
     <script src="editor.js"></script>
     <script src="problemRules.js"></script>
+    <script src="subsystemFilter.js"></script>
     <script src="problemView.js"></script>
     <script src="diagnostics.js"></script>
     <script src="oneCColors.js"></script>

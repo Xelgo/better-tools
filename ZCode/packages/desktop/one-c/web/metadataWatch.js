@@ -198,6 +198,7 @@ window.watchMetadata = () => {
     const loaded = targets();
     const affected = new Set();
     const forms = new Set();
+    const subsystems = new Set();
     for (const path of changed) {
       const project = projects.forPath(path);
       if (!project) continue;
@@ -209,7 +210,12 @@ window.watchMetadata = () => {
       // The parent descriptor may be untouched when a module or a nested form is added.
       for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1))
         affected.add(path.slice(0, i) + ".xml");
+      // The filter also depends on the branches that have not been opened in the tree.
+      const [folder, name] = rel.replace(/\.xml$/, "").split("/");
+      if (folder === "Subsystems" && !loaded.has(project.project.prefix + folder + "/" + name + ".xml"))
+        subsystems.add(project.cfg.path);
     }
+    for (const path of subsystems) void window.refreshSubsystems(path);
     const pending = new Set(tabs.filter(t => t.pendingMetadata && !editing(t)).map(t => t.path));
     const paths = [...loaded.keys()];
     for (let i = 0; i < paths.length; i += 128) {

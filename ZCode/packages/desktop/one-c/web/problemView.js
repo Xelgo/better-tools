@@ -17,19 +17,21 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     quick: false,
     levels: new Set(Object.keys(levels)),
     types: new Set(Object.keys(types)),
-    subsystems: [],
+    subsystems: subsystemFilter.empty,
+    paths: null,
   });
   let filters = defaults(),
     draftSubsystems,
+    draftPaths,
     grouped = true;
   let rows = [],
     roots = new Map(),
     total = 0;
   const open = new Map();
   window.addEventListener("subsystemsChanged", ({detail: {path, list}}) => {
-    if (filters.project !== path || !filters.subsystems.length) return;
-    filters.subsystems = list.filter(s => filters.subsystems.some(old => old.name === s.name));
-    filters.paths = new Set(filters.subsystems.flatMap(s => s.paths));
+    if (filters.project !== path || !filters.paths) return;
+    filters.subsystems = subsystemFilter.existing(list, filters.subsystems);
+    filters.paths = subsystemFilter.paths(list, filters.subsystems, projects.forPath(path));
     if (scope() === "subsystems") changed();
   });
   let expandAll;
@@ -54,11 +56,9 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     const subs = form.elements.scope.value === "subsystems" && !$("problemAll").checked;
     const button = $("problemSubsystems");
     button.disabled = !subs;
-    button.textContent = draftSubsystems.length
-      ? "Выбрано подсистем · " + draftSubsystems.length
-      : "Выбрать подсистемы";
-    button.title = draftSubsystems.map((s) => s.name).join("\n");
-    $("problemApply").disabled = subs && !draftSubsystems.length;
+    button.textContent = draftPaths ? subsystemFilter.label(draftSubsystems) : "Выбрать подсистемы";
+    button.title = subsystemFilter.title(draftSubsystems);
+    $("problemApply").disabled = subs && !draftPaths;
   }
   function fill(settings) {
     form.elements.scope.value = settings.scope;
@@ -67,7 +67,9 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     $("problemQuick").checked = settings.quick;
     for (const name of ["levels", "types"])
       for (const input of form.elements[name]) input.checked = settings[name].has(input.value);
-    draftSubsystems = settings.project === configuration.path ? settings.subsystems : [];
+    const same = settings.project === configuration.path;
+    draftSubsystems = same ? settings.subsystems : subsystemFilter.empty;
+    draftPaths = same ? settings.paths : null;
     refreshForm();
   }
   $("problemFilter").onclick = () => {
@@ -81,8 +83,9 @@ window.createProblemView = function createProblemView(reports, navigate, changed
   $("problemDismiss").onclick = $("problemCancel").onclick = () => dialog.close();
   $("problemDefaults").onclick = () => fill(defaults());
   $("problemSubsystems").onclick = () =>
-    window.pickSubsystems(draftSubsystems, (selection) => {
-      draftSubsystems = selection;
+    void subsystemFilter.pick(draftSubsystems, (choice, paths) => {
+      draftSubsystems = choice;
+      draftPaths = paths;
       refreshForm();
     });
   form.onchange = refreshForm;
@@ -100,7 +103,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       types: checked("types"),
       project: configuration.path,
       subsystems: draftSubsystems,
-      paths: new Set(draftSubsystems.flatMap((s) => s.paths)),
+      paths: draftPaths,
     };
     const extra =
       filters.quick ||
@@ -152,7 +155,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     if (report.project.cfg.path !== configuration.path) return false;
     if (mode === "project") return true;
     if (mode === "subsystems")
-      return filters.project === configuration.path && filters.paths.has(report.object);
+      return filters.project === configuration.path && !!filters.paths?.has(report.object);
     const path = selected?.path || selected?.owner;
     if (!path || projects.forPath(path) !== report.project) return false;
     if (mode === "object") return report.object === objectPath(path, report.project);

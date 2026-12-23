@@ -80,21 +80,18 @@ window.installTreeActions = function installTreeActions() {
   document.addEventListener("pointerdown", (e) => {
     if (!e.target.closest("#context")) $("context").hidden = true;
   });
-  let pickerRequest,
-    chosenSubsystems = [];
-  function setSubsystems(list) {
-    chosenSubsystems = list;
-    subsystemPaths = list.length ? new Set(list.flatMap((x) => x.paths)) : null;
-    $("clearSub").hidden = !list.length;
-    $("clearSub").innerHTML =
-      icon("filter") +
-      esc(list.length === 1 ? list[0].name : "Подсистемы · " + list.length) +
-      icon("x");
+  let subsystemChoice = subsystemFilter.empty;
+  function setSubsystems(choice, paths) {
+    subsystemChoice = choice;
+    subsystemPaths = paths;
+    $("clearSub").hidden = !paths;
+    $("clearSub").innerHTML = icon("filter") + esc(subsystemFilter.label(choice)) + icon("x");
+    $("clearSub").title = subsystemFilter.title(choice) + "\nОтключить отбор";
     $("total").textContent =
       (subsystemPaths?.size ?? configuration.count).toLocaleString("ru") + " объектов метаданных";
     paint();
   }
-  window.clearSubsystems = () => setSubsystems([]);
+  window.clearSubsystems = () => setSubsystems({ ...subsystemChoice, names: [], none: false }, null);
   $("clearSub").onclick = window.clearSubsystems;
   const catalogs=new Map();
   window.getSubsystems = (path=configuration.path) => {
@@ -112,57 +109,18 @@ window.installTreeActions = function installTreeActions() {
     try {
       const list = await request;
       if (catalogs.get(path) !== request) return;
-      if (configuration?.path === path && chosenSubsystems.length)
-        setSubsystems(list.filter(s => chosenSubsystems.some(old => old.name === s.name)));
+      if (configuration?.path === path && subsystemPaths) {
+        const choice = subsystemFilter.existing(list, subsystemChoice);
+        const lost = subsystemChoice.names.filter(name => !choice.names.includes(name));
+        setSubsystems(choice, subsystemFilter.paths(list, choice, projects.forPath(path)));
+        if (lost.length) status("Отбор изменён. В проекте больше нет подсистем: " + lost.join(", "));
+      }
       window.dispatchEvent(new CustomEvent("subsystemsChanged", {detail: {path, list}}));
     } catch (err) {
       status(err.message, true);
     }
   };
-  $("subsystems").onclick = () => window.pickSubsystems(chosenSubsystems, setSubsystems);
-  window.pickSubsystems = async (selection, apply) => {
-    const request = pickerRequest = window.getSubsystems();
-    let subsystemList;
-    $("applySub").onclick = () => {
-      apply([...document.querySelectorAll("#subList input:checked")].map(el => subsystemList[+el.value]));
-      $("subDialog").close();
-    };
-    $("subSearch").value = "";
-    $("subList").textContent = "Чтение подсистем…";
-    $("applySub").disabled = true;
-    $("subDialog").showModal();
-    try {
-      const result = await request;
-      if (request !== pickerRequest) return;
-      subsystemList = result;
-      $("subList").innerHTML =
-        subsystemList
-          .map(
-            (s, i) =>
-              '<label><input type="checkbox" value="' +
-              i +
-              '" ' +
-              (selection.some(old => old.name === s.name) ? "checked" : "") +
-              "><span>" +
-              esc(s.name.replaceAll(".", " › ")) +
-              "</span><small>" +
-              s.paths.length +
-              "</small></label>",
-          )
-          .join("") || "Нет подсистем";
-      $("applySub").disabled = false;
-      $("subSearch").oninput();
-    } catch (e) {
-      if (request === pickerRequest) $("subList").textContent = e.message;
-    }
-  };
-  $("subSearch").oninput = () => {
-    for (const el of $("subList").children)
-      el.hidden = !normalized(el.textContent).includes(normalized($("subSearch").value));
-  };
-  $("cancelSub").onclick = () => $("subDialog").close();
-  $("resetSub").onclick = () =>
-    document.querySelectorAll("#subList input").forEach((el) => (el.checked = false));
+  $("subsystems").onclick = () => void subsystemFilter.pick(subsystemChoice, setSubsystems);
   tree.onclick = (e) => {
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);

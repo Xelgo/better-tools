@@ -54,7 +54,7 @@ def qualify(value, scope):
                     v.endswith((".xml", ".bsl", "/Ext/Package.bin")) or templates.RESOURCE.fullmatch(v)
                 ):
                     value[k] = scope + v
-                elif k == "paths" and isinstance(v, list):
+                elif k in ("paths", "ownPaths") and isinstance(v, list):
                     value[k] = [scope + s for s in v]
                 elif isinstance(v, (list, dict)) and k != "objectSource":
                     # 主配置与扩展混合的字段树已逐项限定来源，不能再套一层项目路径。
