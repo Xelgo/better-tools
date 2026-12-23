@@ -361,6 +361,7 @@ class FormTree(Tree):
             row.click()
             self.form(page, "CommonForms/Общая.xml")
             page.click("#clear")
+            page.click("#locate")
             self.leaf(page, "Общая")
             self.files(page, "Общая", "CommonForms/Общая.xml")
 
@@ -371,6 +372,7 @@ class FormTree(Tree):
             self.row(page, "БезМакета").click()
             page.wait_for_function("active?.ready && active.path === 'CommonForms/БезМакета.xml'")
             page.click("#clear")
+            page.click("#locate")
             self.row(page, "Модуль формы").click()
             page.wait_for_function("active?.ready && active.path === 'CommonForms/БезМакета/Ext/Form/Module.bsl'")
             expect(self.row(page, "Описание формы")).to_have_count(0)
