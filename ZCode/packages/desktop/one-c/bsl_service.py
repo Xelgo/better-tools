@@ -1,5 +1,6 @@
 """One LSP client per project, over Electron channels or standalone stdio."""
 from concurrent.futures import Future
+from hashlib import sha256
 from pathlib import Path
 import json
 import os
@@ -411,12 +412,24 @@ class LanguageServer:
                 return {}
             if action == 'checkFile':
                 # 临时打开磁盘文件，绝不覆盖活动草稿。
-                if uri in self.versions:
+                if uri in self.versions and not body.get('saved'):
                     return dict(open=True)
-                text=path.read_text(encoding='utf-8-sig')
+                if body.get('saved') and not path.is_file():
+                    raise ValueError('У модуля ещё нет файла, проверять нечего')
+                raw = path.read_bytes()
+                text = raw.decode('utf-8-sig').replace('\r\n', '\n')
+                if uri in self.versions:
+                    # MCP asks about the saved file. A tab with the same text is checked in place, a draft is not touched.
+                    version, draft = self.versions[uri]
+                    if draft.replace('\r\n', '\n') != text:
+                        return dict(open=True)
+                    # The last report may be older than the changes in other modules.
+                    self.versions[uri] = version, None
+                    self._sync(uri, draft)
+                    return dict(self._diagnose(uri, body['path'], draft), revision=sha256(raw).hexdigest())
                 self._sync(uri, text)
                 try:
-                    return self._diagnose(uri,body['path'],text)
+                    return dict(self._diagnose(uri, body['path'], text), revision=sha256(raw).hexdigest())
                 finally:
                     self._close_document(uri)
             text = body['text']
