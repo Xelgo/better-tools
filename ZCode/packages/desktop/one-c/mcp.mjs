@@ -734,6 +734,25 @@ tool(
   },
 );
 tool(
+  "edit_module_method",
+  "Заменить, добавить или удалить один метод модуля по revision из read_module_source. source — один метод целиком, с директивами и именем name. Комментарий над методом при замене остаётся, если в source нет своего, при удалении удаляется. add ставит метод после метода after, в конец области region или после последнего метода. В ответе строки метода, для delete — удалённые.",
+  {
+    modulePath,
+    revision: z.string().min(1),
+    action: z.enum(["replace", "add", "delete"]),
+    name: z.string().min(1),
+    source: z.string().optional(),
+    after: z.string().min(1).optional(),
+    region: z.string().min(1).optional(),
+  },
+  async ({ modulePath, revision, action, name, source, after, region }) => {
+    await moduleDocument(modulePath);
+    const method = { action, name, source, after, region };
+    const saved = await api("save", modulePath, { revision, method });
+    return { modulePath, revision: saved.revision, ...saved.method };
+  },
+);
+tool(
   "get_module_structure",
   "Заголовки процедур и функций BSL по строкам.",
   { modulePath },
