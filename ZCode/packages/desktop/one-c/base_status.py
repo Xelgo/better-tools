@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from base_changes import ChangeList
 from infobase_sync import Update, confirmed, database_address
 from restructure import Forecast, StructureCache, described, outline
-from storage import in_workspace
+from storage import in_workspace, open_shared
 
 
 def update_mode(base):
@@ -24,7 +24,7 @@ def update_mode(base):
 
 def source_uuid(root):
     # Достаточно начала файла: корневой элемент конфигурации идёт первым.
-    with (root / "Configuration.xml").open("rb") as stream:
+    with open_shared(root / "Configuration.xml") as stream:
         for _, node in ET.iterparse(stream, events=("start",)):
             if node.tag.endswith("Configuration"):
                 return node.get("uuid", "").lower()
