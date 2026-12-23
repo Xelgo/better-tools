@@ -1,4 +1,5 @@
 window.syntaxHelp = (() => {
+  const { build, ancestors, find, installed } = syntaxHelpIndex;
   let dialog, query, section, versions, results, article, path;
   let pending, index, revision = 0, reading = 0;
   let tree, more, selected, filtered;
@@ -7,26 +8,7 @@ window.syntaxHelp = (() => {
   function projectVersion(source = active?.path) {
     const project = projects.forPath(source || configuration?.path || "")?.project;
     const requested = project?.version || projects.nodes.find(n => n.project.id === project?.owner)?.project.version;
-    return projects.versions.find(v => !requested || v === requested || v.startsWith(requested + ".")) || requested || "";
-  }
-
-  function build({ rows, version }) {
-    const items = [], roots = [], names = new Map(), types = new Map();
-    for (const [parentId, title, english, page] of rows) {
-      const parent = items[parentId];
-      const keys = [title, english].filter(Boolean).map(s => s.toLowerCase());
-      const node = { id: items.length, title, english, page, parent, keys, children: [] };
-      node.root = parent?.root ?? node.id;
-      (parent ? parent.children : roots).push(node);
-      items.push(node);
-      // Concrete metadata types share one help page, e.g. DocumentObject.<Document name>.
-      for (const key of keys) {
-        if (page === "type") types.set(key.split(".<")[0], node);
-        if (!names.has(key)) names.set(key, []);
-        names.get(key).push(node);
-      }
-    }
-    return { items, roots, names, types, version };
+    return installed(projects.versions, requested) || requested || "";
   }
 
   function catalog(version) {
@@ -36,12 +18,6 @@ window.syntaxHelp = (() => {
       promise.catch(() => { if (pending?.promise === promise) pending = null; });
     }
     return pending.promise;
-  }
-
-  function ancestors(node) {
-    const list = [];
-    for (let p = node.parent; p; p = p.parent) list.unshift(p);
-    return list;
   }
 
   async function typeMembers(type, source) {
@@ -251,30 +227,19 @@ window.syntaxHelp = (() => {
 
   function search(kind = "") {
     if (!index) return;
-    const text = query.value.trim().toLowerCase();
+    const text = query.value.trim();
     const root = section.value;
     if (!text) {
       if (selected && (!root || selected.root === Number(root))) return browse(selected);
       const node = root ? index.items[Number(root)] : null;
       return browse(node);
     }
-    const parts = text.split(/\s*\.\s*/);
-    const term = parts.pop();
-    const exact = [], prefix = [], other = [];
-    for (const n of index.items) {
-      if (root && n.root !== Number(root)) continue;
-      if (!n.keys.some(k => k.includes(term))) continue;
-      if (parts.length && !parts.every(s => ancestors(n).some(p => p.keys.includes(s)))) continue;
-      if (n.keys.includes(term)) exact.push(n);
-      else if (n.keys.some(k => k.startsWith(term))) prefix.push(n);
-      else other.push(n);
-    }
+    const { exact, hits } = find(index, text, root);
     const preferred = kind ? exact.filter(n => n.page === kind) : [];
     if (preferred.length === 1) {
-      exact.splice(exact.indexOf(preferred[0]), 1);
-      exact.unshift(preferred[0]);
+      hits.splice(hits.indexOf(preferred[0]), 1);
+      hits.unshift(preferred[0]);
     }
-    const hits = [...exact, ...prefix, ...other];
     filtered = { hits, limit: 0, expanded: new Set(), visible: new Set(), matches: new Set() };
     $("syntaxCount").textContent = "Найдено " + hits.length;
     results.scrollTop = 0;
