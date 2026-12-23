@@ -32,6 +32,9 @@ TARGETS = {
     "register": dict(fqn="AccumulationRegister.Остатки"),
     "option": dict(fqn="ФункциональнаяОпция.Склады"),
     "module": dict(fqn="CommonModule.Общий"),
+    "role": dict(fqn="Role.Менеджер"),
+    "source": dict(fqn="ExternalDataSource.Склад"),
+    "route": dict(modulePath="BusinessProcesses/Согласование/Ext/ObjectModule.bsl", method="ПередСтартом"),
 }
 
 
@@ -47,7 +50,9 @@ MAIN = {
             ("CommonModule", "Глобальный"), ("Role", "Менеджер"), ("EventSubscription", "ПриЗаписи"),
             ("ScheduledJob", "Пересчет"), ("FunctionalOption", "Склады"), ("DefinedType", "Владелец"),
             ("HTTPService", "Обмен"), ("Catalog", "Товары"), ("Catalog", "Склады"), ("Document", "Заказ"),
-            ("Report", "Продажи"), ("AccumulationRegister", "Остатки")])),
+            ("Report", "Продажи"), ("AccumulationRegister", "Остатки"),
+            ("CommonModule", "Строки"), ("Document", "Счет"), ("BusinessProcess", "Согласование"),
+            ("ExternalDataSource", "Склад")])),
     "CommonModules/Общий.xml": descriptor("CommonModule", "Общий", "", "<Global>false</Global>"),
     "CommonModules/Другой.xml": descriptor("CommonModule", "Другой"),
     "CommonModules/Глобальный.xml": descriptor("CommonModule", "Глобальный", "", "<Global>true</Global>"),
@@ -59,6 +64,7 @@ MAIN = {
 
 Процедура Скрытый()
     Посчитать = 1; Структура.Посчитать = 2; Текст = "Посчитать(1) Общий.Посчитать(2)";
+    О = Новый ОписаниеОповещения("Посчитать", ЭтотОбъект); [[common обработчик оповещения]]
 КонецПроцедуры
 
 Скрытый(); [[private вызов]]
@@ -129,7 +135,7 @@ EndProcedure
     А = Структура.Справочники.Товары; [[goods возможно]]
     А = Тип("СправочникСсылка.Товары"); [[goods тип в коде]]
     А = New("CatalogObject.Товары"); [[goods тип в коде]]
-    А = "Товары"; Товары = 1; Документы.Товары.Код();
+    А = "Товары"; Товары = 1; Документы.Товары.Код(); [[goods возможно]]
     ОткрытьФорму("Справочник.Товары.Форма.Список"); [[goods имя в строке]]
     А = "Элемент Справочник.Товары не найден"; [[goods возможно]]
     Запрос.Текст = "ВЫБРАТЬ ""//"", Т.Ссылка
@@ -147,6 +153,46 @@ EndProcedure
 
 Общий.Посчитать(5); [[common вызов]] [[module код]]
 """,
+    # A name in a string is a possible use, one row for a file.
+    "CommonModules/Строки/Ext/Module.bsl": """
+Процедура Имена(Команда, Форма) Экспорт
+    Команда.Обработчик = "Обработать"; Вызвать("Обработать"); [[form возможно]]
+    Форма.Команды.Код.Действие = "Обработать"; [[form возможно]]
+    Команда.Действие = "Посчитать"; [[common возможно]]
+    Вызвать("Посчитать", "Скрытый");
+    Сообщить("Известить"); Сообщить("Менеджер"); А = "Посчитать, Менеджеры";
+    Если РолиДоступны("Менеджер") Или РолиДоступны("Другая, Менеджер") Тогда КонецЕсли; [[role код]]
+    Если РолиДоступны("Другая,
+        |Менеджер") Тогда КонецЕсли; [[role код]]
+    Роли = "Другая,Менеджер"; [[role возможно]]
+    Б = ПолучитьФункциональнуюОпциюФормы("Склады"); [[option код]]
+    Б = "Склады"; [[option возможно]]
+    Б = "Общий"; [[module возможно]]
+    Адрес = "https://a Справочник.Товары"; [[goods возможно]]
+    Б = "ВЫБРАТЬ 1 // Справочник.Товары";
+    Т = Тип("ВнешнийИсточникДанныхТаблицаСсылка.Склад.Остатки"); [[source тип в коде]]
+    Т = Тип("ExternalDataSourceCubeRecordSet.Склад.Куб"); [[source тип в коде]]
+КонецПроцедуры
+""",
+    # Attributes of an object and of a form hide common modules and managers with the same name.
+    "Documents/Счет.xml": descriptor("Document", "Счет", attribute("Общий", "xs:string")
+                                     + "<TabularSection><Properties><Name>Документы</Name></Properties></TabularSection>"),
+    "Documents/Счет/Ext/ObjectModule.bsl": """
+Процедура Проверить()
+    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+    Общий.Рассчитать(); [[object возможно]] [[module возможно]]
+    Документы.Заказ.Рассчитать(); [[object возможно]]
+КонецПроцедуры
+""",
+    "Documents/Счет/Ext/ManagerModule.bsl": "Общий.Посчитать(1); [[common вызов]] [[module код]]",
+    "Documents/Счет/Forms/Форма/Ext/Form.xml": '<Form><Attributes><Attribute name="Общий" id="1"/></Attributes></Form>',
+    "Documents/Счет/Forms/Форма/Ext/Form/Module.bsl": "Общий.Посчитать(1); [[common возможно]] [[module возможно]]",
+    "BusinessProcesses/Согласование/Ext/ObjectModule.bsl": "Процедура ПередСтартом(Точка)\nКонецПроцедуры",
+    "BusinessProcesses/Согласование/Ext/Flowchart.xml": """<GraphicalSchema><Item><Properties><Name>Старт</Name>
+        <Title>Перед стартом</Title></Properties><Events>
+        <Event name="BeforeStart">ПередСтартом</Event> [[route обработчик точки маршрута]]
+        <Other handler="ПередСтартом"/></Events></Item></GraphicalSchema> [[route возможно]]""",
+    "ExternalDataSources/Склад.xml": descriptor("ExternalDataSource", "Склад"),
     "CommonModules/Другой/Ext/Text.txt": "Общий.Посчитать(1)",
     "Subsystems/Продажи.xml": descriptor("Subsystem", "Продажи", "", """<Content>
         <xr:Item xsi:type="xr:MDObjectRef">Catalog.Товары</xr:Item> [[goods подсистема]]
@@ -169,7 +215,8 @@ EndProcedure
         <xr:Object>Catalog.Товары.Attribute.Вес</xr:Object></Content>"""  # A child names its owner.
         " [[goods функциональная опция]]"),
     "DefinedTypes/Владелец.xml": descriptor("DefinedType", "Владелец", "", """<Type>
-        <v8:Type>cfg:CatalogRef.Товары</v8:Type></Type> [[goods определяемый тип]]"""),
+        <v8:Type>cfg:CatalogRef.Товары</v8:Type> [[goods определяемый тип]]
+        <v8:Type>cfg:ExternalDataSourceTableRef.Склад.Остатки</v8:Type></Type> [[source определяемый тип]]"""),
     "HTTPServices/Обмен.xml": descriptor("HTTPService", "Обмен", """<URLTemplate uuid="1"><Properties><Name>Принять</Name>
         </Properties><ChildObjects><Method uuid="2"><Properties><Name>POST</Name>
         <Handler>Принять</Handler> [[service обработчик сервиса]]
@@ -256,6 +303,9 @@ EXTENSION = {
 &После("Скрытый") [[private расширение]]
 Процедура Расш_Скрытый()
     Сообщить("Посчитать");
+#Удаление
+    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+#КонецУдаления
 КонецПроцедуры
 """,
     # An extension keeps a copy of the main form next to its own changes.
@@ -321,6 +371,8 @@ class Usages(unittest.TestCase):
                          {"Вызовы", "Скрывает", "СвояПеременная", "English", "Shadow", "<тело модуля>"})
         call = next(r for r in rows if r["line"] == 4 and "project" not in r)
         self.assertEqual(call["text"], "Возврат ПОСЧИТАТЬ(А - 1);")
+        self.assertEqual([r["line"] for r in rows if "note" in r], [11])
+        self.assertEqual([r["mentions"] for r in rows if "Строки" in r["path"]], [2])
         rows = self.find(limit=1000, **TARGETS["goods"])["results"]
         self.assertEqual({r["element"] for r in rows if r["kind"] == "тип реквизита"}, {"Товар"})
         self.assertEqual([r["mentions"] for r in rows if r["kind"] == "права роли"], [2])
@@ -348,6 +400,37 @@ class Usages(unittest.TestCase):
         only = self.find(searchId=key, kind="возможно")
         self.assertEqual({r["kind"] for r in only["results"]}, {"возможно"})
         self.assertEqual(only["total"], full["kinds"]["возможно"])
+        with self.assertRaisesRegex(ValueError, "Есть: .*вызов"):
+            self.find(searchId=key, kind="вызовы")
+
+    def test_pages_belong_to_one_search(self):
+        key = str(uuid4())
+        self.find(searchId=key, **TARGETS["common"])
+        with self.assertRaisesRegex(ValueError, "другого объекта"):
+            self.find(searchId=key, **TARGETS["goods"])
+        self.assertEqual(self.find(searchId=key, offset=1, **TARGETS["common"])["state"], "done")
+        for _ in range(usages.KEEP):
+            self.find(**TARGETS["goods"])
+        with self.assertRaisesRegex(ValueError, "заново"):
+            self.find(searchId=key, offset=1, **TARGETS["common"])
+
+    def test_parallel_searches_do_not_stop_each_other(self):
+        real, gate = usages.files, usages.threading.Event()
+
+        def slow(dump):
+            gate.wait(10)
+            yield from real(dump)
+
+        self.find(**TARGETS["goods"])
+        with patch("usages.files", slow):
+            keys = [str(uuid4()) for _ in range(usages.KEEP)]
+            for key in keys:
+                self.assertEqual(self.find(searchId=key, wait=0, **TARGETS["common"])["state"], "running")
+            with self.assertRaisesRegex(ValueError, "Слишком много поисков"):
+                self.find(wait=0, **TARGETS["common"])
+            gate.set()
+            self.assertEqual({self.find(searchId=key)["state"] for key in keys}, {"done"})
+        self.assertEqual(self.find(**TARGETS["common"])["state"], "done")
 
     def test_long_search_continues_and_stops(self):
         real, gate = usages.files, usages.threading.Event()
@@ -381,6 +464,11 @@ class Usages(unittest.TestCase):
             "Общий.Посчитать(1); // ".encode() + b"\xff")
         found = self.find(**TARGETS["common"])
         self.assertEqual(found["unread"], ["CommonModules/Другой/Ext/Module.bsl"])
+        # The byte filter does not see a name in another encoding.
+        for encoding in ("cp1251", "utf-16-le"):
+            with self.subTest(encoding=encoding):
+                (self.base / "Основная/CommonModules/Другой/Ext/Module.bsl").write_bytes("Общий.Посчитать(1);".encode(encoding))
+                self.assertEqual(self.find(**TARGETS["common"])["unread"], ["CommonModules/Другой/Ext/Module.bsl"])
 
     def test_bad_request(self):
         path = TARGETS["common"]["modulePath"]

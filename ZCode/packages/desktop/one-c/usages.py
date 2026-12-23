@@ -1,5 +1,6 @@
 """Where a method is called and where a metadata object is used, by saved files of a configuration and its extensions."""
 from bisect import bisect_right
+from codecs import BOM_UTF8
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -20,6 +21,7 @@ ABANDONED = 60  # A search nobody asks about stops after this many seconds.
 KEEP, WAIT, CHUNK, TEXT = 4, 20, 48, 300
 SLOW = 0.0001  # Seconds per file. Threads help a slow disk and only wait for each other on cached files.
 POSSIBLE, OWN, BODY = "возможно", "свой состав", "<тело модуля>"
+LITERAL = "строка"  # A string equal to the name. It is a possible use, one row for a file.
 _LOCK = threading.Lock()
 _SEARCHES = OrderedDict()
 
@@ -36,6 +38,7 @@ IDLE = words("ПодключитьОбработчикОжидания AttachIdl
 SET_ACTION = words("УстановитьДействие SetAction")
 ACTION = words("Действие Action")
 EVENT_HANDLER = words("ДобавитьОбработчик AddHandler УдалитьОбработчик RemoveHandler")
+MESSAGES = words("Сообщить Message Предупреждение DoMessageBox")
 JOBS, EXECUTE = words("ФоновыеЗадания BackgroundJobs"), words("Выполнить Execute")
 OVERRIDE = words("Вместо Перед После ИзменениеИКонтроль Around Before After ChangeAndValidate")
 RECORDS = words("Движения RegisterRecords")
@@ -48,6 +51,8 @@ END = re.compile(r"(?<!\w)(?:" + "|".join(sorted(ENDS)) + r")(?!\w)", re.I)
 QUERY = re.compile(r"(?<!\w)(?:ВЫБРАТЬ|SELECT|УНИЧТОЖИТЬ|DROP)(?!\w)"
                    r"|(?:(?<!\w)(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN|ССЫЛКА|REFS|КАК|AS)\s|(?:ЗНАЧЕНИЕ|VALUE|ТИП|TYPE)\s*\()\s*\Z", re.I)
 TAG = re.compile(r"""<!--.*?-->|<[?!][^>]*>|<(/?)(?:[\w.-]+:)?([\w.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.S)
+DELETED = re.compile(r"#[^\S\n]*(?:Удаление|Delete)\b.*?(?:#[^\S\n]*(?:КонецУдаления|EndDelete)\b|\Z)", re.I | re.S)
+FORM_ATTRIBUTE = re.compile(r"""<Attribute\s[^>]*?\bname=["']([^"']+)""")
 ELEMENT = re.compile(r"<(?:[\w.-]+:)?([\w.-]+)")
 TYPES = ("Type", "TypeSet", "TypeId")
 FOLDERS = {"Subsystems": "подсистема", "EventSubscriptions": "подписка на событие", "DefinedTypes": "определяемый тип",
@@ -60,9 +65,12 @@ SUFFIXES = ("Ссылка|Объект|Менеджер|Список|Выбор�
             "|ТабличнаяЧасть|ТабличнаяЧастьСтрока|Ref|Object|Manager|List|Selection|RecordSet|Record|RecordKey|RecordManager"
             "|ValueManager|ValueKey|TabularSection|TabularSectionRow")
 REGISTERS = ("InformationRegister", "AccumulationRegister", "AccountingRegister", "CalculationRegister")
+# Regular expressions of other types of the kind.
 TYPE_WORDS = {
     "ChartOfCharacteristicTypes": ("Характеристика", "Characteristic"),
     "BusinessProcess": ("ТочкаМаршрутаБизнесПроцессаСсылка", "BusinessProcessRoutePointRef"),
+    "CalculationRegister": (r"Перерасчет\w+", r"Recalculation\w+"),
+    "ExternalDataSource": (r"ВнешнийИсточникДанных\w+", r"ExternalDataSource\w+"),
 }
 COLLECTIONS = {
     "CommonPicture": words("БиблиотекаКартинок PictureLib"),
@@ -70,11 +78,13 @@ COLLECTIONS = {
     "StyleItem": words("ЦветаСтиля ШрифтыСтиля РамкиСтиля StyleColors StyleFonts StyleBorders"),
 }
 FUNCTIONS = {
-    "Role": words("РольДоступна IsInRole"),
-    "FunctionalOption": words("ПолучитьФункциональнуюОпцию GetFunctionalOption"),
+    "Role": words("РольДоступна IsInRole РолиДоступны RolesAvailable"),
+    "FunctionalOption": words("ПолучитьФункциональнуюОпцию GetFunctionalOption ПолучитьФункциональнуюОпциюФормы"
+                              " GetFormFunctionalOption ПолучитьФункциональнуюОпциюИнтерфейса GetInterfaceFunctionalOption"),
     "CommonTemplate": words("ПолучитьОбщийМакет GetCommonTemplate"),
     "CommonForm": words("ПолучитьОбщуюФорму GetCommonForm"),
     "CommonModule": words("ОбщийМодуль CommonModule"),
+    "Subsystem": words("ПодсистемаСуществует SubsystemExists"),
 }
 
 
@@ -97,11 +107,13 @@ def word_pattern(names):
 class Code:
     """Tokens near a match. Only a continuation line starts with "|", so any line is read without the whole module."""
 
-    def __init__(self, text):
-        self.text = text
+    def __init__(self, text, members=frozenset):
+        self.text, self.members = text, members
         self.heads = [(m.start(), m[1], m.end()) for m in HEAD.finditer(text)]
         self.names = {name.casefold() for _, name, _ in self.heads}
         self.ends, self.locals, self.lines = {}, {}, {}
+        self.deletions = [m.span() for m in DELETED.finditer(text)
+                          if not text[line_start(text, m.start()):m.start()].strip()]
 
     def line(self, start):
         if start not in self.lines:
@@ -191,8 +203,11 @@ class Code:
                                  if (t := self.token(m.start())) and t.span() == m.span()), limit)
         return i if pos < self.ends[i] else None
 
+    def deleted(self, pos):
+        return any(start <= pos < end for start, end in self.deletions)
+
     def shadowed(self, pos, name):
-        """A parameter, a variable or an assignment hides the global name."""
+        """A parameter, a variable, an assignment or an attribute of the owner hides the global name."""
         i = self.method(pos)
         if i not in self.locals:
             found, previous, before, parameters = set(), ";", "", i is not None
@@ -222,7 +237,7 @@ class Code:
                     found.add(word)
                 before, previous = previous, "#" if word[0] == "#" else word
             self.locals[i] = found
-        return name in self.locals[i] or i is not None and self.shadowed_by_module(name)
+        return name in self.locals[i] or i is not None and self.shadowed_by_module(name) or name in self.members()
 
     def shadowed_by_module(self, name):
         start = self.heads[0][0]
@@ -264,6 +279,8 @@ class Method:
         kind = next((k for k in KINDS if plural(k) == parts[0]), None)
         self.manager = (PLURAL[kind], parts[1].casefold()) if kind and parts[2:] == ("Ext", "ManagerModule.bsl") else None
         self.form = rel.removesuffix("/Module.bsl") + ".xml" if rel.endswith("/Ext/Form/Module.bsl") else None
+        self.route = rel.removesuffix("ObjectModule.bsl") + "Flowchart.xml" if parts[0] == "BusinessProcesses" \
+            and parts[2:] == ("Ext", "ObjectModule.bsl") else None
         self.service = parts[0] + "/" + parts[1] + ".xml" if parts[2:] == ("Ext", "Module.bsl") and not self.common else None
         code = Code(path.read_text("utf-8-sig"))
         head = next((h for h in code.heads if h[1].casefold() == self.key), None)
@@ -297,7 +314,7 @@ class Method:
         if None in names:
             return None
         if len(names) == 1 and names[0] in SELF:
-            return same and self.common is None
+            return same
         if len(names) == 1 and names[0] in self.commons or len(names) == 2 and names[0] in MANAGERS:
             if code.shadowed(pos, names[0]):
                 return None
@@ -362,9 +379,11 @@ class Method:
         before = code.back(token.start())
         action = (next(before, token).group() == "=" and next(before, token).group().casefold() in ACTION
                   and next(before, token).group() == ".")
-        if action or function in SET_ACTION and number == 1:
-            return "обработчик формы" if same else POSSIBLE if self.form else None
-        return None
+        if self.form and (action or function in SET_ACTION and number == 1):
+            return "обработчик формы" if same else POSSIBLE
+        if function in MESSAGES and not names:
+            return None
+        return LITERAL if same or self.exported or self.form else None
 
     def markup(self, rel, text, match, stack, extends):
         tag = stack[-1][0]
@@ -375,6 +394,8 @@ class Method:
         if self.expression and self.expression.search(text, max(0, match.start() - 200), match.start()) \
                 and re.match(r"\s*\(", text[match.end():match.end() + 20]):
             return "выражение в макете"
+        if rel == self.route and extends:
+            return "обработчик точки маршрута" if value == self.key and tag not in ("Name", "content", "Comment") else POSSIBLE
         if value != self.key or not extends:
             return None
         if rel == self.form and tag in ("Event", "Action") and all(t != "BaseForm" for t, _ in stack):
@@ -427,7 +448,7 @@ class Object:
 
     def code(self, code, rel, match, same):
         kind = self.place(code, rel, match)
-        return OWN if kind and kind != POSSIBLE and self.own(rel) else kind
+        return OWN if kind and kind not in (POSSIBLE, LITERAL) and self.own(rel) else kind
 
     def place(self, code, rel, match):
         token = code.token(match.start())
@@ -452,11 +473,12 @@ class Object:
 
     def string(self, code, token, match):
         text = code.text
-        if commented(text[token.start() + 1:match.start()]):
-            return None
         typed = self.reference(text, match)
         whole = token.group()[0] == '"' and token["close"]
         if typed:
+            if commented(text[token.start() + 1:match.start()]):
+                # Two slashes are a comment only in a query, elsewhere they may be a part of an address.
+                return None if QUERY.search(code.lead(token, match.start())) else POSSIBLE
             if typed["type"] or typed["extra"]:
                 return "тип в коде"
             lead = code.lead(token, typed.start())
@@ -464,17 +486,22 @@ class Object:
                 return "запрос"
             return "имя в строке" if not lead.strip() and re.fullmatch(r'[\w.]*"', text[match.end():token.end()]) else POSSIBLE
         value = token.group()[1:-1].strip().casefold()
-        if whole and self.kind == "CommonModule" and re.fullmatch(re.escape(self.key) + r"\.\w+", value):
+        if whole and self.kind in ("CommonModule", "Subsystem") and re.fullmatch(re.escape(self.key) + r"\.[\w.]+", value):
             return "имя в строке"
-        if not whole or value != self.key:
+        # Names of roles are often listed in one string, in other lists there are names of fields.
+        listed = (self.kind == "Role" and re.search(r'["|,;]\s*\Z', text[token.start():match.start()])
+                  and re.match(r'\s*(?:[",;]|\Z)', text[match.end():token.end()]))
+        if not listed and (not whole or value != self.key):
             return None
         function, names, _ = code.call(token.start())
+        if function in MESSAGES and not names:
+            return None
         bracket = next(code.back(token.start()), None)
         if bracket and bracket.group() == "[":
             certain = function in PLURAL[self.kind] and (not names or names[-1] in METADATA)
         else:
             certain = function in FUNCTIONS.get(self.kind, ())
-        return "код" if certain else None
+        return "код" if certain else LITERAL
 
     def markup(self, rel, text, match, stack, extends):
         tag = stack[-1][0]
@@ -540,6 +567,7 @@ class Search:
         self.target, self.dumps, self.root, self.unread = target, dumps, root, unread
         self.rows, self.error = [], ""
         self.files = self.scanned = self.reading = 0
+        self.attributes = {}
         self.done, self.stopped = threading.Event(), threading.Event()
         self.touch()
         self.pattern = word_pattern(target.words)
@@ -595,22 +623,29 @@ class Search:
                     raw = stream.read()
                 self.reading += time.monotonic() - started
                 utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
-                if self.needles and not utf16 and not self.contains(raw):
+                missed = self.needles and not utf16 and not self.contains(raw)
+                # Without the UTF-8 mark the filter could miss a name in another encoding.
+                if missed and raw.startswith(BOM_UTF8):
                     continue
                 text = raw.decode("utf-16" if utf16 else "utf-8-sig")
-            except (OSError, UnicodeDecodeError):
+                if "\0" in text:
+                    raise ValueError("Неизвестная кодировка.")
+                if missed:
+                    continue
+            except (OSError, ValueError):
                 self.unread.append((project + ": " if project else "") + rel)
                 continue
             finally:
                 self.scanned += 1
             found = self.code if rel.lower().endswith(".bsl") else self.markup
             seen, line, offset = {}, 1, 0
-            for match, kind, method in found(rel, text, extends):
+            for match, kind, method, note in found(rel, text, extends):
                 pos = match.start()
                 line += text.count("\n", offset, pos)
                 offset = pos
-                # A role lists every attribute of the object. One row says it all.
-                key = kind if kind == "права роли" else (line, kind)
+                # A role lists every attribute of the object and a string may be a common word. One row says it all.
+                key = kind if kind in ("права роли", LITERAL) else (line, kind)
+                kind = POSSIBLE if kind == LITERAL else kind
                 if key in seen:
                     seen[key]["mentions"] = seen[key].get("mentions", 1) + 1
                     continue
@@ -623,6 +658,8 @@ class Search:
                     row["project"] = project
                 if method:
                     row["method" if found == self.code else "element"] = method
+                if note:
+                    row["note"] = note
                 seen[key] = row
                 result.append(((kind == POSSIBLE, kind == OWN, kind, order, rel, line), row))
         return result
@@ -633,24 +670,54 @@ class Search:
         folded = raw.translate(_FOLD)
         return any(needle in folded for needle in self.needles)
 
+    def members(self, rel):
+        """Names of attributes and tabular sections which a module sees without a qualifier."""
+        if rel.endswith("/Ext/Form/Module.bsl"):
+            path = rel.removesuffix("/Module.bsl") + ".xml"
+        elif rel.endswith("/Ext/ObjectModule.bsl"):
+            path = rel.removesuffix("/Ext/ObjectModule.bsl") + ".xml"
+        else:
+            return frozenset()
+        if path not in self.attributes:
+            names = set()
+            for dump, _, extends in self.dumps:
+                file = os.path.join(dump.root, path)
+                if not extends or not os.path.isfile(file):
+                    continue
+                try:
+                    if path.endswith("/Ext/Form.xml"):
+                        with open(file, encoding="utf-8-sig") as stream:
+                            names.update(FORM_ATTRIBUTE.findall(stream.read()))
+                    else:
+                        names.update(item.findtext("Properties/Name", "") for item in xml(file)[0].findall("ChildObjects/*")
+                                     if item.tag in ("Attribute", "TabularSection", "AddressingAttribute"))
+                except (OSError, ValueError, IndexError, SyntaxError):
+                    pass  # The scan reports a file that cannot be read.
+            self.attributes[path] = frozenset(name.casefold() for name in names)
+        return self.attributes[path]
+
     def code(self, rel, text, extends):
         code = None
         for match in self.pattern.finditer(text):
-            code = code or Code(text)
+            code = code or Code(text, lambda: self.members(rel))
             kind = self.target.code(code, rel, match, extends and rel == self.target.rel)
             if kind:
                 i = code.method(match.start())
                 if kind == "расширение":
                     # The annotation stands before the declaration it belongs to.
                     i = next((n for n, head in enumerate(code.heads) if head[2] > match.start()), None)
-                yield match, kind, code.heads[i][1] if i is not None else BODY
+                method = code.heads[i][1] if i is not None else BODY
+                if code.deleted(match.start()):
+                    yield match, POSSIBLE, method, "в блоке #Удаление, не выполняется"
+                else:
+                    yield match, kind, method, ""
 
     def markup(self, rel, text, extends):
         matches = self.pattern.finditer(text)
         if extends and self.target.adopted(rel) and "<ObjectBelonging>Adopted<" in text:
             match = re.search(r"<Name>", text)
             if match:
-                yield match, "заимствован в расширении", ""
+                yield match, "заимствован в расширении", "", ""
         if rel.endswith("/Ext/Rights.xml"):
             # Rights of a big configuration are long, the closest element is enough.
             found = ((m, [["Rights", ""], ["object", ""], [tag[1], ""]]) for m in matches
@@ -660,7 +727,7 @@ class Search:
         for match, stack in found:
             kind = self.target.markup(rel, text, match, stack, extends) if stack else None
             if kind:
-                yield match, kind, ".".join(name for _, name in stack[2:] if name)
+                yield match, kind, ".".join(name for _, name in stack[2:] if name), ""
 
 
 def group(workspace):
@@ -688,6 +755,11 @@ def registered(dumps):
     return result
 
 
+def requested(body):
+    """What a request asks to find, without the case of letters."""
+    return [str(body[k]).casefold() if body.get(k) is not None else "" for k in ("fqn", "modulePath", "method")]
+
+
 def start(workspace, body, key):
     dumps, unread = group(workspace)
     main = dumps[0][0]
@@ -699,10 +771,14 @@ def start(workspace, body, key):
         commons = {name for kind, name in registered(dumps) if kind == "CommonModule"}
         target = Method(main, body["modulePath"], body.get("method"), commons)
     search = Search(target, dumps, main.root, unread)
+    search.requested = requested(body)
     with _LOCK:
+        while len(_SEARCHES) >= KEEP:
+            old = next((k for k, s in _SEARCHES.items() if s.done.is_set() or s.over()), None)
+            if old is None:
+                raise ValueError("Слишком много поисков одновременно. Дождитесь завершения одного из них и повторите.")
+            del _SEARCHES[old]
         _SEARCHES[key] = search
-        while len(_SEARCHES) > KEEP:
-            _SEARCHES.popitem(last=False)[1].stopped.set()
     threading.Thread(target=search.run, daemon=True).start()
     return search
 
@@ -723,7 +799,11 @@ def request(workspace, body):
     if not search:
         if body.get("fqn") is None and body.get("modulePath") is None:
             raise ValueError("Поиск не найден или устарел. Укажите fqn объекта или modulePath и method, без searchId.")
+        if offset:
+            raise ValueError("Поиск не найден или устарел. Начните его заново без searchId и offset.")
         search = start(workspace, body, key)
+    elif any(requested(body)) and requested(body) != search.requested:
+        raise ValueError("Этот searchId относится к поиску другого объекта или метода. Начните новый поиск без searchId.")
     if search.root != workspace.resolve("Configuration.xml")[0].root:
         raise ValueError("Поиск относится к другому проекту.")
     search.touch()
@@ -736,10 +816,12 @@ def request(workspace, body):
         with _LOCK:
             _SEARCHES.pop(key, None)
         raise ValueError(search.error)
-    kind = body.get("kind")
+    kind, kinds = body.get("kind"), Counter(row["kind"] for row in search.rows)
+    if kind is not None and kind not in kinds:
+        raise ValueError(f'Группы "{kind}" в результате нет. Есть: {", ".join(kinds) or "ничего не найдено"}.')
     rows = [row for row in search.rows if kind is None or row["kind"] == kind]
     more = offset + limit < len(rows)
-    result.update(state="done", files=search.files, kinds=Counter(row["kind"] for row in search.rows), total=len(rows),
+    result.update(state="done", files=search.files, kinds=kinds, total=len(rows),
                   results=rows[offset:offset + limit], hasMore=more, nextOffset=offset + limit if more else None)
     if search.unread:
         result.update(unread=search.unread[:20], unreadTotal=len(search.unread))
