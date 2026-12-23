@@ -44,7 +44,9 @@ class McpCheck(unittest.TestCase):
         fake = [sys.executable, "-X", "utf8", str(FAKE), str(self.control)]
         self.enterContext(patch.object(bsl_service, "command", lambda: fake))
         self.root = self.folder / "Проект"
-        doc = check_forms.project(self.root)["doc"]
+        doc = check_forms.project(self.root, extra="<Catalog>Товары</Catalog>")["doc"]
+        # The catalog has no module files, as in an export with empty modules.
+        check_forms.write(self.root, "Catalogs/Товары.xml", check_forms.descriptor("Catalog", "Товары"))
         self.module = f"Documents/{doc}/Ext/ObjectModule.bsl"
         self.other = f"Documents/{doc}/Ext/ManagerModule.bsl"
 
@@ -193,7 +195,7 @@ class McpCheck(unittest.TestCase):
         self.write("Чисто")
         main, own, foreign, unknown, empty = self.ask(
             {}, dict(projectName="Расширение", modulePath=inner), dict(modulePath=inner),
-            dict(projectName="Нет"), dict(modulePath=self.other))
+            dict(projectName="Нет"), dict(modulePath="Catalogs/Товары/Ext/ObjectModule.bsl"))
         self.assertEqual((self.codes(main), self.codes(own)), ([], ["ОШИБКА"]))
         self.assertIn("error", foreign)
         self.assertIn("Расширение", unknown["error"])

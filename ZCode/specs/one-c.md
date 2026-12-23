@@ -527,6 +527,8 @@ A scan captures its target projects at launch (all available editable projects f
 
 The local reader accepts versioned publishDiagnostics from BSL Analyzer by default. Only use pull diagnostics if the server advertises a provider. Request a full report on opening a module, when the server becomes ready and after a pause in typing. The renderer owns the transient Problems view. A model change invalidates its diagnostics immediately. Accept a reply only for the same live model and revision. Show the server severity, message, code and UTF-16 range using native Monaco markers.
 
+MCP `check_module` asks the same analyzer about the saved file (`checkFile` with `saved`). An open tab with the same text is checked in place, a tab with another text is a draft: refuse and leave it alone. Any state other than `checked` means the module was not checked.
+
     Monaco revision → reader → didOpen/didChange → versioned publishDiagnostics or negotiated pull
     matching response → Problems and markers → click → module and location
     explicit project scan → exported BSL files → temporary LSP open / report / close
