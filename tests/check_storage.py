@@ -16,7 +16,7 @@ from storage import project_data, workspace_scope, temporary_directory, process_
 
 
 with tempfile.TemporaryDirectory() as temp:
-    base = Path(temp)
+    base = Path(temp).resolve()
     root = base / "Выгрузка"
     root.mkdir()
     xml = root / "Configuration.xml"
@@ -155,9 +155,11 @@ with tempfile.TemporaryDirectory() as temp:
 # Pass a directory on another volume to exercise publication across drives.
 with tempfile.TemporaryDirectory(dir=sys.argv[1] if len(sys.argv) > 1 else None) as external, \
         tempfile.TemporaryDirectory() as temp:
-    area = Path(temp) / "Workspace"
+    base = Path(temp).resolve()
+    area = base / "Workspace"
     area.mkdir()
-    src = Path(external) / "РасширениеПроекта"
+    external = Path(external).resolve()
+    src = external / "РасширениеПроекта"
     src.mkdir()
     cfg = (b"<MetaDataObject><Configuration><Properties><Name>Test</Name>"
            b"<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"
@@ -167,7 +169,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1] if len(sys.argv) > 1 else None)
         folder = src / ".build/BetterTools" / sub
         folder.mkdir(parents=True)
         (folder / "Configuration.xml").write_bytes(cfg)
-    ws = Workspace(Dump(area), Path(temp) / "profile/workspaces/test.json")
+    ws = Workspace(Dump(area), base / "profile/workspaces/test.json")
     try:
         ws.change(dict(op="project", path=str(src), kind="extension", revision=0))
         data = project_data(src, ws)
@@ -186,7 +188,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1] if len(sys.argv) > 1 else None)
             assert (src / "test.txt").read_bytes() == b"changed"
             commit({src / "Configuration.xml": (cfg, cfg + b"\n")}, "mytest")
             assert (data / "merge/mytest/Configuration.xml").read_bytes() == cfg
-        repo = Path(external) / "local"
+        repo = external / "local"
         execute(ws, dict(op="connect", project="main", revision=1, token=str(uuid4()), confirm=True,
                          root=str(repo), mode="new", folder="cfe/Test", source=str(src)))
         assert not src.exists() and (repo / "cfe/Test/Configuration.xml").read_bytes() == cfg + b"\n"
