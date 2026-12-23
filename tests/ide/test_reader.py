@@ -206,6 +206,27 @@ class Reader(unittest.TestCase):
         finally:
             client.close()
 
+    def test_saved_attribute_precedes_sections_and_forms_after_draft_edits(self):
+        key = name()
+        rel = self.api("create", dict(revision=self.api("metadata")["revision"], name=key,
+                                      kind="Catalog"))["item"]["path"]
+        path = self.root / rel
+        existing = (b'<ChildObjects><TabularSection uuid="lines"><Properties><Name>Lines</Name></Properties>'
+                    b'<ChildObjects/></TabularSection><Form>List</Form></ChildObjects>')
+        raw = path.read_bytes().replace(b"<ChildObjects/>", existing)
+        path.write_bytes(raw)
+        body = dict(path=rel, revision=app.revision(raw), changes={}, structure=dict(add=[
+            dict(kind="Attribute", name="Field", parent="0.0", type="boolean"),
+        ]))
+        doc = app.save(self.workspace.dumps["main"], body, True)
+        field = next(n for n in doc["nodes"] if n["kind"] == "Attribute")
+        prop = next(p for p in field["props"] if p["key"] == "Comment")
+        body["changes"][prop["id"]] = "Field comment"
+        app.save(self.workspace.dumps["main"], body)
+        children = metadata.xml(path)[0].find("ChildObjects")
+        self.assertEqual([c.tag for c in children], ["Attribute", "TabularSection", "Form"])
+        self.assertEqual(children[0].findtext("Properties/Comment"), "Field comment")
+
     def test_creation_order_and_stale_revision(self):
         schema = self.api("metadata")
         self.assertEqual(set(schema["folders"].values()), set(creation.KINDS))

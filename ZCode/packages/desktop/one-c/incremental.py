@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from form_resources import picture_paths, safe_file, valid_form
+from merge_support import RULES, edited_delivery
 from metadata import xml
 from module_slots import ROOT_MODULES, SLOTS
 from object_kinds import LABELS, object_path, plural
@@ -275,7 +276,19 @@ class VersionIndex:
         forms = self.expand_forms(root, added, changed, current, plan) if added or changed else set()
         if isinstance(forms, FullPlan):
             return forms
-        plan.files = sorted(added | changed | forms)
+        selected = added | changed | forms
+        if RULES in changed:
+            # 1С 按旧锁检查单独的对象。把根和规则放在同一份清单中，供应商 CF 只作为依赖。
+            delivery = edited_delivery(root, previous, current)
+            rules = [uid for uid, (name, _) in self.rows.items()
+                     if self.configuration and name == self.configuration[1] + ".ParentConfigurations"]
+            if not delivery or len(rules) != 1 or "Configuration.xml" not in previous:
+                return FullPlan("не подтверждены правила или поставка " + RULES)
+            plan.existing.update((self.configuration[0], rules[0]))
+            plan.dependencies.add(delivery)
+            changed.remove(RULES)
+            selected.add("Configuration.xml")
+        plan.files = sorted(selected)
         if len(subprocess.list2cmdline(plan.files)) > 24000:
             return FullPlan("список файлов превышает лимит в 24 000 символов")
         # 1С 部分加载根模块时也会更新配置本身的版本，不能误判为其他对象被修改。
@@ -338,8 +351,14 @@ class VersionIndex:
         for key in self.differences(result) - new_ids:
             if key in result.rows:
                 name = result.rows[key][0]
-                if key in plan.existing and self.rows[key][0] == name:
-                    continue
+                if key in self.rows and self.rows[key][0] == name:
+                    if key in plan.existing:
+                        continue
+                    # 连同配置根导入时，平台也会重新生成所附表单和模板描述的版本。
+                    parts = name.split(".")
+                    if (RULES in plan.files and len(parts) == 4 and parts[2] in ("Form", "Template")
+                            and object_path(*parts[:2])[:-4] + "/" + object_path(*parts[2:]) in plan.dependencies):
+                        continue
                 if key not in self.rows and (key in plan.added or name.rpartition(".")[0] in added
                                              or ".".join(name.split(".")[:2]) in added):
                     continue

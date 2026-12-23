@@ -18,6 +18,9 @@ from incremental import VersionIndex, zip_steps
 from incoming import selected_files, selection
 from infobase_sync import Update
 from metadata_merge import Comparison
+from merge_support import RULES
+from metadata import Support
+from storage import project_data
 from platform1c import Platform, batch
 from platform_execution import DesignerAgent, DesignerBatch, IbcmdBatch, IbsrvAgent, current_execution
 from platform_session import PlatformSession, WorkspaceConnection, session_scope
@@ -1007,6 +1010,62 @@ class Incremental(unittest.TestCase):
             self.assertIsNone(self.index.partial(self.root, previous, current))
         self.assertIsNone(self.index.partial(self.root, previous, {}))
         self.assertIsNone(self.index.partial(self.root, previous, {**previous, MODULE: "new"}))
+
+    def test_support_change_includes_root_and_stages_supplier_and_forms(self):
+        uid = "11111111-1111-1111-1111-111111111111"
+        original = (f'{{6,0,1,{uid},0,{uid},"1.0","Поставщик","Пример",1,0,0,{uid},{uid},'
+                    '0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}').encode()
+        rules = Support(original)
+        backup = project_data(self.root) / "support" / (rules.revision + ".bin")
+        backup.parent.mkdir(parents=True)
+        backup.write_bytes(original)
+        form = "Catalogs/Тест/Forms/Список.xml"
+        supplier = "Ext/ParentConfigurations/Пример.cf"
+        owner = XML.replace("</ChildObjects>", "<Form>Список</Form></ChildObjects>").replace("Поле", "Новое")
+        cfg = '<Metadata name="Configuration.Демо" id="cfg" configVersion="1"/>'
+        support = '<Metadata name="Configuration.Демо.ParentConfigurations" id="rules" configVersion="2"/>'
+        linked = '<Metadata name="Catalog.Тест.Form.Список" id="form" configVersion="3"/>'
+        index = VersionIndex(INDEX.replace("</ConfigVersions>", cfg + support + linked + "</ConfigVersions>"))
+        files = {}
+        for path, raw in [(RULES, original), (supplier, b"cf"), (form, b"form"), (DESCRIPTOR, owner.encode()),
+                          ("Configuration.xml", b"root"), (MODULE, b"unchanged")]:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_bytes(raw)
+            files[path] = sha256(raw).hexdigest()
+        previous = {**files, DESCRIPTOR: "old"}
+        for mode in (1, 2):
+            data = rules.rewrite({uid: mode})
+            (self.root / RULES).write_bytes(data)
+            files[RULES] = sha256(data).hexdigest()
+            plan = index.partial(self.root, previous, files)
+            self.assertEqual(set(plan.files), {RULES, DESCRIPTOR, "Configuration.xml"})
+            self.assertEqual(plan.dependencies, {supplier, form})
+            self.assertEqual(plan.existing, {"cfg", "rules", "object"})
+            only = index.partial(self.root, {**previous, DESCRIPTOR: files[DESCRIPTOR]}, files)
+            self.assertEqual(set(only.files), {RULES, "Configuration.xml"})
+            self.assertEqual(only.dependencies, {supplier})
+            archive = self.folder / f"support-{mode}.zip"
+            steps = zip_steps(self.root, "", "Test", plan, files, True, archive, self.activity)
+            self.assertEqual(steps[0][1][-3:], plan.files)
+            with ZipFile(archive) as package:
+                self.assertEqual(set(package.namelist()), set(files) - {MODULE})
+            result = VersionIndex(index.text.replace('configVersion="3"', 'configVersion="4"'))
+            index.verify_partial(plan, result)
+            with self.assertRaises(ValueError):
+                index.verify_partial(only, result)
+            with self.assertRaises(ValueError):
+                index.verify_partial(plan, VersionIndex(index.text.replace("v2", "v3")))
+        self.assertIsNone(self.index.partial(self.root, previous, files))
+        self.assertIsNone(index.partial(self.root, previous, {**files, supplier: "other"}))
+        self.assertIsNone(index.partial(self.root, previous, {**files, "Configuration.xml": "other"}))
+        for bad in [b"bad", data.replace(b"1.0", b"2.0"), data.replace(b"6,0,1", b"6,1,1")]:
+            (self.root / RULES).write_bytes(bad)
+            self.assertIsNone(index.partial(self.root, previous, {**files, RULES: sha256(bad).hexdigest()}))
+        (self.root / RULES).write_bytes(data)
+        backup.write_bytes(b"wrong")
+        self.assertIsNone(index.partial(self.root, previous, files))
+        backup.unlink()
+        self.assertIsNone(index.partial(self.root, previous, files))
 
     def test_full_zip_preserves_attached_delivery(self):
         delivery = "Ext/ParentConfigurations/Пример.cf"

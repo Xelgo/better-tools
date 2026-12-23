@@ -9,7 +9,7 @@ import attribute_removal
 import filter_criterion
 from data_types import ENUM_NAMES, FORM_GROUPS, FORM_NAMES, GROUPS, PRIMITIVES, REFS, adopted_description, description as typed
 from designer_xml import ext_xml, formatted, namespaces
-from metadata import NAME as NAME, TYPE_NAMES, validate_name
+from metadata import NAME as NAME, TYPE_NAMES, indexed, validate_name
 from module_slots import SLOTS
 from object_kinds import KINDS
 from xml_profiles import PROFILES, VERSIONS, active
@@ -22,7 +22,7 @@ from uuid import NAMESPACE_OID, uuid4, uuid5
 from xml.sax.saxutils import escape
 
 from metadata import GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
-from properties import _spans, inspect_xml, patch_xml
+from properties import _apply_order, _spans, inspect_xml, patch_xml
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
 REFERENCE = "Object Ref Selection List Manager"
@@ -634,6 +634,23 @@ def patch_type_state(raw, root, ref, mode, updates):
                 updates[f"{path}.{i}"] = state
             return raw
     return insert(raw, path, formatted(state, path.count(".") + 1), container="InternalInfo") if state else raw
+
+
+def attribute_order(raw, draft):
+    # 预览和属性修改使用位置 ID。最后才按 1С 的顺序把新增属性移到表格部分和表单前。
+    if not any(isinstance(item, dict) and item.get("kind") == "Attribute" and item.get("parent") == "0.0"
+               for item in draft.get("add", [])):
+        return raw
+    owner = xml(raw)[0]
+    if owner.tag not in SECTIONS:
+        return raw
+    children = list(indexed(owner, "0.0", "ChildObjects"))
+    slots = [ref for _, ref in children]
+    ordered = [ref for _, ref in sorted(children, key=lambda pair: pair[0].tag != "Attribute")]
+    moves = {src: dst for src, dst in zip(ordered, slots) if src != dst}
+    if not moves:
+        return raw
+    return _apply_order(raw, [{"id": ref, "orderGroup": "ChildObjects"} for ref in moves], moves)
 
 
 def project_fields(dump, raw, draft, data, mode, rel):

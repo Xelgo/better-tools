@@ -536,6 +536,8 @@ def save(dump, body, preview=False):
     else:
         updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
                                                   data, mode, removals)
+        if isinstance(body.get("structure"), dict):
+            updated = creation.attribute_order(updated, body["structure"])
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated)
     if method_lines:

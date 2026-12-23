@@ -1,11 +1,14 @@
 """Support for an export obtained by Platform. Folder and Git comparisons never use it."""
 
+import csv
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
 from metadata import Dump, GENERAL, LABELS, Support
+from storage import checked, project_data
 
 RULES = "Ext/ParentConfigurations.bin"
 MODES = ("Не редактируется", "Редактируется с поддержкой", "Без поддержки")
@@ -32,6 +35,29 @@ def changed_modes(local, incoming):
         if rule and rule[1] == delivery and delivery != 2 and rule[0] != mode:
             changes[uid] = rule[0]
     return changes
+
+
+def edited_delivery(root, previous, current):
+    """Prove that replaying the editor's mode changes produces the entire new file."""
+    digest = previous.get(RULES)
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        return None
+    try:
+        raw = checked(project_data(root) / "support" / (digest + ".bin")).read_bytes()
+        if not matches_snapshot(raw, previous):
+            return None
+        before = Support(raw)
+        after = Support(checked(root / RULES).read_bytes())
+        if (after.file_state != "Normal" or after.store_mode != "File" or not after.name.isidentifier()
+                or after.revision != current[RULES]):
+            return None
+        delivery = f"Ext/ParentConfigurations/{after.name}.cf"
+        if delivery not in previous or previous[delivery] != current.get(delivery):
+            return None
+        modes = changed_modes(before, after)
+        return delivery if modes and before.rewrite(modes) == after.raw else None
+    except (OSError, ValueError, csv.Error):
+        return None
 
 
 @dataclass

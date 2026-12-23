@@ -318,6 +318,10 @@ after preflight for all targets. Existing independently versioned modules and to
 with unchanged object identity and child membership may use partial ZIPs. A new top-level object
 requires its registration in Configuration.xml, descriptor and new files under its own directory.
 Verify added UUIDs and names against the returned index before advancing the snapshot.
+For verified support mode edits, VersionIndex includes the root and ParentConfigurations in the
+same partial import as the owner. Match the editor backup against the snapshot digest and replay
+only user modes. Stage the unchanged supplier CF and linked descriptors as dependencies. Account
+for their descriptor versions during verification. Keep the full path for unverified deliveries.
 Partial updates include changed or newly added root application, session and external connection
 modules under Ext. Match the indexed configuration name, allow its version to change and verify
 new module names in the returned index. Other changed projects use full ZIPs. Show the reason
