@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -160,6 +161,126 @@ class ModulePanel(Browser):
         with self.session(width=1100) as page:
             page.click("#perspective button[value=debug]")
             self.shown(page, COMMON)
+
+
+class CommonModuleTree(Browser):
+    def setUp(self):
+        super().setUp()
+        # Designer omits the file of an empty module.
+        write(self.root, "CommonModules/Пустой.xml", descriptor("CommonModule", "Пустой", "", "<Server>true</Server>"))
+        self.register(self.root, "<CommonModule>Пустой</CommonModule>")
+
+    def register(self, root, text):
+        file = root / "Configuration.xml"
+        file.write_text(file.read_text("utf-8-sig").replace("<ChildObjects>", "<ChildObjects>" + text, 1), "utf-8-sig")
+
+    def row(self, page, label):
+        return page.locator("#tree .row").filter(has=page.get_by_text(label, exact=True))
+
+    def leaf(self, page, label):
+        row = self.row(page, label)
+        expect(row).to_have_count(1)
+        expect(row).to_have_class("row selected ")
+        self.assertIsNone(row.get_attribute("aria-expanded"))
+        expect(row.locator(".arrow svg")).to_have_count(0)
+        expect(self.row(page, "Модуль")).to_have_count(0)
+
+    def opened(self, page, name):
+        page.wait_for_function("path => active?.ready && active.path === path && active.mode === 'bsl'",
+                               arg=f"CommonModules/{name}/Ext/Module.bsl")
+        self.leaf(page, name)
+
+    def menu(self, page, label):
+        self.row(page, label).click(button="right")
+        return page.locator("#context")
+
+    def test_row_opens_code(self):
+        with self.session() as page:
+            page.locator("#collapse").click()
+            for group in ("src", "Общие", "Общие модули"):
+                row = self.row(page, group).first
+                if row.get_attribute("aria-expanded") == "false":
+                    row.locator(".arrow").click()
+            row = self.row(page, "Пустой")
+            expect(row).to_be_visible()
+            self.assertIsNone(row.get_attribute("aria-expanded"))
+            row.click()
+            self.opened(page, "Пустой")
+            self.assertEqual(page.evaluate("active.model.getValue()"), "")
+            page.locator("#tree").focus()
+            page.keyboard.press("ArrowDown")
+            self.leaf(page, "ОбщегоНазначения")
+            page.keyboard.press("Enter")
+            self.opened(page, "ОбщегоНазначения")
+            # The arrow place of the row opens the code as well.
+            row = self.row(page, "ЗаполнениеДокументов")
+            row.click(position={"x": row.locator(".arrow").evaluate("e => e.offsetLeft - e.parentElement.offsetLeft + 3"),
+                                "y": 13})
+            self.opened(page, "ЗаполнениеДокументов")
+            page.locator("#tree").focus()
+            page.keyboard.press("ArrowLeft")
+            expect(self.row(page, "Общие модули")).to_have_class("row selected ")
+
+    def test_locate_search_and_menu(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.locator("#collapse").click()
+            expect(self.row(page, "ОбщегоНазначения")).to_have_count(0)
+            page.click("#locate")
+            self.leaf(page, "ОбщегоНазначения")
+            page.fill("#filter", "ЗаполнениеДок")
+            page.press("#filter", "Enter")
+            self.opened(page, "ЗаполнениеДокументов")
+            expect(self.row(page, "Пустой")).to_have_count(0)
+            page.click("#clear")
+            menu = self.menu(page, "Пустой")
+            expect(menu.locator("button")).to_have_text(
+                ["Создать объект…", "Удалить объект…", "Свойства", "Модуль", "Исходный XML"])
+            menu.get_by_text("Свойства", exact=True).click()
+            page.wait_for_function("active?.ready && active.mode === 'object'")
+            self.leaf(page, "Пустой")
+            self.menu(page, "Пустой").get_by_text("Модуль", exact=True).click()
+            self.opened(page, "Пустой")
+            # The opened module and its row are one object for the keyboard.
+            page.locator("#tree").focus()
+            page.keyboard.press("Delete")
+            expect(page.locator("dialog[open]")).to_contain_text("Пустой")
+
+    def test_pinned_module_is_restored(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            tab = page.locator("#tabs .tab").filter(has_text="ОбщегоНазначения")
+            with page.expect_response(lambda r: r.url.endswith("/api/pins") and r.request.method == "POST"):
+                tab.get_by_role("button", name="Закрепить").click()
+        with self.session() as page:
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+            page.click("#locate")
+            self.leaf(page, "ОбщегоНазначения")
+
+    def test_extension_module(self):
+        extension = self.folder / "Дополнение"
+        write(extension, "Configuration.xml", descriptor(
+            "Configuration", "Дополнение", "<CommonModule>Свой</CommonModule>",
+            "<ObjectBelonging>Adopted</ObjectBelonging><NamePrefix>Доп_</NamePrefix>"
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(extension, "CommonModules/Свой.xml", descriptor("CommonModule", "Свой", "", "<Server>true</Server>"))
+        write(extension, "CommonModules/Свой/Ext/Module.bsl", "Процедура Проба() Экспорт\nКонецПроцедуры\n")
+        with self.session() as page:
+            workspace = page.request.get(page.url + "api/workspace").json()
+            response = page.request.post(
+                page.url + "api/workspace", headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"},
+                data=dict(op="project", path=str(extension), revision=workspace["revision"], kind="extension", owner="main"))
+            self.assertTrue(response.ok, response.text())
+            path = "@" + response.json()["projects"][-1]["id"] + "/CommonModules/Свой/Ext/Module.bsl"
+            page.reload()
+            page.wait_for_selector("#tree .row")
+            page.evaluate("path => window.openReference(path)", path)
+            page.wait_for_function("path => active?.ready && active.path === path", arg=path)
+            self.leaf(page, "Свой")
+            open_module(page, COMMON)
+            expect(self.menu(page, "ОбщегоНазначения").locator("button")).to_have_text([
+                "Создать объект…", re.compile("^Добавить в расширение"), "Добавить модуль в расширение",
+                "Удалить объект…", "Свойства", "Модуль", "Исходный XML"])
 
 
 if __name__ == "__main__":

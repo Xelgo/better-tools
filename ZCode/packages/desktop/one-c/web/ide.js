@@ -19,7 +19,8 @@ async function api(op, path = "") {
 const treeSearch = createTreeSearch();
 const { link } = treeSearch;
 const branch = (n) =>
-  !!(n.children?.some(c => !isObjectModule(c)) || (n.kind!=="Configuration" && n.path && !n.children && !documentKinds.includes(n.kind)));
+  !!(n.children?.some(c => !isInlineModule(c)) ||
+    (!["Configuration", "CommonModule"].includes(n.kind) && n.path && !n.children && !documentKinds.includes(n.kind)));
 const isForm = (n) => ["Form", "CommonForm"].includes(n.kind);
 function pathOf(n) {
   const chain = [];
@@ -45,7 +46,7 @@ function paint() {
   const q = treeSearch.query;
   rows = [];
   function append(n, depth, match) {
-    if (isObjectModule(n)) return;
+    if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
