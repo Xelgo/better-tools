@@ -40,6 +40,7 @@ import attribute_removal
 import object_removal
 import module_methods
 import module_slots
+import usages
 import subscriptions
 import standalone
 from projects import Workspace, qualify
@@ -49,6 +50,7 @@ from storage import (checked, project_data, publication_dir, publish_new, root_k
 import syntax_help
 from platform1c import choose_path
 from properties import inspect_xml
+from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
@@ -145,7 +147,7 @@ def write_pins(workspace, records):
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
-    optional = {'visible'} if nested else {'visible', 'perspectives'}
+    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives'}
     if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
             or type(data['version']) is not int or data['version'] not in (1, 2)):
         raise ValueError('Неизвестный формат расположения панелей')
@@ -172,6 +174,8 @@ def validate_layout(data, nested=False):
     if not isinstance(visible, list) or len(visible) > 128 or any(
             not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) for key in visible):
         raise ValueError('Неверная видимость панелей')
+    if type(data.get('inspector', True)) is not bool:
+        raise ValueError('Неверная видимость структуры модуля')
     if not nested:
         perspectives = data.get('perspectives', {})
         if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:
@@ -643,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -720,6 +724,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
                     raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit))
+                return
+            if self.path == '/api/usages':
+                self.reply(usages.request(workspace, body))
                 return
             if self.path == '/api/syntax-help':
                 self.reply(syntax_help.request(workspace.platform, body))
@@ -832,7 +839,21 @@ class Handler(BaseHTTPRequestHandler):
                     token = params.get('token', [''])[0]
                     changes = guard.changes(after, token) if guard else dict(
                         polling=True, revision=0, token='', paths=[], roots=[])
-                    self.reply(dict(changes, platformRunning=self.server.workspace.busy()))
+                    bases = self.server.workspace.base_status
+                    self.reply(dict(changes, platformRunning=self.server.workspace.busy(),
+                                    baseStatus=bases.revision if bases else 0))
+                    return
+                if path == '/api/base-status':
+                    bases = self.server.workspace.base_status
+                    self.reply(bases.view() if bases else dict(revision=0, bases=[]))
+                    return
+                if path == '/api/base-status/changes':
+                    bases = self.server.workspace.base_status
+                    params = {key: values[0] for key, values in parse_qs(url.query).items()}
+                    self.reply(bases.changes(
+                        params.get('id'), params.get('group'), params.get('version'), params.get('kind', ''),
+                        params.get('object', ''), int(params.get('offset', 0)), int(params.get('limit', PAGE)),
+                    ) if bases else dict(outdated=True))
                     return
                 if path == '/api/events':
                     after = int(parse_qs(url.query).get('after', ['0'])[0])
@@ -908,6 +929,8 @@ class Handler(BaseHTTPRequestHandler):
 class WorkspaceServer(ThreadingHTTPServer):
     # Windows 的 SO_REUSEADDR 允许第二个进程抢占正在监听的端口。
     allow_reuse_address = os.name != "nt"
+    # Страница открывает много коротких соединений. При полной очереди Windows сразу отказывает браузеру.
+    request_queue_size = 128
 
 
 def run(root,port=None,stdio_parent=False,electron_bsl=False):

@@ -1,5 +1,6 @@
 """One LSP client per project, over Electron channels or standalone stdio."""
 from concurrent.futures import Future
+from hashlib import sha256
 from pathlib import Path
 import json
 import os
@@ -432,6 +433,29 @@ class LanguageServer:
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
                                 quickFix=self._key(d) in fixes) for d in items])
 
+    def _check_file(self, uri, rel, path, saved=False):
+        """Report on the file. A tab with the same text is checked in place for MCP, a draft is never touched."""
+        def lines(value):
+            return value.replace('\r\n', '\n').replace('\r', '\n')
+
+        version, draft = self.versions.get(uri, (0, None))
+        if version and not saved:
+            return dict(open=True)
+        raw = path.read_bytes()
+        text = lines(raw.decode('utf-8-sig'))
+        if version:
+            if lines(draft) != text:
+                return dict(open=True)
+            # The last report may be older than the changes in other modules.
+            text = draft
+            self.versions[uri] = version, None
+        self._sync(uri, text)
+        try:
+            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest())
+        finally:
+            if not version:
+                self._close_document(uri)
+
     def assist(self, body):
         action = body['action']
         if action == 'status':
@@ -462,15 +486,14 @@ class LanguageServer:
                 self._close_document(uri)
                 return {}
             if action == 'checkFile':
-                # 临时打开磁盘文件，绝不覆盖活动草稿。
-                if uri in self.versions:
-                    return dict(open=True)
-                text=path.read_text(encoding='utf-8-sig')
-                self._sync(uri, text)
+                if not body.get('saved'):
+                    return self._check_file(uri, body['path'], path)
+                if not path.is_file():
+                    raise ValueError('У модуля ещё нет файла, проверять нечего')
                 try:
-                    return self._diagnose(uri,body['path'],text)
-                finally:
-                    self._close_document(uri)
+                    return self._check_file(uri, body['path'], path, True)
+                except (RuntimeError, OSError):
+                    return dict(state='failed')
             text = body['text']
             if not isinstance(text,str):
                 raise ValueError('Неверный текст модуля')

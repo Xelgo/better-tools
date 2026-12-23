@@ -236,6 +236,7 @@ TYPE_NAMES = dict(string='Строка', decimal='Число', boolean='Буле
     DocumentObject='ДокументОбъект', CatalogObject='СправочникОбъект', FormattedString='ФорматированнаяСтрока',
     ValueListType='СписокЗначений', ValueTable='ТаблицаЗначений', ValueTree='ДеревоЗначений',
     DynamicList='ДинамическийСписок', DataProcessorObject='ОбработкаОбъект', ReportObject='ОтчетОбъект',
+    ExternalDataProcessorObject='ВнешняяОбработкаОбъект', ExternalReportObject='ВнешнийОтчетОбъект',
     Date='Дата', Time='Время', DateTime='Дата и время', CatalogRef='СправочникСсылка',
     DocumentRef='ДокументСсылка', EnumRef='ПеречислениеСсылка', DefinedType='ОпределяемыйТип',
     ChartOfAccountsRef='ПланСчетовСсылка', ChartOfCalculationTypesRef='ПланВидовРасчётаСсылка',
@@ -603,12 +604,13 @@ class Dump:
                 path=known.get(key.casefold())
                 if path:
                     paths.add(path)
+            own=sorted(paths)
             for child in definition.findall('ChildObjects/Subsystem'):
                 member=(child.text or '').strip()
                 if member:
                     nested=rel[:-4]+'/'+object_path('Subsystem',member)
                     paths.update(collect(nested,f'{name}.{member}'))
-            result.append(dict(name=name,paths=sorted(paths)))
+            result.append(dict(name=name,paths=sorted(paths),ownPaths=own))
             return paths
 
         for key,rel in objects.items():

@@ -1,0 +1,303 @@
+"""The module structure panel keeps its own setting, and common modules are leaves of the metadata tree."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+from check_forms import descriptor, expect, sync_playwright, write
+from clean_dump import CATALOG, DOCUMENT, FORM, dump, open_module
+
+COMMON = "CommonModules/ОбщегоНазначения/Ext/Module.bsl"
+MANAGER = f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl"
+
+
+class Browser(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.root = dump(self.folder / "src")
+
+    @contextmanager
+    def session(self, width=1500):
+        """Start the reader and a clean page. The next session sees what this one has saved."""
+        reader = subprocess.Popen(
+            [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
+            stdout=subprocess.PIPE, text=True, cwd=ROOT,
+            env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
+        page = self.browser.new_page(viewport={"width": width, "height": 900})
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.set_default_timeout(8000)
+        try:
+            page.goto(reader.stdout.readline().strip())
+            page.wait_for_function("() => typeof active === 'object' && active?.ready")
+            yield page
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+            reader.terminate()
+            reader.wait()
+            reader.stdout.close()
+
+    def layout(self, page, **body):
+        url = page.url + "api/layout"
+        if not body:
+            return page.request.get(url).json()
+        return page.request.post(url, data=body, headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"})
+
+    def open_form(self, page):
+        page.locator("#tabs .tab").filter(has_text=FORM).first.click()
+        page.wait_for_function("active?.mode === 'form' && active.ready")
+        expect(page.locator("#inspector")).to_be_hidden()
+
+    def saved(self, page, visible, perspective=None):
+        """Wait until the layout on disk has the current visibility of the inspector."""
+        for _ in range(80):
+            layout = self.layout(page)
+            if perspective:
+                layout = layout["perspectives"][perspective]
+            if ("inspector" in layout["visible"]) == visible:
+                return
+            page.wait_for_timeout(50)
+        self.fail("The layout is not saved")
+
+
+class ModulePanel(Browser):
+    def shown(self, page, path):
+        open_module(page, path)
+        expect(page.locator("#inspector")).to_be_visible()
+        expect(page.locator("#panelTitle")).to_have_text("Структура модуля")
+
+    def closed(self, page, path):
+        open_module(page, path)
+        expect(page.locator("#inspector")).to_be_hidden()
+
+    def test_layout_saved_on_form_keeps_panel(self):
+        with self.session() as page:
+            self.shown(page, COMMON)
+            self.open_form(page)
+            self.saved(page, False)
+        with self.session() as page:
+            palette = page.locator("#palette")
+            self.shown(page, COMMON)
+            palette.get_by_text("ТекущаяДатаПользователя", exact=True).click()
+            self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 6)
+            self.shown(page, MANAGER)
+            palette.get_by_text("ЭтоЦифра", exact=True).click()
+            self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 5)
+            self.assertTrue(page.evaluate("editor.hasTextFocus()"))
+
+    def test_closing_survives_restart_and_other_tabs(self):
+        for close in (lambda page: page.keyboard.press("F4"), lambda page: page.click("#closePanel"),
+                      lambda page: page.click("#panelToggle")):
+            with self.session() as page:
+                self.shown(page, COMMON)
+                close(page)
+                expect(page.locator("#inspector")).to_be_hidden()
+                # An object shows its properties, a form hides them. Neither is a choice for modules.
+                page.evaluate("path => window.openReference(path)", f"Documents/{DOCUMENT}.xml")
+                expect(page.locator("#inspector")).to_be_visible()
+                self.closed(page, MANAGER)
+                self.open_form(page)
+                page.keyboard.press("F4")
+                expect(page.locator("#inspector")).to_be_visible()
+                self.saved(page, True)
+            with self.session() as page:
+                self.closed(page, COMMON)
+                self.closed(page, MANAGER)
+                page.keyboard.press("F4")
+                expect(page.locator("#inspector")).to_be_visible()
+                self.open_form(page)
+                self.saved(page, False)
+            with self.session() as page:
+                self.shown(page, MANAGER)
+
+    def test_old_layout_shows_panel(self):
+        with self.session() as page:
+            self.shown(page, COMMON)
+            page.keyboard.press("F4")
+            self.saved(page, False)
+            old = self.layout(page)
+            self.assertIs(old["inspector"], False)
+            self.assertEqual(self.layout(page, **{**old, "inspector": 1}).status, 400)
+            for item in (old, *old["perspectives"].values()):
+                del item["inspector"]
+            self.assertTrue(self.layout(page, **old).ok)
+            self.assertNotIn("inspector", self.layout(page))
+        with self.session() as page:
+            self.shown(page, COMMON)
+            self.shown(page, MANAGER)
+
+    def test_narrow_window_and_perspectives(self):
+        with self.session(width=1100) as page:
+            self.shown(page, COMMON)
+            self.open_form(page)
+            page.click("#perspective button[value=debug]")
+            self.closed(page, MANAGER)
+            page.click("#perspective button[value=development]")
+            expect(page.locator("#inspector")).to_be_visible()
+            expect(page.locator("#palette")).to_contain_text("ЭтоЦифра")
+            # The debugger has its own choice.
+            page.click("#perspective button[value=debug]")
+            page.keyboard.press("F4")
+            expect(page.locator("#inspector")).to_be_visible()
+            self.open_form(page)
+            self.saved(page, False, "debug")
+        with self.session(width=1100) as page:
+            page.click("#perspective button[value=debug]")
+            self.shown(page, COMMON)
+
+    def test_closing_after_return_from_debugger_is_saved(self):
+        with self.session() as page:
+            self.open_form(page)
+            page.click("#perspective button[value=debug]")
+            self.closed(page, COMMON)
+            page.click("#perspective button[value=development]")
+            expect(page.locator("#inspector")).to_be_visible()
+            page.keyboard.press("F4")
+            expect(page.locator("#inspector")).to_be_hidden()
+            for _ in range(80):
+                if self.layout(page)["inspector"] is False:
+                    break
+                page.wait_for_timeout(50)
+        with self.session() as page:
+            self.closed(page, COMMON)
+
+
+class CommonModuleTree(Browser):
+    def setUp(self):
+        super().setUp()
+        # Designer omits the file of an empty module.
+        write(self.root, "CommonModules/Пустой.xml", descriptor("CommonModule", "Пустой", "", "<Server>true</Server>"))
+        self.register(self.root, "<CommonModule>Пустой</CommonModule>")
+
+    def register(self, root, text):
+        file = root / "Configuration.xml"
+        file.write_text(file.read_text("utf-8-sig").replace("<ChildObjects>", "<ChildObjects>" + text, 1), "utf-8-sig")
+
+    def row(self, page, label):
+        return page.locator("#tree .row").filter(has=page.get_by_text(label, exact=True))
+
+    def leaf(self, page, label):
+        row = self.row(page, label)
+        expect(row).to_have_count(1)
+        expect(row).to_have_class("row selected ")
+        self.assertIsNone(row.get_attribute("aria-expanded"))
+        expect(row.locator(".arrow svg")).to_have_count(0)
+        expect(self.row(page, "Модуль")).to_have_count(0)
+
+    def opened(self, page, name):
+        page.wait_for_function("path => active?.ready && active.path === path && active.mode === 'bsl'",
+                               arg=f"CommonModules/{name}/Ext/Module.bsl")
+        self.leaf(page, name)
+
+    def menu(self, page, label):
+        self.row(page, label).click(button="right")
+        return page.locator("#context")
+
+    def test_row_opens_code(self):
+        with self.session() as page:
+            page.locator("#collapse").click()
+            for group in ("src", "Общие", "Общие модули"):
+                row = self.row(page, group).first
+                if row.get_attribute("aria-expanded") == "false":
+                    row.locator(".arrow").click()
+            row = self.row(page, "Пустой")
+            expect(row).to_be_visible()
+            self.assertIsNone(row.get_attribute("aria-expanded"))
+            row.click()
+            self.opened(page, "Пустой")
+            self.assertEqual(page.evaluate("active.model.getValue()"), "")
+            page.locator("#tree").focus()
+            page.keyboard.press("ArrowDown")
+            self.leaf(page, "ОбщегоНазначения")
+            page.keyboard.press("Enter")
+            self.opened(page, "ОбщегоНазначения")
+            # The arrow place of the row opens the code as well.
+            row = self.row(page, "ЗаполнениеДокументов")
+            row.click(position={"x": row.locator(".arrow").evaluate("e => e.offsetLeft - e.parentElement.offsetLeft + 3"),
+                                "y": 13})
+            self.opened(page, "ЗаполнениеДокументов")
+            page.locator("#tree").focus()
+            page.keyboard.press("ArrowLeft")
+            expect(self.row(page, "Общие модули")).to_have_class("row selected ")
+
+    def test_locate_search_and_menu(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.locator("#collapse").click()
+            expect(self.row(page, "ОбщегоНазначения")).to_have_count(0)
+            page.click("#locate")
+            self.leaf(page, "ОбщегоНазначения")
+            page.fill("#filter", "ЗаполнениеДок")
+            page.press("#filter", "Enter")
+            self.opened(page, "ЗаполнениеДокументов")
+            expect(self.row(page, "Пустой")).to_have_count(0)
+            page.click("#clear")
+            menu = self.menu(page, "Пустой")
+            expect(menu.locator("button")).to_have_text(
+                ["Создать объект…", "Удалить объект…", "Свойства", "Модуль", "Исходный XML"])
+            menu.get_by_text("Свойства", exact=True).click()
+            page.wait_for_function("active?.ready && active.mode === 'object'")
+            self.leaf(page, "Пустой")
+            self.menu(page, "Пустой").get_by_text("Модуль", exact=True).click()
+            self.opened(page, "Пустой")
+            # The opened module and its row are one object for the keyboard.
+            page.locator("#tree").focus()
+            page.keyboard.press("Delete")
+            expect(page.locator("dialog[open]")).to_contain_text("Пустой")
+
+    def test_pinned_module_is_restored(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            tab = page.locator("#tabs .tab").filter(has_text="ОбщегоНазначения")
+            with page.expect_response(lambda r: r.url.endswith("/api/pins") and r.request.method == "POST"):
+                tab.get_by_role("button", name="Закрепить").click()
+        with self.session() as page:
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+            page.click("#locate")
+            self.leaf(page, "ОбщегоНазначения")
+
+    def test_extension_module(self):
+        extension = self.folder / "Дополнение"
+        write(extension, "Configuration.xml", descriptor(
+            "Configuration", "Дополнение", "<CommonModule>Свой</CommonModule>",
+            "<ObjectBelonging>Adopted</ObjectBelonging><NamePrefix>Доп_</NamePrefix>"
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(extension, "CommonModules/Свой.xml", descriptor("CommonModule", "Свой", "", "<Server>true</Server>"))
+        write(extension, "CommonModules/Свой/Ext/Module.bsl", "Процедура Проба() Экспорт\nКонецПроцедуры\n")
+        with self.session() as page:
+            workspace = page.request.get(page.url + "api/workspace").json()
+            response = page.request.post(
+                page.url + "api/workspace", headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"},
+                data=dict(op="project", path=str(extension), revision=workspace["revision"], kind="extension", owner="main"))
+            self.assertTrue(response.ok, response.text())
+            path = "@" + response.json()["projects"][-1]["id"] + "/CommonModules/Свой/Ext/Module.bsl"
+            page.reload()
+            page.wait_for_selector("#tree .row")
+            page.evaluate("path => window.openReference(path)", path)
+            page.wait_for_function("path => active?.ready && active.path === path", arg=path)
+            self.leaf(page, "Свой")
+            open_module(page, COMMON)
+            expect(self.menu(page, "ОбщегоНазначения").locator("button")).to_have_text([
+                "Создать объект…", re.compile("^Добавить в расширение"), "Добавить модуль в расширение",
+                "Удалить объект…", "Свойства", "Модуль", "Исходный XML"])
+
+
+if __name__ == "__main__":
+    unittest.main()

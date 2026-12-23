@@ -1,0 +1,60 @@
+// Diagnostics of a saved module for MCP. It stays free of the SDK, so tests run it with Node.js alone.
+import { setTimeout as delay } from "node:timers/promises";
+
+const SEVERITIES = ["error", "warning", "info", "hint"];
+const MESSAGES = {
+  missing:
+    "BSL Analyzer не найден или отключён, модуль не проверен. Установите анализатор по руководству Better Tools и перезапустите рабочую область.",
+  starting: "BSL Analyzer запускается и читает конфигурацию, модуль ещё не проверен. Повторите вызов.",
+  failed:
+    "BSL Analyzer не ответил или остановился, модуль не проверен. Если повторный вызов не поможет, перезапустите рабочую область.",
+  unsupported: "Эта версия BSL Analyzer не отдаёт замечания, модуль не проверен.",
+  skipped: "Модуль закрыт правилами поддержки, анализатор его не проверяет.",
+  draft:
+    "Модуль открыт в редакторе с другим текстом: есть несохранённые правки или вкладка ещё не обновилась. Модуль не проверен. Повторите вызов через несколько секунд или попросите сохранить правки.",
+};
+
+export async function checkModule(api, { projectName, modulePath, includeAll, offset, limit, waitSeconds }) {
+  const { projects } = await api("workspace");
+  const named = projects.filter((p) => p.label === projectName);
+  const owner = named.find((p) => p.id === "main") ?? named[0];
+  if (!owner || (owner.id !== "main" && named.length > 1))
+    throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
+  const path = owner.prefix + modulePath;
+  // Without a result there is no total: an agent must not read it as a module without errors.
+  const refuse = (state) => ({ modulePath, project: owner.kind, state, message: MESSAGES[state] ?? MESSAGES.failed });
+
+  const deadline = Date.now() + waitSeconds * 1000;
+  let status = await api("bsl", path, { action: "status" });
+  while (status.state === "starting" && Date.now() < deadline) {
+    await delay(Math.min(250, Math.max(0, deadline - Date.now())));
+    status = await api("bsl", path, { action: "status" });
+  }
+  if (status.state !== "ready") return refuse(status.state);
+
+  const reply = await api("bsl", path, { action: "checkFile", saved: true });
+  if (reply.skipped) return refuse("skipped");
+  if (reply.open) return refuse("draft");
+  if (!reply.items) return refuse(reply.state);
+  const rows = reply.items.map(({ range, severity, code, message }) => ({
+    line: range.start.line + 1,
+    column: range.start.character + 1,
+    severity: SEVERITIES[severity - 1] ?? "error",
+    code: String(code ?? ""),
+    message,
+  }));
+  const shown = rows
+    .filter((row) => includeAll || ["error", "warning"].includes(row.severity))
+    .sort((a, b) => a.line - b.line || a.column - b.column);
+  const end = offset + limit;
+  return {
+    modulePath,
+    project: owner.kind,
+    state: "checked",
+    revision: reply.revision,
+    total: shown.length,
+    hidden: rows.length - shown.length,
+    diagnostics: shown.slice(offset, end),
+    nextOffset: end < shown.length ? end : null,
+  };
+}

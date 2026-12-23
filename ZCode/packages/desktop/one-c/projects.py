@@ -11,6 +11,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from bsl_service import LanguageServer
+from base_status import BaseStatus
 from event_log import EventLog
 import ibcmd_auth
 import ide_settings
@@ -53,7 +54,7 @@ def qualify(value, scope):
                     v.endswith((".xml", ".bsl", "/Ext/Package.bin")) or templates.RESOURCE.fullmatch(v)
                 ):
                     value[k] = scope + v
-                elif k == "paths" and isinstance(v, list):
+                elif k in ("paths", "ownPaths") and isinstance(v, list):
                     value[k] = [scope + s for s in v]
                 elif isinstance(v, (list, dict)) and k != "objectSource":
                     # 主配置与扩展混合的字段树已逐项限定来源，不能再套一层项目路径。
@@ -153,9 +154,10 @@ class Workspace:
         self.main_connection = WorkspaceConnection(self.events, self.connection_extension_paths)
         self.platform = Platform(self.guard, self.events,
                                  on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
-                                 before_update=self.stop_debug_clients)
+                                 before_update=self.stop_debug_clients, on_finish=self.bases_changed)
         self.parallel = []
         self.sources = None
+        self.base_status = None
 
     def platforms(self):
         return [self.platform, *self.parallel]
@@ -209,7 +211,7 @@ class Workspace:
             worker = self.platform
         else:
             worker = owner or Platform(self.guard, self.events, versions=self.platform.versions,
-                                       before_update=self.stop_debug_clients)
+                                       before_update=self.stop_debug_clients, on_finish=self.bases_changed)
         worker.discard_review()
         kept = self.kept_base(app)
         if kept and session_identity(kept) == session_identity(update.base):
@@ -240,7 +242,13 @@ class Workspace:
     @workspace_method
     def start_guard(self):
         self.sources = SourceGuard(self.state["projects"], self.runtime / "sync", self.events,
-                                   threads=self.hash_threads)
+                                   threads=self.hash_threads, on_hashes=self.bases_changed)
+        if not self.base_status:
+            self.base_status = BaseStatus(self)
+
+    def bases_changed(self, project=None, updated=True):
+        if self.base_status:
+            self.base_status.changed(project, updated)
 
     def resolve(self, address):
         scope = ""
@@ -405,7 +413,8 @@ class Workspace:
                 # Keep an open comparison and its decision token intact while saving an external report.
                 worker = next((p for p in self.parallel if not p.sync_app and not p.review), None)
                 if not worker:
-                    worker = Platform(self.guard, self.events, versions=self.platform.versions)
+                    worker = Platform(self.guard, self.events, versions=self.platform.versions,
+                                      on_finish=self.bases_changed)
                     self.parallel.append(worker)
             worker.enqueue_build(Path(project["path"]), base)
             return self.progress()
@@ -444,6 +453,8 @@ class Workspace:
         with self.guard:
             if self.extension_query:
                 self.extension_query[1].stop()
+        if self.base_status:
+            self.base_status.close()
         if self.sources:
             self.sources.close()
         for server in self.languages.values():
@@ -560,6 +571,7 @@ class Workspace:
         if self.sources and watched(previous) != watched(state["projects"]):
             self.sources.close()
             self.start_guard()
+        self.bases_changed()
         self.update_connection(previous_base)
 
     def project_source(self, path, kind, projects, project_label, owner, version=""):

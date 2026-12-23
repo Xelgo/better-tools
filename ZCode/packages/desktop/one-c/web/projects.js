@@ -389,6 +389,7 @@ window.projects = (() => {
   const note = (s) => "<p>" + esc(s) + "</p>";
   const { loginFields, loginControls } = window.createPlatformLogin(field, val, dialog, () => data?.windowsAuthSupported);
   const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
+  const baseStatus = window.createBaseStatus({ modal, note, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
     popup, alertError, modal, note, select, val, change, objects, group, currentProject: () => current,
@@ -603,13 +604,17 @@ window.projects = (() => {
     $("wsLaunch").disabled = !currentApps.length || busy();
     $("wsDebug").disabled = $("wsLaunch").disabled || debugTools.connected();
     const host = $("wsApps");
+    const focused = host.contains(document.activeElement) && document.activeElement;
+    const position = focused && [focused.parentElement.dataset.app, focused.className];
     host.replaceChildren();
     for (const app of currentApps) {
       const b = app.base,
         main = appFor(key) === app;
+      const line = document.createElement("div");
+      line.className = "wsApp";
+      line.dataset.app = app.id;
       const row = document.createElement("button");
       row.innerHTML =
-        icon(b.kind === "file" ? "database" : "server") +
         "<strong>" +
         esc(b.name) +
         "</strong>" +
@@ -620,12 +625,15 @@ window.projects = (() => {
         icon("ellipsis");
       row.title = baseKind(b) + " · " + details(b);
       row.onclick = (e) => (e.target.closest("svg:last-child") ? appMenu(e, app) : row.focus());
-      row.oncontextmenu = (e) => appMenu(e, app);
+      line.oncontextmenu = (e) => appMenu(e, app);
       row.ondblclick = () => launch(app);
       row.onkeydown = (e) => {
         if (e.key === "Enter") appMenu(e, app);
       };
-      host.append(row);
+      line.append(baseStatus.button(app), row);
+      host.append(line);
+      if (position?.[0] === app.id)
+        [...line.children].find((button) => button.className === position[1]).focus({ preventScroll: true });
     }
     if (!currentApps.length)
       host.innerHTML = note(
@@ -737,6 +745,8 @@ window.projects = (() => {
     try {
       const next = await api("progress");
       if (job === previous) progress(next);
+      // Пока идёт операция, опрос исходников приостановлен.
+      await baseStatus.update();
     } catch (error) {
       alertError(error);
     }
@@ -766,6 +776,7 @@ window.projects = (() => {
       showPanel(true, null);
     }
     progress(await api("progress"));
+    await baseStatus.update();
   }
   return {
     init,
@@ -775,6 +786,7 @@ window.projects = (() => {
     post,
     get versions() { return data?.versions || []; },
     progress,
+    updateBaseStatus: baseStatus.update,
     processStarted() {
       if (job && !job.chains?.some(running)) void refreshProgress();
     },

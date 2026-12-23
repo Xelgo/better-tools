@@ -174,7 +174,7 @@ class Reader(unittest.TestCase):
 
     def api(self, route, body=None, expected=200, **query):
         if not hasattr(self, "server"):
-            self.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+            self.server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
             self.server.workspace = self.workspace
             self.server.writer = threading.Lock()
             self.addCleanup(self.server.server_close)

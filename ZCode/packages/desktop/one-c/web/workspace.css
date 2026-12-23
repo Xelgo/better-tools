@@ -426,18 +426,61 @@ footer:has(.error) {
 #subList {
   height: 48vh;
   padding: 0 10px;
+  margin-bottom: 6px;
 }
-#subList label {
+.subRow,
+.subOption {
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
   padding: 5px;
+  border-radius: 4px;
   overflow-wrap: anywhere;
   font-size: var(--control);
 }
-#subList label:hover {
+.subRow {
+  padding-left: calc(2px + var(--depth) * 17px);
+  user-select: none;
+}
+.subRow input,
+.subOption input {
+  flex: none;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.subRow .arrow {
+  flex: none;
+  width: 15px;
+  color: var(--muted);
+}
+.subRow mark {
+  color: inherit;
+  background: var(--color-find-highlight);
+}
+.subOption {
+  margin: 0 10px;
+}
+#subOutside {
+  padding-left: 25px;
+}
+.subOption small {
+  margin-left: auto;
+  font-size: var(--caption);
+  color: var(--muted);
+}
+.subRow:hover,
+.subOption:hover {
   background: var(--hover);
+}
+#subList:focus-visible {
+  outline: none;
+}
+#subList:focus-visible .current {
+  background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 #context {
   position: fixed;
@@ -614,6 +657,10 @@ footer:has(.error) {
   grid-template-columns:minmax(170px,43fr) minmax(96px,17fr) minmax(155px,40fr);
   min-width:421px;
 }
+.attributeList.withSaved .dataRow {
+  grid-template-columns:minmax(130px,38fr) minmax(92px,15fr) minmax(84px,14fr) minmax(126px,33fr);
+  min-width:432px;
+}
 .dataRow>span, .dataRow button span {
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
@@ -633,6 +680,8 @@ footer:has(.error) {
 .dataRow.inheritedField:not(.picked), .dataRow.inheritedField:not(.picked) button {color:var(--muted)}
 .dataRow.inheritedField:not(.picked) svg {color:var(--muted)}
 .dataRow .usage {color:var(--muted)}
+.dataRow .saved {display:flex;align-items:center}
+.dataRow .saved input {margin:0;padding:0;flex:none;width:auto;accent-color:var(--accent)}
 .dataRow button,#outline .elementLine button {
   border:0;
   padding:2px 4px;

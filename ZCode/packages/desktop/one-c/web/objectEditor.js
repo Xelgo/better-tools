@@ -455,6 +455,11 @@ function isObjectModule(n) {
     (["HTTPService", "WebService"].includes(n.parent.kind) && /\/Module\.bsl$/i.test(n.path)));
 }
 
+// The tree shows these modules as their owner: a common module is its code, others open from the object page.
+function isInlineModule(n) {
+  return isObjectModule(n) || (n.kind === "bsl" && n.parent?.kind === "CommonModule" && /\/Ext\/Module\.bsl$/i.test(n.path));
+}
+
 window.showModuleSections = async function showModuleSections(t) {
   const owner = t.objectTab || tabs.find(o => o.mode === "object" && o.n === t.n.parent && o.ready);
   if (!owner) return;
