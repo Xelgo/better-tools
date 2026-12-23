@@ -29,9 +29,15 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     total = 0;
   const open = new Map();
   window.addEventListener("subsystemsChanged", ({detail: {path, list}}) => {
+    const project = projects.forPath(path);
+    if (dialog.open && draftPaths && configuration.path === path) {
+      draftSubsystems = subsystemFilter.existing(list, draftSubsystems);
+      draftPaths = subsystemFilter.paths(list, draftSubsystems, project);
+      refreshForm();
+    }
     if (filters.project !== path || !filters.paths) return;
     filters.subsystems = subsystemFilter.existing(list, filters.subsystems);
-    filters.paths = subsystemFilter.paths(list, filters.subsystems, projects.forPath(path));
+    filters.paths = subsystemFilter.paths(list, filters.subsystems, project);
     if (scope() === "subsystems") changed();
   });
   let expandAll;
@@ -224,7 +230,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       rows = [];
       const p = document.createElement("p");
       p.textContent =
-        scope() === "subsystems" && filters.project !== configuration.path
+        scope() === "subsystems" && (filters.project !== configuration.path || !filters.paths)
           ? "Выберите подсистемы текущего проекта в настройках отбора"
           : empty;
       list.replaceChildren(p);

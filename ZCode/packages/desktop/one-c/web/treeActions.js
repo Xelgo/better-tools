@@ -94,6 +94,7 @@ window.installTreeActions = function installTreeActions() {
   window.clearSubsystems = () => setSubsystems({ ...subsystemChoice, names: [], none: false }, null);
   $("clearSub").onclick = window.clearSubsystems;
   const catalogs=new Map();
+  const unread = new Set();
   window.getSubsystems = (path=configuration.path) => {
     if (!catalogs.has(path)) {
       const request = api("subsystems",path);
@@ -104,7 +105,8 @@ window.installTreeActions = function installTreeActions() {
   };
   window.refreshSubsystems = async (path) => {
     // 同一对象可能被多个父子子系统引用，保存后按名称重新解析整个项目的选择。
-    if (!catalogs.delete(path)) return;
+    // A file read while it was being written leaves no list, the next change has to try again.
+    if (!catalogs.delete(path) && !unread.delete(path)) return;
     const request = window.getSubsystems(path);
     try {
       const list = await request;
@@ -117,6 +119,7 @@ window.installTreeActions = function installTreeActions() {
       }
       window.dispatchEvent(new CustomEvent("subsystemsChanged", {detail: {path, list}}));
     } catch (err) {
+      unread.add(path);
       status(err.message, true);
     }
   };

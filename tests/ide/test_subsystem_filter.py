@@ -320,6 +320,53 @@ class SubsystemFilter(unittest.TestCase):
         expect(page.locator("#clearSub")).to_be_hidden()
         self.check_objects(self.full() | {"Новый"})
 
+    def test_file_read_half_written(self):
+        page = self.page
+        self.choose(["Продажи.Опт"], children=False)
+        file = self.root / "Subsystems/Продажи.xml"
+        text = file.read_bytes()
+        file.write_bytes(text[:len(text) // 2])
+        expect(page.locator("#status")).to_have_class("error")
+        subsystem(self.root, "Продажи.Опт", {**TREE, "Продажи.Опт": ["Catalog.Валюты"]})
+        file.write_bytes(text)
+        page.wait_for_function("subsystemPaths.size === 1 && subsystemPaths.has('Catalogs/Валюты.xml')")
+
+    def test_keyboard_after_a_click(self):
+        self.open()
+        self.row("Продажи").locator("input").click()
+        self.page.keyboard.press("ArrowRight")
+        self.page.keyboard.press("ArrowDown")
+        self.page.keyboard.press("Space")
+        expect(self.row("Продажи.Опт")).to_have_attribute("aria-checked", "true")
+
+    def test_project_changes_under_the_dialog(self):
+        page = self.page
+        self.choose(["Склад"])
+        before = page.evaluate("[...subsystemPaths].sort()")
+        self.open()
+        self.row("Продажи").click()
+        page.evaluate("() => { window.previous = configuration; configuration = { ...configuration }; }")
+        page.click("#applySub")
+        page.evaluate("() => { configuration = window.previous; }")
+        self.assertEqual(page.evaluate("[...subsystemPaths].sort()"), before)
+
+    def test_problem_settings_follow_the_disk(self):
+        page = self.page
+        page.click("#toggleProblems")
+        page.click("#problemFilter")
+        page.locator("#problemDialog input[name=scope][value=subsystems]").check()
+        page.click("#problemSubsystems")
+        expect(page.locator("#applySub")).to_be_enabled()
+        self.row("Склад").click()
+        page.click("#applySub")
+        expect(page.locator("#problemSubsystems")).to_have_text("Склад")
+        expect(page.locator("#clearSub")).to_be_hidden()
+        subsystem(self.root, "Склад", {"Склад": TREE["Склад"]})
+        (self.root / "Subsystems/Склад.xml").rename(self.root.parent / "Склад.xml")
+        configuration(self.root, {k: v for k, v in TREE.items() if not k.startswith("Склад")}, OBJECTS | OTHER)
+        expect(page.locator("#problemSubsystems")).to_have_text("Выбрать подсистемы", timeout=20000)
+        expect(page.locator("#problemApply")).to_be_disabled()
+
     def test_projects_of_one_workspace(self):
         root = self.root.parent / "Расширение"
         purpose = "<ObjectBelonging>Adopted</ObjectBelonging><ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"

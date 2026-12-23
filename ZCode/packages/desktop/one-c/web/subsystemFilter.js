@@ -83,6 +83,7 @@ window.subsystemFilter = (() => {
       node.parent = byName.get(ancestors(node.name)[0]);
       (node.parent?.children ?? roots).push(node);
     }
+    chosen = new Set([...chosen].filter((name) => byName.has(name)));
     $("subNoneCount").textContent = outside(items, project).length;
     $("applySub").disabled = false;
     find();
@@ -161,6 +162,8 @@ window.subsystemFilter = (() => {
   tree.onclick = (e) => {
     const index = Number(e.target.closest(".subRow")?.dataset.i ?? -1);
     if (index < 0) return;
+    // The check box is replaced when a row is folded, the keyboard stays with the tree.
+    tree.focus({ preventScroll: true });
     move(index, false);
     if (e.target.closest(".arrow") && rows[index].node.children.length) fold(rows[index]);
     else toggle(rows[index].node);
@@ -204,14 +207,17 @@ window.subsystemFilter = (() => {
   };
   function finish(choice) {
     dialog.close();
-    // The project could be replaced or removed while the dialog was open.
-    if (projects.forPath(project.cfg.path) === project) apply(choice, paths(list, choice, project));
+    // The project could be removed, or the debugger could open a module of another one, while the dialog was open.
+    if (projects.forPath(project.cfg.path) === project && configuration === project.cfg) apply(choice, paths(list, choice, project));
   }
   $("applySub").onclick = () => finish(read());
   $("offSub").onclick = () =>
     finish({ ...empty, children: $("subChildren").checked, parents: $("subParents").checked });
   window.addEventListener("subsystemsChanged", ({ detail }) => {
-    if (dialog.open && list && project.cfg.path === detail.path) build(detail.list);
+    if (!dialog.open || project.cfg.path !== detail.path) return;
+    // An answer that was asked for earlier is out of date.
+    request = null;
+    build(detail.list);
   });
 
   async function pick(choice, done) {
