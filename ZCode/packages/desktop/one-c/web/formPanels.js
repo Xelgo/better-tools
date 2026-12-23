@@ -10,6 +10,9 @@ function formAttributeSource(t, node) {
   if (!type?.sourceKind) return;
   const owner = t.n.kind === "Form" && t.n.parent?.parent;
   if (owner && owner.path === type.target) return owner;
+  // Внешний объект лежит вне каталогов конфигурации, его имя может отличаться от имени файла.
+  if (type.sourceKind.startsWith("External"))
+    return owner?.kind === type.sourceKind && type.value.endsWith("." + owner.label) ? owner : undefined;
   return projects.objects(type.sourceKind, projects.forPath(t.path)).find(n => n.path === type.target);
 }
 function formObjectFields(obj, standard = false) {
@@ -210,11 +213,22 @@ function canSaveField(type) {
 function toggleSavedField(t, root, path, checked) {
   const prop = root.props.find(p => p.savedFields);
   const before = valueOfProp(t, prop);
-  const fields = before ? before.split("\n") : [];
-  // Конфигуратор хранит пути по возрастанию. Остальные строки остаются на своих местах.
-  const index = fields.findIndex(field => field > path);
-  if (checked) fields.splice(index < 0 ? fields.length : index, 0, path);
-  const after = (checked ? fields : fields.filter(field => field !== path && !field.startsWith(path + "."))).join("\n");
+  const inside = field => field === path || field.startsWith(path + ".");
+  const lines = value => value ? value.split("\n") : [];
+  const stored = lines(prop.value);
+  let fields = lines(before);
+  if (checked) {
+    // Повторная установка возвращает вложенные пути из файла, строки файла остаются на своих местах.
+    const wanted = new Set([...fields, path, ...stored.filter(inside)]);
+    fields = stored.filter(field => wanted.has(field));
+    for (const added of wanted) {
+      if (stored.includes(added)) continue;
+      // Конфигуратор хранит пути по возрастанию.
+      const index = fields.findIndex(field => field > added);
+      fields.splice(index < 0 ? fields.length : index, 0, added);
+    }
+  } else fields = fields.filter(field => !inside(field));
+  const after = fields.join("\n");
   t.history.push({ ref: root.id, id: prop.id, before, after });
   t.redo = [];
   applyValue(t, prop, after);

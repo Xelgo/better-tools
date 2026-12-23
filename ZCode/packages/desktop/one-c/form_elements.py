@@ -236,7 +236,7 @@ def update_attribute(raw, spec, remove, support, mode):
             ids[item] = f"{ids[parent]}.{index}"
             if not (item.tag.endswith("DataPath") or (parent.tag in ("UseAlways", "Save") and item.tag == "Field")):
                 continue
-            if remove and parent.tag == "Save":
+            if remove and not table and parent.tag == "Save":
                 # Список сохранения принадлежит самому реквизиту и удаляется вместе с ним.
                 continue
             path = (item.text or "").strip()

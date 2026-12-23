@@ -14,8 +14,8 @@ sys.path.insert(
 import check_form_save
 from check_form_save import form_xml, saved
 from check_forms import reader, sync_playwright
-from form_elements import update_attribute
-from metadata import Support
+from form_elements import paths as form_paths, update_attribute
+from metadata import Dump, Support
 from properties import inspect_xml, patch_xml
 
 
@@ -98,6 +98,41 @@ class SavedFields(unittest.TestCase):
         removed, _ = update_attribute(self.raw, dict(name="Период"), True, Support(), 1)
         self.assertNotIn("Период".encode(), removed)
 
+    def test_removal_of_a_saved_column(self):
+        raw = self.write("Таблица", "Таблица", "Таблица.Колонка")
+        with self.assertRaisesRegex(ValueError, "Таблица.Колонка"):
+            update_attribute(raw, dict(name="Колонка", table="Таблица"), True, Support(), 1)
+        removed, _ = update_attribute(raw, dict(name="Таблица"), True, Support(), 1)
+        self.assertNotIn("Таблица".encode(), removed)
+
+    def test_comments_and_instructions_are_kept(self):
+        field = "<Field>Период</Field>".encode()
+        for extra in (b"<!-- note -->", b"<?note text?>"):
+            raw = self.raw.replace(field, field + extra)
+            with self.subTest(extra=extra):
+                self.assertNotIn("savedFields", prop(raw, "Период"))
+                with self.assertRaises(ValueError):
+                    self.write("Период", "Период", raw=raw)
+                self.assertIn(extra, self.write("Флаг", "Флаг", raw=raw))
+
+    def test_stored_duplicate_does_not_block_an_edit(self):
+        old = crlf(saved("Период", "Период.Variant"))
+        raw = self.raw.replace(old, crlf(saved("Период", "Период", "Период.Variant")))
+        result = self.write("Период", "Период", "Период", "Период.EndDate", "Период.Variant", raw=raw)
+        self.assertEqual(result, self.raw.replace(old, crlf(saved("Период", "Период.EndDate", "Период.Variant"))))
+        with self.assertRaises(ValueError):
+            self.write("Период", "Период", "Период.EndDate", "Период.EndDate", raw=raw)
+
+    def test_external_object(self):
+        for kind, caption in check_form_save.EXTERNAL.items():
+            with self.subTest(kind=kind), TemporaryDirectory() as temp:
+                file, form = check_form_save.external_form(Path(temp).resolve(), kind, "Внешний")
+                field = prop(form.read_bytes(), "Объект", "Type")
+                self.assertEqual((field["sourceKind"], field["value"]), (kind, caption + ".Внешний"))
+                dump = Dump(file.parent, external=file.name)
+                rel = form.relative_to(file.parent).as_posix()
+                self.assertIn("Объект.Порог", form_paths(dump, rel, form.read_bytes()))
+
     def test_editor(self):
         with TemporaryDirectory() as temp, patch.dict(os.environ, ONEC_NO_LSP="1"):
             root = Path(temp).resolve() / "Проект"
@@ -110,6 +145,10 @@ class SavedFields(unittest.TestCase):
                     errors = []
                     page.on("pageerror", lambda exc: errors.append(str(exc)))
                     check_form_save.exercise(page, url, data)
+                    for kind, caption in check_form_save.EXTERNAL.items():
+                        file, form = check_form_save.external_form(Path(temp).resolve() / "Внешние", kind, "Внешний" + kind)
+                        with self.subTest(kind=kind):
+                            check_form_save.exercise_external(page, url, file, form, caption)
                     self.assertEqual(errors, [])
                 finally:
                     browser.close()

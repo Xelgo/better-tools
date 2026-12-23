@@ -2,10 +2,12 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
-from check_forms import expect, project, reader, sync_playwright
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 
 BOM = b"\xef\xbb\xbf"
+EXTERNAL = {"ExternalDataProcessor": "ВнешняяОбработкаОбъект", "ExternalReport": "ВнешнийОтчетОбъект"}
 
 
 def types(*names):
@@ -52,6 +54,45 @@ def prepare(root, mode="UseList"):
     data["file"] = root / data["path"] / "Ext/Form.xml"
     data["file"].write_bytes(form_xml(data["doc"], mode))
     return data
+
+
+def external_form(root, kind, name):
+    """An external data processor or report. Its file name differs from the object name."""
+    file = root / (name + "_1.xml")
+    children = "".join(f'<Attribute uuid="{uuid4()}"><Properties><Name>{key}</Name><Type><v8:Type>{value}</v8:Type></Type>'
+                       "</Properties></Attribute>" for key, value in (("Порог", "xs:decimal"), ("Хранилище", "v8:ValueStorage")))
+    write(root, file.name, descriptor(kind, name, children + "<Form>Форма</Form>"))
+    write(root, file.stem + "/Forms/Форма.xml", descriptor("Form", "Форма", properties="<FormType>Managed</FormType>"))
+    form = root / file.stem / "Forms/Форма/Ext/Form.xml"
+    form.parent.mkdir(parents=True)
+    form.write_bytes(form_xml("Документ").replace("cfg:DocumentObject.Документ".encode(), f"cfg:{kind}Object.{name}".encode()))
+    return file, form
+
+
+def exercise_external(page, url, file, form, caption):
+    """Attributes of an external object open under the main attribute and take part in saving."""
+    original = form.read_bytes()
+    response = page.request.get(url + "/api/workspace")
+    response = page.request.post(url + "/api/workspace", headers={"Origin": url, "X-1C-Editor": "1"}, data=dict(
+        revision=response.json()["revision"], op="project", kind="external", owner="main", path=str(file)))
+    assert response.ok, response.text()
+    key = response.json()["projects"][-1]["id"]
+    page.goto(url)
+    page.wait_for_selector("#tree .row")
+    page.evaluate("path => window.openReference(path)", f"@{key}/{file.stem}/Forms/Форма.xml")
+    page.wait_for_function("key => active?.mode === 'form' && active.ready && active.path.startsWith('@' + key)", arg=key)
+    row = page.locator("#formData .dataRow").filter(has_text="Объект").first
+    expect(row).to_contain_text(caption)
+    row.locator("[data-expand]").click()
+    box = page.locator('#formData [data-saved="Объект.Порог"]')
+    expect(page.locator('#formData [data-field$="Объект.Хранилище"]')).to_be_visible()
+    expect(page.locator('#formData [data-saved="Объект.Хранилище"]')).to_have_count(0)
+    box.click()
+    expect(box).to_be_checked()
+    page.keyboard.press("Control+s")
+    page.wait_for_function("!active.dirty && !active.saving")
+    flag = "\r\n\t\t\t<SavedData>true</SavedData>".encode()
+    assert form.read_bytes() == original.replace(flag, flag + saved("Объект.Порог").replace("\n", "\r\n").encode())
 
 
 def open_form(page, url, data):
@@ -108,6 +149,15 @@ def exercise(page, url, data, shot=None):
     for name in ("Объект", "Список", "Печать"):
         expect(box(name)).to_have_count(0)
     expect(box("Старый")).to_be_checked()
+    # Clearing a box and ticking it again gives back the stored list, nested paths included.
+    box("Период").click()
+    expect(box("Период")).not_to_be_checked()
+    box("Период").click()
+    expect(box("Период")).to_be_checked()
+    assert page.evaluate("""() => {
+        const prop = active.doc.nodes.find(n => n.name === "Период" && n.kind === "Attribute").props.find(p => p.savedFields);
+        return valueOfProp(active, prop) === "Период\\nПериод.Variant" && !(prop.id in active.changes);
+    }""")
     expand()
     expect(box(nested)).to_be_enabled()
     for name in (data["table"], "Дата", "Номер"):
@@ -192,5 +242,7 @@ if __name__ == "__main__":
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             exercise(page, url, data)
+            for kind, caption in EXTERNAL.items():
+                exercise_external(page, url, *external_form(Path(tmp) / "external", kind, "Внешний" + kind), caption)
             assert not errors, errors
             browser.close()
