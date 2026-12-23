@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from urllib.request import urlopen
 
 BASE = Path(__file__).resolve().parents[2]
@@ -107,6 +108,12 @@ class WorkspacePort(unittest.TestCase):
                 other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 with self.assertRaises(OSError):
                     other.bind(server.server_address)
+
+    def test_start_does_not_ask_dns(self):
+        # Without an answer the question about the name of 127.0.0.1 took 35 seconds on macOS.
+        with patch.object(socket, "getfqdn", side_effect=AssertionError("DNS")), \
+                app.WorkspaceServer(("127.0.0.1", 0), BaseRequestHandler) as server:
+            self.assertEqual((server.server_name, server.server_port), server.server_address)
 
     def test_connections_wait_for_a_busy_server(self):
         # Nothing accepts them yet. Windows refuses a connection beyond the queue, Linux leaves it without an answer.
