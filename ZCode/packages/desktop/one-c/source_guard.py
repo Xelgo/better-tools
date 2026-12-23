@@ -232,7 +232,8 @@ class SourceGuard:
         if item.native and not item.initialized.is_set():
             while not item.initialized.wait(0.05 if control else None):
                 control.check()
-        if not item.native or not item.reusable or self.stopped.is_set():
+        # FSEvents reports changes with a delay, so on macOS a barrier can overtake a write made before it.
+        if sys.platform == "darwin" or not item.native or not item.reusable or self.stopped.is_set():
             return None
         # Synchronize with the native watcher over its pipe without touching the project.
         done = threading.Event()
