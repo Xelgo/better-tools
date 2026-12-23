@@ -27,6 +27,59 @@ from storage import root_key
 CATALOG = "Catalogs/Товары.xml"
 STRING = "<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>%s</v8:Length></v8:StringQualifiers></Type>"
 ADOPTED = "<ObjectBelonging>Adopted</ObjectBelonging>"
+# Ожидания записаны здесь, а не взяты из restructure_rules.py: ошибочно перенесённое правило обязано уронить тест.
+PROPERTIES = (
+    ("Catalog", "CodeLength", "9", "11", YES),
+    ("Catalog", "CodeType", "String", "Number", YES),
+    ("Catalog", "DescriptionLength", "25", "150", YES),
+    ("Catalog", "Hierarchical", "false", "true", YES),
+    ("Catalog", "Owners", "<xr:Item>Catalog.А</xr:Item>", "<xr:Item>Catalog.Б</xr:Item>", YES),
+    ("Document", "NumberLength", "9", "11", YES),
+    ("Document", "NumberType", "String", "Number", YES),
+    ("Document", "NumberPeriodicity", "Year", "Month", YES),
+    ("DocumentNumerator", "NumberLength", "9", "11", YES),
+    ("Constant", "Type", "<v8:Type>xs:string</v8:Type>", "<v8:Type>xs:boolean</v8:Type>", YES),
+    ("DefinedType", "Type", "<v8:Type>xs:string</v8:Type>", "<v8:Type>xs:boolean</v8:Type>", YES),
+    ("InformationRegister", "InformationRegisterPeriodicity", "Nonperiodical", "Day", YES),
+    ("InformationRegister", "WriteMode", "Independent", "RecorderSubordinate", YES),
+    ("AccumulationRegister", "RegisterType", "Balance", "Turnovers", YES),
+    ("AccountingRegister", "Correspondence", "false", "true", YES),
+    ("CommonAttribute", "Content", "<xr:Metadata>Catalog.А</xr:Metadata>", "<xr:Metadata>Catalog.Б</xr:Metadata>", YES),
+    ("CommonAttribute", "DataSeparation", "DontUse", "Separate", YES),
+    ("Catalog", "Synonym", "1", "2", None),
+    ("Catalog", "Comment", "1", "2", None),
+    ("Catalog", "FullTextSearch", "Use", "DontUse", None),
+    ("Catalog", "DefaultObjectForm", "", "Catalog.А.Form.Ф", None),
+    ("Document", "RealTimePosting", "Allow", "Deny", None),
+    ("Configuration", "Version", "1", "2", None),
+    ("Configuration", "CompatibilityMode", "Version8_3_24", "Version8_3_27", UNKNOWN),
+    ("Catalog", "DataHistory", "Use", "DontUse", UNKNOWN),
+    ("ScheduledJob", "Use", "false", "true", UNKNOWN),
+)
+MEMBER_PROPERTIES = (
+    ("Attribute", "Type", "<v8:Type>xs:string</v8:Type>", "<v8:Type>xs:boolean</v8:Type>", YES),
+    ("Attribute", "Indexing", "DontIndex", "Index", YES),
+    ("Attribute", "Use", "ForItem", "ForFolder", YES),
+    ("Attribute", "Synonym", "1", "2", None),
+    ("Attribute", "Comment", "1", "2", None),
+    ("Attribute", "ToolTip", "1", "2", None),
+    ("Attribute", "FillChecking", "DontCheck", "ShowError", None),
+    ("TabularSection", "LineNumberLength", "5", "9", YES),
+)
+MEMBERS = {"Attribute": YES, "TabularSection": YES, "Dimension": YES, "Resource": YES, "EnumValue": YES,
+           "Form": None, "Command": None, "Template": None}
+OBJECTS = {"Catalog": YES, "Document": YES, "Constant": YES, "InformationRegister": YES, "AccumulationRegister": YES,
+           "CommonAttribute": YES, "CommonModule": None, "Report": None, "Role": None, "Subsystem": None,
+           "DefinedType": None, "ScheduledJob": UNKNOWN}
+
+
+def files(kind, name, text, **parts):
+    folder = f"{plural(kind)}/{name}"
+    return {folder + ".xml": text.replace("Старый", name), **{f"{folder}/{path}": value for path, value in parts.items()}}
+
+
+def typed(*names):
+    return "<Type>" + "".join(f"<v8:Type>cfg:{name}</v8:Type>" for name in names) + "</Type>"
 
 
 def member(kind, name, properties="", children="", internal="", uid=None):
@@ -42,6 +95,36 @@ class RulesTest(unittest.TestCase):
     def verdict(self, kind, old, new):
         text = metadata(kind, "Объект", old[0], old[1])
         return judge(kind, text, text.replace(old[0] or "\0", new[0]).replace(old[1] or "\0", new[1]))
+
+    def test_known_rules(self):
+        def verdicts(kind, *texts):
+            return [row[0] for row in judge(kind, *texts)]
+
+        for kind, name, old, new, expected in PROPERTIES:
+            with self.subTest(kind, property=name):
+                text = metadata(kind, "А", properties=f"<{name}>{old}</{name}>")
+                changed = text.replace(f"<{name}>{old}<", f"<{name}>{new}<")
+                self.assertNotEqual(text, changed)
+                self.assertEqual(verdicts(kind, text, changed), [expected] if expected else [])
+        for tag, name, old, new, expected in MEMBER_PROPERTIES:
+            with self.subTest(tag, property=name):
+                text = metadata("Catalog", "А", member(tag, "Б", f"<{name}>{old}</{name}>"))
+                changed = text.replace(f"<{name}>{old}<", f"<{name}>{new}<")
+                self.assertNotEqual(text, changed)
+                self.assertEqual(verdicts("Catalog", text, changed), [expected] if expected else [])
+        # Длина строки и числа лежит внутри типа.
+        for old, new in ((STRING % 10, STRING % 20),
+                         *[("<Type><v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers><v8:Digits>10</v8:Digits>"
+                            f"<v8:FractionDigits>{digits}</v8:FractionDigits></v8:NumberQualifiers></Type>"
+                            for digits in (0, 2))]):
+            text = metadata("Catalog", "А", member("Attribute", "Б", old))
+            self.assertEqual(judge("Catalog", text, text.replace(old, new)), [(YES, "изменён тип реквизита Б")])
+        for tag, expected in MEMBERS.items():
+            with self.subTest(tag):
+                full = metadata("Catalog", "А", member(tag, "Б"))
+                empty = full[:full.index("<ChildObjects>")] + "<ChildObjects></ChildObjects></Catalog></MetaDataObject>"
+                for pair in ((empty, full), (full, empty)):
+                    self.assertEqual(verdicts("Catalog", *pair), [expected] if expected else [])
 
     def test_every_property_rule(self):
         for names, expected in ((STRUCTURE, YES), (NEUTRAL, None), ({"DefaultListForm", "ListPresentation"}, None),
@@ -92,10 +175,34 @@ class RulesTest(unittest.TestCase):
                               '<v8:Type>xs:string</v8:Type><v8:Type xmlns:d5p1="x">d5p1:CatalogRef.В</v8:Type>'))
         self.assertNotEqual(text, other)
         self.assertEqual(judge("Catalog", text, other), [])
-        # Другая версия формата добавила свойство: изменения объекта в этом нет.
-        newer = text.replace('version="2.20"', 'version="2.21"').replace("<Comment/>", "<LineNumberLength>5</LineNumberLength>")
-        self.assertEqual(judge("Catalog", text, newer), [])
-        self.assertEqual(judge("Catalog", text, newer.replace("2.21", "2.20"))[0][0], YES)
+
+    def test_property_of_another_format(self):
+        def pair(kind, element, name, value):
+            text = metadata(kind, "А", "<!---->" if element else "")
+            if element:
+                text = text.replace("<!---->", member(element, "Б", "<!---->"))
+            else:
+                text = text.replace("<Comment/>", "<!---->")
+            return text, text.replace("<!---->", f"<{name}>{value}</{name}>").replace('version="2.20"', 'version="2.21"')
+
+        # Другая версия формата добавила свойство: при значении по умолчанию изменения объекта в этом нет.
+        for kind, element, name, value, expected in (
+            ("Catalog", "TabularSection", "LineNumberLength", "5", []),
+            ("Catalog", "TabularSection", "LineNumberLength", "9", [UNKNOWN]),
+            ("Catalog", "", "CodeLength", "9", []),
+            ("Catalog", "", "CodeLength", "11", [UNKNOWN]),
+            ("InformationRegister", "Dimension", "TypeReductionMode", "TransformValues", []),
+            ("InformationRegister", "Dimension", "TypeReductionMode", "Deny", [UNKNOWN]),
+            ("Catalog", "", "Невиданное", "", [UNKNOWN]),
+            ("Catalog", "Attribute", "ToolTip", "1", []),
+        ):
+            with self.subTest(kind, property=name, value=value):
+                old, new = pair(kind, element, name, value)
+                self.assertEqual([row[0] for row in judge(kind, old, new)], expected)
+                self.assertEqual([row[0] for row in judge(kind, new, old)], expected)
+        # В той же версии формата появление свойства - настоящее изменение.
+        old, new = pair("Catalog", "", "CodeLength", "9")
+        self.assertEqual(judge("Catalog", old, new.replace("2.21", "2.20"))[0][0], YES)
 
     def test_index_outline(self):
         attribute = str(uuid4())
@@ -109,7 +216,8 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(list(changes("Catalog", old, new, True))[-1], (UNKNOWN, "удалена табличная часть В"))
 
     def test_unsafe_descriptions(self):
-        for raw in (b"", b"<a/>", b"<MetaDataObject/>", b'<?xml version="1.0" encoding="nope"?><a/>'):
+        for raw in (b"", b"<a/>", b"<MetaDataObject/>", b'<?xml version="1.0" encoding="nope"?><a/>',
+                    metadata("Catalog", "А", properties="<Type>" + "<a>" * 200 + "</a>" * 200 + "</Type>").encode()):
             with self.subTest(raw), self.assertRaises((ValueError, LookupError, SyntaxError)):
                 describe(raw)
 
@@ -152,6 +260,34 @@ class ForecastTest(unittest.TestCase):
             with self.subTest(kind, action="comment"):
                 edited = {path: text.replace("<Comment/>", "<Comment>1</Comment>")}
                 self.assertEqual(self.forecast({path: text}, edited)[1:], ([], []))
+
+    def test_known_objects(self):
+        for kind, expected in OBJECTS.items():
+            files = {f"{plural(kind)}/А.xml": metadata(kind, "А")}
+            for sides in (({}, files), (files, {})):
+                with self.subTest(kind, added=not sides[0]):
+                    _, reasons, unjudged = self.forecast(*sides)
+                    self.assertEqual((len(reasons), len(unjudged)), (expected == YES, expected == UNKNOWN))
+
+    def test_replaced_object(self):
+        replaced = "Справочник Товары: объект заменён другим с тем же именем"
+        text = metadata("Catalog", "Товары", member("Attribute", "Б", STRING % 1))
+        for extension in (False, True):
+            self.assertEqual(self.forecast({CATALOG: text}, {CATALOG: metadata("Catalog", "Товары")}, extension=extension)[1:],
+                             ([replaced], []))
+        path = "DefinedTypes/А.xml"
+        self.assertEqual(self.forecast({path: metadata("DefinedType", "А")}, {path: metadata("DefinedType", "А")})[1:],
+                         ([], ["Определяемый тип А: объект заменён другим с тем же именем"]))
+        # Повторное заимствование меняет UUID, а таблица остаётся у расширяемой конфигурации.
+        borrowed = [metadata("Catalog", "Товары", properties=ADOPTED) for _ in range(2)]
+        self.assertEqual(self.forecast({CATALOG: borrowed[0]}, {CATALOG: borrowed[1]}, extension=True)[1:], ([], []))
+        self.assertEqual(self.forecast({CATALOG: text}, {CATALOG: borrowed[0]}, extension=True)[1:], ([replaced], []))
+        # Без UUID с любой стороны утверждать замену нельзя.
+        uid = describe(text.encode())["uuid"]
+        nameless = text.replace(f' uuid="{uid}"', "")
+        for sides in ((nameless, text), (text, nameless)):
+            self.assertEqual(self.forecast(*({CATALOG: side} for side in sides))[1:],
+                             ([], ["Справочник Товары: не удалось сравнить UUID объекта"]))
 
     def test_every_file_rule(self):
         for path, reason, unjudged in (
@@ -199,6 +335,103 @@ class ForecastTest(unittest.TestCase):
                 "Catalogs/Новый.xml": new.replace("Старый", "Новый"), "Catalogs/Новый/Ext/Predefined.xml": "1"})
             self.assertEqual((reasons, unjudged), (expected, ["Справочник Новый: изменено имя"]))
 
+    def test_references_to_a_renamed_object(self):
+        # Имена выбраны так, чтобы после переименования порядок ссылок стал другим.
+        old, new = "Аист", "Ястреб"
+        catalog = metadata("Catalog", old)
+        others = [f"Catalog.Общий{i:02}" for i in range(9)]
+        items = "".join(f"<xr:Item>{name}</xr:Item>" for name in (f"Catalog.{old}", *others))
+        content = "".join(f"<xr:Item><xr:Metadata>{name}</xr:Metadata><xr:Use>{use}</xr:Use></xr:Item>"
+                          for name, use in ((f"Catalog.{old}", "Use"), ("Catalog.Общий", "DontUse")))
+        users = {
+            "Documents/Д.xml": metadata("Document", "Д", member(
+                "Attribute", "Р", typed(f"CatalogRef.{old}", *(name.replace(".", "Ref.") for name in others)))),
+            "Catalogs/П.xml": metadata("Catalog", "П", properties=f"<Owners>{items}</Owners>"),
+            "CommonAttributes/О.xml": metadata("CommonAttribute", "О", properties=f"<Content>{content}</Content>"),
+            "DocumentJournals/Ж.xml": metadata("DocumentJournal", "Ж", member(
+                "Column", "Г", f"<References><xr:Item>Catalog.{old}.Attribute.Р</xr:Item></References>")),
+        }
+        before = {f"Catalogs/{old}.xml": catalog, **users}
+
+        def rename(text):
+            head, item, rest = text.replace(old, new).partition(f"<v8:Type>cfg:CatalogRef.{new}</v8:Type>")
+            return head + rest.replace("</Type>", item + "</Type>", 1) if item else head
+
+        after = {f"Catalogs/{new}.xml": catalog.replace(old, new), **{path: rename(text) for path, text in users.items()}}
+        self.assertTrue(all(before[path] != after[path] for path in users))
+        renamed = [f"Справочник {new}: изменено имя"]
+        self.assertEqual(self.forecast(before, after)[1:], ([], renamed))
+        # Настоящие изменения вместе с переименованием видны.
+        for path, change, reason in (
+            ("Documents/Д.xml", (f"CatalogRef.{new}", f"DocumentRef.{new}"), "Документ Д: изменён тип реквизита Р"),
+            ("Documents/Д.xml", ("CatalogRef.Общий00", "CatalogRef.Другой"), "Документ Д: изменён тип реквизита Р"),
+            ("CommonAttributes/О.xml", ("DontUse", "Use"), "Общий реквизит О: изменено свойство"),
+        ):
+            with self.subTest(change=change):
+                self.assertIn(change[0], after[path])
+                _, reasons, unjudged = self.forecast(before, {**after, path: after[path].replace(*change)})
+                self.assertEqual((len(reasons), unjudged), (1, renamed))
+                self.assertTrue(reasons[0].startswith(reason))
+        # Одноимённый объект другого вида не переименован.
+        path = "Constants/К.xml"
+        constant = metadata("Constant", "К", properties=typed(f"DocumentRef.{old}"))
+        self.assertEqual(self.forecast({**before, path: constant}, {**after, path: constant.replace(old, new)})[1],
+                         ["Константа К: изменён тип"])
+
+    def test_references_by_other_prefixes(self):
+        for kind, prefix in (("ChartOfCharacteristicTypes", "Characteristic"), ("DefinedType", "DefinedType"),
+                             ("BusinessProcess", "BusinessProcessRoutePointRef"), ("Enum", "EnumRef")):
+            with self.subTest(kind):
+                text, user = metadata(kind, "Старый"), metadata("Constant", "К", properties=typed(prefix + ".Старый"))
+                _, reasons, _ = self.forecast(
+                    {f"{plural(kind)}/Старый.xml": text, "Constants/К.xml": user},
+                    {f"{plural(kind)}/Новый.xml": text.replace("Старый", "Новый"),
+                     "Constants/К.xml": user.replace("Старый", "Новый")})
+                self.assertEqual(reasons, [])
+
+    def test_exchange_plan_content_after_a_rename(self):
+        catalog, path = metadata("Catalog", "Старый"), "ExchangePlans/П/Ext/Content.xml"
+        plan = {"ExchangePlans/П.xml": metadata("ExchangePlan", "П")}
+
+        def content(name):
+            return f"<ExchangePlanContent><Item><Metadata>Catalog.{name}</Metadata></Item></ExchangePlanContent>"
+
+        before = {"Catalogs/Старый.xml": catalog, **plan, path: content("Старый")}
+        after = {"Catalogs/Новый.xml": catalog.replace("Старый", "Новый"), **plan}
+        text = "План обмена П: изменён состав плана обмена"
+        renamed = "Справочник Новый: изменено имя"
+        self.assertEqual(self.forecast(before, {**after, path: content("Новый")})[1:],
+                         ([], [renamed, text + ", возможно, только из-за переименования"]))
+        self.assertEqual(self.forecast(before, {**after, path: content("Другой")})[1:], ([text], [renamed]))
+
+    def test_other_files_of_a_renamed_object(self):
+        for kind, title, path, reason in (
+            ("ExchangePlan", "План обмена", "Ext/Content.xml", "изменён состав плана обмена"),
+            ("AccumulationRegister", "Регистр накопления", "Ext/Aggregates.xml", "изменены агрегаты"),
+        ):
+            text, rename = metadata(kind, "Старый"), f"{title} Новый: изменено имя"
+            for old, new, expected in (("1", "1", []), ("1", "2", [f"{title} Новый: {reason}"]),
+                                       (None, "1", [f"{title} Новый: {reason}"]), ("1", None, [f"{title} Новый: {reason}"])):
+                with self.subTest(kind, old=old, new=new):
+                    sides = (files(kind, name, text, **({path: value} if value else {}))
+                             for name, value in (("Старый", old), ("Новый", new)))
+                    self.assertEqual(self.forecast(*sides)[1:], (expected, [rename]))
+        text, path = metadata("Catalog", "Старый"), "Ext/Predefined.xml"
+        self.assertEqual(self.forecast(files("Catalog", "Старый", text, **{path: "1"}),
+                                       files("Catalog", "Новый", text, **{path: "2"}))[1:],
+                         ([], ["Справочник Новый: изменено имя", "Справочник Новый: изменены предопределённые данные"]))
+
+    def test_recalculations_of_a_renamed_register(self):
+        text, part, path = metadata("CalculationRegister", "Старый"), metadata("Recalculation", "Б"), "Recalculations/Б.xml"
+        wider = part.replace("<ChildObjects>", "<ChildObjects>" + member("Dimension", "В"))
+        title = "Перерасчёт Б регистра расчёта Новый: "
+        for old, new, expected in ((part, part, []), (part, wider, [title + "добавлено измерение В"]),
+                                   (part, None, [title + "объект удалён"]), (None, part, [title + "новый объект"])):
+            with self.subTest(recalculation=expected):
+                sides = (files("CalculationRegister", name, text, **({path: value} if value else {}))
+                         for name, value in (("Старый", old), ("Новый", new)))
+                self.assertEqual(self.forecast(*sides)[1], expected)
+
     def test_extension(self):
         def borrowed(children="", properties=""):
             return metadata("Catalog", "Товары", children, ADOPTED + properties)
@@ -236,6 +469,9 @@ class ForecastTest(unittest.TestCase):
                for path, text in old.items()}
         with patch.object(restructure, "MAX_OBJECTS", 3), patch.object(restructure, "MAX_REASONS", 2):
             forecast, reasons, unjudged = self.forecast(old, new)
+            repeated = self.forecast(old, new)[0]
+        # Прочитанное в прошлый раз берётся из кеша и в предел не входит.
+        self.assertEqual((repeated.reasons_total, repeated.unjudged_total, repeated.read), (5, 0, 2))
         self.assertEqual((len(reasons), forecast.reasons_total, len(forecast.objects)), (2, 3, 3))
         self.assertEqual((forecast.unjudged_total, unjudged[0]),
                          (2, "Справочник А3: слишком много изменённых описаний"))
@@ -496,7 +732,8 @@ class BaseForecastTest(unittest.TestCase):
                 browser.close()
 
     def window(self, page):
-        locked = self.icon(page, "Batch", "Ожидают изменения: 61. Ожидается реструктуризация базы")
+        unjudged = ". Реструктуризацию оценить не удалось: 1"
+        locked = self.icon(page, "Batch", "Ожидают изменения: 61. Ожидается реструктуризация базы" + unjudged)
         expect(locked.locator(".wsLock svg")).to_be_visible()
         self.assertEqual(locked.locator(".wsLock svg").evaluate("el => getComputedStyle(el).color"), "rgb(220, 80, 80)")
         self.screenshot(page, "lock")
@@ -515,15 +752,16 @@ class BaseForecastTest(unittest.TestCase):
             (self.root / f"Constants/К{i:02}.xml").rename(self.folder / f"К{i:02}.xml")
         expect(rows).to_have_count(2)
         self.screenshot(page, "reasons")
-        # Без причин замок исчезает, синий значок остаётся.
+        # Без причин замок исчезает, синий значок остаётся, а подсказка говорит о неоценённом изменении.
         write(self.root, CATALOG, self.catalog)
         expect(rows).to_have_text(["Справочник Товары: изменены предопределённые данные"])
         page.keyboard.press("Escape")
-        button = self.icon(page, "Batch", "Ожидают изменения: 1")
+        button = self.icon(page, "Batch", "Ожидают изменения: 1" + unjudged)
         expect(button).to_be_focused()
         expect(button.locator(".wsLock")).to_have_count(0)
+        self.screenshot(page, "unjudged")
         write(self.root, CATALOG, self.wider)
-        self.icon(page, "Agent", "Ожидают изменения: 1. Ожидается реструктуризация базы").click()
+        self.icon(page, "Agent", "Ожидают изменения: 1. Ожидается реструктуризация базы" + unjudged).click()
         expect(dialog).to_contain_text("Обновление этой базы всегда требует монопольного доступа")
 
 

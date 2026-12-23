@@ -29,8 +29,10 @@ window.createBaseStatus = ({ modal, note, projects }) => {
     if (!base || base.calculating) return "Рассчитываем изменения…";
     if (base.state === "none") return "Изменений к обновлению нет";
     if (base.state === "unknown") return unknownText(base);
+    const unjudged = base.groups.reduce((sum, g) => sum + (g.unjudgedTotal || 0), 0);
     return "Ожидают изменения: " + total(base.counts).toLocaleString("ru") +
-      (base.state === "restructure" ? ". Ожидается реструктуризация базы" : "");
+      (base.state === "restructure" ? ". Ожидается реструктуризация базы" : "") +
+      (unjudged ? ". Реструктуризацию оценить не удалось: " + unjudged.toLocaleString("ru") : "");
   }
   function badge(base) {
     if (!base || base.calculating) return '<b class="wsBadge">…</b>';

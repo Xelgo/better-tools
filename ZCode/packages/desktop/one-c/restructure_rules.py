@@ -92,6 +92,10 @@ NEUTRAL = words("""
 NEUTRAL_PREFIXES = ("Default", "Auxiliary")
 NEUTRAL_SUFFIXES = ("Presentation",)
 
+# Чему равно свойство, которого в прежнем формате выгрузки не было, если не начальному значению нового объекта.
+# Вывод: до появления свойства номер строки табличной части занимал 5 разрядов.
+ABSENT = {"LineNumberLength": "5"}
+
 PHRASES = {"Type": "изменён тип", "Indexing": "изменено индексирование", "Name": "изменено имя"}
 PROPERTY_LABELS = {
     "ConfigurationExtensionCompatibilityMode": "Режим совместимости расширения конфигурации",

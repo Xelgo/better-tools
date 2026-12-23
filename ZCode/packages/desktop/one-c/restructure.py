@@ -11,22 +11,27 @@ import zlib
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
+from data_types import GROUPS
 from metadata import xml
+from metadata_defaults import base_values
 from object_kinds import KINDS as TITLES, plural
 from properties import _LABELS
-from restructure_rules import (ELEMENTS, FILES, NEUTRAL, NEUTRAL_PREFIXES, NEUTRAL_SUFFIXES, NO, ORDERED, PHRASES,
+from restructure_rules import (ABSENT, ELEMENTS, FILES, NEUTRAL, NEUTRAL_PREFIXES, NEUTRAL_SUFFIXES, NO, ORDERED, PHRASES,
                                PROPERTY_LABELS, UNKNOWN, YES, described_kinds, element_rule, neutral, object_rule,
                                property_rule)
 from storage import checked, prepare_private_dir
+from xml_profiles import PROFILES
 
-FORMAT = 1
+FORMAT = 2
 MAX_SIZE = 8 * 1024 * 1024
+MAX_DEPTH = 100
 MAX_OBJECTS = 2000
 MAX_REASONS = 50
 XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 KIND = {plural(kind): kind for kind in TITLES}
 DESCRIBED = {plural(kind) for kind in described_kinds()}
 RECALCULATION = re.compile(r"(CalculationRegisters/([^/]+)/Recalculations/([^/]+?))(?:\.xml|/.*)")
+REFERENCE = re.compile(r"(?<![\w.])(\w+)\.(\w+)")
 FILE_RULES = [(re.compile(pattern), verdict, text) for pattern, verdict, text in FILES]
 ADDED = {"m": "добавлен", "f": "добавлена", "n": "добавлено"}
 DELETED = {"m": "удалён", "f": "удалена", "n": "удалено"}
@@ -47,18 +52,31 @@ def described(path):
         (match := RECALCULATION.fullmatch(path)) and path == match[1] + ".xml"))
 
 
-def content(node):
+def content(node, depth=0):
+    """Text of a property, or a list of its text and tagged parts."""
+    if depth > MAX_DEPTH:
+        raise ValueError("Слишком большая вложенность")
     value = (node.text or "").strip()
     if node.tag in ("Type", "TypeSet"):
         # Префикс пространства имён платформа выбирает заново при каждой выгрузке.
         value = value.rpartition(":")[2]
-    return value + "".join(sorted(f"<{child.tag}>{content(child)}</>" for child in node))
+    parts = [[child.tag, content(child, depth + 1)] for child in node]
+    return [value, *parts] if parts else value
+
+
+def comparable(value, names):
+    """The order of the parts means nothing. References to a renamed object get its new name."""
+    if isinstance(value, str):
+        return REFERENCE.sub(lambda m: f"{m[1]}.{names.get(m.groups(), m[2])}", value) if names else value
+    text, *parts = value
+    return comparable(text, names) + "".join(sorted(f"<{tag}>{comparable(part, names)}</>" for tag, part in parts))
 
 
 def own_type(node, prop):
     """The part of a borrowed type that the extension adds. The rest only mirrors the extended configuration."""
     if prop.get(XSI_TYPE, "").endswith("ExtendedProperty"):
-        return "".join(sorted(content(part) for part in prop.findall("ExtendValue")))
+        parts = [[part.tag, content(part)] for part in prop.findall("ExtendValue")]
+        return ["", *parts] if parts else ""
     extended = any(state.findtext("Property") == "Type" and state.findtext("State") == "Extend"
                    for state in node.findall("InternalInfo/PropertyState"))
     return content(prop) if extended else ""
@@ -70,8 +88,7 @@ def properties(node):
     for prop in node.findall("Properties/*"):
         if neutral(prop.tag):
             continue
-        value = own_type(node, prop) if borrowed and prop.tag == "Type" else content(prop)
-        values[prop.tag] = value if len(value) <= 80 else sha256(value.encode()).hexdigest()
+        values[prop.tag] = own_type(node, prop) if borrowed and prop.tag == "Type" else content(prop)
     return values
 
 
@@ -111,20 +128,40 @@ def borrowed(node):
     return node["properties"].get("ObjectBelonging") == "Adopted"
 
 
-def changes(kind, old, new, extension=False):
-    """Verdict and wording of every difference. One side is None for a borrowed object that appears or disappears."""
+def default(name, kind, owner, in_section):
+    """The value a newer export format writes for a property that did not exist before. None if it is not known."""
+    if name in ABSENT:
+        return ABSENT[name]
+    for profile in PROFILES:
+        for fields in profile.additions.get(kind, {}).values():
+            if name in fields:
+                return fields[name]
+    return base_values(kind, "", owner, in_section).get(name)
+
+
+def changes(kind, old, new, extension=False, names=None):
+    """Verdict and wording of every difference. One side is None for a borrowed object that appears or disappears.
+
+    Names map the kind and the previous name of every renamed object to its new name.
+    """
     before, after = old["elements"] if old else {}, new["elements"] if new else {}
     incomplete = bool(old and old.get("outline"))
 
-    def compare(a, b, suffix=""):
+    def compare(a, b, suffix="", tag=kind, owner="", in_section=False):
         for key in dict.fromkeys([*b, *a]):
             if a.get(key) == b.get(key) or incomplete and key != "Name":
                 continue
-            # Новая версия формата добавляет свойства со значениями по умолчанию.
-            if (key not in a or key not in b) and not incomplete and old["format"] != new["format"]:
-                continue
+            verdict = property_rule(kind, key)
+            if key in a and key in b:
+                if comparable(a[key], names) == comparable(b[key], None):
+                    continue
+            elif not incomplete and old["format"] != new["format"]:
+                # Новая версия формата добавляет свойства со значениями по умолчанию.
+                if (a if key in a else b)[key] == default(key, tag, owner, in_section):
+                    continue
+                verdict = UNKNOWN
             phrase = PHRASES.get(key) or f'изменено свойство "{PROPERTY_LABELS.get(key) or _LABELS.get(key, key)}"'
-            yield property_rule(kind, key), phrase + suffix
+            yield verdict, phrase + suffix
 
     def title(node, nodes, case):
         name = element_rule(kind, node["tag"])[case] + " " + node["properties"].get("Name", "")
@@ -139,7 +176,8 @@ def changes(kind, old, new, extension=False):
     for uid in [*after, *(key for key in before if key not in after)]:
         a, b = before.get(uid), after.get(uid)
         if a and b:
-            yield from compare(a["properties"], b["properties"], " " + title(b, after, 3))
+            yield from compare(a["properties"], b["properties"], " " + title(b, after, 3),
+                               b["tag"], kind, bool(b["owner"]))
             if a["owner"] != b["owner"]:
                 yield UNKNOWN, "перемещён " + title(b, after, 2)
             continue
@@ -291,16 +329,23 @@ class Forecast:
         self.reasons_total = self.unjudged_total = self.read = 0
         self.unlearned = False
         self.objects = set()
+        self.names = {}
 
     def result(self, objects):
         """Judge the changed files grouped by their top-level description."""
         self.saved.recall([path for paths in objects.values() for path in paths if described(path)
                            and path in self.saved.files and self.saved.files[path] not in self.cache.known])
         renamed = self.renamed(objects)
+        for path, previous in renamed.items():
+            folder, _, name = path.removesuffix(".xml").partition("/")
+            kind = KIND[folder]
+            for prefix in (kind, *(prefix for prefix, owner in GROUPS.items() if owner == kind)):
+                self.names[prefix, previous.removesuffix(".xml").partition("/")[2]] = name
         for owner in sorted(objects.keys() - renamed.values()):
             if self.stopped():
                 break
-            self.judge(owner, objects[owner], renamed.get(owner, owner))
+            previous = renamed.get(owner, owner)
+            self.judge(owner, objects[owner] if previous == owner else self.moved(objects, owner, previous), previous)
         self.cache.commit()
         return dict(reasons=self.reasons, reasonsTotal=self.reasons_total, unjudged=self.unjudged,
                     unjudgedTotal=self.unjudged_total, unlearned=self.unlearned)
@@ -322,6 +367,9 @@ class Forecast:
         return self.cache.get(self.saved.files[path]) or self.saved.outlines.get(path)
 
     def new(self, path):
+        # Описания из кеша в предел не входят: повторный расчёт продвигается дальше.
+        if found := self.cache.get(self.current[path]):
+            return found
         if self.read >= MAX_OBJECTS:
             raise ValueError("слишком много изменённых описаний")
         self.read += 1
@@ -350,6 +398,13 @@ class Forecast:
                     pairs[path] = previous
         return pairs
 
+    def moved(self, objects, owner, previous):
+        """Files of a renamed object that differ from the same files under the previous name."""
+        base, old = owner.removesuffix(".xml"), previous.removesuffix(".xml")
+        paths = {*objects[owner], *(base + path[len(old):] for path in objects[previous])}
+        return sorted(path for path in paths if path == owner
+                      or self.saved.files.get(old + path[len(base):]) != self.current.get(path))
+
     def judge(self, owner, files, previous):
         folder, _, name = owner.partition("/")
         kind = "Configuration" if not name else KIND.get(folder)
@@ -361,8 +416,8 @@ class Forecast:
             return
         if owner in files:
             self.description(owner, title, kind, owner, previous)
-            # Файлы нового, удалённого и переименованного объекта меняются вместе с ним.
-            if previous != owner or (owner in self.saved.files) != (owner in self.current):
+            # Файлы нового и удалённого объекта меняются вместе с ним.
+            if previous == owner and (owner in self.saved.files) != (owner in self.current):
                 return
         parts = {}
         for path in files:
@@ -372,14 +427,28 @@ class Forecast:
                 self.file(owner, title, path)
         for path, (match, nested) in parts.items():
             if path in nested:
-                self.description(owner, f"Перерасчёт {match[3]} регистра расчёта {match[2]}", "Recalculation", path, path)
+                before = previous.removesuffix(".xml") + path[len(owner.removesuffix(".xml")):]
+                self.description(owner, f"Перерасчёт {match[3]} регистра расчёта {match[2]}", "Recalculation", path, before)
 
     def file(self, owner, title, path):
         for pattern, verdict, text in FILE_RULES:
             if pattern.fullmatch(path):
+                if verdict == YES and self.names and path in self.current and self.mentions_renamed(path):
+                    verdict, text = UNKNOWN, text + ", возможно, только из-за переименования"
                 self.add(owner, title, verdict, text)
                 return
         self.add(owner, title, UNKNOWN, "изменён файл " + path.rpartition("/")[2])
+
+    def mentions_renamed(self, path):
+        """The previous file is not kept, so a new name in the current one may be the whole difference."""
+        try:
+            with (self.root / path).open("rb") as stream:
+                raw = stream.read(MAX_SIZE + 1)
+        except OSError:
+            return True
+        renamed = {(prefix, name) for (prefix, _), name in self.names.items()}
+        return len(raw) > MAX_SIZE or any(match.groups() in renamed
+                                          for match in REFERENCE.finditer(raw.decode("utf8", "replace")))
 
     def description(self, owner, title, kind, path, previous):
         before, after = previous in self.saved.files, path in self.current
@@ -394,14 +463,28 @@ class Forecast:
         old = self.old(previous) if before else None
         if before and (not old or not new and old.get("outline")):
             self.unknown_before(owner, title)
+        elif before and after and self.replaced(owner, title, kind, old, new):
+            return
         elif before and after or borrowed(new or old):
-            rows = list(changes(kind, old, new, self.extension))
+            rows = list(changes(kind, old, new, self.extension, self.names))
             for verdict, text in rows:
                 self.add(owner, title, verdict, text)
             if old and old.get("outline") and not any(verdict == YES for verdict, _ in rows):
                 self.unknown_before(owner, title)
         else:
             self.add(owner, title, object_rule(kind), "новый объект" if after else "объект удалён")
+
+    def replaced(self, owner, title, kind, old, new):
+        """Another object took the name. True if its parts need no comparison."""
+        # Повторное заимствование меняет UUID, но данных не касается. В индексе признака заимствования нет.
+        if old["uuid"] == new["uuid"] != "" or borrowed(new) and (borrowed(old) or old.get("outline")):
+            return False
+        if not old["uuid"] or not new["uuid"]:
+            self.add(owner, title, UNKNOWN, "не удалось сравнить UUID объекта")
+            return False
+        verdict = YES if object_rule(kind) == YES else UNKNOWN
+        self.add(owner, title, verdict, "объект заменён другим с тем же именем")
+        return verdict == YES
 
     def unknown_before(self, owner, title):
         self.unlearned = True
