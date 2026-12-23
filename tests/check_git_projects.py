@@ -11,6 +11,7 @@ from contextlib import contextmanager
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 
 def git(path, *args):
@@ -156,7 +157,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     git(repo, "init", "-q")
     git(repo, "add", ".")
     git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "fixtures")
-    browser = pw.chromium.launch(channel="msedge")
+    browser = launch(pw)
     with workspace(area) as page:
         for bad in ("ext::invalid", "--help", "https://user:secret@example.org/test.git"):
             reject("discover", mode="git", repository=bad, path=str(base), folder=clone.name)

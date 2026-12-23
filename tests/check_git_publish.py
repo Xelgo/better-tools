@@ -69,6 +69,7 @@ def serve(root):
 def check(root):
     sys.path.insert(0, ".tools")
     from playwright.sync_api import expect, sync_playwright
+    from clean_dump import launch
 
     def git(*args):
         return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
@@ -89,7 +90,7 @@ def check(root):
                                env=dict(os.environ, ONEC_NO_LSP="1", ZCODE_DATA_BASE_DIR=str(root.parent / "profile")))
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             page = browser.new_page(viewport={"width": 1320, "height": 850})
             page.set_default_timeout(18000)
             page.goto(process.stdout.readline().strip())
