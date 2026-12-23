@@ -20,7 +20,7 @@ const treeSearch = createTreeSearch();
 const { link } = treeSearch;
 const branch = (n) =>
   !!(n.children?.some(c => !isInlineModule(c)) ||
-    (!["Configuration", "CommonModule"].includes(n.kind) && n.path && !n.children && !documentKinds.includes(n.kind)));
+    (!["Configuration", "CommonModule", "CommonForm"].includes(n.kind) && n.path && !n.children && !documentKinds.includes(n.kind)));
 const isForm = (n) => ["Form", "CommonForm"].includes(n.kind);
 function pathOf(n) {
   const chain = [];
