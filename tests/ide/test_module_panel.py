@@ -162,6 +162,22 @@ class ModulePanel(Browser):
             page.click("#perspective button[value=debug]")
             self.shown(page, COMMON)
 
+    def test_closing_after_return_from_debugger_is_saved(self):
+        with self.session() as page:
+            self.open_form(page)
+            page.click("#perspective button[value=debug]")
+            self.closed(page, COMMON)
+            page.click("#perspective button[value=development]")
+            expect(page.locator("#inspector")).to_be_visible()
+            page.keyboard.press("F4")
+            expect(page.locator("#inspector")).to_be_hidden()
+            for _ in range(80):
+                if self.layout(page)["inspector"] is False:
+                    break
+                page.wait_for_timeout(50)
+        with self.session() as page:
+            self.closed(page, COMMON)
+
 
 class CommonModuleTree(Browser):
     def setUp(self):

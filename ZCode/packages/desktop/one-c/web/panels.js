@@ -157,7 +157,11 @@ window.initPanels = function initPanels(saved) {
   for (const item of Object.values(layouts))
     item.inspector ??= item === layouts.development || item.visible.includes("inspector");
   panelDock.bslInspector = () => layout.inspector;
-  panelDock.rememberInspector = visible => { layout.inspector = visible; };
+  panelDock.rememberInspector = visible => {
+    if (layout.inspector === visible) return;
+    layout.inspector = visible;
+    save();
+  };
   const areaOf = id => Object.values(layout.docks).flat().find(area => area.tabs.includes(id));
   const selected = area => !$(area.active).hidden ? area.active : area.tabs.find(id => !$(id).hidden);
   const tabs = new Map();
@@ -226,10 +230,12 @@ window.initPanels = function initPanels(saved) {
 
   function restore() {
     for (const panel of panels) panel.hidden = !layout.visible.includes(panel.id);
-    if (active?.mode === "bsl") $("inspector").hidden = !layout.inspector;
+    // A comparison may cover the module, its panel cannot be closed then.
+    const module = active?.ready && active.mode === "bsl" && !$("panelToggle").disabled;
+    if (module) $("inspector").hidden = !layout.inspector;
     $("applications").setAttribute("aria-expanded", String(!$("wsPanel").hidden || !$("wsBasesPanel").hidden));
     $("toggleProblems").setAttribute("aria-expanded", String(!$("problems").hidden));
-    if (active?.ready && active.mode === "bsl" && layout.inspector) paintPalette(active);
+    if (module && layout.inspector) paintPalette(active);
     $("panelToggle").classList.toggle("pressed", !$("inspector").hidden);
     renderDocks();
     for (const edge of edges) {

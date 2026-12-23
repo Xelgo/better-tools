@@ -457,7 +457,7 @@ function isObjectModule(n) {
 
 // The tree shows these modules as their owner: a common module is its code, others open from the object page.
 function isInlineModule(n) {
-  return isObjectModule(n) || (n.kind === "bsl" && n.parent?.kind === "CommonModule");
+  return isObjectModule(n) || (n.kind === "bsl" && n.parent?.kind === "CommonModule" && /\/Ext\/Module\.bsl$/i.test(n.path));
 }
 
 window.showModuleSections = async function showModuleSections(t) {

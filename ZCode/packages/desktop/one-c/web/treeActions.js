@@ -41,7 +41,7 @@ window.installTreeActions = function installTreeActions() {
       if (projects.borrowTargets(n).length)
         action("Добавить в расширение", "file-plus", () => projects.borrow(n), "Alt+Shift+F2");
       // The tree has no row for the code of a common module, so its commands are here.
-      const code = n.kind === "CommonModule" && n.children.find(c => c.kind === "bsl");
+      const code = n.kind === "CommonModule" && n.children.find(isInlineModule);
       if (code && projects.borrowTargets(code).length)
         action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
       const removeForm = attributeRemoval.formAction(n);
@@ -184,7 +184,7 @@ window.installTreeActions = function installTreeActions() {
     );
     const n = rows[focusIndex].n;
     const own = selected === n || (current === n && n.kind === "CommonModule");
-    if (own && projects.borrowShortcut(e, selected)) return;
+    if (own && projects.borrowShortcut(e, n)) return;
     if (e.key === "Delete" && !e.repeat && own &&
         (attributeRemoval.available(n) || attributeRemoval.object(n) || attributeRemoval.formAction(n))) {
       e.preventDefault();

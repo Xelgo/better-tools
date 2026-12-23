@@ -234,7 +234,7 @@ async function choose(n, arrow = false, raw = false) {
     }
     await expand(n);
     if (serial !== treeRequest) return;
-    const mod = n.children.find((x) => x.kind === "bsl");
+    const mod = n.children.find((x) => (n.kind === "CommonModule" ? isInlineModule(x) : x.kind === "bsl"));
     const sheet = n.children.find((x) => x.kind === "sheet" || x.kind === "dcs" || templateModes.includes(x.kind));
     if (n.kind==="Role") await show(n.children.find(c=>c.kind==="rights"),"rights");
     else if (n.kind === "XDTOPackage" && n.children.some(c => c.kind === "xdto"))
