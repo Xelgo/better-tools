@@ -141,7 +141,7 @@ def verify_move_guards(base):
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    base = Path(tmp)
+    base = Path(tmp).resolve()
     verify_move_guards(base)
     repo, clone, area = base / "Исходники", base / "Копия", base / "Рабочая область"
     descriptor(repo / "cf", "Торговля")

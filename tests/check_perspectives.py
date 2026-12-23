@@ -317,7 +317,7 @@ def check(root, pw):
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    project = Path(tmp) / "Проект"
+    project = Path(tmp).resolve() / "Проект"
     project.mkdir()
     check(project, pw)
 print("Perspectives and Git OK")
