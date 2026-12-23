@@ -1,8 +1,53 @@
 // All metadata entry points resolve the current workspace binding on submission.
 window.workspaceActions = ({
   nodes, byId, currentRevision, isConfiguration, linkedExtension, forPath, post, busy,
-  popup, alertError, modal, note, select, val,
+  popup, alertError, modal, note, select, val, change, objects, group, currentProject,
 }) => {
+  // Only BSL and query design may use these extra names. Property editors,
+  // borrowing and application updates still operate on their original scope.
+  function contextProjects(source = active?.n) {
+    const node = source ? byId.get(source.workspaceId) : currentProject();
+    const p = node?.project;
+    if (!p?.owner || !byId.get(p.owner)?.cfg) return [];
+    return (p.visibleExtensions || []).map(id => byId.get(id)).filter(other =>
+      other && !other.error && !other.offline && other !== node && linkedExtension(other.project, p.owner));
+  }
+  function contextGroup(type, source = active?.n) {
+    if (source?.workspaceId && !byId.has(source.workspaceId)) return [];
+    const base = group(type, source);
+    const extra = contextProjects(source);
+    if (!extra.length) return base;
+    const names = new Map(base.map(n => [n.label.toLowerCase(), n]));
+    for (const project of extra) {
+      for (const n of objects(type, project)) {
+        const name = n.label.toLowerCase();
+        if (!names.has(name)) names.set(name, n);
+      }
+    }
+    return [...names.values()];
+  }
+  function contextSettings(p) {
+    const base = byId.get(p.owner);
+    const candidates = base ? nodes.filter(n => n.workspaceId !== p.id && linkedExtension(n.project, p.owner)) : [];
+    const choices = candidates.map(n => {
+      const missing = n.error || n.offline;
+      const checked = p.visibleExtensions?.includes(n.workspaceId);
+      return '<label class="wsCheck"><input type="checkbox" value="' + esc(n.workspaceId) + '"' +
+        (checked ? " checked" : "") + (missing && !checked ? " disabled" : "") + '><span>' +
+        esc(n.label) + (missing ? " · недоступно" : "") + "<br><small>" + esc(n.project.path) +
+        "</small></span></label>";
+    }).join("");
+    modal("Контекст · " + p.label,
+      (base ? note("Основная конфигурация · " + base.label) +
+        (choices || note("Других расширений этой конфигурации в рабочей области нет."))
+        : note("Сначала выберите основную конфигурацию в настройках проекта.")) +
+      note("Выбор влияет на анализ BSL и подсказки в коде и запросах. Состав расширений в ИБ не меняется.") +
+      note("При совпадении имён в списках сначала показываются объекты проекта и основной конфигурации."),
+      choices ? "Сохранить" : "", () => change({
+        op: "projectContext", id: p.id,
+        visibleExtensions: [...$("wsFields").querySelectorAll("input:checked")].map(input => input.value),
+      }));
+  }
   function menuAt(e, items) {
     e.preventDefault();
     popup.replaceChildren();
@@ -178,5 +223,5 @@ window.workspaceActions = ({
     if (!e.repeat) borrow(n);
     return true;
   }
-  return {menuAt, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
+  return {menuAt, contextSettings, contextGroup, contextProjects, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

@@ -3,6 +3,7 @@ from concurrent.futures import Future
 from pathlib import Path
 import json
 import os
+import shutil
 import stat
 import subprocess
 from storage import in_workspace, temporary_directory, process_env, workspace_service_dirs
@@ -95,10 +96,12 @@ def search_code(dump, query, case_sensitive, limit):
 
 
 class LanguageServer:
-    def __init__(self, dump, analyzer_host=None):
+    def __init__(self, dump, analyzer_host=None, dependencies=()):
         self.dump = dump
         self.analyzer_host = analyzer_host
-        self.base_dump = getattr(dump, "base_dump", None)
+        self.dependencies = dependencies
+        self.base_dump = dependencies[0].base_dump if dependencies else getattr(dump, "base_dump", None)
+        self.external_root = None
         self.analysis_dir = None
         self.loaded = threading.Event()
         self.closed = False
@@ -125,6 +128,33 @@ class LanguageServer:
                 threading.Thread(target=in_workspace(self._start), daemon=True).start()
         return dict(state=self.state, version=self.version, diagnostics=self.diagnostics)
 
+    def _external_snapshot(self, root):
+        # The analyzer expects exactly one descriptor per external root. Its real
+        # parent can contain other EPFs or even the whole workspace.
+        target = root / "external"
+        target.mkdir()
+        descriptor = self.dump.path(self.dump.external)
+        shutil.copyfile(descriptor, target / descriptor.name)
+        for candidate in _candidates(self.dump.source_root, set(), True):
+            rel = Path(candidate).relative_to(self.dump.root)
+            destination = target / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.dump.path(rel.as_posix()), destination)
+        self.external_root = target
+        return target
+
+    @staticmethod
+    def _configuration_snapshot(source, target):
+        # On direct open [source].exclude would also remove the EPF root
+        # inside Workspace metadata. Only mirror the overlapping source root.
+        from sources import inventory
+        for rel in inventory(source):
+            if rel.lower().endswith((".xml", ".bsl")):
+                destination = target / rel
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / rel, destination)
+        return target
+
     def _analysis_root(self):
         folder = self.dump.source_root
         if not folder.is_dir() or folder.resolve() != folder:
@@ -138,6 +168,7 @@ class LanguageServer:
         excluded = [
             path for path in workspace_service_dirs()
             if path.is_relative_to(base) or path.is_relative_to(folder)
+            or any(path.is_relative_to(d.source_root) for d in self.dependencies)
         ]
         if self.base_dump is None and not excluded:
             return folder
@@ -148,14 +179,34 @@ class LanguageServer:
         def quoted(path):
             return json.dumps(path.as_posix(), ensure_ascii=False)
 
+        def analysis_path(path, name):
+            if self.dump.external and root.is_relative_to(path):
+                return self._configuration_snapshot(path, root / name)
+            return path
+
+        if self.dump.external and self.dependencies:
+            base = analysis_path(base, "base")
+            excluded = []
+
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
         settings += f"[source]\nroot = {quoted(base)}\n"
         if self.base_dump is not None:
-            settings += (
-                f'extensions = [{{ name = "extension", path = {quoted(folder)}, scope = "InfoBase" }}]\n'
-                "externals = []\n"
-            )
+            # Never import another project's own edges. Each process receives
+            # only the roots explicitly selected by its consumer.
+            names = [f"dependency{i}" for i in range(len(self.dependencies))]
+            extensions = [
+                f'{{ name = "{name}", path = {quoted(analysis_path(d.source_root, name))}, scope = "InfoBase" }}'
+                for name, d in zip(names, self.dependencies)
+            ]
+            edges = f", dependsOn = {json.dumps(names)}" if names else ""
+            externals = []
+            if self.dump.external:
+                path = self._external_snapshot(root)
+                externals.append(f'{{ name = "external", path = {quoted(path)}{edges} }}')
+            else:
+                extensions.append(f'{{ name = "extension", path = {quoted(folder)}, scope = "InfoBase"{edges} }}')
+            settings += f"extensions = [{', '.join(extensions)}]\nexternals = [{', '.join(externals)}]\n"
         if excluded:
             # extends 会整组替换数组。直接打开时保留项目原有的相对排除目录。
             if self.base_dump is None and config.is_file():
@@ -398,7 +449,8 @@ class LanguageServer:
         if not path.is_file():
             from module_slots import missing
             missing(self.dump,body['path'])
-        uri = path.as_uri()
+        document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
+        uri = document.as_uri()
         if action in ('diagnostic','checkFile') and not self.dump.permission(path.relative_to(self.dump.root))[0]:
             return dict(skipped=True,items=[])
         # Serialize the open/change/request/close sequence per file. A project

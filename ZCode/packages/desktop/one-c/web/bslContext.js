@@ -13,6 +13,7 @@ window.bslContext = (() => {
   };
   // 每个项目有独立的语言服务，切换项目时不能把上一个服务的就绪状态套到新项目。
   const servers = new Map();
+  const refreshRoots = new Set();
   const rootOf = path => projects.forPath(path)?.cfg?.path;
   const serverFor = path => servers.get(rootOf(path));
   const engineName = "BSL Analyzer (Rust)";
@@ -35,7 +36,7 @@ window.bslContext = (() => {
   async function start(path, info) {
     do {
       if (servers.get(path) !== info) return "closed";
-      const result = await rpc({action:"status", path});
+      const result = await rpc({action:"status", path, refresh:refreshRoots.delete(path)});
       if (servers.get(path) !== info) return "closed";
       Object.assign(info, result, {state: result.state || "failed"});
       if (info.state === "starting") await new Promise(resolve => setTimeout(resolve, 1200));
@@ -43,8 +44,10 @@ window.bslContext = (() => {
     showServer();
     return info.state === "ready" && !info.diagnostics ? "unsupported" : info.state;
   }
-  function resetProject(path) {
-    servers.delete(rootOf(path));
+  function resetProject(path, refresh = false) {
+    const root = rootOf(path);
+    servers.delete(root);
+    if (refresh && root) refreshRoots.add(root);
     clearPreview();
   }
   function ensureStarted(path = configuration.path) {
@@ -94,7 +97,7 @@ window.bslContext = (() => {
     if (t.support && server===serverFor(t.path) && !model.isDisposed() && version===model.getVersionId() && !token.isCancellationRequested) return result;
   }
   function group(type, source) {
-    return projects.group(type, source);
+    return projects.contextGroup(type, source);
   }
   function children(owner) {
     return (owner?.children || []).filter(g=>["Attribute","Resource","Dimension","TabularSection","EnumValue"].includes(g.type)).flatMap(g=>g.children);
@@ -192,12 +195,12 @@ window.bslContext = (() => {
     if (chain.length===1 && (["этотобъект","thisobject"].includes(chain[0]) ||
         (tab?.formTab && ["этаформа","thisform"].includes(chain[0]))))
       return localDefinitions(model,word.word);
-    const owner=methodOwner(chain);
+    const owner=methodOwner(chain,tab?.n);
     const version=model.getVersionId();
     const project=tab && projects.forPath(tab.path);
-    const baseId=project?.project.owner;
+    const server=tab && serverFor(tab.path);
     const stale=()=>token.isCancellationRequested || editor.getModel()!==model ||
-      project?.project.owner!==baseId ||
+      (tab && (projects.forPath(tab.path)!==project || server!==serverFor(tab.path))) ||
       model.isDisposed() || model.getVersionId()!==version;
     try {
       if (!owner) {
@@ -477,7 +480,9 @@ window.bslContext = (() => {
     const dot=before.trimEnd().endsWith(".");
     if (!bslCodePrefix(before)) return {suggestions:[]};
     const t = scope ? await scope.tab : models.get(model);
+    const server = t && serverFor(t.path);
     const stale = () => model.isDisposed() || model.getVersionId() !== version || token.isCancellationRequested ||
+      (t && server !== serverFor(t.path)) ||
       (scope && (!scope.valid() || t?.model?.isDisposed()));
     if (stale()) return {suggestions:[]};
     const local=bslCompletions(model,position,t?.n).suggestions;

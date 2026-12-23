@@ -81,11 +81,16 @@ window.projects = (() => {
     for (const id of refresh) forgetProject(id, true);
     const entries = await Promise.all(next.projects.map((p) => {
       const cached = byId.get(p.id);
-      return cached?.project.path === p.path && !refresh.includes(p.id) ? cached : load(p);
+      return cached?.project.path === p.path && !cached.error && !refresh.includes(p.id) ? cached : load(p);
     }));
     if (data && next.revision < data.revision) return;
-    const rebound = new Set(next.projects.filter(p => p.kind === "extension" &&
-      byId.has(p.id) && (byId.get(p.id).project.owner !== p.owner || refresh.includes(p.owner))).map(p => p.id));
+    const restored = new Set(entries.filter(n => !n.error && byId.get(n.workspaceId)?.error).map(n => n.workspaceId));
+    const rebound = new Set(next.projects.filter(p => {
+      const old = byId.get(p.id)?.project;
+      return old && p.kind !== "configuration" && (old.owner !== p.owner || refresh.includes(p.owner) ||
+        old.visibleExtensions?.join() !== p.visibleExtensions?.join() ||
+        p.visibleExtensions?.some(id => refresh.includes(id) || restored.has(id)));
+    }).map(p => p.id));
     data = next;
     byId.clear();
     for (const [i, p] of data.projects.entries()) {
@@ -138,7 +143,7 @@ window.projects = (() => {
     for (const id of rebound) {
       const path = byId.get(id)?.cfg?.path;
       if (!path) continue;
-      bslContext.resetProject(path);
+      bslContext.resetProject(path, true);
       window.bslDiagnostics?.recheckProject(id);
     }
     if (refresh.includes(selected?.workspaceId)) selected = byId.get(selected.workspaceId);
@@ -269,6 +274,10 @@ window.projects = (() => {
         ...mainActions(n, data.versions, busy()),
       ] : []),
       null,
+      ["Консоль запросов…", "database", () => queryEditor.openProject(n), !!n.error],
+      ...(p.kind === "configuration" ? [] : [
+        ["Настроить контекст…", "settings-2", () => contextSettings(p), !!n.error || busy()],
+      ]),
       ["Настроить проект…", "settings", () => settings(n)],
       ["Удалить проект…", "trash-2", () => assistant.detach(n)],
     ]);
@@ -381,9 +390,9 @@ window.projects = (() => {
   const note = (s) => "<p>" + esc(s) + "</p>";
   const { loginFields, loginControls } = window.createPlatformLogin(field, val, dialog, () => data?.windowsAuthSupported);
   const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
-  const {menuAt, ...extensions} = window.workspaceActions({
+  const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
-    popup, alertError, modal, note, select, val,
+    popup, alertError, modal, note, select, val, change, objects, group, currentProject: () => current,
   });
   const merge = window.createMerge({
     post, modal, field, select, note, val, progress, refreshProjects: (ids) => render(data, ids),

@@ -262,13 +262,27 @@ window.queryEditor = (() => {
     target = { source, accept };
     start();
   }
-  function start() {
+  const drafts = new WeakMap();
+  async function openProject(project) {
+    await window.editorReady;
+    if (dialog.open || projects.forPath(project.cfg.path) !== project) return;
+    target = { project, source: drafts.get(project) || "" };
+    start(project.cfg, project.label);
+  }
+  function start(source = active.n, title = active.title) {
+    const extra = new Map(projects.contextProjects(source).map(n => [n.workspaceId, n.label]));
     inventory = Object.entries(types).flatMap(([kind, prefix]) =>
-      bslContext.group(kind).map((node) => ({ node, name: prefix + "." + node.label })),
+      bslContext.group(kind, source).map((node) => ({ node, name: prefix + "." + node.label,
+        tip: extra.has(node.workspaceId) ? "Из расширения «" + extra.get(node.workspaceId) + "» · наличие в ИБ не проверено" : "" })),
     );
-    $("querySourceFile").textContent = active.title;
-    $("queryApply").textContent = "ОК";
-    $("queryHint").textContent = target.accept
+    $("queryHeading").textContent = target.project ? "Консоль запросов" : "Конструктор запроса";
+    const origin = $("querySourceFile");
+    origin.textContent = title + (extra.size ? " · Контекст IDE · наличие таблиц в ИБ не проверено" : "");
+    origin.title = [origin.textContent, ...extra.values()].join("\n");
+    $("queryApply").textContent = target.project ? "Оставить черновик" : "ОК";
+    $("queryHint").textContent = target.project
+      ? "Только проектирование · черновик хранится до закрытия окна IDE"
+      : target.accept
       ? "Изменения попадут в черновик СКД · Ctrl+Enter"
       : "Изменения попадут в черновик модуля · Ctrl+Enter";
     $("queryText").value = target.source;
@@ -279,6 +293,11 @@ window.queryEditor = (() => {
   }
   function apply() {
     if ($("queryApply").disabled) return;
+    if (target.project) {
+      drafts.set(target.project, $("queryText").value);
+      dialog.close();
+      return;
+    }
     if (target.accept) {
       if (!original && !target.accept($("queryText").value)) {
         message("Схема изменилась. Скопируйте текст и откройте конструктор заново.");
@@ -321,11 +340,11 @@ window.queryEditor = (() => {
     $("queryClose").onclick = $("queryCancel").onclick = () => dialog.close();
     dialog.onclose = () => {
       loading++;
-      const schema = target?.accept;
+      const focusEditor = target?.model;
       target = draft = catalog = batch = stmt = inventory = null;
       tables.reset();
       views.reset();
-      if (!schema) editor.focus();
+      if (focusEditor) editor.focus();
     };
     dialog.onkeydown = (e) => {
       if (e.key === "F1") {
@@ -367,9 +386,10 @@ window.queryEditor = (() => {
         empty(
           "В выражении или тексте запроса нажмите Ctrl+Пробел. После точки появятся поля. Стрелки выбирают вариант, Enter или Tab вставляет его, Esc закрывает список.",
         ),
-        empty(
-          "Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». Ctrl+Enter применяет изменения в черновике, Esc отменяет. Выполнение запроса недоступно.",
-        ),
+        empty("Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». " +
+          (target.project ? "Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. " :
+            "Ctrl+Enter применяет изменения в черновике. ") +
+          "Esc отменяет изменения. Выполнение запроса недоступно."),
         button("Закрыть", () => d.close()),
       );
       d.showModal();
@@ -418,5 +438,5 @@ window.queryEditor = (() => {
     };
     $("queryApply").onclick = apply;
   }
-  return { install, openSchema };
+  return { install, openSchema, openProject };
 })();

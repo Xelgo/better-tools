@@ -194,12 +194,14 @@ window.watchMetadata = () => {
       return;
     }
     const loaded = targets();
+    const contextChanges = new Set(changes.roots);
     const affected = new Set();
     const forms = new Set();
     for (const path of changed) {
       const project = projects.forPath(path);
       if (!project) continue;
       const rel = path.slice(project.project.prefix.length);
+      if (/\.(bsl|xml)$/i.test(rel)) contextChanges.add(project.workspaceId);
       if (rel.endsWith(".xml") || rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
         forms.add(project);
       if (rel.startsWith("Ext/") && project.project.kind === "configuration") affected.add(project.cfg.path);
@@ -232,11 +234,23 @@ window.watchMetadata = () => {
         const dependency = form && (forms.has(project) || changed.has(path.slice(0, -4) + "/Module.bsl") ||
           (base && (reset(base) || forms.has(base))));
         const stamp = form ? n.doc.stamp : n.stamp;
+        const contextRoot = n === project.cfg && project.project.kind === "extension";
+        const availabilityChanged = contextRoot && stamps && (stamps[path] === null) !== !!project.offline;
         if (manual || reset(project) || changed.has(path) || affected.has(path) || dependency ||
+            availabilityChanged ||
             pending.has(path) || (stamps?.[path] && stamps[path] !== stamp)) {
+          if (stamps && stamps[path] !== stamp) contextChanges.add(project.workspaceId);
           try {
             await update(n, manual);
+            if (n === project.cfg && project.offline) {
+              project.offline = false;
+              contextChanges.add(project.workspaceId);
+            }
           } catch (error) {
+            if (contextRoot && !project.offline) {
+              project.offline = true;
+              contextChanges.add(project.workspaceId);
+            }
             if (manual || n === active || active?.n === n) status(error.message, true);
           }
         }
@@ -252,6 +266,15 @@ window.watchMetadata = () => {
         await updateText(t);
       } catch (error) {
         if (active === t) status(error.message, true);
+      }
+    }
+    for (const project of projects.nodes) {
+      const { visibleExtensions, kind, id } = project.project;
+      if (!project.cfg || !visibleExtensions?.length) continue;
+      if (manual || changes.reset || visibleExtensions.some(key => contextChanges.has(key)) ||
+          (kind === "external" && (contextChanges.has(id) || contextChanges.has(project.project.owner)))) {
+        bslContext.resetProject(project.cfg.path, true);
+        window.bslDiagnostics?.recheckProject(id);
       }
     }
     revision = changes.revision;

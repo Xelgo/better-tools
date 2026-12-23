@@ -212,7 +212,7 @@ function bslCompletions(model, position, source) {
     const collection = Object.keys(bslCollections).find((key) => key.toLowerCase() === owner);
     if (collection) {
       const type = bslCollections[collection];
-      for (const item of projects.group(type, source)) add(item.label, kinds.Field, collection);
+      for (const item of projects.contextGroup(type, source)) add(item.label, kinds.Field, collection);
     }
     return { suggestions };
   }

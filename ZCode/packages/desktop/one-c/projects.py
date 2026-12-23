@@ -79,6 +79,22 @@ def existing_kind(project):
     return "configuration"
 
 
+def context_candidates(projects, project):
+    if project["kind"] not in ("extension", "external") or not project["owner"]:
+        return []
+    return [p for p in projects if p["kind"] == "extension" and p["id"] != project["id"]
+            and p["owner"] == project["owner"]]
+
+
+def normalize_contexts(projects):
+    for project in projects:
+        ids = project.pop("visibleExtensions", None)
+        if isinstance(ids, list) and ids:
+            selected = [p["id"] for p in context_candidates(projects, project) if p["id"] in ids]
+            if selected:
+                project["visibleExtensions"] = selected
+
+
 class Workspace:
     def __init__(self, dump, index=None, analyzer_host=None):
         self.analyzer_host = analyzer_host
@@ -116,6 +132,7 @@ class Workspace:
                 project["kind"] = existing_kind(project)
                 projects.append(project)
             self.state = dict(workspacePath=str(dump.root), projects=projects, apps=[], defaults={}, revision=0)
+        normalize_contexts(self.state["projects"])
         self.hash_threads = workspace_threads(self.home, dump.root, self.state["projects"])
         for project in self.state["projects"]:
             project.pop("hashThreads", None)
@@ -343,20 +360,34 @@ class Workspace:
             worker.enqueue_build(Path(project["path"]), base)
             return self.progress()
 
-    def language(self, dump):
+    def language(self, dump, *, refresh=False):
         with self.guard:
             previous = self.languages.get(dump)
-            if previous and previous.base_dump is not getattr(dump, "base_dump", None):
+            if previous and (refresh or (not dump.external and
+                                         previous.base_dump is not getattr(dump, "base_dump", None))):
                 self.languages.pop(dump).close()
             if dump not in self.languages:
-                self.languages[dump] = LanguageServer(dump, self.analyzer_host)
+                project = next((p for p in self.state["projects"] if self.dumps.get(p["id"]) is dump), None)
+                if not project:
+                    raise ValueError("Проект больше недоступен")
+                dependencies = []
+                for target in project.get("visibleExtensions", []):
+                    try:
+                        other = self.resolve(prefix(target) + "Configuration.xml")[0]
+                        if (other.root.resolve() == other.root and configuration_descriptor(other.root)[1]
+                                and other.base_dump):
+                            dependencies.append(other)
+                    except (OSError, ValueError, ET.ParseError):
+                        # An offline dependency must not prevent analysis of the remaining roots.
+                        continue
+                self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies))
             return self.languages[dump]
 
     def release_indexer(self, dump):
         # 扩展的索引也会持有主配置的文件句柄。只关闭实际使用这份配置的服务。
         with self.guard:
             for source, server in list(self.languages.items()):
-                if source is dump or server.base_dump is dump:
+                if source is dump or server.base_dump is dump or dump in server.dependencies:
                     self.languages.pop(source).close()
 
     def close(self):
@@ -437,6 +468,7 @@ class Workspace:
 
     def save(self, state):
         previous_base = self.main_base() if self.main_connection else None
+        normalize_contexts(state["projects"])
         self.select_new_extensions(state)
         existing = {p["path"] for p in self.state["projects"]}
         self.prepare_projects(p for p in state["projects"] if p["path"] not in existing)
@@ -453,11 +485,17 @@ class Workspace:
                     session_identity(current_base) if current_base else None):
                 self.main_connection.pause()
                 self.start_main_connection()
-        owners = {p["id"]: p["owner"] for p in state["projects"] if p["kind"] == "extension"}
+        current = {p["id"]: p for p in state["projects"]}
         for project in previous:
             key = project["id"]
-            if key in owners and owners[key] != project["owner"] and key in self.dumps:
+            if key not in current or key not in self.dumps:
+                continue
+            if current[key]["owner"] != project["owner"]:
                 self.release_indexer(self.dumps[key])
+            elif current[key].get("visibleExtensions") != project.get("visibleExtensions"):
+                server = self.languages.pop(self.dumps[key], None)
+                if server:
+                    server.close()
         if self.sources and watched(previous) != watched(state["projects"]):
             self.sources.close()
             self.start_guard()
@@ -882,6 +920,14 @@ class Workspace:
                 self.setup(s, b)
             elif op == "import":
                 self.import_projects(projects, b)
+            elif op == "projectContext":
+                item = self.require(projects, b["id"])
+                ids = b.get("visibleExtensions")
+                allowed = {p["id"] for p in context_candidates(projects, item)}
+                if (item["kind"] not in ("extension", "external") or not isinstance(ids, list)
+                        or any(not isinstance(key, str) or key not in allowed for key in ids)):
+                    raise ValueError("Выберите другие расширения этой конфигурации")
+                item["visibleExtensions"] = ids
             elif op == "project":
                 item = self.require(projects, b["id"]) if b.get("id") else None
                 owner = b.get("owner", item["owner"] if item else "")

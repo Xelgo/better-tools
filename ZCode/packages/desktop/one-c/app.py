@@ -717,7 +717,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/bsl':
                 try:
                     dump,body['path'],scope=workspace.resolve(body.get('path','Configuration.xml'))
-                    language=workspace.language(dump)
+                    refresh = body.get("action") == "status" and body.get("refresh") is True
+                    language=workspace.language(dump, refresh=refresh)
                     if body.get('action')!='close':
                         language.status()
                     result=language.assist(body)
