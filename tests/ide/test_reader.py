@@ -388,3 +388,38 @@ class Reader(unittest.TestCase):
                 self.assertNotIn(resize_message, messages)
             finally:
                 browser.close()
+
+    def test_browser_git_menu_failure(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        self.api("workspace")
+        snapshot = dict.fromkeys(
+            ("branches", "refs", "unstagedChanges", "stagedChanges", "commits", "remotes", "stashes"), []
+        )
+        snapshot["summary"] = dict(repoRoot="repo", branchName="main", trackingBranchName="", ahead=0, behind=0)
+        errors = ["Сбой при открытии Git", "Сбой в открытом Git"]
+        failures = iter(errors)
+
+        def git(route):
+            if route.request.post_data_json["op"] == "status":
+                route.fulfill(json=snapshot)
+            else:
+                route.fulfill(status=400, json={"error": next(failures)})
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.route("**/api/git", git)
+                page.goto(f"http://127.0.0.1:{self.server.server_port}/")
+                page.wait_for_selector(".dockTab", state="attached")
+                for message in errors:
+                    page.evaluate("""() => {
+                        const node = projects.nodes[0];
+                        node.project.gitRoot = 'repo';
+                        gitTools.select(node.workspaceId, null, 'push', 'Отправить');
+                    }""")
+                    expect(page.locator("#gitStatus")).to_have_text(message)
+                    expect(page.locator("#gitAction")).to_be_enabled()
+            finally:
+                browser.close()

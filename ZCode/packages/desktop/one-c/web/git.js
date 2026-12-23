@@ -53,7 +53,7 @@ window.gitTools = (() => {
       $("gitPath").value = file;
       $("gitSource").value = staged ? ":staged" : ":index";
       controls();
-      preview();
+      void preview();
     },
   });
 
@@ -388,20 +388,20 @@ window.gitTools = (() => {
     }
     await refresh();
     if (!target || project !== target.id || $("gitBar").hidden || !snapshot) return;
-    if (target.path) preview();
+    if (target.path) void preview();
     if (target.op === "history") panel("gitHistory");
     else if (target.op === "commit") {
       panel("gitChanges");
       $("gitMessage").focus();
     } else if (target.op === "stageProject") stageProject();
-    else if (target.op) await action(target.op, target.title);
+    else if (target.op) await action(target.op, target.title).catch((error) => message(error.message, true));
   }
 
   function select(id, path, op, title) {
     if (writing) return message("Дождитесь завершения операции Git.");
     disabled.delete(id);
     requested = { id, path, op, title };
-    if (!$("gitBar").hidden) open();
+    if (!$("gitBar").hidden) void open();
     else panelDock.switchTo("git");
   }
 
@@ -442,7 +442,7 @@ window.gitTools = (() => {
   $("gitProject").onchange = (e) => select(e.target.value);
   $("gitRefresh").onclick = () => {
     disabled.delete(project);
-    open();
+    void open();
   };
   $("gitPanels").onchange = (e) => {
     if (e.target.value) panel(e.target.value);
@@ -453,7 +453,7 @@ window.gitTools = (() => {
   $("gitBranch").onchange = (e) => {
     const branch = e.target.value;
     render();
-    if (branch) mutate("switch", { branch }, "Переключить репозиторий на ветку «" + branch + "»?");
+    if (branch) void mutate("switch", { branch }, "Переключить репозиторий на ветку «" + branch + "»?");
   };
   $("gitCreate").onclick = () => action("create", "Создать ветку и переключиться");
   $("gitAction").onchange = (e) => {
@@ -470,7 +470,7 @@ window.gitTools = (() => {
     $("gitSource").value = "custom";
     $("gitRef").value = hash;
     controls();
-    preview(hash);
+    void preview(hash);
   };
   function clearPreview() {
     if (snapshot) ++sequence;
