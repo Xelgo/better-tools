@@ -239,7 +239,8 @@ def batch(app, projects, body, autonomous=False):
 
 
 class Platform:
-    def __init__(self, guard=None, events=None, *, versions=None, on_debug_stop=None, before_update=None):
+    def __init__(self, guard=None, events=None, *, versions=None, on_debug_stop=None, before_update=None,
+                 on_finish=None):
         self.guard = guard or threading.RLock()
         self.events = events
         self.pending = {}
@@ -252,6 +253,7 @@ class Platform:
         self.debug_session = None
         self.on_debug_stop = on_debug_stop
         self.before_update = before_update
+        self.on_finish = on_finish
         self.updating = set()
         self.update_ticket = None
         self.review = None
@@ -782,6 +784,11 @@ class Platform:
                     self._event("error", self.progress["message"])
             return self.progress
 
+    def _finish(self, progress):
+        self.progress = progress
+        if self.on_finish:
+            self.on_finish()
+
     def drain_builds(self, previous=None):
         # One outcome per command, including an early stop for comparison.
         if previous and self.events:
@@ -798,7 +805,7 @@ class Platform:
                 self.merging = False
                 if not self.pending:
                     if not results:
-                        self.progress = previous
+                        self._finish(previous)
                         return
                     reports = list(results.values())
                     if previous:
@@ -814,7 +821,7 @@ class Platform:
                         summary.update(state="review", review=previous["review"])
                     if previous and previous.get("sessions"):
                         summary["sessions"] = previous["sessions"]
-                    self.progress = summary
+                    self._finish(summary)
                     return
                 source = next(iter(self.pending))
                 base = self.pending.pop(source)

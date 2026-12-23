@@ -831,7 +831,13 @@ class Handler(BaseHTTPRequestHandler):
                     token = params.get('token', [''])[0]
                     changes = guard.changes(after, token) if guard else dict(
                         polling=True, revision=0, token='', paths=[], roots=[])
-                    self.reply(dict(changes, platformRunning=self.server.workspace.busy()))
+                    bases = self.server.workspace.base_status
+                    self.reply(dict(changes, platformRunning=self.server.workspace.busy(),
+                                    baseStatus=bases.revision if bases else 0))
+                    return
+                if path == '/api/base-status':
+                    bases = self.server.workspace.base_status
+                    self.reply(bases.view() if bases else dict(revision=0, bases=[]))
                     return
                 if path == '/api/events':
                     after = int(parse_qs(url.query).get('after', ['0'])[0])
