@@ -22,7 +22,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
     throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
   const path = owner.prefix + modulePath;
   // Without a result there is no total: an agent must not read it as a module without errors.
-  const refuse = (state) => ({ modulePath, state, message: MESSAGES[state] ?? MESSAGES.failed });
+  const refuse = (state) => ({ modulePath, project: owner.kind, state, message: MESSAGES[state] ?? MESSAGES.failed });
 
   const deadline = Date.now() + waitSeconds * 1000;
   let status = await api("bsl", path, { action: "status" });
@@ -49,6 +49,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   const end = offset + limit;
   return {
     modulePath,
+    project: owner.kind,
     state: "checked",
     revision: reply.revision,
     total: shown.length,

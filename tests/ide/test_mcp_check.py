@@ -197,9 +197,25 @@ class McpCheck(unittest.TestCase):
             {}, dict(projectName="Расширение", modulePath=inner), dict(modulePath=inner),
             dict(projectName="Нет"), dict(modulePath="Catalogs/Товары/Ext/ObjectModule.bsl"))
         self.assertEqual((self.codes(main), self.codes(own)), ([], ["ОШИБКА"]))
+        self.assertEqual((main["project"], own["project"]), ("configuration", "extension"))
         self.assertIn("error", foreign)
         self.assertIn("Расширение", unknown["error"])
         self.assertIn("нет файла", empty["error"])
+
+    def test_analyzer_fails_during_check(self):
+        self.serve()
+        self.write("ВНИМАНИЕ")
+        self.check()
+        for error in (TimeoutError(), RuntimeError("BSL Analyzer closed")):
+            with patch.object(bsl_service.LanguageServer, "_diagnose", side_effect=error):
+                self.refused(self.check(), "failed")
+        self.assertEqual(self.codes(self.check()), ["ВНИМАНИЕ"])
+        # The project scan of the IDE still gets an error and leaves an open tab alone.
+        scan = dict(action="checkFile", path=self.module)
+        with patch.object(bsl_service.LanguageServer, "_diagnose", side_effect=TimeoutError()):
+            self.assertRaises(TimeoutError, self.language.assist, dict(scan))
+        self.draft("ВНИМАНИЕ")
+        self.assertEqual(self.language.assist(dict(scan)), dict(open=True))
 
     def test_direct_opening(self):
         self.serve(self.root)
