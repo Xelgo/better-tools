@@ -13,8 +13,13 @@ from reader_core import core
 import threading
 import tomllib
 import weakref
+from contextlib import suppress
 
 EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
+
+
+def command(executable):
+    return [str(executable), "lsp", "--mode", "stdio"]
 
 
 def analyzer_environment():
@@ -139,7 +144,8 @@ class LanguageServer:
             if self.activity:
                 self.activity.finish("error", reason)
             self.state = state
-            if self.events:
+            # 显式禁用分析器时没有启动任务，也不应把它记为安装缺失警告。
+            if self.events and not (state == "missing" and os.environ.get("ONEC_NO_LSP")):
                 self.events.add("warning" if state == "missing" else "error", "BSL", reason, self.provider)
 
     def _external_snapshot(self, root):
@@ -255,7 +261,7 @@ class LanguageServer:
                     self.process = self.analyzer_host.open(self.provider, executable)
                 else:
                     self.process = subprocess.Popen(
-                        [str(executable), "lsp", "--mode", "stdio"],
+                        command(executable),
                         cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -313,6 +319,12 @@ class LanguageServer:
                     process.kill()
                     process.wait()
         finally:
+            # wait() 不会关闭管道，子进程提前退出时也要释放两个句柄。
+            if process and not self.analyzer_host:
+                with self.writer, suppress(OSError):
+                    process.stdin.close()
+                with suppress(OSError):
+                    process.stdout.close()
             if self.analysis_dir:
                 self.analysis_dir.cleanup()
 

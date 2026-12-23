@@ -41,8 +41,9 @@ class McpCheck(unittest.TestCase):
             patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP=""))
         self.control = self.folder / "control"
         self.control.mkdir()
-        fake = [sys.executable, "-X", "utf8", str(FAKE), str(self.control)]
-        self.enterContext(patch.object(bsl_service, "command", lambda: fake))
+        fake_args = ["-X", "utf8", str(FAKE), str(self.control)]
+        self.enterContext(patch.dict(os.environ, ONEC_BSL_ANALYZER=sys.executable))
+        self.enterContext(patch.object(bsl_service, "command", lambda executable: [str(executable), *fake_args]))
         self.root = self.folder / "Проект"
         doc = check_forms.project(self.root, extra="<Catalog>Товары</Catalog>")["doc"]
         # The catalog has no module files, as in an export with empty modules.
@@ -158,7 +159,7 @@ class McpCheck(unittest.TestCase):
         self.serve()
         self.write("ОШИБКА")
         dump = self.ws.resolve(self.module)[0]
-        with patch.object(bsl_service, "command", lambda: []):
+        with patch.dict(os.environ, ONEC_BSL_ANALYZER=str(self.folder / "missing")):
             self.refused(self.check(), "missing")
         self.ws.release_indexer(dump)
         self.turn("loading")
@@ -166,11 +167,16 @@ class McpCheck(unittest.TestCase):
             self.refused(reply, "starting")
         self.turn("loading", "off")
         self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        process = self.language.process
         with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
             self.refused(self.check(), "skipped")
         self.ws.release_indexer(dump)
+        self.assertTrue(process.stdin.closed and process.stdout.closed)
         self.turn("crash")
         self.refused(self.check(), "failed")
+        process = self.language.process
+        self.ws.release_indexer(dump)
+        self.assertTrue(process.stdin.closed and process.stdout.closed)
 
     def test_wait_ends_with_loading(self):
         self.serve()
