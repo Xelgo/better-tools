@@ -226,7 +226,7 @@ class Update:
         callback = activity.returned if activity else None
         for number, (name, project) in enumerate(self.projects.items()):
             if after and name in self.load_indexes:
-                # 文件库代理已确认导入和应用，直接使用两个命令的结果，不再访问数据库。
+                # 代理已确认导入和应用，直接使用两个命令的结果，不再访问数据库。
                 if session is None:
                     raise ValueError("Сеанс загрузки завершён. Повторите сверку базы.")
                 index = VersionIndex.read(self.load_indexes[name])
@@ -387,15 +387,14 @@ class Update:
                     continue
                 self.partial[name] = archive
             self.inputs[name] = files
-            if execution.session and self.base["kind"] == "file":
+            steps, result_dir = execution.upload(path, name, label, archive, files,
+                                                 directory / f"project-{number}.zip", activity, current)
+            if result_dir is not None:
                 raw = checked(path / "Configuration.xml").read_bytes()
                 cfg = ET.fromstring(raw).find("{*}Configuration")
                 if cfg is None or not cfg.get("uuid") or sha256(raw).hexdigest() != files.get("Configuration.xml"):
                     raise ValueError("Проект изменился во время синхронизации. Повторите проверку.")
                 self.source_uuids[name] = cfg.get("uuid").lower()
-            steps, result_dir = execution.upload(path, name, label, archive, files,
-                                                 directory / f"project-{number}.zip", activity, current)
-            if result_dir is not None:
                 self.load_indexes[name] = result_dir
             plan.extend(steps)
         if not plan:

@@ -298,7 +298,9 @@ termination after revalidating database and source snapshots. Later attempts do 
 Update owns the per-workspace database and extension snapshot of generation, ConfigDumpInfo and source digests.
 The local ibsrv adapter passes a separate baseline file to change-list and delta exports. A debug check
 only requests the change list when generations differ and the baseline is valid. For partial imports
-stage a copy of the verified index with the inputs. Keep the index returned by the load command private
+stage a copy of the verified index with the inputs. Designer agents for file and server databases use
+the import index and the generation from the apply reply without another export. A new operation on
+a server database still checks the live generation. Keep the index returned by the load command private
 to the operation until application and validation of all targets succeed. Never use a project's original
 dump as a substitute for a missing synchronization index.
 Database imports and attached XML exports bracket each export with generation reads for that target.

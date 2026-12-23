@@ -193,13 +193,16 @@ class Incremental(unittest.TestCase):
                 self.assertEqual(data.read(MODULE), b"// second")
             archive.unlink()
 
-    def sync_fixture(self):
+    def configure_source(self):
         config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
         self.index = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
         (self.root / "Configuration.xml").write_text(
             '<MetaDataObject><Configuration uuid="cfg"><Properties><Name>Демо</Name></Properties>'
             '<ChildObjects><Catalog>Тест</Catalog></ChildObjects></Configuration></MetaDataObject>', encoding="utf8")
         self.workspace.index = self.folder / "profile" / "workspaces" / "src.json"
+
+    def sync_fixture(self):
+        self.configure_source()
         update = Update(self.workspace, self.app, self.projects, {"command": "update", "engine": "ibcmd"})
         update.generations[""] = "a" * 40
         update.record("", self.index)
@@ -559,6 +562,68 @@ class Incremental(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "другой проект"):
             update.after(self.folder, update.base, self.activity)
         self.assertEqual(update.state_file("").read_bytes(), original)
+
+    def check_server_agent(self, *, extension):
+        self.configure_source()
+        self.app["base"] = {"name": "Test", "kind": "server", "server": "localhost", "ref": "test",
+                            "keepConnection": True}
+        name = "Демо" if extension else ""
+        if extension:
+            self.projects[0]["kind"] = "extension"
+        body = {"command": "extension", "extension": "main"} if extension else {"command": "update", "syncMode": "full"}
+        update = Update(self.workspace, self.app, self.projects, body)
+        update.generations[name] = "a" * 40
+        update.record(name, self.index)
+        (self.root / MODULE).write_bytes(b"// changed")
+        updated = self.index.text.replace("v2", "v3")
+        commands = []
+
+        def request(timeout, *, command):
+            commands.append(command.split()[1])
+            self.assertEqual("--extension=Демо" in command, extension)
+            if commands[-1] == "generation-id":
+                result = "a" * 40 if len(commands) == 1 else "b" * 40
+            elif commands[-1] == "load-config-from-files":
+                self.assertIn("--update-config-dump-info", command)
+                dest = agent.files / command.split("--dir=")[1].split()[0] / "ConfigDumpInfo.xml"
+                if extension:
+                    self.assertIn("--partial", command)
+                    self.assertEqual(dest.read_text("utf-8-sig"), self.index.text)
+                dest.write_text(updated, "utf8")
+                result = ""
+            else:
+                self.assertEqual(commands[-1], "update-db-cfg")
+                result = [{"type": "generation-id", "body": "b" * 40}]
+            return [{"type": "success", "body": result}]
+
+        with patch.object(PlatformSession, "start"):
+            agent = PlatformSession(self.folder, update.base)
+        self.addCleanup(agent.close)
+        agent.files = agent.root
+        agent.alive = lambda: True
+        agent.transport = Mock()
+        agent.transport.request.side_effect = request
+        with session_scope(agent):
+            self.assertIsNone(update.before(self.folder, update.base, self.activity))
+            steps = update.prepare([(name, self.root)], self.folder, self.activity)
+            for _, flags in steps:
+                agent.execute(flags)
+            update.after(self.folder, update.base, self.activity)
+            self.assertEqual(commands, ["generation-id", "load-config-from-files", "update-db-cfg"])
+            saved = update.saved(name)
+            self.assertEqual(saved["generationId"], "b" * 40)
+            self.assertEqual(saved["index"].text, updated)
+            repeat = Update(self.workspace, self.app, self.projects, {"command": "update"})
+            activity = ProcessLog(lambda _: None, "Повтор", 4)
+            self.assertIsNone(repeat.before(self.folder, repeat.base, activity))
+            self.assertEqual(repeat.prepare([(name, self.root)], self.folder, activity), [])
+            self.assertEqual(commands[3:], ["generation-id"])
+
+    def test_server_agent_partial_extension(self):
+        self.check_server_agent(extension=True)
+
+    def test_server_agent_full_configuration(self):
+        self.check_server_agent(extension=False)
 
     def test_designer_success_does_not_recheck_generation_or_unchanged_index(self):
         update = self.sync_fixture()

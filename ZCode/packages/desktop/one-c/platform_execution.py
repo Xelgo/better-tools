@@ -70,9 +70,7 @@ class AgentExecution(Execution):
 
     def upload(self, root, name, label, plan, files, path, activity, index):
         steps, _ = super().upload(root, name, label, plan, files, path, activity, index)
-        # 仅在持有文件库配置锁时才能把导入生成的索引与应用后的代次配对。
-        if not self.ibsrv and self.session.base["kind"] != "file":
-            return steps, None
+        # 服务端配置器也能在导入时返回索引。仅用于本次写入，下次操作仍须查询服务器代次。
         load = steps[0][1]
         if "-partial" in load and index is not None:
             (load[1] / "ConfigDumpInfo.xml").write_text(index.text, encoding="utf-8-sig")
