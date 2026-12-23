@@ -108,6 +108,12 @@ class WorkspacePort(unittest.TestCase):
                 with self.assertRaises(OSError):
                     other.bind(server.server_address)
 
+    def test_connections_wait_for_a_busy_server(self):
+        # Nothing accepts them yet. Windows refuses a connection beyond the queue, Linux leaves it without an answer.
+        with app.WorkspaceServer(("127.0.0.1", 0), BaseRequestHandler) as server:
+            for _ in range(40):
+                self.enterContext(socket.create_connection(server.server_address, timeout=2))
+
     @unittest.skipUnless(os.name == "nt", "SO_REUSEADDR shares an active port only on Windows")
     def test_windows_server_does_not_share_port(self):
         with app.WorkspaceServer(("127.0.0.1", 0), BaseRequestHandler) as server:
