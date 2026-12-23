@@ -50,6 +50,7 @@ from storage import (checked, project_data, publication_dir, publish_new, root_k
 import syntax_help
 from platform1c import choose_path
 from properties import inspect_xml
+from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
@@ -146,7 +147,7 @@ def write_pins(workspace, records):
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
-    optional = {'visible'} if nested else {'visible', 'perspectives'}
+    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives'}
     if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
             or type(data['version']) is not int or data['version'] not in (1, 2)):
         raise ValueError('Неизвестный формат расположения панелей')
@@ -173,6 +174,8 @@ def validate_layout(data, nested=False):
     if not isinstance(visible, list) or len(visible) > 128 or any(
             not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) for key in visible):
         raise ValueError('Неверная видимость панелей')
+    if type(data.get('inspector', True)) is not bool:
+        raise ValueError('Неверная видимость структуры модуля')
     if not nested:
         perspectives = data.get('perspectives', {})
         if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:
@@ -848,6 +851,14 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/base-status':
                     bases = self.server.workspace.base_status
                     self.reply(bases.view() if bases else dict(revision=0, bases=[]))
+                    return
+                if path == '/api/base-status/changes':
+                    bases = self.server.workspace.base_status
+                    params = {key: values[0] for key, values in parse_qs(url.query).items()}
+                    self.reply(bases.changes(
+                        params.get('id'), params.get('group'), params.get('version'), params.get('kind', ''),
+                        params.get('object', ''), int(params.get('offset', 0)), int(params.get('limit', PAGE)),
+                    ) if bases else dict(outdated=True))
                     return
                 if path == '/api/events':
                     after = int(parse_qs(url.query).get('after', ['0'])[0])

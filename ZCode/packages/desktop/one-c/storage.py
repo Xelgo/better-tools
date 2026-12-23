@@ -28,6 +28,26 @@ def checked(path):
     return path
 
 
+def _shared(path, flags):
+    # Обычное чтение в Windows не даёт переименовать или удалить открытый файл.
+    import ctypes as ct
+    import msvcrt
+    from ctypes import wintypes as wt
+    create = ct.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ct.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+    create.restype = wt.HANDLE
+    # GENERIC_READ, FILE_SHARE_READ | WRITE | DELETE, OPEN_EXISTING
+    handle = create(str(path), 0x80000000, 7, None, 3, 0, None)
+    if handle == wt.HANDLE(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    return msvcrt.open_osfhandle(handle, flags)
+
+
+def open_shared(path):
+    """Read a source file in the background without getting in the way of the user, 1C or Git."""
+    return open(path, "rb", opener=_shared if os.name == "nt" else None)
+
+
 _workspace = ContextVar("bettertools_workspace", default=None)
 
 

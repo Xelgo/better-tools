@@ -19,7 +19,8 @@ async function api(op, path = "") {
 const treeSearch = createTreeSearch();
 const { link } = treeSearch;
 const branch = (n) =>
-  !!(n.children?.some(c => !isObjectModule(c)) || (n.kind!=="Configuration" && n.path && !n.children && !documentKinds.includes(n.kind)));
+  !!(n.children?.some(c => !isInlineModule(c)) ||
+    (!["Configuration", "CommonModule"].includes(n.kind) && n.path && !n.children && !documentKinds.includes(n.kind)));
 const isForm = (n) => ["Form", "CommonForm"].includes(n.kind);
 function pathOf(n) {
   const chain = [];
@@ -45,7 +46,7 @@ function paint() {
   const q = treeSearch.query;
   rows = [];
   function append(n, depth, match) {
-    if (isObjectModule(n)) return;
+    if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
@@ -233,7 +234,7 @@ async function choose(n, arrow = false, raw = false) {
     }
     await expand(n);
     if (serial !== treeRequest) return;
-    const mod = n.children.find((x) => x.kind === "bsl");
+    const mod = n.children.find((x) => (n.kind === "CommonModule" ? isInlineModule(x) : x.kind === "bsl"));
     const sheet = n.children.find((x) => x.kind === "sheet" || x.kind === "dcs" || templateModes.includes(x.kind));
     if (n.kind==="Role") await show(n.children.find(c=>c.kind==="rights"),"rights");
     else if (n.kind === "XDTOPackage" && n.children.some(c => c.kind === "xdto"))
@@ -379,7 +380,6 @@ function getDraft(n, mode) {
     } else if (mode === "bsl" && n.parent && isForm(n.parent) && n.parent.children.some(c => c.kind === "xml")) {
       t.formTab = getDraft(n.parent, "form");
       t.formTab.moduleTab = t;
-      t.panelClosed = true;
     }
     tabs.push(t);
   }
@@ -591,9 +591,7 @@ async function activate(t, jump = false) {
     } else {
       editor.setModel(t.model);
       updateEditorAccess(t);
-      showInspector(
-        mode === "bsl" && (panelDock.bslInspector() ?? (!t.panelClosed && (innerWidth >= 1240 || t.panelClosed === false))),
-      );
+      showInspector(mode === "bsl" && panelDock.bslInspector());
       editor.layout();
       if (t.view) editor.restoreViewState(t.view);
       if (mode === "bsl") updateMethods(t);

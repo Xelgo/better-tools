@@ -1,5 +1,5 @@
 function treeSelection() {
-  return selected && isObjectModule(selected) ? selected.parent : selected;
+  return selected && isInlineModule(selected) ? selected.parent : selected;
 }
 
 window.installTreeActions = function installTreeActions() {
@@ -19,7 +19,7 @@ window.installTreeActions = function installTreeActions() {
     const request = ++treeRequest;
     selected = n;
     try {
-      if (n.kind!=="Configuration" && branch(n) && !n.children) await expand(n);
+      if (n.kind!=="Configuration" && (branch(n) || n.kind === "CommonModule") && !n.children) await expand(n);
       if (request !== treeRequest) return;
       paint();
       const menu = $("context");
@@ -40,6 +40,10 @@ window.installTreeActions = function installTreeActions() {
       if (original) action(...original);
       if (projects.borrowTargets(n).length)
         action("Добавить в расширение", "file-plus", () => projects.borrow(n), "Alt+Shift+F2");
+      // The tree has no row for the code of a common module, so its commands are here.
+      const code = n.kind === "CommonModule" && n.children.find(isInlineModule);
+      if (code && projects.borrowTargets(code).length)
+        action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
       const removeForm = attributeRemoval.formAction(n);
       if (removeForm) {
         const [label, glyph, remove, , shortcut] = removeForm;
@@ -68,6 +72,8 @@ window.installTreeActions = function installTreeActions() {
           action("Исходный XML", { kind: "xml" }, () => show(n, "xml"));
         if (n.path && !n.owner && projects.forPath(n.path)?.project?.gitRoot)
           action("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path));
+        if (code && projects.forPath(code.path)?.project?.gitRoot)
+          action("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path));
         if (n.supportId) action("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId));
       }
       menu.hidden = false;
@@ -80,23 +86,21 @@ window.installTreeActions = function installTreeActions() {
   document.addEventListener("pointerdown", (e) => {
     if (!e.target.closest("#context")) $("context").hidden = true;
   });
-  let pickerRequest,
-    chosenSubsystems = [];
-  function setSubsystems(list) {
-    chosenSubsystems = list;
-    subsystemPaths = list.length ? new Set(list.flatMap((x) => x.paths)) : null;
-    $("clearSub").hidden = !list.length;
-    $("clearSub").innerHTML =
-      icon("filter") +
-      esc(list.length === 1 ? list[0].name : "Подсистемы · " + list.length) +
-      icon("x");
+  let subsystemChoice = subsystemFilter.empty;
+  function setSubsystems(choice, paths) {
+    subsystemChoice = choice;
+    subsystemPaths = paths;
+    $("clearSub").hidden = !paths;
+    $("clearSub").innerHTML = icon("filter") + esc(subsystemFilter.label(choice)) + icon("x");
+    $("clearSub").title = subsystemFilter.title(choice) + "\nОтключить отбор";
     $("total").textContent =
       (subsystemPaths?.size ?? configuration.count).toLocaleString("ru") + " объектов метаданных";
     paint();
   }
-  window.clearSubsystems = () => setSubsystems([]);
+  window.clearSubsystems = () => setSubsystems({ ...subsystemChoice, names: [], none: false }, null);
   $("clearSub").onclick = window.clearSubsystems;
   const catalogs=new Map();
+  const unread = new Set();
   window.getSubsystems = (path=configuration.path) => {
     if (!catalogs.has(path)) {
       const request = api("subsystems",path);
@@ -107,62 +111,25 @@ window.installTreeActions = function installTreeActions() {
   };
   window.refreshSubsystems = async (path) => {
     // 同一对象可能被多个父子子系统引用，保存后按名称重新解析整个项目的选择。
-    if (!catalogs.delete(path)) return;
+    // A file read while it was being written leaves no list, the next change has to try again.
+    if (!catalogs.delete(path) && !unread.delete(path)) return;
     const request = window.getSubsystems(path);
     try {
       const list = await request;
       if (catalogs.get(path) !== request) return;
-      if (configuration?.path === path && chosenSubsystems.length)
-        setSubsystems(list.filter(s => chosenSubsystems.some(old => old.name === s.name)));
+      if (configuration?.path === path && subsystemPaths) {
+        const choice = subsystemFilter.existing(list, subsystemChoice);
+        const lost = subsystemChoice.names.filter(name => !choice.names.includes(name));
+        setSubsystems(choice, subsystemFilter.paths(list, choice, projects.forPath(path)));
+        if (lost.length) status("Отбор изменён. В проекте больше нет подсистем: " + lost.join(", "));
+      }
       window.dispatchEvent(new CustomEvent("subsystemsChanged", {detail: {path, list}}));
     } catch (err) {
+      unread.add(path);
       status(err.message, true);
     }
   };
-  $("subsystems").onclick = () => window.pickSubsystems(chosenSubsystems, setSubsystems);
-  window.pickSubsystems = async (selection, apply) => {
-    const request = pickerRequest = window.getSubsystems();
-    let subsystemList;
-    $("applySub").onclick = () => {
-      apply([...document.querySelectorAll("#subList input:checked")].map(el => subsystemList[+el.value]));
-      $("subDialog").close();
-    };
-    $("subSearch").value = "";
-    $("subList").textContent = "Чтение подсистем…";
-    $("applySub").disabled = true;
-    $("subDialog").showModal();
-    try {
-      const result = await request;
-      if (request !== pickerRequest) return;
-      subsystemList = result;
-      $("subList").innerHTML =
-        subsystemList
-          .map(
-            (s, i) =>
-              '<label><input type="checkbox" value="' +
-              i +
-              '" ' +
-              (selection.some(old => old.name === s.name) ? "checked" : "") +
-              "><span>" +
-              esc(s.name.replaceAll(".", " › ")) +
-              "</span><small>" +
-              s.paths.length +
-              "</small></label>",
-          )
-          .join("") || "Нет подсистем";
-      $("applySub").disabled = false;
-      $("subSearch").oninput();
-    } catch (e) {
-      if (request === pickerRequest) $("subList").textContent = e.message;
-    }
-  };
-  $("subSearch").oninput = () => {
-    for (const el of $("subList").children)
-      el.hidden = !normalized(el.textContent).includes(normalized($("subSearch").value));
-  };
-  $("cancelSub").onclick = () => $("subDialog").close();
-  $("resetSub").onclick = () =>
-    document.querySelectorAll("#subList input").forEach((el) => (el.checked = false));
+  $("subsystems").onclick = () => void subsystemFilter.pick(subsystemChoice, setSubsystems);
   tree.onclick = (e) => {
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);
@@ -177,8 +144,9 @@ window.installTreeActions = function installTreeActions() {
       rows.findIndex((r) => r.n === current),
     );
     const n = rows[focusIndex].n;
-    if (selected === n && projects.borrowShortcut(e, n)) return;
-    if (e.key === "Delete" && !e.repeat && selected === n &&
+    const own = selected === n || (current === n && n.kind === "CommonModule");
+    if (own && projects.borrowShortcut(e, n)) return;
+    if (e.key === "Delete" && !e.repeat && own &&
         (attributeRemoval.available(n) || attributeRemoval.object(n) || attributeRemoval.formAction(n))) {
       e.preventDefault();
       e.stopPropagation();
