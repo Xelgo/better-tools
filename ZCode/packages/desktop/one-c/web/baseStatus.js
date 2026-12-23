@@ -1,4 +1,4 @@
-// The reader owns the state of every base. This file only draws the icon and the summary.
+// The reader owns the state of every base. This file only draws the icon and the summary, baseChanges.js draws the list.
 window.createBaseStatus = ({ modal, note, projects }) => {
   const dialog = $("wsDialog");
   const problems = {
@@ -16,6 +16,7 @@ window.createBaseStatus = ({ modal, note, projects }) => {
   const kinds = { added: "Добавлено", changed: "Изменено", deleted: "Удалено" };
   const time = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
   const buttons = new Map();
+  const diagram = window.createBaseChanges({ kinds, refresh: () => update() });
   let bases = new Map(), revision = -1, loading = false;
 
   const total = (counts) => Object.keys(kinds).reduce((sum, key) => sum + counts[key], 0);
@@ -57,38 +58,41 @@ window.createBaseStatus = ({ modal, note, projects }) => {
       items.map((item) => "<li>" + esc(item.object + ": " + item.text) + "</li>").join("") +
       (rest ? "<li>и ещё " + rest.toLocaleString("ru") + "</li>" : "") + "</ul>";
   }
-  function group(item) {
+  function title(item) {
     const project = projects().find((p) => p.id === item.project);
-    const title = "<h3>" + (project?.kind === "extension" ? "Расширение · " : "Конфигурация · ") +
-      esc(project?.label) + "</h3>";
+    return (project?.kind === "extension" ? "Расширение · " : "Конфигурация · ") + (project?.label || "");
+  }
+  function group(item) {
     if (item.state === "unknown")
-      return title + note("Состояние неизвестно: " + problems[item.problem] + (item.details ? ". " + item.details : ""));
+      return note("Состояние неизвестно: " + problems[item.problem] + (item.details ? ". " + item.details : ""));
     const saved = "Снимок от " + time.format(item.baselineAt * 1000);
-    if (item.state === "none") return title + note("Проект совпадает с последним обновлением этой базы. " + saved);
-    return title + "<dl>" + Object.entries(kinds).map(([key, name]) =>
-      "<div><dt>" + name + "</dt><dd>" + item.counts[key].toLocaleString("ru") + "</dd></div>").join("") +
-      "</dl>" + note("Файлов с отличиями: " + item.files.toLocaleString("ru") + ". " + saved) +
+    if (item.state === "none") return note("Проект совпадает с последним обновлением этой базы. " + saved);
+    return note("Файлов с отличиями: " + item.files.toLocaleString("ru") + ". " + saved) +
       rows("Ожидается реструктуризация", item.reasons, item.reasonsTotal) +
       rows("Оценить не удалось", item.unjudged, item.unjudgedTotal) +
       (item.unlearned ? note("Прежнее описание неизвестно, если файл изменили до того, как IDE его запомнила. " +
         "После обновления базы или отмены правки IDE сможет оценить следующие изменения объекта.") : "");
   }
-  function summary(app) {
+  function draw(host, app) {
     const base = bases.get(app.id);
     const changed = base?.groups.some((g) => g.state === "changed");
     const reason = changed && exclusive[base.mode];
-    return '<p class="wsSummary" role="status">' + esc(describe(base)) + "</p>" +
-      (reason ? note("Обновление этой базы всегда требует монопольного доступа: " + reason + ".") : "") +
-      (base?.groups || []).map(group).join("") + (changed ? note(limits) : "") +
+    const [status, access, groups, footer] = host.children;
+    const text = describe(base);
+    if (status.textContent !== text) status.textContent = text;
+    access.innerHTML = reason ? note("Обновление этой базы всегда требует монопольного доступа: " + reason + ".") : "";
+    diagram.update(groups, app, (base?.groups || []).map((item) => ({ item, title: title(item), details: group(item) })));
+    footer.innerHTML = (changed ? note(limits) : "") +
       note("Счёт идёт по объектам метаданных. Модули, формы и реквизиты входят в свой объект, корень конфигурации " +
         "считается отдельно. IDE сравнивает файлы проекта со снимком последнего обновления, поэтому правки, " +
         "внесённые в базу вне IDE, здесь не видны.");
   }
   function show(app) {
-    modal("Изменения к обновлению · " + app.base.name, '<div id="wsBaseStatus"></div>', "", () => {});
+    modal("Изменения к обновлению · " + app.base.name, '<div id="wsBaseStatus"><p class="wsSummary" role="status"></p>' +
+      "<div></div><div></div><div></div></div>", "", () => {});
     const host = $("wsBaseStatus");
     host.dataset.app = app.id;
-    host.innerHTML = summary(app);
+    draw(host, app);
     // Строки могли перерисоваться, пока окно открыто: прежней кнопки уже нет.
     dialog.addEventListener("close", () => buttons.get(app.id)?.button.focus(), { once: true });
   }
@@ -112,7 +116,7 @@ window.createBaseStatus = ({ modal, note, projects }) => {
       for (const row of buttons.values()) if (row.button.isConnected) paint(row.button, row.app);
       const host = $("wsBaseStatus");
       const app = dialog.open && host && buttons.get(host.dataset.app)?.app;
-      if (app) host.innerHTML = summary(app);
+      if (app) draw(host, app);
     } catch (error) {
       // Номер версии не меняется, поэтому следующий опрос повторит запрос.
       console.warn("Статус баз не получен", error);

@@ -139,15 +139,21 @@ def default(name, kind, owner, in_section):
     return base_values(kind, "", owner, in_section).get(name)
 
 
-def changes(kind, old, new, extension=False, names=None):
-    """Verdict and wording of every difference. One side is None for a borrowed object that appears or disappears.
+def changes(*args):
+    """Verdict and wording of every difference."""
+    return (row[:2] for row in differences(*args))
+
+
+def differences(kind, old, new, extension=False, names=None):
+    """Verdict, wording and place of every difference. The place is None for the object itself, otherwise the title
+    of its part and what happened to it. One side is None for a borrowed object that appears or disappears.
 
     Names map the kind and the previous name of every renamed object to its new name.
     """
     before, after = old["elements"] if old else {}, new["elements"] if new else {}
     incomplete = bool(old and old.get("outline"))
 
-    def compare(a, b, suffix="", tag=kind, owner="", in_section=False):
+    def compare(a, b, suffix="", place=None, tag=kind, owner="", in_section=False):
         for key in dict.fromkeys([*b, *a]):
             if a.get(key) == b.get(key) or incomplete and key != "Name":
                 continue
@@ -161,7 +167,7 @@ def changes(kind, old, new, extension=False, names=None):
                     continue
                 verdict = UNKNOWN
             phrase = PHRASES.get(key) or f'изменено свойство "{PROPERTY_LABELS.get(key) or _LABELS.get(key, key)}"'
-            yield verdict, phrase + suffix
+            yield verdict, phrase + suffix, place
 
     def title(node, nodes, case):
         name = element_rule(kind, node["tag"])[case] + " " + node["properties"].get("Name", "")
@@ -172,34 +178,36 @@ def changes(kind, old, new, extension=False, names=None):
         if not incomplete:
             yield from compare(old["properties"], new["properties"])
     elif (old or new)["properties"].get("Type"):
-        yield property_rule(kind, "Type"), PHRASES["Type"]
+        yield property_rule(kind, "Type"), PHRASES["Type"], None
     for uid in [*after, *(key for key in before if key not in after)]:
         a, b = before.get(uid), after.get(uid)
         if a and b:
-            yield from compare(a["properties"], b["properties"], " " + title(b, after, 3),
+            place = title(b, after, 2), "changed"
+            yield from compare(a["properties"], b["properties"], " " + title(b, after, 3), place,
                                b["tag"], kind, bool(b["owner"]))
             if a["owner"] != b["owner"]:
-                yield UNKNOWN, "перемещён " + title(b, after, 2)
+                yield UNKNOWN, "перемещён " + place[0], place
             continue
         node, nodes, verb = (b, after, ADDED) if b else (a, before, DELETED)
         owner = nodes.get(node["owner"])
         if owner and (node["owner"] in before) != (node["owner"] in after) and not borrowed(owner):
             continue
+        place = title(node, nodes, 2), "added" if b else "deleted"
         if borrowed(node):
             if node["properties"].get("Type"):
-                yield property_rule(kind, "Type"), PHRASES["Type"] + " " + title(node, nodes, 3)
+                yield property_rule(kind, "Type"), PHRASES["Type"] + " " + title(node, nodes, 3), place
             continue
         verdict, gender, *_ = element_rule(kind, node["tag"])
         if a and incomplete and extension:
             # Индекс не отличает собственный реквизит расширения от заимствованного.
             verdict = UNKNOWN
-        yield verdict, verb[gender] + " " + title(node, nodes, 2)
+        yield verdict, verb[gender] + " " + place[0], place
     if old and new and not incomplete:
         for tag, phrase in ORDERED.items():
             rows = [[uid for uid, node in side.items() if node["tag"] == tag and uid in other]
                     for side, other in ((before, after), (after, before))]
             if rows[0] != rows[1]:
-                yield YES, phrase
+                yield YES, phrase, None
 
 
 class StructureCache:
@@ -329,13 +337,16 @@ class Forecast:
         self.reasons_total = self.unjudged_total = self.read = 0
         self.unlearned = False
         self.objects = set()
+        self.marks = {}
+        self.compared = set()
         self.names = {}
+        self.renames = {}
 
     def result(self, objects):
         """Judge the changed files grouped by their top-level description."""
         self.saved.recall([path for paths in objects.values() for path in paths if described(path)
                            and path in self.saved.files and self.saved.files[path] not in self.cache.known])
-        renamed = self.renamed(objects)
+        renamed = self.renames = self.renamed(objects)
         for path, previous in renamed.items():
             folder, _, name = path.removesuffix(".xml").partition("/")
             kind = KIND[folder]
@@ -350,7 +361,8 @@ class Forecast:
         return dict(reasons=self.reasons, reasonsTotal=self.reasons_total, unjudged=self.unjudged,
                     unjudgedTotal=self.unjudged_total, unlearned=self.unlearned)
 
-    def add(self, owner, title, verdict, text):
+    def add(self, owner, title, verdict, text, place=None):
+        """The place inside the object is a path of its file or a part from differences()."""
         if verdict == YES:
             self.objects.add(owner)
             self.reasons_total += 1
@@ -360,6 +372,7 @@ class Forecast:
             rows = self.unjudged
         else:
             return
+        self.marks.setdefault(owner, []).append((verdict, text, place))
         if len(rows) < MAX_REASONS:
             rows.append(dict(object=title, text=text))
 
@@ -435,9 +448,9 @@ class Forecast:
             if pattern.fullmatch(path):
                 if verdict == YES and self.names and path in self.current and self.mentions_renamed(path):
                     verdict, text = UNKNOWN, text + ", возможно, только из-за переименования"
-                self.add(owner, title, verdict, text)
+                self.add(owner, title, verdict, text, path)
                 return
-        self.add(owner, title, UNKNOWN, "изменён файл " + path.rpartition("/")[2])
+        self.add(owner, title, UNKNOWN, "изменён файл " + path.rpartition("/")[2], path)
 
     def mentions_renamed(self, path):
         """The previous file is not kept, so a new name in the current one may be the whole difference."""
@@ -451,41 +464,44 @@ class Forecast:
                                           for match in REFERENCE.finditer(raw.decode("utf8", "replace")))
 
     def description(self, owner, title, kind, path, previous):
+        place = None if path == owner else path
         before, after = previous in self.saved.files, path in self.current
         if before != after and not self.extension:
-            self.add(owner, title, object_rule(kind), "новый объект" if after else "объект удалён")
+            self.add(owner, title, object_rule(kind), "новый объект" if after else "объект удалён", place)
             return
         try:
             new = self.new(path) if after else None
         except ValueError as error:
-            self.add(owner, title, UNKNOWN, str(error))
+            self.add(owner, title, UNKNOWN, str(error), place)
             return
         old = self.old(previous) if before else None
         if before and (not old or not new and old.get("outline")):
-            self.unknown_before(owner, title)
-        elif before and after and self.replaced(owner, title, kind, old, new):
-            return
+            self.unknown_before(owner, title, place)
+        elif before and after and self.replaced(owner, title, kind, old, new, place):
+            self.compared.add(path)
         elif before and after or borrowed(new or old):
-            rows = list(changes(kind, old, new, self.extension, self.names))
-            for verdict, text in rows:
-                self.add(owner, title, verdict, text)
-            if old and old.get("outline") and not any(verdict == YES for verdict, _ in rows):
-                self.unknown_before(owner, title)
+            rows = list(differences(kind, old, new, self.extension, self.names))
+            for verdict, text, inner in rows:
+                self.add(owner, title, verdict, text, place or inner)
+            if not old or not old.get("outline"):
+                self.compared.add(path)
+            elif not any(row[0] == YES for row in rows):
+                self.unknown_before(owner, title, place)
         else:
-            self.add(owner, title, object_rule(kind), "новый объект" if after else "объект удалён")
+            self.add(owner, title, object_rule(kind), "новый объект" if after else "объект удалён", place)
 
-    def replaced(self, owner, title, kind, old, new):
+    def replaced(self, owner, title, kind, old, new, place):
         """Another object took the name. True if its parts need no comparison."""
         # Повторное заимствование меняет UUID, но данных не касается. В индексе признака заимствования нет.
         if old["uuid"] == new["uuid"] != "" or borrowed(new) and (borrowed(old) or old.get("outline")):
             return False
         if not old["uuid"] or not new["uuid"]:
-            self.add(owner, title, UNKNOWN, "не удалось сравнить UUID объекта")
+            self.add(owner, title, UNKNOWN, "не удалось сравнить UUID объекта", place)
             return False
         verdict = YES if object_rule(kind) == YES else UNKNOWN
-        self.add(owner, title, verdict, "объект заменён другим с тем же именем")
+        self.add(owner, title, verdict, "объект заменён другим с тем же именем", place)
         return verdict == YES
 
-    def unknown_before(self, owner, title):
+    def unknown_before(self, owner, title, place):
         self.unlearned = True
-        self.add(owner, title, UNKNOWN, "прежнее описание неизвестно")
+        self.add(owner, title, UNKNOWN, "прежнее описание неизвестно", place)

@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic, time
 from xml.etree import ElementTree as ET
 
+from base_changes import ChangeList
 from infobase_sync import Update, confirmed, database_address
 from restructure import Forecast, StructureCache, described, outline
 from storage import in_workspace
@@ -111,6 +112,7 @@ class BaseStatus:
         self.first = self.last = 0.0
         self.calculating = set()
         self.results = {}
+        self.lists = {}
         self.snapshots = {}
         self.structure = None
         self.descriptions = {}
@@ -141,6 +143,14 @@ class BaseStatus:
                 dict(self.results.get(a["id"]) or {"state": "unknown", "mode": update_mode(a["base"]), "groups": []},
                      applicationId=a["id"], calculating=a["id"] in self.calculating)
                 for a in self.workspace.state["apps"]]}
+
+    def changes(self, key, project, version, kind, owner, offset, limit):
+        """One page of the diagram. Pages of different calculations are never mixed."""
+        with self.wake:
+            found = self.lists.get(key, {}).get(project)
+        if not found or found.version != version:
+            return dict(outdated=True)
+        return found.page(kind, owner, offset, limit)
 
     def batch(self):
         with self.wake:
@@ -223,6 +233,7 @@ class BaseStatus:
             groups.append(self.compare(app, project, guard, sources[project["id"]][1], state))
             if self.stopped:
                 return
+        lists = {group["project"]: group.pop("changes") for group in groups if "changes" in group}
         result = dict(state=self.summary(groups), mode=update_mode(app["base"]), groups=groups,
                       counts={kind: sum(g["counts"][kind] for g in groups if "counts" in g)
                               for kind in ("added", "changed", "deleted", "restructure")},
@@ -232,7 +243,7 @@ class BaseStatus:
             if self.stopped or key in self.dirty:
                 return
             if current:
-                self.results[key] = result
+                self.results[key], self.lists[key] = result, lists
                 self.calculating.discard(key)
                 self.revision += 1
                 return
@@ -249,6 +260,7 @@ class BaseStatus:
         apps = {a["id"]: a["updates"] for a in self.workspace.state["apps"]}
         with self.wake:
             self.results = {key: value for key, value in self.results.items() if key in apps}
+            self.lists = {key: value for key, value in self.lists.items() if key in apps}
             self.calculating &= apps.keys()
         self.snapshots = {(key, project): value for (key, project), value in self.snapshots.items()
                           if project in apps.get(key, ())}
@@ -286,15 +298,19 @@ class BaseStatus:
             if saved.files is None:
                 return dict(group, problem="invalid" if saved.stamp else "missing")
             objects = changed_objects(saved.files, hashes)
-            forecast = Forecast(self.structure, saved, hashes, Path(project["path"]), project["kind"] == "extension",
+            extension = project["kind"] == "extension"
+            forecast = Forecast(self.structure, saved, hashes, Path(project["path"]), extension,
                                 lambda: self.stopped or app["id"] in self.dirty)
-            reasons = forecast.result(objects)
+            result = forecast.result(objects)
+            if objects:
+                changes = ChangeList(objects, saved.files, hashes, forecast, extension)
+                result.update(changes=changes, version=changes.version, kinds=changes.kinds)
         except Exception as error:
             # Любая ошибка чтения оставляет состояние неизвестным. Поток нужен остальным базам.
             return dict(group, problem="failed", details=str(error))
         return dict(group, state="changed" if objects else "none", files=sum(map(len, objects.values())),
                     counts=dict(count_changes(objects, saved.files, hashes), restructure=len(forecast.objects)),
-                    baselineAt=saved.stamp[1] / 1e9, **reasons)
+                    baselineAt=saved.stamp[1] / 1e9, **result)
 
     def snapshot(self, app, project, guard, hashes, state):
         key = app["id"], project["id"]
