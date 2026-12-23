@@ -36,8 +36,10 @@ def ready(config, port):
 
 
 def analyzer_status(installer):
-    """What the IDE of this workspace will find. Creates no folders or files."""
+    """What the IDE of this workspace will find. Writes nothing and compares only the size:
+    the hash of the whole file is checked by the installation and by the IDE."""
     from bsl_install import VERSION
+    from storage import checked
     state = message = ""
     if os.environ.get("ONEC_NO_LSP"):
         state, message = "disabled", "Анализатор отключён переменной ONEC_NO_LSP."
@@ -47,7 +49,10 @@ def analyzer_status(installer):
         state, message = "unsupported", f"Для этой системы нет готовой сборки BSL Analyzer {VERSION}."
     else:
         try:
-            state = "installed" if installer.installed() else "missing"
+            file = checked(installer.path)
+            state = "installed" if file.exists() else "missing"
+            if file.exists() and (not file.is_file() or file.stat().st_size != installer.asset.size):
+                raise ValueError("Размер файла не совпадает с выпуском. Переместите файл из папки установки и повторите попытку.")
         except (OSError, ValueError) as exc:
             state, message = "damaged", f"{exc}\n{installer.path}"
     return dict(state=state, message=message, version=VERSION, size=installer.asset.size if installer.asset else 0)
@@ -67,9 +72,11 @@ def analyzer(root, install):
 
     def report(snapshot):
         nonlocal last
+        if snapshot["state"] != "running":
+            return
         step = snapshot["process"]["steps"][-1]
         progress = dict(step=step["title"], percent=step.get("percent"))
-        if snapshot["state"] == "running" and progress != last:
+        if progress != last:
             last = progress
             print(json.dumps(dict(progress=progress)), flush=True)
 

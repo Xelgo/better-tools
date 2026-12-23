@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
     env,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -78,14 +78,22 @@ fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> 
         .spawn()
         .context("Проверьте установку Python 3.11 или новее")?;
     let stdout = child.stdout.take().context("Нет вывода команды")?;
-    let result = read_result(BufReader::new(stdout), report)?;
-    let output = child.wait_with_output()?;
+    let mut stderr = child.stderr.take().context("Нет вывода ошибок команды")?;
+    // Read both pipes at once: a full one would stop the command.
+    let errors = std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+    let result = read_result(BufReader::new(stdout), report);
+    let status = child.wait()?;
+    let errors = errors.join().unwrap_or_default();
     ensure!(
-        output.status.success(),
+        status.success(),
         "{}",
-        String::from_utf8_lossy(&output.stderr).trim()
+        String::from_utf8_lossy(&errors).trim()
     );
-    Ok(serde_json::from_str(&result)?)
+    Ok(serde_json::from_str(&result?)?)
 }
 fn packages(args: &[&str]) -> Result<Value> {
     helper("starter/packages.py", args, &|_| ())

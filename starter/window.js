@@ -15,6 +15,7 @@ let analyzer;
 const analyzerStates = {
   installed: "Установлен", missing: "Не установлен", damaged: "Файл не прошёл проверку",
   disabled: "Отключён", override: "Задан отдельный файл", unsupported: "Нет готовой сборки",
+  error: "Не удалось проверить",
 };
 
 function fillVersions(preferred = "") {
@@ -87,12 +88,12 @@ function displayAnalyzer() {
   if (!analyzer) return;
   const { path, state, version, size, message } = analyzer;
   const status = [analyzerStates[state], version, size && Math.round(size / 1048576) + " МБ"].filter(Boolean).join(" · ");
-  const install = ["missing", "damaged"].includes(state) && "analyzerInstall";
+  const action = { missing: "analyzerInstall", damaged: "analyzerInstall", error: "analyzer" }[state];
   const name = entries.find(entry => entry.path === path)?.name || path;
-  row.append(...packageRow("Рабочая область: " + name, status, install, "Скачать").childNodes);
+  row.append(...packageRow("Рабочая область: " + name, status, action, state === "error" ? "Повторить" : "Скачать").childNodes);
   row.title = path;
   note.textContent = message || "";
-  if (install) row.querySelector("button").onclick = () => manage(install, { path });
+  if (action) row.querySelector("button").onclick = () => manage(action, { path });
 }
 
 // The selection can change while another command is running, so check it after every command.
@@ -151,13 +152,17 @@ async function manage(action, data) {
   } catch (error) {
     progress.textContent = "";
     $("#versions .error").textContent = error.message;
+    if (action === "analyzer") {
+      analyzer = { path: data.path, state: "error" };
+      displayAnalyzer();
+    }
   } finally {
     pending = false;
     manager.ariaBusy = "false";
     $("#percent").hidden = true;
     for (const b of manager.querySelectorAll("button")) b.disabled = false;
     // A disabled button loses the focus, and the retry needs it.
-    if (focused.isConnected) focused.focus();
+    (focused.isConnected ? focused : $("#done")).focus();
     readAnalyzer();
   }
 }

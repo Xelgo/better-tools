@@ -75,7 +75,7 @@ async function workspaceCommand(action, root, ...args) {
       { windowsHide: true, env: { ...process.env, ZCODE_DATA_BASE_DIR: profile } },
     );
     createInterface({ input: running.child.stdout }).on("line", line => {
-      if (isProgress(line)) win?.webContents.send("progress", JSON.parse(line).progress);
+      if (isProgress(line) && win && !win.isDestroyed()) win.webContents.send("progress", JSON.parse(line).progress);
     });
     const { stdout } = await running;
     return JSON.parse(stdout.split("\n").filter(line => !isProgress(line)).join("\n"));

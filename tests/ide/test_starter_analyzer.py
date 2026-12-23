@@ -75,7 +75,9 @@ class Command(unittest.TestCase):
         self.assertEqual(files(self.base), before)
         self.install()
         before = files(self.base)
-        self.assertEqual(self.status()["state"], "installed")
+        with patch.object(bsl_install, "verify") as verify:
+            self.assertEqual(self.status()["state"], "installed")
+        verify.assert_not_called()
         self.assertEqual(files(self.base), before)
         self.assertEqual(self.urlopen.call_count, 1)
 
@@ -113,6 +115,7 @@ class Command(unittest.TestCase):
         self.target.write_bytes(b"other")
         status = self.status()
         self.assertEqual(status["state"], "damaged")
+        self.assertIn("Переместите файл", status["message"])
         self.assertIn(str(self.target), status["message"])
         with self.assertRaisesRegex(ValueError, "Переместите файл"):
             self.install()
@@ -260,6 +263,20 @@ class Dialog(unittest.TestCase):
         self.reply(self.request("analyzerInstall", "/areas/0"), analyzer=dict(MISSING, state="installed"))
         expect(row).to_contain_text("Установлен · 0.4.10")
         expect(button).to_have_count(0)
+        expect(self.page.locator("#done")).to_be_focused()
+        expect(self.page.locator("#versions .error")).to_be_empty()
+
+    def test_failed_status_and_retry(self):
+        self.open(AREAS)
+        self.reply(self.request("analyzer", "/areas/0"), error="Нет папки рабочей области")
+        row = self.page.locator("#analyzer")
+        expect(row).to_contain_text("Рабочая область: Первая")
+        expect(row).to_contain_text("Не удалось проверить")
+        expect(self.page.locator("#versions .error")).to_have_text("Нет папки рабочей области")
+        self.assertEqual(self.page.evaluate("sent"), [])
+        row.get_by_role("button", name="Повторить").click()
+        self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)
+        expect(row.get_by_role("button", name="Скачать")).to_be_enabled()
         expect(self.page.locator("#versions .error")).to_be_empty()
 
     def test_no_workspace(self):
