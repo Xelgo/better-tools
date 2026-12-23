@@ -39,6 +39,9 @@ def available_port(db, port):
         raise ValueError("Укажите порт MCP от 1 до 65535.")
     for _ in range(100):
         with socket.socket() as sock:
+            # 与 WorkspaceServer 一致：POSIX 上 TIME_WAIT 不算占用，Windows 上此选项会允许抢占端口。
+            if port and os.name != "nt":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind(("127.0.0.1", port or 0))
             except OSError as exc:
