@@ -656,7 +656,7 @@ tool(
   },
 );
 tool("list_subsystems", "Подсистемы проекта.", {}, async () => ({
-  subsystems: await api("subsystems"),
+  subsystems: (await api("subsystems")).map(({ name, paths }) => ({ name, paths })),
 }));
 tool(
   "convert_xml_sources",

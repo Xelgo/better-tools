@@ -604,12 +604,13 @@ class Dump:
                 path=known.get(key.casefold())
                 if path:
                     paths.add(path)
+            own=sorted(paths)
             for child in definition.findall('ChildObjects/Subsystem'):
                 member=(child.text or '').strip()
                 if member:
                     nested=rel[:-4]+'/'+object_path('Subsystem',member)
                     paths.update(collect(nested,f'{name}.{member}'))
-            result.append(dict(name=name,paths=sorted(paths)))
+            result.append(dict(name=name,paths=sorted(paths),ownPaths=own))
             return paths
 
         for key,rel in objects.items():
