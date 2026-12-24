@@ -3,10 +3,14 @@
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 
-from test_module_panel import Browser, CATALOG, COMMON, MANAGER, expect, open_module
+from test_module_panel import Browser, CATALOG, COMMON, MANAGER, ROOT, expect, open_module
 from check_forms import write
+
+sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+from metadata import Support
 
 
 def supported(root):
@@ -203,6 +207,44 @@ class Questions(Browser):
             page.click("#supportCancel")
             self.answer(self.question(page, "Поддержка конфигурации"), "Сбросить")
             expect(dialog).to_be_hidden()
+
+    def test_enable_editing(self):
+        supported(self.root)
+        rules = self.root / "Ext/ParentConfigurations.bin"
+        closed = rules.read_bytes().replace(b"{6,0,1,", b"{6,1,1,", 1)
+        config, catalog = Support(closed).rules
+        sent = []
+
+        def answer(route):
+            # The real command starts 1C to check the file of the supplier.
+            body = route.request.post_data_json
+            sent.append((body["action"], body["objects"]))
+            data = Support(Support(closed).enable_editing(config, body["objects"]))
+            rules.write_bytes(data.raw)
+            route.fulfill(json=dict(data.summary(), backup="copy.bin",
+                                    editableModes={uid: 1 for uid in data.rules if data.mode(uid)}))
+
+        for mode, result in enumerate(['Правила других объектов меняются в окне "Поддержка"',
+                                       "Объекты поставки редактируются с сохранением поддержки"]):
+            rules.write_bytes(closed)
+            with self.subTest(mode=mode), self.session() as page:
+                page.route("**/api/support", answer)
+                page.click("#supportButton")
+                expect(page.locator("#supportNote")).to_contain_text("можно выбрать при включении изменений")
+                page.click("#supportEnable")
+                found = self.question(page, "Поддержка конфигурации")
+                choice = found.locator("select")
+                expect(choice).to_have_accessible_name(re.compile("^Остальные объекты поставки"))
+                # Nothing but the root is opened without an explicit choice.
+                expect(choice.locator("option:checked")).to_have_text("Не редактируются")
+                if mode:
+                    choice.select_option("Редактируются с сохранением поддержки")
+                self.answer(found, "Включить изменения")
+                expect(page.locator("#supportDialog")).to_be_hidden()
+                expect(page.locator("#status")).to_contain_text(result)
+                self.assertEqual(sent.pop(), ("enableEditing", mode))
+                self.assertEqual(page.evaluate("""uid => walkTree(configuration.parent.children,
+                    n => n.supportId === uid)?.support""", catalog), mode)
 
     def test_merge_into_the_project(self):
         other = self.folder / "other"

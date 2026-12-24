@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from app import save_support
 from incoming import selected_files
 from incremental import VersionIndex
 from infobase_sync import Update
@@ -370,6 +371,30 @@ class IncomingSupport(unittest.TestCase):
             _, paths = update.incoming_source(root, update.base, SimpleNamespace(folder=root), 0, "", activity)
             export_full.assert_called_once()
             self.assertIsNone(paths)
+
+    def test_enable_editing_with_a_rule_for_objects(self):
+        # The supplier has forbidden changes of the last object.
+        closed = rules().replace(b"{6,0,1,", b"{6,1,1,").replace(f"0,0,{OTHER}".encode(), f"0,2,{OTHER}".encode())
+        file = self.local / RULES
+        cf = self.local / "Ext/ParentConfigurations/Sample.cf"
+        cf.parent.mkdir()
+        cf.write_bytes(b"delivery")
+
+        def enable(**options):
+            file.write_bytes(closed)
+            dump = Dump(self.local)
+            self.assertTrue(dump.support.locked)
+            with patch("standalone.prepare_supplier"):
+                return save_support(dump, dict(revision=dump.support.revision, action="enableEditing", **options), self.local)
+
+        for options, modes in [({}, {ROOT: 1}), ({"objects": 0}, {ROOT: 1}), ({"objects": 1}, {ROOT: 1, OBJ: 1})]:
+            self.assertEqual(enable(**options)["editableModes"], modes)
+            saved = Support(file.read_bytes())
+            self.assertEqual({uid: saved.rules[uid][0] for uid in saved.rules}, {ROOT: 1, OBJ: 0, OTHER: 0, **modes})
+        for wrong in (2, -1, True, "1", None):
+            with self.assertRaises(ValueError):
+                enable(objects=wrong)
+            self.assertEqual(file.read_bytes(), closed)
 
     def test_platform_xml_and_binary(self):
         path = "Catalogs/Items.xml"

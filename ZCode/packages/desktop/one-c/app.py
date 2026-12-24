@@ -260,14 +260,14 @@ def save_support(dump, body, folder=None):
         raise Conflict(conflict)
     enable=body.get('action')=='enableEditing'
     if enable:
-        if set(body)!={'revision','action'} or folder is None or dump.external:
+        if set(body)-{'objects'}!={'revision','action'} or folder is None or dump.external:
             raise ValueError('Включение изменений выполняется отдельно от настройки правил поставки')
         def configuration_id():
             cfg,_=configuration_descriptor(dump.root)
             return cfg.get('uuid','').lower()
 
         root_id=configuration_id()
-        updated=data.enable_editing(root_id)
+        updated=data.enable_editing(root_id,body.get('objects',0))
     else:
         if set(body) - {'revision','changes','locked'} or ('locked' in body and body['locked'] is not data.locked):
             raise ValueError('Редактор правил не меняет состояние конфигурации и место хранения поставщика')
