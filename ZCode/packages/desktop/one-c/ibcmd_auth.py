@@ -19,17 +19,21 @@ def _crypt(base, data, protect):
     else:
         # Preserve the entropy used by existing ibcmd bindings.
         scope = ("BetterTools/ibcmd\0" + os.path.normcase(base["folder"]) + "\0" + base["user"]).encode()
+    return crypt(scope, data, protect)
+
+
+def crypt(scope, data, protect):
     if sys.platform.startswith("linux"):
-        from linux_credentials import crypt
-        return crypt(scope, data, protect)
+        import linux_credentials
+        return linux_credentials.crypt(scope, data, protect)
     if os.name != "nt":
         raise ValueError("Защита паролей 1С недоступна на этой платформе")
     source = Blob(len(data), ct.cast(ct.c_char_p(data), ct.c_void_p))
     entropy = Blob(len(scope), ct.cast(ct.c_char_p(scope), ct.c_void_p))
     result = Blob()
     api = ct.windll.crypt32
-    crypt = api.CryptProtectData if protect else api.CryptUnprotectData
-    if not crypt(ct.byref(source), None, ct.byref(entropy), None, None, 1, ct.byref(result)):
+    call = api.CryptProtectData if protect else api.CryptUnprotectData
+    if not call(ct.byref(source), None, ct.byref(entropy), None, None, 1, ct.byref(result)):
         if protect:
             raise ValueError("Windows не удалось защитить пароль 1С")
         raise ValueError("Не удалось прочитать сохранённый пароль 1С. Введите его заново.")

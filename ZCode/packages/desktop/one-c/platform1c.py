@@ -122,7 +122,7 @@ def choose_path(mode):
     if mode not in ("folder", "backup", "cf", "restore", "processor"):
         raise ValueError("Неизвестный режим выбора пути")
     reply = subprocess.run(
-        [sys.executable, "-I", "-X", "utf8", __file__, mode], capture_output=True, creationflags=HIDDEN, env=process_env()
+        [sys.executable, "-I", "-B", "-X", "utf8", __file__, mode], capture_output=True, creationflags=HIDDEN, env=process_env()
     )
     if reply.returncode:
         raise ValueError("Не удалось открыть диалог выбора. Введите путь вручную.")

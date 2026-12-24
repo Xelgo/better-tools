@@ -1,0 +1,265 @@
+// node tests/check_packages.mjs PACKAGES REPORT
+// Installs the built Linux or macOS packages like a user, opens them on a synthetic project and saves screenshots.
+// PACKAGES holds one starter ZIP and one IDE ZIP with checksums. Linux needs DISPLAY and unzip, tests/check_linux.sh
+// prepares a clean container. BT_SCREEN is the picture file of Xvfb (-fbdir) for screenshots in the XWD format.
+// BT_SUDO=1 lets the script run the sandbox command that the starter prints. Set it only on a disposable machine.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
+
+const [packages, report] = process.argv.slice(2).map((path) => resolve(path));
+const tests = dirname(fileURLToPath(import.meta.url));
+const mac = process.platform === "darwin";
+const base = realpathSync(mkdtempSync(join(tmpdir(), "bt-packages-")));
+const starterFolder = join(base, "Стартер");
+const profile = join(base, "profile");
+const project = join(base, "Проект");
+// The PATH of a program opened from Finder, or of a plain Linux session.
+const PATH = mac ? "/usr/bin:/bin:/usr/sbin:/sbin" : "/usr/local/bin:/usr/bin:/bin";
+const env = { ...process.env, PATH, ZCODE_DATA_BASE_DIR: profile };
+for (const name of ["ZCODE_1C_ROOT", "ONEC_PYTHON", "ONEC_NODE", "CI"]) delete env[name];
+if (mac) for (const name of ["LANG", "LC_ALL"]) delete env[name];
+const python = findPython({ PATH });
+const own = new Set();
+mkdirSync(report, { recursive: true });
+
+const run = (file, args, options) => execFileSync(file, args, { encoding: "utf8", env, ...options });
+const sudo = (...args) => run("sudo", args, { stdio: "inherit" });
+
+function start(file, args = [], extra = {}) {
+  const child = spawn(file, args, { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+  child.output = "";
+  child.stdout.on("data", (data) => (child.output += data));
+  child.stderr.on("data", (data) => (child.output += data));
+  child.done = new Promise((ready) => child.once("exit", (code, signal) => ready(code ?? signal)));
+  own.add(child);
+  child.done.then(() => own.delete(child));
+  return child;
+}
+
+async function until(what, check, seconds = 60) {
+  const end = Date.now() + seconds * 1000;
+  let error;
+  while (Date.now() < end) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (problem) {
+      error = problem;
+    }
+    await delay(300);
+  }
+  throw Error(`Timeout: ${what}. ${error?.message ?? ""}`);
+}
+
+const said = (child, text) => until(`output "${text}"`, () => child.output.includes(text), 30)
+  .catch((error) => { throw Error(`${error.message}\n${child.output}`); });
+
+async function stop(child) {
+  child.kill();
+  if (await Promise.race([child.done, delay(5000, "late", { ref: false })]) === "late") child.kill("SIGKILL");
+}
+
+function processes(text) {
+  return run("ps", ["-axww", "-o", "pid=,args="], { env: { ...env, LC_ALL: mac ? "en_US.UTF-8" : "C.UTF-8" } }).split("\n").filter((line) => line.includes(text))
+    .map((line) => Number(line.trim().split(" ")[0]));
+}
+
+const SWIFT = `import CoreGraphics
+for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] {
+  let b = w["kCGWindowBounds"] as! [String: Any]
+  if (w["kCGWindowLayer"] as? Int) == 0, (b["Height"] as! Double) > 300 { print(w["kCGWindowOwnerName"] ?? "") }
+}`;
+// Python and libX11 are already here for the programs. A separate tool could bring a library that they lack.
+const X11 = `import ctypes as c
+x = c.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+x.XDefaultRootWindow.restype = c.c_ulong
+d = c.c_void_p(x.XOpenDisplay(None))
+def visit(window):
+    root, parent, items, count = c.c_ulong(), c.c_ulong(), c.POINTER(c.c_ulong)(), c.c_uint()
+    x.XQueryTree(d, c.c_ulong(window), c.byref(root), c.byref(parent), c.byref(items), c.byref(count))
+    for child in items[:count.value]:
+        kind, size, data = c.c_ulong(), c.c_int(), c.c_void_p()
+        left, right = c.c_ulong(), c.c_ulong()
+        name = c.c_ulong(x.XInternAtom(d, b"_NET_WM_NAME", 0))
+        x.XGetWindowProperty(d, c.c_ulong(child), name, c.c_long(0), c.c_long(99), 0, c.c_ulong(0), c.byref(kind),
+                             c.byref(size), c.byref(left), c.byref(right), c.byref(data))
+        state = (c.c_char * 256)()
+        x.XGetWindowAttributes(d, c.c_ulong(child), state)
+        # XWindowAttributes: height is the fourth number, map_state is at 92, 2 means visible.
+        height, visible = c.c_int.from_buffer(state, 12).value, c.c_int.from_buffer(state, 92).value == 2
+        if data.value and visible and height > 300:
+            print(c.string_at(data.value).decode())
+        visit(child)
+visit(x.XDefaultRootWindow(d))`;
+function windows(kind) {
+  if (!mac) return run(python, ["-I", "-X", "utf8", "-c", X11]).includes("better tools");
+  const script = join(base, "windows.swift");
+  writeFileSync(script, SWIFT);
+  return run("swift", [script]).split("\n").includes(kind === "ide" ? "Better Tools IDE" : "Better Tools Starter");
+}
+function screen(name) {
+  if (mac) run("screencapture", ["-x", join(report, name)]);
+  else if (process.env.BT_SCREEN) copyFileSync(process.env.BT_SCREEN, join(report, name.replace(".png", ".xwd")));
+}
+
+async function page(port) {
+  const list = async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json())
+    .find((p) => p.type === "page" && p.url.startsWith("http://127.0.0.1:"));
+  const socket = new WebSocket((await until("IDE page", list)).webSocketDebuggerUrl);
+  const replies = new Map();
+  let id = 0;
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    replies.get(message.id)?.(message.result);
+  };
+  await new Promise((ready, fail) => { socket.onopen = ready; socket.onerror = fail; });
+  const call = (method, params = {}) => new Promise((ready) => {
+    replies.set(++id, ready);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => (await call("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+  return { call, evaluate, close: () => socket.close() };
+}
+
+const manage = (...args) => JSON.parse(run(python, ["-I", "-B", "-X", "utf8", script("packages.py"), ...args]));
+const resources = mac ? "Better Tools Starter.app/Contents/Resources/app" : "resources/app";
+const script = (name) => join(starterFolder, resources, "starter", name);
+const starter = join(starterFolder, mac ? "Better Tools Starter.app/Contents/MacOS/Better Tools Starter" : "better-tools-starter");
+const signature = (path) => mac && run("codesign", ["--verify", "--deep", "--strict", path.split("/Contents/")[0]]);
+
+async function openIde(exe) {
+  const child = start(exe, ["--remote-debugging-port=9333"], { ZCODE_1C_ROOT: project });
+  try {
+    const ide = await page(9333);
+    await until("metadata tree", () => ide.evaluate('document.querySelectorAll("#tree .row").length > 3'));
+    await until("module editor", () => ide.evaluate('typeof active === "object" && !!active?.ready'));
+    const tree = await ide.evaluate('document.querySelector("#tree").innerText');
+    assert.match(tree, /Документы/);
+    await delay(1500);
+    const { data } = await ide.call("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(report, "ide.png"), Buffer.from(data, "base64"));
+    ide.close();
+  } catch (error) {
+    throw Error(`${error.message}\n${child.output}`);
+  } finally {
+    await stop(child);
+  }
+  await until("reader stopped", () => !processes(`--electron-bsl ${project}`).length, 20);
+}
+
+async function main() {
+  mkdirSync(starterFolder);
+  const files = JSON.parse(run(python, ["-c", "import json,os,sys; print(json.dumps(os.listdir(sys.argv[1])))", packages]));
+  const zip = files.find((name) => /^better-tools-starter-.*\.zip$/.test(name));
+  assert(zip, "No starter package");
+  if (mac) run("ditto", ["-x", "-k", join(packages, zip), starterFolder]);
+  else run("unzip", ["-q", join(packages, zip), "-d", starterFolder]);
+  signature(starter);
+
+  const { version, digest } = manage("catalog", packages).find((item) => item.kind === "ide");
+  const exe = manage("install", packages, "ide", version, digest).ide[version];
+  signature(exe);
+  console.log(`Installed IDE ${version} with ${run(python, ["--version"]).trim()} (${python})`);
+
+  const native = join(dirname(exe), mac ? "../Resources/app" : "resources/app", "one-c/native/bt_reader.so");
+  const load = "import sys,importlib.util as u; s=u.spec_from_file_location('bt_reader',sys.argv[1]);" +
+    "m=u.module_from_spec(s); s.loader.exec_module(m); print('Rust reader', m.API_VERSION)";
+  console.log(run(python, ["-I", "-c", load, native]).trim());
+  // The dump itself needs no browser, only its module imports Playwright.
+  run(python, ["-c", "import sys; from pathlib import Path; from unittest.mock import MagicMock;" +
+    "sys.path.insert(0, sys.argv[1]); sys.modules['check_metadata_scenarios'] = MagicMock();" +
+    "from clean_dump import dump; dump(Path(sys.argv[2]))", tests, project]);
+
+  if (!mac) {
+    // The search for Python comes first here, the sandbox is checked below.
+    for (const [name, file] of [["starter", starter], ["IDE", exe]]) {
+      const child = start(file, ["--no-sandbox"], { PATH: join(base, "empty"), ZCODE_1C_ROOT: project });
+      await said(child, "Не найден Python 3.11");
+      await stop(child);
+      console.log(`The ${name} explains that Python is missing`);
+    }
+    const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+    if (existsSync(setting) && readFileSync(setting, "utf8").trim() === "1") {
+      const child = start(starter, [project]);
+      await said(child, "sudo chown root:root");
+      console.log("Refused without the sandbox:", child.output.trim());
+      await stop(child);
+      assert(process.env.BT_SUDO, "The sandbox needs a permission");
+      const helper = join(dirname(exe), "chrome-sandbox");
+      sudo("chown", "root:root", helper);
+      sudo("chmod", "4755", helper);
+    }
+    // The sandbox is allowed now, but another failure must still be seen.
+    const library = join(dirname(exe), "libffmpeg.so");
+    renameSync(library, library + ".moved");
+    const child = start(starter, [project]);
+    await said(child, "libffmpeg.so");
+    console.log("Refused without a library:", child.output.trim());
+    assert(!child.output.includes("sudo"), child.output);
+    await stop(child);
+    renameSync(library + ".moved", library);
+  }
+
+  await openIde(exe);
+  signature(exe);
+  console.log("The IDE showed the tree and the module");
+
+  const window = start(starter);
+  await until("starter window", () => windows("starter"));
+  await delay(5000);
+  screen("starter.png");
+  assert(own.has(window), `The starter has stopped\n${window.output}`);
+  await stop(window);
+  console.log("The starter showed its window");
+
+  const begin = Date.now();
+  const launcher = start(starter, [project]);
+  assert.equal(await launcher.done, 0, launcher.output);
+  const seconds = (Date.now() - begin) / 1000;
+  // Half a minute is the limit of the starter. A longer wait means that it has not noticed the open page.
+  assert(seconds < 25, `The starter waited ${seconds} s`);
+  console.log(`The starter closed after ${seconds} s`);
+  let pids = [];
+  try {
+    pids = await until("IDE process", () => {
+      const found = processes(exe);
+      return found.length && found;
+    });
+    await until("IDE window", () => windows("ide"));
+    await until("reader", () => processes(`--electron-bsl ${project}`).length);
+    await delay(6000);
+    screen("ide-from-starter.png");
+    if (!mac) assert.throws(() => manage("remove", version), /Закройте/);
+  } finally {
+    for (const pid of pids) try { process.kill(pid); } catch { /* A child has already stopped with its parent. */ }
+  }
+  await until("IDE stopped", () => !processes(exe).length, 20);
+  console.log("The starter opened the IDE");
+
+  // Finder leaves such a file in a folder that the user has opened.
+  if (mac) writeFileSync(join(dirname(exe), ".DS_Store"), "");
+  assert.deepEqual(manage("remove", version).ide, {});
+  assert(!existsSync(exe));
+  console.log("The IDE is removed");
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(error);
+  try { screen("failure.png"); } catch { /* The error above matters more. */ }
+  process.exitCode = 1;
+} finally {
+  for (const child of own) await stop(child);
+}
+// Open pipes of detached children must not keep the check alive.
+process.exit();

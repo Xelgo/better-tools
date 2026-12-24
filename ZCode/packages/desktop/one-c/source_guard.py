@@ -1,6 +1,7 @@
 """Background verification and scoped source notifications for a single workspace."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -8,12 +9,14 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Queue
 from uuid import uuid4
 
 from process_log import ProcessLog
+from reader_core import SOURCE_WATCH
 from reader_processes import OperationStopped
 from sources import METADATA_DIRS, inventory
 from storage import checked, in_workspace, process_env
@@ -21,8 +24,11 @@ from sync_hashes import project_hashes, stamp_reader, verified_digest
 from workspace_mcp import DEFAULT_HASH_THREADS
 
 
-def watcher_command():
+def watcher_command(rust=True):
     if sys.platform == "win32":
+        if rust and os.getenv("BT_DISABLE_RUST") != "1" and SOURCE_WATCH.is_file():
+            return [str(SOURCE_WATCH)]
+        # For sources without a build and a blocked program. Remove it two releases after the Rust program, see #116.
         return [sys.executable, "-I", "-S", "-X", "utf8", str(Path(__file__).with_name("windows_source_watch.py"))]
     node = shutil.which("node")
     if node:
@@ -138,13 +144,32 @@ class SourceGuard:
             command = watcher_command()
             if not command:
                 return
+            heard, reason = self.listen(command)
+            fallback = watcher_command(rust=False)
+            if not heard and fallback != command and not self.stopped.is_set():
+                self.events.add("warning", "SHA-256", "Программа слежения не запустилась, работает запасная", reason)
+                _, reason = self.listen(fallback)
+            raise OSError(reason)
+        except (OSError, ValueError, KeyError) as error:
+            if not self.stopped.is_set():
+                self.events.add("warning", "SHA-256", "Наблюдение недоступно, включена периодическая сверка", str(error))
+        finally:
+            if not self.stopped.is_set():
+                for key, item in self.projects.items():
+                    item.native = False
+                    self.notify(key, None)
+
+    def listen(self, command):
+        """Handle messages until the watcher ends. Returns whether there were any and why it ended."""
+        heard, proc = False, None
+        try:
             with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, encoding="utf8", env=process_env(),
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
                 self.process = proc
                 try:
                     if self.stopped.is_set():
-                        return
+                        return heard, ""
                     roots = [{k: item.project[k] for k in ("id", "path", "kind")} for item in self.projects.values()]
                     proc.stdin.write(json.dumps(roots) + "\n")
                     proc.stdin.flush()
@@ -152,6 +177,7 @@ class SourceGuard:
                         if self.stopped.is_set():
                             break
                         message = json.loads(line)
+                        heard = True
                         key = message["id"]
                         item = self.projects[key]
                         if message.get("ready"):
@@ -169,16 +195,16 @@ class SourceGuard:
                             else:
                                 self.notify(key, {p for p in paths if item.accepts(p)})
                 finally:
+                    if not self.stopped.is_set():
+                        # The output closes just before the process ends. Keep its own exit code.
+                        with suppress(subprocess.TimeoutExpired):
+                            proc.wait(1)
                     if proc.poll() is None:
                         proc.terminate()
-        except (OSError, ValueError, KeyError) as error:
-            if not self.stopped.is_set():
-                self.events.add("warning", "SHA-256", "Наблюдение недоступно, включена периодическая сверка", str(error))
-        finally:
-            if not self.stopped.is_set():
-                for key, item in self.projects.items():
-                    item.native = False
-                    self.notify(key, None)
+        except OSError as error:
+            if proc is None:
+                return heard, str(error)
+        return heard, f"Код завершения: {proc.returncode}"
 
     def publish(self, key, paths):
         if paths is not None and not paths:
