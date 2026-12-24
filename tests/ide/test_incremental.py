@@ -870,7 +870,7 @@ class Incremental(unittest.TestCase):
                             self.assertEqual((self.root / rel).read_bytes(), expected)
                             self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
 
-    def emptied_module_review(self, engine, agent, returned, module_text=b"// code"):
+    def emptied_module_review(self, engine, agent, returned, module_text=b"// code", edit=None):
         """The base has the same form with an empty module, so the platform exports only the returned files."""
         self.configure_source()
         entries = ('<Metadata name="Catalog.Тест.Form.Выбор" id="form" configVersion="old"/>'
@@ -882,6 +882,8 @@ class Incremental(unittest.TestCase):
         update = Update(self.workspace, self.app, self.projects, dict(command="update", engine=engine))
         update.generations[""] = "a" * 40
         update.record("", previous)
+        if edit:
+            edit()
 
         def delta(folder, base, output, name, baseline, callback):
             for rel, data in returned.items():
@@ -930,6 +932,25 @@ class Incremental(unittest.TestCase):
                     review.apply([row["id"] for row in review.rows])
                 self.assertEqual((self.root / FORM_MODULE).read_bytes(), b"// code")
                 self.assertIn(FORM_MODULE, update.review_files[""])
+        # Разметку изменили, сохранили, вернули и снова сохранили: она равна снимку, но модуль не очищен.
+        same = {FORM_LAYOUT: FORM_FILES[FORM_LAYOUT]}
+        for returned in (same, {**same, FORM_DESCRIPTOR: FORM_FILES[FORM_DESCRIPTOR] + b" "}):
+            with self.subTest(returned=returned):
+                update, review = self.emptied_module_review("designer", None, returned)
+                if review:
+                    with closing(review):
+                        self.assertNotIn(FORM_MODULE, {row["file"] for row in review.rows})
+                self.assertEqual(update.review_files[""][FORM_MODULE], sha256(b"// code").hexdigest())
+
+    def test_module_removed_on_both_sides_beside_a_local_edit(self):
+        def edit():
+            (self.root / FORM_MODULE).unlink()
+            (self.root / MODULE).write_bytes(b"// local edit")
+
+        update, review = self.emptied_module_review("designer", None, FORM_FILES, edit=edit)
+        self.assertIsNone(review)
+        update.prepare([("", self.root)], self.folder, self.activity)
+        self.assertEqual(update.partial[""].files, [MODULE])
 
     def test_module_empty_on_both_sides_is_not_a_change(self):
         for empty in (b"", b"\xef\xbb\xbf"):

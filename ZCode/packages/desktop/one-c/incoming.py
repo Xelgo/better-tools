@@ -93,15 +93,15 @@ def matching_files(output, scope):
 
 def emptied_modules(output, paths, baseline, stop=None):
     """Form modules that this export proves to be empty in the base."""
-    # 1С не выгружает пустой модуль формы. Его отсутствие - доказательство, только если платформа вернула форму целиком,
-    # то есть вместе с файлом, который не менялся после снимка. Ответ из одних изменённых файлов ничего не доказывает.
+    # 1С не выгружает пустой модуль формы. У модуля и разметки одна запись версии, поэтому платформа отдаёт их вместе.
+    # Отсутствие модуля - доказательство, только если пришло и описание формы, которое не менялось после снимка.
+    # Одна разметка ничего не доказывает, даже прежняя: её могли изменить и вернуть.
     emptied = set()
     for path in paths:
         module = path[:-4] + "/Module.bsl"
         if not path.endswith("/Ext/Form.xml") or module in paths or baseline.get(module, "") in {"", *EMPTY_MODULES}:
             continue
-        for rel in (path, path.removesuffix("/Ext/Form.xml") + ".xml"):
-            if rel in baseline and checked(output / rel).is_file() and file_digest(output / rel, stop) == baseline[rel]:
-                emptied.add(module)
-                break
+        owner = path.removesuffix("/Ext/Form.xml") + ".xml"
+        if owner in baseline and checked(output / owner).is_file() and file_digest(output / owner, stop) == baseline[owner]:
+            emptied.add(module)
     return emptied
