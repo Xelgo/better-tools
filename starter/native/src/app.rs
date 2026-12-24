@@ -1,7 +1,7 @@
 use crate::{
-    apps,
+    apps::{self, Source},
     catalog::{self, directory, Catalog},
-    proxy, python,
+    curl, proxy, python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -281,9 +281,20 @@ impl App {
         self.exit = true;
         Ok(json!({}))
     }
-    /// A command that may need the proxy password.
-    fn download(&self, args: &[&str]) -> Result<Value> {
-        let input = json!({"session":self.password});
+    /// Windows before 10 1803 has no curl: there Python still downloads without a proxy.
+    fn download(
+        &self,
+        args: &[&str],
+        form: &Value,
+        native: impl FnOnce() -> Result<Value>,
+    ) -> Result<Value> {
+        if cfg!(not(windows)) || curl::find().is_some() {
+            return native();
+        }
+        let mut input = json!({"session":self.password});
+        for (name, value) in form.as_object().into_iter().flatten() {
+            input[name] = value.clone();
+        }
         helper("starter/packages.py", args, &input, &|_| ())
     }
     pub fn run(&mut self, action: &str, d: &Value, report: &dyn Fn(Value)) -> Result<Value> {
@@ -320,10 +331,11 @@ impl App {
                 } else {
                     text(&d["picked"])
                 };
+                let read = || apps::catalog(&Source::new(&self.cat.home, source, &self.password)?);
                 let feed = if source.is_empty() {
-                    self.download(&["catalog", ""])?
+                    self.download(&["catalog", ""], &Value::Null, read)?
                 } else {
-                    apps::catalog(Path::new(source))?
+                    read()?
                 };
                 self.releases = feed
                     .as_array()
@@ -349,11 +361,15 @@ impl App {
                     .context("Обновите список версий.")?;
                 let [kind, version, digest] =
                     ["kind", "version", "digest"].map(|key| text(&r[key]));
+                let install = || {
+                    let source = Source::new(&self.cat.home, &self.source, &self.password)?;
+                    apps::install(&self.cat.home, &source, &[kind, version, digest])
+                };
                 self.apps = if self.source.is_empty() {
-                    self.download(&["install", "", kind, version, digest])?
+                    let args = ["install", "", kind, version, digest];
+                    self.download(&args, &Value::Null, install)?
                 } else {
-                    let item = [kind, version, digest];
-                    apps::install(&self.cat.home, Path::new(&self.source), &item)?
+                    install()?
                 };
                 if r["kind"] == "starter" {
                     self.releases.retain(|r| r["kind"] == "ide");
@@ -381,10 +397,8 @@ impl App {
                 return Ok(json!({"proxy":proxy}));
             }
             "proxyTest" => {
-                let mut input = d.clone();
-                input["session"] = json!(self.password);
-                let proxy = helper("starter/packages.py", &[action], &input, &|_| ())?;
-                return Ok(json!({"proxy":proxy}));
+                let test = || proxy::test(&self.cat.home, d, &self.password);
+                return Ok(json!({"proxy":self.download(&[action], d, test)?}));
             }
             "choose" => return Ok(json!({"parent":d["picked"]})),
             "add" => {
@@ -539,9 +553,14 @@ mod tests {
             json!([])
         );
         run("directory", json!({"picked":root})).unwrap();
-        assert!(run("online", json!({})).is_err());
-        let saved = run("proxySave", json!({"mode":"none"})).unwrap();
+        let mut form = json!({"mode":"manual","type":"http","host":"127.0.0.1","port":"9"});
+        let saved = run("proxySave", form.clone()).unwrap();
         assert_eq!(saved, run("proxy", json!({})).unwrap());
+        form["port"] = json!("1");
+        for (action, data) in [("online", json!({})), ("proxyTest", form)] {
+            let error = run(action, data).unwrap_err().to_string();
+            assert!(error.contains("Прокси недоступен"), "{error}");
+        }
         let local = run("local", json!({"picked":root})).unwrap();
         assert_eq!(local["info"]["releases"], json!([]));
         let error = run("uninstall", json!({"version":"1.2.3"})).unwrap_err();

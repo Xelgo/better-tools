@@ -2,6 +2,8 @@
 mod app;
 mod apps;
 mod catalog;
+mod curl;
+mod github;
 mod package;
 mod proxy;
 mod python;
@@ -61,7 +63,7 @@ fn main() {
 }
 
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py, no window.
-/// Only `python` and `launch` do not exist there, and `proxyTest` is still only there.
+/// Only `python` and `launch` do not exist there.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;
     if args.last().is_some_and(|a| a == "--stdin") {
@@ -74,13 +76,15 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
-        ["catalog", folder] => apps::catalog(Path::new(folder)),
+        ["catalog", folder] => apps::catalog(&apps::Source::new(&home, folder, session)?),
         ["install", folder, kind, version, digest] => {
-            apps::install(&home, Path::new(folder), &[kind, version, digest])
+            let source = apps::Source::new(&home, folder, session)?;
+            apps::install(&home, &source, &[kind, version, digest])
         }
         ["remove", version] => apps::remove(&home, version),
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),
+        ["proxyTest"] => proxy::test(&home, &form, session),
         ["python", folder] => Ok(python::status(Path::new(folder))),
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         _ => bail!("Неизвестная команда."),

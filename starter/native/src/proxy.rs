@@ -1,8 +1,11 @@
 //! Proxy settings. The same file, password storage and texts as in one-c/proxy.py, because the IDE reads them too.
-use crate::apps::{read, write};
+use crate::{
+    apps::{read, write},
+    curl,
+};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
-use std::{fs, io, path::Path};
+use std::{env, fs, io, path::Path};
 
 const FIELDS: [&str; 4] = ["type", "host", "port", "login"];
 
@@ -286,4 +289,267 @@ pub fn save(home: &Path, data: &Value, session: &str) -> Result<Value> {
     }
     write(&home.join("proxy.json"), &settings)?;
     Ok(show(home, &password))
+}
+
+/// How to reach GitHub.
+pub struct Route {
+    /// Empty for a direct connection.
+    pub address: String,
+    /// Hosts without the proxy, separated by commas.
+    pub except: String,
+    /// `login:password`. The address of the system may have its own one.
+    pub login: String,
+}
+impl Route {
+    fn new(settings: &Value, password: &str) -> Self {
+        let mut route = Self {
+            address: String::new(),
+            except: String::new(),
+            login: String::new(),
+        };
+        if settings["mode"] == "system" {
+            (route.address, route.except) = system();
+        } else if settings["mode"] == "manual" {
+            let [kind, host, port, login] = FIELDS.map(|name| text(&settings[name]));
+            // The proxy itself must look up the names.
+            let kind = if kind == "socks5" { "socks5h" } else { kind };
+            route.address = format!("{kind}://{host}:{port}");
+            if !login.is_empty() {
+                route.login = format!("{login}:{password}");
+            }
+        }
+        route
+    }
+    pub fn is_direct(&self, host: &str) -> bool {
+        let mut names = self
+            .except
+            .split(',')
+            .map(|n| n.trim().trim_start_matches('.').to_lowercase());
+        self.address.is_empty()
+            || self.except == "*"
+            || names.any(|n| {
+                !n.is_empty()
+                    && host
+                        .strip_suffix(&n)
+                        .is_some_and(|h| h.is_empty() || h.ends_with('.'))
+            })
+    }
+}
+
+pub fn saved_route(home: &Path, session: &str) -> Result<Route> {
+    let settings = load(home)?;
+    let password = saved_password(home, &settings, session)?;
+    Ok(Route::new(&settings, &password))
+}
+
+pub fn test(home: &Path, data: &Value, session: &str) -> Result<Value> {
+    let (settings, password) = prepare(home, data, session)?;
+    // This request does not count towards the GitHub limit.
+    let url = "https://api.github.com/rate_limit";
+    let mut reply = curl::open(url, "*/*", "20", &Route::new(&settings, &password))?;
+    ensure!(
+        reply.status == 200,
+        "GitHub ответил ошибкой HTTP {}.",
+        reply.status
+    );
+    io::copy(&mut reply, &mut io::sink())?;
+    Ok(json!({"ok":true}))
+}
+
+/// The address and its exceptions. Like in Python, any variable hides the settings of Windows and macOS.
+fn system() -> (String, String) {
+    let names = ["https", "all", "socks", "no", "http", "ftp"].map(|name| {
+        let name = format!("{name}_proxy");
+        env::var(&name)
+            .or_else(|_| env::var(name.to_uppercase()))
+            .unwrap_or_default()
+    });
+    let [https, socks, except] = if names.iter().any(|v| !v.is_empty()) {
+        let [https, all, socks, no, ..] = names;
+        [if https.is_empty() { all } else { https }, socks, no]
+    } else {
+        let [https, socks, except] = settings();
+        // curl knows only the ends of names.
+        let names = except
+            .split([';', ',', ' ', '\n'])
+            .filter(|n| !n.is_empty());
+        let names: Vec<_> = names
+            .map(|n| {
+                if n == "*" {
+                    n
+                } else {
+                    n.trim_start_matches('*')
+                }
+            })
+            .collect();
+        [
+            https,
+            socks,
+            if names.contains(&"*") {
+                "*".into()
+            } else {
+                names.join(",")
+            },
+        ]
+    };
+    let address = if !https.is_empty() {
+        with_scheme(&https)
+    } else if !socks.is_empty() {
+        with_scheme(&format!(
+            "socks://{}",
+            socks.rsplit("://").next().unwrap_or("")
+        ))
+    } else {
+        String::new()
+    };
+    (address, except)
+}
+
+/// A proxy itself is reached without TLS, even if the variable says https://.
+fn with_scheme(address: &str) -> String {
+    let (scheme, rest) = address.rsplit_once("://").unwrap_or(("", address));
+    let scheme = match scheme.to_ascii_lowercase().as_str() {
+        "" | "https" => "http".into(),
+        // The Windows setting means SOCKS4. The proxy itself must look up the names.
+        "socks" | "socks4" if cfg!(windows) => "socks4a".into(),
+        "socks" => "socks5h".into(),
+        _ => scheme.to_ascii_lowercase(),
+    };
+    format!("{scheme}://{rest}")
+}
+
+/// Addresses for HTTPS and SOCKS and the exceptions.
+#[cfg(target_os = "linux")]
+fn settings() -> [String; 3] {
+    Default::default()
+}
+
+#[cfg(target_os = "macos")]
+fn settings() -> [String; 3] {
+    let output = std::process::Command::new("/usr/sbin/scutil")
+        .arg("--proxy")
+        .output();
+    output
+        .map(|o| from_scutil(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn from_scutil(output: &str) -> [String; 3] {
+    let rows: Vec<_> = output
+        .lines()
+        .filter_map(|line| line.trim().split_once(" : "))
+        .collect();
+    let value = |name: String| {
+        rows.iter()
+            .find(|(key, _)| *key == name)
+            .map_or("", |(_, value)| *value)
+    };
+    let address = |kind: &str| match value(format!("{kind}Enable")) {
+        "1" => format!(
+            "{}:{}",
+            value(format!("{kind}Proxy")),
+            value(format!("{kind}Port"))
+        )
+        .trim_end_matches(':')
+        .into(),
+        _ => String::new(),
+    };
+    let except = rows.iter().filter(|(key, _)| key.parse::<u32>().is_ok());
+    let except: Vec<_> = except.map(|(_, value)| *value).collect();
+    [address("HTTPS"), address("SOCKS"), except.join(",")]
+}
+
+#[cfg(windows)]
+fn settings() -> [String; 3] {
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        Networking::WinHttp::{
+            WinHttpGetIEProxyConfigForCurrentUser, WINHTTP_CURRENT_USER_IE_PROXY_CONFIG,
+        },
+    };
+    let mut config = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
+    // The system allocates the three strings, each one ends with zero or is missing.
+    let [_, list, except] = unsafe {
+        WinHttpGetIEProxyConfigForCurrentUser(&mut config);
+        [
+            config.lpszAutoConfigUrl,
+            config.lpszProxy,
+            config.lpszProxyBypass,
+        ]
+        .map(|start| {
+            if start.is_null() {
+                return String::new();
+            }
+            let size = (0..).take_while(|i| *start.add(*i) != 0).count();
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(start, size));
+            GlobalFree(start.cast());
+            text
+        })
+    };
+    let [https, socks] = from_windows(&list);
+    [https, socks, except]
+}
+
+/// One address for everything or `http=a:1;https=b:2;socks=c:3`.
+#[cfg(any(windows, test))]
+fn from_windows(list: &str) -> [String; 2] {
+    if !list.contains('=') {
+        return [list.trim().into(), String::new()];
+    }
+    let parts = list.split([';', ' ']);
+    let rows: Vec<_> = parts.filter_map(|part| part.split_once('=')).collect();
+    ["https", "socks"].map(|kind| {
+        let row = rows
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(kind));
+        row.map_or(String::new(), |(_, address)| address.to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn addresses() {
+        let socks = if cfg!(windows) {
+            "socks4a://proxy:1"
+        } else {
+            "socks5h://proxy:1"
+        };
+        for (address, wanted) in [
+            ("proxy:1", "http://proxy:1"),
+            ("HTTPS://a:b@proxy:1", "http://a:b@proxy:1"),
+            ("socks5h://proxy:1", "socks5h://proxy:1"),
+            ("socks://proxy:1", socks),
+        ] {
+            assert_eq!(with_scheme(address), wanted);
+        }
+    }
+    #[test]
+    fn exceptions() {
+        let route = |except: &str| Route {
+            address: "http://proxy:1".into(),
+            except: except.into(),
+            login: String::new(),
+        };
+        for except in ["github.com", "x.test, .GitHub.com", "*"] {
+            assert!(route(except).is_direct("api.github.com"), "{except}");
+        }
+        for except in ["", ",", "hub.com", "x.api.github.com"] {
+            assert!(!route(except).is_direct("api.github.com"), "{except}");
+        }
+    }
+    #[test]
+    fn system_settings() {
+        assert_eq!(from_windows("proxy:1"), ["proxy:1", ""]);
+        assert_eq!(from_windows("http=a:1;https=b:2;socks=c:3"), ["b:2", "c:3"]);
+        assert_eq!(from_windows("http=a:1"), ["", ""]);
+        let output = "<dictionary> {\n  ExceptionsList : <array> {\n    0 : *.local\n    1 : 169.254/16\n  }\n  \
+                      HTTPSEnable : 1\n  HTTPSPort : 3128\n  HTTPSProxy : proxy\n  SOCKSEnable : 0\n  SOCKSProxy : x\n}\n";
+        assert_eq!(
+            from_scutil(output),
+            ["proxy:3128", "", "*.local,169.254/16"]
+        );
+    }
 }

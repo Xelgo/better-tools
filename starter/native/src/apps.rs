@@ -1,5 +1,5 @@
 //! Installed versions. The same rules, file and JSON as in packages.py.
-use crate::{app::parse, catalog::key, package};
+use crate::{app::parse, catalog::key, github, package, proxy};
 use anyhow::{anyhow, ensure, Context, Error, Result};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -157,8 +157,24 @@ pub fn directory(home: &Path, folder: &Path) -> Result<Value> {
     snapshot(home, &state)
 }
 
-/// Archives for this system with their checksums.
-fn packages(folder: &Path) -> Result<Vec<(Value, PathBuf)>> {
+/// Where new versions come from.
+pub enum Source {
+    Folder(PathBuf),
+    GitHub(proxy::Route),
+}
+impl Source {
+    /// No folder means GitHub.
+    pub fn new(home: &Path, folder: &str, session: &str) -> Result<Self> {
+        Ok(if folder.is_empty() {
+            Self::GitHub(proxy::saved_route(home, session)?)
+        } else {
+            Self::Folder(folder.into())
+        })
+    }
+}
+
+/// The kind and the version when this is an archive for this system with a correct checksum.
+fn package(name: &str, digest: &str) -> Option<Value> {
     let system = if cfg!(windows) {
         "win"
     } else if cfg!(target_os = "macos") {
@@ -172,43 +188,61 @@ fn packages(folder: &Path) -> Result<Vec<(Value, PathBuf)>> {
         other => other,
     };
     let suffix = format!("-{system}-{arch}.zip");
-    let mut found = vec![];
-    for item in fs::read_dir(folder).with_context(|| folder.display().to_string())? {
-        let file = item?.path();
-        let checksum = file.with_extension("zip.sha256");
-        let name = file.file_name().and_then(|n| n.to_str());
-        let Some((kind, version)) = name
-            .and_then(|n| n.strip_prefix("better-tools-")?.strip_suffix(&suffix))
-            .and_then(|n| n.split_once('-'))
-            .filter(|(kind, v)| matches!(*kind, "ide" | "starter") && parse(v).is_some())
-            .filter(|_| file.is_file() && checksum.is_file())
-        else {
-            continue;
-        };
-        let text = fs::read_to_string(&checksum)?;
-        let digest = text.split_whitespace().next().unwrap_or("");
-        if digest.len() == 64
-            && digest
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            let item = json!({"kind":kind,"version":version,"digest":digest});
-            found.push((item, file));
+    let name = name.strip_prefix("better-tools-")?.strip_suffix(&suffix)?;
+    let (kind, version) = name.split_once('-')?;
+    let known = matches!(kind, "ide" | "starter") && parse(version).is_some();
+    let hash = digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (known && hash).then(|| json!({"kind":kind,"version":version,"digest":digest}))
+}
+
+/// Every version with its file, or with the number of its file on GitHub.
+fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
+    let mut found: Vec<(Value, PathBuf)> = vec![];
+    match source {
+        Source::GitHub(route) => {
+            for (name, digest, id) in github::assets(route)? {
+                let Some(item) = package(&name, &digest) else {
+                    continue;
+                };
+                let same = |(old, _): &(Value, PathBuf)| {
+                    old["kind"] == item["kind"] && old["version"] == item["version"]
+                };
+                if !found.iter().any(same) {
+                    found.push((item, id.to_string().into()));
+                }
+            }
+        }
+        Source::Folder(folder) => {
+            for item in fs::read_dir(folder).with_context(|| folder.display().to_string())? {
+                let file = item?.path();
+                let checksum = file.with_extension("zip.sha256");
+                let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !name.ends_with(".zip") || !file.is_file() || !checksum.is_file() {
+                    continue;
+                }
+                let text = fs::read_to_string(&checksum)?;
+                let digest = text.split_whitespace().next().unwrap_or("");
+                if let Some(item) = package(name, digest) {
+                    found.push((item, file));
+                }
+            }
         }
     }
     Ok(found)
 }
 
-pub fn catalog(folder: &Path) -> Result<Value> {
-    Ok(packages(folder)?
+pub fn catalog(source: &Source) -> Result<Value> {
+    Ok(packages(source)?
         .into_iter()
         .map(|(item, _)| item)
         .collect())
 }
 
 /// Checks the copy: nobody replaces it between the check and the unpacking.
-fn checked_copy(source: &Path, target: &Path, digest: &str) -> Result<File> {
-    let mut source = File::open(source)?;
+fn checked_copy(mut source: impl Read, target: &Path, digest: &str) -> Result<File> {
     let mut options = File::options();
     let mut copy = options
         .read(true)
@@ -232,8 +266,8 @@ fn checked_copy(source: &Path, target: &Path, digest: &str) -> Result<File> {
     Ok(copy)
 }
 
-/// Installs a package from a folder. `digest` is the one that the user has seen in the list.
-pub fn install(home: &Path, folder: &Path, item: &[&str; 3]) -> Result<Value> {
+/// Installs a package. `digest` is the one that the user has seen in the list.
+pub fn install(home: &Path, source: &Source, item: &[&str; 3]) -> Result<Value> {
     let [kind, version, digest] = *item;
     let mut state = load(home)?;
     let parent = match kind {
@@ -250,7 +284,7 @@ pub fn install(home: &Path, folder: &Path, item: &[&str; 3]) -> Result<Value> {
         dest.display()
     );
     let wanted = json!({"kind":kind,"version":version,"digest":digest});
-    let (_, file) = packages(folder)?
+    let (_, file) = packages(source)?
         .into_iter()
         .find(|(item, _)| *item == wanted)
         .context("Каталог выпусков изменился. Обновите список.")?;
@@ -258,7 +292,14 @@ pub fn install(home: &Path, folder: &Path, item: &[&str; 3]) -> Result<Value> {
     let temp = tempfile::Builder::new()
         .prefix(".install-")
         .tempdir_in(&parent)?;
-    let archive = checked_copy(&file, &temp.path().join("download.zip"), digest)?;
+    let copy = temp.path().join("download.zip");
+    let archive = match source {
+        Source::Folder(_) => checked_copy(File::open(file)?, &copy, digest)?,
+        Source::GitHub(route) => {
+            let id = file.to_string_lossy().parse()?;
+            checked_copy(github::download(route, id)?, &copy, digest)?
+        }
+    };
     let stage = temp.path().join("app");
     fs::create_dir(&stage)?;
     package::unpack(archive, &stage, kind, version)?;
