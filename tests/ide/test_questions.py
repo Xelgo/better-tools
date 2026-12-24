@@ -1,11 +1,24 @@
 """Questions of the IDE in its own window instead of the one of the browser, with English buttons."""
 
+import re
 import subprocess
 import unittest
 
 from test_module_panel import Browser, CATALOG, COMMON, MANAGER, expect, open_module
 from check_forms import write
-from check_support import support_fixture
+
+
+def supported(root):
+    """The dump is on support with editing enabled: the configuration and a catalog have rules."""
+    objects = {"Configuration.Пример": "Configuration.xml", f"Catalog.{CATALOG}": f"Catalogs/{CATALOG}.xml"}
+    uids = {key: re.search(r'uuid="([^"]+)"', (root / path).read_text("utf-8-sig"))[1]
+            for key, path in objects.items()}
+    key = next(iter(uids.values()))
+    rows = "".join(f"1,0,{uid},{uid}," for uid in uids.values())
+    write(root, "Ext/ParentConfigurations.bin",
+          f'{{6,0,1,{key},0,{key},"1.0","Vendor","Пример",{len(uids)},{rows}0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}}')
+    write(root, "ConfigDumpInfo.xml", "<ConfigDumpInfo>" + "".join(
+        f'<Metadata id="{uid}" name="{name}"/>' for name, uid in uids.items()) + "</ConfigDumpInfo>")
 
 
 def buttons(question):
@@ -150,9 +163,7 @@ class Questions(Browser):
                 self.answer(found, "Завершить")
 
     def test_support_rules(self):
-        self.root = self.folder / "support"
-        *_, index = support_fixture(self.root)
-        write(self.root, "ConfigDumpInfo.xml", index)
+        supported(self.root)
         rules = self.root / "Ext/ParentConfigurations.bin"
         original = rules.read_bytes()
         with self.session() as page:
