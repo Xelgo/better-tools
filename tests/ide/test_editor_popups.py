@@ -29,6 +29,11 @@ CORNER = """([host, code]) => {
   editor.setScrollPosition({scrollLeft: 0, scrollTop: editor.getTopForLineNumber(line + 3) - height});
   editor.focus();
 }"""
+SETTLED = """host => {
+  const editor = monaco.editor.getEditors().find(e => e.getDomNode()?.closest(host));
+  const {width, height} = editor.getLayoutInfo(), box = editor.getContainerDomNode();
+  return width === box.clientWidth && height === box.clientHeight;
+}"""
 # Points along the border of the popup that belong to something else, and the borders of the popup and its editor.
 COVER = """popup => {
   const box = popup.getBoundingClientRect(), host = corner.getDomNode().getBoundingClientRect(), foreign = [];
@@ -55,7 +60,6 @@ class EditorPopups(Browser):
         """The popup is on top of everything at each point and goes beyond these edges of the editor."""
         popup = page.locator(selector).first
         expect(popup).to_be_visible()
-        # The list grows when the suggestions arrive, so one early measurement proves nothing.
         for _ in range(60):
             state = popup.evaluate(COVER)
             if not state["foreign"] and all(state[edge] > 0 for edge in beyond):
@@ -64,6 +68,8 @@ class EditorPopups(Browser):
         self.fail(f"{selector}: {state}")
 
     def corner(self, page, host, code=LONG):
+        # An opened panel resizes the editor in the next frame, and the corner would be somewhere else.
+        page.wait_for_function(SETTLED, arg=host)
         page.evaluate(CORNER, [host, code])
         if host == "#moduleResult":
             # A new comparison scrolls the columns and would close the popup.
