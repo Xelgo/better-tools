@@ -68,6 +68,7 @@ class Update:
         self.legacy_folder = (runtime / "legacy-sync" / workspace.file.parent.name if runtime
                               else workspace.file.parent / "sync")
         self.sources = getattr(workspace, "sources", None)
+        self.events = getattr(workspace, "events", None)
         self.connection = self.connection_session = None
         self.debug_client = None
         self.hash_threads = getattr(workspace, "hash_threads", DEFAULT_HASH_THREADS)
@@ -386,6 +387,9 @@ class Update:
                         self.migrate[name] = files
                     continue
                 self.partial[name] = archive
+            elif self.events:
+                # 在准备文件前记录原因，取消操作时进度标题不会保留在事件日志中。
+                self.events.add("info", "1С", label + " · Полная загрузка", archive.reason)
             self.inputs[name] = files
             steps, result_dir = execution.upload(path, name, label, archive, files,
                                                  directory / f"project-{number}.zip", activity, current)
