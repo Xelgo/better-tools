@@ -28,6 +28,7 @@ from platform_session import PlatformSession, WorkspaceConnection, session_scope
 from projects import Workspace
 from process_log import PlatformFailure, ProcessLog
 from project_setup import import_generation
+from reader_processes import OperationStopped
 
 
 INDEX = """<ConfigDumpInfo xmlns="urn:sample"><ConfigVersions>
@@ -1084,8 +1085,20 @@ class Incremental(unittest.TestCase):
     def test_full_reason_published_before_packaging(self):
         self.sync_fixture()
         (self.root / MODULE).unlink()
-        with patch("incremental.package", side_effect=InterruptedError), self.assertRaises(InterruptedError):
-            self.prepare("auto", "designer")
+
+        def stop_during_preparation(state):
+            if "полная загрузка" in state["steps"][-1]["title"]:
+                self.activity.control.stop()
+
+        with closing(EventLog(self.folder)) as events:
+            self.workspace.events = events
+            self.activity.publish = stop_during_preparation
+            with self.assertRaises(OperationStopped):
+                self.prepare("auto", "designer")
+            events.platform(dict(state="cancelled", process=self.activity.finish("cancelled")))
+            entries = events.read(0)["entries"]
+            self.assertEqual(entries[-2]["details"], "удалён файл " + MODULE)
+            self.assertIn("отменена", entries[-1]["message"])
         title = self.activity.snapshot()["steps"][-1]["title"]
         self.assertIn("полная загрузка · удалён файл " + MODULE, title)
         self.assertNotIn(str(self.root), title)
@@ -1273,6 +1286,50 @@ class Incremental(unittest.TestCase):
         (self.root / template).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "Печать.xml"):
             zip_steps(self.root, "", "cf", plan, hashes, False, self.folder / "stale.zip", self.activity)
+
+    def test_template_on_existing_processor(self):
+        owner = "DataProcessors/Обработка.xml"
+        prefix = owner[:-4] + "/Templates/Печать"
+        descriptor = prefix + ".xml"
+        body = prefix + "/Ext/Template.xml"
+        (self.root / body).parent.mkdir(parents=True)
+        (self.root / body).write_bytes(b"<document/>")
+        description = ('<MetaDataObject><Template uuid="print"><Properties><Name>Печать</Name>'
+                       '<TemplateType>SpreadsheetDocument</TemplateType></Properties></Template></MetaDataObject>')
+        (self.root / descriptor).write_text(description, "utf-8")
+        processor = ('<MetaDataObject><DataProcessor uuid="processor"><Properties><Name>Обработка</Name>'
+                     '</Properties><ChildObjects><Template>Печать</Template></ChildObjects>'
+                     '</DataProcessor></MetaDataObject>')
+        (self.root / owner).write_text(processor, "utf-8")
+        row = '<Metadata name="DataProcessor.Обработка" id="processor" configVersion="1"/>'
+        before = VersionIndex(INDEX.replace("</ConfigVersions>", row + "</ConfigVersions>"))
+        previous = {owner: "old", MODULE: "same", "Configuration.xml": "same"}
+        current = {**previous, owner: "new", descriptor: "new", body: "new"}
+        plan = before.plan(self.root, previous, current)
+        self.assertEqual(set(plan.files), {owner, descriptor, body})
+        self.assertFalse(plan.dependencies)
+        self.assertEqual(plan.added, {"print": "DataProcessor.Обработка.Template.Печать"})
+        delta = """<Metadata name="DataProcessor.Обработка.Template.Печать" id="print" configVersion="2"/>
+        <Metadata name="DataProcessor.Обработка.Template.Печать.Template" id="content" configVersion="3"/>"""
+        after = VersionIndex(before.text.replace("</ConfigVersions>", delta + "</ConfigVersions>"))
+        before.verify_partial(plan, after)
+        for rel in (descriptor, body):
+            edited = after.plan(self.root, current, {**current, rel: "edited"})
+            self.assertEqual(set(edited.files), {descriptor, body})
+            self.assertFalse(edited.dependencies)
+            after.verify_partial(edited, VersionIndex(after.text.replace('configVersion="3"', 'configVersion="4"')))
+            with self.assertRaises(ValueError):
+                after.verify_partial(edited, VersionIndex(after.text.replace("v2", "v3")))
+        mixed = after.plan(self.root, current, {**current, body: "edited", MODULE: "edited"})
+        self.assertEqual(set(mixed.files), {descriptor, body, MODULE})
+        self.assertIsNone(before.partial(self.root, previous, {**current, owner: "old"}))
+        self.assertIsNone(before.partial(self.root, previous, {k: v for k, v in current.items() if k != body}))
+        (self.root / descriptor).write_text(description.replace('"print"', '"object"'), "utf-8")
+        self.assertIsNone(before.partial(self.root, previous, current))
+        self.assertIsNone(after.partial(self.root, current, {**current, body: "edited"}))
+        (self.root / descriptor).write_text(description, "utf-8")
+        (self.root / owner).write_text(processor.replace("<Template>Печать</Template>", ""), "utf-8")
+        self.assertIsNone(before.partial(self.root, previous, current))
 
     def test_new_form_on_existing_owner(self):
         path = "Catalogs/Тест/Forms/Карточка"
