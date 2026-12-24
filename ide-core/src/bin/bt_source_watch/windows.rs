@@ -98,9 +98,8 @@ fn observe(
     } else {
         root
     };
-    let text = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy();
-    let descriptor = text(root.file_name());
-    let nested = format!("{}/", text(root.file_stem()));
+    let descriptor = root.file_name().unwrap_or_default().to_string_lossy();
+    let nested = root.file_stem().unwrap_or_default().to_string_lossy() + "/";
     let folder = OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -178,7 +177,7 @@ fn observe(
         for (action, name) in changes(data)? {
             let rel = name.replace('\\', "/");
             if rel.split('/').any(|part| part.starts_with('.'))
-                || external && rel != descriptor && !rel.starts_with(&nested)
+                || external && rel != descriptor && !rel.starts_with(&*nested)
                 || batch.overflow
                 || batch.paths.contains(&rel)
             {

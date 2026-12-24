@@ -101,7 +101,7 @@ class Scenario:
     def start(self, *projects):
         watcher = Watcher(self.command, *(projects or [describe(self.root)]))
         self.addCleanup(watcher.close)
-        if not projects:
+        if len(projects) < 2:
             self.assertEqual(watcher.next(), dict(id="main", ready=True))
         return watcher
 
@@ -148,7 +148,6 @@ class Scenario:
 
     def test_external_object(self):
         watcher = self.start(describe(self.root / "Обработка.xml", kind="external"))
-        self.assertEqual(watcher.next(), dict(id="main", ready=True))
         for name in ("Обработка.xml", "Обработка/Ext/Module.bsl", "Другая.xml", "Обработка 2/Module.bsl"):
             file = self.root / name
             file.parent.mkdir(parents=True, exist_ok=True)
