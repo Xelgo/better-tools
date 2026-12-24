@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, shell } from "electron";
 import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createBslHost } from "./bslHost.js";
@@ -44,12 +45,38 @@ type DebugMenuState = {
   canTerminate: boolean;
 };
 let debugMenuState: DebugMenuState | undefined;
+// Current key combinations and PNG data URLs by command, both owned by the page and not checked yet.
+type DebugMenuLook = { keys?: Record<string, unknown>; icons?: Record<string, unknown> };
+let debugMenuLook: DebugMenuLook = {};
+
+// Only the commands of the menu are ever looked up, other names from the page are ignored.
+function debugMenuText(kind: keyof DebugMenuLook, id: string, limit: number) {
+  const value = debugMenuLook[kind]?.[id];
+  return typeof value === "string" && value.length <= limit ? value : undefined;
+}
+
+function debugMenuIcon(id: string) {
+  const data = debugMenuText("icons", id, 16_384);
+  if (!data) return undefined;
+  const image = nativeImage.createFromBuffer(Buffer.from(data.split(",")[1] ?? "", "base64"), {
+    scaleFactor: 2,
+  });
+  // macOS paints template images in the color of the menu text.
+  image.setTemplateImage(true);
+  return image;
+}
 
 export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
   const { connected, paused, recording, canTerminate } = debugMenuState ?? {};
   const command = (id: string, label: string, enabled = true) => ({
     label,
     enabled: !!debugMenuState && enabled,
+    icon: debugMenuIcon(id),
+    // The menu only shows the combination. The page handles the keyboard itself: macOS ignores
+    // registerAccelerator, but gives the menu only the keys that the page has not handled.
+    accelerator: debugMenuText("keys", id, 40),
+    registerAccelerator: false,
+    // Do not check triggeredByAccelerator here: it is also true for Enter in the open menu.
     click: () => current?.webContents.send("one-c:debug-command", id),
   });
   return {
@@ -127,6 +154,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       debugMenuState = state;
       refreshMenu();
     });
+    win.webContents.ipc.on("one-c:debug-look", (event, look: DebugMenuLook) => {
+      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+      debugMenuLook = { ...debugMenuLook, ...look };
+      refreshMenu();
+    });
   }
   win.webContents.on("will-prevent-unload", (event) => {
     const choice = dialog.showMessageBoxSync(win, {
@@ -190,6 +222,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     current = undefined;
     quickPanels = [];
     debugMenuState = undefined;
+    debugMenuLook = {};
     analyzers.close();
     reader.stdin.end();
   });
@@ -220,6 +253,23 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         properties: ["openDirectory", "createDirectory"],
       });
       return result.canceled ? "" : result.filePaths[0] ?? "";
+    });
+    win.webContents.ipc.handle("one-c:save-settings", async (event, name: unknown, text: unknown) => {
+      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url ||
+          typeof name !== "string" || typeof text !== "string" || text.length > 65_536)
+        throw new Error("Экспорт настроек доступен только в окне рабочей области");
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: "Экспорт настроек IDE",
+        defaultPath: name,
+        filters: [{ name: "Настройки IDE", extensions: ["json"] }],
+      });
+      if (canceled || !filePath) return { canceled: true };
+      try {
+        await writeFile(filePath, text, "utf8");
+        return {};
+      } catch (error) {
+        return { error: (error as Error).message };
+      }
     });
     void win.loadURL(url).catch(fail);
   });

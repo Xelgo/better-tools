@@ -150,7 +150,8 @@ async function check(tmp) {
       const item = Menu.getApplicationMenu().items.find(i => i.label === "Отладка")
         .submenu.items.find(i => i.label === label);
       if (!item) throw Error("Missing command " + label);
-      if (item.enabled) item.click({}, win, win.webContents);
+      // Electron passes this flag for a choice with Enter too, not only for a combination.
+      if (item.enabled) item.click({ triggeredByAccelerator: true }, win, win.webContents);
       return item.enabled;
     }, { win, label });
     for (const label of ["Продолжить", "Шаг через", "Шаг в", "Шаг из", "Начать замер", "Отключить", "Завершить"])
@@ -221,6 +222,18 @@ async function check(tmp) {
     await page.keyboard.press("F6");
     await page.click("#wsApply");
     await page.waitForSelector("#wsDialog", { state: "hidden" });
+    const look = () => desktop.evaluate(({ Menu }) => Menu.getApplicationMenu().items
+      .find(i => i.label === "Отладка").submenu.items.filter(i => i.label)
+      .map(i => [i.label, i.accelerator ?? "", !!i.icon && !i.icon.isEmpty(), i.registerAccelerator]));
+    while ((await look()).find(([label]) => label === "Продолжить")[1] !== "F6") {
+      if (Date.now() > deadline + 5000) throw Error("The menu shows an old combination");
+      await page.waitForTimeout(30);
+    }
+    const shown = await look();
+    assert.deepEqual(Object.fromEntries(shown.filter(([, key]) => key).map(([label, key]) => [label, key])), {
+      "Запустить отладку": "F6", "Продолжить": "F6", "Шаг через": "F10", "Шаг в": "F11", "Шаг из": "Shift+F11",
+    });
+    assert.ok(shown.every(([, , icon, registered]) => icon && registered === false), "Icons in the menu");
     await page.keyboard.press("F5");
     await page.keyboard.press("F6");
     assert.equal(await debug("Шаг через"), true);
