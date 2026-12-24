@@ -466,7 +466,10 @@ async function loadTab(t) {
     if (!source) {
       t.revision = data.revision;
       t.saved = t.model.getAlternativeVersionId();
-      if (t.mode === "bsl") bslContext.attach(t);
+      if (t.mode === "bsl") {
+        bslContext.attach(t);
+        debugTools.attach(t);
+      }
       t.model.onDidChangeContent(() => {
         mark(t);
         if (t.mode !== "bsl") return;
@@ -648,6 +651,7 @@ async function saveActive() {
     if (t.model) {
       t.revision = data.revision;
       t.saved = t.model.getAlternativeVersionId();
+      debugTools.saved(t, body.text);
     } else {
       const moved = Object.keys(t.orders).length > 0;
       if (dataEditors[t.mode]) {
@@ -751,13 +755,14 @@ $("theme").onclick = () => {
   if (editor) monaco.editor.setTheme(dark ? "zc-dark" : "zc-light");
 };
 async function init() {
-  const [pins, layout] = await Promise.all([
+  const [pins, layout, breakpoints] = await Promise.all([
     api("pins").catch(() => []),
     api("layout").catch(() => status("Не удалось загрузить расположение панелей", true)),
+    api("breakpoints").catch(() => status("Не удалось загрузить точки останова", true)),
     projects.init(),
   ]);
   initPanels(layout);
-  debugTools.init();
+  debugTools.init(breakpoints);
   window.watchMetadata();
   paint();
   if (!projects.nodes.length) return;

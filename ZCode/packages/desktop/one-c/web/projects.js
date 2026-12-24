@@ -724,6 +724,8 @@ window.projects = (() => {
       if (item.workspaceRevision > data.revision) refreshImport(item).catch(alertError);
     }
     if (processes.update(job, chains.filter(running))) timer = setTimeout(refreshProgress, 800);
+    debugTools.basesUpdated(chains.map(item => (
+      { ...item, base: data.apps.find(app => app.id === item.applicationId)?.base.name })));
     debugLaunch.observe(chains);
     apps();
   }

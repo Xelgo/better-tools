@@ -276,6 +276,10 @@ window.watchMetadata = () => {
         if (active === t) status(error.message, true);
       }
     }
+    await debugTools.sourcesChanged(path => {
+      const project = projects.forPath(path);
+      return project && (manual || reset(project) || changed.has(path));
+    });
     for (const project of projects.nodes) {
       const { visibleExtensions, kind, id } = project.project;
       if (!project.cfg || !visibleExtensions?.length) continue;

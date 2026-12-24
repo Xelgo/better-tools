@@ -147,6 +147,47 @@ def write_pins(workspace, records):
     return {"count": len(pins)}
 
 
+MAX_BREAKPOINTS = 2000
+
+
+def breakpoint_record(entry):
+    """The line belongs to the saved text. The code finds it again after a change outside the IDE."""
+    if not isinstance(entry, dict):
+        raise ValueError("Недопустимая точка останова")
+    rel = pin_record({"path": entry.get("path"), "mode": "bsl"})["path"]
+    line, base = entry.get("line"), entry.get("base")
+    if (not rel.endswith(".bsl") or type(line) is not int or line < 1 or type(entry.get("enabled")) is not bool
+            or not all(isinstance(entry.get(key), str) for key in ("condition", "code"))
+            or base is not None and (type(base) is not int or base < 0)):
+        raise ValueError("Недопустимая точка останова")
+    record = {key: entry[key] for key in ("path", "line", "condition", "enabled", "code")}
+    return record if base is None else dict(record, base=base)
+
+
+def read_breakpoints(workspace):
+    try:
+        records = json.loads(checked(workspace.file.with_name("breakpoints.json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    points = []
+    for entry in records[:MAX_BREAKPOINTS] if isinstance(records, list) else []:
+        try:
+            point = breakpoint_record(entry)
+        except ValueError:
+            continue
+        if valid_pin(point["path"], workspace):
+            points.append(point)
+    return points
+
+
+def write_breakpoints(workspace, records):
+    if not isinstance(records, list) or len(records) > MAX_BREAKPOINTS:
+        raise ValueError("Недопустимый список точек останова")
+    points = [breakpoint_record(entry) for entry in records]
+    write_json(workspace.file.with_name("breakpoints.json"), points)
+    return {"count": len(points)}
+
+
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
@@ -596,6 +637,8 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.progress()
         if path=='/api/pins':
             return read_pins(workspace)
+        if path=='/api/breakpoints':
+            return read_breakpoints(workspace)
         if path=='/api/ide-settings':
             return ide_settings.load(workspace)
         if path=='/api/layout':
@@ -663,7 +706,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -782,6 +825,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload=workspace.change(body)
                 elif self.path == '/api/pins':
                     payload=write_pins(workspace,body.get('pins'))
+                elif self.path == '/api/breakpoints':
+                    payload = write_breakpoints(workspace, body.get('points'))
                 elif self.path == '/api/ide-settings':
                     payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/layout':

@@ -158,6 +158,20 @@ class Reader(unittest.TestCase):
                 app.write_pins(self.workspace, bad)
         self.assertEqual(app.read_pins(self.workspace), [self.pin])
 
+    def test_breakpoints_round_trip(self):
+        module = self.root / "Ext/SessionModule.bsl"
+        module.parent.mkdir()
+        module.write_text("А = 1;", encoding="utf-8-sig")
+        point = dict(path="Ext/SessionModule.bsl", line=1, condition="", enabled=False, code="А = 1;", base=2)
+        self.api("breakpoints", dict(points=[point]))
+        self.assertEqual(self.api("breakpoints"), [point])
+        for bad in (dict(point, line=0), dict(point, path="../x.bsl"), dict(point, enabled=1), dict(point, code=None),
+                    dict(point, base=-1), None):
+            self.api("breakpoints", dict(points=[bad]), 400)
+        self.assertEqual(self.api("breakpoints"), [point])
+        module.unlink()
+        self.assertEqual(self.api("breakpoints"), [])
+
     def test_layout_round_trip_and_duplicate_rejection(self):
         docks = dict(
             left=[dict(tabs=["tree", "query"], active="tree", weight=1)],
