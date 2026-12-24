@@ -1042,7 +1042,6 @@ sys.exit(plan["code"])
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core)
         with self.python_installer():
             for args, error in (((winreg.HKEY_LOCAL_MACHINE, policy, "DisableMSI", winreg.REG_DWORD, 2), "администратор"),
-                                ((winreg.HKEY_LOCAL_MACHINE, policy, "DisableMSI", winreg.REG_DWORD, 1), "администратор"),
                                 ((winreg.HKEY_LOCAL_MACHINE, policy, "DisableUserInstalls", winreg.REG_DWORD, 1), "администратор"),
                                 ((winreg.HKEY_CURRENT_USER, core, "", winreg.REG_SZ, str(self.root)), "Python 9.9 уже установлен")):
                 with self.subTest(args[2:]), key(*args):

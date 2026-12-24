@@ -14,14 +14,16 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     os::windows::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     ptr::null_mut,
     sync::atomic::Ordering::SeqCst,
 };
-use windows_sys::Win32::{Storage::FileSystem::FILE_SHARE_READ, System::Registry::*};
+use windows_sys::Win32::{
+    Storage::FileSystem::FILE_SHARE_READ, System::Registry::*, UI::Shell::IsUserAnAdmin,
+};
 
-const FORBIDDEN: &str = "Политика Windows запрещает устанавливать программы без администратора. \
+const FORBIDDEN: &str = "Windows не разрешает устанавливать программы без администратора. \
                          Попросите его установить Python 3.11 или новее с командой py для всех пользователей.";
 const MANUALLY: &str =
     "Python можно установить и вручную с https://www.python.org/downloads/windows/";
@@ -105,30 +107,43 @@ fn registry<T>(root: HKEY, key: &str, name: &str, kind: u32, data: &mut [T]) -> 
     }
 }
 
-/// Windows Installer refuses programs for one user. An administrator sets it, often on a terminal server.
+fn text(root: HKEY, key: &str, name: &str) -> Option<String> {
+    let mut data = [0u16; 1024];
+    let found = registry(root, key, name, RRF_RT_REG_SZ, &mut data);
+    let size = data.iter().position(|c| *c == 0)?;
+    found.then(|| String::from_utf16_lossy(&data[..size]))
+}
+
+/// Windows Installer refuses programs for one user. Without a policy only Windows Server does it.
+fn refuses(policy: Option<u32>, server: bool, administrator: bool) -> bool {
+    match policy {
+        Some(0) => false,
+        None => server && !administrator,
+        Some(1) => !administrator,
+        Some(_) => true,
+    }
+}
+
 fn forbidden() -> bool {
     let read = |name| {
         let mut value = [0u32];
         let key = r"Software\Policies\Microsoft\Windows\Installer";
-        registry(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_DWORD, &mut value);
-        value[0]
+        registry(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_DWORD, &mut value).then_some(value[0])
     };
-    matches!(read("DisableMSI"), 1 | 2) || read("DisableUserInstalls") == 1
+    let key = r"SYSTEM\CurrentControlSet\Control\ProductOptions";
+    let product = text(HKEY_LOCAL_MACHINE, key, "ProductType").unwrap_or("WinNT".into());
+    let administrator = unsafe { IsUserAnAdmin() != 0 };
+    refuses(read("DisableMSI"), product != "WinNT", administrator)
+        || read("DisableUserInstalls") == Some(1)
 }
 
 /// This line of Python is already here, for this user or for everybody.
 fn present(line: &str) -> bool {
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].iter().any(|root| {
-        let mut folder = [0u16; 1024];
-        let key = format!(r"Software\Python\PythonCore\{line}\InstallPath");
-        let size = folder.len();
-        registry(*root, &key, "", RRF_RT_REG_SZ, &mut folder)
-            && PathBuf::from(String::from_utf16_lossy(
-                &folder[..folder.iter().position(|c| *c == 0).unwrap_or(size)],
-            ))
-            .join("python.exe")
-            .is_file()
-    })
+    let key = format!(r"Software\Python\PythonCore\{line}\InstallPath");
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .iter()
+        .filter_map(|root| text(*root, &key, ""))
+        .any(|folder| Path::new(&folder).join("python.exe").is_file())
 }
 
 /// Why the starter does not install Python itself, and what to do.
@@ -306,6 +321,22 @@ mod tests {
         assert!(error.contains("перезагрузите"), "{error}");
         let error = finish(0, missing()).err().unwrap().to_string();
         assert!(error.contains("Python установлен") && error.contains("Не найден"));
+    }
+
+    #[test]
+    fn who_may_install() {
+        for (policy, server, administrator, refused) in [
+            (None, false, false, false),
+            (None, true, false, true),
+            (None, true, true, false),
+            (Some(0), true, false, false),
+            (Some(1), false, false, true),
+            (Some(1), false, true, false),
+            (Some(2), false, true, true),
+        ] {
+            let result = refuses(policy, server, administrator);
+            assert_eq!(result, refused, "{policy:?} {server} {administrator}");
+        }
     }
 
     #[test]
