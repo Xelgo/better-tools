@@ -2,6 +2,7 @@
 mod app;
 mod apps;
 mod catalog;
+mod python;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -10,14 +11,17 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{exit, Command},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::WindowBuilder,
 };
 use wry::{http::Response, WebContext, WebViewBuilder};
@@ -42,7 +46,7 @@ fn main() {
         return;
     }
     #[cfg(target_os = "macos")]
-    app::extend_path();
+    python::extend_path();
     if let Err(e) = run() {
         #[cfg(not(windows))]
         eprintln!("{e:#}");
@@ -55,6 +59,7 @@ fn main() {
 }
 
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py, no window.
+/// Only `python` and `launch` do not exist there.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     if args.last().is_some_and(|a| a == "--stdin") {
         args.pop();
@@ -66,6 +71,8 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
+        ["python", folder] => Ok(python::status(Path::new(folder))),
+        ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         _ => bail!("Неизвестная команда."),
     }
 }
@@ -77,6 +84,22 @@ fn profile() -> Result<PathBuf> {
         .context("Нет каталога профиля")?;
     fs::create_dir_all(profile.join("one-c"))?;
     Ok(dunce::canonicalize(profile)?)
+}
+
+/// The answer can take many seconds, so neither the window nor the next command waits for it.
+fn show_python(folder: Result<PathBuf>, window: EventLoopProxy<Ui>) {
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    let number = LAST.fetch_add(1, SeqCst) + 1;
+    thread::spawn(move || {
+        let status = match folder {
+            Ok(folder) => python::status(&folder),
+            Err(e) => json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")}),
+        };
+        // A slow answer must not replace the one for a window opened later.
+        if LAST.load(SeqCst) == number {
+            let _ = window.send_event(Ui::Reply(0, json!({"python":status})));
+        }
+    });
 }
 
 fn run() -> Result<()> {
@@ -226,8 +249,12 @@ fn run() -> Result<()> {
                 break;
             }
             let reply = result.unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+            let manage = reply["manage"] == true;
             if proxy.send_event(Ui::Reply(id, reply)).is_err() {
                 break;
+            }
+            if manage {
+                show_python(app.python_folder(), proxy.clone());
             }
         }
     });

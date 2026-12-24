@@ -227,13 +227,16 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #proxyNote { color: #135ca7; }
 #versions { width: min(540px, 95vw); padding: 18px; }
 .versionHeading strong, .package strong { margin-right: auto; }
-#source:empty, #progress:empty, #analyzer:empty, #analyzerNote:empty, .ideBadge:empty { display: none; }
+#source:empty, #progress:empty, #analyzer:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
 #packages { max-height: 30vh; overflow-y: auto; margin-top: 10px; }
 #packages p { padding: 12px; margin: 0; background: #f4f7fb; border-radius: 6px; }
 .package { min-height: 48px; border-top: 1px solid var(--line); padding: 6px 0; }
 .package span { font-size: 13px; color: #107361; }
 .package .uninstall { color: #ab2633; border-color: transparent; }
 #analyzer:not([data-state="installed"]) span { color: var(--muted); }
+#python[data-state=""] span { color: var(--muted); }
+#python[data-state="error"] span { color: #ab2633; }
+#pythonNote { margin: 0 0 8px; }
 #analyzer { margin-top: 8px; }
 #analyzerNote { white-space: pre-line; }
 #progress { color: #135ca7; }

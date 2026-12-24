@@ -75,6 +75,13 @@ function displayPackages() {
   $("#starterUpdate").replaceChildren(...row.childNodes);
 }
 
+function displayPython({ state = "", status = "Проверяем…", note = "" } = {}) {
+  const row = $("#python");
+  row.dataset.state = state;
+  row.replaceChildren(...packageRow("Python для IDE", status).childNodes);
+  $("#pythonNote").textContent = note;
+}
+
 function displayAnalyzer() {
   const row = $("#analyzer");
   const note = $("#analyzerNote");
@@ -110,6 +117,8 @@ function showManager(result) {
   }
   if (!result.entries) render();
   displayPackages();
+  // The answer comes later by itself. The starter from the sources does not check Python.
+  if (window.starter.onPython) displayPython();
   analyzer = undefined;
   displayAnalyzer();
   $("#progress").textContent = "";
@@ -173,6 +182,7 @@ window.starter.onProgress(({ step, percent }) => {
   bar.hidden = percent === null;
   bar.value = percent ?? 0;
 });
+window.starter.onPython?.(displayPython);
 window.starter.onManage(showManager);
 manager.oncancel = event => { if (pending) event.preventDefault(); };
 $("#done").onclick = () => manager.close();
