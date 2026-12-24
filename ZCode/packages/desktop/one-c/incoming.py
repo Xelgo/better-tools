@@ -6,6 +6,7 @@ from hashlib import sha256
 
 from object_kinds import plural
 from merge_support import RULES
+from metadata_merge import accepted, descriptor_path
 from sources import inventory
 from storage import checked
 from sync_hashes import file_digest
@@ -91,6 +92,10 @@ def matching_files(output, scope):
     return files
 
 
+def unchanged(output, rel, baseline, stop):
+    return rel in baseline and checked(output / rel).is_file() and file_digest(output / rel, stop) == baseline[rel]
+
+
 def emptied_modules(output, paths, baseline, stop=None):
     """Form modules that this export proves to be empty in the base."""
     # 1С не выгружает пустой модуль формы. У модуля и разметки одна запись версии, поэтому платформа отдаёт их вместе.
@@ -101,7 +106,26 @@ def emptied_modules(output, paths, baseline, stop=None):
         module = path[:-4] + "/Module.bsl"
         if not path.endswith("/Ext/Form.xml") or module in paths or baseline.get(module, "") in {"", *EMPTY_MODULES}:
             continue
-        owner = path.removesuffix("/Ext/Form.xml") + ".xml"
-        if owner in baseline and checked(output / owner).is_file() and file_digest(output / owner, stop) == baseline[owner]:
+        if unchanged(output, descriptor_path(path), baseline, stop):
             emptied.add(module)
     return emptied
+
+
+def missing_files(output, paths, baseline, stop=None):
+    """Pictures and pages beside Ext/X.xml that this export proves to be absent from the base."""
+    # У Ext/X.xml и файлов папки Ext/X тоже одна запись версии, поэтому доказательство такое же, как у модуля формы.
+    folders = set()
+    for path in paths:
+        name = ("/" + path).rpartition("/Ext/")[2]
+        if (name.endswith(".xml") and "/" not in name and name != "Form.xml" and name[:-4] not in SINGLE_XML
+                and unchanged(output, descriptor_path(path), baseline, stop)):
+            folders.add(path[:-4])
+    if not folders:
+        return set()
+
+    def companion(rel):
+        head, inside, tail = ("/" + rel).rpartition("/Ext/")
+        name, nested, _ = tail.partition("/")
+        return nested and (head + inside + name)[1:] in folders
+
+    return {rel for rel in baseline if companion(rel) and accepted(rel) and not checked(output / rel).is_file()}

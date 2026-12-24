@@ -197,6 +197,21 @@ class TransferFiles(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, text):
                     review.apply([rows[rel]["id"]])
 
+    def test_foreign_files_are_left_alone(self):
+        key = ("CommonPicture", "Logo")
+        local, remote = self.tree({key: OBJECTS[key]}), self.tree({key: {**OBJECTS[key], "Ext/Picture.xml": b"<New/>"}})
+        folder = "CommonPictures/Logo/Ext/Picture/"
+        names = {folder + name for name in ("Thumbs.db", "desktop.ini", ".DS_Store")}
+        for rel in names:
+            (local / rel).write_bytes(b"local")
+        (remote / folder / "Thumbs.db").write_bytes(b"remote")
+        review = self.compare(local, remote, baseline={})
+        self.assertEqual([row["file"] for row in review.rows], ["CommonPictures/Logo/Ext/Picture.xml"])
+        review.show_outgoing(dict(label="Sample"), {}, dict.fromkeys(names, ""), set())
+        self.assertEqual(review.outgoing, [])
+        self.assertEqual(review.apply([0]), 1)
+        self.assertTrue(all((local / rel).read_bytes() == b"local" for rel in names))
+
     def test_leftover_file_is_named(self):
         key = ("CommonTemplate", "Data")
         local, remote = self.tree({key: OBJECTS[key]}), self.tree({})

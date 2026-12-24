@@ -30,10 +30,16 @@ DESCRIPTION = "configuration-description"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+def foreign(rel):
+    """Files of the file manager. Inventories already skip names with a leading dot."""
+    return rel.rpartition("/")[2].lower() in {"thumbs.db", "desktop.ini"}
+
+
 def accepted(rel):
     parts = rel.split("/")
     return rel == CONFIG or (
         len(parts) > 1
+        and not foreign(rel)
         and parts[0].lower() in METADATA_DIRS
         and not any(
             not p
@@ -494,6 +500,8 @@ class Comparison:
         groups = defaultdict(list)
         members, entries = defaultdict(list), set()
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
+            if foreign(rel):
+                continue
             if ext and right and rel.endswith("/Ext/Form.xml") and valid_form(rel):
                 # Partial database exports can place Items beside the selected XML without separate version IDs.
                 try:

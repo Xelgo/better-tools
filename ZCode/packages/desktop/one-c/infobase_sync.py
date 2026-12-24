@@ -8,7 +8,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from incremental import FullPlan, PartialPlan, VersionIndex, module_plan
-from incoming import emptied_modules, selected_files, selection
+from incoming import emptied_modules, missing_files, selected_files, selection
 from merge_support import RULES, matches_snapshot
 from metadata_merge import Comparison, read
 from platform1c import command_connection, extension_name, update_targets
@@ -516,7 +516,8 @@ class Update:
                         or not matches_snapshot(raw, self.baselines[name].get("files"))):
                     paths = None
             if paths:
-                paths |= emptied_modules(partial, paths, self.baselines[name]["files"], activity.control.stopped)
+                proof = partial, paths, self.baselines[name]["files"], activity.control.stopped
+                paths = paths | emptied_modules(*proof) | missing_files(*proof)
                 activity.step(self.projects[name]["label"] + " · Входящие изменения · файлов " + str(len(paths)))
                 return partial, paths
         if not source.is_dir():
