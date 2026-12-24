@@ -10,6 +10,7 @@ import test_mcp_debug
 import stop_rules
 from check_forms import descriptor, write
 from clean_dump import DOCUMENT, FORM
+from test_debug_errors import module_id
 from test_debug_menu import CONTRAST
 from test_mcp_debug import TARGET, Debugger, Server1C, encoded
 from test_module_panel import COMMON, MANAGER, expect, open_module
@@ -357,16 +358,16 @@ class Panel(Rules):
         self.connect(page)
         failure = (f"<result><cmdID>rteProcessing</cmdID><targetID>{TARGET}</targetID><exception>"
                    f"<descr>{FIRST}</descr></exception></result>")
-        self.fake.events.put(failure)
-        self.fake.stop(3)
+        # 1C sends the error and the stack in one reply.
+        stack = ("<result><cmdID>callStackFormed</cmdID><targetID>" + TARGET + "</targetID><callStack>{}<lineNo>{}</lineNo>"
+                 f"<presentation>{encoded('Чужой')}</presentation></callStack></result>")
+        self.fake.events.put(failure + stack.format(module_id(self.root, COMMON), 3))
         page.wait_for_function("path => active?.path === path && editor.getPosition()?.lineNumber === 3", arg=COMMON)
         expect(page.locator("#dbgStatus")).to_have_text("Строка 3 · " + FIRST)
         page.evaluate("document.querySelector('#dbgContinue').click()")
         self.wait(lambda: self.fake.steps, ["Continue"])
         # Without the source the message stays.
-        self.fake.events.put(failure + "<result><cmdID>callStackFormed</cmdID><targetID>" + TARGET +
-                             f"</targetID><callStack><lineNo>9</lineNo><presentation>{encoded('Чужой')}"
-                             "</presentation></callStack></result>")
+        self.fake.events.put(failure + stack.format("", 9))
         expect(page.locator("#dbgStatus")).to_have_text("Строка 9 · " + FIRST)
         expect(page.locator("#dbgStack")).to_contain_text("Чужой")
 
