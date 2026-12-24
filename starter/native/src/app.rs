@@ -1,7 +1,7 @@
 use crate::{
     apps,
     catalog::{self, directory, Catalog},
-    python,
+    proxy, python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -370,18 +370,20 @@ impl App {
                 self.exit = true;
                 return Ok(json!({}));
             }
-            "proxy" => return Ok(json!({"proxy":self.download(&["proxy"])?})),
-            "proxySave" | "proxyTest" => {
+            "proxy" => return Ok(json!({"proxy":proxy::show(&self.cat.home, &self.password)})),
+            "proxySave" => {
+                let proxy = proxy::save(&self.cat.home, d, &self.password)?;
+                if proxy["session"] != true {
+                    self.password.clear();
+                } else if !text(&d["password"]).is_empty() {
+                    self.password = text(&d["password"]).into();
+                }
+                return Ok(json!({"proxy":proxy}));
+            }
+            "proxyTest" => {
                 let mut input = d.clone();
                 input["session"] = json!(self.password);
                 let proxy = helper("starter/packages.py", &[action], &input, &|_| ())?;
-                if action == "proxySave" {
-                    if proxy["session"] != true {
-                        self.password.clear();
-                    } else if !text(&d["password"]).is_empty() {
-                        self.password = text(&d["password"]).into();
-                    }
-                }
                 return Ok(json!({"proxy":proxy}));
             }
             "choose" => return Ok(json!({"parent":d["picked"]})),
@@ -538,6 +540,8 @@ mod tests {
         );
         run("directory", json!({"picked":root})).unwrap();
         assert!(run("online", json!({})).is_err());
+        let saved = run("proxySave", json!({"mode":"none"})).unwrap();
+        assert_eq!(saved, run("proxy", json!({})).unwrap());
         let local = run("local", json!({"picked":root})).unwrap();
         assert_eq!(local["info"]["releases"], json!([]));
         let error = run("uninstall", json!({"version":"1.2.3"})).unwrap_err();

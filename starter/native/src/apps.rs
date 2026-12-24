@@ -110,10 +110,15 @@ fn load(home: &Path) -> Result<Value> {
 }
 
 fn save(home: &Path, state: &Value) -> Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(home)?;
-    serde_json::to_writer_pretty(&mut temp, state)?;
+    write(&home.join(FILE), state)
+}
+
+/// The old file stays whole until the new one takes its place.
+pub fn write(file: &Path, data: &Value) -> Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(file.parent().context("Нет папки")?)?;
+    serde_json::to_writer_pretty(&mut temp, data)?;
     temp.as_file().sync_all()?;
-    temp.persist(home.join(FILE))?;
+    temp.persist(file)?;
     Ok(())
 }
 

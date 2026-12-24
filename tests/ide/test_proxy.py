@@ -24,6 +24,7 @@ from urllib.error import HTTPError
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE), str(BASE / "tests/ide")]
 from starter import packages
+import test_starter_contract as contract
 from test_starter_downloads import archive
 import bsl_install
 import proxy
@@ -155,6 +156,10 @@ class SocksProxy(StreamRequestHandler):
 
 
 class Proxies(unittest.TestCase):
+    # NativeProxies replaces these with the commands of the starter.
+    side = "python"
+    show, save = staticmethod(proxy.show), staticmethod(proxy.save)
+
     @classmethod
     def setUpClass(cls):
         folder = Path(cls.enterClassContext(TemporaryDirectory())).resolve()
@@ -410,8 +415,8 @@ class Proxies(unittest.TestCase):
                 file.write_text(text, "utf8")
                 with self.assertRaisesRegex(proxy.ProxyError, "повреждены"):
                     proxy.urlopen(API, 5)
-                self.assertEqual(proxy.show()["mode"], "system")
-        proxy.save(self.form(3128))
+                self.assertEqual(self.show()["mode"], "system")
+        self.save(self.form(3128))
         self.assertEqual(proxy.load()["port"], "3128")
 
     def test_errors_have_a_text(self):
@@ -429,12 +434,12 @@ class Proxies(unittest.TestCase):
                             ("port", "0"), ("port", "65536"), ("port", ""), ("login", "a:b"), ("login", ""),
                             ("password", "a\nurl = x")):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
-                proxy.prepare({**good, name: value})
+                self.save({**good, name: value})
         for host in ("::1", "[::1]"):
-            self.assertEqual(proxy.prepare({**good, "host": host})[0]["host"], "[::1]")
+            self.assertEqual(self.save({**good, "host": host})["host"], "[::1]")
 
     def command(self, *args, **data):
-        result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/packages.py", *args, "--stdin"],
+        result = subprocess.run([*contract.SIDES[self.side], *args, "--stdin"],
                                 input=json.dumps(data), capture_output=True, encoding="utf8")
         self.assert_hidden(result.stdout + result.stderr)
         return result
@@ -456,16 +461,74 @@ class Proxies(unittest.TestCase):
         self.assertEqual(proxy.prepare({**form, "password": ""})[1], PASSWORD)
         self.assertEqual(proxy.prepare({**form, "password": "", "host": "other.test"})[1], "")
         self.assertEqual(json.loads(self.command("proxy", session=proxy.session).stdout), saved)
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            dead = self.form(free.getsockname()[1], "http", LOGIN, PASSWORD)
-        result = self.command("proxyTest", **dead)
-        self.assertRegex(result.stderr, "^Прокси недоступен")
         proxy.save({"mode": "none"})
         self.assertEqual(proxy.load(), {"mode": "none"})
         if sys.platform == "darwin":
             with self.assertRaises(ValueError):
                 proxy.unprotect("keychain")
+
+    def test_command_fails(self):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            dead = self.form(free.getsockname()[1], "http", LOGIN, PASSWORD)
+        result = self.command("proxyTest", **dead)
+        self.assertRegex(result.stderr, "^Прокси недоступен")
+
+
+class StarterError(proxy.SignInError, ValueError):
+    """The starter gives only a text."""
+
+
+class NativeProxies(Proxies):
+    """The same settings and proxies for the native starter."""
+    side = "rust"
+    # These tests are about the code in Python.
+    test_analyzer_through_proxy = test_system_address = test_errors_have_a_text = None
+    # The native starter still leaves its downloads to Python.
+    test_proxy_types = test_sign_in_is_refused = test_ntlm = test_negotiate_is_not_the_only_way = None
+    test_unreachable = test_answers_of_github = test_install_through_proxy = test_system_settings = None
+    test_exceptions_for_redirects = test_command_fails = None
+
+    @classmethod
+    def setUpClass(cls):
+        contract.Native.setUpClass()
+        super().setUpClass()
+
+    def starter(self, *args, **data):
+        result = self.command(*args, **data)
+        if result.returncode:
+            raise StarterError(result.stderr.strip())
+        return json.loads(result.stdout)
+
+    def show(self):
+        return self.starter("proxy")
+
+    def save(self, form):
+        return self.starter("proxySave", **form)
+
+    def test_password_of_python(self):
+        form = self.form(3128, "http", LOGIN, PASSWORD)
+        temporary = proxy.save(form)["session"]
+        shown = self.starter("proxy", session=PASSWORD)
+        self.assertEqual((shown["secret"], shown["session"]), (not temporary, temporary))
+        # An empty password keeps the saved one, so the starter has to read it.
+        self.starter("proxySave", **{**form, "password": "", "session": PASSWORD if temporary else ""})
+        proxy.session = PASSWORD if temporary else ""
+        self.assertEqual(proxy.saved_password(proxy.load()), PASSWORD)
+
+    def test_password_is_lost(self):
+        form = self.form(3128, "http", LOGIN)
+        (proxy.profile()).mkdir(parents=True)
+        # In Linux only Python reads the Secret Service. Elsewhere this secret is damaged.
+        saved = {name: form[name] for name in ("mode", *proxy.FIELDS)}
+        states = [dict(session=True)] + ([dict(secret="QlQx")] if sys.platform == "linux" else [])
+        for state in states:
+            with self.subTest(state):
+                (proxy.profile() / "proxy.json").write_text(json.dumps({**saved, **state}), "utf8")
+                self.assertEqual(self.show(), {**saved, "secret": False, "session": False, "reenter": True})
+                with self.assertRaisesRegex(StarterError, "Введите"):
+                    self.save(form)
+                self.assertNotIn("reenter", self.save({**form, "password": PASSWORD}))
 
 
 if __name__ == "__main__":
