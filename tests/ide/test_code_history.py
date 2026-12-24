@@ -55,10 +55,16 @@ class CodeHistory(Browser):
     def close(self, page, path):
         page.evaluate("path => closeOwners(tabs.filter(t => t.path === path))", path)
 
+    def route(self, page, handler):
+        """The page can send some requests past its first route, wait until it catches them."""
+        page.route(READING, handler)
+        page.route("**/route-works", lambda route: route.fulfill(body="yes"))
+        page.wait_for_function("() => fetch('/route-works').then(r => r.text()).then(text => text === 'yes')")
+
     def hold(self, page):
         """Modules are read only when the test lets them."""
         held = []
-        page.route(READING, lambda route: held.append(route))
+        self.route(page, lambda route: held.append(route))
         return held
 
     def held(self, page, held):
@@ -67,6 +73,11 @@ class CodeHistory(Browser):
                 return held.pop()
             page.wait_for_timeout(50)
         self.fail("Nothing is read")
+
+    def finish(self, page, reading):
+        """Until the answer comes the keys only join the queue, and it is dropped when the user has moved."""
+        with page.expect_request_finished(lambda request: request == reading.request):
+            reading.continue_()
 
     def settings(self, page, bindings):
         url = page.url.rstrip("/")
@@ -177,7 +188,7 @@ class CodeHistory(Browser):
             open_module(page, FILLING)
             open_module(page, MANAGER)
             self.close(page, FILLING)
-            page.route(READING, lambda route: route.fulfill(status=500, json={"error": "Нет доступа"}))
+            self.route(page, lambda route: route.fulfill(status=500, json={"error": "Нет доступа"}))
             self.back(page, COMMON, 101)
             self.assertFalse(page.evaluate("path => tabs.some(t => t.path === path)", FILLING))
 
@@ -222,7 +233,7 @@ class CodeHistory(Browser):
                 page.keyboard.press(BACK)
                 reading = self.held(page, held)
                 act(page)
-                reading.continue_()
+                self.finish(page, reading)
                 page.unroute(READING)
                 page.wait_for_timeout(500)
                 self.at(page, path, line)
@@ -375,7 +386,7 @@ class CodeHistory(Browser):
             body.evaluate(press)
             reading = self.held(page, held)
             body.evaluate("el => el.dispatchEvent(new Event('input', {bubbles: true}))")
-            reading.continue_()
+            self.finish(page, reading)
             page.unroute(READING)
             page.wait_for_timeout(500)
             self.assertEqual(page.evaluate("active.mode"), "dcs")
