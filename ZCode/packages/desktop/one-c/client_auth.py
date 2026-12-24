@@ -19,11 +19,23 @@ def redact(base, output):
     return output
 
 
+def encryption_error(path):
+    """Encrypt the file. Return what went wrong or None."""
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    if not advapi32.EncryptFileW(str(path)):
+        return str(ctypes.WinError(ctypes.get_last_error()))
+    # Some filesystems silently ignore FILE_ATTRIBUTE_ENCRYPTED.
+    if not path.stat().st_file_attributes & 0x4000:
+        return "файл остался незашифрованным"
+
+
 def write_command(path, args, password):
-    # Encrypt the empty file first. Some filesystems silently ignore FILE_ATTRIBUTE_ENCRYPTED.
+    # Encrypt the empty file first.
     path.touch(exist_ok=False)
-    if not ctypes.windll.advapi32.EncryptFileW(str(path)) or not path.stat().st_file_attributes & 0x4000:
-        raise ValueError("Не удалось защитить параметры запуска 1С. Проверьте поддержку EFS в папке TEMP.")
+    if reason := encryption_error(path):
+        raise ValueError(f"Windows не зашифровала (EFS) временный файл с паролем для запуска 1С: {reason}\n"
+                         f"Папка: {path.parent.parent}\n"
+                         'Файл не нужен, если выбрать "Вход Windows" или, для файловой базы, "Автономный сервер (ibcmd)".')
     path.write_bytes(command_bytes(args, password))
 
 
