@@ -185,7 +185,7 @@ class OtherConfiguration(unittest.TestCase):
             expect(other).to_contain_text(TEXT)
 
         update()
-        page.locator(".mergeRow.leaf button", has_text="Конфигурация").first.click()
+        page.locator('.mergeRow.leaf button[title$="Configuration.xml"]').click()
         expect(page.locator("#mergeMessage")).to_have_text(FOREIGN)
         page.click("#mergeResume")
         question = page.locator("dialog.question")
