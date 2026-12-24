@@ -1,5 +1,6 @@
 """The schema editor shows what 1C reads from a schema and writes what it does not take for granted."""
 
+import re
 import unittest
 
 from test_module_panel import ROOT, Browser, descriptor, expect, write
@@ -54,6 +55,75 @@ def group(rows=""):
 				</dcsset:item>"""
 
 
+# Every place that takes a user setting. "@name" stands for the row of the mode.
+SETTINGS = """
+			<dcsset:selection>
+				<dcsset:item xsi:type="dcsset:SelectedItemAuto"/>
+				@|selection
+			</dcsset:selection>
+			<dcsset:filter>
+				<dcsset:item xsi:type="dcsset:FilterItemComparison">
+					<dcsset:left xsi:type="dcscor:Field">Товар</dcsset:left>
+					<dcsset:comparisonType>Equal</dcsset:comparisonType>
+					<dcsset:right xsi:type="xs:decimal">1</dcsset:right>
+					@|filter:0
+				</dcsset:item>
+				<dcsset:item xsi:type="dcsset:FilterItemGroup">
+					<dcsset:groupType>OrGroup</dcsset:groupType>
+					@|filter:1
+				</dcsset:item>
+				@|filter
+			</dcsset:filter>
+			<dcsset:dataParameters>
+				<dcscor:item xsi:type="dcsset:SettingsParameterValue">
+					<dcscor:parameter>Период</dcscor:parameter>
+					<dcscor:value xsi:nil="true"/>
+					@|dataParameters:0
+				</dcscor:item>
+			</dcsset:dataParameters>
+			<dcsset:order>
+				<dcsset:item xsi:type="dcsset:OrderItemAuto"/>
+				@|order
+			</dcsset:order>
+			<dcsset:conditionalAppearance>
+				<dcsset:item>
+					<dcsset:selection/>
+					<dcsset:filter/>
+					<dcsset:appearance/>
+					@|appearance:0
+				</dcsset:item>
+				@|appearance
+			</dcsset:conditionalAppearance>
+			<dcsset:item xsi:type="dcsset:StructureItemGroup">
+				<dcsset:selection>
+					<dcsset:item xsi:type="dcsset:SelectedItemAuto"/>
+				</dcsset:selection>
+				@.0
+			</dcsset:item>
+			<dcsset:item xsi:type="dcsset:StructureItemTable">
+				<dcsset:selection>
+					<dcsset:item xsi:type="dcsset:SelectedItemAuto"/>
+				</dcsset:selection>
+				@.1
+			</dcsset:item>
+			<dcsset:item xsi:type="dcsset:StructureItemChart">
+				<dcsset:selection>
+					<dcsset:item xsi:type="dcsset:SelectedItemAuto"/>
+				</dcsset:selection>
+				@.2
+			</dcsset:item>"""
+PLACES = re.findall("@(.+)", SETTINGS)
+
+
+def modes(place=None, mode=None):
+    """The schema with the mode of one place, None stands for a schema without the element."""
+    rows = SETTINGS
+    if mode:
+        rows = rows.replace(f"@{place}\n", f"<dcsset:viewMode>{mode}</dcsset:viewMode>\n")
+    before, after = schema().split("\n\t\t\t<dcsset:filter>\n\t\t\t</dcsset:filter>")
+    return before + re.sub("\n\t+@.+", "", rows) + after
+
+
 def schema(links="", filters=""):
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <DataCompositionSchema xmlns="{SCHEMA}schema" xmlns:dcscom="{SCHEMA}common" xmlns:dcscor="{SCHEMA}core" xmlns:dcsset="{SCHEMA}settings" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -97,6 +167,11 @@ SET = """([text, edits]) => edits.reduce((xml, [id, prop, value]) =>
     DcsPreview.applySchemaEdit(xml, DcsPreview.parse(xml).model, {op: 'set', id, prop, value}).xml, text)"""
 GET = """([text, id, prop]) => { const {model} = DcsPreview.parse(text);
     return DcsPreview.settingsValue(model, id, prop) ?? DcsPreview.propertyValue(model, id, prop); }"""
+
+MODE = "([text, id]) => DcsPreview.userSettingOf(DcsPreview.parse(text).model, id).viewMode"
+SETTING = """([text, id, data]) => { const {model} = DcsPreview.parse(text);
+    return DcsPreview.applySchemaEdit(text, model, {op: 'userSetting', id,
+        data: {...DcsPreview.userSettingOf(model, id), ...data}})?.xml ?? text; }"""
 
 
 class DcsDefaults(Browser):
@@ -145,7 +220,7 @@ class DcsDefaults(Browser):
             self.assertEqual(self.save(page), schema(required(None, None, "false")))
 
     def test_view_mode(self):
-        """1C takes a comparison without the element for quick access. For a group the default is not known."""
+        """1C takes a setting without the element for quick access."""
         name = """
 					<dcsset:userSettingPresentation xsi:type="v8:LocalStringType">
 						<v8:item>
@@ -169,19 +244,19 @@ class DcsDefaults(Browser):
                 dialog.get_by_text("ОК", exact=True).click()
                 expect(dialog).to_have_count(0)
 
-            for i, value in enumerate(["QuickAccess", "Auto", "QuickAccess", "Normal", ""]):
+            for i, value in enumerate(["QuickAccess", "Auto", "QuickAccess", "Normal", "QuickAccess"]):
                 setting(i)
                 expect(mode).to_have_value(value)
-                expect(mode.locator("option")).to_have_count(4 if value else 5)
+                expect(mode.locator("option")).to_have_count(4)
                 accept()
             self.assertFalse(page.evaluate("active.dirty"))
 
-            for i in (0, 1, 4):
+            for i in range(5):
                 setting(i)
                 dialog.locator("input").fill("Условие")
                 accept()
-            named = [text.replace("\n\t\t\t\t</dcsset:item>", name + "\n\t\t\t\t</dcsset:item>") if i in (0, 1, 4) else text
-                     for i, text in enumerate(before)]
+            named = [text.replace("\n\t\t\t\t</dcsset:item>", name + "\n\t\t\t\t</dcsset:item>")
+                     for text in before]
             self.assertEqual(self.save(page), schema(filters="".join(named)))
 
             for i in (0, 3, 4):
@@ -192,9 +267,35 @@ class DcsDefaults(Browser):
                 expect(mode).to_have_value("Auto")
                 accept()
             named[0] = named[0].replace(name, auto + name)
-            named[3] = comparison("Auto")
+            named[3] = named[3].replace("Normal", "Auto")
             named[4] = named[4].replace(name, auto + name)
             self.assertEqual(self.save(page), schema(filters="".join(named)))
+
+            for i in (0, 1, 3, 4):
+                setting(i)
+                mode.select_option("QuickAccess")
+                accept()
+                named[i] = named[i].replace(auto, "")
+            self.assertEqual(self.save(page), schema(filters="".join(named)))
+
+    def test_view_mode_places(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.add_script_tag(path=ROOT / "ZCode/packages/desktop/one-c/web/dcs/core.min.js")
+        self.assertEqual(len(PLACES), 11)
+        for place in PLACES:
+            key = "variant:0/s" + place
+            for mode in (None, "Auto", "QuickAccess", "Normal", "Inaccessible"):
+                with self.subTest(place, mode=mode):
+                    text, now = modes(place, mode), mode or "QuickAccess"
+                    self.assertEqual(page.evaluate(MODE, [text, key]), now)
+                    self.assertEqual(page.evaluate(SETTING, [text, key, {}]), text)
+                    named = page.evaluate(SETTING, [text, key, {"presentation": "Имя"}])
+                    self.assertEqual(re.findall("viewMode>(\\w+)<", named), [mode] if mode else [])
+                    self.assertIn("<v8:content>Имя<", named)
+                    for other in {"Auto", "QuickAccess", "Normal", "Inaccessible"} - {now}:
+                        self.assertEqual(page.evaluate(SETTING, [text, key, {"viewMode": other}]),
+                                         modes(place, other if other != "QuickAccess" else None))
 
     def test_open_and_save_keeps_file(self):
         text = schema(required(None, "true", "false"), comparison() + comparison("QuickAccess") + group())

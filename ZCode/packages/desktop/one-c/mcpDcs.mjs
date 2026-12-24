@@ -279,13 +279,6 @@ function parameterRows(entry, prop) {
 }
 const parameters = (prop) => (entry) => parameterRows(entry, prop)?.map(({ result }) => result);
 const isComparison = (el) => kindOf(el) === "FilterItemComparison";
-/** Without the element the core names the mode of a comparison only. For the others the default of 1C is not known. */
-function userSetting(_, { model, id }) {
-  const setting = core().userSettingOf(model, id);
-  if (!setting) return undefined;
-  const { include, viewMode, presentation } = setting;
-  return { include, ...(viewMode && { viewMode }), presentation };
-}
 /** Properties that the core reads or writes with losses are read here from the elements. */
 const COMPLEX = {
   name: ({ kind, el }) => (kind === "set" ? child(el, "name")?.textContent : undefined),
@@ -313,7 +306,7 @@ const COMPLEX = {
   appearance: (_, entry) => parameters("appearance")(entry),
   inputParameters: (_, entry) => parameters("inputParameters")(entry),
   outputParameters: (_, entry) => parameters("outputParameters")(entry),
-  userSetting,
+  userSetting: (_, { model, id }) => core().userSettingOf(model, id) ?? undefined,
   fields: ({ el, list }) =>
     list === "appearance"
       ? childrenOf(child(el, "selection"), "item").map((c) => row(c, ["field"], { field: child(c, "field")?.textContent ?? "" }))
@@ -703,8 +696,7 @@ function setter(schema, entry, prop, value) {
     }
     case "userSetting": {
       const next = { ...now, ...only(value, ["include", "viewMode", "presentation"], prop) };
-      if (next.viewMode !== undefined && !VIEW_MODES.includes(next.viewMode))
-        throw Error("viewMode: " + VIEW_MODES.join(", ") + ".");
+      if (!VIEW_MODES.includes(next.viewMode)) throw Error("viewMode: " + VIEW_MODES.join(", ") + ".");
       return edit("userSetting", { data: next });
     }
   }

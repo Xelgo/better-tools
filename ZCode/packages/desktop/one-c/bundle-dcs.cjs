@@ -10,20 +10,19 @@ const out = join(__dirname, "web", "dcs");
 const read = (name) => execFileSync("git", ["show", revision + ":" + name], {
   cwd: process.argv[2], encoding: "utf8",
 });
-// 1C has other defaults than the core: a link without <required> is required, a comparison of a filter without <viewMode>
-// is in quick access. The default of the other settings is not known, so the window does not name it. #155
+// 1C has other defaults than the core: a link without <required> is required, a setting without <viewMode>
+// is in quick access. #155
 const changes = {
   "dcs-preview.js": [
     ["required: isTrue(firstChild(el, 'required'))", "required: textOf(firstChild(el, 'required')) !== 'false'"],
     ["required: 'bool:false'", "required: 'bool:true'"],
     // 1C writes the condition of a link before its start value.
     ["'startExpression', 'linkConditionExpression', 'required']", "'linkConditionExpression', 'startExpression', 'required']"],
-    ["viewMode: textOf(firstChild(el, 'viewMode')) || 'Auto'",
-      "viewMode: textOf(firstChild(el, 'viewMode')) || (xsiType(el) === 'FilterItemComparison' ? 'QuickAccess' : '')"],
-    ["us.viewMode || '') ? us.viewMode : 'Auto'", "us.viewMode || '') ? us.viewMode : ''"],
-    ["if (mode !== 'Auto') lines.push", "if (mode === now.viewMode ? el && firstChild(el, 'viewMode') : mode) lines.push"],
-    ["Object.keys(VIEW_MODES).forEach(function (k) {", "(us.viewMode ? [] : ['']).concat(Object.keys(VIEW_MODES)).forEach(function (k) {"],
-    ["el('option', '', VIEW_MODES[k])", "el('option', '', VIEW_MODES[k] || 'По умолчанию')"],
+    ["viewMode: textOf(firstChild(el, 'viewMode')) || 'Auto'", "viewMode: textOf(firstChild(el, 'viewMode')) || 'QuickAccess'"],
+    ["us.viewMode || '') ? us.viewMode : 'Auto'", "us.viewMode || '') ? us.viewMode : 'QuickAccess'"],
+    // The default is not written. An element that names it stays until the mode is changed.
+    ["if (mode !== 'Auto') lines.push",
+      "if (mode !== 'QuickAccess' || (mode === now.viewMode && el && firstChild(el, 'viewMode'))) lines.push"],
   ],
 };
 const core = (name) => (changes[name] || []).reduce((text, [from, to]) => {
