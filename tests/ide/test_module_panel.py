@@ -117,6 +117,32 @@ class ModulePanel(Browser):
             expect(page.locator("#methods")).to_be_visible()
             expect(page.locator("#notice")).to_be_hidden()
 
+    def test_start_keeps_the_module_opened_meanwhile(self):
+        """The end of the start neither covers an open module with a hint nor opens the sample document over it."""
+        with self.session() as page:
+            for several in (False, True):
+                with self.subTest(several=several):
+                    held = []
+                    page.route("**/api/layout?*", lambda route: held.append(route))
+                    page.reload()
+                    page.wait_for_function("() => projects.nodes.length > 0")
+                    page.evaluate("path => window.openReference(path)", COMMON)
+                    page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
+                    if several:
+                        page.evaluate("() => projects.nodes.push(projects.nodes[0])")
+                    page.wait_for_function("() => document.querySelector('#notice').hidden")
+                    page.evaluate("""() => {
+                        window.started = new Promise(done => {
+                            const watch = window.watchMetadata;
+                            window.watchMetadata = () => { watch(); setTimeout(done, 1000); };
+                        });
+                    }""")
+                    held[0].continue_()
+                    page.evaluate("() => window.started")
+                    self.assertEqual(page.evaluate("active.path"), COMMON)
+                    expect(page.locator("#notice")).to_be_hidden()
+                    page.unroute("**/api/layout?*")
+
     def test_closing_survives_restart_and_other_tabs(self):
         for close in (lambda page: page.keyboard.press("F4"), lambda page: page.click("#closePanel"),
                       lambda page: page.click("#panelToggle")):

@@ -772,12 +772,15 @@ async function init() {
   if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
   if (pins.length && await tabBar.restorePins(pins)) return;
+  // The tree works before the panels are read: do not cover or replace what the user has already opened.
+  if (active) return;
   if (projects.nodes.length>1) return notice("Выберите объект в навигаторе");
   const docs = projects.objects("Document");
   const sample = docs.find((n) => n.startup);
   if (!sample) return notice("Выберите объект в дереве метаданных");
   sample.parent.open = true;
   await expand(sample);
+  if (active) return;
   const modules = sample.children.filter((c) => c.kind === "bsl");
   const form = sample.children
     .find((c) => c.type === "Form")
