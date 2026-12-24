@@ -161,6 +161,10 @@ FILE = "Reports/Продажи/Templates/Схема/Ext/Template.xml"
 EXTENSION = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
 
 
+def date(day, time="00:00:00"):
+    return dict(type="xs:dateTime", value=f"{day}T{time}")
+
+
 def packed(text):
     return b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode()
 
@@ -290,7 +294,7 @@ class McpDcs(unittest.TestCase):
             (dict(op="copy", id="calc:0"), CALC, CALC + CALC.replace("Доля", "Доля1")),
             (dict(op="set", id="total:0", prop="groups", value=["Товар"]),
              "Сумма(Сумма)</expression>", "Сумма(Сумма)</expression>\n\t\t<group>Товар</group>"),
-            (dict(op="set", id="param:Период", prop="value", value="31.12.2026"),
+            (dict(op="set", id="param:Период", prop="value", value=date("2026-12-31")),
              "0001-01-01T00:00:00", "2026-12-31T00:00:00"),
             (dict(op="move", id="param:Период", value="down"), PERIOD + INTERVAL, INTERVAL + PERIOD),
             (dict(op="add", what="param", value=dict(name="Склад", type="Строка(50)")), INTERVAL, INTERVAL + """
@@ -360,14 +364,14 @@ class McpDcs(unittest.TestCase):
             dict(op="set", id=node + "|appearance:0", prop="conditions", value=[dict(field="Сумма", comparisonType="Less", value=5)]),
             dict(op="add", what="userField", id=node + "|userFields", value=dict(title="Наценка", detail="Сумма", total="Сумма(Сумма)")),
             dict(op="set", id=node + "|userFields:0", prop="detail", value="Сумма * 2"),
-            dict(op="set", id="param:Интервал", prop="value", value=dict(variant="LastMonth")),
+            dict(op="set", id="param:Интервал", prop="value", value=dict(type="v8:StandardPeriod", variant="LastMonth")),
             dict(op="add", what="set", value=dict(name="Склады", kind="object")),
             dict(op="set", id="set:Склады", prop="objectName", value="ТаблицаСкладов"))
         self.assertEqual(answer["ids"], [empty + ".0", node + "|appearance:0", node + "|appearance:0", node + "|appearance:0",
                                          node + "|userFields:0", node + "|userFields:0", "param:Интервал", "set:Склады", "set:Склады"])
         look, field, period, added, group = self.ask(*(dict(id=key) for key in (
             node + "|appearance:0", node + "|userFields:0", "param:Интервал", "set:Склады", empty + ".0")))
-        self.assertEqual(look["props"]["conditions"], [dict(use=True, field="Сумма", comparisonType="Less", value="5")])
+        self.assertEqual(look["props"]["conditions"], [dict(use=True, field="Сумма", comparisonType="Less", value=5)])
         self.assertEqual((look["props"]["fields"], look["props"]["appearance"][0]["value"]), ([dict(field="Сумма")], "web:Red"))
         self.assertTrue(look["props"]["userSetting"]["include"])
         self.assertEqual((field["props"]["detail"], field["props"]["total"]), ("Сумма * 2", "Сумма(Сумма)"))
@@ -448,13 +452,203 @@ class McpDcs(unittest.TestCase):
             ("уже есть", dict(op="add", what="param", value=dict(name="Период"))),
             ("недопустимый в XML", dict(op="set", id="set:Продажи", prop="query", value="ВЫБРАТЬ \x01")),
             ("true или false", dict(op="set", id="field:Продажи:Сумма", prop="restrict.field", value="да")),
-            ("Ожидается дата", dict(op="set", id="param:Период", prop="value", value="завтра")),
+            ("не подходит к типу Дата", dict(op="set", id="param:Период", prop="value", value="завтра")),
             ("Дальше двигать некуда", dict(op="move", id="param:Период", value="up")),
+            ("нельзя переместить", dict(op="move", id="variant:0/s", value="up")),
+            ("только для набора данных с запросом", dict(op="autofill", id="param:Период")),
+            ("Недопустимое значение orderType.*Asc, Desc", dict(op="set", id="variant:0/s|order:0", prop="orderType", value="Вниз")),
         ]:
             with self.subTest(text):
                 self.refused(text, fine, operation)
         self.file.write_bytes(packed(TEXT.replace(SUM, SUM + SUM)))
         self.refused("несколько раз", dict(op="remove", id="field:Продажи:Сумма"))
+
+    def put(self, old, new, count=1):
+        """Write the schema with one place changed and return its text."""
+        self.assertEqual(TEXT.count(old), count)
+        text = TEXT.replace(old, new, 1)
+        self.file.write_bytes(packed(text))
+        return text
+
+    def check(self, text, old, new, operation):
+        self.assertEqual(text.count(old), 1)
+        answer = self.edit(operation)
+        self.assertEqual(self.file.read_bytes().decode("utf-8-sig"), packed(text.replace(old, new)).decode("utf-8-sig"))
+        return answer
+
+    def test_filter_values(self):
+        """Every value keeps its type, and a list keeps all its values."""
+        self.serve()
+        values = ["001", "Да", "а,б", "  x ", "", 5, -1.5, True, None, date("2026-12-31", "10:20:30"),
+                  dict(type="dcscor:DesignTimeValue", value="Перечисление.Виды.Опт"), dict(type="dcscor:Field", value="Цена"),
+                  dict(type="ent:AccountType", value="Active"),
+                  dict(type="v8:StandardBeginningDate", variant="Custom", date="2026-12-31T00:00:00")]
+        node = "variant:0/s|filter"
+        self.edit(*(dict(op="add", what="filter", id=node, value=dict(field="Сумма", value=value)) for value in values),
+                  dict(op="add", what="filter", id=node, value=dict(field="Сумма", comparisonType="InList", value=values)))
+        text = self.file.read_bytes().decode("utf-8-sig")
+        self.assertIn('<dcsset:right xsi:type="xs:string">001</dcsset:right>', text)
+        self.assertIn('<dcsset:right xsi:type="xs:decimal">-1.5</dcsset:right>', text)
+        self.assertRegex(text, r'<dcsset:right xmlns:(\w+)="http://v8.1c.ru/8.1/data/enterprise" xsi:type="\1:AccountType">Active<')
+        answers = self.ask(*(dict(id=f"{node}:{i}", prop="right") for i in range(len(values) + 1)))
+        self.assertEqual([answer["value"] for answer in answers], [*values, values])
+        # One value of the list changes, the others keep their bytes.
+        last = f"{node}:{len(values)}"
+        self.edit(dict(op="set", id=last, prop="right", value=["002", *values[1:]]))
+        at = text.rindex(">001<")
+        self.assertEqual(self.file.read_bytes().decode("utf-8-sig"), text[:at] + ">002<" + text[at + 5:])
+        for wrong in (dict(a=1), dict(type="нет", value="1"), date("2026-13-31"), [["а"]]):
+            with self.subTest(wrong):
+                self.refused("Операция 1", dict(op="set", id=last, prop="right", value=wrong))
+
+    def test_incomplete_value(self):
+        """What is not read completely says so and cannot be changed."""
+        self.serve()
+        right = '<dcsset:right xsi:type="v8:ValueListType"><v8:valueType/><v8:lastId xsi:type="xs:decimal">-1</v8:lastId></dcsset:right>'
+        condition = f'''<dcsset:item xsi:type="dcsset:FilterItemComparison">
+						<dcsset:left xsi:type="dcscor:Field">Сумма</dcsset:left>
+						<dcsset:comparisonType>InList</dcsset:comparisonType>
+						{right}
+					</dcsset:item>'''
+        text = self.put(SELECTION, SELECTION + f"""
+			<dcsset:filter>
+				{condition}
+			</dcsset:filter>
+			<dcsset:conditionalAppearance>
+				<dcsset:item>
+					<dcsset:selection/>
+					<dcsset:filter>
+						{condition}
+					</dcsset:filter>
+					<dcsset:appearance/>
+				</dcsset:item>
+			</dcsset:conditionalAppearance>""")
+        look = "variant:0/s|appearance:0"
+        one, rows = self.ask(dict(id="variant:0/s|filter:0", prop="right"), dict(id=look, prop="conditions"))
+        self.assertEqual(one["value"], dict(type="v8:ValueListType", incomplete=True))
+        self.assertTrue(rows["value"][0]["incomplete"])
+        more = dict(field="Товар", value="а")
+        self.refused("не полностью", dict(op="set", id="variant:0/s|filter:0", prop="right", value="а"))
+        self.refused("не полностью", dict(op="set", id=look, prop="conditions", value=[more]))
+        self.edit(dict(op="set", id=look, prop="conditions", value=[*rows["value"], more]))
+        self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count(right), text.count(right))
+
+    def test_condition_list(self):
+        """Conditions that stay keep all the values of their lists."""
+        self.serve()
+        look = "variant:0/s|appearance:0"
+        first = dict(field="Товар", comparisonType="InList", value=["001", "002", "003"])
+        self.edit(dict(op="add", what="appearance", id="variant:0/s|appearance", value=dict(fields=["Сумма"], conditions=[first])))
+        rows = self.read(id=look, prop="conditions")["value"]
+        self.assertEqual(rows, [dict(first, use=True)])
+        self.edit(dict(op="set", id=look, prop="conditions", value=[*rows, dict(field="Сумма", value=1)]))
+        text = self.file.read_bytes().decode("utf-8-sig")
+        self.assertEqual(re.findall(r'<dcsset:right xsi:type="(.*?)">(.*?)<', text),
+                         [("xs:string", "001"), ("xs:string", "002"), ("xs:string", "003"), ("xs:decimal", "1")])
+        self.assertNotRegex(text, r"[^\r]\n|\r\r")
+
+    def test_languages(self):
+        self.serve()
+        node, both = "variant:0/s", dict(type="v8:LocalStringType", value=dict(en="Sales", ru="Продажи"))
+        title = dict(op="set", id=node, prop="outputParameters")
+        self.edit(title | dict(value=[dict(parameter="Заголовок", value=both), dict(parameter="ВыводитьЗаголовок", value="Output")]))
+        self.assertEqual(self.read(id=node, prop="outputParameters")["value"],
+                         [dict(use=True, parameter="Заголовок", value=both), dict(use=True, parameter="ВыводитьЗаголовок", value="Output")])
+        self.refused("нескольких языках", title | dict(value=[dict(parameter="Заголовок", value="Отчёт")]))
+        self.edit(title | dict(value=[dict(parameter="Заголовок", value=both | dict(value=dict(en="Sales", ru="Отчёт")))]))
+        text = self.file.read_bytes().decode("utf-8-sig")
+        self.assertIn("<v8:content>Sales<", text)
+        self.assertIn("<v8:content>Отчёт<", text)
+        self.assertEqual(self.read(id="field:Продажи:Товар")["otherLanguages"], dict(title=["en"]))
+
+    def test_type_clears_values(self):
+        self.serve()
+        nil = '<value xsi:nil="true"/>'
+        value = '<value xsi:type="dcscor:DesignTimeValue">Перечисление.Виды.{}</value>'
+        listed = PERIOD.replace('<value xsi:type="xs:dateTime">0001-01-01T00:00:00</value>',
+                                f"{value.format('А')}\n\t\t{nil}\n\t\t{value.format('Б')}")
+        text = self.put(PERIOD, listed)
+        kind = dict(op="set", id="param:Период", prop="type", value="Дата")
+        self.assertFalse(self.edit(kind)["changed"])
+        answer = self.check(text, listed, PERIOD.replace('<value xsi:type="xs:dateTime">0001-01-01T00:00:00</value>', nil)
+                            .replace(">Date<", ">DateTime<"), kind | dict(value="ДатаВремя"))
+        self.assertEqual(answer["also"], [dict(operation=1, elements=["value"])])
+        self.edit(dict(op="set", id="param:Период", prop="availableValue", value=[dict(value=date("2026-12-31"), presentation="Конец")]))
+        self.refused("availableValue", kind)
+
+    def test_types(self):
+        """A type is read with all its qualifiers and is written back to the same bytes."""
+        self.serve()
+        types = ["Дата", "ДатаВремя", "Время", "Строка(0)", "Строка(9, фикс.)", "Число(10, 3)", "Число(5, 0; неотрицательное)",
+                 "Булево", "СправочникСсылка.Товары, Строка(50)"]
+        self.edit(*(dict(op="add", what="param", value=dict(name=f"П{i}", type=kind)) for i, kind in enumerate(types)))
+        raw = self.file.read_bytes()
+        self.assertEqual([row["props"]["type"] for row in self.ask(*(dict(id=f"param:П{i}") for i in range(len(types))))], types)
+        for name in ("DateFractions>DateTime", "DateFractions>Time", "AllowedLength>Fixed", "AllowedSign>Nonnegative"):
+            self.assertIn(name.encode(), raw)
+        for i, kind in enumerate(types):
+            self.edit(dict(op="set", id=f"param:П{i}", prop="type", value="УникальныйИдентификатор"),
+                      dict(op="set", id=f"param:П{i}", prop="type", value=kind))
+        self.assertEqual(self.file.read_bytes(), raw)
+        self.put("<v8:Type>xs:dateTime</v8:Type>", "<v8:TypeId>87f483a1-47e6-4e76-ac2a-94a24efa3ed9</v8:TypeId>")
+        self.assertTrue(self.read(id="param:Период")["props"]["type"]["incomplete"])
+        self.refused("не полностью", dict(op="set", id="param:Период", prop="type", value="Дата"))
+
+    def test_move_template(self):
+        """Templates of all kinds share one numbering, a move stays among the templates of one kind."""
+        self.serve()
+        layout = "".join(f"\n\t<template>\n\t\t<name>Макет{i}</name>\n\t</template>" for i in (1, 2, 3))
+        bound = "".join(f"\n\t<fieldTemplate>\n\t\t<field>Поле{i}</field>\n\t\t<template>Макет{i}</template>\n\t</fieldTemplate>" for i in (1, 2))
+        text = self.put(INTERVAL, INTERVAL + layout + bound)
+        rows = [row for row in self.read()["items"] if row["id"].startswith("tpl:")]
+        target = next(row for row in rows if row.get("name") == "Макет1")
+        answer = self.edit(dict(op="move", id=target["id"], value="down"))
+        moved = self.read(id=answer["ids"][0])["item"]
+        self.assertEqual(moved["name"], "Макет1")
+        self.assertNotEqual(moved["id"], target["id"])
+        self.edit(dict(op="move", id=answer["ids"][0], value="up"))
+        self.assertEqual(self.file.read_bytes(), packed(text))
+
+    def test_properties_by_kind(self):
+        self.serve()
+        self.edit(dict(op="add", what="set", value=dict(name="Склады", kind="object")),
+                  dict(op="add", what="field", id="set:Продажи", value=dict(dataPath="Папка", kind="folder")))
+        for key, names in {"set:Продажи": {"name", "query", "autoFillFields", "useQueryGroupIfPossible"}, "set:Все": {"name"},
+                           "set:Склады": {"name", "objectName"},
+                           "field:Продажи:Папка": {"dataPath", "title", *("restrict." + k for k in ("field", "condition", "group", "order"))}}.items():
+            with self.subTest(key):
+                self.assertEqual(set(self.read(id=key)["props"]), names)
+        self.refused("нет изменяемого свойства", dict(op="set", id="set:Все", prop="autoFillFields", value=False))
+        self.refused("нет изменяемого свойства", dict(op="set", id="field:Продажи:Папка", prop="presentationExpression", value="1"))
+
+    def test_nested_object_output(self):
+        self.serve()
+        node = '<dcsset:item xsi:type="dcsset:StructureItemGroup">'
+        self.put(node, '<dcsset:item xsi:type="dcsset:StructureItemNestedObject"><dcsset:objectID>А</dcsset:objectID><dcsset:settings/></dcsset:item>' + node)
+        self.refused("нет изменяемого свойства outputParameters", dict(
+            op="set", id="variant:0/s.0", prop="outputParameters", value=[dict(parameter="Заголовок", value="Я")]))
+
+    def test_copy_identifiers(self):
+        self.serve()
+        node = "variant:0/s|filter"
+        self.edit(dict(op="add", what="filter", id=node, value=dict(field="Сумма", value=1)),
+                  dict(op="set", id=node + ":0", prop="userSetting", value=dict(include=True)))
+        answer = self.edit(dict(op="copy", id=node + ":0"), dict(op="copy", id="set:Все"))
+        self.assertEqual(answer["ids"], [node + ":1", "set:Все1"])
+        found = re.findall("userSettingID>([\\w-]{36})<", self.file.read_bytes().decode("utf-8-sig"))
+        self.assertEqual((len(found), len(set(found))), (2, 2))
+        self.assertIn("set:Все1/Часть1", [row["id"] for row in self.read()["items"]])
+
+    def test_neighbours(self):
+        """An edit that would touch something beside its place is refused."""
+        self.serve()
+        self.put(SUM, SUM.replace("\n\t\t</field>", "\n\t\t\t<role><!-- важно --><dcscom:dimension>true</dcscom:dimension></role>\n\t\t</field>"))
+        self.edit(dict(op="add", what="appearance", id="variant:0/s|appearance", value=dict(fields=["Сумма"])))
+        text = self.file.read_bytes().decode("utf-8-sig")
+        self.assertEqual(text.count("<dcsset:appearance/>"), 1)
+        self.file.write_bytes(packed(text.replace("\r\n", "\n").replace("<dcsset:appearance/>", "<!-- своё --><dcsset:appearance/>")))
+        self.refused("рядом", dict(op="set", id="field:Продажи:Сумма", prop="role", value=dict(required=True)))
+        self.refused("рядом", dict(op="set", id="variant:0/s|appearance:0", prop="presentation", value="Красный"))
 
     def test_query_syntax(self):
         self.serve()

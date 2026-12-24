@@ -590,7 +590,7 @@ tool(
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
   "read_dcs",
-  "Схема компоновки данных (СКД): Report.Имя.Template.ИмяМакета или CommonTemplate.Имя. Без id — состав, с id — свойства props и вложенные элементы, с id и prop — одно значение целиком. Текст длиннее 300 знаков заменён на length: читайте его через prop. Страницы: до nextOffset=null, для текста offset и limit в знаках. Для расширения или внешнего отчёта укажите его имя в projectName.",
+  "Схема компоновки данных (СКД): Report.Имя.Template.Макет или CommonTemplate.Имя. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
   {
     ...schemaAddress,
     id: z.string().optional(),
@@ -603,7 +603,7 @@ tool(
 );
 tool(
   "edit_dcs",
-  "Изменить СКД по revision из read_dcs. Операции идут по порядку, каждая видит итог прошлых, при ошибке не пишется ничего. set: id, prop, value. add: what, id родителя, value с полями. move: value up или down. autofill: поля и параметры из запроса. id узла настроек — variant:0/s, его списков — variant:0/s|filter, |selection, |order, |groupFields, |appearance, |userFields. Смена type очищает value параметра. Удаление набора удаляет его связи. Для изменённых запросов вернётся syntax, ошибка не мешает записи.",
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: what, id родителя, value: filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
   {
     ...schemaAddress,
     revision: z.string().min(1),
