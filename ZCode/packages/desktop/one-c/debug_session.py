@@ -18,6 +18,31 @@ def target_info(node):
     }
 
 
+def error_view(event, resolve):
+    """The place and the text of the error whose window asks to open the module."""
+    records = event.findall("errorInfo")
+    # Records go from the outer exception to the inner one. Some have a line only in the exception.
+    lines = [(int(row.findtext("lineNo") or 0), row) for row in reversed(records)]
+    lines += [(int(row.find("exception").get("line") or 0), row)
+              for row in reversed(records) if row.find("exception") is not None]
+    line, record = next((item for item in lines if item[0] > 0), (0, event))
+    causes = []
+    node = event.find("errorInfo/exception")
+    while node is not None:
+        causes.append(node.findtext("message") or node.findtext("descr", ""))
+        node = node.find("inner")
+    if not any(causes):
+        causes = [decode(row.findtext("descr")) for row in records]
+    text = " → ".join(" ".join(cause.split()) for cause in reversed(causes) if cause.strip())
+    module = record.find("moduleID")
+    return {
+        "text": text[:500] or "Ошибка 1С",
+        "module": record.findtext("moduleName", ""),
+        "line": line,
+        "path": resolve(module) if line and module is not None else "",
+    }
+
+
 def matches(target, types, users):
     return target["kind"] in types and (not users or target["user"].casefold() in users)
 
@@ -41,6 +66,7 @@ class DebugSession:
         self.excluded = set()
         self.stops = {}
         self.failures = {}
+        self.error_view = None
         self.error = ""
         self.monitor_error = ""
         self.listener_error = ""
@@ -169,6 +195,12 @@ class DebugSession:
         if uid in self.excluded or not self.accept(target):
             if command in ("targetStarted", "callStackFormed"):
                 self.http.connect_targets([uid], False)
+            return
+        if command == "errorViewInfo":
+            # The target may have ended already, so it is not added to the list.
+            self.error_view = error_view(event, self.modules.resolve)
+            if self.on_stop:
+                self.on_stop()
             return
         self.connected.add(uid)
         self.targets[uid] = target
@@ -360,6 +392,9 @@ class DebugSession:
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
+            if self.error_view:
+                # Given out once: a reload of the page must not open the module again.
+                result["errorView"], self.error_view = self.error_view, None
             if body.get("version") != self.version or body.get("session") != self.http.uid:
                 result["rows"] = [dict(row) for row in self.rows.values()]
             if body.get("session") != self.http.uid:
