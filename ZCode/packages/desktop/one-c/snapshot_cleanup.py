@@ -1,18 +1,17 @@
-"""Remove synchronization snapshots that no application or project of the workspace can use any more.
+"""Remove synchronization snapshots whose application or project has left the workspace.
 
-The names tell the owners, so the contents stay unread. Without its snapshot an update compares the whole project."""
+The names tell the owners, so the contents stay unread. Identifiers are never used again: no update can miss a removed
+snapshot. The others stay, also those of former database addresses and of older versions, whose names tell no owner.
+Without them an update may load an extension that was deleted from the base, or fill an emptied base, without a question."""
 
+import json
 import re
 import threading
 from contextlib import suppress
-from xml.etree import ElementTree as ET
 
-from infobase_sync import Update
 from storage import checked, exclusive_lock
 
 OWNED = re.compile(r"(import|[a-f0-9]{32})-(main|[a-f0-9]{32})-[a-f0-9]{16}\.json")
-# Имена прежних версий не называют владельца.
-OLDER = re.compile(r"[a-f0-9]{64}\.json")
 WINDOWS = 8
 
 
@@ -51,61 +50,29 @@ class SnapshotCleanup:
         self.worker.start()
 
     def run(self):
-        while not self.stopped:
-            state = self.workspace.state
-            # Адрес базы может быть сетевым, поэтому список готовится без блокировки рабочей области.
-            unneeded = self.unneeded(state)
-            with self.workspace.guard:
-                if self.workspace.state is not state:
-                    continue
-                if unneeded and not self.stopped and self.alone():
-                    for path in unneeded:
-                        # Занятый файл дождётся следующего открытия.
-                        with suppress(OSError, ValueError):
-                            checked(path).unlink(missing_ok=True)
+        # Снимки перечислены раньше, чем прочитан реестр: снимок нового приложения в этот перечень не попадёт.
+        with self.workspace.guard:
+            files = self.files()
+            if self.stopped or not self.alone():
                 return
+            try:
+                # Окно, которое уже закрыто, могло добавить приложение, неизвестное этому окну.
+                saved = json.loads(checked(self.workspace.file).read_text("utf8"))
+                known = {row["id"] for state in (saved, self.workspace.state) for row in state["apps"] + state["projects"]}
+            except (OSError, ValueError, KeyError, TypeError):
+                return
+            for path, owners in files:
+                if not known.issuperset(owners):
+                    # Занятый файл дождётся следующего открытия.
+                    with suppress(OSError, ValueError):
+                        checked(path).unlink(missing_ok=True)
 
-    @staticmethod
-    def files(folder, pattern):
+    def files(self):
         try:
-            return [(path, match) for path in folder.iterdir()
-                    if (match := pattern.fullmatch(path.name)) and path.is_file() and not path.is_symlink()]
+            return [(path, set(match.groups()) - {"import"}) for path in self.folder.iterdir()
+                    if (match := OWNED.fullmatch(path.name)) and path.is_file() and not path.is_symlink()]
         except OSError:
             return []
-
-    def unneeded(self, state):
-        apps = {a["id"]: a for a in state["apps"]}
-        projects = {p["id"]: p for p in state["projects"]}
-        result, kept = [], {}
-        for path, match in self.files(self.folder, OWNED):
-            app, project = match.groups()
-            # Проект на отключённом диске остаётся в реестре, поэтому наличие его папки не проверяется.
-            if project in projects and (app == "import" or app in apps):
-                kept.setdefault((app, project), []).append(path)
-            else:
-                result.append(path)
-        for (app, project), paths in kept.items():
-            if app in apps and len(paths) > 1:
-                current = self.current(apps[app], projects[project])
-                # Нет снимка текущего адреса: диск отключён или обновления ещё не было. Прежний может пригодиться.
-                if current in paths:
-                    result.extend(path for path in paths if path != current)
-        # Снимок прежней версии нужен, пока у кого-то нет своего.
-        owners = {(a["id"], project) for a in state["apps"] for project in a["updates"]}
-        bound = {project for _, project in owners}
-        owners |= {("import", p["id"]) for p in state["projects"] if p["kind"] != "external" and p["id"] not in bound}
-        if owners <= kept.keys():
-            for folder in (self.folder, self.workspace.runtime / "legacy-sync" / self.workspace.file.parent.name):
-                result.extend(path for path, _ in self.files(folder, OLDER))
-        return result
-
-    def current(self, app, project):
-        try:
-            update = Update(self.workspace, dict(app, updates=[project["id"]]), [project], {"command": "update"})
-            name, = update.projects
-            return update.state_file(name)
-        except (OSError, ValueError, ET.ParseError):
-            return None
 
     def close(self):
         self.stopped = True

@@ -407,10 +407,10 @@ class SnapshotOwner(unittest.TestCase):
         legacy.mkdir(parents=True)
         unneeded = [folder / f"{owner}-{'0' * 16}.json" for owner in (
             f"{uuid4().hex}-main", f"{key}-{uuid4().hex}", f"import-{uuid4().hex}")]
-        unneeded += [folder / ("1" * 64 + ".json"), legacy / ("2" * 64 + ".json")]
         foreign = [folder / name for name in (
             "notes.json", f"{uuid4().hex}-main.json", f"{uuid4().hex}-main-{'0' * 16}.json.bak", "3" * 63 + ".json")]
-        foreign += [folder / "file-cache" / ("4" * 64 + ".json"), legacy / "notes.json",
+        # По именам снимков прежних версий не понять, чьи они.
+        foreign += [folder / ("1" * 64 + ".json"), legacy / ("2" * 64 + ".json"), folder / "file-cache" / ("4" * 64 + ".json"), legacy / "notes.json",
                     legacy.with_name("other") / ("5" * 64 + ".json")]
         for path in unneeded + foreign:
             path.parent.mkdir(exist_ok=True)
@@ -434,48 +434,65 @@ class SnapshotOwner(unittest.TestCase):
         self.assertEqual(self.update(ws, self.bind(ws, "Новое", project)), ("done", []))
         self.assertEqual(self.db.exports, [])
 
-    def test_older_snapshot_until_everybody_has_an_own_one(self):
-        ws = self.workspace(self.outside)
-        first, = self.synchronized(ws)
-        self.shared(ws, first)
-        older, = self.snapshots(ws)
-        ws = self.reopen(ws)
-        self.assertEqual(self.snapshots(ws), {older})
-        self.assertEqual(self.update(ws, first), ("done", []))
-        self.assertEqual(self.db.exports, [])
-        second = self.bind(ws, "Второе")
-        self.assertIn(older, self.clean(ws))
-        self.assertEqual(self.update(ws, second), ("done", []))
-        self.assertEqual(self.clean(ws), {self.job(ws, key).state_file("").name for key in (first, second)})
-
     def test_snapshot_named_by_the_previous_version(self):
         ws = self.workspace(self.outside)
         key, = self.synchronized(ws)
         update = self.job(ws, key)
-        own = update.state_file("")
-        own.replace(update.state_file("", older=True))
-        self.assertEqual(self.clean(ws), {update.state_file("", older=True).name})
+        older = update.state_file("", older=True)
+        update.state_file("").replace(older)
+        self.assertEqual(self.clean(ws), {older.name})
         write(self.root, MODULE, LOCAL)
         self.assertEqual(self.update(ws, key), ("done", [("", [MODULE])]))
         self.assertEqual(self.db.exports, [])
-        self.assertEqual(self.clean(ws), {own.name})
 
-    def test_snapshot_of_the_previous_address(self):
+    def test_older_snapshot_of_a_new_address(self):
         ws = self.workspace(self.outside)
         key, = self.synchronized(ws)
-        previous, = self.snapshots(ws)
+        own = self.snapshots(ws)
+        # У приложения есть свой снимок, но по новому адресу известен только снимок прежней версии.
         self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("copy"), name="Первое"))
-        # Обновления по новому адресу ещё не было: адрес могли указать по ошибке.
-        self.assertEqual(self.clean(ws), {previous})
         self.assertEqual(self.update(ws, key), ("done", []))
-        both = self.snapshots(ws)
-        self.assertEqual(len(both), 2)
-        # Сетевой диск отключён, и его буква больше не раскрывается в прежний адрес.
-        with patch("infobase_sync.database_address", return_value=("file", "z:")):
-            self.assertEqual(self.clean(ws), both)
+        self.shared(ws, key)
         ws = self.reopen(ws)
-        self.assertEqual(self.snapshots(ws), both - {previous})
+        self.assertEqual(len(self.snapshots(ws) - own), 1)
         self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual(self.db.exports, [])
+
+    def test_return_to_the_previous_address(self):
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key, = self.synchronized(ws)
+        previous = self.snapshots(ws)
+        self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("copy"), name="Первое"))
+        self.assertEqual(self.update(ws, key), ("done", []))
+        ws = self.reopen(ws)
+        self.assertEqual(len(self.snapshots(ws)), 4)
+        self.assertLess(previous, self.snapshots(ws))
+        # Пока приложение работало с другой базой, расширение из этой удалили. Без снимка IDE молча загрузила бы его.
+        del self.db.trees[ADDON]
+        self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("db"), name="Первое"))
+        self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertEqual([alert.split(" · ")[1] for alert in ws.platform.review.alerts], ["расширение удалено"])
+
+    def test_application_added_by_a_closed_window(self):
+        ws = self.workspace(self.outside)
+        self.synchronized(ws)
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "other")):
+            window = self.workspace(self.outside)
+        self.synchronized(window, "Второе")
+        window.close()
+        saved = self.snapshots(ws)
+        self.assertEqual((len(ws.state["apps"]), len(saved)), (1, 2))
+        self.assertEqual(self.clean(ws), saved)
+        # Без списка с диска владельцы неизвестны.
+        lost = ws.runtime / "sync" / f"{uuid4().hex}-main-{'0' * 16}.json"
+        lost.write_bytes(b"")
+        registry = ws.file.read_bytes()
+        for broken in (b"{", b"{}", b"[]"):
+            ws.file.write_bytes(broken)
+            self.assertEqual(self.clean(ws), saved | {lost.name})
+        ws.file.write_bytes(registry)
+        self.assertEqual(self.clean(ws), saved)
 
     def test_project_on_a_disconnected_disk(self):
         ws = self.workspace(self.outside)
