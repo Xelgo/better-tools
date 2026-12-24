@@ -1,4 +1,7 @@
-use crate::catalog::{self, directory, Catalog};
+use crate::{
+    apps,
+    catalog::{self, directory, Catalog},
+};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -22,7 +25,7 @@ const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
-fn parse(s: &str) -> Option<[u32; 3]> {
+pub fn parse(s: &str) -> Option<[u32; 3]> {
     let mut parts = s.split('.');
     let mut numbers = [0; 3];
     for n in &mut numbers {
@@ -207,15 +210,19 @@ fn failure(errors: &str, status: &str, helper: &Path) -> String {
     format!("{reason}\n\n{last}").trim_end().to_owned()
 }
 
-/// `input` goes through stdin: other programs can see the arguments of a process.
-fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
+fn base() -> Result<PathBuf> {
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
-    let base = if cfg!(target_os = "macos") {
+    Ok(if cfg!(target_os = "macos") {
         dir.join("../Resources/app")
     } else {
         dir.join("resources/app")
-    };
+    })
+}
+
+/// `input` goes through stdin: other programs can see the arguments of a process.
+fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
+    let base = base()?;
     let mut cmd = Command::new(python(&base)?);
     #[cfg(windows)]
     {
@@ -280,8 +287,8 @@ pub struct App {
 impl App {
     pub fn new(home: PathBuf) -> Result<Self> {
         Ok(Self {
+            apps: apps::list(&home)?,
             cat: Catalog::load(home)?,
-            apps: packages(&["list"])?,
             source: String::new(),
             releases: vec![],
             pending: None,
@@ -335,7 +342,7 @@ impl App {
     }
     pub fn launch(&mut self, p: &Path) -> Result<Value> {
         let root = directory(p)?;
-        self.apps = packages(&["list"])?;
+        self.apps = apps::list(&self.cat.home)?;
         let mut next = self.cat.entries.clone();
         let mut item = if let Some(i) = self.cat.index(&root) {
             next.remove(i)
@@ -356,6 +363,9 @@ impl App {
             "ZCODE_DESKTOP_USER_DATA_DIR",
             self.cat.home.join("windows").join(&id[..24]),
         );
+        // The IDE needs Python. Say that it is missing before the IDE starts.
+        #[cfg(not(windows))]
+        python(&base()?)?;
         #[cfg(not(windows))]
         start_ide(
             &mut command,
@@ -397,10 +407,12 @@ impl App {
                 return Ok(result);
             }
             "manager" => {
-                self.apps = packages(&["list"])?;
+                self.apps = apps::list(&self.cat.home)?;
                 return Ok(json!({"info":self.info(),"manage":true}));
             }
-            "directory" => self.apps = packages(&["directory", text(&d["picked"])])?,
+            "directory" => {
+                self.apps = apps::directory(&self.cat.home, Path::new(text(&d["picked"])))?
+            }
             "local" | "online" => {
                 let source = if action == "online" {
                     ""
@@ -534,7 +546,7 @@ impl App {
                         return Ok(self.list(Some(path)));
                     }
                     "copyMcp" => {
-                        self.apps = packages(&["list"])?;
+                        self.apps = apps::list(&self.cat.home)?;
                         let exe = self
                             .ide(&self.cat.entries[index])
                             .context("Сначала установите IDE.")?;
@@ -563,6 +575,10 @@ impl App {
                         return Ok(json!({}));
                     }
                     "remove" => {
+                        if d["deleteFolder"] == true {
+                            // Without Python the settings would outlive the folder, so check it first.
+                            packages(&["list"])?;
+                        }
                         let mut next = self.cat.entries.clone();
                         next.remove(index);
                         let home = self.cat.home.clone();
@@ -599,6 +615,27 @@ mod tests {
         }
         assert_eq!(choose("1.2.0", &[]), None);
         assert!(parse("01.2.3").is_none());
+    }
+    #[test]
+    fn python_is_needed_only_by_its_commands() {
+        // The helper scripts are not next to the test program, so every call of Python fails here.
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let root = home.join("Project");
+        std::fs::create_dir(&root).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        app.cat.add(&root, "").unwrap();
+        let mut run = |action, data| app.run(action, &data, &|_| ());
+        assert_eq!(
+            run("manager", json!({})).unwrap()["info"]["versions"],
+            json!([])
+        );
+        run("directory", json!({"picked":root})).unwrap();
+        assert!(run("online", json!({})).is_err());
+        assert!(run("remove", json!({"path":root,"deleteFolder":true})).is_err());
+        assert!(root.is_dir());
+        run("remove", json!({"path":root})).unwrap();
+        assert!(App::new(home).unwrap().cat.entries.is_empty());
     }
     #[test]
     fn progress_and_result() {

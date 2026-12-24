@@ -1,4 +1,4 @@
-"""check_module of the MCP adapter: diagnostics of saved modules, apart from the drafts in the editor."""
+"""check_module and check_object of the MCP adapter: diagnostics of saved modules, apart from the drafts in the editor."""
 
 import json
 import os
@@ -25,11 +25,11 @@ from storage import root_key
 FAKE = Path(__file__).with_name("fake_analyzer.py")
 # The tool itself needs the SDK, which the CI does not install. The rest of the way is real.
 REQUEST = """const { api } = await import(process.argv[1]);
-const { checkModule } = await import(new URL("mcpCheck.mjs", process.argv[1]));
+const { checkModule, checkObject } = await import(new URL("mcpCheck.mjs", process.argv[1]));
 const defaults = { includeAll: false, offset: 0, limit: 100, waitSeconds: 10 };
 const answers = [];
 for (const args of JSON.parse(process.argv[4]))
-  answers.push(await checkModule(api, { ...defaults, ...args }).catch((error) => ({ error: error.message })));
+  answers.push(await (args.fqn ? checkObject(api, args) : checkModule(api, { ...defaults, ...args })).catch((error) => ({ error: error.message })));
 console.log(JSON.stringify(answers));"""
 
 
@@ -208,6 +208,24 @@ class McpCheck(unittest.TestCase):
         self.assertIn("error", foreign)
         self.assertIn("Расширение", unknown["error"])
         self.assertIn("нет файла", empty["error"])
+
+    def test_object(self):
+        self.serve()
+        extension = self.folder / "Расширение"
+        purpose = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
+        check_forms.write(extension, "Configuration.xml", check_forms.descriptor(
+            "Configuration", "Расширение", "<Catalog>Свой</Catalog>", purpose))
+        check_forms.write(extension, "Catalogs/Свой.xml", check_forms.descriptor(
+            "Catalog", "Свой", "", "<Owners><xr:Item>Catalog.Товары</xr:Item></Owners>"))
+        self.attach("extension", extension, owner=self.ws.state["projects"][0]["id"])
+        clean, own, foreign, unknown = self.ask(
+            dict(fqn="Catalog.Товары", limit=1), dict(fqn="Catalog.Свой", projectName="Расширение"),
+            dict(fqn="Catalog.Свой"), dict(fqn="Catalog.Товары", projectName="Нет"))
+        self.assertEqual((clean["state"], clean["project"], clean["findings"]), ("checked", "configuration", []))
+        self.assertEqual((own["project"], [f["code"] for f in own["findings"]]), ("extension", ["reference"]))
+        self.assertEqual((own["findings"][0]["path"], own["findings"][0]["severity"]), ("Catalogs/Свой.xml", "warning"))
+        self.assertIn("не найден", foreign["error"])
+        self.assertIn("Расширение", unknown["error"])
 
     def test_electron_shutdown_is_not_an_analyzer_error(self):
         for shutdown in (True, False):

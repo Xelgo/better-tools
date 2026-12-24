@@ -52,6 +52,15 @@
   color: var(--accent);
   padding: 6px;
 }
+.ideTransfer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ideTransfer button {
+  border: 1px solid var(--line);
+  color: var(--accent);
+}
 .ideBinding {
   display: grid;
   align-items: center;

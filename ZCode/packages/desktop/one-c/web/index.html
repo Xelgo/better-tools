@@ -47,6 +47,7 @@
       <button id="supportButton" disabled title="Настроить поддержку конфигурации"></button>
       <div class="fill"></div>
       <button id="dbgMenuButton" popovertarget="dbgMenu" hidden>Отладка</button>
+      <button id="panelChoiceButton" popovertarget="panelChoice" title="Показать панель" hidden>Панели</button>
       <div id="perspective" role="group" aria-label="Перспектива">
         <button value="development" title="Разработка" aria-label="Разработка" aria-pressed="true">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -78,6 +79,7 @@
       </button>
       <button
         id="panelToggle"
+        disabled
         title="Свойства или структура модуля (F4)"
         data-icon="panel-right"
       ></button>
@@ -604,30 +606,37 @@
       </div>
     </main>
     <div id="dbgMenu" popover>
-      <button id="dbgStart">Запустить отладку</button>
-      <button id="dbgCustom">Запуск с параметрами…</button>
-      <button id="dbgProfiles">Конфигурации запуска…</button>
-      <button id="dbgContinue">Продолжить</button>
-      <button id="dbgStep">Шаг через</button>
-      <button id="dbgIn">Шаг в</button>
-      <button id="dbgOut">Шаг из</button>
+      <button id="dbgStart"><span data-icon="bug"></span><span>Запустить отладку</span></button>
+      <button id="dbgCustom"><span data-icon="sliders-horizontal"></span><span>Запуск с параметрами…</span></button>
+      <button id="dbgProfiles"><span data-icon="list-checks"></span><span>Конфигурации запуска…</span></button>
+      <button id="dbgContinue"><span data-icon="play"></span><span>Продолжить</span></button>
+      <button id="dbgStep"><span data-icon="redo-dot"></span><span>Шаг через</span></button>
+      <button id="dbgIn"><span data-icon="arrow-down-to-dot"></span><span>Шаг в</span></button>
+      <button id="dbgOut"><span data-icon="arrow-up-from-dot"></span><span>Шаг из</span></button>
       <hr>
-      <button id="dbgMeasure">Начать замер</button>
-      <button id="dbgDisconnect">Отключить</button>
-      <button id="dbgTerminate">Завершить</button>
+      <button id="dbgMeasure"><span data-icon="timer"></span><span>Начать замер</span></button>
+      <button id="dbgDisconnect"><span data-icon="unplug"></span><span>Отключить</span></button>
+      <button id="dbgTerminate"><span data-icon="square"></span><span>Завершить</span></button>
       <hr>
-      <button id="dbgShowTargets" aria-controls="dbgTargets">Предметы отладки</button>
-      <button id="dbgShowPoints" aria-controls="dbgPoints">Точки останова</button>
-      <button id="dbgShowStack" aria-controls="dbgStack">Стек вызовов</button>
-      <button id="dbgShowLocals" aria-controls="dbgLocals">Локальные переменные</button>
-      <button id="dbgShowWatch" aria-controls="dbgWatchPanel">Табло</button>
-      <button id="dbgShowCollections" aria-controls="dbgCollections">Просмотр коллекций</button>
-      <button id="dbgShowMeasure" aria-controls="dbgMeasurePanel">Замеры</button>
+      <button id="dbgShowTargets" aria-controls="dbgTargets"><span data-icon="monitor-dot"></span><span>Предметы отладки</span></button>
+      <button id="dbgShowPoints" aria-controls="dbgPoints"><span data-icon="circle-dot"></span><span>Точки останова</span></button>
+      <button id="dbgShowStack" aria-controls="dbgStack"><span data-icon="layers"></span><span>Стек вызовов</span></button>
+      <button id="dbgShowLocals" aria-controls="dbgLocals"><span data-icon="variable"></span><span>Локальные переменные</span></button>
+      <button id="dbgShowWatch" aria-controls="dbgWatchPanel"><span data-icon="eye"></span><span>Табло</span></button>
+      <button id="dbgShowCollections" aria-controls="dbgCollections"><span data-icon="table-2"></span><span>Просмотр коллекций</span></button>
+      <button id="dbgShowMeasure" aria-controls="dbgMeasurePanel"><span data-icon="gauge"></span><span>Замеры</span></button>
       <hr>
-      <button id="dbgSettings">Настройки отладки…</button>
+      <button id="dbgSettings"><span data-icon="settings"></span><span>Настройки отладки…</span></button>
     </div>
-    <div id="panelMenu" popover></div>
+    <div id="panelMenu" class="panelMenu" popover></div>
     <div id="panelPreview" hidden></div>
+    <div id="panelChoice" class="panelMenu" popover></div>
+    <dialog id="panelDialog" aria-labelledby="panelHeading">
+      <div class="bar"><strong id="panelHeading">Показать панель</strong>
+        <div class="fill"></div><button id="panelDismiss" title="Закрыть" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div id="panelGroups"></div>
+    </dialog>
     <dialog id="eventDialog" aria-labelledby="eventHeading">
       <form id="eventForm">
         <div class="eventHeading"><strong id="eventHeading">Сохранить журнал событий</strong>
@@ -1282,6 +1291,7 @@
     <script src="projects.js"></script>
     <script src="metadataWatch.js"></script>
     <script src="moduleMerge.js"></script>
+    <script src="showPanel.js"></script>
     <script src="panels.js"></script>
     <script src="eventLog.js"></script>
     <script src="thumbnails.js"></script>

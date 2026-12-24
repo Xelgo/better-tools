@@ -10,8 +10,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from check_incremental import Dump, Update, VersionIndex, Workspace, catalog, create, installed, standalone
+from metadata import xml
 from project_setup import generation_id
 from storage import runtime, temporary_directory, workspace_scope
+from sync_hashes import file_digest
 
 
 MODES = {
@@ -20,6 +22,12 @@ MODES = {
     "designer-agent": (True, False),
     "ibsrv": (True, True),
 }
+
+
+def add_template(root, owner, name, kind):
+    spec = dict(kind="Template", name=name, path=owner, templateType=kind, revision=file_digest(root / owner))
+    descriptor = create(Dump(root), spec, ValueError)["item"]["path"]
+    return descriptor[:-4] + "/Ext/Template"
 
 
 def exercise(root, version, mode, outside):
@@ -43,6 +51,13 @@ def exercise(root, version, mode, outside):
             paths.append(rel)
             (seed / rel).write_text("// original\n", "utf-8-sig")
         first, second = paths
+        owners = []
+        for kind in ("DataProcessor", "Document", "Catalog", "Report"):
+            dump = Dump(seed)
+            spec = dict(kind=kind, name="Sample" + kind, revision=catalog(dump)["revision"])
+            owners.append(create(dump, spec, ValueError)["item"]["path"])
+        neighbor = add_template(seed, owners[0], "Neighbor", "TextDocument") + ".txt"
+        (seed / neighbor).write_text("Keep me\r\n", "utf-8-sig")
         standalone.run(folder, base, "config", "import", seed)
         standalone.run(folder, base, "config", "apply", "--force")
         initial = tmp / "initial"
@@ -81,9 +96,9 @@ def exercise(root, version, mode, outside):
                 return [s for s in result["process"]["steps"]
                         if any(x in s.get("command", "") for x in ("/LoadConfigFromFiles", "ibcmd config import"))]
 
-            def partial(result):
+            def partial(result, count=1):
                 commands = writes(result)
-                assert len(commands) == 1 and "файлов 1" in commands[0]["title"], result
+                assert len(commands) == 1 and commands[0]["title"].endswith(f"файлов {count}"), result
                 command = commands[0]["command"]
                 assert "-partial" in command, command
                 assert ("Агент" in command) == keep and ("-UpdateConfigDumpInfo" in command) == keep
@@ -132,6 +147,14 @@ def exercise(root, version, mode, outside):
                     assert any(probe in step.get("command", "") for step in startup["process"]["steps"]), startup
                 assert not writes(update())
                 print(mode, version, "startup OK", flush=True)
+                sheets = [add_template(src, owner, "Print", "SpreadsheetDocument") + ".xml" for owner in owners]
+                partial(update(), 3 * len(owners))
+                for rel in sheets:
+                    path = src / rel
+                    path.write_bytes(path.read_bytes().replace(b"<size>10</size>", b"<size>14</size>"))
+                partial(update(), 2 * len(owners))
+                assert not writes(update())
+                print(mode, version, "templates OK", flush=True)
                 (src / first).write_text("// outgoing\n", "utf-8-sig")
                 partial(update())
                 assert snapshot.saved("")["generationId"] != generation
@@ -159,6 +182,9 @@ def exercise(root, version, mode, outside):
                 saved = snapshot.saved("")
                 assert saved["generationId"] == generation_id(folder, dict(base, useStandalone=True), "", None, "final")
                 assert not saved["index"].differences(VersionIndex.read(final))
+                for rel in sheets:
+                    assert xml(final / rel).findtext("columns/size") == "14"
+                assert (final / neighbor).read_text("utf-8-sig").strip() == "Keep me"
                 for rel, value in [(first, "// both local"), (second, "// conflicting remote")]:
                     assert (src / rel).read_text("utf-8-sig").strip() == value
                     assert (final / rel).read_text("utf-8-sig").strip() == value

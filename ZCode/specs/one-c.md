@@ -83,6 +83,8 @@ panelDock сохраняет для каждой перспективы расп
 
 При запуске рабочей области через `ZCODE_1C_ROOT` главный процесс Electron выбирает русский язык для меню приложения независимо от настроек ZCode. Подписи берутся из общего словаря системного меню. Строка видна с открытия окна без Alt. Между «Вид» и «Окно» находится раздел «Отладка». Обычный запуск ZCode по-прежнему учитывает выбранный язык интерфейса.
 
+В начале меню "Окно" находится подменю "Показать панель": до семи панелей для ежедневной работы и пункт "Другие…", который открывает диалог с остальными по группам "Разработка", "Отладка" и "Гит". Список панелей один, panelList в showPanel.js. Из него берут названия вкладки панелей, меню и диалог. Новую панель нужно добавить туда же. Выбор открывает панель в текущей перспективе на сохранённом месте или активирует открытую и ставит фокус на её вкладку. Панели Git переключают перспективу на "Гит", потому что проект и ветку выбирают только там. Если действующая команда панели недоступна, пункт тоже недоступен. При открытии IDE в браузере тот же список показывает кнопка "Панели" в верхней строке. `tests/ide/test_show_panel.py` проверяет страницу, `tests/check_menu.cjs` - системное меню.
+
 Окно 1С использует стандартный заголовок Windows. Команды масштаба меняют размер содержимого без обращения к кнопкам заголовка ZCode. При отклонении от 100 % становится доступна команда «Фактический размер», после сброса она снова недоступна.
 
 После сборки выполнить `node tests/check_menu.cjs` из корня better tools. В Windows проверить видимость сразу после запуска и после Alt, доступность команд отладки и открытие каждой панели. После смены фокуса и изменения масштаба меню должно оставаться русским. Выбор языка меню не должен записывать настройки профиля.
@@ -191,6 +193,10 @@ panelDock сохраняет для каждой перспективы расп
 Флажок «Показывать карту кода» в том же разделе включает карту Monaco только в основном редакторе. Включённая карта хранится как minimap: true, выключенная не записывается, поэтому прежние файлы настроек остаются действительными.
 
 Шестерёнка открывает настройки рабочей области. Реестр разделов включает «Горячие клавиши» и «Отладка → Конфигурации запуска». Сочетания команд можно записать с клавиатуры, снять и сбросить. Конфликты не сохраняются. Пока открыт диалог, команды IDE с клавиатуры не выполняются. Кнопки и меню работают и без назначенных клавиш.
+
+У каждого пункта меню "Отладка" есть иконка из общего набора Lucide и действующее сочетание команды, в том числе когда команда недоступна. Без назначения сочетание не показывается. Меню страницы, подсказки кнопок, обработчик клавиатуры и системное меню Electron берут сочетания из одного места, ideSettings.apply. Системное меню только показывает их и не обрабатывает сочетания, а выбранный в нём мышью или с клавиатуры пункт выполняет команду. Если настройки не прочитались, действуют и показываются сочетания по умолчанию.
+
+Раздел "Импорт и экспорт" переносит настройки через файл JSON с полями format, version, bindings, density и minimap. Экспорт собирается по этому списку. Профили запуска в него не входят, потому что в них есть имена пользователей, адреса серверов, псевдонимы баз и параметры запуска. Последний использованный профиль, пути и настройки рабочей области тоже не записываются. Раздел сообщает, что файл записан, или показывает ошибку записи. В Electron место выбирают в системном окне. Импорт сначала проверяет весь файл: размер до 64 КБ, формат, версию, типы, допустимость сочетаний и конфликты. При ошибке настройки не меняются. Неизвестные параметры пропускаются и перечисляются. Проверенные значения попадают в открытый диалог и применяются кнопкой "Сохранить". `tests/ide/test_debug_menu.py` проверяет меню и перенос при прямом открытии и с проектом вне рабочей области.
 
 ### Команды дерева метаданных
 
@@ -605,6 +611,8 @@ A scan captures its target projects at launch (all available editable projects f
 The local reader accepts versioned publishDiagnostics from BSL Analyzer by default. Only use pull diagnostics if the server advertises a provider. Request a full report on opening a module, when the server becomes ready and after a pause in typing. The renderer owns the transient Problems view. A model change invalidates its diagnostics immediately. Accept a reply only for the same live model and revision. Show the server severity, message, code and UTF-16 range using native Monaco markers.
 
 MCP `check_module` asks the same analyzer about the saved file (`checkFile` with `saved`). An open tab with the same text is checked in place, a tab with another text is a draft: refuse and leave it alone. Any state other than `checked` means the module was not checked.
+
+MCP `check_object` reads the saved XML of one object with its forms, or of one form (`object_check.py`), and never starts 1C or writes files. A rule that may give a false alarm is a warning. What the standard configurations of 1C do regularly is not reported, for example another number of handler parameters. In an extension a missing object is a warning if the main configuration has it or is unknown, otherwise an error. Every new rule needs a broken file in `tests/ide/test_object_check.py` and must stay silent on objects created by the IDE.
 
     Monaco revision → reader → didOpen/didChange → versioned publishDiagnostics or negotiated pull
     matching response → Problems and markers → click → module and location
@@ -1049,6 +1057,8 @@ The reader alone selects the XML export and associated metadata directories. Kee
 Expose launch, HTTP debug launch, Designer, configuration and extension transfer, CF and DT, checks and connection settings. Accept only known operations on registered connections with installed binaries. Except for linked external builds, operations are explicit, serialized, never replayed. Require a confirmation identifying the destination and direction for changes to a database. Import XML to a new or empty folder. Surface command failures, including partial completion. Do not block file editing during long jobs. Never apply database changes on load or save.
 
 ### Инкрементальное обновление через ZIP
+
+При добавлении макета в существующую обработку или другой объект передавать XML владельца, описание макета и его содержимое. При изменении существующего макета достаточно его описания и содержимого. VersionIndex сверяет регистрацию у владельца, имя и UUID макета, учитывает отдельную версию содержимого. При наличии подтверждённого снимка эти правки сами по себе не требуют передачи `Configuration.xml` и соседних объектов. Проверить частичный импорт через агента и ZIP, сохранность соседнего макета и модуля, повтор без импорта. Если всё же выбрана полная загрузка, записывать причину в журнал событий до подготовки файлов, чтобы она оставалась доступна после отмены.
 
 При добавлении, переименовании или удалении встроенного реквизита в существующем объекте передавать только изменённый XML владельца. При планировании сверять тип, имя и UUID владельца с индексом. После успешного импорта и применения доверять результату 1С без повторной сверки состава XML. Изменение идентичности владельца, удаление отдельного файла или неподдерживаемое изменение структуры по-прежнему требует полной загрузки.
 
