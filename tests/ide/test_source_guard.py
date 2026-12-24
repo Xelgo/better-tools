@@ -23,6 +23,15 @@ from source_guard import SourceGuard
 from storage import root_key
 
 
+# Reports the project as ready, then ends with an error or waits for the reader.
+WATCHER = """import json, sys
+for project in json.loads(sys.stdin.readline()):
+    print(json.dumps(dict(id=project["id"], ready=True)), flush=True)
+if sys.argv[1:]:
+    sys.exit(int(sys.argv[1]))
+sys.stdin.read()"""
+
+
 class GuardTest(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -336,6 +345,37 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(self.index.accepts(self.rel))
         self.assertTrue(self.index.accepts("Configuration.xml"))
         self.assertEqual(self.index.hashes[self.rel], sha256(b"old").hexdigest())
+
+    def test_blocked_watcher_is_replaced_once(self):
+        fallback = [sys.executable, "-c", WATCHER]
+        silent = [sys.executable, "-c", "raise SystemExit(3)"]
+        for command, reason in (([str(self.folder / "missing")], "missing"), (silent, "Код завершения: 3")):
+            with self.subTest(reason=reason), \
+                    patch("source_guard.watcher_command", side_effect=lambda rust=True: command if rust else fallback):
+                self.logs.clear()
+                self.start()
+                self.assertTrue(self.index.native)
+                self.assertEqual([log[2] for log in self.logs], ["Программа слежения не запустилась, работает запасная"])
+                if command is silent:
+                    self.assertEqual(self.logs[0][3], reason)
+                self.guard.close()
+
+    def test_blocked_fallback_is_not_repeated(self):
+        silent = [[sys.executable, "-c", f"raise SystemExit({code})"] for code in (3, 4)]
+        with patch("source_guard.watcher_command", side_effect=lambda rust=True: silent[not rust]):
+            self.start()
+            self.guard.listener.join(8)
+        self.assertFalse(self.index.native)
+        self.assertEqual([log[3] for log in self.logs], ["Код завершения: 3", "Код завершения: 4"])
+
+    def test_watcher_that_ended_later_is_not_replaced(self):
+        with patch("source_guard.watcher_command",
+                   side_effect=lambda rust=True: [sys.executable, "-c", WATCHER, *(["5"] if rust else [])]):
+            self.start()
+            self.guard.listener.join(8)
+        self.assertFalse(self.index.native)
+        self.assertEqual([log[2:] for log in self.logs],
+                         [("Наблюдение недоступно, включена периодическая сверка", "Код завершения: 5")])
 
     def test_move_subtree_and_recover_missed_history(self):
         with patch("source_guard.watcher_command", return_value=None):

@@ -1,18 +1,20 @@
 //! Keep the behaviour in step with one-c/windows_source_watch.py, the fallback without this program.
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs::{symlink_metadata, OpenOptions};
 use std::io::{self, Write};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 use std::{mem, process, ptr, thread};
-use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, WAIT_TIMEOUT};
 use windows_sys::Win32::Storage::FileSystem::*;
-use windows_sys::Win32::System::IO::{GetOverlappedResultEx, OVERLAPPED};
+use windows_sys::Win32::System::IO::*;
 
 // Without LAST_ACCESS: reading many modules would fill the buffer and cause full scans.
 const NOTIFY: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
@@ -55,7 +57,7 @@ fn send(message: Value) {
     }
 }
 
-fn changes(mut data: &[u8]) -> Result<Vec<(u32, String)>, Box<dyn Error>> {
+fn changes(mut data: &[u8]) -> Result<Vec<(u32, OsString)>, Box<dyn Error>> {
     let mut result = Vec::new();
     while !data.is_empty() {
         let field = |at: usize| {
@@ -71,7 +73,7 @@ fn changes(mut data: &[u8]) -> Result<Vec<(u32, String)>, Box<dyn Error>> {
             .chunks_exact(2)
             .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
             .collect();
-        result.push((action, String::from_utf16(&name)?));
+        result.push((action, OsString::from_wide(&name)));
         if next == 0 {
             break;
         }
@@ -143,10 +145,18 @@ fn observe(
                 return Ok(Some(count as usize));
             }
             let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(WAIT_TIMEOUT as i32) {
-                Ok(None)
-            } else {
-                Err(error)
+            match error.raw_os_error().map(|code| code as u32) {
+                Some(WAIT_TIMEOUT) => Ok(None),
+                // The changes did not fit, the same as no data.
+                Some(ERROR_NOTIFY_ENUM_DIR) => Ok(Some(0)),
+                _ => {
+                    // SAFETY: as above. If only the wait failed, the request is still pending.
+                    unsafe {
+                        CancelIoEx(handle, request);
+                        GetOverlappedResult(handle, request, &mut count, 1);
+                    }
+                    Err(error)
+                }
             }
         };
         let count = 'wait: loop {
@@ -175,7 +185,7 @@ fn observe(
         // SAFETY: the request has completed and filled this many bytes.
         let data = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), count) };
         for (action, name) in changes(data)? {
-            let rel = name.replace('\\', "/");
+            let rel = name.to_string_lossy().replace('\\', "/");
             if rel.split('/').any(|part| part.starts_with('.'))
                 || external && rel != descriptor && !rel.starts_with(&*nested)
                 || batch.overflow
@@ -189,7 +199,8 @@ fn observe(
                 continue;
             }
             batch.paths.insert(rel);
-            batch.overflow = batch.paths.len() > 1024;
+            // A name with a broken surrogate pair cannot be sent, so the reader scans the project.
+            batch.overflow = name.to_str().is_none() || batch.paths.len() > 1024;
         }
         if batch.deadline.is_none() && (batch.overflow || !batch.paths.is_empty()) {
             batch.deadline = Some(Instant::now() + Duration::from_millis(120));
@@ -200,12 +211,17 @@ fn observe(
 /// Returns when stdin is closed. The process then ends together with its threads.
 pub fn run() -> Result<(), Box<dyn Error>> {
     let mut lines = io::stdin().lines();
-    let projects: Vec<Value> = serde_json::from_str(&lines.next().ok_or("No projects")??)?;
+    // Raw values: a path with a broken surrogate pair fails only its own project.
+    let projects: Vec<HashMap<String, Box<RawValue>>> =
+        serde_json::from_str(&lines.next().ok_or("No projects")??)?;
     let mut queues = HashMap::new();
     for project in projects {
-        let text = |key: &str| project[key].as_str().ok_or("Incomplete project");
-        let id = text("id")?.to_owned();
-        let root = PathBuf::from(text("path")?);
+        let text = |key: &str| serde_json::from_str::<String>(project[key].get());
+        let id = text("id")?;
+        let Ok(root) = text("path").map(PathBuf::from) else {
+            send(json!({"id": id, "failed": true}));
+            continue;
+        };
         let external = text("kind")? == "external";
         let (sender, barriers) = channel();
         queues.insert(id.clone(), sender);

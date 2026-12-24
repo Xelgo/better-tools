@@ -39,6 +39,7 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(source_guard.watcher_command()[-1], str(PYTHON_WATCH))
                 program.touch()
                 self.assertEqual(source_guard.watcher_command(), [str(program)])
+                self.assertEqual(source_guard.watcher_command(rust=False)[-1], str(PYTHON_WATCH))
                 with patch.dict(os.environ, BT_DISABLE_RUST="1"):
                     self.assertEqual(source_guard.watcher_command()[-1], str(PYTHON_WATCH))
 
@@ -126,6 +127,11 @@ class Scenario:
 
     def test_files(self):
         self.check_files(self.start(), self.root)
+
+    def test_changes_are_sent_without_a_barrier(self):
+        watcher = self.start()
+        (self.root / "Module.bsl").touch()
+        self.assertEqual(watcher.next(), dict(id="main", paths=["Module.bsl"]))
 
     def test_network_path(self):
         """The administrative share goes through the SMB client like any other network folder."""
@@ -219,12 +225,31 @@ class PythonWatchTest(Scenario, unittest.TestCase):
     command = [sys.executable, "-I", "-S", "-X", "utf8", str(PYTHON_WATCH)]
 
 
-@unittest.skipUnless(sys.platform == "win32" and SOURCE_WATCH.is_file(), "Needs ide-core/build.py on Windows")
+# In CI a missing program is an error, not a reason to skip.
+@unittest.skipUnless(sys.platform == "win32" and (SOURCE_WATCH.is_file() or os.getenv("CI")),
+                     "Needs ide-core/build.py on Windows")
 class RustWatchTest(Scenario, unittest.TestCase):
     command = [str(SOURCE_WATCH)]
 
     def test_needs_no_visual_c_runtime(self):
         self.assertNotIn(b"VCRUNTIME", SOURCE_WATCH.read_bytes().upper())
+
+    def test_broken_name_requires_a_scan(self):
+        watcher = self.start()
+        (self.root / ".git").mkdir()
+        (self.root / ".git/\ud800").touch()
+        self.assertEqual(watcher.changes(), set())
+        (self.root / "\ud800.bsl").touch()
+        self.assertIsNone(watcher.changes())
+        (self.root / "Module.bsl").touch()
+        self.assertEqual(watcher.changes(), {"Module.bsl"})
+
+    def test_broken_project_path_does_not_stop_others(self):
+        watcher = self.start(describe(self.folder / "\ud800", "broken"), describe(self.root))
+        self.assertEqual(watcher.next(), dict(id="broken", failed=True))
+        self.assertEqual(watcher.next(), dict(id="main", ready=True))
+        (self.root / "Module.bsl").touch()
+        self.assertEqual(watcher.changes(), {"Module.bsl"})
 
 
 if __name__ == "__main__":

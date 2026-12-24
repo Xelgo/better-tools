@@ -47,8 +47,8 @@ Cargo и rustc собирают артефакты в рабочей облас�
 `BT_DISABLE_RUST=1` доступны Python и JS. Сборка дистрибутива требует обе цели.
 
 В Windows туда же попадает `bt_source_watch.exe`, программа слежения за файлами проекта.
-Без неё работает прежний `windows_source_watch.py` с тем же протоколом. Обе версии
-проверяет `tests/ide/test_windows_watch.py`.
+Если её нет или Windows не даёт ей запуститься, работает прежний `windows_source_watch.py`
+с тем же протоколом. Обе версии проверяет `tests/ide/test_windows_watch.py`.
 
 ## Локальные замеры на Windows x64
 
