@@ -1144,6 +1144,7 @@
         <button id="queryRevert" hidden title="Отменить последнее изменение текста (Ctrl+Z)">Вернуть прежний текст</button>
         <button id="queryFormat" title="Расставить отступы и переносы строк">Форматировать</button>
         <button id="queryVerify" title="Найти ошибки в тексте запроса">Проверить</button>
+        <button id="queryScheme" hidden title="Показать запросы пакета и временные таблицы">Схема пакета</button>
         <button id="queryParse" hidden>Разобрать текст</button>
         <button id="queryExpand" data-icon="maximize-2" title="Развернуть или свернуть текст запроса"></button>
       </div>
@@ -1155,6 +1156,11 @@
         <button id="queryApply">ОК</button><button id="queryCancel">Отмена</button><button id="queryHelp">Справка</button>
       </div>
       <dialog id="querySub"></dialog>
+      <dialog id="querySchemeDialog" aria-labelledby="querySchemeTitle">
+        <div class="qbar"><strong id="querySchemeTitle">Схема пакета</strong><div class="fill"></div>
+          <button id="querySchemeClose" data-icon="x" title="Закрыть" aria-label="Закрыть схему"></button></div>
+        <div id="querySchemeArea" class="qscheme"></div>
+      </dialog>
     </dialog>
     <dialog id="attributeReview" aria-labelledby="attributeHeading">
       <header><b id="attributeHeading">Удаление реквизита</b><button id="attributeClose" title="Закрыть" data-icon="x"></button></header>
@@ -1216,6 +1222,7 @@
     <script src="dcs/query-core.js"></script>
     <script src="queryModel.js"></script>
     <script src="queryCheck.js"></script>
+    <script src="queryBatch.js"></script>
     <script src="querySyntax.js"></script>
     <script src="queryCompletion.js"></script>
     <script src="queryHints.js"></script>

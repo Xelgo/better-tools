@@ -2,7 +2,10 @@
 mod app;
 mod apps;
 mod catalog;
+mod curl;
+mod github;
 mod package;
+mod proxy;
 mod python;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -108,11 +111,12 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py, no window.
 /// Only `python` and `launch` do not exist there.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
+    let mut form = Value::Null;
     if args.last().is_some_and(|a| a == "--stdin") {
         args.pop();
-        // Only the network commands use this input, and they are still in Python.
-        serde_json::from_reader::<_, Value>(io::stdin())?;
+        form = serde_json::from_reader(io::stdin())?;
     }
+    let session = form["session"].as_str().unwrap_or("");
     let home = profile()?.join("one-c");
     let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
     let changes = matches!(args.first(), Some(&("install" | "remove" | "directory")));
@@ -120,11 +124,17 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
-        ["catalog", folder] => apps::catalog(Path::new(folder)),
-        ["install", folder, kind, version, digest] => {
-            apps::install(&home, Path::new(folder), &[kind, version, digest])
-        }
+        ["catalog", folder] => app::download(&args, &form, || {
+            apps::catalog(&apps::Source::new(&home, folder, session)?)
+        }),
+        ["install", folder, kind, version, digest] => app::download(&args, &form, || {
+            let source = apps::Source::new(&home, folder, session)?;
+            apps::install(&home, &source, &[kind, version, digest])
+        }),
         ["remove", version] => apps::remove(&home, version),
+        ["proxy"] => Ok(proxy::show(&home, session)),
+        ["proxySave"] => proxy::save(&home, &form, session),
+        ["proxyTest"] => app::download(&args, &form, || proxy::test(&home, &form, session)),
         ["python", folder] => Ok(python::status(Path::new(folder))),
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         _ => bail!("Неизвестная команда."),

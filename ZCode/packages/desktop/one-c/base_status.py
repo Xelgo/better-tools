@@ -390,6 +390,7 @@ class BaseStatus:
         if not saved or saved.source != source:
             update = Update(self.workspace, dict(app, updates=[project["id"]]), state["projects"],
                             {"command": "update"})
+            update.adopt(*update.projects, hashes)
             previous, saved = saved, Snapshot(source, update, Path(project["path"]))
             if previous and previous.uuid == saved.uuid:
                 saved.stamp, saved.files = previous.stamp, previous.files

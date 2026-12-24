@@ -340,20 +340,23 @@ class Incremental(unittest.TestCase):
 
     def test_move_project_and_switch_engine(self):
         first = self.sync_fixture()
+        switched = Update(self.workspace, self.app, self.projects, {"command": "update", "engine": "designer"})
+        self.assertEqual(first.state_file(""), switched.state_file(""))
+        with patch("infobase_sync.generation_id", return_value="a" * 40), patch("infobase_sync.export") as export:
+            self.assertIsNone(switched.before(self.folder, switched.base, self.activity))
+            self.assertEqual(switched.prepare([("", self.root)], self.folder, self.activity), [])
+            export.assert_not_called()
         other = copytree(self.root, self.folder / "clone")
         self.workspace.index = self.workspace.index.with_name("clone.json")
         self.workspace.file = other / "workspace.json"
         app = dict(self.app, id="new", owner="clone", updates=["clone"])
         project = dict(self.projects[0], id="clone", path=str(other))
         second = Update(self.workspace, app, [project], {"command": "update", "engine": "designer"})
-        self.assertEqual(first.state_file(""), second.state_file(""))
-        self.assertNotEqual(first.state_file(""), second.state_file("Пример"))
-        with patch("infobase_sync.generation_id", return_value="a" * 40), patch("infobase_sync.export") as export:
-            self.assertIsNone(second.before(self.folder, second.base, self.activity))
-            self.assertEqual(second.prepare([("", other)], self.folder, self.activity), [])
-            export.assert_not_called()
-        (other / "Configuration.xml").write_text('<MetaDataObject><Configuration uuid="other"/></MetaDataObject>')
+        # У другого приложения и другого проекта свой снимок, даже если база та же.
+        self.assertNotEqual(first.state_file(""), second.state_file(""))
         self.assertEqual(second.saved(""), {})
+        (self.root / "Configuration.xml").write_text('<MetaDataObject><Configuration uuid="other"/></MetaDataObject>')
+        self.assertEqual(switched.saved(""), {})
 
     def test_import_checks_each_generation_before_accepting_sources(self):
         args = self.folder, self.app["base"], "Расширение", self.activity
