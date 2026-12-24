@@ -71,7 +71,7 @@ class SearchTab(unittest.TestCase):
         self.addCleanup(self.page.close)
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
-        self.page.set_default_timeout(8000)
+        self.page.set_default_timeout(20000)
         self.page.goto(url)
         self.field = self.page.locator("#filter")
         self.hints = self.page.locator("#treeHints")

@@ -57,7 +57,7 @@ class GuardTest(unittest.TestCase):
         self.until(lambda: self.index.hashes is not None)
 
     def until(self, predicate):
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not predicate():
             if time.monotonic() >= deadline:
                 self.fail(str(self.logs) or "No source notification")

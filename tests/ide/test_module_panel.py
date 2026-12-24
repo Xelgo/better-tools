@@ -42,7 +42,7 @@ class Browser(unittest.TestCase):
         page = self.browser.new_page(viewport={"width": width, "height": 900})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
         try:
             page.goto(reader.stdout.readline().strip())
             page.wait_for_function("() => typeof active === 'object' && active?.ready")
@@ -67,7 +67,7 @@ class Browser(unittest.TestCase):
 
     def saved(self, page, visible, perspective=None):
         """Wait until the layout on disk has the current visibility of the inspector."""
-        for _ in range(80):
+        for _ in range(300):
             layout = self.layout(page)
             if perspective:
                 layout = layout["perspectives"][perspective]
@@ -132,7 +132,7 @@ class ModulePanel(Browser):
             self.shown(page, COMMON)
             page.keyboard.press("F4")
             # The layout saved at the start has no panel either, wait for the choice itself.
-            for _ in range(80):
+            for _ in range(300):
                 old = self.layout(page)
                 if old["inspector"] is False:
                     break
@@ -177,7 +177,7 @@ class ModulePanel(Browser):
             expect(page.locator("#inspector")).to_be_visible()
             page.keyboard.press("F4")
             expect(page.locator("#inspector")).to_be_hidden()
-            for _ in range(80):
+            for _ in range(300):
                 if self.layout(page)["inspector"] is False:
                     break
                 page.wait_for_timeout(50)

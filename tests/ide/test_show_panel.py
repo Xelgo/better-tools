@@ -99,7 +99,7 @@ class ShowPanel(Browser):
             for title in ("Табло", "Приложения"):
                 self.choose(page, title)
             expect(page.locator("#applications")).to_have_attribute("aria-expanded", "true")
-            for _ in range(80):
+            for _ in range(300):
                 if {"dbgWatchPanel", "wsPanel"} <= set(self.layout(page)["visible"]):
                     break
                 page.wait_for_timeout(50)

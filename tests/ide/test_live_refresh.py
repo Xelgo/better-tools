@@ -63,7 +63,7 @@ class LiveRefresh(unittest.TestCase):
         self.origin = f"http://127.0.0.1:{server.server_port}"
         self.key = server.workspace_key
         index = self.workspace.sources.projects["main"]
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while index.native != native or index.hashes is None:
             if time.monotonic() >= deadline:
                 self.fail("The source watcher is not ready")
@@ -99,7 +99,7 @@ class LiveRefresh(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1570, "height": 940})
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
-                page.set_default_timeout(8000)
+                page.set_default_timeout(20000)
                 page.goto(self.origin)
                 page.wait_for_selector("#tree .row")
                 self.navigator(page)

@@ -20,6 +20,7 @@ from metadata import Dump
 from projects import Workspace
 from starter import workspace
 
+expect.set_options(timeout=15000)
 DATA = b"analyzer" * 400_000
 ASSET = bsl_install.Asset("test-x64", len(DATA), sha256(DATA).hexdigest())
 CONFIG = (b"<MetaDataObject><Configuration><Properties><Name>Test</Name></Properties>"

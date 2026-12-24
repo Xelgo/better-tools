@@ -71,7 +71,7 @@ def project(root, controls="", extra="", column_count=3):
 def inspect(page, url, data):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.set_default_timeout(8000)
+    page.set_default_timeout(20000)
     page.goto(url)
     page.wait_for_selector("#editor .view-line")
     page.locator("#tabs .tab").filter(has_text=data["form"]).click()

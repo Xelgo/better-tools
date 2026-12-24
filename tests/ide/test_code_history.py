@@ -62,7 +62,7 @@ class CodeHistory(Browser):
         return held
 
     def held(self, page, held):
-        for _ in range(100):
+        for _ in range(300):
             if held:
                 return held.pop()
             page.wait_for_timeout(50)

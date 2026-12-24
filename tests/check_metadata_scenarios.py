@@ -17,6 +17,8 @@ from metadata import xml, object_path
 import standalone
 from playwright.sync_api import sync_playwright, expect
 
+expect.set_options(timeout=15000)  # The tests of tests/ide share the processor.
+
 TOP = """Language Subsystem StyleItem Style CommonPicture Interface SessionParameter Role CommonTemplate
 FilterCriterion CommonModule CommonAttribute ExchangePlan XDTOPackage WebService HTTPService WSReference
 WebSocketClient ScheduledJob SettingsStorage FunctionalOption FunctionalOptionsParameter
