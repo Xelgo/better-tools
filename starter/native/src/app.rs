@@ -1,5 +1,6 @@
 use crate::{
     apps::{self, Source},
+    areas,
     catalog::{self, directory, Catalog},
     curl, proxy, python,
 };
@@ -162,9 +163,6 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
     );
     Ok(serde_json::from_str(&result?)?)
 }
-fn packages(args: &[&str]) -> Result<Value> {
-    helper("starter/packages.py", args, &Value::Null, &|_| ())
-}
 /// Without curl Python still downloads, but not through a proxy that the user has entered.
 /// The second argument is a folder with packages, it needs no download.
 pub fn download(
@@ -177,9 +175,6 @@ pub fn download(
         return helper("starter/packages.py", args, input, &|_| ());
     }
     native()
-}
-fn workspace(args: &[&str]) -> Result<Value> {
-    helper("starter/workspace.py", args, &Value::Null, &|_| ())
 }
 
 pub struct App {
@@ -255,6 +250,22 @@ impl App {
             Some(exe) => Ok(exe.parent().context("Не найден каталог IDE")?.into()),
             None => base(),
         }
+    }
+    /// The adapter for MCP clients is in the IDE that opens this workspace.
+    pub fn config(&mut self, root: &Path) -> Result<Value> {
+        self.apps = apps::list(&self.cat.home)?;
+        let row = self.cat.index(root).map(|i| self.cat.entries[i].clone());
+        let exe = self.ide(&row.unwrap_or_default());
+        let exe = exe.context("Сначала установите IDE.")?;
+        let script =
+            exe.parent()
+                .context("Не найден каталог IDE")?
+                .join(if cfg!(target_os = "macos") {
+                    "../Resources/app/one-c/mcp.mjs"
+                } else {
+                    "resources/app/one-c/mcp.mjs"
+                });
+        areas::config(&self.cat.home, root, &dunce::canonicalize(script)?)
     }
     pub fn launch(&mut self, p: &Path) -> Result<Value> {
         let root = directory(p)?;
@@ -408,20 +419,21 @@ impl App {
                         && !name.ends_with('.'),
                     "Укажите допустимое имя новой папки."
                 );
-                let dir = directory(Path::new(text(&d["parent"]).trim()))?.join(name);
-                let mut args = vec![
-                    "create",
-                    dir.to_str().context("Некорректный путь")?,
-                    "--hash-threads",
-                    text(&d["hashThreads"]),
-                ];
+                let parent = directory(Path::new(text(&d["parent"]).trim()))?;
+                let dir = parent.join(name);
+                // `directory` would give the IDE such a path with the prefix `\\?\` and so another key.
+                ensure!(
+                    dunce::simplified(&parent.canonicalize()?.join(name)) == dir,
+                    "Имя зарезервировано в Windows, или путь к папке длиннее 256 знаков. Измените название или место."
+                );
+                let mut args = vec!["--hash-threads", text(&d["hashThreads"])];
                 if !text(&d["port"]).is_empty() {
                     args.extend(["--port", text(&d["port"])]);
                 }
                 if d["enabled"] == false {
                     args.push("--disable");
                 }
-                workspace(&args)?;
+                areas::create(&self.cat.home, &dir, &areas::Options::parse(&args)?)?;
                 self.cat.add(&dir, version)?;
                 return Ok(self.list(Some(&dir)));
             }
@@ -430,18 +442,22 @@ impl App {
                 match action {
                     "launch" => return self.launch(path),
                     "readSettings" => {
-                        return Ok(json!({"settings":workspace(&["settings",root])?}))
+                        let options = areas::Options::default();
+                        let settings = areas::settings(&self.cat.home, path, &options)?;
+                        return Ok(json!({"settings":settings}));
                     }
-                    "analyzer" => return Ok(json!({"analyzer":workspace(&["analyzer",root])?})),
+                    "analyzer" => {
+                        let args = ["analyzer", root];
+                        let status = helper("starter/workspace.py", &args, &Value::Null, report)?;
+                        return Ok(json!({"analyzer":status}));
+                    }
                     "analyzerInstall" => {
                         let args = ["analyzer", root, "--install"];
                         let status = helper("starter/workspace.py", &args, &session, report)?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {
-                        workspace(&[
-                            "settings",
-                            root,
+                        let options = areas::Options::parse(&[
                             "--port",
                             text(&d["port"]),
                             if d["enabled"] == true {
@@ -452,6 +468,7 @@ impl App {
                             "--hash-threads",
                             text(&d["hashThreads"]),
                         ])?;
+                        areas::settings(&self.cat.home, path, &options)?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);
                         next[index]["pinned"] = json!(d["pinned"] == true);
@@ -460,18 +477,7 @@ impl App {
                         return Ok(self.list(Some(path)));
                     }
                     "copyMcp" => {
-                        self.apps = apps::list(&self.cat.home)?;
-                        let exe = self
-                            .ide(&self.cat.entries[index])
-                            .context("Сначала установите IDE.")?;
-                        let mut config = workspace(&["config", root])?;
-                        let script = if cfg!(target_os = "macos") {
-                            "../Resources/app/one-c/mcp.mjs"
-                        } else {
-                            "resources/app/one-c/mcp.mjs"
-                        };
-                        config["mcpServers"]["better-tools"]["args"][0] =
-                            json!(dunce::canonicalize(exe.parent().unwrap().join(script))?);
+                        let config = self.config(path)?;
                         let mut cb = arboard::Clipboard::new()?;
                         cb.set_text(serde_json::to_string_pretty(&config)?)?;
                         self.clipboard = Some(cb);
@@ -489,17 +495,20 @@ impl App {
                         return Ok(json!({}));
                     }
                     "remove" => {
+                        let mut area = String::new();
                         if d["deleteFolder"] == true {
-                            // Without Python the settings would outlive the folder, so check it first.
-                            packages(&["list"])?;
+                            // Otherwise the settings could outlive the folder, or the path without
+                            // its folder could give another key.
+                            areas::check(&self.cat.home)?;
+                            area = areas::key(&areas::resolve(path)?)?;
                         }
                         let mut next = self.cat.entries.clone();
                         next.remove(index);
                         let home = self.cat.home.clone();
                         self.cat.save(next, || {
                             if d["deleteFolder"] == true {
-                                catalog::delete(path, &home, &self.apps)?;
-                                workspace(&["settings", root, "--forget"])?;
+                                catalog::delete(path, &area, &home, &self.apps)?;
+                                areas::forget(&home, &area)?;
                             }
                             Ok(())
                         })?;
@@ -557,10 +566,117 @@ mod tests {
         assert_eq!(local["info"]["releases"], json!([]));
         let error = run("uninstall", json!({"version":"1.2.3"})).unwrap_err();
         assert!(error.to_string().contains("не установлена"), "{error}");
-        assert!(run("remove", json!({"path":root,"deleteFolder":true})).is_err());
-        assert!(root.is_dir());
         run("remove", json!({"path":root})).unwrap();
         assert!(App::new(home).unwrap().cat.entries.is_empty());
+    }
+    #[test]
+    fn workspace_from_first_to_last_day() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let root = home.join("ΑΣ");
+        let mut app = App::new(home.clone()).unwrap();
+        let mut run = |action, data| app.run(action, &data, &|_| ());
+        let mut form = json!({"name":"ΑΣ","parent":home,"hashThreads":"33","port":""});
+        let error = run("create", form.clone()).unwrap_err().to_string();
+        assert!(error.contains("от 1 до 32") && !root.exists(), "{error}");
+        form["hashThreads"] = json!("4");
+        run("create", form).unwrap();
+        let mut read = |action, data| run(action, data).unwrap()["settings"].clone();
+        let saved = read("readSettings", json!({"path":root}));
+        assert_eq!(
+            (&saved["hashThreads"], &saved["enabled"]),
+            (&json!(4), &json!(true))
+        );
+        let port = saved["port"].to_string();
+        let form = json!({"path":root,"name":"Имя","port":port,"hashThreads":"5","enabled":false});
+        read("settings", form);
+        let changed = read("readSettings", json!({"path":root}));
+        assert_eq!(changed["port"], saved["port"]);
+        assert_eq!(
+            (&changed["hashThreads"], &changed["enabled"]),
+            (&json!(5), &json!(false))
+        );
+
+        let index = home
+            .join("workspaces")
+            .join(areas::key(&root).unwrap() + ".json");
+        std::fs::create_dir(index.parent().unwrap()).unwrap();
+        std::fs::write(&index, "{}").unwrap();
+        let db = rusqlite::Connection::open(home.join("workspace-mcp.sqlite3")).unwrap();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let removal = json!({"path":root,"deleteFolder":true});
+        let error = run("remove", removal.clone()).unwrap_err().to_string();
+        assert!(
+            error.contains("заняты другой программой") && root.is_dir(),
+            "{error}"
+        );
+        db.execute_batch("ROLLBACK").unwrap();
+        run("remove", removal).unwrap();
+        assert!(!root.exists() && !index.exists());
+        for table in ["settings", "hash_settings"] {
+            let count = format!("SELECT count(*) FROM {table}");
+            let count: i64 = db.query_row(&count, [], |row| row.get(0)).unwrap();
+            assert_eq!(count, 0);
+        }
+    }
+    #[test]
+    fn removal_continues_after_a_failure() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let disk = home.join("Диск");
+        let root = disk.join("Область");
+        std::fs::create_dir(&disk).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        let mut run = |action, data| app.run(action, &data, &|_| ());
+        let form = json!({"name":"Область","parent":disk,"hashThreads":"4","port":""});
+        run("create", form).unwrap();
+        let db = rusqlite::Connection::open(home.join("workspace-mcp.sqlite3")).unwrap();
+        let rows = || -> i64 {
+            let count =
+                "SELECT (SELECT count(*) FROM settings) + (SELECT count(*) FROM hash_settings)";
+            db.query_row(count, [], |row| row.get(0)).unwrap()
+        };
+        db.execute_batch(
+            "CREATE TRIGGER busy BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'busy'); END",
+        )
+        .unwrap();
+        let removal = json!({"path":root,"deleteFolder":true});
+        run("remove", removal.clone()).unwrap_err();
+        assert!(!root.exists() && rows() == 2);
+        db.execute_batch("DROP TRIGGER busy").unwrap();
+        // The disk is not connected: the folder may still be there.
+        std::fs::rename(&disk, home.join("Другой")).unwrap();
+        let error = run("remove", removal.clone()).unwrap_err().to_string();
+        assert!(error.contains("Папка недоступна") && rows() == 2, "{error}");
+        std::fs::rename(home.join("Другой"), &disk).unwrap();
+        run("remove", removal).unwrap();
+        assert_eq!(rows(), 0);
+        assert!(App::new(home).unwrap().cat.entries.is_empty());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn every_new_folder_has_one_path() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let size = home.to_str().unwrap().chars().count();
+        // The path of this folder has 200 characters.
+        let parent = home.join("a".repeat(199 - size));
+        std::fs::create_dir(&parent).unwrap();
+        let mut app = App::new(home).unwrap();
+        let mut create = |name: &str| {
+            let form = json!({"name":name,"parent":parent,"hashThreads":"4","port":""});
+            app.run("create", &form, &|_| ())
+        };
+        for name in ["CON", "aux.1", &"я".repeat(56)] {
+            let error = create(name).unwrap_err().to_string();
+            assert!(error.contains("длиннее 256 знаков"), "{error}");
+        }
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 0);
+        let name = "я".repeat(55);
+        create(&name).unwrap();
+        let root = parent.join(name);
+        assert_eq!(root.to_str().unwrap().chars().count(), 256);
+        assert_eq!(directory(&root).unwrap(), root);
     }
     #[test]
     fn progress_and_result() {
