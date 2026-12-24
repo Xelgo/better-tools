@@ -186,6 +186,9 @@ async function check(tmp) {
     assert.ok(await debug("Конфигурации запуска…"));
     await page.waitForSelector("#profileAdd");
     await page.click("#wsCancel");
+    assert.ok(await debug("Остановка по ошибке…"));
+    await page.waitForSelector("#dbgRuleAdd");
+    await page.click("#wsCancel");
     assert.ok(await debug("Настройки отладки…"));
     await page.waitForSelector("#dbgErrors");
     await page.click("#wsCancel");

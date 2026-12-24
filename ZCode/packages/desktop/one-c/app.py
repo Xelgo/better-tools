@@ -49,6 +49,7 @@ import tree_edits
 import tree_properties
 import subscriptions
 import standalone
+import stop_rules
 from projects import Workspace, qualify
 from sources import configuration_descriptor
 from storage import (checked, project_data, publication_dir, publish_new, remember_source, root_key, temporary_directory,
@@ -600,7 +601,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/pins':
             return read_pins(workspace)
         if path=='/api/breakpoints':
-            return breakpoints.load(workspace)
+            return dict(breakpoints.load(workspace), **stop_rules.load(workspace))
         if path=='/api/ide-settings':
             return ide_settings.load(workspace)
         if path=='/api/layout':
@@ -705,6 +706,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 session = workspace.platform.debug_session
                 if not session or session.done.is_set():
+                    if body.get('op') == 'configure' and not body.get('session'):
+                        self.reply(stop_rules.configure(workspace, None, body))
+                        return
                     if body.get('op') != 'state':
                         raise ValueError('Нет подключения к серверу отладки')
                     self.reply({})
@@ -714,7 +718,10 @@ class Handler(BaseHTTPRequestHandler):
                         if body.get('op') == 'points' and breakpoints.stale(workspace, body.get('page'), body.get('revision')):
                             # The page sends its points again with the change it has not seen.
                             body['op'] = 'state'
-                        result = session.command(body)
+                        if body.get('op') == 'configure':
+                            result = stop_rules.configure(workspace, session, body)
+                        else:
+                            result = session.command(body)
                     self.reply(result)
                 return
             if self.path == '/api/events':

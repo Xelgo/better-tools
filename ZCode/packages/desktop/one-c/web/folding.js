@@ -1,0 +1,174 @@
+// Folding of BSL modules: the blocks are found by the keywords, the indent of the lines does not matter.
+window.codeFolding = (() => {
+  // A shorter comment, such as a title between two lines of slashes, is not folded.
+  const longComment = 5;
+  const keywords = new Map();
+  for (const [kind, open, mid, close] of [
+    ["method", "Процедура Функция Procedure Function", "", "КонецПроцедуры КонецФункции EndProcedure EndFunction"],
+    ["if", "Если If", "ИначеЕсли Иначе ElsIf Else", "КонецЕсли EndIf"],
+    ["loop", "Для Пока For While", "", "КонецЦикла EndDo"],
+    ["try", "Попытка Try", "Исключение Except", "КонецПопытки EndTry"],
+    ["#region", "#Область #Region", "", "#КонецОбласти #EndRegion"],
+    ["#if", "#Если #If", "#ИначеЕсли #Иначе #ElsIf #Else", "#КонецЕсли #EndIf"],
+  ]) {
+    for (const [role, list] of Object.entries({ open, mid, close })) {
+      for (const word of list.toLowerCase().split(" ").filter(Boolean)) keywords.set(word, { kind, role });
+    }
+  }
+  // Strings (a line of a long string starts with "|"), comments, words after a dot, words and brackets.
+  const token = /["|][^"]*("?)|\/\/.*|\.\s*[\w\u0400-\u04ff]+|[\w\u0400-\u04ff]+|[();]/g;
+  const directive = /^#\s*([\w\u0400-\u04ff]+)/;
+
+  /** Finds the blocks: the last hidden line by the first line, and the first line by a closing line that stays visible. */
+  function find(lines) {
+    const ends = new Map(), closers = new Map();
+    // One fold can start on a line, the outer block wins.
+    const add = (start, end) => {
+      if (end > Math.max(start, ends.get(start) || 0)) ends.set(start, end);
+    };
+    const close = (start, line) => {
+      add(start, line - 1);
+      if (!closers.has(line)) closers.set(line, start);
+    };
+    // Regions and preprocessor conditions may hold parts of the code blocks, so they are counted apart.
+    const code = [], directives = [];
+    function block(stack, { kind, role }, line) {
+      if (role === "open") {
+        // Methods are not nested: a method without its end does not take the next one.
+        if (kind === "method") stack.length = 0;
+        stack.push({ kind, line, branch: line });
+        return;
+      }
+      const index = stack.findLastIndex(item => item.kind === kind);
+      // A closing word without its block means nothing.
+      if (index < 0) return;
+      // The blocks inside have no end of their own, they are dropped.
+      const [item] = stack.splice(index);
+      if (kind === "#region") {
+        add(item.line, line);
+        return;
+      }
+      // The first branch starts on the line of the whole block and has no fold of its own.
+      if (item.branch !== item.line) add(item.branch, line - 1);
+      if (role === "close") close(item.line, line);
+      else stack.push({ ...item, branch: line });
+    }
+    let comment = 0, // The first line of the comment.
+      string = 0, // The line where the string over several lines starts.
+      call = 0, depth = 0; // The line of the outer bracket and the number of open brackets.
+    lines.forEach((source, index) => {
+      const line = index + 1, text = source.trimStart();
+      if (text.startsWith("//")) {
+        comment ||= line;
+        if (line - comment + 1 >= longComment) add(comment, line);
+        return;
+      }
+      comment = 0;
+      if (!text) return;
+      if (text[0] === "#") {
+        const keyword = keywords.get("#" + directive.exec(text)?.[1].toLowerCase());
+        if (keyword) block(directives, keyword, line);
+        return;
+      }
+      if (text[0] !== "|") string = 0;
+      else if (string) add(string, line);
+      let open = false;
+      token.lastIndex = 0;
+      for (let match; (match = token.exec(text));) {
+        const word = match[0], first = word[0];
+        if (first === '"' || first === "|") open = !match[1];
+        else if (first === "(") {
+          if (!depth++) call = line;
+        } else if (first === ")") {
+          if (!depth || --depth || line === call) continue;
+          if (match.index) add(call, line);
+          else close(call, line);
+        } else if (first === ";") depth = 0;
+        else if (first !== "/" && first !== ".") {
+          const keyword = keywords.get(word.toLowerCase());
+          if (!keyword) continue;
+          // A bracket that was not closed ends at the next statement.
+          depth = 0;
+          block(code, keyword, line);
+        }
+      }
+      string = open ? string || line : 0;
+    });
+    return { ends, closers };
+  }
+
+  // The provider and the commands share the blocks of one version of the text.
+  const found = new WeakMap();
+  function blocks(model) {
+    const version = model.getVersionId();
+    let result = found.get(model);
+    if (result?.version !== version) {
+      result = { version, ...find(model.getLinesContent()) };
+      found.set(model, result);
+    }
+    return result;
+  }
+  const ranges = model => [...blocks(model).ends].map(([start, end]) => ({ start, end }));
+
+  /** The line for the folding commands of the editor, counted from zero as they expect. */
+  function commandLine(model, line) {
+    const { ends, closers } = blocks(model);
+    // The closing line stays visible below the fold, but the cursor there means this block.
+    return (ends.has(line) ? line : closers.get(line) ?? line) - 1;
+  }
+
+  function install(editor) {
+    // The same keys as the editor has for these commands.
+    const bracket = monaco.KeyMod.CtrlCmd | (/Mac/.test(navigator.platform) ? monaco.KeyMod.Alt : monaco.KeyMod.Shift);
+    for (const [id, label, key] of [["fold", "Свернуть блок под курсором", monaco.KeyCode.BracketLeft],
+      ["unfold", "Развернуть блок под курсором", monaco.KeyCode.BracketRight]]) {
+      editor.addAction({
+        id: "one-c." + id, label, keybindings: [bracket | key], keybindingContext: "editorTextFocus",
+        run: () => editor.getAction("editor." + id).run({
+          selectionLines: editor.getSelections().map(s => commandLine(editor.getModel(), s.startLineNumber)),
+        }),
+      });
+    }
+    const contextMenu = editor.getContribution("editor.contrib.contextmenu");
+    // The public API has no submenu, so the items go to the menu registry of the pinned Monaco.
+    require(["vs/platform/actions/common/actions", "vs/platform/contextkey/common/contextkey"],
+      ({ MenuRegistry, MenuId }, { ContextKeyExpr }) => {
+        const submenu = new MenuId("OneCFolding");
+        MenuRegistry.appendMenuItem(MenuId.EditorContext, {
+          submenu, title: "Сворачивание", group: "2_folding",
+          // Only modules of this editor, the menu registry is common to all editors of the page.
+          when: ContextKeyExpr.and(ContextKeyExpr.equals("editorId", editor.getId()),
+            ContextKeyExpr.equals("editorLangId", "bsl")),
+        });
+        const items = [
+          [editor.getAction("one-c.fold").id, "Свернуть", "fold", "1_block"],
+          [editor.getAction("one-c.unfold").id, "Развернуть", "unfold", "1_block"],
+          ["editor.foldAll", "Свернуть всё", "foldAll", "2_all"],
+          ["editor.unfoldAll", "Развернуть всё", "unfoldAll", "2_all"],
+        ];
+        items.forEach(([id, title, , group], order) =>
+          MenuRegistry.appendMenuItem(submenu, { command: { id, title }, group, order }));
+        const settings = new Map(items.map(([id, , setting]) => [id, setting]));
+        const monacoKey = contextMenu._keybindingFor.bind(contextMenu);
+        // The keys of the IDE settings are handled by the page, the menu of Monaco does not know them.
+        contextMenu._keybindingFor = action => {
+          if (!settings.has(action.id)) return monacoKey(action);
+          // The Russian texts of Monaco write the modifiers in capitals, the IDE does not.
+          const label = ideSettings.hint(settings.get(action.id)) ||
+            monacoKey(action)?.getLabel().replace(/CTRL|SHIFT|ALT/g, name => name[0] + name.slice(1).toLowerCase());
+          return label && { getLabel: () => label };
+        };
+      });
+    // Monaco opens no menu on the line numbers.
+    editor.onContextMenu(({ target, event }) => {
+      const { GUTTER_LINE_NUMBERS, GUTTER_LINE_DECORATIONS } = monaco.editor.MouseTargetType;
+      if (![GUTTER_LINE_NUMBERS, GUTTER_LINE_DECORATIONS].includes(target.type) ||
+          editor.getModel()?.getLanguageId() !== "bsl") return;
+      if (!editor.getSelections().some(s => s.containsPosition(target.position))) editor.setPosition(target.position);
+      editor.focus();
+      contextMenu.showContextMenu(event);
+    });
+  }
+
+  return { install, ranges };
+})();
