@@ -1,11 +1,13 @@
 """The state of pending changes per base. Snapshots are synthetic and 1C never starts."""
 
+import json
 import os
 import shutil
 import threading
 import time
 import unittest
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -14,7 +16,7 @@ import test_base_connection as connection
 import app
 from base_status import BaseStatus, changed_objects, count_changes, descriptor
 from check_forms import descriptor as metadata, expect, sync_playwright, write
-from infobase_sync import Update
+from infobase_sync import Update, database_address
 from storage import root_key
 from sync_hashes import project_hashes
 
@@ -200,6 +202,40 @@ class BaseStatusTest(unittest.TestCase):
         self.wait(ws, key, "none")
         self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("Batch"), folder=str(self.folder / "Other")))
         self.assertEqual(self.wait(ws, key, "unknown")["groups"][0]["problem"], "missing")
+
+    def test_snapshot_of_an_older_version(self):
+        ws, key = self.pair(self.outside)
+        update = self.synchronize(ws, key)
+        own = update.state_file("")
+        shared = own.with_name(sha256(json.dumps([*database_address(update.base), ""]).encode()).hexdigest() + ".json")
+        ws.close()
+        move(own, shared)
+        # Снимок принимается при открытии, поэтому следующая правка не требует сверки с базой.
+        ws = self.open(self.outside)
+        self.wait(ws, key, "none")
+        self.assertTrue(own.is_file())
+        (self.root / MODULE).write_bytes(b"// 2")
+        self.wait(ws, key, "pending")
+        # Две базы по одному адресу: чей это был снимок, неизвестно.
+        move(own, shared)
+        self.change(ws, op="bind", owner="main", base=dict(self.base("Batch"), name="Second"))
+        self.check(ws, key)
+        self.assertEqual(self.wait(ws, key, "unknown")["groups"][0]["problem"], "missing")
+
+    def test_older_snapshots_of_two_versions(self):
+        ws, key = self.pair(self.outside)
+        update = self.synchronize(ws, key)
+        own = update.state_file("")
+        shared = own.with_name(sha256(json.dumps([*database_address(update.base), ""]).encode()).hexdigest() + ".json")
+        saved = json.loads(own.read_bytes())
+        legacy = update.legacy_file("")
+        ws.close()
+        move(own, shared)
+        # Самый старый снимок остаётся на диске после переноса и описывает давнюю версию проекта.
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(json.dumps(saved | dict(files=saved["files"] | {MODULE: "0" * 64})), "utf8")
+        ws = self.open(self.outside)
+        self.wait(ws, key, "none")
 
     def test_unreadable_sources(self):
         ws, key = self.pair()

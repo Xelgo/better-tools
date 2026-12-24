@@ -1,6 +1,6 @@
 // Layout and checks of the query text. The layout moves only blanks and line breaks.
 window.queryCheck = (() => {
-  const { types, parse, chunks, appends } = window.queryModel;
+  const { types, parse, chunks, appends, autoNames } = window.queryModel;
   const core = window.BslQueryBuilderCore;
   const low = (text) => text.toLowerCase();
   const plain = (text) => text.replace(/[«»]/g, '"').replace(/,? строка \d+, колонка \d+/, "");
@@ -449,10 +449,8 @@ window.queryCheck = (() => {
       walk([node.groupBy, node.having], scope);
       // The platform names a field without an alias itself, like Наименование1, НоменклатураКод or Поле1.
       // Only the order and the totals can use the names of the result.
-      scope.automatic = [...(head?.automatic || []), ...node.fields.filter((f) => !f.alias).flatMap(({ expression: e }) => {
-        const own = (e.parts || [e.type === "Identifier" ? e.name : "Поле"]).map((x) => low(read(x).name));
-        return own.map((_, i) => own.slice(i).join(""));
-      })];
+      scope.automatic = [...(head?.automatic || []), ...node.fields.filter((f) => !f.alias).flatMap(({ expression: e }) =>
+        autoNames((e.parts || [e.type === "Identifier" ? e.name : "Поле"]).map((x) => low(read(x).name))))];
       walk([node.orderBy, node.totals], scope);
       const count = node.fields.length;
       for (const { statement } of node.unions || []) {

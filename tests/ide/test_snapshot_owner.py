@@ -1,0 +1,343 @@
+"""Every application keeps its own snapshot of each project. The base is a folder of sources and 1C never starts."""
+
+import json
+import unittest
+from hashlib import sha1, sha256
+from pathlib import Path
+from shutil import copyfile, copytree
+from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid4, uuid5
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+import test_base_connection as connection
+from check_forms import descriptor as metadata, write
+from incremental import VersionIndex
+from infobase_sync import Update, database_address
+from metadata_merge import Comparison
+from platform_execution import DesignerBatch
+from process_log import PlatformFailure
+
+MODULE = "Catalogs/Товары/Ext/ObjectModule.bsl"
+OTHER = "Catalogs/Склады/Ext/ObjectModule.bsl"
+EXTENSION = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
+ADDON = "Дополнение"
+LOCAL, REMOTE = "// правка проекта", "// правка другого разработчика"
+
+
+class Base:
+    """What 1C would do with one base: versions, exports and loads of the main configuration and extensions."""
+
+    def __init__(self, trees):
+        self.trees = trees
+        self.loads = []
+        self.exports = []
+        self.exported = None
+
+    def rows(self, name):
+        tree, rows = self.trees[name], {}
+        for path in sorted(p for p in tree.rglob("*") if p.is_file()):
+            rel = path.relative_to(tree).as_posix()
+            if rel.endswith(".xml"):
+                item, = ET.parse(path).getroot()
+                title, uid = item.tag + "." + item.findtext("Properties/Name"), item.get("uuid")
+            else:
+                title, uid = f"Catalog.{rel.split('/')[1]}.ObjectModule", str(uuid5(NAMESPACE_URL, rel))
+            rows[rel] = (title, uid, sha1(path.read_bytes()).hexdigest())
+        return rows
+
+    def index(self, name):
+        entries = "".join(f'<Metadata name="{title}" id="{uid}" configVersion="{version}"/>'
+                          for title, uid, version in self.rows(name).values())
+        return f"<ConfigDumpInfo><ConfigVersions>{entries}</ConfigVersions></ConfigDumpInfo>"
+
+    def generation(self, folder, base, name, *args, **options):
+        if name not in self.trees:
+            raise PlatformFailure("missing", "An answer that the IDE does not recognise")
+        return sha1(self.index(name).encode()).hexdigest()
+
+    def export(self, folder, base, output, *, index=False, extension="", on_return=None):
+        if extension not in self.trees:
+            raise PlatformFailure("missing", "", reason="ExtensionNotFound")
+        if index:
+            output.mkdir()
+        else:
+            copytree(self.trees[extension], output)
+            self.exports.append(extension)
+        (output / "ConfigDumpInfo.xml").write_text(self.index(extension), "utf-8-sig")
+        if self.exported and not index:
+            self.exported()
+        on_return(0)
+
+    def delta(self, folder, base, output, name, previous, on_return):
+        known = VersionIndex(previous).rows
+        output.mkdir()
+        for rel, (title, uid, version) in self.rows(name).items():
+            if known.get(uid) != (title, version):
+                (output / rel).parent.mkdir(parents=True, exist_ok=True)
+                copyfile(self.trees[name] / rel, output / rel)
+        (output / "ConfigDumpInfo.xml").write_text(self.index(name), "utf-8-sig")
+        on_return(0)
+
+    def run(self, folder, base, common, title, flags, activity, event):
+        if flags[0] == "/LoadConfigFromFiles":
+            name = flags[flags.index("-Extension") + 1] if "-Extension" in flags else ""
+            with ZipFile(flags[flags.index("-Archive") + 1]) as archive:
+                self.loads.append((name, sorted(archive.namelist())))
+                archive.extractall(self.trees.setdefault(name, self.trees[""].with_name("added")))
+        activity.returned(0)
+        return [title]
+
+
+class SnapshotOwner(unittest.TestCase):
+    for name in ("workspace", "change", "base", "until"):
+        locals()[name] = getattr(connection.BaseConnection, name)
+    del name
+
+    def setUp(self):
+        connection.BaseConnection.setUp(self)
+        self.root = self.sources("Исходники", "")
+        self.addon = self.sources("Расширение", EXTENSION)
+        self.db = Base({"": copytree(self.root, self.folder / "tree"), ADDON: copytree(self.addon, self.folder / "addon")})
+        for target, value in {
+            "project_setup.generation_id": self.db.generation, "infobase_sync.generation_id": self.db.generation,
+            "project_setup.export": self.db.export, "infobase_sync.export": self.db.export,
+            "infobase_sync.export_delta": self.db.delta,
+        }.items():
+            self.enterContext(patch(target, value))
+        self.enterContext(patch.object(DesignerBatch, "run", lambda _, *args: self.db.run(*args)))
+
+    def sources(self, folder, properties):
+        root = self.folder / folder
+        write(root, "Configuration.xml", metadata("Configuration", ADDON if properties else "Основа",
+                                                  "<Catalog>Товары</Catalog><Catalog>Склады</Catalog>", properties))
+        for name in ("Товары", "Склады"):
+            write(root, f"Catalogs/{name}.xml", metadata("Catalog", name))
+            write(root, f"Catalogs/{name}/Ext/ObjectModule.bsl", "// 1")
+        return root
+
+    def bind(self, ws, name="Первое", owner="main"):
+        return self.change(ws, op="bind", owner=owner, base=dict(self.base("db"), name=name))["apps"][-1]["id"]
+
+    def finish(self, ws):
+        self.until(lambda: not ws.busy())
+        return ws.platform.progress
+
+    def update(self, ws, key):
+        """Returns the final state and what was loaded into the base."""
+        self.db.loads.clear()
+        self.db.exports.clear()
+        self.change(ws, op="run", command="update", id=key, confirm=key)
+        job = self.finish(ws)
+        return job["state"], list(self.db.loads)
+
+    def synchronized(self, ws, *names):
+        keys = [self.bind(ws, name) for name in names or ("Первое",)]
+        for key in keys:
+            self.assertEqual(self.update(ws, key)[0], "done")
+            self.assertEqual(self.update(ws, key), ("done", []))
+        return keys
+
+    def job(self, ws, key):
+        return Update(ws, ws.require(ws.state["apps"], key), ws.state["projects"], {"command": "update"})
+
+    def database(self, rel=MODULE, name=""):
+        return (self.db.trees[name] / rel).read_text("utf-8-sig")
+
+    def load(self, ws, **values):
+        """Import from the base. Returns the new project."""
+        target = self.folder / uuid4().hex
+        target.mkdir()
+        self.change(ws, **dict(dict(op="databaseImport", path=str(target), base=self.base("db"), extensions=[],
+                                    label="Новый", bind=False), **values))
+        job = self.finish(ws)
+        self.assertEqual(job["state"], "done", job)
+        return ws.state["projects"][-1]
+
+    def test_import_into_another_project(self):
+        for area, bind in ((self.outside, True), (self.outside, False), (None, False)):
+            with self.subTest(outside=bool(area), bind=bind):
+                write(self.db.trees[""], MODULE, "// 1")
+                if area:
+                    area = area / str(bind)
+                    area.mkdir()
+                ws = self.workspace(area)
+                key, = self.synchronized(ws)
+                write(self.db.trees[""], MODULE, REMOTE)
+                self.load(ws, bind=bind)
+                self.assertEqual(self.update(ws, key), ("review", []))
+                self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])
+                self.assertEqual(self.database(), REMOTE)
+                if bind:
+                    # У нового проекта свой снимок, и сверка ему не нужна.
+                    self.assertEqual(self.update(ws, ws.state["apps"][-1]["id"]), ("done", []))
+                ws.close()
+
+    def test_import_of_an_extension(self):
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key, = self.synchronized(ws)
+        targets = ws.state["apps"][0]["updates"]
+        self.assertEqual(len(targets), 2)
+        write(self.db.trees[ADDON], MODULE, REMOTE)
+        self.load(ws, importConfiguration=False, owner="main", extensions=[dict(name=ADDON, label="Копия")])
+        self.change(ws, op="updates", id=key, updates=targets)
+        self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertEqual({row["file"] for row in ws.platform.review.rows}, {MODULE})
+        self.assertEqual(self.database(name=ADDON), REMOTE)
+
+    def two_applications(self):
+        """The first application updated the base. Then a colleague changed it and somebody imported that version."""
+        ws = self.workspace(self.outside)
+        first, second = self.synchronized(ws, "Первое", "Второе")
+        write(self.root, MODULE, LOCAL)
+        self.assertEqual(self.update(ws, first), ("done", [("", [MODULE])]))
+        write(self.db.trees[""], OTHER, REMOTE)
+        self.load(ws)
+        return ws, first, second
+
+    def test_applications_of_one_project(self):
+        ws, *keys = self.two_applications()
+        for key in reversed(keys):
+            self.assertEqual(self.update(ws, key), ("review", []))
+            self.assertEqual([row["file"] for row in ws.platform.review.rows], [OTHER])
+            self.change(ws, op="cancelMerge", token=ws.platform.review.token)
+        self.assertEqual((self.database(), self.database(OTHER)), (LOCAL, REMOTE))
+
+    def test_applications_updated_through_mcp(self):
+        ws, _, second = self.two_applications()
+        project = ws.state["projects"][0]
+
+        def call(**body):
+            ws.change(dict(op="databaseUpdate", projectName=project["label"], projectId=project["id"], **body))
+            self.finish(ws)
+            return ws.change(dict(op="databaseUpdate", action="status", projectName=project["label"],
+                                  operationId=ws.platform.update_ticket["operationId"]))
+
+        self.db.loads.clear()
+        job = call(action="start", confirm=True, applicationId=second)
+        self.assertEqual((job["state"], job["applicationId"], self.db.loads), ("review", second, []))
+        self.assertEqual([row["file"] for row in job["diffs"]], [OTHER])
+        # Агент передаёт решение пользователя: принять изменение базы и закончить обновление.
+        job = call(action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
+                   decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual((self.root / OTHER).read_text("utf-8-sig"), REMOTE)
+        self.assertEqual((self.database(), self.database(OTHER)), (LOCAL, REMOTE))
+
+    def test_changed_address_of_the_base(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        # По новому адресу база с чужой правкой, которую получил только другой проект.
+        write(self.db.trees[""], MODULE, REMOTE)
+        self.load(ws, base=self.base("copy"))
+        self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("copy"), name="Первое"))
+        self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])
+        self.assertEqual(self.database(), REMOTE)
+
+    def test_equal_base_without_a_snapshot(self):
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key = self.bind(ws)
+        self.assertEqual(len(ws.state["apps"][0]["updates"]), 2)
+        # База совпадает с проектом: одно полное сравнение, затем только проверка поколения.
+        for exports in (["", ADDON], []):
+            self.assertEqual(self.update(ws, key), ("done", []))
+            self.assertEqual(sorted(self.db.exports), exports)
+            self.assertIn("Нет изменений. Загрузка не требуется.", ws.platform.progress["message"])
+        write(self.root, MODULE, LOCAL)
+        self.assertEqual(self.update(ws, key), ("done", [("", [MODULE])]))
+
+    def test_base_changed_during_the_first_comparison(self):
+        ws = self.workspace(self.outside)
+        key = self.bind(ws)
+        self.db.exported = lambda: write(self.db.trees[""], MODULE, REMOTE)
+        self.assertEqual(self.update(ws, key), ("error", []))
+        self.assertIn("база изменилась", ws.platform.progress["message"])
+        self.assertEqual(self.database(), REMOTE)
+
+    def test_project_changed_during_the_first_comparison(self):
+        ws = self.workspace(self.outside)
+        key = self.bind(ws)
+        compare = Comparison.compare
+
+        def edit(*args, **options):
+            compare(*args, **options)
+            write(self.root, MODULE, LOCAL)
+
+        with patch.object(Comparison, "compare", edit):
+            self.assertEqual(self.update(ws, key)[0], "done")
+        # Правку нельзя принять за уже известную базе.
+        self.assertEqual(self.database(), LOCAL)
+
+    def test_first_load_of_an_extension(self):
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key = self.bind(ws)
+        del self.db.trees[ADDON]
+        state, loads = self.update(ws, key)
+        self.assertEqual((state, [name for name, _ in loads]), ("done", [ADDON]), ws.platform.progress)
+        self.assertEqual(self.update(ws, key), ("done", []))
+
+    def test_binding_after_import(self):
+        ws = self.workspace(self.outside)
+        project = self.load(ws)
+        root = Path(project["path"])
+        first, second = (self.bind(ws, name, project["id"]) for name in ("Первое", "Второе"))
+        write(root, MODULE, LOCAL)
+        self.assertEqual(self.update(ws, first), ("done", [("", [MODULE])]))
+        # База изменилась после импорта. Для второго приложения точкой отсчёта остаётся импорт.
+        write(self.db.trees[""], OTHER, REMOTE)
+        self.assertEqual(self.update(ws, second), ("review", []))
+        self.assertEqual([row["file"] for row in ws.platform.review.rows], [OTHER])
+        self.assertEqual(self.database(OTHER), REMOTE)
+
+    def shared(self, ws, key, folder="folder", source=None):
+        """Leave only the snapshot of an older version: one per base and extension name."""
+        update = self.job(ws, key)
+        own = update.state_file("")
+        data = self.job(ws, source or key).state_file("").read_bytes()
+        name = sha256(json.dumps([*database_address(update.base), ""]).encode()).hexdigest() + ".json"
+        for path in {own, update.folder / name}:
+            if path.is_file():
+                path.replace(path.with_suffix(".old"))
+        target = getattr(update, folder) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    def check_older_snapshot(self, folder):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        self.shared(ws, key, folder)
+        self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual(self.db.exports, [])
+        # Снимок обновил другой проект: версия базы в нём новая, а файлы проекта прежние.
+        write(self.db.trees[""], MODULE, REMOTE)
+        other = self.bind(ws, "Другое", self.load(ws)["id"])
+        self.assertEqual(self.update(ws, other), ("done", []))
+        self.shared(ws, key, folder, other)
+        self.change(ws, op="unbind", id=other)
+        self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertEqual(self.database(), REMOTE)
+
+    def test_snapshot_of_an_older_version(self):
+        self.check_older_snapshot("folder")
+
+    def test_snapshot_of_an_older_version_in_the_profile(self):
+        self.check_older_snapshot("previous_folder")
+
+    def test_older_snapshot_of_two_applications(self):
+        ws = self.workspace(self.outside)
+        keys = self.synchronized(ws, "Первое", "Второе")
+        for key in keys:
+            self.shared(ws, key)
+        # Чей это был снимок, неизвестно: каждое приложение один раз полностью сверяет базу и ничего не загружает.
+        for exports in ([""], []):
+            for key in keys:
+                self.assertEqual(self.update(ws, key), ("done", []))
+                self.assertEqual(self.db.exports, exports)
+
+
+if __name__ == "__main__":
+    unittest.main()

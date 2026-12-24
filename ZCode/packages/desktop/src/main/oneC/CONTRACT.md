@@ -91,7 +91,8 @@ Debug client selection is a closed enum. Profiles cannot specify executables or 
 Platform owns one HTTP debugger per workspace. The local editor sends launch options with
 the application command and uses authenticated same-origin POST /api/debug for snapshots,
 settings, execution and frame evaluation. The session and stop IDs fence commands.
-The reader sends a private pipe notification when an attached target first pauses.
+The reader sends a private pipe notification when an attached target first pauses or the error window
+of 1C asks to open the module. The place of that error is in one snapshot only.
 Electron restores and requests focus for the window that owns that reader. Browsers receive the
 debug snapshots without a window activation request.
 The sandboxed workspace preload sends only command availability and recording state to
