@@ -380,7 +380,7 @@ def browser_check(root):
             page.evaluate('window.ask=async()=>false')
             page.click('#supportEnable')
             assert (root/rules).read_bytes()==closed_delivery()
-            page.evaluate('window.ask=async()=>true')
+            page.evaluate('window.ask=async()=>"0"')
             page.click('#supportEnable')
             expect(page.locator('#supportNote')).to_contain_text('поставк',timeout=15000)
             expect(page.locator('#supportEnable')).to_be_enabled()

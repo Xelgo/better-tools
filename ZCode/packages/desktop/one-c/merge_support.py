@@ -11,6 +11,7 @@ from metadata import Dump, GENERAL, LABELS, Support, xml
 from storage import checked, project_data
 
 RULES = "Ext/ParentConfigurations.bin"
+DELIVERIES = "Ext/ParentConfigurations/"
 MODES = ("Не редактируется", "Редактируется с поддержкой", "Без поддержки")
 
 
@@ -58,6 +59,18 @@ def edited_delivery(root, previous, current):
         return delivery if modes and before.rewrite(modes) == after.raw else None
     except (OSError, ValueError, csv.Error):
         return None
+
+
+def changed_outside(root, previous, added, changed, removed):
+    """The editor copies the rules before it writes them and never replaces or deletes a delivery."""
+    if not any(rel == RULES or rel.startswith(DELIVERIES) for rel in added | changed | removed):
+        return False
+    if RULES not in changed or any(rel.startswith(DELIVERIES) for rel in changed | removed):
+        return True
+    try:
+        return not (project_data(root) / "support" / f"{previous[RULES]}.bin").is_file()
+    except (OSError, ValueError):
+        return False
 
 
 @dataclass
