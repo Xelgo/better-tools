@@ -474,6 +474,9 @@ class Update:
             activity.step("Сравнение файлов · " + project["label"])
             review.compare(project, source, baseline=self.saved(name).get("files"), progress=activity.files,
                            database=True, stop=activity.control.stopped)
+            if review.other and versions(source) == "empty":
+                # 1С выдаёт пустой конфигурации новый UUID при каждой выгрузке.
+                review.other = dict(name="", text="Конфигурация в базе пуста. Проект и база не изменены.")
             if review.rows:
                 review.update = self
                 return review

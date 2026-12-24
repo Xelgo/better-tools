@@ -358,6 +358,15 @@ def descriptor_path(rel):
     return (path.parent.parent if path.parent.name == "Commands" else path).as_posix() + ".xml"
 
 
+def other_owner(dump, source, rel):
+    """A descriptor moves only together with the composition of its owner, which has another UUID here."""
+    path = Path(rel)
+    if "Ext" in path.parts:
+        return False
+    owner = CONFIG if len(path.parts) == 2 else path.parent.parent.as_posix() + ".xml"
+    return dump.owner_id(owner) != source.owner_id(owner)
+
+
 def writable(dump, source, rel, left, right, rules):
     """Files of an object or a command that the project does not have yet follow the incoming descriptor."""
     if left is None and (base := rel.rpartition("/Ext/")[0]):
@@ -408,6 +417,7 @@ class Comparison:
         self.update = None
         self.database_rules = {}
         self.form_pictures = {}
+        self.other = None
 
     @property
     def can_resume(self):
@@ -426,7 +436,17 @@ class Comparison:
             database=self.can_resume,
             application=self.update.app["id"] if self.can_resume else "",
             alerts=self.alerts,
+            other=dict(self.other, application=self.update.app["id"]) if self.other and self.update else None,
         )
+
+    def show_other(self, project, base):
+        """The base holds another configuration. Names may repeat, the UUID of the root may not."""
+        names = [f'"{cfg.findtext("Properties/Name")}" {cfg.findtext("Properties/Version", "")}'.strip()
+                 for cfg in (project, base)]
+        text = f"В базе другая конфигурация: {names[1]}. В проекте {names[0]}."
+        if names[0] == names[1]:
+            text += " Имя и версия совпадают, но идентификаторы разные."
+        self.other = dict(name=names[1], text=text + " Проект и база не изменены.")
 
     def show_outgoing(self, project, baseline, files, incoming):
         # 增量导出只包含数据库变更。未导出的本地改动没有可合并的右侧文本，
@@ -474,11 +494,14 @@ class Comparison:
             self.title = "Типовая · " + f"{name} {version} {vendor}".strip()
         key = project["id"]
         support = None
-        if database and not supplier and not ext and _cfg.get("uuid") and (
-            (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower()
-        ):
-            support = DatabaseRules(dump, other, only, baseline)
-            self.database_rules[key] = support
+        foreign = False
+        if database and not supplier and not ext and _cfg.get("uuid"):
+            if (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower():
+                support = DatabaseRules(dump, other, only, baseline)
+                self.database_rules[key] = support
+            else:
+                foreign = True
+                self.show_other(_cfg, ref)
         if progress:
             progress(0, 0)
         if only is None:
@@ -534,6 +557,8 @@ class Comparison:
                           if support else "Настройки поставки нельзя перенести из этого источника.")
             elif not (is_xml or is_bsl or resource):
                 reason = "Файл лежит вне папки Ext, IDE не знает, к чему он относится."
+            elif foreign and is_xml and kind != "edit" and other_owner(dump, source, rel):
+                reason = "Добавить или удалить объект нельзя: его владелец из другой конфигурации."
             elif rules.error:
                 reason = "Не удалось прочитать правила поддержки проекта."
             elif rules.locked:
@@ -574,7 +599,12 @@ class Comparison:
             for trail, pos, a, b, protected in items:
                 if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
                     trail = ["Описание"]
-                change = Change(key, rel, pos, *hashes, bool(reason or protected), exact=exact)
+                closed = reason
+                if protected and not reason:
+                    closed = ("Это описание из другой конфигурации."
+                              if foreign and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
+                              "Изменение закрыто правилами поддержки или описание принадлежит другому объекту.")
+                change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
                 full = path + trail
                 index = len(self.changes)
                 if isinstance(pos, tuple):
@@ -624,8 +654,7 @@ class Comparison:
                         origin=origin,
                         modes=modes.labels if modes else None,
                         exact=exact,
-                        reason=reason or ("Изменение закрыто правилами поддержки или описание принадлежит "
-                                          "другому объекту." if protected else ""),
+                        reason=closed,
                     )
                 )
                 self.changes.append(change)
