@@ -150,7 +150,8 @@ async function check(tmp) {
       const item = Menu.getApplicationMenu().items.find(i => i.label === "Отладка")
         .submenu.items.find(i => i.label === label);
       if (!item) throw Error("Missing command " + label);
-      if (item.enabled) item.click({}, win, win.webContents);
+      // Electron passes this flag for a choice with Enter too, not only for a combination.
+      if (item.enabled) item.click({ triggeredByAccelerator: true }, win, win.webContents);
       return item.enabled;
     }, { win, label });
     for (const label of ["Продолжить", "Шаг через", "Шаг в", "Шаг из", "Начать замер", "Отключить", "Завершить"])

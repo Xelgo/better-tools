@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("oneCChooseFolder", () => ipcRenderer.invoke("one-c:choose-folder"));
+contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
+  ipcRenderer.invoke("one-c:save-settings", name, text));
 
 if (process.argv.includes("--one-c-debug-menu")) {
   contextBridge.exposeInMainWorld("oneCDebugMenu", {

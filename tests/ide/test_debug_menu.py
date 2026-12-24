@@ -120,11 +120,12 @@ class DebugMenu(unittest.TestCase):
 
     def export(self, page):
         self.section(page, "transfer")
-        # Without the picker the browser downloads the file, as in Electron and Firefox.
+        # Without the picker the browser downloads the file, as in Firefox.
         page.evaluate("window.showSaveFilePicker = undefined")
         with page.expect_download() as download:
             page.click("#settingsExport")
         self.assertEqual(download.value.suggested_filename, "better-tools-settings.json")
+        expect(page.locator("#settingsResult")).to_contain_text("в загрузки браузера")
         return Path(download.value.path()).read_text("utf-8")
 
     def choose(self, page, content):
@@ -309,14 +310,47 @@ class DebugMenu(unittest.TestCase):
             name, text, _ = page.evaluate("written")
             self.assertEqual(name, "better-tools-settings.json")
             self.assertEqual(json.loads(text)["bindings"]["debug"], "F5")
-            error = page.locator("#wsError")
+            error, result = page.locator("#wsError"), page.locator("#settingsResult")
+            expect(result).to_have_text("Настройки записаны в файл.")
             page.evaluate("() => { window.showSaveFilePicker = async () => { throw Error('Нет места') } }")
             page.click("#settingsExport")
             expect(error).to_contain_text("Не удалось записать файл. Нет места")
             page.evaluate("() => { window.showSaveFilePicker = async () => { throw new DOMException('', 'AbortError') } }")
             page.click("#settingsExport")
             page.evaluate("() => new Promise(resolve => setTimeout(resolve, 100))")
-            self.assertEqual(error.text_content(), "")
+            self.assertEqual((error.text_content(), result.text_content()), ("", ""))
+
+    def test_electron_reports_the_result_of_saving(self):
+        with self.session(self.area("Проект")) as page:
+            self.section(page, "transfer")
+            error, result = page.locator("#wsError"), page.locator("#settingsResult")
+            for answer, failure, success in (
+                    ({}, "", "Настройки записаны в файл."),
+                    ({"error": "Нет места"}, "Не удалось записать файл. Нет места", ""),
+                    ({"canceled": True}, "", "")):
+                with self.subTest(answer):
+                    page.evaluate("""answer => {
+                        window.asked = [];
+                        window.oneCSaveSettings = async (...sent) => { asked.push(...sent); return answer; };
+                    }""", answer)
+                    page.click("#settingsExport")
+                    page.wait_for_function("asked.length === 2")
+                    expect(error).to_have_text(failure)
+                    expect(result).to_have_text(success)
+                    name, text = page.evaluate("asked")
+                    self.assertEqual(name, "better-tools-settings.json")
+                    self.assertEqual(json.loads(text)["bindings"]["debug"], "F5")
+
+    def test_unreadable_settings_leave_default_combinations(self):
+        with self.session(self.area("Проект")) as page:
+            page.route("**/api/ide-settings", lambda route: route.fulfill(status=500, json={"error": "Файл повреждён"}))
+            page.add_init_script("window.oneCDebugMenu = {onCommand() {}, update() {}, look: v => { window.looks = {...window.looks, ...v} }}")
+            page.reload()
+            self.ready(page)
+            page.wait_for_function("window.looks?.keys")
+            self.assertEqual(page.evaluate(SHOWN), KEYS)
+            self.assertEqual(page.evaluate("looks.keys"), KEYS)
+            self.assertIn("(F5)", page.locator("#wsDebug").get_attribute("title"))
 
 
 if __name__ == "__main__":

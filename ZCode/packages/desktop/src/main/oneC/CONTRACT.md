@@ -62,7 +62,12 @@ The reader validates GET/POST /api/ide-settings snapshots next to the layout. Th
 owns command bindings, profile editing and any continuation of a debug request.
 The preload exposes oneCDebugMenu.look({ keys, icons }) next to update(). The page sends the
 current combinations and PNG data URLs of the icons by command. The native menu only shows
-them and never registers accelerators, so the page stays the single keyboard handler.
+them and never registers accelerators, so the page stays the single keyboard handler. macOS
+passes a key to the menu only when the page has not handled it. A click handler of the menu
+always sends the command: Enter in an open menu also reports triggeredByAccelerator.
+The main process looks up only its own commands and drops values that are not short strings.
+The preload exposes oneCSaveSettings(name, text). Electron owns the save dialog and the write.
+It returns canceled, error or an empty object.
 Settings files are read and checked by the renderer, see exported() and imported().
 Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only
 commands, but never global commands. Menu hints and keyboard dispatch share one command

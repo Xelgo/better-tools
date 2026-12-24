@@ -280,21 +280,29 @@ window.ideSettings = (() => {
     return { bindings: next, density, minimap, ignored, released };
   }
 
+  /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
   async function saveFile(name, text) {
-    // The Electron window asks for the place of every download itself.
-    if (window.showSaveFilePicker && !window.oneCChooseFolder) {
+    const done = "Настройки записаны в файл.";
+    if (window.oneCSaveSettings) {
+      const { canceled, error } = await window.oneCSaveSettings(name, text);
+      if (canceled) throw new DOMException("", "AbortError");
+      if (error) throw Error(error);
+      return done;
+    }
+    if (window.showSaveFilePicker) {
       const handle = await window.showSaveFilePicker({ suggestedName: name,
         types: [{ description: "Настройки IDE", accept: { "application/json": [".json"] } }] });
       const stream = await handle.createWritable();
       await stream.write(text);
       await stream.close();
-      return;
+      return done;
     }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    return "Файл передан в загрузки браузера.";
   }
 
   function transfer(host, draft) {
@@ -310,7 +318,7 @@ window.ideSettings = (() => {
     $("settingsExport").onclick = async () => {
       clear();
       try {
-        await saveFile("better-tools-settings.json", exported(draft));
+        result.textContent = await saveFile("better-tools-settings.json", exported(draft));
       } catch (problem) {
         if (problem.name !== "AbortError" && result.isConnected)
           error.textContent = "Не удалось записать файл. " + problem.message;
@@ -456,6 +464,8 @@ window.ideSettings = (() => {
     try {
       apply(await api("ide-settings"));
     } catch (error) {
+      // The default combinations work, so the menus and hints must show them.
+      apply(saved);
       status("Не удалось прочитать настройки IDE. " + error.message, true);
     }
     $("ideSettings").onclick = () => open();
