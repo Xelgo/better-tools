@@ -1,6 +1,7 @@
 """Downloads through real local proxies: HTTP, Basic, Digest, NTLM and SOCKS5. No request leaves this computer."""
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+import ctypes
 from hashlib import md5, sha256
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import quote
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE), str(BASE / "tests/ide")]
@@ -32,7 +34,8 @@ import bsl_install
 import proxy
 from storage import prepare_private_dir, runtime, workspace_scope
 
-LOGIN, PASSWORD = "TEST\\user", 'p"a\\s s#п:1'
+LOGIN, PASSWORD = "TEST\\user", 'p"a\\s s#пр:1'
+USER = "Юзер"  # A real account on the Windows machine of CI.
 API = "https://api.github.com/"
 
 
@@ -95,13 +98,41 @@ def digest_accepted(value):
     return fields["response"] == code(f"{code('user:test:secret')}:1:{code('CONNECT:' + fields['uri'])}")
 
 
+class Windows:
+    """The side of the proxy in NTLM and Negotiate. Windows itself checks the password."""
+    def __init__(self, kind):
+        self.library = ctypes.WinDLL("secur32")
+        self.account, self.context, self.started = (ctypes.c_void_p * 2)(), (ctypes.c_void_p * 2)(), False
+        self.library.AcquireCredentialsHandleW(None, kind, 1, None, None, None, None, self.account, ctypes.c_int64())
+
+    def answer(self, token):
+        """0 is success, 0x90312 asks for the next message."""
+        class Buffer(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("kind", ctypes.c_ulong), ("data", ctypes.c_void_p)]
+
+        class List(ctypes.Structure):
+            _fields_ = [("version", ctypes.c_ulong), ("count", ctypes.c_ulong), ("buffers", ctypes.POINTER(Buffer))]
+        memory, reply = ctypes.create_string_buffer(token, len(token)), ctypes.create_string_buffer(16384)
+        given, result = (Buffer(len(data), 2, ctypes.addressof(data)) for data in (memory, reply))
+        status = self.library.AcceptSecurityContext(
+            self.account, self.context if self.started else None, ctypes.byref(List(0, 1, ctypes.pointer(given))),
+            0, 0, self.context, ctypes.byref(List(0, 1, ctypes.pointer(result))), ctypes.byref(ctypes.c_ulong()), ctypes.c_int64())
+        self.started = True
+        return status & 0xFFFFFFFF, base64.b64encode(reply.raw[:result.size]).decode()
+
+    def user(self):
+        name = ctypes.c_wchar_p()
+        self.library.QueryContextAttributesW(self.context, 1, ctypes.byref(name))
+        return name.value
+
+
 OFFERS = {"negotiate": "Negotiate", "ntlm": "NTLM", "digest": 'Digest realm="test", nonce="1"', "basic": 'Basic realm="test"'}
 
 
 class HttpProxy(StreamRequestHandler):
     """CONNECT only: the starter asks nothing without HTTPS."""
     def handle(self):
-        server = self.server
+        server, windows = self.server, None
         while line := self.rfile.readline().decode():
             headers = {}
             while (header := self.rfile.readline().decode().strip()):
@@ -115,7 +146,15 @@ class HttpProxy(StreamRequestHandler):
             ways = (server.auth or "").split()
             offers = [OFFERS[way] for way in ways]
             way = kind.lower() if kind.lower() in ways else ""
-            if way == "ntlm":
+            if server.windows and way in ("ntlm", "negotiate"):
+                windows = windows or Windows(kind)
+                status, token = windows.answer(base64.b64decode(value))
+                if status == 0x90312:
+                    offers = [f"{kind} {token}"]
+                else:
+                    server.users.append(windows.user() if status == 0 else hex(status))
+                    windows, offers = None, offers if status else []
+            elif way == "ntlm":
                 message = base64.b64decode(value)
                 if message[8] == 1:
                     offers = ["NTLM " + ntlm_challenge()]
@@ -184,12 +223,13 @@ class Proxies(unittest.TestCase):
                         "-keyout", folder / "key.pem", "-out", cls.certificate], check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cls.certificate, folder / "key.pem")
+        cls.context = context
         cls.github = cls.enterClassContext(cls.serve(ThreadingHTTPServer, GitHub, context))
 
     @staticmethod
     @contextmanager
-    def serve(kind, handler, context=None, **options):
-        with kind(("127.0.0.1", 0), handler) as server:
+    def serve(kind, handler, context=None, port=0, **options):
+        with kind(("127.0.0.1", port), handler) as server:
             server.daemon_threads = True
             server.handle_error = lambda *args: None  # A client that does not trust the certificate hangs up.
             vars(server).update(options)
@@ -236,9 +276,9 @@ class Proxies(unittest.TestCase):
                        base64.b64encode(f"{LOGIN}:{PASSWORD}".encode()).decode()):
             self.assertNotIn(secret, text)
 
-    def proxy(self, handler=HttpProxy, auth=None):
+    def proxy(self, handler=HttpProxy, auth=None, windows=False):
         return self.enterContext(self.serve(ThreadingTCPServer, handler, github=self.github.server_address,
-                                            auth=auth, seen=[], users=[]))
+                                            auth=auth, seen=[], users=[], windows=windows))
 
     @staticmethod
     def form(server, kind="http", login="", password=""):
@@ -285,11 +325,18 @@ class Proxies(unittest.TestCase):
 
     def test_negotiate_is_not_the_only_way(self):
         for way, login in (("ntlm", (LOGIN, PASSWORD)), ("digest", ("user", "secret")), ("basic", (LOGIN, PASSWORD))):
-            if way == "ntlm" and not proxy.has_ntlm(proxy.find_curl()):
+            native = self.side == "rust" and os.name == "nt"
+            if way == "ntlm" and not native and not proxy.has_ntlm(proxy.find_curl()):
                 continue
             with self.subTest(way):
                 server = self.proxy(auth="negotiate " + way)
-                self.check(self.form(server, login=login[0], password=login[1]))
+                form = self.form(server, login=login[0], password=login[1])
+                if native and way == "basic":  # Only for a proxy that knows nothing else.
+                    with self.assertRaisesRegex(StarterError, "требует вход"):
+                        self.check(form)
+                    self.assertNotIn("Basic", [kind for _, kind in server.seen])
+                    continue
+                self.check(form)
                 self.assertEqual(server.seen[-1][1].lower(), way)
         # Basic shows the password to the network, so only a proxy that asks for it gets it.
         server = self.proxy(auth="negotiate digest")
@@ -556,11 +603,13 @@ class NativeProxies(Proxies):
     def setUpClass(cls):
         contract.Native.setUpClass()
         super().setUpClass()
-        if os.name == "nt":  # There curl trusts only the certificates of the system.
+        if os.name == "nt":  # There only the certificates of the system are trusted.
             if not os.environ.get("CI"):
                 raise unittest.SkipTest("The test does not change the certificates of a developer")
             subprocess.run(["certutil", "-addstore", "Root", cls.certificate], check=True, capture_output=True)
             cls.addClassCleanup(subprocess.run, ["certutil", "-delstore", "Root", "api.github.com"], capture_output=True)
+            subprocess.run(["net", "user", USER, PASSWORD, "/add"], check=True, capture_output=True)
+            cls.addClassCleanup(subprocess.run, ["net", "user", USER, "/delete"], capture_output=True)
 
     def setUp(self):
         super().setUp()
@@ -620,51 +669,146 @@ class NativeProxies(Proxies):
                 self.check({"mode": "system"})
                 self.assertEqual(server.seen, [("api.github.com:443", "")])
 
+    @staticmethod
+    @contextmanager
+    def registry(**values):
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
+            for name, value in values.items():
+                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ, value)
+            try:
+                yield
+            finally:
+                for name in values:
+                    winreg.DeleteValue(key, name)
+
     @unittest.skipUnless(os.name == "nt", "The settings of Windows")
     def test_windows_settings(self):
-        import winreg
         server = self.proxy()
-        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
-        self.addCleanup(winreg.SetValueEx, key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
-        winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "http=x.test:1;https=127.0.0.1:%d" % server.server_address[1])
-        winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, "*.test;<local>;github.com")
-        winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1)
-        self.check({"mode": "system"})
+        address = "127.0.0.1:%d" % server.server_address[1]
+        with self.registry(ProxyServer=f"http=x.test:1;https={address}", ProxyOverride="*.test;<local>;github.com", ProxyEnable=1):
+            self.check({"mode": "system"})
         self.assertEqual(server.seen, [("api.github.com:443", "")])
+        # This setting means SOCKS4, and the proxy of the test does not know it. Only curl tries.
+        address = "127.0.0.1:%d" % self.proxy(SocksProxy).server_address[1]
+        with self.registry(ProxyServer=f"socks={address}", ProxyEnable=1), self.assertRaisesRegex(StarterError, r"\(curl 97\)"):
+            self.check({"mode": "system"})
 
-    @unittest.skipIf(os.name == "nt", "Windows always takes its own curl")
+    @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
+    def test_script(self):
+        script = b""
+
+        class Script(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ns-proxy-autoconfig")
+                self.send_header("Content-Length", str(len(script)))
+                self.end_headers()
+                self.wfile.write(script)
+            log_message = GitHub.log_message
+        first, second = self.proxy(), self.proxy(auth="ntlm", windows=True)
+        script = ("function FindProxyForURL(url, host) { return host == 'github.com' ? 'PROXY 127.0.0.1:%d' : 'PROXY 127.0.0.1:%d'; }"
+                  % (second.server_address[1], first.server_address[1])).encode()
+        server = self.enterContext(self.serve(ThreadingHTTPServer, Script))
+        with self.registry(AutoConfigURL="http://127.0.0.1:%d/proxy.pac" % server.server_address[1]):
+            self.assertIn("1.2.3", self.install(self.publish()[1])["ide"])
+        self.assertEqual({host for host, _ in first.seen}, {"api.github.com:443"})
+        self.assertEqual({host for host, _ in second.seen}, {"github.com:443"})
+        self.assertEqual(second.users, [f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"])
+
+    @unittest.skipUnless(os.name == "nt", "The accounts of Windows")
+    def test_accounts_of_windows(self):
+        computer = os.environ["COMPUTERNAME"]
+        for auth in ("ntlm", "negotiate"):
+            for login, password, name in ((USER, PASSWORD, USER), (f"{computer}\\{USER}", PASSWORD, USER),
+                                          ("", "", os.environ["USERNAME"])):
+                with self.subTest(auth=auth, login=login):
+                    server = self.proxy(auth=auth, windows=True)
+                    self.check(self.form(server, login=login, password=password))
+                    self.assertEqual(server.users, [f"{computer}\\{name}"])
+        # One attempt for every way, the account must not be locked.
+        for login, digest in ((USER, []), ("user", ["Digest"])):
+            server = self.proxy(auth="negotiate ntlm digest basic", windows=True)
+            with self.subTest(login), self.assertRaisesRegex(StarterError, "требует вход"):
+                self.check(self.form(server, login=login, password="wrong"))
+            self.assertEqual(server.users, ["0x8009030c"] * 2)
+            self.assertEqual([kind for _, kind in server.seen if kind], [*["Negotiate"] * 2, *["NTLM"] * 2, *digest])
+
+    @unittest.skipUnless(os.name == "nt", "The accounts of Windows")
+    def test_account_is_not_for_servers(self):
+        for way in ("NTLM", "Negotiate"):
+            GitHub.answers["/rate_limit"] = (401, {"WWW-Authenticate": way}, b"")
+            with self.subTest(way):
+                with self.assertRaisesRegex(StarterError, "HTTP 401"):
+                    self.check(self.form(self.proxy(auth="ntlm", windows=True)))
+                with self.direct("api.github.com"), self.assertRaisesRegex(StarterError, "HTTP 401"):
+                    self.check({"mode": "none"})
+        self.assertEqual(len(GitHub.requests), 4)
+        self.assertFalse([headers for _, headers in GitHub.requests if "Authorization" in headers])
+
+    def test_ntlm(self):
+        if os.name != "nt":
+            return super().test_ntlm()
+        server = self.proxy(auth="ntlm")
+        self.check(self.form(server, login=LOGIN, password=PASSWORD))
+        self.assertEqual(server.users, ["user"])
+        # The same letters in the address of the system.
+        server = self.proxy(auth="ntlm", windows=True)
+        address = f"http://{quote(USER)}:{quote(PASSWORD)}@127.0.0.1:{server.server_address[1]}"
+        with patch.dict(os.environ, https_proxy=address):
+            self.check({"mode": "system"})
+        self.assertEqual(server.users, [f"{os.environ['COMPUTERNAME']}\\{USER}"])
+
+    @contextmanager
+    def direct(self, *hosts, alive=True):
+        """Leads direct connections to the server of the test or nowhere."""
+        port = self.github.server_address[1] if alive else 1
+        if os.name != "nt":
+            with patch.dict(os.environ, CONNECT=" ".join(f"--connect-to {host}:443:127.0.0.1:{port}" for host in hosts)):
+                yield
+            return
+        file = Path(os.environ["SystemRoot"], "System32/drivers/etc/hosts")
+        before = file.read_bytes()
+        with self.serve(ThreadingHTTPServer, GitHub, self.context, 443) if alive else nullcontext():
+            try:
+                file.write_bytes(before + "".join(f"\r\n127.0.0.1 {host}" for host in hosts).encode())
+                yield
+            finally:
+                file.write_bytes(before)
+
     def test_direct(self):
-        address = "127.0.0.1:%d" % self.github.server_address[1]
-        with patch.dict(os.environ, CONNECT=f"--connect-to ::{address}", ALL_PROXY="http://127.0.0.1:1"):
+        hosts = "api.github.com", "github.com"
+        with self.direct(*hosts), patch.dict(os.environ, ALL_PROXY="http://127.0.0.1:1"):
             self.check({"mode": "none"})
             self.save({"mode": "none"})
             self.assertIn("1.2.3", self.install(self.publish()[1])["ide"])
+        with self.direct(*hosts, alive=False):
+            with self.assertRaisesRegex(StarterError, "Проверьте сеть"):
+                self.starter("catalog", "")
+            # An exception for everything means that there is no proxy to blame.
+            for variables in (dict(ALL_PROXY="http://127.0.0.1:1", NO_PROXY="*"), {}):
+                with self.subTest(variables), patch.dict(os.environ, variables), self.assertRaisesRegex(StarterError, "Проверьте сеть"):
+                    self.check({"mode": "system"})
+        if os.name == "nt":
+            return
         self.assertEqual(self.log.read_text().splitlines()[:3], ["--disable", "--config", "-"])
-        with patch.dict(os.environ, CONNECT="--connect-to ::127.0.0.1:1"), self.assertRaisesRegex(StarterError, "Проверьте сеть"):
-            self.starter("catalog", "")
-        # An exception for everything means that there is no proxy to blame.
-        with patch.dict(os.environ, CONNECT="--connect-to ::127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1", NO_PROXY="*"), \
-                self.assertRaisesRegex(StarterError, "Проверьте сеть"):
-            self.check({"mode": "system"})
         with patch.dict(os.environ, PATH=str(self.root), ONEC_PYTHON=str(self.root / "missing")), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):
             self.starter("catalog", "")
 
-    @unittest.skipIf(os.name == "nt", "Windows always takes its own curl")
     def test_exceptions_for_redirects(self):
         digest = self.publish()[1]
         # The second proxy refuses only after the redirect, and there curl stops at Negotiate.
         for auth, login, way in ((None, "", ""), ("negotiate digest", "user:secret@", "Digest")):
             server = self.proxy(auth=auth)
             address = f"http://{login}127.0.0.1:{server.server_address[1]}"
-            with self.subTest(auth), patch.dict(
-                    os.environ, no_proxy="api.github.com", https_proxy=address,
-                    CONNECT="--connect-to api.github.com:443:127.0.0.1:%d" % self.github.server_address[1]):
+            with self.subTest(auth), self.direct("api.github.com"), patch.dict(
+                    os.environ, no_proxy="api.github.com", https_proxy=address):
                 self.assertIn("1.2.3", self.install(digest)["ide"])
                 self.assertEqual(server.seen[-1], ("github.com:443", way))
                 self.assertNotIn(("api.github.com:443", way), server.seen)
                 self.starter("remove", "1.2.3")
 
-    @unittest.skipIf(os.name == "nt", "Windows always has its own curl")
+    @unittest.skipIf(os.name == "nt", "Windows needs curl only for SOCKS")
     def test_python_replaces_curl(self):
         # The starter takes its scripts from its own package.
         mac = sys.platform == "darwin"

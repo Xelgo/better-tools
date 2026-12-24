@@ -307,6 +307,10 @@ pub fn save(home: &Path, data: &Value, session: &str) -> Result<Value> {
     Ok(show(home, &password))
 }
 
+/// An HTTP proxy without a name: WinHTTP itself reads the settings of Windows, also a PAC script.
+#[cfg(windows)]
+pub const AUTOMATIC: &str = "http://";
+
 /// How to reach GitHub.
 pub struct Route {
     /// Empty for a direct connection.
@@ -421,7 +425,7 @@ fn with_scheme(address: &str) -> String {
     format!("{scheme}://{rest}")
 }
 
-/// Addresses for HTTPS and SOCKS and the exceptions.
+/// Addresses for HTTPS and SOCKS and the exceptions. In Windows only SOCKS needs them, WinHTTP does not know it.
 #[cfg(target_os = "linux")]
 fn settings() -> [String; 3] {
     Default::default()
@@ -465,6 +469,24 @@ fn from_scutil(output: &str) -> [String; 3] {
 
 #[cfg(windows)]
 fn settings() -> [String; 3] {
+    let [_, list, except] = windows_settings();
+    let [https, socks] = from_windows(&list);
+    if !socks.is_empty() && !configured() {
+        return [https, socks, except];
+    }
+    [AUTOMATIC.into(), String::new(), String::new()]
+}
+
+/// Windows has a PAC script or an HTTP proxy. A search in the network does not count.
+#[cfg(windows)]
+pub fn configured() -> bool {
+    let [script, list, _] = windows_settings();
+    !script.is_empty() || !from_windows(&list)[0].is_empty()
+}
+
+/// The address of the PAC script, the proxies and the exceptions.
+#[cfg(windows)]
+fn windows_settings() -> [String; 3] {
     use windows_sys::Win32::{
         Foundation::GlobalFree,
         Networking::WinHttp::{
@@ -473,7 +495,7 @@ fn settings() -> [String; 3] {
     };
     let mut config = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
     // The system allocates the three strings, each one ends with zero or is missing.
-    let [_, list, except] = unsafe {
+    unsafe {
         WinHttpGetIEProxyConfigForCurrentUser(&mut config);
         [
             config.lpszAutoConfigUrl,
@@ -489,9 +511,7 @@ fn settings() -> [String; 3] {
             GlobalFree(start.cast());
             text
         })
-    };
-    let [https, socks] = from_windows(&list);
-    [https, socks, except]
+    }
 }
 
 /// One address for everything or `http=a:1;https=b:2;socks=c:3`.

@@ -1,4 +1,4 @@
-//! Downloads through the curl of the system, as in one-c/proxy.py. In Windows WinHTTP will leave it only SOCKS (#123).
+//! Downloads through the curl of the system, as in one-c/proxy.py. Windows needs it only for SOCKS, see winhttp.rs.
 use crate::{proxy::Route, python::hidden};
 use anyhow::{anyhow, ensure, Context, Error, Result};
 use std::{
@@ -25,7 +25,7 @@ pub fn find() -> Option<PathBuf> {
 
 /// The proxy wants another login or another way to sign in.
 #[derive(Debug)]
-struct SignIn;
+pub struct SignIn;
 impl fmt::Display for SignIn {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("Прокси требует вход. Проверьте логин и пароль в настройках прокси.")
@@ -65,7 +65,7 @@ fn run(options: &[(&str, &str)]) -> Result<Child> {
     Ok(child)
 }
 
-/// curl 8.20 and newer, also the one of Windows, comes without NTLM.
+/// curl 8.20 and newer comes without NTLM.
 fn has_ntlm() -> bool {
     let output = find().and_then(|program| hidden(&program).arg("--version").output().ok());
     output.is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("NTLM"))
@@ -82,10 +82,9 @@ fn offered(host: &str, timeout: &str, address: &str) -> Vec<String> {
         ("proxy", address),
         ("noproxy", ","),
         ("silent", ""),
-        ("ssl-no-revoke", ""),
         ("max-time", timeout),
         ("dump-header", "-"),
-        ("output", if cfg!(windows) { "NUL" } else { "/dev/null" }),
+        ("output", "/dev/null"),
     ]);
     let output = answer.and_then(|child| Ok(child.wait_with_output()?.stdout));
     String::from_utf8_lossy(&output.unwrap_or_default())
@@ -98,17 +97,41 @@ fn offered(host: &str, timeout: &str, address: &str) -> Vec<String> {
 
 /// The answer after all redirects. Reading fails if the end of the data is missing.
 pub struct Reply {
-    child: Child,
-    out: BufReader<ChildStdout>,
-    /// No proxy at all. With exceptions it is unknown which way has failed.
-    direct: bool,
+    body: Box<dyn Read>,
     pub status: u32,
     /// The limit of requests without a login.
     pub limited: bool,
 }
+impl Reply {
+    /// `spent` means that the header with the number of remaining requests says 0.
+    pub fn new(body: Box<dyn Read>, status: u32, spent: bool) -> Self {
+        let limited = status == 429 || status == 403 && spent;
+        Self {
+            body,
+            status,
+            limited,
+        }
+    }
+}
+impl Read for Reply {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.body.read(buffer)
+    }
+}
+
+struct Process {
+    child: Child,
+    out: BufReader<ChildStdout>,
+    /// No proxy at all. With exceptions it is unknown which way has failed.
+    direct: bool,
+}
 
 pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Reply> {
-    let start = |way| Reply::start(url, accept, timeout, route, way);
+    #[cfg(windows)]
+    if !route.address.starts_with("socks") {
+        return crate::winhttp::open(url, accept, timeout, route);
+    }
+    let start = |way| Process::start(url, accept, timeout, route, way);
     let denied = match start("proxy-anyauth") {
         Err(error) if error.is::<SignIn>() => error,
         result => return result,
@@ -152,8 +175,8 @@ fn host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or("")
 }
 
-impl Reply {
-    fn start(url: &str, accept: &str, timeout: &str, route: &Route, way: &str) -> Result<Self> {
+impl Process {
+    fn start(url: &str, accept: &str, timeout: &str, route: &Route, way: &str) -> Result<Reply> {
         let direct = route.address.is_empty();
         let accept = format!("Accept: {accept}");
         let except = match route.except.as_str() {
@@ -191,28 +214,22 @@ impl Reply {
         }
         let mut child = run(&options)?;
         let out = BufReader::new(child.stdout.take().context("stdout")?);
-        let mut reply = Self {
-            child,
-            out,
-            direct,
-            status: 300,
-            limited: false,
-        };
-        while matches!(reply.status / 100, 1 | 3) {
+        let mut reply = Self { child, out, direct };
+        let (mut status, mut spent) = (300, false);
+        while matches!(status / 100, 1 | 3) {
             let line = reply.line()?;
             if !line.starts_with("HTTP/") {
                 reply.finish()?;
                 return Err(failure(0, "", direct));
             }
-            let status = line.split_whitespace().nth(1);
-            reply.status = status.and_then(|s| s.parse().ok()).unwrap_or(0);
-            let mut spent = false;
+            let code = line.split_whitespace().nth(1);
+            status = code.and_then(|s| s.parse().ok()).unwrap_or(0);
+            spent = false;
             while let Some((name, value)) = reply.line()?.split_once(':') {
                 spent |= name.eq_ignore_ascii_case("x-ratelimit-remaining") && value.trim() == "0";
             }
-            reply.limited = reply.status == 429 || reply.status == 403 && spent;
         }
-        Ok(reply)
+        Ok(Reply::new(Box::new(reply), status, spent))
     }
     fn line(&mut self) -> Result<String> {
         let mut line = vec![];
@@ -234,7 +251,7 @@ impl Reply {
         }
     }
 }
-impl Read for Reply {
+impl Read for Process {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let size = self.out.read(buffer)?;
         if size == 0 && !buffer.is_empty() {
@@ -243,7 +260,7 @@ impl Read for Reply {
         Ok(size)
     }
 }
-impl Drop for Reply {
+impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -251,7 +268,7 @@ impl Drop for Reply {
 }
 
 /// The text of curl may contain an address, so show only the code.
-fn failure(code: i32, errors: &str, direct: bool) -> Error {
+pub fn failure(code: i32, errors: &str, direct: bool) -> Error {
     let numbers = ["response ", "code "].map(|word| errors.split(word).nth(1)?.get(..3));
     let refused = numbers
         .into_iter()
