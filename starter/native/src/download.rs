@@ -1,44 +1,112 @@
 //! A long download in the window: how much has come and whether the user has cancelled it.
-#![cfg_attr(not(windows), allow(dead_code))]
-use anyhow::{ensure, Context, Error, Result};
+use anyhow::{bail, Context, Error, Result};
 use serde_json::{json, Value};
 use std::{
+    fmt,
     io::{self, Read, Write},
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        mpsc::{sync_channel, Receiver, RecvTimeoutError},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
 /// The window sets it at any moment, while the thread of commands is busy with the download.
 pub static CANCELLED: AtomicBool = AtomicBool::new(false);
 
+#[derive(Debug)]
+pub struct Cancelled;
+impl fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Скачивание отменено.")
+    }
+}
+impl std::error::Error for Cancelled {}
+
+pub fn check() -> Result<()> {
+    if CANCELLED.load(SeqCst) {
+        return Err(Cancelled.into());
+    }
+    Ok(())
+}
+
 /// `total` is 0 when the length of this stage is unknown.
 pub fn progress(step: &str, done: u64, total: u64) -> Value {
     json!({"progress":{"step":step,"done":done,"total":total}})
 }
 
-/// Copies the data and reports `done` and `total` about ten times a second. `failed` explains an error of the source.
+/// The last stage: from here on the installation only finishes.
+pub fn last_stage(step: &str) -> Value {
+    json!({"progress":{"step":step,"cancel":false}})
+}
+
+/// The window needs only some events per second.
+pub struct Pace(Instant);
+impl Pace {
+    pub fn new() -> Self {
+        Self(Instant::now())
+    }
+    pub fn due(&mut self) -> bool {
+        let due = self.0.elapsed() >= Duration::from_millis(250);
+        if due {
+            self.0 = Instant::now();
+        }
+        due
+    }
+}
+
+fn next<T>(source: &Receiver<T>) -> Result<T> {
+    loop {
+        check()?;
+        match source.recv_timeout(Duration::from_millis(50)) {
+            Ok(value) => return Ok(value),
+            Err(RecvTimeoutError::Timeout) => (),
+            Err(_) => bail!("Скачивание прервалось. Повторите попытку."),
+        }
+    }
+}
+
+/// A silent server can block `work` for a minute, but a cancel must not wait for it.
+pub fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    let (send, receive) = sync_channel(1);
+    thread::spawn(move || send.send(work()));
+    next(&receive)
+}
+
+/// Copies the data and reports `done` and `total`. `failed` explains an error of the source.
 pub fn receive(
-    mut source: impl Read,
+    mut source: impl Read + Send + 'static,
     failed: impl Fn(io::Error) -> Error,
     mut target: impl Write,
     (step, total): (&str, u64),
     report: &dyn Fn(Value),
 ) -> Result<()> {
-    let mut buffer = vec![0; 1 << 16];
-    let mut done = 0;
-    let mut last = Instant::now();
-    report(progress(step, 0, total));
-    loop {
-        ensure!(!CANCELLED.load(SeqCst), "Скачивание отменено.");
-        let size = source.read(&mut buffer).map_err(&failed)?;
-        if size == 0 {
+    // After a cancel the thread cannot send and closes the source.
+    let (send, parts) = sync_channel(16);
+    thread::spawn(move || loop {
+        let mut part = vec![0; 1 << 16];
+        let read = source.read(&mut part).map(|size| {
+            part.truncate(size);
+            part
+        });
+        let more = read.as_ref().is_ok_and(|part| !part.is_empty());
+        if send.send(read).is_err() || !more {
             break;
         }
-        let write = target.write_all(&buffer[..size]);
+    });
+    let mut done = 0;
+    let mut pace = Pace::new();
+    report(progress(step, 0, total));
+    loop {
+        let part = next(&parts)?.map_err(&failed)?;
+        if part.is_empty() {
+            break;
+        }
+        let write = target.write_all(&part);
         write.context("Не удалось записать скачанный файл")?;
-        done += size as u64;
-        if last.elapsed() > Duration::from_millis(100) {
-            last = Instant::now();
+        done += part.len() as u64;
+        if pace.due() {
             report(progress(step, done, total));
         }
     }
@@ -52,35 +120,73 @@ mod tests {
     use std::cell::RefCell;
 
     #[test]
-    fn progress_and_cancel() {
+    fn progress_and_failure() {
         let seen = RefCell::new(vec![]);
         let report = |v: Value| seen.borrow_mut().push(v["progress"].clone());
         let mut target = vec![];
-        receive(
-            &[7; 100_000][..],
-            Error::from,
-            &mut target,
-            ("Шаг", 100_000),
-            &report,
-        )
-        .unwrap();
+        let source = io::Cursor::new([7; 100_000]);
+        let stage = ("Шаг", 100_000);
+        receive(source, Error::from, &mut target, stage, &report).unwrap();
         assert_eq!(target, [7; 100_000]);
         let first = json!({"step":"Шаг","done":0,"total":100_000});
         let last = json!({"step":"Шаг","done":100_000,"total":100_000});
         assert_eq!(seen.borrow().first(), Some(&first));
         assert_eq!(seen.borrow().last(), Some(&last));
 
-        struct Endless;
-        impl Read for Endless {
-            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-                CANCELLED.store(true, SeqCst);
-                Ok(buffer.len())
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("обрыв"))
             }
         }
-        let mut target = vec![];
-        let result = receive(Endless, Error::from, &mut target, ("Шаг", 1), &|_| ());
+        let failed = |e: io::Error| Error::from(e).context("Сеть");
+        let error = receive(Broken, failed, vec![], ("Шаг", 1), &|_| ()).unwrap_err();
+        assert_eq!(format!("{error:#}"), "Сеть: обрыв");
+    }
+
+    #[test]
+    fn rare_events() {
+        struct Slow(u32);
+        impl Read for Slow {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_millis(5));
+                self.0 -= 1;
+                Ok(if self.0 == 0 { 0 } else { buffer.len() })
+            }
+        }
+        let count = RefCell::new(0);
+        let begin = Instant::now();
+        let report = |_| *count.borrow_mut() += 1;
+        receive(Slow(100), Error::from, io::sink(), ("Шаг", 0), &report).unwrap();
+        let most = begin.elapsed().as_millis() / 250 + 2;
+        assert!((3..=most).contains(&count.take()));
+    }
+
+    #[test]
+    fn cancel_does_not_wait_for_the_server() {
+        struct Silent;
+        impl Read for Silent {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_secs(60));
+                Ok(0)
+            }
+        }
+        let cancel = || {
+            CANCELLED.store(false, SeqCst);
+            thread::spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                CANCELLED.store(true, SeqCst);
+            });
+            Instant::now()
+        };
+        let begin = cancel();
+        let opened = aside(|| thread::sleep(Duration::from_secs(60)));
+        assert!(opened.unwrap_err().is::<Cancelled>());
+        assert!(begin.elapsed() < Duration::from_secs(5));
+        let begin = cancel();
+        let read = receive(Silent, Error::from, vec![], ("Шаг", 1), &|_| ());
         CANCELLED.store(false, SeqCst);
-        assert!(result.unwrap_err().to_string().contains("отменено"));
-        assert_eq!(target.len(), 1 << 16);
+        assert!(read.unwrap_err().is::<Cancelled>());
+        assert!(begin.elapsed() < Duration::from_secs(5));
     }
 }

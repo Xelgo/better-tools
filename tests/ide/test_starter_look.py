@@ -109,9 +109,35 @@ class Look(starter.Window):
         self.reply(self.request("online"), error=FAILURE)
         self.shot("versions-error")
         self.page.click("#analyzer button")
-        self.reply(0, progress=dict(step="Скачивание с GitHub", percent=37))
+        self.reply(0, progress=dict(step="Скачивание с GitHub", percent=37, done=32_800_000, total=88_620_544))
         self.shot("progress")
         self.reply(self.request("analyzerInstall"), analyzer=dict(starter.MISSING, state="installed"))
+        self.page.locator("#packages .install").click()
+        number = self.request("install")
+        step = "Скачиваем IDE 1.0.11…"
+        for name, event in (("connect", dict(step="Соединяемся с GitHub…", done=0, total=0)),
+                            ("load", dict(step=step, done=1 << 20, total=180 << 20)),
+                            ("unpack", dict(step="Проверяем и распаковываем пакет…", percent=64)),
+                            ("finish", dict(step="Завершаем установку…", cancel=False)),
+                            ("load-unknown", dict(step=step, done=1 << 20, total=0))):
+            self.reply(0, progress=event)
+            if event.get("done"):  # The speed needs more than a second.
+                self.page.wait_for_timeout(1100)
+                self.reply(0, progress=dict(event, done=8 << 20))
+                self.page.wait_for_timeout(600)
+            self.shot(name)
+        self.page.click("#cancel")
+        self.shot("cancelling")
+        self.request("cancel")
+        self.reply(number, error="Скачивание отменено.", cancelled=True)
+        self.shot("cancelled")
+        self.reply(0, python=starter.Dialog.OFFER)
+        self.page.click("#python .install")
+        self.shot("python")
+        self.page.click("#pythonInstall")
+        self.reply(0, progress=dict(step="Скачиваем Python…", done=9 << 20, total=33_396_784))
+        self.shot("python-load")
+        self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="C:/Python"))
         self.page.click("#proxyOpen")
         self.reply(self.request("proxy"), proxy=dict(mode="manual", type="http", host="proxy.test", port="3128"))
         self.shot("proxy")

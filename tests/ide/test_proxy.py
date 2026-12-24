@@ -66,9 +66,18 @@ class GitHub(BaseHTTPRequestHandler):
         status, headers, body = self.answers.get(self.path, (404, {}, b""))
         self.send_response(status)
         for name, value in {**headers, "Content-Length": len(body)}.items():
-            self.send_header(name, value)
+            if name != "Content-Length" or "X-No-Length" not in headers:
+                self.send_header(name, value)
         self.end_headers()
         if "X-Silent" in headers:
+            time.sleep(45)
+        if "X-Slow" in headers:
+            for start in range(0, len(body), 50):
+                self.wfile.write(body[start:start + 50])
+                time.sleep(.1)
+            return
+        if "X-Stuck" in headers:
+            self.wfile.write(body[:1000])
             time.sleep(45)
         self.wfile.write(body[:-1] if "X-Broken" in headers else body)
         self.close_connection = True
@@ -659,6 +668,86 @@ class NativeProxies(Proxies):
         GitHub.answers["/rate_limit"] = (500, {}, b"")
         with self.assertRaisesRegex(StarterError, "HTTP 500"):
             self.check(self.form(self.proxy()))
+
+    def watch(self, digest, cancel=lambda event: False):
+        """Installs the IDE like the window: its events, the exit code, the errors and the seconds after the cancel."""
+        process = self.enterContext(subprocess.Popen(
+            [*contract.SIDES["rust"], "install", "", "ide", "1.2.3", digest, "--stdin", "--progress"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf8"))
+        process.stdin.write(json.dumps(dict(session=PASSWORD)) + "\n")
+        process.stdin.flush()
+        events, pressed = [], None
+        for line in process.stdout:
+            event = json.loads(line).get("progress")
+            if event:
+                events.append(event)
+                if not pressed and cancel(event):
+                    process.stdin.write("cancel\n")
+                    process.stdin.flush()
+                    pressed = time.monotonic()
+        error = process.stderr.read()
+        return events, process.wait(), error, pressed and time.monotonic() - pressed
+
+    def progress_ways(self):
+        """WinHTTP and curl on Windows, curl elsewhere."""
+        for handler, kind in ((HttpProxy, "http"), (SocksProxy, "socks5")):
+            with self.subTest(kind):
+                self.save(self.form(self.proxy(handler), kind))
+                yield kind
+
+    def test_progress(self):
+        data, digest = self.publish()
+        for kind in self.progress_ways():
+            for headers, total in (({"X-Slow": 1}, len(data)), ({"X-Slow": 1, "X-No-Length": 1}, 0)):
+                GitHub.answers["/file"] = (200, headers, data)
+                begin = time.monotonic()
+                events, code, error, _ = self.watch(digest)
+                self.assertEqual((code, error), (0, ""), (kind, headers))
+                self.assertLess(len(events), (time.monotonic() - begin) * 4 + 9)
+                steps = list(dict.fromkeys(event["step"] for event in events))
+                self.assertEqual(steps, ["Соединяемся с GitHub…", "Скачиваем IDE 1.2.3…",
+                                         "Проверяем и распаковываем пакет…", "Завершаем установку…"])
+                loaded = [event for event in events if event["step"] == steps[1]]
+                self.assertEqual({event["total"] for event in loaded}, {total})
+                sizes = [event["done"] for event in loaded]
+                self.assertEqual(sizes, sorted(sizes))
+                self.assertEqual((sizes[0], sizes[-1]), (0, len(data)))
+                self.assertFalse(events[-1]["cancel"])
+                self.starter("remove", "1.2.3")
+
+    def test_cancel(self):
+        data, digest = self.publish()
+        list_url = f"/{packages.RELEASES}?per_page=100&page=1"
+        releases = GitHub.answers[list_url]
+        for kind in self.progress_ways():
+            # The server is silent: before the list, before the file and in the middle of it.
+            for path, answer, ready in (
+                    (list_url, (200, {"X-Silent": 1}, releases[2]), lambda event: "Соединяемся" in event["step"]),
+                    ("/file", (200, {"X-Stuck": 1}, data * 9), lambda event: "Скачиваем" in event["step"])):
+                GitHub.answers.update({list_url: releases, "/file": (200, {}, data), path: answer})
+                events, code, error, seconds = self.watch(digest, ready)
+                self.assertEqual((code, error.strip()), (1, "Скачивание отменено."), (kind, path, events))
+                self.assertLess(seconds, 5)
+                files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
+                self.assertEqual(files, ["proxy.json"])
+            GitHub.answers["/file"] = (200, {}, data)
+            self.assertIn("1.2.3", self.install(digest)["ide"])
+            self.starter("remove", "1.2.3")
+
+    def test_failure_keeps_the_installed_version(self):
+        _, digest = self.publish()
+        self.save(self.form(self.proxy()))
+        before = self.install(digest)
+        data = b"other" * 1000
+        digest = sha256(data).hexdigest()
+        asset = dict(id=42, name=f"better-tools-ide-1.2.4-{packages.TARGET}.zip", digest="sha256:" + digest)
+        releases = [dict(draft=False, prerelease=False, assets=[asset])]
+        GitHub.answers[f"/{packages.RELEASES}?per_page=100&page=1"] = (200, {}, json.dumps(releases).encode())
+        GitHub.answers["/file"] = (200, {"X-Broken": 1}, data)
+        with self.assertRaisesRegex(StarterError, "через прокси"):
+            self.starter("install", "", "ide", "1.2.4", digest)
+        self.assertEqual(self.starter("list"), before)
+        self.assertEqual([p.name for p in (self.root / "one-c/IDE").iterdir()], ["better-tools-ide-1.2.3"])
 
     def test_github_stops_answering(self):
         GitHub.answers["/rate_limit"] = (200, {"X-Silent": 1}, b"{}")

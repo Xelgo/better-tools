@@ -97,18 +97,21 @@ fn offered(host: &str, timeout: &str, address: &str) -> Vec<String> {
 
 /// The answer after all redirects. Reading fails if the end of the data is missing.
 pub struct Reply {
-    body: Box<dyn Read>,
+    body: Box<dyn Read + Send>,
     pub status: u32,
+    /// The length of the data, 0 if the server does not name it.
+    pub total: u64,
     /// The limit of requests without a login.
     pub limited: bool,
 }
 impl Reply {
     /// `spent` means that the header with the number of remaining requests says 0.
-    pub fn new(body: Box<dyn Read>, status: u32, spent: bool) -> Self {
+    pub fn new(body: Box<dyn Read + Send>, status: u32, total: Option<u64>, spent: bool) -> Self {
         let limited = status == 429 || status == 403 && spent;
         Self {
             body,
             status,
+            total: total.unwrap_or(0),
             limited,
         }
     }
@@ -215,7 +218,7 @@ impl Process {
         let mut child = run(&options)?;
         let out = BufReader::new(child.stdout.take().context("stdout")?);
         let mut reply = Self { child, out, direct };
-        let (mut status, mut spent) = (300, false);
+        let (mut status, mut total, mut spent) = (300, None, false);
         while matches!(status / 100, 1 | 3) {
             let line = reply.line()?;
             if !line.starts_with("HTTP/") {
@@ -224,12 +227,15 @@ impl Process {
             }
             let code = line.split_whitespace().nth(1);
             status = code.and_then(|s| s.parse().ok()).unwrap_or(0);
-            spent = false;
+            (total, spent) = (None, false);
             while let Some((name, value)) = reply.line()?.split_once(':') {
                 spent |= name.eq_ignore_ascii_case("x-ratelimit-remaining") && value.trim() == "0";
+                if name.eq_ignore_ascii_case("content-length") {
+                    total = value.trim().parse().ok();
+                }
             }
         }
-        Ok(Reply::new(Box::new(reply), status, spent))
+        Ok(Reply::new(Box::new(reply), status, total, spent))
     }
     fn line(&mut self) -> Result<String> {
         let mut line = vec![];

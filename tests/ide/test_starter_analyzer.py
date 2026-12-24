@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
@@ -110,6 +111,49 @@ class Command(unittest.TestCase):
                 self.assertEqual(self.status()["state"], "missing")
         self.urlopen.side_effect = [Download(DATA)]
         self.assertEqual(self.install()[-1]["state"], "installed")
+
+    def cancel(self, stage):
+        """Runs the real command. Its download or the publication of its file waits, and the cancel comes there."""
+        code = f"""import sys, time
+sys.path[:0] = {[str(BASE / "ZCode/packages/desktop/one-c"), str(BASE)]!r}
+from hashlib import sha256
+from io import BytesIO
+import bsl_install
+from starter import workspace
+data, stage = b"analyzer" * 200_000, {stage!r}
+class Reply(BytesIO):
+    status, url = 200, "https://example.org/file"
+    def read(self, size=-1):
+        if stage == "read" and self.tell():
+            time.sleep(60)
+        return super().read(size)
+def publish(*args, original=bsl_install.publish_new, **options):
+    time.sleep(1)
+    return original(*args, **options)
+bsl_install.current_asset = lambda: bsl_install.Asset("test-x64", len(data), sha256(data).hexdigest())
+bsl_install.urlopen = lambda *args, **options: Reply(data)
+bsl_install.publish_new = publish
+sys.argv = ["workspace.py", "analyzer", {str(self.root)!r}, "--install", "--cancel"]
+workspace.main()
+"""
+        process = self.enterContext(subprocess.Popen([sys.executable, "-X", "utf8", "-c", code], stdin=subprocess.PIPE,
+                                                     stdout=subprocess.PIPE, encoding="utf8"))
+        for line in process.stdout:
+            event = json.loads(line).get("progress", {})
+            if event.get("done") if stage == "read" else event.get("cancel") is False:
+                begin = time.monotonic()
+                process.stdin.write("cancel\n")
+                process.stdin.flush()
+        return process.wait(), time.monotonic() - begin
+
+    def test_cancel(self):
+        code, seconds = self.cancel("read")
+        self.assertEqual(code, 1)
+        self.assertLess(seconds, 20)
+        self.assertFalse(self.target.exists())
+        # Too late: the file is already on its way to its place.
+        self.assertEqual(self.cancel("publish")[0], 0)
+        self.assertTrue(self.target.exists())
 
     def test_damaged_file_is_kept(self):
         self.install()
@@ -288,7 +332,7 @@ class Dialog(Window):
         expect(row).to_contain_text("Для всех рабочих областей")
         expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
         button = row.get_by_role("button", name="Скачать")
-        bar = self.page.get_by_role("progressbar", name="Скачивание BSL Analyzer")
+        bar = self.page.get_by_role("progressbar", name="BSL Analyzer · ")
         button.focus()
         self.page.keyboard.press("Enter")
         number = self.request("analyzerInstall", "/areas/0")
@@ -299,7 +343,7 @@ class Dialog(Window):
         if folder := os.environ.get("STARTER_SCREENSHOTS"):
             self.page.screenshot(path=Path(folder) / "progress.png")
         self.reply(0, progress=dict(step="Проверка SHA-256", percent=None))
-        expect(bar).to_be_hidden()
+        self.assertIsNone(bar.get_attribute("value"))
         self.reply(number, error="Не удалось скачать BSL Analyzer с GitHub.")
         expect(self.page.locator("#versions .error")).to_have_text("Не удалось скачать BSL Analyzer с GitHub.")
         expect(self.page.locator("#progress")).to_be_empty()
@@ -312,6 +356,78 @@ class Dialog(Window):
         expect(button).to_have_count(0)
         expect(self.page.locator("#done")).to_be_focused()
         expect(self.page.locator("#versions .error")).to_be_empty()
+
+    def start_install(self):
+        """Presses the button near the new IDE. The clock of the page stands still."""
+        self.page.clock.install()
+        self.page.reload()
+        self.reply(self.request("list"), entries=[], info=INFO, separator="/")
+        info = dict(INFO, versions=["1.0.9"], paths={"1.0.9": "/ide"}, releases=[dict(kind="ide", version="1.0.11")])
+        self.page.click("#manager")
+        self.reply(self.request("manager"), info=info, manage=True)
+        self.page.get_by_role("button", name="Скачать").click()
+        self.page.clock.pause_at(4_000_000_000_000)
+        return self.request("install")
+
+    def assert_numbers(self, *expected):
+        text = self.page.locator("#versions .numbers").text_content()
+        self.assertEqual(text.replace("\xa0", " "), " · ".join(expected))
+
+    def test_numbers_of_a_download(self):
+        self.start_install()
+        page, step, size = self.page, "Скачиваем IDE 1.0.11…", 100 << 20
+        self.reply(0, progress=dict(step="Соединяемся с GitHub…", done=0, total=0))
+        expect(page.locator("#progress")).to_have_text("Соединяемся с GitHub…")
+        self.assertIsNone(page.locator("#percent").get_attribute("value"))
+        self.assert_numbers()
+        self.reply(0, progress=dict(step=step, done=0, total=size))
+        self.assert_numbers("0 %", "0 КБ из 100,0 МБ")
+        for second in range(1, 41):
+            # Every second event brings twice more, and the numbers must not jump.
+            page.clock.run_for(250)
+            self.reply(0, progress=dict(step=step, done=(second * 2 + second % 2) << 19, total=size))
+        page.clock.run_for(250)
+        self.assert_numbers("40 %", "40,0 МБ из 100,0 МБ", "4,0 МБ/с", "осталось 15 с")
+        expect(page.locator("#percent")).to_have_js_property("value", 40)
+        page.clock.run_for(6000)
+        self.assert_numbers("40 %", "40,0 МБ из 100,0 МБ", "сервер не отвечает")
+        self.reply(0, progress=dict(step="Проверяем и распаковываем пакет…", percent=7))
+        self.assert_numbers("7 %")
+        self.reply(0, progress=dict(step="Завершаем установку…", cancel=False))
+        self.assert_numbers()
+        expect(page.locator("#cancel")).to_be_disabled()
+
+    def test_download_without_a_size(self):
+        self.start_install()
+        for part in range(9):
+            self.reply(0, progress=dict(step="Скачиваем IDE 1.0.11…", done=part << 18, total=0))
+            self.page.clock.run_for(500)
+        self.assert_numbers("2,0 МБ", "512 КБ/с")
+        self.assertIsNone(self.page.locator("#percent").get_attribute("value"))
+
+    def test_cancel(self):
+        number = self.start_install()
+        cancel = self.page.get_by_role("button", name="Отменить")
+        expect(cancel).to_have_count(0)
+        self.reply(0, progress=dict(step="Скачиваем IDE 1.0.11…", done=5, total=10))
+        cancel.click()
+        self.reply(self.request("cancel"))
+        expect(self.page.locator("#progress")).to_have_text("Отменяем…")
+        expect(cancel).to_be_disabled()
+        self.reply(number, error="Скачивание отменено.", cancelled=True)
+        expect(self.page.locator("#progress")).to_have_text("Скачивание отменено.")
+        expect(self.page.locator("#versions .error")).to_be_empty()
+        expect(cancel).to_have_count(0)
+        expect(self.page.locator("#percent")).to_be_hidden()
+        expect(self.page.locator("#packages")).to_contain_text("IDE 1.0.9Установлена")
+        expect(self.page.get_by_role("button", name="Скачать")).to_be_focused()
+
+    def test_no_cancel_without_the_native_starter(self):
+        self.start_install()
+        self.page.evaluate("delete starter.cancel")
+        self.reply(0, progress=dict(step="Скачиваем", percent=5))
+        expect(self.page.locator("#percent")).to_be_visible()
+        expect(self.page.get_by_role("button", name="Отменить")).to_have_count(0)
 
     def test_failed_status_and_retry(self):
         self.open(AREAS)
@@ -438,24 +554,28 @@ class Dialog(Window):
         page.locator("#python .install").click()
         page.click("#pythonInstall")
         number = self.request("pythonInstall")
-        self.reply(0, progress=dict(step="Скачиваем", done=1, total=3))
+        self.reply(0, progress=dict(step="Скачиваем", done=1, total=4))
         expect(page.locator("#pythonStep")).to_have_text("Скачиваем")
-        expect(page.locator("#pythonPercent")).to_have_js_property("value", 33)
+        expect(page.locator("#pythonPercent")).to_have_js_property("value", 25)
         expect(page.locator("#progress")).to_be_empty()
         self.screenshot("python-progress.png")
         page.keyboard.press("Escape")
         expect(dialog).to_be_visible()
         page.click("#pythonCancel")
         self.reply(self.request("cancel"))
-        self.reply(number, error="Скачивание отменено.")
-        expect(dialog.locator(".error")).to_have_text("Скачивание отменено.")
+        expect(page.locator("#pythonStep")).to_have_text("Отменяем…")
+        self.reply(number, error="Скачивание отменено.", cancelled=True)
+        # The user wanted it, so it is not an error.
+        expect(page.locator("#pythonStep")).to_have_text("Скачивание отменено.")
+        expect(dialog.locator(".error")).to_be_empty()
+        expect(page.locator("#pythonPercent")).to_be_hidden()
         self.screenshot("python-error.png")
 
         page.click("#pythonInstall")
         number = self.request("pythonInstall")
         expect(dialog.locator(".error")).to_be_empty()
-        self.reply(0, progress=dict(step="Устанавливаем", done=0, total=0))
-        expect(page.locator("#pythonPercent")).to_be_hidden()
+        self.reply(0, progress=dict(step="Устанавливаем", cancel=False))
+        self.assertIsNone(page.locator("#pythonPercent").get_attribute("value"))
         expect(page.locator("#pythonCancel")).to_be_disabled()
         self.reply(number, python=dict(state="installed", status="3.14.11", note="python.exe"))
         expect(dialog).to_be_hidden()

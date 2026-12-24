@@ -2,22 +2,28 @@ use crate::{
     apps::{self, Source},
     areas,
     catalog::{self, directory, Catalog},
-    curl, proxy, python,
+    curl,
+    download::{check, Cancelled, Pace},
+    proxy, python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
-    env,
+    env, fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::OnceLock,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        OnceLock,
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(not(windows))]
-use std::{fs::File, time::Duration};
+use std::fs::File;
 
 const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
@@ -48,13 +54,20 @@ fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
     versions.first().copied()
 }
 
-/// Progress comes as separate JSON lines, the rest of the output is the result.
+/// Progress comes as separate JSON lines, the rest of the output is the result. Every stage gets its first and last event.
 fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
     let mut result = String::new();
+    let mut step = Value::Null;
+    let mut pace = Pace::new();
     for line in output.lines() {
         let line = line?;
         if line.starts_with("{\"progress\"") {
-            report(serde_json::from_str(&line)?);
+            let event: Value = serde_json::from_str(&line)?;
+            let now = &event["progress"];
+            if pace.due() || step != now["step"] || now["percent"] == 100 {
+                step = now["step"].clone();
+                report(event);
+            }
         } else {
             result += &line;
         }
@@ -124,8 +137,10 @@ fn helper_python() -> Result<&'static Path> {
 }
 
 /// `input` goes through stdin: other programs can see the arguments of a process.
+/// With `--cancel` one more line there means that the user has cancelled the command.
 fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
     let (base, program) = (base()?, helper_python()?);
+    let cancel = args.contains(&"--cancel");
     let mut child = python::command(program)
         .args(["-I", "-B", "-X", "utf8"])
         .arg(base.join(script))
@@ -141,21 +156,42 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
         .stderr(Stdio::piped())
         .spawn()
         .context("Проверьте установку Python 3.11 или новее")?;
-    if let Some(mut stdin) = child.stdin.take() {
+    let mut stdin = child.stdin.take();
+    if let Some(stdin) = &mut stdin {
         // If the command has already stopped, its own error below says more.
-        let _ = stdin.write_all(input.to_string().as_bytes());
+        let _ = stdin.write_all(format!("{input}\n").as_bytes());
+    }
+    if !cancel {
+        stdin = None;
     }
     let stdout = child.stdout.take().context("Нет вывода команды")?;
     let mut stderr = child.stderr.take().context("Нет вывода ошибок команды")?;
     // Read both pipes at once: a full one would stop the command.
-    let errors = std::thread::spawn(move || {
+    let errors = thread::spawn(move || {
         let mut bytes = vec![];
         let _ = stderr.read_to_end(&mut bytes);
         bytes
     });
-    let result = read_result(BufReader::new(stdout), report);
+    let ready = AtomicBool::new(false);
+    let result = thread::scope(|scope| {
+        scope.spawn(|| {
+            while let (Some(stdin), false) = (&mut stdin, ready.load(SeqCst)) {
+                if check().is_err() {
+                    let _ = stdin.write_all(b"cancel\n");
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let result = read_result(BufReader::new(stdout), report);
+        ready.store(true, SeqCst);
+        result
+    });
     let status = child.wait()?;
     let errors = errors.join().unwrap_or_default();
+    if cancel && !status.success() {
+        check()?;
+    }
     ensure!(
         status.success(),
         "{}",
@@ -163,6 +199,16 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
     );
     Ok(serde_json::from_str(&result?)?)
 }
+/// The cancelled command has stopped at once and left its folder. A lock allows only one installation at a time.
+fn discard_analyzer(root: &str) {
+    let folder = Path::new(root).join(".metadata/BetterTools/tmp");
+    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if item.file_name().to_string_lossy().starts_with("bsl-install-") {
+            let _ = fs::remove_dir_all(item.path());
+        }
+    }
+}
+
 /// Without curl Python still downloads, but not through a proxy that the user has entered.
 /// Windows needs curl only for SOCKS.
 /// The second argument is a folder with packages, it needs no download.
@@ -389,7 +435,7 @@ impl App {
                 let args = ["install", &self.source, kind, version, digest];
                 self.apps = download(&args, &session, || {
                     let source = Source::new(&self.cat.home, &self.source, &self.password)?;
-                    apps::install(&self.cat.home, &source, &[kind, version, digest])
+                    apps::install(&self.cat.home, &source, &[kind, version, digest], report)
                 })?;
                 if r["kind"] == "starter" {
                     self.releases.retain(|r| r["kind"] == "ide");
@@ -476,8 +522,12 @@ impl App {
                         return Ok(json!({"analyzer":status}));
                     }
                     "analyzerInstall" => {
-                        let args = ["analyzer", root, "--install"];
-                        let status = helper("starter/workspace.py", &args, &session, report)?;
+                        let args = ["analyzer", root, "--install", "--cancel"];
+                        let result = helper("starter/workspace.py", &args, &session, report);
+                        if result.as_ref().is_err_and(|e| e.is::<Cancelled>()) {
+                            discard_analyzer(root);
+                        }
+                        let status = result?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {
@@ -703,13 +753,31 @@ mod tests {
         assert_eq!(directory(&root).unwrap(), root);
     }
     #[test]
+    fn cancelled_analyzer_leaves_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(".metadata/BetterTools/tmp");
+        for name in ["bsl-install-ab", "other"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+            fs::write(folder.join(name).join("part"), "").unwrap();
+        }
+        discard_analyzer(root.path().to_str().unwrap());
+        assert!(!folder.join("bsl-install-ab").exists());
+        assert!(folder.join("other/part").exists());
+    }
+    #[test]
     fn progress_and_result() {
         let seen = std::cell::RefCell::new(vec![]);
         let output = "{\"progress\": {\"percent\": 1}}\r\n{\"progress\": {\"percent\": 2}}\n{\n  \"port\": 3\n}\n";
         let result = read_result(output.as_bytes(), &|v| seen.borrow_mut().push(v)).unwrap();
         assert_eq!(result, "{  \"port\": 3}");
-        assert_eq!(seen.borrow().len(), 2);
-        assert_eq!(seen.borrow()[1]["progress"]["percent"], 2);
+        assert_eq!(seen.borrow().len(), 1);
+        // The window gets every stage and its end, the rest is too often.
+        let output = [("a", 1), ("a", 2), ("b", 3), ("b", 4), ("b", 100)]
+            .map(|(step, percent)| json!({"progress":{"step":step,"percent":percent}}).to_string());
+        seen.borrow_mut().clear();
+        read_result(output.join("\n").as_bytes(), &|v| seen.borrow_mut().push(v)).unwrap();
+        let percents = seen.borrow().iter().map(|v| v["progress"]["percent"].clone()).collect::<Vec<_>>();
+        assert_eq!(percents, [1, 3, 100]);
     }
 
     #[cfg(unix)]

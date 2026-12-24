@@ -132,9 +132,10 @@
     <p id="analyzerNote"></p>
     <div class="foot">
       <p id="progress" role="status"></p>
-      <progress id="percent" max="100" aria-label="Скачивание BSL Analyzer" hidden></progress>
+      <progress id="percent" max="100" aria-labelledby="progress" hidden></progress>
+      <p class="numbers"></p>
       <div class="error" role="alert"></div>
-      <div class="actions"><button id="done" class="primary">Готово</button></div>
+      <div class="actions"><button id="cancel" hidden>Отменить</button><button id="done" class="primary">Готово</button></div>
     </div>
   </dialog>
   <dialog id="pythonSetup" aria-labelledby="pythonTitle">

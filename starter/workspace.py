@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+from threading import Lock, Thread
 import time
 from types import SimpleNamespace
 
@@ -58,8 +59,8 @@ def analyzer_status(installer):
     return dict(state=state, message=message, version=VERSION, size=installer.asset.size if installer.asset else 0)
 
 
-def analyzer(root, install):
-    from bsl_install import AnalyzerInstall
+def analyzer(root, install, cancel):
+    from bsl_install import AnalyzerInstall, LAST_STEP
     from storage import prepare_private_dir, runtime, workspace_scope
     folder = runtime(root)
     installer = AnalyzerInstall(folder)
@@ -69,17 +70,30 @@ def analyzer(root, install):
     if not installer.available():
         raise ValueError(status["message"])
     last = None
+    guard, final = Lock(), False
+
+    def wait_for_cancel():
+        # A silent server blocks the main thread. The starter deletes the temporary folder after this process.
+        if sys.stdin.buffer.readline():
+            with guard:
+                if not final:
+                    os._exit(1)
 
     def report(snapshot):
-        nonlocal last
+        nonlocal last, final
         if snapshot["state"] != "running":
             return
         step = snapshot["process"]["steps"][-1]
-        progress = dict(step=step["title"], percent=step.get("percent"))
+        with guard:
+            final = step["title"] == LAST_STEP
+        progress = dict(step=step["title"], percent=step.get("percent"), done=step.get("received", 0),
+                        total=step.get("size", 0), cancel=not final)
         if progress != last:
             last = progress
             print(json.dumps(dict(progress=progress)), flush=True)
 
+    if cancel:
+        Thread(target=wait_for_cancel, daemon=True).start()
     prepare_private_dir(folder)
     with workspace_scope(SimpleNamespace(runtime=folder)):
         installer.install(notify=report)
@@ -112,6 +126,7 @@ def main():
             command.add_argument("--create", action="store_true", help="Создать папку, если её ещё нет")
         if action == "analyzer":
             command.add_argument("--install", action="store_true", help="Скачать официальный выпуск с GitHub")
+            command.add_argument("--cancel", action="store_true", help=argparse.SUPPRESS)
         if action == "settings":
             command.add_argument("--forget", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -128,7 +143,7 @@ def main():
     elif not root.is_dir():
         raise ValueError(f"Нет папки рабочей области: {root}")
     if args.action == "analyzer":
-        return analyzer(root, args.install)
+        return analyzer(root, args.install, args.cancel)
     try:
         options = settings(root, getattr(args, "port", None), getattr(args, "enabled", None),
                            hash_threads=getattr(args, "hash_threads", None))

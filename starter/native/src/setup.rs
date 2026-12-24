@@ -2,7 +2,7 @@
 use crate::{
     apps::at,
     curl,
-    download::{progress, receive, CANCELLED},
+    download::{aside, check, last_stage, progress, receive},
     proxy, python,
     winhttp::wide,
 };
@@ -17,7 +17,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr::null_mut,
-    sync::atomic::Ordering::SeqCst,
 };
 use windows_sys::Win32::{Storage::FileSystem::FILE_SHARE_READ, System::Registry::*};
 
@@ -242,7 +241,9 @@ fn install(place: &Path, log: &Path, route: &proxy::Route, report: &dyn Fn(Value
         installer.version
     );
     let file = place.join(name);
-    let reply = curl::open(&url, "*/*", "30", route).map_err(explain)?;
+    report(progress("Соединяемся с python.org…", 0, 0));
+    let route = route.clone();
+    let reply = aside(move || curl::open(&url, "*/*", "30", &route))?.map_err(explain)?;
     ensure!(
         reply.status == 200,
         "python.org ответил ошибкой HTTP {}. Повторите попытку позже.\n{MANUALLY}",
@@ -254,15 +255,13 @@ fn install(place: &Path, log: &Path, route: &proxy::Route, report: &dyn Fn(Value
         reply.take(installer.size + 1),
         |e| explain(e.into()),
         target,
-        ("Скачиваем установщик Python…", installer.size),
+        ("Скачиваем Python…", installer.size),
         report,
     )?;
     let checked = installer.check(&file)?;
-    ensure!(!CANCELLED.load(SeqCst), "Установка Python отменена.");
-    report(progress(
+    check()?;
+    report(last_stage(
         "Устанавливаем Python. Отменить можно в окне установщика.",
-        0,
-        0,
     ));
     // The present `py` also starts a new Python, so it stays as it is.
     let launcher = format!("Include_launcher={}", u8::from(!python::has_launcher()));

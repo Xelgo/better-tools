@@ -116,12 +116,31 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
 
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py and workspace.py, no window.
 /// Only `python`, `pythonInstall` and `launch` do not exist there.
+/// `--progress` prints the events of the window. Then the form is one line, and any next line cancels the command.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;
-    if args.last().is_some_and(|a| a == "--stdin") {
-        args.pop();
-        form = serde_json::from_reader(io::stdin())?;
+    let events = args.pop_if(|a| a == "--progress").is_some();
+    if args.pop_if(|a| a == "--stdin").is_some() {
+        form = if events {
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            serde_json::from_str(&line)?
+        } else {
+            serde_json::from_reader(io::stdin())?
+        };
     }
+    if events {
+        thread::spawn(|| {
+            if io::stdin().read_line(&mut String::new()).is_ok_and(|n| n > 0) {
+                download::CANCELLED.store(true, SeqCst);
+            }
+        });
+    }
+    let report = |event: Value| {
+        if events {
+            println!("{event}");
+        }
+    };
     let session = form["session"].as_str().unwrap_or("");
     let home = profile()?.join("one-c");
     let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
@@ -138,7 +157,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         }),
         ["install", folder, kind, version, digest] => app::download(&args, &form, || {
             let source = apps::Source::new(&home, folder, session)?;
-            apps::install(&home, &source, &[kind, version, digest])
+            apps::install(&home, &source, &[kind, version, digest], &report)
         }),
         ["remove", version] => apps::remove(&home, version),
         ["create", folder, ref options @ ..] => {
@@ -157,7 +176,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         ["python", folder] => Ok(python::status(Path::new(folder))),
         #[cfg(windows)]
         ["pythonInstall", folder] => {
-            setup::run(&home, session, Path::new(folder), &|_| ())?;
+            setup::run(&home, session, Path::new(folder), &report)?;
             Ok(python::status(Path::new(folder)))
         }
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
@@ -339,7 +358,9 @@ fn run() -> Result<()> {
                 let _ = proxy.send_event(Ui::Exit);
                 break;
             }
-            let reply = result.unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+            let reply = result.unwrap_or_else(|e| {
+                json!({"error":format!("{e:#}"),"cancelled":e.is::<download::Cancelled>()})
+            });
             let manage = reply["manage"] == true;
             if proxy.send_event(Ui::Reply(id, reply)).is_err() {
                 break;

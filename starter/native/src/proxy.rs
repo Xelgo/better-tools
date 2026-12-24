@@ -312,6 +312,7 @@ pub fn save(home: &Path, data: &Value, session: &str) -> Result<Value> {
 pub const AUTOMATIC: &str = "http://";
 
 /// How to reach GitHub.
+#[derive(Clone)]
 pub struct Route {
     /// Empty for a direct connection.
     pub address: String,

@@ -9,6 +9,7 @@
         window.ipc.postMessage(JSON.stringify({ id, action, data }));
       });
     },
+    cancel() { return this.command("cancel"); },
     onManage(callback) { manage = callback; },
     onOffer(callback) { offer = callback; },
     onProgress(callback) { progress = callback; },
