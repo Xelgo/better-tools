@@ -84,6 +84,7 @@ class Update:
         self.migrate = {}
         self.partial = {}
         self.revision = workspace.state["revision"]
+        self.apps = workspace.state.get("apps", ())
         self.mode = body.get("syncMode", "auto")
         self.check_only = body.get("checkOnly") is True
         ids = update_targets(app, body)
@@ -95,8 +96,11 @@ class Update:
     def inspection_base(self):
         return current_execution(self.base).inspection_base(self.base, self.debug_client)
 
-    def state_file(self, name):
-        identity = [*database_address(self.base), name.casefold()]
+    def state_file(self, name, app=None):
+        # Свой снимок у каждого проекта каждого приложения: версию базы, полученную другими, этот проект ещё не видел.
+        project = self.projects[name]
+        identity = [self.app["id"] if app is None else app, *database_address(self.base),
+                    project["id"], project["path"], name.casefold()]
         return checked(self.folder / (sha256(json.dumps(identity).encode()).hexdigest() + ".json"))
 
     def legacy_file(self, name):
@@ -115,16 +119,38 @@ class Update:
         return checked(self.legacy_folder / (sha256(json.dumps(identity).encode()).hexdigest() + ".json"))
 
     def snapshot_file(self, name):
-        path = self.state_file(name)
-        if not path.is_file():
-            path = checked(self.previous_folder / path.name)
-        return path if path.is_file() else self.legacy_file(name)
+        # Импорт записывает снимок без приложения. Им пользуется каждое приложение проекта до своей первой сверки.
+        for path in (self.state_file(name), self.state_file(name, "")):
+            if path.is_file():
+                return path
+        return self.legacy_file(name)
+
+    def adopt(self, name, files=None):
+        """Older versions kept one snapshot per base. Take it over only if it certainly describes this project."""
+        address = database_address(self.base)
+        if (self.snapshot_file(name).is_file()
+                or [a["id"] for a in self.apps if database_address(a["base"]) == address] != [self.app["id"]]):
+            return
+        shared = sha256(json.dumps([*address, name.casefold()]).encode()).hexdigest() + ".json"
+        for folder in (self.folder, self.previous_folder):
+            saved = self.read_snapshot(name, folder / shared)
+            # Отличие файлов может быть и правкой, и изменением базы, которого проект не видел.
+            if saved and saved["files"] == (self.file_hashes(name, None) if files is None else files):
+                saved.pop("index", None)
+                write_json(self.state_file(name), saved)
+                return
 
     def saved(self, name):
+        self.adopt(name)
+        path = self.snapshot_file(name)
+        saved = self.read_snapshot(name, path)
+        if saved and path != self.state_file(name):
+            saved["legacy"] = True
+        return saved
+
+    def read_snapshot(self, name, path):
         try:
-            path = self.snapshot_file(name)
-            legacy = path == self.legacy_file(name)
-            saved = json.loads(path.read_text("utf8"))
+            saved = json.loads(checked(path).read_text("utf8"))
             if not isinstance(saved, dict) or not isinstance(saved.get("files"), dict):
                 return {}
             text = saved.get("dump")
@@ -143,8 +169,6 @@ class Update:
                 saved["index"] = index
             elif saved.get("sourceUuid") and saved.get("generationId"):
                 saved["version"] = generation_version(saved["generationId"])
-            if legacy:
-                saved["legacy"] = True
             return saved
         except (FileNotFoundError, ValueError, TypeError, ET.ParseError):
             return {}
