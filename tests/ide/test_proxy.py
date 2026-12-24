@@ -325,18 +325,12 @@ class Proxies(unittest.TestCase):
 
     def test_negotiate_is_not_the_only_way(self):
         for way, login in (("ntlm", (LOGIN, PASSWORD)), ("digest", ("user", "secret")), ("basic", (LOGIN, PASSWORD))):
-            native = self.side == "rust" and os.name == "nt"
+            native = self.side == "rust" and os.name == "nt"  # WinHTTP
             if way == "ntlm" and not native and not proxy.has_ntlm(proxy.find_curl()):
                 continue
             with self.subTest(way):
                 server = self.proxy(auth="negotiate " + way)
-                form = self.form(server, login=login[0], password=login[1])
-                if native and way == "basic":  # Only for a proxy that knows nothing else.
-                    with self.assertRaisesRegex(StarterError, "требует вход"):
-                        self.check(form)
-                    self.assertNotIn("Basic", [kind for _, kind in server.seen])
-                    continue
-                self.check(form)
+                self.check(self.form(server, login=login[0], password=login[1]))
                 self.assertEqual(server.seen[-1][1].lower(), way)
         # Basic shows the password to the network, so only a proxy that asks for it gets it.
         server = self.proxy(auth="negotiate digest")
@@ -738,12 +732,26 @@ class NativeProxies(Proxies):
                     self.check(self.form(server, login=login, password=password))
                     self.assertEqual(server.users, [f"{computer}\\{name}"])
         # One attempt for every way, the account must not be locked.
-        for login, digest in ((USER, []), ("user", ["Digest"])):
-            server = self.proxy(auth="negotiate ntlm digest basic", windows=True)
-            with self.subTest(login), self.assertRaisesRegex(StarterError, "требует вход"):
-                self.check(self.form(server, login=login, password="wrong"))
-            self.assertEqual(server.users, ["0x8009030c"] * 2)
-            self.assertEqual([kind for _, kind in server.seen if kind], [*["Negotiate"] * 2, *["NTLM"] * 2, *digest])
+        for auth, login, refused, kinds in (
+                ("negotiate ntlm digest basic", USER, 2, ["Negotiate", "NTLM"]),
+                ("negotiate ntlm digest basic", "user", 2, ["Negotiate", "NTLM", "Digest"]),
+                ("negotiate ntlm basic", USER, 2, ["Negotiate", "NTLM"]),
+                ("negotiate basic", USER, 1, ["Negotiate", "Basic"])):
+            server = self.proxy(auth=auth, windows=True)
+            with self.subTest(auth, login=login):
+                with self.assertRaisesRegex(StarterError, "требует вход"):
+                    self.check(self.form(server, login=login, password="wrong"))
+                self.assertEqual(server.users, ["0x8009030c"] * refused)
+                # Negotiate and NTLM need two messages for one attempt.
+                messages = [kind for kind in kinds for _ in range(2 if kind in ("Negotiate", "NTLM") else 1)]
+                self.assertEqual([kind for _, kind in server.seen if kind], messages)
+        # Without a login there is nothing for Basic, also when the proxy refuses the account of Windows.
+        for auth in ("basic", "negotiate basic"):
+            server = self.proxy(auth=auth)
+            with self.subTest(auth):
+                with self.assertRaisesRegex(StarterError, "требует вход"):
+                    self.check(self.form(server))
+                self.assertNotIn("Basic", [kind for _, kind in server.seen])
 
     @unittest.skipUnless(os.name == "nt", "The accounts of Windows")
     def test_account_is_not_for_servers(self):

@@ -94,11 +94,14 @@ fn excepted(host: &str, list: &str) -> bool {
     names.any(|n| n == "*" || !n.is_empty() && host.ends_with(&format!(".{}", n.to_lowercase())))
 }
 
-/// The next way after `failed` ones. Basic shows the password to the network: only if the proxy knows nothing else.
+/// The next way after `failed` ones. Basic shows the password to the network, so it is only for a proxy that knows
+/// nothing else except Negotiate, which needs a domain. A wrong password costs a domain account two refusals at most.
 fn choose(offered: u32, failed: u32, login: bool) -> Option<u32> {
     let mut ways = WAYS.into_iter().filter(|way| offered & !failed & way != 0);
     ways.find(|way| match *way {
-        WINHTTP_AUTH_SCHEME_BASIC => login && offered == *way && failed == 0,
+        WINHTTP_AUTH_SCHEME_BASIC => {
+            login && (offered | failed) & !(way | WINHTTP_AUTH_SCHEME_NEGOTIATE) == 0
+        }
         WINHTTP_AUTH_SCHEME_DIGEST => login,
         _ => true,
     })
@@ -381,7 +384,10 @@ mod tests {
         assert_eq!(order(31, false), WAYS[..2]);
         assert_eq!(order(WINHTTP_AUTH_SCHEME_BASIC, true), WAYS[3..]);
         assert!(order(WINHTTP_AUTH_SCHEME_BASIC, false).is_empty());
-        // The proxy cannot ask for Basic after a stronger way.
+        let (negotiate, basic) = (WINHTTP_AUTH_SCHEME_NEGOTIATE, WINHTTP_AUTH_SCHEME_BASIC);
+        assert_eq!(order(negotiate | basic, true), [negotiate, basic]);
+        assert_eq!(order(negotiate | basic, false), [negotiate]);
+        // The proxy cannot ask for Basic after NTLM.
         let after = choose(WINHTTP_AUTH_SCHEME_BASIC, WINHTTP_AUTH_SCHEME_NTLM, true);
         assert_eq!(after, None);
     }
