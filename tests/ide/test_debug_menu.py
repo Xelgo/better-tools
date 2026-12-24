@@ -163,7 +163,7 @@ class DebugMenu(unittest.TestCase):
 
         def debug(route):
             op = route.request.post_data_json["op"]
-            if op != "state":
+            if op not in ("state", "evaluate"):
                 commands.append(op)
             route.fulfill(json=dict(session="s", application="Проверка", recording=True, canTerminate=False,
                                     targets=[dict(id="t", kind="Server", connected=True)],
@@ -308,12 +308,13 @@ class DebugMenu(unittest.TestCase):
             self.assertEqual(name, "better-tools-settings.json")
             self.assertEqual(json.loads(text)["bindings"]["debug"], "F5")
             error = page.locator("#wsError")
-            page.evaluate("window.showSaveFilePicker = async () => { throw Error('Нет места') }")
+            page.evaluate("() => { window.showSaveFilePicker = async () => { throw Error('Нет места') } }")
             page.click("#settingsExport")
             expect(error).to_contain_text("Не удалось записать файл. Нет места")
-            page.evaluate("window.showSaveFilePicker = async () => { throw new DOMException('', 'AbortError') }")
+            page.evaluate("() => { window.showSaveFilePicker = async () => { throw new DOMException('', 'AbortError') } }")
             page.click("#settingsExport")
-            expect(error).to_have_text("")
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 100))")
+            self.assertEqual(error.text_content(), "")
 
 
 if __name__ == "__main__":

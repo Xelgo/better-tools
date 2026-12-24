@@ -54,6 +54,7 @@
   color: var(--tree-rose);
 }
 #dbgMenu kbd {
+  margin-block: -2px;
   margin-left: auto;
 }
 #dbgMenu hr {
