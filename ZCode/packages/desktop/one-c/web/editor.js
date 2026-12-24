@@ -254,6 +254,75 @@ function bslCompletions(model, position, source) {
   return { suggestions };
 }
 
+// The closing line of a method, condition or loop is outside its fold, but the cursor there is in this block.
+const bslBlockEnd =
+  /^\s*(КонецПроцедуры|КонецФункции|КонецЕсли|КонецЦикла|КонецПопытки|EndProcedure|EndFunction|EndIf|EndDo|EndTry)(?![\p{L}\d_])/iu;
+// Empty lines, comments, preprocessor lines and lines of a query may stand at any indent.
+const bslAnyIndent = /^\s*($|\/\/|\||#)/;
+
+/** The line for the folding commands of the editor, counted from zero as they expect. */
+function foldingLine(model, line) {
+  if (bslBlockEnd.test(model.getLineContent(line))) {
+    const indent = text => text.match(/^\s*/)[0].replace(/\t/g, "    ").length;
+    const own = indent(model.getLineContent(line));
+    // The nearest line above that is not deeper starts the fold of this block.
+    let text;
+    do text = model.getLineContent(--line);
+    while (line > 1 && (bslAnyIndent.test(text) || indent(text) > own));
+  }
+  return line - 1;
+}
+
+function installFolding(editor) {
+  // The same keys as the editor has for these commands.
+  const bracket = monaco.KeyMod.CtrlCmd | (/Mac/.test(navigator.platform) ? monaco.KeyMod.Alt : monaco.KeyMod.Shift);
+  for (const [id, label, key] of [["fold", "Свернуть блок под курсором", monaco.KeyCode.BracketLeft],
+    ["unfold", "Развернуть блок под курсором", monaco.KeyCode.BracketRight]]) {
+    editor.addAction({
+      id: "one-c." + id, label, keybindings: [bracket | key], keybindingContext: "editorTextFocus",
+      run: () => editor.getAction("editor." + id).run({
+        selectionLines: editor.getSelections().map(s => foldingLine(editor.getModel(), s.startLineNumber)),
+      }),
+    });
+  }
+  const contextMenu = editor.getContribution("editor.contrib.contextmenu");
+  // The public API has no submenu, so the items go to the menu registry of the pinned Monaco.
+  require(["vs/platform/actions/common/actions", "vs/platform/contextkey/common/contextkey"],
+    ({ MenuRegistry, MenuId }, { ContextKeyExpr }) => {
+      const submenu = new MenuId("OneCFolding");
+      MenuRegistry.appendMenuItem(MenuId.EditorContext, {
+        submenu, title: "Сворачивание", group: "2_folding",
+        // Only modules of this editor, the menu registry is common to all editors of the page.
+        when: ContextKeyExpr.and(ContextKeyExpr.equals("editorId", editor.getId()),
+          ContextKeyExpr.equals("editorLangId", "bsl")),
+      });
+      const items = [
+        [editor.getAction("one-c.fold").id, "Свернуть", "fold", "1_block"],
+        [editor.getAction("one-c.unfold").id, "Развернуть", "unfold", "1_block"],
+        ["editor.foldAll", "Свернуть всё", "foldAll", "2_all"],
+        ["editor.unfoldAll", "Развернуть всё", "unfoldAll", "2_all"],
+      ];
+      items.forEach(([id, title, , group], order) =>
+        MenuRegistry.appendMenuItem(submenu, { command: { id, title }, group, order }));
+      const settings = new Map(items.map(([id, , setting]) => [id, setting]));
+      const monacoKey = contextMenu._keybindingFor.bind(contextMenu);
+      // The keys of the IDE settings are handled by the page, the menu of Monaco does not know them.
+      contextMenu._keybindingFor = action => {
+        const hint = settings.has(action.id) && ideSettings.hint(settings.get(action.id));
+        return hint ? { getLabel: () => hint } : monacoKey(action);
+      };
+    });
+  // Monaco opens no menu on the line numbers.
+  editor.onContextMenu(({ target, event }) => {
+    const { GUTTER_LINE_NUMBERS, GUTTER_LINE_DECORATIONS } = monaco.editor.MouseTargetType;
+    if (![GUTTER_LINE_NUMBERS, GUTTER_LINE_DECORATIONS].includes(target.type) ||
+        editor.getModel()?.getLanguageId() !== "bsl") return;
+    if (!editor.getSelections().some(s => s.containsPosition(target.position))) editor.setPosition(target.position);
+    editor.focus();
+    contextMenu.showContextMenu(event);
+  });
+}
+
 async function createEditor() {
   const tm = window.vscodetextmate;
   const binary = await fetch("vendor/vscode-oniguruma/release/onig.wasm");
@@ -400,6 +469,7 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  installFolding(editor);
   editor.onDidChangeModel(bslContext.clearPreview);
   editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {

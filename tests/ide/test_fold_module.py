@@ -1,5 +1,6 @@
-"""The whole module is folded and unfolded with the minus and plus of the numeric pad."""
+"""Folding of a module: all of it or the block at the cursor, with keys and from the context menu."""
 
+import sys
 import unittest
 
 from test_module_panel import Browser, COMMON, MANAGER, expect, open_module, write
@@ -22,6 +23,27 @@ FOLD, UNFOLD = "Control+NumpadSubtract", "Control+NumpadAdd"
 # First and last lines of the visible parts of the text.
 VISIBLE = """() => editor.getVisibleRanges().map(r => [r.startLineNumber, r.endLineNumber])"""
 ALL = [[1, 14]]
+# Three nested regions with a method and a condition inside.
+NESTED = """#Область Первая
+#Область Вторая
+#Область Третья
+Процедура Проба()
+    Если Истина Тогда
+        Сообщить(1);
+// Сообщить(0);
+    КонецЕсли;
+КонецПроцедуры
+#КонецОбласти
+#КонецОбласти
+#КонецОбласти
+"""
+# The visible parts of this text after each step: the condition, the method and the three regions are folded.
+STEPS = [[[1, 13]], [[1, 5], [8, 13]], [[1, 4], [9, 13]], [[1, 3], [11, 13]], [[1, 2], [12, 13]], [[1, 1], [13, 13]]]
+MAC = sys.platform == "darwin"
+# The keys of the editor itself.
+FOLD_ONE = "Meta+Alt+BracketLeft" if MAC else "Control+Shift+BracketLeft"
+UNFOLD_ONE = "Meta+Alt+BracketRight" if MAC else "Control+Shift+BracketRight"
+ONE_KEYS = ("⌥⌘[", "⌥⌘]") if MAC else ("Ctrl+Shift+[", "Ctrl+Shift+]")
 # The last line of a block is part of the fold only for a region.
 FOLDED = [[1, 1], [10, 11], [13, 14]]
 
@@ -55,6 +77,148 @@ class FoldModule(Browser):
     def save(self, page):
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
+
+    def cursor_line(self, page):
+        return page.evaluate("editor.getPosition().lineNumber")
+
+    def press(self, page, key, visible, line):
+        page.keyboard.press(key)
+        self.lines(page, visible)
+        self.assertEqual(self.cursor_line(page), line)
+
+    def point(self, page, line, gutter=False):
+        """The point of a line in the text or on its number."""
+        return page.evaluate("""([line, gutter]) => {
+            const box = editor.getDomNode().getBoundingClientRect(), layout = editor.getLayoutInfo();
+            const at = editor.getScrolledVisiblePosition({lineNumber: line, column: 1});
+            return {x: box.x + (gutter ? layout.lineNumbersLeft + layout.lineNumbersWidth / 2 : at.left + 40),
+                y: box.y + at.top + at.height / 2};
+        }""", [line, gutter])
+
+    def item(self, page, name):
+        return page.locator(".monaco-menu .action-menu-item").filter(has_text=name)
+
+    def open_menu(self, page, line, gutter=False):
+        point = self.point(page, line, gutter)
+        page.mouse.click(point["x"], point["y"], button="right")
+        expect(self.item(page, "Сворачивание")).to_be_visible()
+        # The menu ignores the mouse for a moment after it appears.
+        page.wait_for_timeout(200)
+
+    def submenu(self, page, keys):
+        names = ("Свернуть", "Развернуть", "Свернуть всё", "Развернуть всё")
+        expect(page.locator(".monaco-submenu .action-menu-item")).to_have_text(
+            [name + key for name, key in zip(names, keys)])
+
+    def choose(self, page, line, name, gutter=False):
+        self.open_menu(page, line, gutter)
+        self.item(page, "Сворачивание").click()
+        page.wait_for_timeout(200)
+        page.locator(".monaco-submenu .action-menu-item").filter(
+            has=page.get_by_text(name, exact=True)).click()
+        expect(page.locator(".monaco-menu")).to_have_count(0)
+
+    def test_folds_and_unfolds_block_by_block(self):
+        write(self.root, COMMON, NESTED)
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.cursor(page, 6)
+            self.lines(page, STEPS[0])
+            for visible, line in zip(STEPS[1:], (5, 4, 3, 2, 1)):
+                self.press(page, FOLD_ONE, visible, line)
+            # Nothing is left to fold.
+            page.keyboard.press(FOLD_ONE)
+            page.wait_for_timeout(300)
+            self.lines(page, STEPS[-1])
+            # One level at a time, the folds inside stay.
+            for line in range(1, 6):
+                self.cursor(page, line)
+                self.press(page, UNFOLD_ONE, STEPS[5 - line], line)
+            # Three nested regions take three presses.
+            self.cursor(page, 3)
+            for visible, line in (([[1, 3], [11, 13]], 3), ([[1, 2], [12, 13]], 2), ([[1, 1], [13, 13]], 1)):
+                self.press(page, FOLD_ONE, visible, line)
+
+    def test_closing_lines_belong_to_their_blocks(self):
+        write(self.root, COMMON, NESTED)
+        with self.session() as page:
+            open_module(page, COMMON)
+            # The cursor stays on the closing line until a region hides it.
+            self.cursor(page, 8)
+            self.press(page, FOLD_ONE, STEPS[1], 8)
+            self.press(page, UNFOLD_ONE, STEPS[0], 8)
+            self.press(page, FOLD_ONE, STEPS[1], 8)
+            self.press(page, FOLD_ONE, STEPS[2], 4)
+            self.press(page, UNFOLD_ONE, STEPS[1], 4)
+            self.cursor(page, 9)
+            self.press(page, FOLD_ONE, STEPS[2], 9)
+            self.press(page, UNFOLD_ONE, STEPS[1], 9)
+            # The last line of a region is part of its fold.
+            self.cursor(page, 10)
+            self.press(page, FOLD_ONE, STEPS[3], 3)
+
+    def test_context_menu(self):
+        write(self.root, COMMON, NESTED)
+        keys = (*ONE_KEYS, "Ctrl+Num -", "Ctrl+Num +")
+        with self.session() as page:
+            open_module(page, COMMON)
+            # Modules of configurations on support are read-only.
+            page.evaluate("editor.updateOptions({readOnly: true, domReadOnly: true})")
+            self.open_menu(page, 6)
+            self.item(page, "Сворачивание").hover()
+            self.submenu(page, keys)
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            expect(page.locator(".monaco-menu")).to_have_count(0)
+            self.choose(page, 6, "Свернуть")
+            self.lines(page, STEPS[1])
+            self.choose(page, 5, "Развернуть")
+            self.lines(page, STEPS[0])
+            # A click on a line number moves the cursor to the line.
+            self.choose(page, 8, "Свернуть", gutter=True)
+            self.lines(page, STEPS[1])
+            self.assertEqual(self.cursor_line(page), 8)
+            self.choose(page, 1, "Свернуть всё", gutter=True)
+            self.lines(page, STEPS[-1])
+            self.choose(page, 1, "Развернуть всё")
+            self.lines(page, STEPS[0])
+            # The same menu from the keyboard.
+            self.cursor(page, 9)
+            page.keyboard.press("Shift+F10")
+            focused = page.locator(".monaco-menu .action-item.focused")
+            for _ in range(30):
+                page.keyboard.press("ArrowDown")
+                if "Сворачивание" in focused.text_content():
+                    break
+            page.keyboard.press("ArrowRight")
+            self.submenu(page, keys)
+            page.keyboard.press("Enter")
+            self.lines(page, STEPS[2])
+            # Other languages have no submenu.
+            page.evaluate("monaco.editor.setModelLanguage(editor.getModel(), 'xml')")
+            point = self.point(page, 1)
+            page.mouse.click(point["x"], point["y"], button="right")
+            expect(page.locator(".monaco-menu")).to_be_visible()
+            expect(self.item(page, "Сворачивание")).to_have_count(0)
+
+    def test_assigned_keys_fold_a_block_and_are_in_the_menu(self):
+        write(self.root, COMMON, NESTED)
+        with self.session() as page:
+            open_module(page, COMMON)
+            expect(self.assign(page, "fold", "Control+Alt+KeyJ")).to_have_text("Ctrl+Alt+J")
+            self.assign(page, "unfold", "Control+Alt+KeyU")
+            self.assign(page, "foldAll", "Backspace")
+            self.save(page)
+            self.cursor(page, 8)
+            self.press(page, "Control+Alt+KeyJ", STEPS[1], 8)
+            self.press(page, "Control+Alt+KeyU", STEPS[0], 8)
+            self.open_menu(page, 8)
+            self.item(page, "Сворачивание").hover()
+            # Without an assigned key the menu shows the chord of the editor.
+            self.submenu(page, ("Ctrl+Alt+J", "Ctrl+Alt+U", "⌘K ⌘0" if MAC else "Ctrl+K Ctrl+0", "Ctrl+Num +"))
+            # A tree command may have the same combination as a command of the editor.
+            shared = {"bindings": {"fold": "Ctrl+Alt+J", "treeSort": "Ctrl+Alt+J"}, "profiles": [], "selected": 0}
+            self.assertEqual(self.settings(page, shared).status, 200)
 
     def test_folds_and_unfolds_the_module(self):
         with self.session() as page:
