@@ -9,13 +9,15 @@ window.criterionEditor = (() => {
   }
 
   async function reconcile(t, next, types) {
+    const doc = t.doc;
     const current = prop(t, "Content").criterionRefs;
     if (!current.length) return true;
     const allowed = new Set((await candidates(t, types, current)).map(item => item.ref));
     const keep = current.filter(ref => allowed.has(ref));
     if (keep.length === current.length) return true;
-    if (!confirm("С новым типом несовместимы поля: " + (current.length - keep.length) +
-        ". Исключить их из состава и изменить тип?")) return false;
+    if (!await ask("С новым типом несовместимы поля: " + (current.length - keep.length) +
+        ". Исключить их из состава и изменить тип?", { title: "Критерий отбора", yes: "Исключить поля" })) return false;
+    if (active !== t || t.doc !== doc || t.saving) throw Error("Вкладка изменилась");
     next.criterionContent = keep;
     return true;
   }

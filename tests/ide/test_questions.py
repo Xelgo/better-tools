@@ -1,0 +1,316 @@
+"""Questions of the IDE in its own window instead of the one of the browser, with English buttons."""
+
+import re
+import shutil
+import subprocess
+import unittest
+
+from test_module_panel import Browser, CATALOG, COMMON, MANAGER, expect, open_module
+from check_forms import write
+
+
+def supported(root):
+    """The dump is on support with editing enabled: the configuration and a catalog have rules."""
+    objects = {"Configuration.Пример": "Configuration.xml", f"Catalog.{CATALOG}": f"Catalogs/{CATALOG}.xml"}
+    uids = {key: re.search(r'uuid="([^"]+)"', (root / path).read_text("utf-8-sig"))[1]
+            for key, path in objects.items()}
+    key = next(iter(uids.values()))
+    rows = "".join(f"1,0,{uid},{uid}," for uid in uids.values())
+    write(root, "Ext/ParentConfigurations.bin",
+          f'{{6,0,1,{key},0,{key},"1.0","Vendor","Пример",{len(uids)},{rows}0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}}')
+    write(root, "ConfigDumpInfo.xml", "<ConfigDumpInfo>" + "".join(
+        f'<Metadata id="{uid}" name="{name}"/>' for name, uid in uids.items()) + "</ConfigDumpInfo>")
+
+
+def buttons(question):
+    return question.locator("button:visible")
+
+
+class Questions(Browser):
+    def question(self, page, title):
+        # The window below may carry the same name as its question.
+        found = page.locator("dialog.question")
+        expect(found.locator("strong")).to_have_text(title)
+        return found
+
+    def answer(self, question, name):
+        question.get_by_role("button", name=name, exact=True).click()
+        expect(question).to_have_count(0)
+
+    def edit(self, page):
+        open_module(page, COMMON)
+        page.locator("#editor .view-lines").click()
+        page.keyboard.type("// черновик")
+        expect(page.locator("#tabs .tab.active.dirty")).to_have_count(1)
+
+    def test_keyboard_on_a_destructive_question(self):
+        with self.session() as page:
+            self.edit(page)
+            tabs = page.locator("#tabs .tab")
+            count = tabs.count()
+
+            def ask():
+                page.keyboard.press("ControlOrMeta+w")
+                found = self.question(page, "Несохранённые изменения")
+                expect(found).to_contain_text("Закрыть без сохранения изменений?")
+                expect(buttons(found)).to_have_text(["Закрыть без сохранения", "Отмена"])
+                # Enter must not throw the text away by itself.
+                expect(found.get_by_role("button", name="Отмена")).to_be_focused()
+                return found
+
+            def kept():
+                expect(page.locator("dialog.question")).to_have_count(0)
+                expect(tabs).to_have_count(count)
+                page.wait_for_function("() => editor.hasTextFocus()")
+
+            ask()
+            # The same key again does not ask twice.
+            page.keyboard.press("ControlOrMeta+w")
+            page.keyboard.press("ControlOrMeta+w")
+            expect(page.locator("dialog.question")).to_have_count(1)
+            page.keyboard.press("Enter")
+            kept()
+            ask()
+            page.keyboard.press("Escape")
+            kept()
+            ask()
+            page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Enter")
+            expect(tabs).to_have_count(count - 1)
+            expect(page.locator("#tabs .tab.dirty")).to_have_count(0)
+
+    def test_the_tab_changed_while_asked(self):
+        with self.session() as page:
+            self.edit(page)
+            count = page.locator("#tabs .tab").count()
+            page.keyboard.press("ControlOrMeta+w")
+            found = self.question(page, "Несохранённые изменения")
+            page.evaluate("() => { tabs.find(t => t.dirty).saving = true; }")
+            self.answer(found, "Закрыть без сохранения")
+            expect(page.locator("body")).to_contain_text("Вкладки изменились. Повторите закрытие.")
+            expect(page.locator("#tabs .tab")).to_have_count(count)
+            page.evaluate("() => { const t = tabs.find(t => t.dirty); t.saving = false; t.dirty = false; }")
+
+    def test_questions_in_turn(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("""() => {
+                window.answers = [];
+                window.keys = [];
+                document.addEventListener("keydown", e => keys.push(e.key));
+                document.querySelector("#theme").focus();
+                ask("Первая строка\\nВторая строка", {title: "Первый", yes: "Обновить"}).then(a => answers.push(a));
+                ask(Array(200).fill("строка").join("\\n"), {title: "Второй", yes: "Удалить", danger: true})
+                    .then(a => answers.push(a));
+            }""")
+            first = self.question(page, "Первый")
+            expect(page.locator("dialog.question")).to_have_count(1)
+            expect(first.locator("p")).to_have_text("Первая строка\nВторая строка", use_inner_text=True)
+            expect(first.get_by_role("button", name="Обновить")).to_be_focused()
+            page.keyboard.down("Enter")
+            second = self.question(page, "Второй")
+            expect(second.get_by_role("button", name="Отмена")).to_be_focused()
+            # The key is still held: it does not answer the next question.
+            page.keyboard.down("Enter")
+            page.keyboard.down("Enter")
+            expect(second).to_be_visible()
+            page.keyboard.up("Enter")
+            self.assertEqual(page.evaluate("answers"), [True])
+            self.assertTrue(second.locator("p").evaluate("p => p.scrollHeight > p.clientHeight"))
+            expect(second.get_by_role("button", name="Удалить")).to_be_in_viewport()
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog.question")).to_have_count(0)
+            expect(page.locator("#theme")).to_be_focused()
+            self.assertEqual(page.evaluate("answers"), [True, False])
+            self.assertNotIn("Escape", page.evaluate("keys"))
+
+            # A message has one button.
+            page.evaluate("""() => { ask("Осталась папка", {title: "Сообщение", yes: "Понятно", no: ""})
+                .then(a => answers.push(a)); }""")
+            found = self.question(page, "Сообщение")
+            expect(buttons(found)).to_have_text(["Понятно"])
+            expect(found.get_by_role("button", name="Понятно")).to_be_focused()
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => answers.length === 3")
+
+    def test_termination_of_the_asked_session_only(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            state = dict(session="first", application="Первая", address="localhost", canTerminate=True,
+                         targets=[], stops={}, rows=[], version=1)
+            sent = []
+
+            def debug(route):
+                sent.append(route.request.post_data_json["op"])
+                route.fulfill(json=state)
+
+            page.route("**/api/debug", debug)
+            page.evaluate("() => debugTools.started({types: [], users: [], errors: false, texts: [], points: []})")
+            status = page.locator("#dbgStatus")
+            expect(status).to_contain_text("Первая")
+            page.click("#dbgMenuButton")
+            page.click("#dbgTerminate")
+            found = self.question(page, "Завершение отладки")
+            expect(found.get_by_role("button", name="Отмена")).to_be_focused()
+            # Another session started while the question was open.
+            state.update(session="second", application="Вторая")
+            expect(status).to_contain_text("Вторая")
+            self.answer(found, "Завершить")
+            for _ in range(2):
+                with page.expect_response("**/api/debug"):
+                    pass
+            self.assertNotIn("terminate", sent)
+            page.click("#dbgMenuButton")
+            page.click("#dbgTerminate")
+            found = self.question(page, "Завершение отладки")
+            with page.expect_request(lambda r: r.url.endswith("/api/debug") and r.post_data_json["op"] == "terminate"):
+                self.answer(found, "Завершить")
+
+    def test_support_rules(self):
+        supported(self.root)
+        rules = self.root / "Ext/ParentConfigurations.bin"
+        original = rules.read_bytes()
+        with self.session() as page:
+            page.click("#supportButton")
+            dialog = page.locator("#supportDialog")
+            page.locator("#supportRows select:enabled").first.select_option("2")
+            expect(page.locator("#supportSave")).to_be_enabled()
+            # Repeated Escape refuses the question and never closes the window with the changes.
+            for _ in range(3):
+                page.keyboard.press("Escape")
+                found = self.question(page, "Поддержка конфигурации")
+                expect(found).to_contain_text("Сбросить несохранённые правила поддержки?")
+                expect(found.get_by_role("button", name="Отмена")).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(found).to_have_count(0)
+                expect(dialog).to_be_visible()
+                expect(page.locator("#supportSave")).to_be_enabled()
+
+            page.click("#supportSave")
+            found = self.question(page, "Поддержка конфигурации")
+            self.answer(found, "Отмена")
+            self.assertEqual(rules.read_bytes(), original)
+
+            # The project changed while the question was open: nothing is written.
+            page.click("#supportSave")
+            found = self.question(page, "Поддержка конфигурации")
+            page.evaluate("() => { window.asked = configuration; configuration = {...configuration}; }")
+            self.answer(found, "Записать правила")
+            expect(page.locator("#supportNote")).to_contain_text("Проект изменился")
+            self.assertEqual(rules.read_bytes(), original)
+            page.evaluate("() => { configuration = window.asked; }")
+
+            page.click("#supportCancel")
+            self.answer(self.question(page, "Поддержка конфигурации"), "Сбросить")
+            expect(dialog).to_be_hidden()
+
+    def test_merge_into_the_project(self):
+        other = self.folder / "other"
+        shutil.copytree(self.root, other)
+        write(other, COMMON, "// из другой выгрузки")
+        module = self.root / COMMON
+        original = module.read_bytes()
+        with self.session() as page:
+            page.locator(".projectRow").first.click(button="right")
+            page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.locator(".mergeRow.leaf").filter(has_text="Модуль").locator("input").check()
+            page.click("#mergeApply")
+            found = self.question(page, "Объединение с проектом")
+            expect(found).to_contain_text("Выбрано 1, файлов к удалению 0.")
+            expect(found).to_contain_text("База останется без изменений.")
+            self.answer(found, "Отмена")
+            expect(page.locator("#mergeDialog")).to_be_visible()
+
+            # A draft appeared under the question: the files stay as they are.
+            page.click("#mergeApply")
+            found = self.question(page, "Объединение с проектом")
+            page.evaluate("() => { tabs[0].dirty = true; }")
+            self.answer(found, "Применить")
+            expect(page.locator("#mergeDialog")).to_be_visible()
+            self.assertEqual(module.read_bytes(), original)
+
+            page.evaluate("() => { tabs[0].dirty = false; }")
+            page.click("#mergeApply")
+            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/workspace")):
+                self.answer(self.question(page, "Объединение с проектом"), "Применить")
+            self.assertIn("из другой выгрузки", module.read_text("utf-8-sig"))
+
+    def test_git_commit(self):
+        # Only the project has to be in a repository. The operations need the built Git module of the desktop.
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        snapshot = dict(summary=dict(repoRoot="/repo", branchName="main", ahead=0, behind=0, trackingBranchName=""),
+                        branches=[dict(name="main", isCurrent=True)], refs=[], commits=[], remotes=[], stashes=[],
+                        unstagedChanges=[dict(workspaceRelativePath="Ext/SessionModule.bsl", isUntracked=True)],
+                        stagedChanges=[dict(workspaceRelativePath="Configuration.xml")])
+        sent = []
+
+        def answer(route):
+            sent.append(route.request.post_data_json["op"])
+            route.fulfill(json=snapshot)
+
+        with self.session() as page:
+            page.route("**/api/git", answer)
+            page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
+            page.click("#perspective button[value=git]")
+            page.fill("#gitMessage", "второй")
+            page.click("#gitCommit")
+            found = self.question(page, "Коммит")
+            expect(found).to_contain_text("в ветке \u00abmain\u00bb")
+            self.answer(found, "Отмена")
+
+            # Another branch appeared on the panel while the question was open.
+            page.click("#gitCommit")
+            found = self.question(page, "Коммит")
+            snapshot["summary"]["branchName"] = "other"
+            snapshot["branches"] = [dict(name="other", isCurrent=True)]
+            page.evaluate("() => gitTools.open()")
+            self.answer(found, "Зафиксировать")
+            expect(page.locator("#gitStatus")).to_contain_text("Состояние Git изменилось")
+            self.assertNotIn("commit", sent)
+
+            page.click("#gitCommit")
+            found = self.question(page, "Коммит")
+            with page.expect_request(lambda r: r.url.endswith("/api/git") and r.post_data_json["op"] == "commit"):
+                self.answer(found, "Зафиксировать")
+
+            # The command of the tree asks through the list of changes.
+            page.evaluate("() => gitTools.select(projects.nodes[0].workspaceId, null, 'stageProject')")
+            found = self.question(page, "Добавление в индекс")
+            expect(found).to_contain_text("Добавить изменения всего проекта в индекс?")
+            self.answer(found, "Отмена")
+
+    def test_query_constructor(self):
+        with self.session() as page:
+            open_module(page, MANAGER)
+            page.locator("#editor .view-lines").click()
+            page.keyboard.press("Control+Alt+q")
+            page.fill("#querySearch", CATALOG)
+            page.locator("#queryDialog").get_by_text("Справочник." + CATALOG, exact=True).first.dblclick()
+            page.locator("#queryFields").get_by_text("Ссылка", exact=True).dblclick()
+            tables = page.locator("#queryTables button")
+            expect(tables).to_have_count(1)
+            page.click("#queryDeleteSource")
+            found = self.question(page, "Конструктор запроса")
+            expect(found.get_by_role("button", name="Отмена")).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(found).to_have_count(0)
+            expect(page.locator("#queryDialog")).to_be_visible()
+            expect(tables).to_have_count(1)
+            page.click("#queryDeleteSource")
+            self.answer(self.question(page, "Конструктор запроса"), "Удалить")
+            expect(tables).to_have_count(0)
+
+            page.locator("#queryDialog").get_by_text("Справочник." + CATALOG, exact=True).first.dblclick()
+            clear = page.locator("#querySourceActions").get_by_title("Убрать все")
+            clear.click()
+            self.answer(self.question(page, "Конструктор запроса"), "Отмена")
+            expect(tables).to_have_count(1)
+            clear.click()
+            self.answer(self.question(page, "Конструктор запроса"), "Убрать всё")
+            expect(tables).to_have_count(0)
+
+
+if __name__ == "__main__":
+    unittest.main()

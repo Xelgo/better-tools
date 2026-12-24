@@ -466,17 +466,20 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         deleted +
         "." +
         (rules ? "\nПравил поддержки к изменению · " + rules : "");
-      if (
-        !confirm(
-          (selected.size ? summary + "\n" : "") +
-            (resume
-              ? "Обновить «" +
-                current.title +
-                "» из проекта? Неотмеченные изменения базы будут потеряны."
-              : "База останется без изменений."),
-        )
-      )
-        return;
+      const review = current;
+      const accepted = await ask(
+        (selected.size ? summary + "\n" : "") +
+          (resume
+            ? "Обновить «" + current.title + "» из проекта? Неотмеченные изменения базы будут потеряны."
+            : "База останется без изменений."),
+        {
+          title: resume ? "Обновление базы" : "Объединение с проектом",
+          yes: resume ? "Обновить" : "Применить",
+          danger: resume || deleted > 0,
+        },
+      );
+      // Polling went on while the question was open.
+      if (!accepted || pending || !dialog.open || current !== review || dirty()) return;
     }
     pending = true;
     dialog.inert = true;
