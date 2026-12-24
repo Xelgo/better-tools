@@ -17,6 +17,14 @@ from reader_core import core
 from storage import checked
 
 
+def read_xml(root, rel):
+    try:
+        return xml(checked(root / rel))
+    except ET.ParseError as exc:
+        # The position alone does not tell which of the thousands of sources is broken.
+        raise ValueError(f"Ошибка XML в файле {rel} · {exc}") from exc
+
+
 @dataclass(frozen=True)
 class FullPlan:
     reason: str
@@ -130,7 +138,7 @@ class VersionIndex:
         uid = self.descriptors.get(rel)
         if not uid:
             return False
-        descriptor = xml(checked(root / rel))
+        descriptor = read_xml(root, rel)
         if len(descriptor) != 1 or descriptor[0].get("uuid") != uid:
             return False
         obj = descriptor[0]
@@ -171,7 +179,7 @@ class VersionIndex:
         return True
 
     def register_new(self, root, rel, name, plan):
-        descriptor = xml(checked(root / rel))
+        descriptor = read_xml(root, rel)
         if len(descriptor) != 1:
             return False
         obj = descriptor[0]
@@ -186,7 +194,7 @@ class VersionIndex:
 
     def new_objects(self, root, previous, added, plan):
         # 新对象需要同时提交配置中的注册项和对象文件，不能仅凭新增路径判定整库加载。
-        cfg = xml(checked(root / "Configuration.xml")).find("Configuration")
+        cfg = read_xml(root, "Configuration.xml").find("Configuration")
         if cfg is None:
             return None
         uid = cfg.get("uuid")
@@ -223,7 +231,7 @@ class VersionIndex:
                 return FullPlan("не подтверждён владелец новой формы " + rel)
             if rel[:-4] + "/Ext/Form.xml" not in pending:
                 return FullPlan("нет разметки новой формы " + rel)
-            obj = xml(checked(root / owner))[0]
+            obj = read_xml(root, owner)[0]
             form = parts[3][:-4]
             if form not in [child.text for child in obj.findall("ChildObjects/Form")]:
                 return FullPlan("у владельца не зарегистрирована форма " + rel)
@@ -249,7 +257,7 @@ class VersionIndex:
                 continue
             if descriptor not in current or layout not in current:
                 return FullPlan("нет описания или разметки формы " + prefix)
-            obj = xml(checked(root / descriptor))[0]
+            obj = read_xml(root, descriptor)[0]
             name = self.rows[uid][0]
             if obj.get("uuid") != uid or obj.tag + "." + obj.findtext("Properties/Name", "") != ".".join(name.split(".")[-2:]):
                 return FullPlan("изменено имя или UUID формы " + descriptor)
