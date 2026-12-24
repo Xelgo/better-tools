@@ -192,7 +192,7 @@ window.debugTools = (() => {
       window.oneCDebugMenu?.update(...flags);
     }
     $("dbgDisconnect").disabled = $("dbgMeasure").disabled = !connected;
-    $("dbgMeasure").firstChild.textContent = state.recording ? "Завершить замер" : "Начать замер";
+    $("dbgMeasure").children[1].textContent = state.recording ? "Завершить замер" : "Начать замер";
     $("wsDebug").disabled = connected || $("wsLaunch").disabled;
     $("dbgMeasure").classList.toggle("recording", !!state.recording);
     const line = current()
@@ -598,6 +598,26 @@ window.debugTools = (() => {
     else togglePoint(editor.getPosition().lineNumber);
   }
 
+  // The system menu takes only raster icons. One gray is readable on its light and dark background.
+  async function nativeIcons(menu) {
+    const response = await fetch("vendor/lucide-static/sprite.svg");
+    const sprite = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
+    const icons = {};
+    for (const button of menu.querySelectorAll("button")) {
+      const symbol = sprite.getElementById(button.querySelector("[data-icon]").dataset.icon);
+      const image = new Image();
+      image.src = "data:image/svg+xml," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" ' +
+        'stroke="#808080" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' + symbol.innerHTML + "</svg>");
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 32;
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      icons[button.id] = canvas.toDataURL();
+    }
+    return icons;
+  }
+
   function init(saved) {
     loaded = !!saved;
     void tracker.load(saved || []).then(() => {
@@ -611,11 +631,13 @@ window.debugTools = (() => {
       window.oneCDebugMenu.onCommand((id) => {
         if (!document.querySelector("dialog[open]")) menu.querySelector("#" + id)?.click();
       });
+      void nativeIcons(menu).then(icons => window.oneCDebugMenu.look({ icons }))
+        .catch(error => console.error("Debug menu icons", error));
     } else {
       $("dbgMenuButton").hidden = false;
       menu.onbeforetoggle = () => {
         const rect = $("dbgMenuButton").getBoundingClientRect();
-        menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - 250)) + "px";
+        menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - 300)) + "px";
         menu.style.top = rect.bottom + "px";
       };
       menu.addEventListener("click", () => menu.hidePopover(), true);
