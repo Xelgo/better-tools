@@ -2,6 +2,7 @@
 mod app;
 mod apps;
 mod catalog;
+mod package;
 mod python;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -58,6 +59,52 @@ fn main() {
     }
 }
 
+const WINDOW: &str = "starter.lock";
+const COMMAND: &str = "starter-cli.lock";
+
+fn open_lock(home: &Path, name: &str) -> Result<fs::File> {
+    let file = home.join(name);
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&file)
+        .with_context(|| apps::at("Не удалось открыть", &file))
+}
+
+fn try_lock(home: &Path, name: &str) -> Result<Option<fs::File>> {
+    let file = open_lock(home, name)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+/// `None` means that another window is open.
+fn lock_window(home: &Path) -> Result<Option<fs::File>> {
+    let lock = try_lock(home, WINDOW)?;
+    if lock.is_none() {
+        free_of_commands(home)?;
+    }
+    Ok(lock)
+}
+
+fn free_of_commands(home: &Path) -> Result<fs::File> {
+    try_lock(home, COMMAND)?.context(
+        "Другая команда стартера сейчас меняет список версий IDE. Дождитесь её окончания и повторите.",
+    )
+}
+
+/// A command holds both locks: the second one tells a window that it waits not for another window.
+fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
+    let command = free_of_commands(home)?;
+    let window = try_lock(home, WINDOW)?
+        .context("Стартер уже открыт. Закройте его окно и повторите команду.")?;
+    Ok([window, command])
+}
+
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py, no window.
 /// Only `python` and `launch` do not exist there.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
@@ -68,9 +115,16 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     }
     let home = profile()?.join("one-c");
     let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
+    let changes = matches!(args.first(), Some(&("install" | "remove" | "directory")));
+    let _locks = changes.then(|| lock_command(&home)).transpose()?;
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
+        ["catalog", folder] => apps::catalog(Path::new(folder)),
+        ["install", folder, kind, version, digest] => {
+            apps::install(&home, Path::new(folder), &[kind, version, digest])
+        }
+        ["remove", version] => apps::remove(&home, version),
         ["python", folder] => Ok(python::status(Path::new(folder))),
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         _ => bail!("Неизвестная команда."),
@@ -113,24 +167,19 @@ fn run() -> Result<()> {
         .or_else(|| arg.filter(|p| !p.to_string_lossy().starts_with('-')))
         .map(|p| std::path::absolute(p))
         .transpose()?;
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(home.join("starter.lock"))?;
     let inbox = home.join("starter-request.json");
-    if restarting {
+    let lock = if restarting {
+        let lock = open_lock(&home, WINDOW)?;
         lock.lock()?;
-    } else if let Err(err) = lock.try_lock() {
-        if let std::fs::TryLockError::Error(e) = err {
-            return Err(e.into());
-        }
+        lock
+    } else if let Some(lock) = lock_window(&home)? {
+        lock
+    } else {
         let mut req = tempfile::NamedTempFile::new_in(&home)?;
         serde_json::to_writer(&mut req, &root)?;
         req.persist(&inbox)?;
         return Ok(());
-    }
+    };
     let mut app = app::App::new(home.clone())?;
     if let Some(exe) = app.update() {
         let mut cmd = Command::new(exe);
@@ -302,4 +351,30 @@ fn run() -> Result<()> {
             _ => (),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locks() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let command = lock_command(home).unwrap();
+        for error in [
+            lock_window(home).unwrap_err(),
+            lock_command(home).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("Другая команда"), "{error}");
+        }
+        drop(command);
+        let window = lock_window(home).unwrap();
+        assert!(window.is_some());
+        assert!(lock_window(home).unwrap().is_none());
+        let error = lock_command(home).unwrap_err();
+        assert!(error.to_string().contains("Закройте его окно"), "{error}");
+        drop(window);
+        lock_command(home).unwrap();
+    }
 }

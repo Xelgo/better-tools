@@ -194,7 +194,7 @@ class StarterContract(Native):
                 self.assertEqual(copy.read_bytes(), before)
                 self.assertEqual(json.loads(self.file.read_bytes()),
                                  dict(directory=str(folder), ide={"1.2.3": str(self.parent)}, **extra))
-                self.assertEqual([p.name for p in self.home.iterdir()], [self.file.name])
+                self.assertEqual([p.name for p in self.home.iterdir() if p.suffix != ".lock"], [self.file.name])
                 for state in self.both("list"):
                     self.assertEqual(state["directory"], str(folder))
         before = self.file.read_bytes()
