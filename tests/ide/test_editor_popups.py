@@ -51,17 +51,17 @@ class EditorPopups(Browser):
         write(self.root, "CommonModules/ОбщегоНазначения/Ext/Module.bsl",
               "".join(f"Функция {LONG}{n}() Экспорт\nКонецФункции\n" for n in range(12)))
 
-    def whole(self, page, selector):
-        """The popup is on top of everything at each point. Returns how far it goes beyond the editor."""
+    def whole(self, page, selector, *beyond):
+        """The popup is on top of everything at each point and goes beyond these edges of the editor."""
         popup = page.locator(selector).first
         expect(popup).to_be_visible()
-        for _ in range(40):
+        # The list grows when the suggestions arrive, so one early measurement proves nothing.
+        for _ in range(60):
             state = popup.evaluate(COVER)
-            if not state["foreign"]:
-                break
+            if not state["foreign"] and all(state[edge] > 0 for edge in beyond):
+                return
             page.wait_for_timeout(50)
-        self.assertEqual(state["foreign"], [], selector)
-        return state
+        self.fail(f"{selector}: {state}")
 
     def corner(self, page, host, code=LONG):
         page.evaluate(CORNER, [host, code])
@@ -72,11 +72,11 @@ class EditorPopups(Browser):
     def popups(self, page, host):
         self.corner(page, host)
         page.evaluate("corner.trigger('test', 'editor.action.showHover', {focus: 'noAutoFocus'})")
-        self.assertGreater(self.whole(page, f"{host} .monaco-hover:visible")["right"], 0)
+        self.whole(page, f"{host} .monaco-hover:visible", "right")
 
         self.corner(page, host)
         page.keyboard.type("(")
-        self.assertGreater(self.whole(page, f"{host} .parameter-hints-widget.visible")["right"], 0)
+        self.whole(page, f"{host} .parameter-hints-widget.visible", "right")
 
         self.corner(page, host)
         page.evaluate("corner.trigger('test', 'editor.action.showContextMenu', {})")
@@ -100,9 +100,7 @@ class EditorPopups(Browser):
                 page.keyboard.type(".")
                 rows = page.locator("#editor .suggest-widget.visible .monaco-list-row")
                 expect(rows.filter(has_text=LONG).first).to_be_visible()
-                state = self.whole(page, "#editor .suggest-widget.visible")
-                self.assertGreater(state["right"], 0)
-                self.assertGreater(state["bottom"], 0)
+                self.whole(page, "#editor .suggest-widget.visible", "right", "bottom")
                 self.popups(page, "#editor")
 
     def test_merge_result(self):
@@ -115,8 +113,7 @@ class EditorPopups(Browser):
             expect(page.locator("#moduleCounter")).to_contain_text("из")
             self.corner(page, "#moduleResult", "Справ")
             page.evaluate("corner.trigger('test', 'editor.action.triggerSuggest', {})")
-            state = self.whole(page, "#moduleResult .suggest-widget.visible")
-            self.assertGreater(state["right"], 0)
+            self.whole(page, "#moduleResult .suggest-widget.visible", "right")
             self.popups(page, "#moduleResult")
 
 
