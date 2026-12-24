@@ -115,7 +115,7 @@ def link_target(entry, package):
 
 def ordinary(part):
     return (part and not part.endswith((".", " "))
-            and not re.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", part))
+            and not re.fullmatch(r"(?i)(con|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\..*)?", part))
 
 
 def extract(archive, dest, skip=()):

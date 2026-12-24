@@ -90,6 +90,17 @@ class StarterInstall(contract.Native):
                 self.assertEqual(list(self.parent.iterdir()), [self.target])
 
     @contextmanager
+    def starter_is_open(self):
+        with (self.home / "starter.lock").open("a+b") as file:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+    @contextmanager
     def state_is_read_only(self):
         if os.name == "nt":  # Python opens files without the permission to replace them.
             with self.file.open("rb"):
@@ -126,7 +137,7 @@ class StarterInstall(contract.Native):
             self.assertIn("missing", error)
 
     def test_install_and_remove_by_any_side(self):
-        names = ["Йога/файл с пробелом.txt", ".hidden", "console", "com10", "a.con"]
+        names = ["Йога/файл с пробелом.txt", ".hidden", "console", "com10", "com¹0", "con x", "a.con"]
         digest = self.pack([(name,) for name in names] + [("Пустая/", b"")])
         for first, second in itertools.product(SIDES, SIDES):
             with self.subTest(install=first, remove=second):
@@ -184,9 +195,83 @@ class StarterInstall(contract.Native):
         self.assert_refused(text, digest)
         self.assertEqual(list(outside.iterdir()), [])
 
+    def test_long_path(self):
+        digest, short = self.pack(), self.parent
+        for length in (210, 230, 250):
+            with self.subTest(length):
+                rest = length - len(str(short)) - 1
+                self.parent = short / ("a" * (rest // 2)) / ("b" * (rest - rest // 2 - 1))
+                self.assertEqual(len(str(self.parent)), length)
+                self.write({})
+                exe = str(self.parent / self.target.name / EXE)
+                self.assertEqual(self.install("rust", digest)["ide"], {"1.2.3": exe})
+                self.assertEqual(self.call("rust", "list")["ide"], {"1.2.3": exe})
+                self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
+                self.assertEqual(os.listdir(self.parent), [])
+
+    def test_disconnected_disk(self):
+        old = self.root / "disk"
+        if os.name == "nt":
+            old = next(Path(f"{letter}:\\IDE") for letter in "ZYXWVUTSRQ" if not Path(f"{letter}:\\").exists())
+        digest = self.pack()
+        self.write({"1.2.3": str(old)})
+        self.assert_refused(f"папку, которая сейчас недоступна.\n{old}\n", digest, ["rust"])
+        # The folder is here, the version is not.
+        old = self.root / "disk"
+        old.mkdir()
+        self.write({"1.2.3": str(old)})
+        self.assertEqual(self.install("rust", digest)["ide"], {"1.2.3": str(self.target / EXE)})
+        self.call("rust", "remove", "1.2.3")
+        if os.name == "nt":  # The disk is here, the folder was deleted.
+            self.write({"1.2.3": str(self.root / "deleted")})
+            self.install("rust", digest)
+            self.call("rust", "remove", "1.2.3")
+        # The chosen folder itself was deleted.
+        self.parent.rmdir()
+        self.write({"1.2.3": str(self.parent)})
+        self.install("rust", digest)
+
+    def test_open_starter(self):
+        digest = self.pack()
+        self.install("rust", digest)
+        self.target.rename(self.root / "IDE")
+        commands = [("install", self.feed, "ide", "1.2.3", digest), ("directory", self.root), ("remove", "1.2.3")]
+        before = self.file.read_bytes()
+        with self.starter_is_open():
+            for command in commands:
+                with self.subTest(command[0]):
+                    self.assertIn("Стартер уже открыт. Закройте его окно", self.call("rust", *command, code=1))
+                    self.assertEqual(self.file.read_bytes(), before)
+            self.assertEqual(self.call("rust", "list")["directory"], str(self.parent))
+            self.call("rust", "catalog", self.feed)
+        self.install("rust", digest)
+
+    @unittest.skipIf(os.name == "nt", "A file that is held in Windows does not let its folder move")
+    def test_file_is_not_deleted(self):
+        digest = self.pack()
+        self.install("rust", digest)
+        (self.target / APP / "one-c").chmod(0o500)
+        self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
+        left, = self.parent.iterdir()
+        self.assertRegex(left.name, r"^\.remove-\w{6}$")
+        (left / "app" / packages.MARKER).unlink(missing_ok=True)  # The order of deletion is not known.
+        # It does not hinder the next operations. When the file is free, they delete it.
+        self.install("rust", digest)
+        self.assertEqual({*self.parent.iterdir()}, {left, self.target})
+        (left / "app" / APP / "one-c").chmod(0o700)
+        self.call("rust", "remove", "1.2.3")
+        self.assertEqual(list(self.parent.iterdir()), [])
+
+    def test_folder_is_not_created(self):
+        digest = self.pack()
+        (self.root / "file").touch()
+        folder = self.root / "file/IDE"
+        self.file.write_text(json.dumps(dict(directory=str(folder), ide={})), "utf8")
+        self.assert_refused(f'Не удалось создать папку "{folder}": ', digest, ["rust"])
+
     def test_names(self):
         for name in ["a//b", "./a", "a/../b", "../a", "/a", "/", "a./b", "a /b", "a.", "a ", "CON", "nul.txt", "a/Com1",
-                     "lpt9.x.y", "a\\b", "C:a", "a<b", "a>b", 'a"b', "a|b", "a?b", "a*b", "a\x01b", "a\nb", "a\0b"]:
+                     "lpt9.x.y", "COM¹", "a/lpt².txt", "com³ .x", "con .txt", "Com1  .x", "a\\b", "C:a", "a<b", "a>b", 'a"b', "a|b", "a?b", "a*b", "a\x01b", "a\nb", "a\0b"]:
             with self.subTest(name):
                 self.assert_refused("Недопустимое содержимое", self.pack([(name,)]))
 
@@ -242,6 +327,18 @@ class StarterInstall(contract.Native):
             with self.subTest(name):
                 digest = self.pack([("a/lib",), *((*item, LINK)[:3] for item in items)])
                 self.assert_refused("" if name == "encoding" else "Недопустимое содержимое", digest)
+        if sys.platform == "linux":  # macOS has no paths of this length.
+            folder = "/".join(["d" * 203] * 5)
+            for size, refused in ((1025, True), (1024, False)):
+                path = f"{folder}/" + "f" * (size - 1020)
+                digest = self.pack([(path,), ("x", path, LINK)])
+                if refused:
+                    self.assert_refused("Недопустимое содержимое", digest)
+                    continue
+                for side in SIDES:
+                    self.install(side, digest)
+                    self.assertEqual((self.target / "x").read_bytes(), b"data")
+                    self.call(side, "remove", "1.2.3")
         digest = self.pack([("lib", "a/current/lib", LINK), ("a/current", "b", LINK), ("a/b/lib",)])
         if os.name == "nt":
             self.assert_refused("Недопустимое содержимое", digest)
@@ -279,11 +376,15 @@ class StarterInstall(contract.Native):
 
     def test_state_is_not_saved(self):
         digest = self.pack()
+        self.call("rust", "directory", self.parent)  # Creates the files of the locks.
+        text = f'Не удалось сохранить "{self.file}": '
         with self.state_is_read_only():
             self.assert_refused("", digest)
+            self.assert_refused(text, digest, ["rust"])
         self.install("python", digest)
         with self.state_is_read_only():
             self.assert_kept("")
+            self.assertIn(text, self.call("rust", "remove", "1.2.3", code=1))
         self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
 
     def test_foreign_files(self):
@@ -310,6 +411,13 @@ class StarterInstall(contract.Native):
         self.assert_kept(text, folder)
         folder.rename(self.root / "link2")
         (self.root / "one-c").rename(folder)
+        if os.name == "nt":  # Links in place of files are parts of the program in other systems.
+            file = folder / "app.py"
+            file.rename(self.root / "app.py")
+            file.symlink_to(outside / "file")
+            self.assert_kept(text, file)
+            file.unlink()
+            (self.root / "app.py").rename(file)
         self.assertEqual((outside / "file").read_bytes(), b"mine")
         cache.mkdir()
         for name in ("other.cpython-314.pyc", "app.txt"):

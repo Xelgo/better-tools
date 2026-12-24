@@ -12,6 +12,9 @@ use std::{
 
 const FILE: &str = "applications.json";
 pub const MARKER: &str = ".better-tools-install.json";
+/// Temporary folders hold the program in `app`. One of these files says that it can be deleted.
+const ARCHIVE: &str = "download.zip";
+const CHECKED: &str = "checked";
 
 fn product(kind: &str) -> &str {
     if kind == "ide" {
@@ -55,11 +58,20 @@ fn location(parent: &Path, kind: &str, version: &str) -> Result<PathBuf> {
 }
 
 /// Python writes a network folder as `\\server\share`, Rust as `\\?\UNC\server\share`.
+/// `dunce` would keep the prefix of a long path.
 fn short(path: &Path) -> PathBuf {
-    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\UNC\")) {
-        Some(rest) => format!(r"\\{rest}").into(),
-        None => dunce::simplified(path).into(),
+    let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) else {
+        return path.into();
+    };
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => rest.into(),
     }
+}
+
+/// A system error names neither the action nor the path.
+pub fn at(action: &str, path: &Path) -> String {
+    format!("{action} \"{}\"", path.display())
 }
 
 /// There is no link on the way, like `path.resolve() == path` in Python.
@@ -102,7 +114,7 @@ fn load(home: &Path) -> Result<Value> {
             let directory = home.join("IDE");
             return Ok(json!({"directory":directory.to_string_lossy(),"ide":{}}));
         }
-        result => result.with_context(|| file.display().to_string())?,
+        result => result.with_context(|| at("Не удалось прочитать", &file))?,
     };
     read(&bytes)
         .filter(|state| state["directory"].is_string() && state["ide"].is_object())
@@ -110,11 +122,28 @@ fn load(home: &Path) -> Result<Value> {
 }
 
 fn save(home: &Path, state: &Value) -> Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(home)?;
-    serde_json::to_writer_pretty(&mut temp, state)?;
-    temp.as_file().sync_all()?;
-    temp.persist(home.join(FILE))?;
-    Ok(())
+    let file = home.join(FILE);
+    let write = || -> Result<()> {
+        let mut temp = tempfile::NamedTempFile::new_in(home)?;
+        serde_json::to_writer_pretty(&mut temp, state)?;
+        temp.as_file().sync_all()?;
+        temp.persist(&file).map_err(|e| e.error)?;
+        Ok(())
+    };
+    write().with_context(|| at("Не удалось сохранить", &file))
+}
+
+/// The record goes first. Without its folder it does no harm, but a folder without a record blocks the path.
+fn record(
+    home: &Path,
+    old: &Value,
+    new: &Value,
+    publish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    save(home, new)?;
+    publish().inspect_err(|_| {
+        let _ = save(home, old);
+    })
 }
 
 fn snapshot(home: &Path, state: &Value) -> Result<Value> {
@@ -168,8 +197,9 @@ fn packages(folder: &Path) -> Result<Vec<(Value, PathBuf)>> {
     };
     let suffix = format!("-{system}-{arch}.zip");
     let mut found = vec![];
-    for item in fs::read_dir(folder).with_context(|| folder.display().to_string())? {
-        let file = item?.path();
+    let failed = || at("Не удалось прочитать", folder);
+    for item in fs::read_dir(folder).with_context(failed)? {
+        let file = item.with_context(failed)?.path();
         let checksum = file.with_extension("zip.sha256");
         let name = file.file_name().and_then(|n| n.to_str());
         let Some((kind, version)) = name
@@ -180,7 +210,8 @@ fn packages(folder: &Path) -> Result<Vec<(Value, PathBuf)>> {
         else {
             continue;
         };
-        let text = fs::read_to_string(&checksum)?;
+        let text =
+            fs::read_to_string(&checksum).with_context(|| at("Не удалось прочитать", &checksum))?;
         let digest = text.split_whitespace().next().unwrap_or("");
         if digest.len() == 64
             && digest
@@ -203,22 +234,25 @@ pub fn catalog(folder: &Path) -> Result<Value> {
 
 /// Checks the copy: nobody replaces it between the check and the unpacking.
 fn checked_copy(source: &Path, target: &Path, digest: &str) -> Result<File> {
-    let mut source = File::open(source)?;
+    let read = || at("Не удалось прочитать", source);
+    let write = || at("Не удалось записать", target);
+    let mut source = File::open(source).with_context(read)?;
     let mut options = File::options();
     let mut copy = options
         .read(true)
         .write(true)
         .create_new(true)
-        .open(target)?;
+        .open(target)
+        .with_context(write)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 1 << 20];
     loop {
-        let size = source.read(&mut buffer)?;
+        let size = source.read(&mut buffer).with_context(read)?;
         if size == 0 {
             break;
         }
         hash.update(&buffer[..size]);
-        copy.write_all(&buffer[..size])?;
+        copy.write_all(&buffer[..size]).with_context(write)?;
     }
     ensure!(
         format!("{:x}", hash.finalize()) == digest,
@@ -227,10 +261,68 @@ fn checked_copy(source: &Path, target: &Path, digest: &str) -> Result<File> {
     Ok(copy)
 }
 
+/// Deletes our temporary folder. What is left after a failure still has the file that allows to delete it.
+fn discard(temp: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(temp.join("app")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => (),
+    }
+    for file in [ARCHIVE, CHECKED] {
+        let _ = fs::remove_file(temp.join(file));
+    }
+    fs::remove_dir(temp)
+}
+
+/// Deletes what interrupted operations have left. The caller holds the lock, so nobody uses these folders.
+fn clean(parent: &Path) {
+    for item in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = item.file_name();
+        let name = name.to_str().unwrap_or("");
+        let random = name
+            .strip_prefix(".install-")
+            .or(name.strip_prefix(".remove-"));
+        let ours = random.is_some_and(|s| match s.len() {
+            6 => s.bytes().all(|b| b.is_ascii_alphanumeric()),
+            // From Python.
+            8 => s
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_')),
+            _ => false,
+        });
+        if !ours || !item.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let temp = item.path();
+        let allowed = [ARCHIVE, CHECKED].iter().any(|f| temp.join(f).is_file())
+            || package::check_own(&temp.join("app")).is_ok();
+        let _ = if allowed {
+            discard(&temp)
+        } else {
+            // Somebody's files stay: this deletes only an empty folder.
+            fs::remove_dir(&temp)
+        };
+    }
+}
+
+/// A folder on the same disk as the versions. It never disappears by itself: a removed IDE may wait there.
+fn temporary(parent: &Path, prefix: &str) -> Result<PathBuf> {
+    clean(parent);
+    let temp = tempfile::Builder::new().prefix(prefix).tempdir_in(parent);
+    let temp = temp.with_context(|| at("Не удалось создать временную папку в", parent))?;
+    Ok(temp.keep())
+}
+
+/// The old folder of this version may be on a disk that is not connected now.
+fn reachable(folder: &Path) -> bool {
+    // Only Windows shows by the root of the path that the disk is here and the folder was deleted.
+    folder.is_dir() || cfg!(windows) && folder.ancestors().last().is_some_and(Path::is_dir)
+}
+
 /// Installs a package from a folder. `digest` is the one that the user has seen in the list.
 pub fn install(home: &Path, folder: &Path, item: &[&str; 3]) -> Result<Value> {
     let [kind, version, digest] = *item;
-    let mut state = load(home)?;
+    let old = load(home)?;
+    let mut state = old.clone();
     let parent = match kind {
         "ide" => PathBuf::from(state["directory"].as_str().unwrap_or("")),
         _ => home.into(),
@@ -244,42 +336,74 @@ pub fn install(home: &Path, folder: &Path, item: &[&str; 3]) -> Result<Value> {
         "Выберите другую папку для установки. Путь занят или изменился.\n{}",
         dest.display()
     );
+    if let Some(folder) = old["ide"][version].as_str().filter(|_| kind == "ide") {
+        ensure!(
+            Path::new(folder) == parent || reachable(Path::new(folder)),
+            "Эта версия IDE уже установлена в папку, которая сейчас недоступна.\n{folder}\n\
+             Подключите диск с этой папкой. Если папки больше нет, создайте её пустой и повторите установку."
+        );
+    }
     let wanted = json!({"kind":kind,"version":version,"digest":digest});
     let (_, file) = packages(folder)?
         .into_iter()
         .find(|(item, _)| *item == wanted)
         .context("Каталог выпусков изменился. Обновите список.")?;
-    fs::create_dir_all(&parent)?;
-    let temp = tempfile::Builder::new()
-        .prefix(".install-")
-        .tempdir_in(&parent)?;
-    let archive = checked_copy(&file, &temp.path().join("download.zip"), digest)?;
-    let stage = temp.path().join("app");
-    fs::create_dir(&stage)?;
-    package::unpack(archive, &stage, kind, version)?;
-    fs::rename(&stage, &dest)?;
     if kind == "ide" {
         state["ide"][version] = state["directory"].clone();
     } else {
         state["starter"] = json!(version);
     }
-    if let Err(error) = save(home, &state) {
-        fs::rename(&dest, &stage)?;
-        return Err(error);
-    }
+    fs::create_dir_all(&parent).with_context(|| at("Не удалось создать папку", &parent))?;
+    let temp = temporary(&parent, ".install-")?;
+    let stage = temp.join("app");
+    let result = checked_copy(&file, &temp.join(ARCHIVE), digest).and_then(|archive| {
+        fs::create_dir(&stage).with_context(|| at("Не удалось создать папку", &stage))?;
+        package::unpack(archive, &stage, kind, version)?;
+        record(home, &old, &state, || {
+            fs::rename(&stage, &dest)
+                .with_context(|| at("Не удалось переместить программу в", &dest))
+        })
+    });
+    let _ = discard(&temp);
+    result?;
     snapshot(home, &state)
 }
 
 /// Windows does not let anyone write to a running program or move an open file,
 /// in Linux a running program is a busy text file.
-fn busy(error: io::Error) -> Error {
+fn busy(error: io::Error, root: &Path) -> Error {
     let shared = cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33));
     match error.kind() {
         io::ErrorKind::PermissionDenied | io::ErrorKind::ExecutableFileBusy => (),
         _ if shared => (),
-        _ => return error.into(),
+        _ => return Error::from(error).context(at("Не удалось переместить папку", root)),
     }
     anyhow!("Закройте запущенную версию IDE и повторите удаление.")
+}
+
+/// Returns the reason of the failure together with the place where the IDE is now.
+fn put_back(stage: &Path, root: &Path, error: Error) -> Error {
+    match fs::rename(stage, root) {
+        // The foreign file has its old path again.
+        Ok(()) => package::check_own(root).err().unwrap_or(error),
+        Err(e) => error.context(format!(
+            "{} ({e})",
+            at(
+                "Не удалось вернуть папку IDE на место, теперь она здесь:",
+                stage
+            )
+        )),
+    }
+}
+
+/// Takes the folder out of its place, but not if a foreign file has appeared there since the first check.
+fn withdraw(root: &Path, stage: &Path) -> Result<()> {
+    let exe = root.join(executable("ide"));
+    let opened = File::options().read(true).write(true).open(exe);
+    // The file must be closed again before its folder moves.
+    let moved = opened.map(drop).and_then(|()| fs::rename(root, stage));
+    moved.map_err(|e| busy(e, root))?;
+    package::check_own(stage).map_err(|e| put_back(stage, root, e))
 }
 
 pub fn remove(home: &Path, version: &str) -> Result<Value> {
@@ -293,22 +417,128 @@ pub fn remove(home: &Path, version: &str) -> Result<Value> {
         return Err(anyhow!("Эта версия IDE не установлена."));
     };
     package::check_own(&root)?;
-    let temp = tempfile::Builder::new()
-        .prefix(".remove-")
-        .tempdir_in(parent)?;
-    let stage = temp.path().join("app");
-    let exe = root.join(executable("ide"));
-    let opened = File::options().read(true).write(true).open(exe);
-    // The file must be closed again before its folder moves.
-    let moved = opened.map(drop).and_then(|()| fs::rename(&root, &stage));
-    moved.map_err(busy)?;
     if let Some(ide) = state["ide"].as_object_mut() {
         ide.remove(version);
     }
-    if let Err(error) = save(home, &state) {
-        fs::rename(&stage, &root)?;
-        return Err(error);
+    let temp = temporary(&parent, ".remove-")?;
+    let stage = temp.join("app");
+    let result = withdraw(&root, &stage)
+        .and_then(|()| save(home, &state).map_err(|e| put_back(&stage, &root, e)));
+    if result.is_err() {
+        // Not empty if the IDE could not return.
+        let _ = fs::remove_dir(&temp);
+    } else {
+        // The version is removed. An antivirus can hold a file, then the next operation cleans up.
+        let _ = File::create(temp.join(CHECKED));
+        let _ = discard(&temp);
     }
-    temp.close()?;
+    result?;
     snapshot(home, &state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, names: &[&str]) {
+        for name in names {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+    }
+
+    fn ide(root: &Path) {
+        let exe = executable("ide");
+        write(root, &[&exe]);
+        let marker = json!({"kind":"ide","version":"1.2.3","files":[exe]});
+        fs::write(root.join(MARKER), marker.to_string()).unwrap();
+    }
+
+    #[test]
+    fn record_goes_first_and_returns() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let [old, new] = [1, 2].map(|n| json!({"directory":"","ide":{},"n":n}));
+        let result = record(home, &old, &new, || {
+            assert_eq!(load(home)?, new);
+            Err(anyhow!("reason"))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "reason");
+        assert_eq!(load(home).unwrap(), old);
+    }
+
+    #[test]
+    fn foreign_file_after_the_check() {
+        let folder = tempfile::tempdir().unwrap();
+        let [root, stage] = ["ide", "stage"].map(|n| folder.path().join(n));
+        ide(&root);
+        write(&root, &["mine"]);
+        let error = format!("{:#}", withdraw(&root, &stage).unwrap_err());
+        assert!(error.contains("посторонние"), "{error}");
+        assert!(
+            error.contains(root.join("mine").to_str().unwrap()),
+            "{error}"
+        );
+        assert!(root.join("mine").is_file() && !stage.exists());
+        fs::remove_file(root.join("mine")).unwrap();
+        withdraw(&root, &stage).unwrap();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn ide_that_cannot_return() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("ide");
+        let stage = folder.path().join(".remove-abc123/app");
+        ide(&stage);
+        write(&stage, &["mine"]);
+        write(&root, &["other"]);
+        let error = format!("{:#}", put_back(&stage, &root, anyhow!("reason")));
+        assert!(error.contains(stage.to_str().unwrap()), "{error}");
+        assert!(error.ends_with(": reason"), "{error}");
+        // The next operation must not delete it either.
+        clean(folder.path());
+        assert!(stage.join("mine").is_file() && root.join("other").is_file());
+    }
+
+    #[test]
+    fn only_own_leftovers_are_cleaned() {
+        let folder = tempfile::tempdir().unwrap();
+        let parent = folder.path();
+        for name in [".install-aB3dE6", ".install-ab_defg8", ".remove-Ab3dE6"] {
+            write(&parent.join(name), &["download.zip", "app/a/b"]);
+        }
+        write(&parent.join(".remove-ab_defg8"), &["checked", "app/a"]);
+        ide(&parent.join(".remove-aaaaaa/app"));
+        fs::create_dir(parent.join(".install-aaaaaa")).unwrap();
+        let foreign = [
+            ".install-aB3dE",
+            ".install-aB3dE67",
+            ".install-aB_dE6",
+            ".install-aB_defg9",
+            ".remove-",
+            "x.remove-aB3dE6",
+            "install-aB3dE6",
+            ".remover-aB3dE6",
+        ];
+        for name in foreign {
+            write(&parent.join(name), &["download.zip", "checked", "app/a"]);
+        }
+        // The name is right, but nothing allows to delete the content.
+        write(&parent.join(".remove-bbbbbb"), &["app/mine"]);
+        write(&parent.join(".install-bbbbbb"), &["mine"]);
+        write(parent, &[".install-cccccc"]);
+        clean(parent);
+        let mut left: Vec<_> = fs::read_dir(parent)
+            .unwrap()
+            .map(|item| item.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut want = foreign.to_vec();
+        want.extend([".remove-bbbbbb", ".install-bbbbbb", ".install-cccccc"]);
+        want.sort();
+        assert_eq!(left, want);
+        assert!(parent.join(".remove-bbbbbb/app/mine").is_file());
+    }
 }
