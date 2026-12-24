@@ -53,6 +53,106 @@ fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
     Ok(result)
 }
 
+/// macOS gives programs opened from Finder a short PATH without Homebrew and python.org.
+#[cfg(target_os = "macos")]
+pub fn extend_path() {
+    let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    for extra in [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Library/Frameworks/Python.framework/Versions/Current/bin",
+    ] {
+        if !folders.iter().any(|p| p == Path::new(extra)) {
+            folders.push(extra.into());
+        }
+    }
+    if let Ok(path) = env::join_paths(folders) {
+        env::set_var("PATH", path);
+    }
+}
+
+#[cfg(windows)]
+fn python() -> Result<PathBuf> {
+    Ok("py".into())
+}
+
+/// The same search as in one-c/python.mjs.
+#[cfg(not(windows))]
+fn python() -> Result<PathBuf> {
+    static FOUND: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(file) = FOUND.get() {
+        return Ok(file.clone());
+    }
+    let path = env::var_os("PATH").unwrap_or_default();
+    // Older distributions keep a separate python3.11 or later next to an outdated python3.
+    for name in [
+        "python3",
+        "python3.14",
+        "python3.13",
+        "python3.12",
+        "python3.11",
+    ] {
+        for folder in env::split_paths(&path) {
+            let file = folder.join(name);
+            // The Apple file is Python 3.9, or only an offer to install the developer tools.
+            if !file.is_file()
+                || (cfg!(target_os = "macos") && file == Path::new("/usr/bin/python3"))
+            {
+                continue;
+            }
+            let check = Command::new(&file)
+                .args([
+                    "-I",
+                    "-c",
+                    "import sys; sys.exit(sys.version_info < (3, 11))",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if check.is_ok_and(|status| status.success()) {
+                return Ok(FOUND.get_or_init(|| file).clone());
+            }
+        }
+    }
+    bail!("Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова.")
+}
+
+/// Without permission for user namespaces Chromium stops before the first window and nobody sees why.
+#[cfg(target_os = "linux")]
+fn check_sandbox(dir: &Path, child: &mut std::process::Child) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let setting = |name: &str| {
+        std::fs::read_to_string(Path::new("/proc/sys").join(name))
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let restricted = setting("kernel/apparmor_restrict_unprivileged_userns") == "1"
+        || setting("kernel/unprivileged_userns_clone") == "0"
+        || setting("user/max_user_namespaces") == "0";
+    let helper = dir.join("chrome-sandbox");
+    let ready = helper
+        .metadata()
+        .is_ok_and(|m| m.uid() == 0 && m.mode() & 0o4000 != 0);
+    if !restricted || ready {
+        return Ok(());
+    }
+    // An AppArmor profile also gives the permission, so only an early failure counts.
+    for _ in 0..40 {
+        if let Some(status) = child.try_wait()? {
+            ensure!(
+                status.success(),
+                "Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале \
+                 и запустите IDE снова:\nsudo chown root:root '{0}' && sudo chmod 4755 '{0}'",
+                helper.display()
+            );
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> {
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
@@ -61,7 +161,7 @@ fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> 
     } else {
         dir.join("resources/app")
     };
-    let mut cmd = Command::new(if cfg!(windows) { "py" } else { "python3" });
+    let mut cmd = Command::new(python()?);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -184,14 +284,15 @@ impl App {
         };
         let dir = exe.parent().context("Не найден каталог IDE")?;
         let id = catalog::hash(&root);
-        Command::new(&exe)
-            .current_dir(dir)
-            .env("ZCODE_1C_ROOT", &root)
-            .env(
-                "ZCODE_DESKTOP_USER_DATA_DIR",
-                self.cat.home.join("windows").join(&id[..24]),
-            )
-            .spawn()?;
+        let mut command = Command::new(&exe);
+        command.current_dir(dir).env("ZCODE_1C_ROOT", &root).env(
+            "ZCODE_DESKTOP_USER_DATA_DIR",
+            self.cat.home.join("windows").join(&id[..24]),
+        );
+        #[cfg(target_os = "linux")]
+        check_sandbox(dir, &mut command.spawn()?)?;
+        #[cfg(not(target_os = "linux"))]
+        command.spawn()?;
         item["lastUsed"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
         next.insert(0, item);
         self.cat.save(next, || Ok(()))?;

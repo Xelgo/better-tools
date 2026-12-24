@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, dialog } from "electron";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
+import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
 import { oneCDebugMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
@@ -18,6 +19,8 @@ if (root && !root.startsWith("-")) {
 
 function rebuildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
+    // The first menu on macOS belongs to the application: without it "Файл" takes its place and Cmd+Q is lost.
+    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     { label: "Файл", submenu: [{ label: "Закрыть окно", role: "close" }] },
     { label: "Правка", submenu: [
       { label: "Отменить", role: "undo" }, { label: "Повторить", role: "redo" },
@@ -47,9 +50,11 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     rebuildMenu();
+    if (process.platform !== "win32") process.env.ONEC_PYTHON = findPython();
     await showOneCWindow(root, rebuildMenu);
     if (!BrowserWindow.getAllWindows().length) app.quit();
   }).catch(error => {
+    console.error(error.message);
     dialog.showErrorBox(app.name, error.message);
     app.quit();
   });

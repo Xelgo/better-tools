@@ -20,7 +20,11 @@ enum Ui {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    app::extend_path();
     if let Err(e) = run() {
+        #[cfg(not(windows))]
+        eprintln!("{e:#}");
         rfd::MessageDialog::new()
             .set_title("Better Tools Starter")
             .set_level(rfd::MessageLevel::Error)
