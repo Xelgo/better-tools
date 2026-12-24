@@ -308,12 +308,9 @@ class Agent(Debugger):
         self.points("remove", 3)
         self.assertEqual(self.lines(), [(4, "Текст = 1", True)])
 
-    def test_the_point_of_the_user_wins(self):
+    def test_changes_of_one_point(self):
         row = dict(id="u", path=COMMON, line=3, condition="А = 1", enabled=True, code="Сообщить(Текст);")
         self.change(row)
-        # The agent does not know the point of the user.
-        self.assertIn("А = 1", self.points("set", 3, condition="")["error"])
-        self.assertIn("breakpoints", self.points())
         self.points("set", 3, condition="Б = 1")
         self.points("set", 7)
         # A window without these changes moves the point, then changes its condition.
@@ -322,12 +319,6 @@ class Agent(Debugger):
         self.assertNotIn("error", self.points("set", 3, enabled=False))
         self.change(dict(id="u", condition="В = 1"), revision=1)
         self.assertEqual((self.post_get()[0]["condition"], self.post_get()[0]["enabled"]), ("В = 1", False))
-        for _ in range(2):
-            error = self.points("remove", 3)
-            self.change(dict(id="u", enabled=True), revision=1)
-            self.change(dict(id="u", enabled=False), revision=1)
-            self.assertIn("В = 1", error["error"])
-        self.points()
         self.assertTrue(self.points("remove", 3)["removed"])
         # A moved line does not return the point, a new condition does.
         self.change(dict(id="u", line=5), revision=1)
@@ -338,14 +329,45 @@ class Agent(Debugger):
         self.change(dict(row, id="w", line=6), page="второе")
         self.assertEqual(len(self.post_get()), 3)
 
+    def test_a_second_point_on_one_line(self):
+        self.debug()
+        self.points("set", 3, condition="А = 1")
+        old, code = self.post_get()[0]["id"], "Сообщить(Текст);"
+        # The window has not seen the point of the agent yet.
+        new = dict(id="u", path=COMMON, line=3, condition="", enabled=True, code=code)
+        edits = self.change(new)["edits"]
+        self.assertEqual([(edit["id"], edit["by"], bool(edit["point"])) for edit in edits],
+                         [(old, "agent", True), (old, "", False), ("u", "окно", True)])
+        self.assertEqual(self.lines(), [(3, "", True)])
+        # Other code or another module on this line is another point.
+        self.change(dict(new, id="v", code="А = 1;"), dict(new, id="w", path=MANAGER))
+        self.assertEqual(len(self.post_get()), 3)
+        # The old point leaves the line in the same request, its place in the list does not matter.
+        self.change(dict(new, id="x"), dict(id="u", line=4))
+        self.assertEqual([(p["id"], p["line"]) for p in self.post_get()], [("u", 4), ("v", 3), ("w", 3), ("x", 3)])
+        # Points on equal lines move together.
+        self.change(dict(id="x", line=4), dict(id="u", line=5))
+        self.assertEqual([(p["id"], p["line"]) for p in self.post_get()], [("u", 5), ("v", 3), ("w", 3), ("x", 4)])
+
     def test_the_agent_learns_that_its_point_is_changed(self):
         self.debug()
         self.points("set", 3)
         self.assertNotIn("breakpointsChanged", self.ask("read"))
-        self.change(dict(id=self.post_get()[0]["id"], remove=True))
-        self.assertIn("breakpointsChanged", self.ask("read"))
-        self.points()
-        self.assertNotIn("breakpointsChanged", self.ask("read"))
+        key, changed = self.post_get()[0]["id"], lambda: "breakpointsChanged" in self.ask("read")
+        # The line follows the text, that is not a decision of the user.
+        self.change(dict(id=key, line=4, code="Другой();"), dict(id="u", path=COMMON, line=7, condition="", enabled=True, code="А"))
+        self.assertFalse(changed())
+        for change in (dict(condition="А = 1"), dict(enabled=False), dict(remove=True)):
+            self.change(dict(change, id=key))
+            self.assertTrue(changed())
+            # A list without this module does not show the change.
+            self.points(modulePath=MANAGER)
+            self.assertEqual(changed(), "remove" not in change)
+            self.points()
+            self.assertFalse(changed())
+        # The point that the agent has removed returns.
+        self.change(dict(id=key, enabled=True))
+        self.assertTrue(changed())
 
     def test_a_slow_debug_server_does_not_block_the_window(self):
         self.debug()
@@ -722,6 +744,54 @@ class Window(Debugger):
         for page in (first, second):
             self.both(page, (4, "А = 1", False))
 
+    def test_the_user_takes_a_change_back_before_the_answer(self):
+        page = self.page()
+        open_module(page, COMMON)
+        page.evaluate("panelDock.show('dbgPoints')")
+
+        def twice(action):
+            """The second time comes while the first change waits: the server saves other files."""
+            count = len(self.ws.point_log) + 2
+            with self.ws.writer:
+                with page.expect_request("**/api/breakpoints"):
+                    action()
+                action()
+            page.wait_for_function("count => debugTools.pointsSeen() >= count", arg=count)
+
+        def toggle():
+            page.evaluate("jumpLine(7); editor.focus()")
+            page.keyboard.press("F9")
+
+        self.points("set", 3)
+        toggle()
+        self.both(page, (3, "", True), (7, "", True))
+        twice(lambda: self.field(page, 3, "enable").click())
+        self.both(page, (3, "", True), (7, "", True))
+        toggle()
+        self.both(page, (3, "", True))
+        twice(toggle)
+        self.both(page, (3, "", True))
+
+    def test_the_user_and_the_agent_set_a_point_on_one_line(self):
+        self.ws.start_guard()
+        page = self.page()
+        open_module(page, COMMON)
+        self.debug()
+        page.evaluate("options => debugTools.started(options)", self.session1c.settings)
+        page.wait_for_function("debugTools.connected()")
+        self.hide(page, True)
+        self.points("set", 3, condition="А = 1")
+        page.evaluate("jumpLine(3)")
+        page.keyboard.press("F9")
+        self.both(page, (3, "", True))
+        self.assertEqual(page.locator("#dbgPoints .dbgOff").count(), 0)
+        self.wait_1c(page, (3, None))
+        self.assertIn("breakpointsChanged", self.ask("read"))
+        self.hide(page, False)
+        page.keyboard.press("F9")
+        self.both(page)
+        self.wait_1c(page)
+
     def test_an_unfinished_condition(self):
         self.ws.start_guard()
         page = self.page()
@@ -736,8 +806,6 @@ class Window(Debugger):
         page.keyboard.type("ст = 1")
         page.keyboard.press("Enter")
         self.both(page, (7, "Текст = 1", True))
-        self.assertIn("Текст = 1", self.points("set", 7, condition="")["error"])
-        self.points()
         # The point that the user is changing returns after its removal.
         self.field(page, 7).fill("Б = 1")
         self.points("remove", 7)

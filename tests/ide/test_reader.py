@@ -179,13 +179,23 @@ class Reader(unittest.TestCase):
         # An older IDE reads the same fields and writes them back without the IDs.
         old = [{key: value for key, value in row.items() if key != "id"} for row in rows]
         file.write_text(json.dumps(old), encoding="utf-8")
+        self.workspace.points = None  # The IDE starts again.
         first, second = self.api("breakpoints")["points"]
         self.assertEqual([dict(first, id="a"), dict(second, id="b")], rows)
         self.api("breakpoints", dict(changes=[dict(id=second["id"], enabled=True)]))
         self.assertEqual(self.api("breakpoints")["points"], [first, dict(second, enabled=True)])
+        # The file is lost or damaged while the IDE works: the next change brings the other points back.
+        for enabled, spoil in enumerate((file.unlink, lambda: file.write_text("{"), lambda: file.write_text("[]"))):
+            spoil()
+            self.api("breakpoints", dict(changes=[dict(id=first["id"], enabled=enabled % 2 == 0)]))
+            self.workspace.points = None
+            self.assertEqual(self.api("breakpoints")["points"],
+                             [dict(first, enabled=enabled % 2 == 0), dict(second, enabled=True)])
         file.unlink()
+        self.workspace.points = None
         self.assertEqual(self.api("breakpoints")["points"], [])
         file.mkdir()
+        self.workspace.points = None
         self.api("breakpoints", expected=400)
 
     def test_layout_round_trip_and_duplicate_rejection(self):

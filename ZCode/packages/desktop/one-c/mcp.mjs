@@ -591,7 +591,7 @@ tool(
 );
 tool(
   "debug_breakpoints",
-  'Точки останова, общие с IDE: list, set (поставить или изменить) и remove по строке сохранённого модуля. Пример: {"projectName":"Учёт","action":"set","modulePath":"CommonModules/Обмен/Ext/Module.bsl","line":12,"condition":"Сумма > 100"}. Без отладки точка сработает после её запуска. Условие с вызовом требует согласия пользователя и confirm=true. Если точку поставил или изменил пользователь, первый вызов вернёт ошибку и её состояние. Для расширения укажите его имя в projectName.',
+  'Точки останова, общие с IDE: list, set (поставить или изменить) и remove по строке сохранённого модуля. Пример: {"projectName":"Учёт","action":"set","modulePath":"CommonModules/Обмен/Ext/Module.bsl","line":12,"condition":"Сумма > 100"}. Без отладки точка сработает после её запуска. Условие с вызовом требует согласия пользователя и confirm=true. Для расширения укажите его имя в projectName.',
   {
     projectName: z.string(),
     action: z.enum(["list", "set", "remove"]),

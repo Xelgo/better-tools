@@ -26,6 +26,14 @@ def record(entry):
 
 
 def read(workspace):
+    """The file is read once. If it is lost or damaged later, the next change stores all points again."""
+    with workspace.guard:
+        if workspace.points is None:
+            workspace.points = stored(workspace)
+        return workspace.points
+
+
+def stored(workspace):
     """Points of an absent module are returned too: the page keeps them."""
     file = checked(workspace.file.with_name("breakpoints.json"))
     try:
@@ -76,7 +84,8 @@ def apply(workspace, changes, author, size=None):
     log = workspace.point_log
     points = {point["id"]: point for point in read(workspace)}
     entries = []
-    for change in changes:
+    # New points go last: the old ones may leave their lines in the same request.
+    for change in sorted(changes, key=lambda change: change.get("id") in points, reverse=True):
         uid = change.get("id")
         old = before = points.get(uid)
         if change.get("remove"):
@@ -91,12 +100,18 @@ def apply(workspace, changes, author, size=None):
             point = points[uid] = record({**(before or {}), **change})
         if point == old:
             continue
-        entries.append(dict(id=uid, by=author, point=point, size=change.get("size", size), decided=not (
-            old and point and all(old[key] == point[key] for key in ("condition", "enabled")))))
+        # Two windows, or a window and an agent, have set a point on one line: the later one stays.
+        for other in [] if old or not point else list(points.values()):
+            if other["id"] != uid and all(other[key] == point[key] for key in ("path", "line", "code")):
+                del points[other["id"]]
+                entries.append(dict(id=other["id"], by="", point=None, size=None))
+        entries.append(dict(id=uid, by=author, point=point, size=change.get("size", size)))
     if len(points) > MAX_BREAKPOINTS:
         raise ValueError("Недопустимый список точек останова")
     if entries:
-        write_json(workspace.file.with_name("breakpoints.json"), list(points.values()))
+        rows = list(points.values())
+        write_json(workspace.file.with_name("breakpoints.json"), rows)
+        workspace.points = rows
         log.extend(entries)
 
 
@@ -114,22 +129,18 @@ def located(lines, point):
     return same[0] if code and len(same) == 1 else 0
 
 
-def show(workspace, ids):
-    """The agent knows the present state of these points."""
-    workspace.points_shown.update(dict.fromkeys(ids, len(workspace.point_log)))
+def decisions(points):
+    """What an agent and the user decide. The line and its code follow the text."""
+    return {point["id"]: (point["condition"], point["enabled"]) for point in points}
 
 
-def decided(workspace, ids):
-    """The user has added, changed or removed one of these points and the agent does not know it."""
-    return any(entry["id"] in ids and entry["by"] != AGENT and entry["decided"]
-               and index >= workspace.points_shown.get(entry["id"], 0)
-               for index, entry in enumerate(workspace.point_log))
-
-
-def removed(workspace):
-    return {entry["id"] for entry in workspace.point_log if not last(workspace, entry["id"])}
+def told(workspace, points, ids):
+    """The agent has got these points, None for a removed one."""
+    rows = decisions(points)
+    workspace.agent_points.update({uid: rows.get(uid) for uid in ids})
 
 
 def overridden(workspace):
     """The user has changed a point after the agent, and the agent does not know it."""
-    return decided(workspace, {entry["id"] for entry in workspace.point_log if entry["by"] == AGENT})
+    rows = decisions(read(workspace))
+    return any(rows.get(uid) != known for uid, known in list(workspace.agent_points.items()))

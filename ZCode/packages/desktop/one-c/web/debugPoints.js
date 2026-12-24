@@ -336,7 +336,10 @@ window.createDebugPoints = ({ changed, save }) => {
         unread.add(point.path);
       }
     }
-    if (edits.every(({ by }) => by === page)) return Promise.resolve();
+    if (edits.every(({ by }) => by === page)) {
+      persist(); // The user may have changed the points back while the answer was on its way.
+      return Promise.resolve();
+    }
     update();
     changed();
     return sourcesChanged((path) => unread.has(path));

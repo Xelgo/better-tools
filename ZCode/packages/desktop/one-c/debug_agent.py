@@ -272,11 +272,6 @@ def source(workspace, path):
     return file.read_text("utf-8-sig").split("\n")
 
 
-def described(point):
-    return ((f'условие "{cut(point["condition"], BRIEF)}"' if point["condition"] else "без условия")
-            + (", включена" if point["enabled"] else ", отключена"))
-
-
 def points(workspace, body):
     if body["do"] == "list":
         return listed(workspace, body)
@@ -309,14 +304,10 @@ def points(workspace, body):
                 change = dict(dict(path=path, condition="", enabled=True), **change)
             changes = [dict(change, id=found[0]["id"] if found else str(uuid4()), line=line, code=code)]
         ids = [change["id"] for change in changes]
-        differs = remove or any(p[key] != changes[0].get(key, p[key]) for p in found for key in ("enabled", "condition"))
-        if differs and breakpoints.decided(workspace, ids):
-            breakpoints.show(workspace, ids)
-            raise ValueError(f"Точку в строке {line} поставил или изменил пользователь: {described(found[0])}. "
-                             "Она осталась как есть. Если её всё же нужно изменить, повторите вызов.")
         breakpoints.apply(workspace, changes, breakpoints.AGENT, len(lines))
-        breakpoints.show(workspace, ids)
-        point = next((p for p in breakpoints.read(workspace) if p["id"] == ids[0]), None)
+        saved = breakpoints.read(workspace)
+        breakpoints.told(workspace, saved, ids)
+        point = next((p for p in saved if p["id"] == ids[0]), None)
     # 1C may answer slowly, so the window saves its files meanwhile.
     session = current(workspace)
     active = bool(session and prefix(body["project"]) in session.modules.roots)
@@ -360,8 +351,9 @@ def listed(workspace, body):
     key, offset = body["project"], body.get("offset", 0)
     scopes = {prefix(p["id"]) for p in workspace.state["projects"]
               if key == p["id"] or p["kind"] == "extension" and p.get("owner") == key}
-    rows, texts, known = [], {}, breakpoints.removed(workspace)
-    for point in breakpoints.read(workspace):
+    rows, texts, saved = [], {}, breakpoints.read(workspace)
+    hidden = {point["id"] for point in saved}
+    for point in saved:
         path = point["path"]
         scope = path.partition("/")[0] + "/" if path.startswith("@") else ""
         if scope not in scopes or body.get("modulePath") not in (None, path.removeprefix(scope)):
@@ -373,8 +365,8 @@ def listed(workspace, body):
                 texts[path] = []
         line = breakpoints.located(texts[path], point)
         rows.append(dict(point, line=line or point["line"], found=line > 0))
-        known.add(point["id"])
-    breakpoints.show(workspace, known)
+        hidden.remove(point["id"])
+    breakpoints.told(workspace, saved, workspace.agent_points.keys() - hidden)
     rows.sort(key=lambda p: (p["path"], p["line"]))
     shown = []
     for point in rows[offset:offset + ROWS]:
