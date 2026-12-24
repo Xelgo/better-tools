@@ -18,6 +18,7 @@ import object_check
 from check_forms import write
 from designer_xml import namespaces
 from managed_forms import PURPOSES
+from metadata import xml
 
 CFG = ' xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config"'
 SPACES = CFG + namespaces("v8 xr xs xsi", "2.20")
@@ -285,7 +286,7 @@ class ObjectCheck(unittest.TestCase):
         return {p: sha256(p.read_bytes()).digest() for p in self.root.rglob("*") if p.is_file()}
 
     def every(self, dump):
-        for entry in app.metadata.xml(dump.path("Configuration.xml"))[0].findall("ChildObjects/*"):
+        for entry in xml(dump.path("Configuration.xml"))[0].findall("ChildObjects/*"):
             fqn = f"{entry.tag}.{entry.text}"
             with self.subTest(fqn):
                 self.assertEqual(self.check(fqn, dump)["findings"], [])
