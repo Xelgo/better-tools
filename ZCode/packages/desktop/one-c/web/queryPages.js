@@ -390,7 +390,17 @@ window.createQueryPages = (ctx, ui) => {
     );
     paintScheme();
   }
+  // An edit paints the page first and then writes the text, the diagram is drawn once after both.
+  let waiting = false;
   function paintScheme() {
+    if (waiting) return;
+    waiting = true;
+    queueMicrotask(() => {
+      waiting = false;
+      drawScheme();
+    });
+  }
+  function drawScheme() {
     const area = $("queryBatch").querySelector(".qscheme") || el("div", "qscheme");
     $("queryBatch").append(area);
     const statements = ctx.batch.map((s) => ({ tree: s.tree?.queries[0], text: s.text || "" }));

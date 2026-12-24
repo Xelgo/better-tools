@@ -15,33 +15,50 @@ window.queryBatch = (() => {
 
   // --- Tables of one query ---
   // The core has no tree for a text with substitutions or mistakes, so its words are read one by one.
+  // Words that cannot be a name, the same as in the core. The last three can only start a clause here.
+  const reserved = new Set(("SELECT FROM WHERE AND OR NOT AS LEFT RIGHT FULL INNER OUTER JOIN ON BY GROUP ORDER UNION HAVING INTO DROP " +
+    "INDEX AUTOORDER").split(" ").concat("FOR UPDATE"));
   function skim(text) {
     const found = { kind: "select", name: "", tables: [] };
-    const tokens = core.tokenizeSdbl(text, { includeComments: false }), lists = [false], word = /[^\s,;(){}]+/y;
+    const tokens = core.tokenizeSdbl(text, { includeComments: false }), lists = [false], signs = [];
+    const joined = (i) => !!tokens[i + 1] && tokens[i].offset + tokens[i].raw.length === tokens[i + 1].offset;
+    // A word next to a point, after КАК or a part of a name with a substitution is not a keyword.
+    tokens.forEach((t, i) => {
+      const p = tokens[i - 1]?.raw;
+      const name = p === "." || tokens[i + 1]?.raw === "." || signs[i - 1] === "AS" || (/^[%#]$/.test(p) && joined(i - 1));
+      signs.push(t.type !== "Keyword" ? t.raw : name ? "" : t.value);
+    });
+    const clause = (i) => reserved.has(signs[i]) || (signs[i] === "TOTALS" && ["ON", "BY"].includes(signs[i + 1]));
+    const piece = (t) => /^[.%#@&?[\]]$/.test(t?.raw) || ["Identifier", "Keyword", "Parameter", "NumberLiteral"].includes(t?.type);
+    // A name made by the code of a module, like Товары%1, is several tokens without blanks between them.
+    const nameAt = (i) => {
+      let name = tokens[i].raw;
+      for (; piece(tokens[i + 1]) && (joined(i) || tokens[i].raw === "." || tokens[i + 1].raw === "."); i++) name += tokens[i + 1].raw;
+      return name;
+    };
     let wait = "";
     tokens.forEach((t, i) => {
-      const sign = t.type === "Keyword" ? t.value : t.raw;
+      const sign = signs[i];
+      if (wait && !/^[({]$/.test(sign)) {
+        const kind = wait;
+        wait = "";
+        // The name can be missing, then the word starts the next clause.
+        if (piece(t) && !clause(i)) {
+          if (kind === "table") found.tables.push(nameAt(i));
+          else found.name = nameAt(i);
+          return;
+        }
+      }
+      const change = { INTO: "into", DROP: "drop" }[sign] || (lists.length === 1 && window.queryModel.appends(tokens, i) && "append");
       if (/^[({]$/.test(sign)) lists.push(wait === "table");
       else if (/^[)}]$/.test(sign)) lists.pop();
-      else if (sign === "SELECT") {
-        wait = "";
-        lists.splice(-1, 1, false);
-      } else if (wait === "table" && ["LEFT", "RIGHT", "INNER", "FULL"].includes(sign)) {
-        // A comma can stand before a join.
-        wait = "";
-      } else if (wait) {
-        // A name made by the code of a module, like Товары%1, is one word.
-        word.lastIndex = t.offset;
-        const name = word.exec(text)?.[0] || t.raw;
-        if (wait === "table") found.tables.push(name);
-        else Object.assign(found, { kind: wait, name });
-        wait = "";
-      } else if (sign === "FROM" || sign === "JOIN" || (sign === "," && lists.at(-1))) {
+      else if (sign === "FROM" || sign === "JOIN" || (sign === "," && lists.at(-1))) {
         wait = "table";
         if (sign === "FROM") lists.splice(-1, 1, true);
-      } else if (sign === "INTO" || sign === "DROP") wait = low(sign);
-      else if (lists.length === 1 && window.queryModel.appends(tokens, i)) wait = "append";
-      else if (["WHERE", "GROUP", "HAVING", "ORDER", "TOTALS", "INDEX", "UNION", "FOR UPDATE"].includes(sign))
+      } else if (change) {
+        wait = change;
+        Object.assign(found, { kind: change, name: "" });
+      } else if (["SELECT", "WHERE", "GROUP", "HAVING", "ORDER", "TOTALS", "INDEX", "UNION", "FOR UPDATE"].includes(sign))
         lists.splice(-1, 1, false);
     });
     return found;
@@ -100,6 +117,8 @@ window.queryBatch = (() => {
       const follow = (table) => order.push(...(table?.users || []).filter((i) => i !== index).map((i) => [i, index]));
       for (const name of block.tables.filter(temporary)) block.creators.set(low(name), use(name, "read")?.creator);
       const key = low(block.name);
+      // The name is not typed yet.
+      if (!key) return block;
       if (block.kind === "append") {
         const table = use(block.name, "append");
         follow(table);
@@ -126,44 +145,117 @@ window.queryBatch = (() => {
   }
 
   // --- Fields ---
-  const labelOf = ({ alias, expression: e }, i) =>
-    alias || (e.type === "CompoundIdentifier" ? e.parts.at(-1) : e.type === "Identifier" ? e.name : "Поле" + (i + 1));
+  const autoNames = window.queryModel.autoNames;
+  const isName = (e) => e.type === "Identifier" || e.type === "CompoundIdentifier";
+  const partsOf = (e) => e.parts || [e.name];
+  // Tables of a query with the names their fields can start with.
   function sources(select) {
     const list = [];
     const add = ({ source, alias, joins }) => {
       if (source.type === "JoinedTable") source.clauses.forEach(add);
-      else list.push({ source, alias: low(alias || source.name?.split(".").at(-1).replace(/^&/, "") || "") });
+      else {
+        const full = source.name?.replace(/^&/, "").split(".") || [];
+        list.push({ source, starts: alias ? [[alias]] : [full, full.slice(-1)] });
+      }
       joins?.forEach(add);
     };
     select.from?.forEach(add);
     return list;
   }
-  // Tables and fields an expression reads. Nested queries are opened.
-  function origins(expression, select) {
-    const from = sources(select), found = [];
-    const visit = (node) => {
-      if (!node || typeof node !== "object" || isSelect(node)) return;
-      const parts = node.type === "CompoundIdentifier" ? node.parts : node.type === "Identifier" ? [node.name] : null;
-      if (parts) {
-        const named = parts.length > 1 && from.find((s) => s.alias === low(parts[0]));
-        const { source } = named || (from.length === 1 && from[0]) || {};
-        const path = named ? parts.slice(1) : parts;
-        if (source?.type === "Subquery") found.push(...column(source.query, path[0]).flatMap((c) => c.from));
-        else if (source) found.push({ table: source.name, field: path.join(".") });
-      }
-      Object.values(node).forEach(visit);
+  // The table a name starts with and the rest of the name.
+  function owner(from, parts) {
+    for (const { source, starts } of from)
+      for (const start of starts)
+        if (start.length && parts.length > start.length && start.every((x, i) => low(x) === low(parts[i])))
+          return { source, path: parts.slice(start.length) };
+    return null;
+  }
+  // The platform joins the parts of a field without an alias, Ссылка is left out: ДоговорКод, but Дата for Ссылка.Дата.
+  // The part of an expression that gives the name: СУММА(Т.Код) is Код, &Склад is Склад, ПРЕДСТАВЛЕНИЕ(Т.Этап) is ЭтапПредставление.
+  function named(e) {
+    if (e.type === "FunctionCall" && /^(представление|presentation)$/i.test(e.name) && isName(e.args[0] || e))
+      return { type: "CompoundIdentifier", parts: [...partsOf(e.args[0]), "Представление"] };
+    if (e.type === "Parameter") return { type: "Identifier", name: e.name };
+    return e.type === "TableProjection" || (e.type === "Aggregate" && e.expression.name !== "*") ? named(e.expression) : e;
+  }
+  function labels({ alias, expression }, i, from) {
+    if (alias) return [alias];
+    const e = named(expression);
+    if (!isName(e)) return ["Поле" + (i + 1)];
+    const names = autoNames(owner(from, partsOf(e))?.path || partsOf(e));
+    return [names.find((_, n) => !/^(ссылка|ref)$/i.test(partsOf(e).at(n - names.length))) || names.at(-1), ...names];
+  }
+  const isStar = (f) => isName(f.expression) && partsOf(f.expression).at(-1) === "*";
+  // The place of a column, -1 when it is not known for certain.
+  function place(select, name) {
+    const from = sources(select), same = (x) => low(x) === low(name), at = select.fields.findIndex((f) => f.alias && same(f.alias));
+    if (at >= 0) return at;
+    const auto = /^(поле|field)\d+$/i.test(name);
+    const found = [...select.fields.keys()].filter((i) => {
+      const f = select.fields[i];
+      return !f.alias && (isName(named(f.expression)) ? labels(f, i, from).some(same) : auto);
+    });
+    return found.length === 1 ? found[0] : -1;
+  }
+  // Arguments that are types, values or parts of a date. All the others are expressions.
+  const words = { значение: 0, value: 0, тип: 0, type: 0, выразить: 1, cast: 1, началопериода: 1, beginofperiod: 1, конецпериода: 1,
+    endofperiod: 1, добавитькдате: 1, dateadd: 1, разностьдат: 2, datediff: 2 };
+  // Where a node of the core keeps the expressions it reads. A kind that is not listed has no source:
+  // a missing source is better than a wrong one.
+  const operands = {
+    BinaryOp: (n) => (n.operator === "REFS" ? [n.left] : [n.left, n.right]),
+    UnaryOp: (n) => [n.operand],
+    Between: (n) => [n.expression, n.from, n.to],
+    Like: (n) => [n.expression, n.pattern, n.escape],
+    In: (n) => [n.expression, ...(isSelect(n.values) ? [] : n.values)],
+    AnnotatedExpression: (n) => [n.expression],
+    Aggregate: (n) => (n.expression.name === "*" ? [] : [n.expression]),
+    CaseWhen: (n) => [...n.cases.flatMap((c) => [c.when, c.then]), n.else],
+    Tuple: (n) => n.items,
+    FunctionCall: (n) => n.args.filter((_, i) => words[low(n.name)] !== i),
+  };
+  // Tables and fields an expression reads. Nested queries are opened. find gives the fields behind a name,
+  // tail is the rest of the name after the expression.
+  function reads(node, find, tail = []) {
+    if (!node) return [];
+    if (isName(node)) return find([...partsOf(node), ...tail]);
+    if (node.type === "MemberAccess") return reads(node.expression, find, [node.member, ...tail]);
+    if (node.type === "FunctionCall" && /^(выразить|cast)$/i.test(node.name)) return reads(node.args[0], find, tail);
+    if (node.type !== "TableProjection") return operands[node.type]?.(node).flatMap((x) => reads(x, find)) || [];
+    // The fields in the brackets belong to the nested table. ПУСТАЯТАБЛИЦА has only names there.
+    if (/^(пустаятаблица|emptytable)$/i.test(node.expression.name)) return [];
+    // They can also start with the name of this table: К.Товары.(Товары.Код).
+    const own = isName(node.expression) ? low(partsOf(node.expression).at(-1)) : "";
+    const inner = (names) =>
+      find.owns(names) ? [] : reads(node.expression, find, names.length > 1 && low(names[0]) === own ? names.slice(1) : names);
+    inner.owns = find.owns;
+    const i = tail.length ? place(node, tail[0]) : -1;
+    if (tail.length) return i < 0 ? [] : reads(node.fields[i].expression, inner, tail.slice(1));
+    return node.fields.flatMap((f) => reads(f.expression, inner));
+  }
+  function origins(expression, select, tail) {
+    const from = sources(select);
+    const find = (names) => {
+      const { source, path } = owner(from, names) || (from.length === 1 ? { source: from[0].source, path: names } : {});
+      if (source?.type === "Subquery") return column(source.query, path[0], path.slice(1));
+      return source ? [{ table: source.name, field: path.join(".") }] : [];
     };
-    visit(expression);
-    return unique(found, (x) => x.table + "." + x.field);
+    find.owns = (names) => !!owner(from, names);
+    return unique(reads(expression, find, tail), (x) => x.table + "." + x.field);
   }
-  // A column of a union has an expression in every branch.
-  const parts = (select, i) =>
-    branches(select).filter((b) => b.fields[i]).map((b) => ({ expression: b.fields[i].expression, from: origins(b.fields[i].expression, b) }));
-  function column(select, name) {
-    const i = select.fields.findIndex((f, n) => low(labelOf(f, n)) === low(name));
-    return i < 0 ? [] : parts(select, i);
+  // A column of a union has an expression in every branch. After * the places of the columns are not known.
+  const parts = (select, i, tail) =>
+    branches(select)
+      .filter((b) => b.fields[i] && (b === select || ![...select.fields.slice(0, i + 1), ...b.fields.slice(0, i + 1)].some(isStar)))
+      .map((b) => ({ expression: b.fields[i].expression, from: origins(b.fields[i].expression, b, tail) }));
+  function column(select, name, tail) {
+    const i = place(select, name);
+    return i < 0 ? [] : parts(select, i, tail).flatMap((p) => p.from);
   }
-  const fields = (tree) => (tree?.fields || []).map((f, i) => ({ name: labelOf(f, i), parts: parts(tree, i) }));
+  function fields(tree) {
+    const from = tree ? sources(tree) : [];
+    return (tree?.fields || []).map((f, i) => ({ name: labels(f, i, from)[0], parts: parts(tree, i) }));
+  }
 
   // --- Layout ---
   // All sizes are in rem. A link goes only down and only between neighbouring rows: in the rows it passes
@@ -325,7 +417,8 @@ window.queryBatch = (() => {
       head.append(el("b", "", title), el("div", "fill"), close);
       panel.setAttribute("aria-label", title);
       let target;
-      const rows = fields(tree).map((field) => {
+      const wanted = chosen ? place(tree, chosen) : -1;
+      const rows = fields(tree).map((field, i) => {
         const row = el("div", "qmapField");
         row.append(el("b", "", field.name));
         for (const { expression, from } of field.parts) {
@@ -341,7 +434,7 @@ window.queryBatch = (() => {
             }, "", "Показать, откуда поле в запросе " + (creator + 1)));
           }
         }
-        if (chosen && low(field.name) === low(chosen)) {
+        if (i === wanted) {
           target = row;
           row.tabIndex = -1;
           row.classList.add("chosen");

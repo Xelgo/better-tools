@@ -176,9 +176,11 @@ window.queryModel = (() => {
   const code = (text) => core.tokenizeSdbl(text, { includeComments: false });
   const branches = (query) => [query, ...(query.unions || []).map((u) => u.statement)];
   const setsName = "ГРУППИРУЮЩИМ НАБОРАМ";
+  // Names the platform can give a field without an alias: all its parts together or only the last ones.
+  const autoNames = (parts) => parts.map((_, i) => parts.slice(i).join(""));
   // ДОБАВИТЬ is a clause only between the fields and the rest of the query, elsewhere it is a name.
   const appends = (tokens, i) =>
-    tokens[i].raw.toUpperCase() === "ДОБАВИТЬ" && tokens[i + 1]?.type === "Identifier" && i > 0 &&
+    /^(ДОБАВИТЬ|ADD)$/i.test(tokens[i].raw) && tokens[i + 1]?.type === "Identifier" && i > 0 &&
     ![".", ",", "SELECT", "AS", "DISTINCT", "ALLOWED"].includes(tokens[i - 1].value) &&
     (!tokens[i + 2] || tokens[i + 2].type === "Keyword" || tokens[i + 2].raw === "{");
   // The core does not know ДОБАВИТЬ, УНИКАЛЬНО and ГРУППИРУЮЩИМ НАБОРАМ. Hide them behind text
@@ -676,5 +678,6 @@ window.queryModel = (() => {
     parse,
     chunks,
     appends,
+    autoNames,
   };
 })();
