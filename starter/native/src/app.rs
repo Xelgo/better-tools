@@ -1,7 +1,7 @@
 use crate::{
-    apps,
+    apps::{self, Source},
     catalog::{self, directory, Catalog},
-    python,
+    curl, proxy, python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -113,17 +113,18 @@ fn base() -> Result<PathBuf> {
     })
 }
 
+fn helper_python() -> Result<&'static Path> {
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(file) = FOUND.get() {
+        return Ok(file);
+    }
+    let file = python::find(&base()?)?.program;
+    Ok(FOUND.get_or_init(|| file))
+}
+
 /// `input` goes through stdin: other programs can see the arguments of a process.
 fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
-    static FOUND: OnceLock<PathBuf> = OnceLock::new();
-    let base = base()?;
-    let program = match FOUND.get() {
-        Some(file) => file,
-        None => {
-            let file = python::find(&base)?.program;
-            FOUND.get_or_init(|| file)
-        }
-    };
+    let (base, program) = (base()?, helper_python()?);
     let mut child = python::command(program)
         .args(["-I", "-B", "-X", "utf8"])
         .arg(base.join(script))
@@ -163,6 +164,19 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
 }
 fn packages(args: &[&str]) -> Result<Value> {
     helper("starter/packages.py", args, &Value::Null, &|_| ())
+}
+/// Without curl Python still downloads, but not through a proxy that the user has entered.
+/// The second argument is a folder with packages, it needs no download.
+pub fn download(
+    args: &[&str],
+    input: &Value,
+    native: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let online = args.get(1).is_none_or(|folder| folder.is_empty());
+    if online && curl::find().is_none() && helper_python().is_ok() {
+        return helper("starter/packages.py", args, input, &|_| ());
+    }
+    native()
 }
 fn workspace(args: &[&str]) -> Result<Value> {
     helper("starter/workspace.py", args, &Value::Null, &|_| ())
@@ -281,16 +295,12 @@ impl App {
         self.exit = true;
         Ok(json!({}))
     }
-    /// A command that may need the proxy password.
-    fn download(&self, args: &[&str]) -> Result<Value> {
-        let input = json!({"session":self.password});
-        helper("starter/packages.py", args, &input, &|_| ())
-    }
     pub fn run(&mut self, action: &str, d: &Value, report: &dyn Fn(Value)) -> Result<Value> {
         let path = Path::new(text(&d["path"]));
         let root = text(&d["path"]);
         let version = text(&d["ideVersion"]);
         let name = text(&d["name"]).trim();
+        let session = json!({"session":self.password});
         if matches!(action, "settings" | "create") {
             ensure!(
                 !name.is_empty() && name.chars().count() <= 120,
@@ -320,11 +330,9 @@ impl App {
                 } else {
                     text(&d["picked"])
                 };
-                let feed = if source.is_empty() {
-                    self.download(&["catalog", ""])?
-                } else {
-                    apps::catalog(Path::new(source))?
-                };
+                let feed = download(&["catalog", source], &session, || {
+                    apps::catalog(&Source::new(&self.cat.home, source, &self.password)?)
+                })?;
                 self.releases = feed
                     .as_array()
                     .context("Некорректный каталог")?
@@ -349,12 +357,11 @@ impl App {
                     .context("Обновите список версий.")?;
                 let [kind, version, digest] =
                     ["kind", "version", "digest"].map(|key| text(&r[key]));
-                self.apps = if self.source.is_empty() {
-                    self.download(&["install", "", kind, version, digest])?
-                } else {
-                    let item = [kind, version, digest];
-                    apps::install(&self.cat.home, Path::new(&self.source), &item)?
-                };
+                let args = ["install", &self.source, kind, version, digest];
+                self.apps = download(&args, &session, || {
+                    let source = Source::new(&self.cat.home, &self.source, &self.password)?;
+                    apps::install(&self.cat.home, &source, &[kind, version, digest])
+                })?;
                 if r["kind"] == "starter" {
                     self.releases.retain(|r| r["kind"] == "ide");
                 }
@@ -370,19 +377,21 @@ impl App {
                 self.exit = true;
                 return Ok(json!({}));
             }
-            "proxy" => return Ok(json!({"proxy":self.download(&["proxy"])?})),
-            "proxySave" | "proxyTest" => {
-                let mut input = d.clone();
-                input["session"] = json!(self.password);
-                let proxy = helper("starter/packages.py", &[action], &input, &|_| ())?;
-                if action == "proxySave" {
-                    if proxy["session"] != true {
-                        self.password.clear();
-                    } else if !text(&d["password"]).is_empty() {
-                        self.password = text(&d["password"]).into();
-                    }
+            "proxy" => return Ok(json!({"proxy":proxy::show(&self.cat.home, &self.password)})),
+            "proxySave" => {
+                let proxy = proxy::save(&self.cat.home, d, &self.password)?;
+                if proxy["session"] != true {
+                    self.password.clear();
+                } else if !text(&d["password"]).is_empty() {
+                    self.password = text(&d["password"]).into();
                 }
                 return Ok(json!({"proxy":proxy}));
+            }
+            "proxyTest" => {
+                let mut input = d.clone();
+                input["session"] = json!(self.password);
+                let test = || proxy::test(&self.cat.home, d, &self.password);
+                return Ok(json!({"proxy":download(&[action], &input, test)?}));
             }
             "choose" => return Ok(json!({"parent":d["picked"]})),
             "add" => {
@@ -426,8 +435,7 @@ impl App {
                     "analyzer" => return Ok(json!({"analyzer":workspace(&["analyzer",root])?})),
                     "analyzerInstall" => {
                         let args = ["analyzer", root, "--install"];
-                        let input = json!({"session":self.password});
-                        let status = helper("starter/workspace.py", &args, &input, report)?;
+                        let status = helper("starter/workspace.py", &args, &session, report)?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {
@@ -537,7 +545,14 @@ mod tests {
             json!([])
         );
         run("directory", json!({"picked":root})).unwrap();
-        assert!(run("online", json!({})).is_err());
+        let mut form = json!({"mode":"manual","type":"http","host":"127.0.0.1","port":"9"});
+        let saved = run("proxySave", form.clone()).unwrap();
+        assert_eq!(saved, run("proxy", json!({})).unwrap());
+        form["port"] = json!("1");
+        for (action, data) in [("online", json!({})), ("proxyTest", form)] {
+            let error = run(action, data).unwrap_err().to_string();
+            assert!(error.contains("Прокси недоступен"), "{error}");
+        }
         let local = run("local", json!({"picked":root})).unwrap();
         assert_eq!(local["info"]["releases"], json!([]));
         let error = run("uninstall", json!({"version":"1.2.3"})).unwrap_err();

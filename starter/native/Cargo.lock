@@ -126,6 +126,7 @@ version = "1.1.1"
 dependencies = [
  "anyhow",
  "arboard",
+ "base64",
  "dirs 6.0.0",
  "dunce",
  "rfd",
@@ -133,6 +134,7 @@ dependencies = [
  "sha2 0.10.9",
  "tao",
  "tempfile",
+ "windows-sys 0.61.2",
  "winresource",
  "wry",
  "zip",

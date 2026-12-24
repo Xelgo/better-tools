@@ -204,8 +204,9 @@ function updateProxy() {
   const same = savedProxy.login && [[type, "type"], [host, "host"], [port, "port"], [login, "login"]]
     .every(([field, name]) => field.value.trim() === savedProxy[name]);
   password.placeholder = same && (savedProxy.secret || savedProxy.session) ? "Сохранён" : "";
-  $("#proxyNote").textContent = same && savedProxy.session
-    ? "В системе нет защищённого хранилища. Пароль не записан на диск и действует до закрытия стартера." : "";
+  $("#proxyNote").textContent = !same ? ""
+    : savedProxy.session ? "В системе нет защищённого хранилища. Пароль не записан на диск и действует до закрытия стартера."
+      : savedProxy.reenter && !password.value ? "Стартеру недоступен сохранённый пароль. Введите его снова." : "";
 }
 
 async function proxyCommand(action) {
