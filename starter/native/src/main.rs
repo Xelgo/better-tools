@@ -2,6 +2,7 @@
 mod app;
 mod apps;
 mod catalog;
+mod package;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -66,6 +67,11 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
+        ["catalog", folder] => apps::catalog(Path::new(folder)),
+        ["install", folder, kind, version, digest] => {
+            apps::install(&home, Path::new(folder), &[kind, version, digest])
+        }
+        ["remove", version] => apps::remove(&home, version),
         _ => bail!("Неизвестная команда."),
     }
 }

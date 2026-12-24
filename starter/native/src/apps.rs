@@ -1,13 +1,17 @@
 //! Installed versions. The same rules, file and JSON as in packages.py.
-use crate::{app::parse, catalog::key};
-use anyhow::{ensure, Context, Result};
+use crate::{app::parse, catalog::key, package};
+use anyhow::{anyhow, ensure, Context, Error, Result};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::{
-    fs, io,
+    env::consts::ARCH,
+    fs::{self, File},
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
 const FILE: &str = "applications.json";
+pub const MARKER: &str = ".better-tools-install.json";
 
 fn product(kind: &str) -> &str {
     if kind == "ide" {
@@ -16,7 +20,7 @@ fn product(kind: &str) -> &str {
         "Better Tools Starter"
     }
 }
-fn executable(kind: &str) -> String {
+pub fn executable(kind: &str) -> String {
     let name = product(kind);
     if cfg!(target_os = "macos") {
         format!("{name}.app/Contents/MacOS/{name}")
@@ -26,12 +30,28 @@ fn executable(kind: &str) -> String {
         format!("better-tools-{kind}")
     }
 }
-fn resources(kind: &str) -> String {
+pub fn resources(kind: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("{}.app/Contents/Resources/app", product(kind))
     } else {
         "resources/app".into()
     }
+}
+
+pub fn main(kind: &str) -> &str {
+    if kind == "ide" {
+        "out/main/ide.js"
+    } else {
+        "starter/main.cjs"
+    }
+}
+fn location(parent: &Path, kind: &str, version: &str) -> Result<PathBuf> {
+    ensure!(
+        matches!(kind, "ide" | "starter") && parse(version).is_some(),
+        "Неизвестная версия."
+    );
+    let root = parent.join(format!("better-tools-{kind}-{version}"));
+    Ok(root.components().collect())
 }
 
 /// Python writes a network folder as `\\server\share`, Rust as `\\?\UNC\server\share`.
@@ -54,26 +74,19 @@ fn plain(path: &Path) -> bool {
 }
 
 /// An editor could add the byte order mark. Python skips it too.
-fn read(bytes: &[u8]) -> Option<Value> {
+pub fn read(bytes: &[u8]) -> Option<Value> {
     serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok()
 }
 
 fn installed(parent: &Path, kind: &str, version: &str) -> Result<Option<PathBuf>> {
-    ensure!(parse(version).is_some(), "Неизвестная версия.");
-    let root = parent.join(format!("better-tools-{kind}-{version}"));
-    let root: PathBuf = root.components().collect();
+    let root = location(parent, kind, version)?;
     let app = root.join(resources(kind));
-    let entry = if kind == "ide" {
-        "out/main/ide.js"
-    } else {
-        "starter/main.cjs"
-    };
     let required = [
         root.join(executable(kind)),
         app.join("package.json"),
-        app.join(entry),
+        app.join(main(kind)),
     ];
-    let marker = fs::read(root.join(".better-tools-install.json"));
+    let marker = fs::read(root.join(MARKER));
     let valid = required.iter().all(|p| p.is_file() && plain(p))
         && marker
             .ok()
@@ -94,6 +107,14 @@ fn load(home: &Path) -> Result<Value> {
     read(&bytes)
         .filter(|state| state["directory"].is_string() && state["ide"].is_object())
         .with_context(|| format!("Повреждён список установленных версий.\n{}", file.display()))
+}
+
+fn save(home: &Path, state: &Value) -> Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(home)?;
+    serde_json::to_writer_pretty(&mut temp, state)?;
+    temp.as_file().sync_all()?;
+    temp.persist(home.join(FILE))?;
+    Ok(())
 }
 
 fn snapshot(home: &Path, state: &Value) -> Result<Value> {
@@ -127,9 +148,167 @@ pub fn directory(home: &Path, folder: &Path) -> Result<Value> {
         .filter(|p| p.is_dir())
         .context("Выберите папку для IDE.")?;
     state["directory"] = json!(short(&folder).to_str().context("Некорректный путь")?);
-    let mut temp = tempfile::NamedTempFile::new_in(home)?;
-    serde_json::to_writer_pretty(&mut temp, &state)?;
-    temp.as_file().sync_all()?;
-    temp.persist(home.join(FILE))?;
+    save(home, &state)?;
+    snapshot(home, &state)
+}
+
+/// Archives for this system with their checksums.
+fn packages(folder: &Path) -> Result<Vec<(Value, PathBuf)>> {
+    let system = if cfg!(windows) {
+        "win"
+    } else if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    };
+    let arch = match ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let suffix = format!("-{system}-{arch}.zip");
+    let mut found = vec![];
+    for item in fs::read_dir(folder).with_context(|| folder.display().to_string())? {
+        let file = item?.path();
+        let checksum = file.with_extension("zip.sha256");
+        let name = file.file_name().and_then(|n| n.to_str());
+        let Some((kind, version)) = name
+            .and_then(|n| n.strip_prefix("better-tools-")?.strip_suffix(&suffix))
+            .and_then(|n| n.split_once('-'))
+            .filter(|(kind, v)| matches!(*kind, "ide" | "starter") && parse(v).is_some())
+            .filter(|_| file.is_file() && checksum.is_file())
+        else {
+            continue;
+        };
+        let text = fs::read_to_string(&checksum)?;
+        let digest = text.split_whitespace().next().unwrap_or("");
+        if digest.len() == 64
+            && digest
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            let item = json!({"kind":kind,"version":version,"digest":digest});
+            found.push((item, file));
+        }
+    }
+    Ok(found)
+}
+
+pub fn catalog(folder: &Path) -> Result<Value> {
+    Ok(packages(folder)?
+        .into_iter()
+        .map(|(item, _)| item)
+        .collect())
+}
+
+/// Checks the copy: nobody replaces it between the check and the unpacking.
+fn checked_copy(source: &Path, target: &Path, digest: &str) -> Result<File> {
+    let mut source = File::open(source)?;
+    let mut options = File::options();
+    let mut copy = options
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        let size = source.read(&mut buffer)?;
+        if size == 0 {
+            break;
+        }
+        hash.update(&buffer[..size]);
+        copy.write_all(&buffer[..size])?;
+    }
+    ensure!(
+        format!("{:x}", hash.finalize()) == digest,
+        "Контрольная сумма пакета не совпала."
+    );
+    Ok(copy)
+}
+
+/// Installs a package from a folder. `digest` is the one that the user has seen in the list.
+pub fn install(home: &Path, folder: &Path, item: &[&str; 3]) -> Result<Value> {
+    let [kind, version, digest] = *item;
+    let mut state = load(home)?;
+    let parent = match kind {
+        "ide" => PathBuf::from(state["directory"].as_str().unwrap_or("")),
+        _ => home.into(),
+    };
+    let dest = location(&parent, kind, version)?;
+    // Windows can resolve only an existing folder, and this one may be new.
+    let mut known = parent.ancestors();
+    let known = known.find(|p| cfg!(not(windows)) || p.symlink_metadata().is_ok());
+    ensure!(
+        dest.symlink_metadata().is_err() && known.is_some_and(plain),
+        "Выберите другую папку для установки. Путь занят или изменился.\n{}",
+        dest.display()
+    );
+    let wanted = json!({"kind":kind,"version":version,"digest":digest});
+    let (_, file) = packages(folder)?
+        .into_iter()
+        .find(|(item, _)| *item == wanted)
+        .context("Каталог выпусков изменился. Обновите список.")?;
+    fs::create_dir_all(&parent)?;
+    let temp = tempfile::Builder::new()
+        .prefix(".install-")
+        .tempdir_in(&parent)?;
+    let archive = checked_copy(&file, &temp.path().join("download.zip"), digest)?;
+    let stage = temp.path().join("app");
+    fs::create_dir(&stage)?;
+    package::unpack(archive, &stage, kind, version)?;
+    fs::rename(&stage, &dest)?;
+    if kind == "ide" {
+        state["ide"][version] = state["directory"].clone();
+    } else {
+        state["starter"] = json!(version);
+    }
+    if let Err(error) = save(home, &state) {
+        fs::rename(&dest, &stage)?;
+        return Err(error);
+    }
+    snapshot(home, &state)
+}
+
+/// Windows does not let anyone write to a running program or move an open file,
+/// in Linux a running program is a busy text file.
+fn busy(error: io::Error) -> Error {
+    let shared = cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33));
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ExecutableFileBusy => (),
+        _ if shared => (),
+        _ => return error.into(),
+    }
+    anyhow!("Закройте запущенную версию IDE и повторите удаление.")
+}
+
+pub fn remove(home: &Path, version: &str) -> Result<Value> {
+    let mut state = load(home)?;
+    let parent = state["ide"][version].as_str().map(PathBuf::from);
+    let root = match &parent {
+        Some(parent) => installed(parent, "ide", version)?,
+        None => None,
+    };
+    let (Some(parent), Some(root)) = (parent, root) else {
+        return Err(anyhow!("Эта версия IDE не установлена."));
+    };
+    package::check_own(&root)?;
+    let temp = tempfile::Builder::new()
+        .prefix(".remove-")
+        .tempdir_in(parent)?;
+    let stage = temp.path().join("app");
+    let exe = root.join(executable("ide"));
+    let opened = File::options().read(true).write(true).open(exe);
+    // The file must be closed again before its folder moves.
+    let moved = opened.map(drop).and_then(|()| fs::rename(&root, &stage));
+    moved.map_err(busy)?;
+    if let Some(ide) = state["ide"].as_object_mut() {
+        ide.remove(version);
+    }
+    if let Err(error) = save(home, &state) {
+        fs::rename(&stage, &root)?;
+        return Err(error);
+    }
+    temp.close()?;
     snapshot(home, &state)
 }
