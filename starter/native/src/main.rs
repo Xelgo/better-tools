@@ -8,6 +8,8 @@ mod github;
 mod package;
 mod proxy;
 mod python;
+#[cfg(windows)]
+mod winhttp;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{

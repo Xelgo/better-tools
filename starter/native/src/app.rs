@@ -164,6 +164,7 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
     Ok(serde_json::from_str(&result?)?)
 }
 /// Without curl Python still downloads, but not through a proxy that the user has entered.
+/// Windows needs curl only for SOCKS.
 /// The second argument is a folder with packages, it needs no download.
 pub fn download(
     args: &[&str],
@@ -171,7 +172,7 @@ pub fn download(
     native: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
     let online = args.get(1).is_none_or(|folder| folder.is_empty());
-    if online && curl::find().is_none() && helper_python().is_ok() {
+    if cfg!(not(windows)) && online && curl::find().is_none() && helper_python().is_ok() {
         return helper("starter/packages.py", args, input, &|_| ());
     }
     native()
