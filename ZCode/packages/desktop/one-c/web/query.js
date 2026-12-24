@@ -254,7 +254,7 @@ window.queryEditor = (() => {
     for (let n = 0; n < passed; caret++) if (/\S/.test(next[caret])) n++;
     type({ start: 0, end: text.length, text: next });
     reveal(caret);
-    message("Изменены только пробелы и переносы строк.");
+    message('Изменены только пробелы и переносы строк. Для возврата к полям нажмите "Разобрать текст".');
   }
   function finding(text, { at, length, message: reason, fix }) {
     const row = el("div", "qfinding");
@@ -281,9 +281,11 @@ window.queryEditor = (() => {
     if (!text.trim()) return message("В тексте нет запроса.");
     const { findings, partial } = await window.queryCheck.check(text, { inventory, ...metadata });
     if (serial !== loading || !dialog.open || $("queryText").value !== text) return;
-    $("queryFindings").replaceChildren(...findings.map((item) => finding(text, item)));
+    const shown = findings.slice(0, 100);
+    $("queryFindings").replaceChildren(...shown.map((item) => finding(text, item)));
     $("queryFindings").hidden = !findings.length;
     let result = findings.length ? "Найдено ошибок: " + findings.length + "." : "Ошибок не найдено.";
+    if (shown.length < findings.length) result += " Показаны первые " + shown.length + ".";
     if (partial) result += " Часть текста не проверена: в нём есть подстановки или запрос не удалось разобрать.";
     if (!metadata.complete) result += " Таблицы и поля не сверены: в проекте не вся конфигурация.";
     message(result);

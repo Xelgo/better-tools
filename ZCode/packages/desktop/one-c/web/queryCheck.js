@@ -184,43 +184,33 @@ window.queryCheck = (() => {
     } catch {
       return [{ start: 0, text, ...attempt(text) }];
     }
+    // Places are counted from the start of the query, only the message names a line of the whole text.
     return list.map(({ start, source }) => {
-      // Blank text before the query keeps the places.
-      const part = text.slice(0, start).replace(/[^\r\n]/g, " ") + source;
-      const tokens = core.tokenizeSdbl(part, { includeComments: false }).map((t) => ({ ...t, around: t.raw === "{" ? part.slice(t.offset) : "" }));
-      const result = attempt(part), { error } = result;
+      const tokens = core.tokenizeSdbl(source, { includeComments: false }).map((t) => ({ ...t, around: t.raw === "{" ? source.slice(t.offset) : "" }));
+      const result = attempt(source), { error } = result;
+      if (error) error.message = error.message.replace(/в строке (\d+), колонке (\d+)/, (_, line, column) => {
+        const before = text.slice(0, start).split(/\r\n|\r|\n/);
+        return "в строке " + (before.length - 1 + +line) + ", колонке " + (line === "1" ? before.at(-1).length + +column : column);
+      });
       const template = result.refused || (error && unsure(tokens, error.at));
-      return { start, text: part, tokens, ...(template ? { template: true } : result) };
+      return { start, text: source, tokens, ...(template ? { template: true } : result) };
     });
   }
   const edit = (text, fix) => text.slice(0, fix.start) + fix.text + text.slice(fix.end);
   // Letters that look the same in both alphabets are the most common mistake in a name.
   const alike = Object.fromEntries([..."aceopxykmtbh"].map((c, i) => [c, "асеорхукмтвн"[i]]));
   const letters = (name) => low(name).replace(/[a-zё]/g, (c) => (c === "ё" ? "е" : alike[c] || c));
-  function distance(a, b) {
-    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
-      const next = [i];
-      for (let j = 1; j <= b.length; j++)
-        next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
-      row = next;
-    }
-    return row[b.length];
+  // One letter is changed, added or lost.
+  function close(a, b) {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    return [[1, 1], [0, 1], [1, 0]].some(([x, y]) => a.slice(i + x) === b.slice(i + y));
   }
   // The only name that differs by a letter.
   function nearest(name, names) {
-    const own = letters(name);
-    let best = [], least = own.length < 4 ? 0 : 1;
-    for (const candidate of new Set(names)) {
-      const other = letters(candidate);
-      if (Math.abs(own.length - other.length) > least) continue;
-      const d = distance(own, other);
-      if (d < least) best = [];
-      if (d <= least) {
-        least = d;
-        best.push(candidate);
-      }
-    }
+    const own = letters(name), list = [...index(names).values()];
+    let best = list.filter((x) => letters(x) === own);
+    if (!best.length && own.length > 3) best = list.filter((x) => close(own, letters(x)));
     return best.length === 1 ? best[0] : undefined;
   }
   const keywords = ("ВЫБРАТЬ РАЗРЕШЕННЫЕ РАЗЛИЧНЫЕ ПЕРВЫЕ ПОМЕСТИТЬ ДОБАВИТЬ ЛЕВОЕ ПРАВОЕ ПОЛНОЕ ВНУТРЕННЕЕ ВНЕШНЕЕ СОЕДИНЕНИЕ " +
@@ -265,7 +255,7 @@ window.queryCheck = (() => {
     "ValueType ActionPeriodIsBasic ExtDimensionType OffBalance Kind ExtDimensionTypes BaseCalculationTypes LeadingCalculationTypes " +
     "DisplacingCalculationTypes RoutePoints LineNumber Period Recorder Active RecordType Type Account Value Name").split(" ");
   const objectTables = new Set(("изменения представления видысубконто базовыевидырасчета ведущиевидырасчета вытесняющиевидырасчета " +
-    "состав точкимаршрута задачипоисполнителю").split(" "));
+    "состав задачипоисполнителю").split(" "));
   const periods = "Секунда Минута Час День Неделя Декада Месяц Квартал Полугодие Год".split(" ");
   const suffixes = ["Остаток", "НачальныйОстаток", "КонечныйОстаток", "Приход", "Расход", "Оборот"];
   const periodWords = new Set([...periods.map(low), ..."second minute hour day week tendays month quarter halfyear year".split(" ")]);
@@ -298,7 +288,8 @@ window.queryCheck = (() => {
       if (!part) return known(objectFields, fields);
       const section = sections.find((n) => low(n.label) === low(part));
       if (section) return known(["Ссылка", "НомерСтроки", "Представление"], labels(section.children).map((n) => n.label));
-      return objectTables.has(low(part)) || /^[a-z]/i.test(part) ? {} : { missing: 2, names: sections.map((n) => n.label) };
+      // The documentation gives no list of the tables of a business process.
+      return node.kind === "BusinessProcess" || objectTables.has(low(part)) || /^[a-z]/i.test(part) ? {} : { missing: 2, names: sections.map((n) => n.label) };
     }
     if (!virtual[node.kind] || (part && !virtual[node.kind].includes(low(part)))) return {};
     const resources = part && node.kind === "AccumulationRegister" ? members.filter((n) => n.kind === "Resource").map((n) => n.label) : [];
@@ -338,7 +329,7 @@ window.queryCheck = (() => {
     return tables;
   }
 
-  function names({ text, tokens, tree }, tables, temps, report) {
+  function names({ tokens, tree, report }, tables, temps) {
     const swap = ({ name, at }, value) => value && { start: at, end: at + name.length, text: value };
     const unknown = (what, item, list) =>
       item.at !== undefined && report(item.at, item.name.length, what + ' "' + item.name + '"', swap(item, nearest(item.name, list)));
@@ -366,11 +357,12 @@ window.queryCheck = (() => {
           if (source.fields && part.name !== "*" && !clash && !source.fields.has(low(part.name))) unknown("Поле не найдено:", part, source.fields.values());
           return;
         }
-        if (s.open || s.outputs?.has(key) || list.some((x) => !x.fields || x.fields.has(key))) return;
+        const automatic = s.automatic?.some((x) => key.startsWith(x) && /^\d*$/.test(key.slice(x.length)));
+        if (s.open || automatic || s.outputs?.has(key) || list.some((x) => !x.fields || x.fields.has(key))) return;
         aliases.push(...s.names);
-        fields.push(...list.flatMap((x) => [...x.fields.values()]));
+        fields.push(...list.flatMap((x) => [...x.fields.values()]), ...(s.automatic ? s.outputs.values() : []));
       }
-      if (part) unknown("Нет таблицы с псевдонимом", root, aliases);
+      if (part) unknown("Нет таблицы с псевдонимом", root, [...aliases, ...fields]);
       else unknown("Поле не найдено:", root, fields);
     }
     function walk(node, scope) {
@@ -412,13 +404,6 @@ window.queryCheck = (() => {
       let info = {};
       if (from.type === "Subquery") {
         info = { fields: select(from.query, scope.outer) };
-        if (!known) {
-          const open = start(from.query);
-          let depth = 1;
-          const close = tokens.slice(tokens.indexOf(open)).find((t) => (depth += t.raw === "(" ? 1 : t.raw === ")" ? -1 : 0) === 0);
-          const end = close.offset + 1;
-          report(open.offset, open.raw.length, "У вложенного запроса нет псевдонима", { start: end, end, text: " КАК ВложенныйЗапрос" });
-        }
       } else {
         const parts = from.name.split(".").map(read);
         // Names in the parameters belong to the virtual table, only whole queries in them are checked.
@@ -453,17 +438,25 @@ window.queryCheck = (() => {
       const outputs = node.fields.map(({ expression: e, alias }) =>
         alias ? read(alias).name : read(e.name && e.type === "Identifier" ? e.name : e.parts?.length === 2 ? e.parts[1] : "").name);
       const known = node.fields.some(stars) || outputs.includes("") || new Set(outputs.map(low)).size < outputs.length ? undefined : index(outputs);
-      scope.outputs = new Set([...outputs.map(low), ...(head || [])]);
+      scope.outputs = new Map([...index(outputs), ...(head?.outputs || [])]);
       // Other names of the result: a member of an expression, a column of a tabular section, fields the code adds.
+      // They are accepted, but never offered as a correction.
       for (const { expression: e, alias } of node.fields) {
         const inner = e.fields?.map((f) => f.alias || f.expression.name || f.expression.parts?.at(-1)) || [];
-        for (const name of [e.member, e.parts?.at(-1), ...inner]) if (name) scope.outputs.add(low(read(name).name));
+        for (const name of [e.member, e.parts?.at(-1), ...inner]) if (name && !scope.outputs.has(low(read(name).name))) scope.outputs.set(low(read(name).name), "");
         if (!alias && e.type === "Parameter") scope.open = true;
       }
-      walk([node.groupBy, node.having, node.orderBy, node.totals], scope);
+      walk([node.groupBy, node.having], scope);
+      // The platform names a field without an alias itself, like Наименование1, НоменклатураКод or Поле1.
+      // Only the order and the totals can use the names of the result.
+      scope.automatic = [...(head?.automatic || []), ...node.fields.filter((f) => !f.alias).flatMap(({ expression: e }) => {
+        const own = (e.parts || [e.type === "Identifier" ? e.name : "Поле"]).map((x) => low(read(x).name));
+        return own.map((_, i) => own.slice(i).join(""));
+      })];
+      walk([node.orderBy, node.totals], scope);
       const count = node.fields.length;
       for (const { statement } of node.unions || []) {
-        select(statement, outer, scope.outputs);
+        select(statement, outer, scope);
         if (statement.fields.length === count || [...node.fields, ...statement.fields].some(stars)) continue;
         const word = start(statement);
         report(word.offset, word.raw.length, "Разное количество полей в объединении: в первом запросе " + count + ", в этом " + statement.fields.length);
@@ -482,9 +475,13 @@ window.queryCheck = (() => {
   // context: inventory of tables, complete is false when the project does not hold all metadata, common attributes.
   async function check(text, context) {
     const found = new Map();
-    const report = (at, length, message, fix) => found.has(at) || found.set(at, { at, length, message, fix });
     const parts = syntax(text);
     for (const part of parts) {
+      const { start } = part;
+      const report = part.report = (from, length, message, fix) => {
+        const at = start + from;
+        if (!found.has(at)) found.set(at, { at, length, message, fix: fix && { start: start + fix.start, end: start + fix.end, text: fix.text } });
+      };
       for (const t of part.tokens || [])
         if (t.raw === "!=") report(t.offset, 2, 'Вместо "!=" в запросе пишут "<>"', { start: t.offset, end: t.offset + 2, text: "<>" });
       if (part.error) report(part.error.at, part.error.length, part.error.message, correction(part));
@@ -492,7 +489,7 @@ window.queryCheck = (() => {
     }
     const tables = await load(parts.map((part) => part.tree), context), temps = new Map();
     for (const part of parts) {
-      if (part.tree) names(part, tables, temps, report);
+      if (part.tree) names(part, tables, temps);
       // A query that is not read can change any temporary table.
       else temps.clear();
     }
