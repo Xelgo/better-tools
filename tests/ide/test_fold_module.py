@@ -30,7 +30,6 @@ NESTED = """#Область Первая
 Процедура Проба()
     Если Истина Тогда
         Сообщить(1);
-// Сообщить(0);
     КонецЕсли;
 КонецПроцедуры
 #КонецОбласти
@@ -38,7 +37,7 @@ NESTED = """#Область Первая
 #КонецОбласти
 """
 # The visible parts of this text after each step: the condition, the method and the three regions are folded.
-STEPS = [[[1, 13]], [[1, 5], [8, 13]], [[1, 4], [9, 13]], [[1, 3], [11, 13]], [[1, 2], [12, 13]], [[1, 1], [13, 13]]]
+STEPS = [[[1, 12]], [[1, 5], [7, 12]], [[1, 4], [8, 12]], [[1, 3], [10, 12]], [[1, 2], [11, 12]], [[1, 1], [12, 12]]]
 MAC = sys.platform == "darwin"
 # The keys of the editor itself.
 FOLD_ONE = "Meta+Alt+BracketLeft" if MAC else "Control+Shift+BracketLeft"
@@ -136,26 +135,33 @@ class FoldModule(Browser):
                 self.press(page, UNFOLD_ONE, STEPS[5 - line], line)
             # Three nested regions take three presses.
             self.cursor(page, 3)
-            for visible, line in (([[1, 3], [11, 13]], 3), ([[1, 2], [12, 13]], 2), ([[1, 1], [13, 13]], 1)):
-                self.press(page, FOLD_ONE, visible, line)
+            for line in (3, 2, 1):
+                self.press(page, FOLD_ONE, STEPS[6 - line], line)
 
     def test_closing_lines_belong_to_their_blocks(self):
         write(self.root, COMMON, NESTED)
         with self.session() as page:
             open_module(page, COMMON)
             # The cursor stays on the closing line until a region hides it.
-            self.cursor(page, 8)
-            self.press(page, FOLD_ONE, STEPS[1], 8)
-            self.press(page, UNFOLD_ONE, STEPS[0], 8)
-            self.press(page, FOLD_ONE, STEPS[1], 8)
+            self.cursor(page, 7)
+            self.press(page, FOLD_ONE, STEPS[1], 7)
+            self.press(page, UNFOLD_ONE, STEPS[0], 7)
+            self.press(page, FOLD_ONE, STEPS[1], 7)
             self.press(page, FOLD_ONE, STEPS[2], 4)
             self.press(page, UNFOLD_ONE, STEPS[1], 4)
-            self.cursor(page, 9)
-            self.press(page, FOLD_ONE, STEPS[2], 9)
-            self.press(page, UNFOLD_ONE, STEPS[1], 9)
+            self.cursor(page, 8)
+            self.press(page, FOLD_ONE, STEPS[2], 8)
+            self.press(page, UNFOLD_ONE, STEPS[1], 8)
             # The last line of a region is part of its fold.
-            self.cursor(page, 10)
+            self.cursor(page, 9)
             self.press(page, FOLD_ONE, STEPS[3], 3)
+            # A comment at the left edge ends the fold, the closing line still means this condition.
+            page.evaluate("text => editor.getModel().setValue(text)",
+                          NESTED.replace("    КонецЕсли;", "// Сообщить(0);\n    КонецЕсли;"))
+            self.lines(page, [[1, 13]])
+            page.wait_for_timeout(600)
+            self.cursor(page, 8)
+            self.press(page, FOLD_ONE, [[1, 5], [7, 13]], 8)
 
     def test_context_menu(self):
         write(self.root, COMMON, NESTED)
@@ -175,15 +181,15 @@ class FoldModule(Browser):
             self.choose(page, 5, "Развернуть")
             self.lines(page, STEPS[0])
             # A click on a line number moves the cursor to the line.
-            self.choose(page, 8, "Свернуть", gutter=True)
+            self.choose(page, 7, "Свернуть", gutter=True)
             self.lines(page, STEPS[1])
-            self.assertEqual(self.cursor_line(page), 8)
+            self.assertEqual(self.cursor_line(page), 7)
             self.choose(page, 1, "Свернуть всё", gutter=True)
             self.lines(page, STEPS[-1])
             self.choose(page, 1, "Развернуть всё")
             self.lines(page, STEPS[0])
             # The same menu from the keyboard.
-            self.cursor(page, 9)
+            self.cursor(page, 8)
             page.keyboard.press("Shift+F10")
             focused = page.locator(".monaco-menu .action-item.focused")
             for _ in range(30):
@@ -209,10 +215,10 @@ class FoldModule(Browser):
             self.assign(page, "unfold", "Control+Alt+KeyU")
             self.assign(page, "foldAll", "Backspace")
             self.save(page)
-            self.cursor(page, 8)
-            self.press(page, "Control+Alt+KeyJ", STEPS[1], 8)
-            self.press(page, "Control+Alt+KeyU", STEPS[0], 8)
-            self.open_menu(page, 8)
+            self.cursor(page, 7)
+            self.press(page, "Control+Alt+KeyJ", STEPS[1], 7)
+            self.press(page, "Control+Alt+KeyU", STEPS[0], 7)
+            self.open_menu(page, 7)
             self.item(page, "Сворачивание").hover()
             # Without an assigned key the menu shows the chord of the editor.
             self.submenu(page, ("Ctrl+Alt+J", "Ctrl+Alt+U", "⌘K ⌘0" if MAC else "Ctrl+K Ctrl+0", "Ctrl+Num +"))

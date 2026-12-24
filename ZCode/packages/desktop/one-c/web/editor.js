@@ -308,8 +308,11 @@ function installFolding(editor) {
       const monacoKey = contextMenu._keybindingFor.bind(contextMenu);
       // The keys of the IDE settings are handled by the page, the menu of Monaco does not know them.
       contextMenu._keybindingFor = action => {
-        const hint = settings.has(action.id) && ideSettings.hint(settings.get(action.id));
-        return hint ? { getLabel: () => hint } : monacoKey(action);
+        if (!settings.has(action.id)) return monacoKey(action);
+        // The Russian texts of Monaco write the modifiers in capitals, the IDE does not.
+        const label = ideSettings.hint(settings.get(action.id)) ||
+          monacoKey(action)?.getLabel().replace(/CTRL|SHIFT|ALT/g, name => name[0] + name.slice(1).toLowerCase());
+        return label && { getLabel: () => label };
       };
     });
   // Monaco opens no menu on the line numbers.
