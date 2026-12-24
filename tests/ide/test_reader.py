@@ -169,8 +169,17 @@ class Reader(unittest.TestCase):
                     dict(point, base=-1), None):
             self.api("breakpoints", dict(points=[bad]), 400)
         self.assertEqual(self.api("breakpoints"), [point])
+        # The branch without the module and the disconnected project come back with their points.
         module.unlink()
+        rows = [point, dict(point, path="@offline/Ext/SessionModule.bsl")]
+        self.api("breakpoints", dict(points=rows))
+        self.assertEqual(self.api("breakpoints"), rows)
+        # An unreadable file is an error: an empty list would overwrite it.
+        file = self.workspace.file.with_name("breakpoints.json")
+        file.unlink()
         self.assertEqual(self.api("breakpoints"), [])
+        file.mkdir()
+        self.api("breakpoints", expected=400)
 
     def test_layout_round_trip_and_duplicate_rejection(self):
         docks = dict(

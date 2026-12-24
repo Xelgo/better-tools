@@ -758,7 +758,7 @@ async function init() {
   const [pins, layout, breakpoints] = await Promise.all([
     api("pins").catch(() => []),
     api("layout").catch(() => status("Не удалось загрузить расположение панелей", true)),
-    api("breakpoints").catch(() => status("Не удалось загрузить точки останова", true)),
+    api("breakpoints").catch(() => status("Не удалось загрузить точки останова. Изменения в них не сохранятся.", true)),
     projects.init(),
   ]);
   initPanels(layout);

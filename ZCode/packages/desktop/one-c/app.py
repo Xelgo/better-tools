@@ -165,18 +165,18 @@ def breakpoint_record(entry):
 
 
 def read_breakpoints(workspace):
+    """Points of an absent module are returned too: the page keeps them and stores them back."""
+    file = checked(workspace.file.with_name("breakpoints.json"))
     try:
-        records = json.loads(checked(workspace.file.with_name("breakpoints.json")).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        records = json.loads(file.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, RecursionError):
         return []
     points = []
     for entry in records[:MAX_BREAKPOINTS] if isinstance(records, list) else []:
         try:
-            point = breakpoint_record(entry)
+            points.append(breakpoint_record(entry))
         except ValueError:
             continue
-        if valid_pin(point["path"], workspace):
-            points.append(point)
     return points
 
 

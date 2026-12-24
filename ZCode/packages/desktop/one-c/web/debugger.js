@@ -20,12 +20,11 @@ window.debugTools = (() => {
     MobileJobFileMode: "Фоновое задание мобильного приложения",
   };
   const tracker = window.createDebugPoints({
-    moved: () => render("points"),
     changed: () => {
       render("points");
       sendPoints();
     },
-    save: savePoints,
+    save: (rows) => loaded && savePoints(rows),
   });
   const { points } = tracker;
   const contextTypes = new Set(["client", "server"]),
@@ -60,7 +59,10 @@ window.debugTools = (() => {
     limit = 300;
   let generation = 0, timer, pending = Promise.resolve();
   let saving = Promise.resolve(),
-    updates;
+    loaded, // Without the stored points nothing may overwrite them.
+    ready,
+    sent,
+    updating = new Map();
   let decorations,
     message = "",
     editorBound = false;
@@ -231,8 +233,10 @@ window.debugTools = (() => {
       if (next.settings) {
         // The page owns the points. The session has their lines in the base.
         settings = next.settings;
-        tracker.resume();
+        tracker.resume(state.session);
         decorate();
+        sent = JSON.stringify(settings.points);
+        if (loaded) sendPoints();
       }
       if (!state.session) tracker.end();
       if (next.rows) rows = next.rows;
@@ -337,7 +341,12 @@ window.debugTools = (() => {
   }
 
   function sendPoints() {
-    if (state.session) send("points", { points: tracker.wire() }).catch(() => {});
+    if (!state.session || !ready) return;
+    const wire = tracker.wire(),
+      text = JSON.stringify(wire);
+    if (text === sent) return;
+    sent = text;
+    send("points", { points: wire }).catch(() => (sent = ""));
   }
 
   function pointsChanged() {
@@ -348,20 +357,23 @@ window.debugTools = (() => {
 
   /** An attached session outlives an update of its base, and the lines of 1C change with it. */
   function basesUpdated(chains) {
-    const done = chains
-      .filter((item) => item.synchronized && item.state === "done")
-      .map((item) => ({ base: item.base, key: JSON.stringify([item.chainId, item.process?.started]) }));
-    const fresh = updates && done.some((item) => !updates.has(item.key) && item.base === state.application);
-    updates = new Set([...(updates || []), ...done.map((item) => item.key)]);
-    if (!fresh || !state.session) return;
-    tracker.begin();
-    sendPoints();
+    const before = updating;
+    updating = new Map();
+    for (const item of chains) {
+      const texts = before.get(item.chainId);
+      // A module saved after the end of the update is newer than the base.
+      if (["running", "question"].includes(item.state)) updating.set(item.chainId, tracker.texts());
+      else if (texts && item.state === "done" && item.updated && state.session && item.base === state.application) {
+        tracker.begin(texts, (path) => item.updated.includes(projects.forPath(path)?.workspaceId));
+        sendPoints();
+      }
+    }
   }
 
   function togglePoint(line, condition = false) {
     if (active?.mode !== "bsl" || active.model !== editor.getModel()) return;
     const path = active.path;
-    let i = points.findIndex((p) => p.path === path && p.line === line);
+    let i = points.findIndex((p) => p.path === path && p.line === line && !p.lost);
     const added = i < 0 && { path, line, condition: "", enabled: true };
     if (added) i = points.push(added) - 1;
     else if (!condition) tracker.remove(i);
@@ -370,7 +382,7 @@ window.debugTools = (() => {
       status("Этой строки ещё нет в базе. Точка сработает после обновления базы и нового запуска отладки.", true);
     if (condition) {
       panel("points");
-      bodies.points.querySelectorAll("[data-condition]")[i].focus();
+      bodies.points.querySelector(`[data-condition="${i}"]`).focus();
     }
   }
 
@@ -447,18 +459,19 @@ window.debugTools = (() => {
                 : "Запустите приложение с отладкой или подключитесь к серверу 1С.",
             ));
     } else if (tab === "points") {
-      body.innerHTML = !points.length
+      body.innerHTML = !points.some(tracker.available)
         ? empty("Щелчок слева от номера строки · Shift + щелчок для условия")
         : table(
             ["Вкл.", "Модуль", "Строка", "Условие срабатывания", ""],
             points
               .map(
-                (p, i) =>
+                (p, i) => tracker.available(p) &&
                   `<tr><td><input type="checkbox" data-enable="${i}" aria-label="Включена"${checked(p.enabled)}></td>
-          <td><i class="dbgDot ${p.condition ? "blue" : ""}"></i>${link(p, i)}</td>${cell(p.line)}
+          <td><i class="dbgDot ${p.condition ? "blue" : ""} ${p.lost ? "dbgOff" : ""}"${p.lost ? ' title="Этого кода в модуле сейчас нет"' : ""}></i>${link(p, i)}</td>${cell(p.line)}
           <td><input data-condition="${i}" aria-label="Условие срабатывания" value="${esc(p.condition.replace(/\r?\n/g, " "))}" placeholder="Без условия"></td>
           <td>${remove(i)}</td></tr>`,
               )
+              .filter(Boolean)
               .join(""),
           );
     } else if (tab === "stack") {
@@ -586,7 +599,11 @@ window.debugTools = (() => {
   }
 
   function init(saved) {
-    void tracker.load(saved || []);
+    loaded = !!saved;
+    void tracker.load(saved || []).then(() => {
+      ready = true;
+      if (loaded) sendPoints();
+    });
     editorReady.then(bindEditor).catch(fail);
     $("toggleDebug").onclick = () => panel("targets", !panelDock.isActive($("dbgTargets")));
     const menu = $("dbgMenu");

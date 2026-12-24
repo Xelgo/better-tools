@@ -166,13 +166,76 @@ class Breakpoints(test_module_panel.Browser):
             self.wait(page, lambda: self.stored(page), moved)
             # Another branch has no such code: the point waits for it.
             self.rewrite(COMMON, "// Пусто\n")
-            self.wait(page, lambda: self.rows(page), [[2, CONDITION, True], [7, "", False]])
+            self.wait(page, lambda: self.rows(page), [[7, "", False], [9, CONDITION, True]])
+            self.wait(page, lambda: self.glyphs(page), [])
+            # Neither typing nor a new point on its line changes a lost point.
+            page.evaluate("jumpLine(1)")
+            page.keyboard.type("А = 1;")
+            for _ in range(8):
+                page.keyboard.press("Enter")
+            page.keyboard.press("F9")
+            self.wait(page, lambda: self.rows(page), [[7, "", False], [9, "", True], [9, CONDITION, True]])
+            self.assertEqual(self.glyphs(page), [9])
+            page.keyboard.press("F9")
+            self.save(page)
             self.rewrite(COMMON, common)
             self.wait(page, lambda: self.rows(page), [[7, "", False], [7, CONDITION, True]])
+            self.assertEqual(self.glyphs(page), [7])
+            # A shorter text keeps the point whose code it still has.
+            self.point(page, 3)
+            self.rewrite(COMMON, "    Сообщить(Текст);")
+            self.wait(page, lambda: self.rows(page), [[1, "", True], [7, "", False], [7, CONDITION, True]])
+            self.assertEqual(self.glyphs(page), [1])
+            self.rewrite(COMMON, common)
+            self.wait(page, lambda: self.rows(page), [[3, "", True], [7, "", False], [7, CONDITION, True]])
+            page.evaluate("jumpLine(3)")
+            page.keyboard.press("F9")
+            self.wait(page, lambda: self.stored(page), [[7, "", False], [7, CONDITION, True]])
         # The module changes while the IDE is closed.
         self.rewrite(COMMON, "// Новая\n" + common)
         with self.session() as page:
             self.wait(page, lambda: self.rows(page), [[7, "", False], [8, CONDITION, True]])
+
+    def test_moved_lines(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.point(page, 3, CONDITION)
+            point = lambda line: self.shown(page, (line, CONDITION, True))
+            for start, steps in ((2, (("Down", 2), ("Down", 2), ("Up", 2), ("Up", 3))),
+                                 (4, (("Up", 4), ("Down", 3))),
+                                 (3, (("Down", 4), ("Up", 3)))):
+                page.evaluate("line => jumpLine(line)", start)
+                for key, line in steps:
+                    page.keyboard.press("Alt+Arrow" + key)
+                    point(line)
+            page.evaluate("while (active.dirty) editor.trigger('test', 'undo')")
+            point(3)
+
+    def test_absent_module_and_failed_load(self):
+        manager, both = self.source(MANAGER), [[3, "", True], [6, CONDITION, True]]
+        with self.session() as page:
+            open_module(page, MANAGER)
+            self.point(page, 6, CONDITION)
+            self.wait(page, lambda: self.stored(page), both[1:])
+        (self.root / MANAGER).unlink()
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.point(page, 3)
+            self.shown(page, both[0])
+            self.wait(page, lambda: self.stored(page), both)
+            # Nothing is saved over the points that are not loaded.
+            page.route("**/api/breakpoints**", lambda route: route.fulfill(status=500, json={"error": "Проба"}))
+            page.reload()
+            page.wait_for_function("() => typeof active === 'object' && active?.ready")
+            open_module(page, COMMON)
+            self.point(page, 5)
+            page.unroute("**/api/breakpoints**")
+            self.point(page, 7)
+            page.wait_for_timeout(300)
+            self.assertEqual(self.stored(page), both)
+            self.rewrite(MANAGER, manager)
+        with self.session() as page:
+            self.wait(page, lambda: self.rows(page), both)
 
     def test_lines_of_the_base_during_a_session(self):
         reply = dict(session="s1", address="", application="Проба", targets=[], stops={}, error="",
@@ -183,6 +246,8 @@ class Breakpoints(test_module_panel.Browser):
         def debug(route):
             body = route.request.post_data_json
             calls.append(body)
+            if body["op"] == "points":
+                settings["points"] = body["points"]
             if body["op"] == "evaluate":
                 return route.fulfill(status=400, json={"error": "Нет значений"})
             answer = dict(reply, stops=state["stops"]) if state["running"] else {}
@@ -196,12 +261,23 @@ class Breakpoints(test_module_panel.Browser):
             points = [c["points"] for c in calls if c["op"] == "points"]
             return sorted([p["line"], p["condition"], p["enabled"]] for p in points[-1]) if points else None
 
+        def launch(page):
+            calls.clear()
+            settings["points"] = page.evaluate("(window.options = debugTools.quickOptions(null).debugSettings).points")
+            return sorted(p["line"] for p in settings["points"])
+
         def start(page):
-            return page.evaluate("""async () => {
-                const options = debugTools.quickOptions(null).debugSettings;
-                await debugTools.started(options);
-                return options.points.map(p => p.line).sort();
-            }""")
+            lines = launch(page)
+            page.evaluate("debugTools.started(options)")
+            return lines
+
+        def updated(page, *projects, save=False):
+            """The reader reports an update of the base. The module is saved just after it."""
+            page.evaluate("debugTools.basesUpdated([{chainId: 'c', state: 'running'}])")
+            if save:
+                self.save(page)
+            page.evaluate("""updated => debugTools.basesUpdated(
+                [{chainId: 'c', state: 'done', base: 'Проба', updated}])""", projects)
 
         with self.session() as page:
             open_module(page, COMMON)
@@ -212,6 +288,8 @@ class Breakpoints(test_module_panel.Browser):
             self.assertEqual(start(page), [7])
             page.wait_for_function("debugTools.connected()")
             self.save(page)
+            page.wait_for_timeout(300)
+            self.assertIsNone(sent())
             self.point(page, 5, enabled=False)
             self.wait(page, sent, [[3, "", False], [7, CONDITION, True]])
             # This code is not in the base yet.
@@ -227,15 +305,39 @@ class Breakpoints(test_module_panel.Browser):
             page.wait_for_function("() => typeof active === 'object' && active?.ready && debugTools.connected()")
             open_module(page, COMMON)
             self.shown(page, (1, "", True), (5, "", False), (9, CONDITION, True))
+            self.wait(page, sent, [[3, "", False], [7, CONDITION, True]])
             self.point(page, 8)
+            self.wait(page, sent, [[3, "", False], [6, "", True], [7, CONDITION, True]])
+            state["stops"] = {"t": dict(id="r", error="", frames=[dict(name="Проба", line=4, path=COMMON)])}
+            page.wait_for_function("editor.getPosition().lineNumber === 6")
+            state["stops"] = {}
             page.evaluate("jumpLine(8)")
             page.keyboard.press("F9")
             self.wait(page, sent, [[3, "", False], [7, CONDITION, True]])
+            # Only the updated project gets new lines, and only those the update has read.
+            updated(page, "other")
+            self.point(page, 8)
+            self.wait(page, sent, [[3, "", False], [6, "", True], [7, CONDITION, True]])
+            page.evaluate("jumpLine(8)")
+            page.keyboard.press("F9")
+            self.insert_above(page, 1)
+            updated(page, "main", save=True)
+            self.wait(page, sent, [[1, "", True], [5, "", False], [9, CONDITION, True]])
+            page.evaluate("jumpLine(1)")
+            page.keyboard.press("ControlOrMeta+Shift+k")
+            self.save(page)
+            self.shown(page, (1, "", True), (5, "", False), (9, CONDITION, True))
             state["running"] = False
             page.wait_for_function("!debugTools.connected()")
             state["running"] = True
-            self.assertEqual(start(page), [1, 5, 9])
+            self.assertEqual(launch(page), [1, 5, 9])
+            # This point is added while 1C starts.
+            self.point(page, 8)
+            page.evaluate("debugTools.started(options)")
             page.wait_for_function("debugTools.connected()")
+            self.wait(page, sent, [[1, "", True], [5, "", False], [8, "", True], [9, CONDITION, True]])
+            page.wait_for_timeout(300)
+            self.assertEqual(len([c for c in calls if c["op"] == "points"]), 1)
             # A stop is shown at its code, although the text has moved since the start.
             self.insert_above(page, 1)
             state["stops"] = {"t": dict(id="x", error="", frames=[dict(name="Проба", line=9, path=COMMON)])}
