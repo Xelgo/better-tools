@@ -1,6 +1,7 @@
 use crate::{
     apps,
     catalog::{self, directory, Catalog},
+    python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -10,16 +11,12 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(not(windows))]
-use std::{
-    ffi::OsStr,
-    fs::File,
-    process::{Child, ExitStatus},
-    time::{Duration, Instant},
-};
+use std::{fs::File, time::Duration};
 
 const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
@@ -64,110 +61,6 @@ fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
     Ok(result)
 }
 
-/// macOS gives programs opened from Finder a short PATH without Homebrew and python.org.
-#[cfg(target_os = "macos")]
-pub fn extend_path() {
-    let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
-    for extra in [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/Library/Frameworks/Python.framework/Versions/Current/bin",
-    ] {
-        if !folders.iter().any(|p| p == Path::new(extra)) {
-            folders.push(extra.into());
-        }
-    }
-    if let Ok(path) = env::join_paths(folders) {
-        env::set_var("PATH", path);
-    }
-}
-
-#[cfg(windows)]
-fn python(_: &Path) -> Result<PathBuf> {
-    Ok("py".into())
-}
-
-/// Waits for the end of the process, but not after `ready` and not longer than `limit`.
-/// None means that the process is still running.
-#[cfg(not(windows))]
-fn wait(
-    child: &mut Child,
-    limit: Duration,
-    ready: impl Fn() -> bool,
-) -> Result<Option<ExitStatus>> {
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
-        }
-        if ready() || start.elapsed() > limit {
-            return Ok(None);
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// `base` is the folder where Python will work: pyenv chooses a version by the files in it.
-#[cfg(not(windows))]
-fn suitable(file: &Path, base: &Path) -> Result<bool> {
-    let mut child = Command::new(file)
-        .args([
-            "-I",
-            "-c",
-            "import sys; sys.exit(sys.version_info < (3, 11))",
-        ])
-        .current_dir(base)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let status = wait(&mut child, Duration::from_secs(15), || false)?;
-    if status.is_none() {
-        child.kill()?;
-        child.wait()?;
-    }
-    Ok(status.is_some_and(|s| s.success()))
-}
-
-/// The same search as in one-c/python.mjs.
-#[cfg(not(windows))]
-fn find_python(path: &OsStr, base: &Path) -> Option<PathBuf> {
-    // Older distributions keep a separate python3.11 or later next to an outdated python3.
-    for name in [
-        "python3",
-        "python3.14",
-        "python3.13",
-        "python3.12",
-        "python3.11",
-    ] {
-        for folder in env::split_paths(path) {
-            let file = folder.join(name);
-            // The Apple file is Python 3.9, or only an offer to install the developer tools.
-            if !file.is_file()
-                || (cfg!(target_os = "macos") && file == Path::new("/usr/bin/python3"))
-            {
-                continue;
-            }
-            if suitable(&file, base).unwrap_or(false) {
-                return Some(file);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(not(windows))]
-fn python(base: &Path) -> Result<PathBuf> {
-    static FOUND: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    if let Some(file) = FOUND.get() {
-        return Ok(file.clone());
-    }
-    let file = find_python(&env::var_os("PATH").unwrap_or_default(), base).context(
-        "Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова.",
-    )?;
-    Ok(FOUND.get_or_init(|| file).clone())
-}
-
 /// packaging/ide.mjs prints this line when the page has loaded.
 #[cfg(not(windows))]
 const STARTED: &str = "Better Tools IDE: started";
@@ -185,7 +78,7 @@ fn start_ide(command: &mut Command, helper: &Path, log: &File) -> Result<()> {
     };
     let mut child = command.stderr(log.try_clone()?).spawn()?;
     // A cold start from a slow disk is long. After the limit a live IDE counts as started.
-    match wait(&mut child, Duration::from_secs(30), || {
+    match python::wait(&mut child, Duration::from_secs(30), || {
         errors().contains(STARTED)
     })? {
         // Success also means that an open window of this workspace got the focus.
@@ -222,14 +115,16 @@ fn base() -> Result<PathBuf> {
 
 /// `input` goes through stdin: other programs can see the arguments of a process.
 fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
     let base = base()?;
-    let mut cmd = Command::new(python(&base)?);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
+    let program = match FOUND.get() {
+        Some(file) => file,
+        None => {
+            let file = python::find(&base)?.program;
+            FOUND.get_or_init(|| file)
+        }
+    };
+    let mut child = python::command(program)
         .args(["-I", "-B", "-X", "utf8"])
         .arg(base.join(script))
         .args(args)
@@ -340,6 +235,13 @@ impl App {
         let v = choose(text(&row["ideVersion"]), &self.versions())?;
         Some(PathBuf::from(self.apps["ide"][v].as_str()?))
     }
+    /// The working folder of the newest IDE. Without the IDE Python is needed by the starter.
+    pub fn python_folder(&self) -> Result<PathBuf> {
+        match self.ide(&Value::Null) {
+            Some(exe) => Ok(exe.parent().context("Не найден каталог IDE")?.into()),
+            None => base(),
+        }
+    }
     pub fn launch(&mut self, p: &Path) -> Result<Value> {
         let root = directory(p)?;
         self.apps = apps::list(&self.cat.home)?;
@@ -364,8 +266,7 @@ impl App {
             self.cat.home.join("windows").join(&id[..24]),
         );
         // The IDE needs Python. Say that it is missing before the IDE starts.
-        #[cfg(not(windows))]
-        python(&base()?)?;
+        python::find(dir)?;
         #[cfg(not(windows))]
         start_ide(
             &mut command,
@@ -650,14 +551,8 @@ mod tests {
     #[cfg(unix)]
     mod unix {
         use super::super::*;
-        use std::{fs, os::unix::fs::PermissionsExt};
+        use std::{fs, time::Instant};
 
-        fn program(folder: &Path, name: &str, code: &str) -> PathBuf {
-            let file = folder.join(name);
-            fs::write(&file, format!("#!/bin/sh\n{code}\n")).unwrap();
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-            file
-        }
         fn start(code: &str) -> (Result<()>, Duration) {
             let begin = Instant::now();
             let log = tempfile::tempfile().unwrap();
@@ -668,23 +563,12 @@ mod tests {
         }
 
         #[test]
-        fn python_is_checked_in_its_working_folder() {
-            let folder = tempfile::tempdir().unwrap();
-            let base = tempfile::tempdir().unwrap();
-            let path = folder.path().as_os_str();
-            // Like pyenv: the version depends on the current folder.
-            let file = program(folder.path(), "python3", "test -f .python-version");
-            assert_eq!(find_python(path, base.path()), None);
-            fs::write(base.path().join(".python-version"), "3.12").unwrap();
-            assert_eq!(find_python(path, base.path()), Some(file));
-        }
-        #[test]
         fn waiting_has_a_limit() {
             let mut child = Command::new("sleep").arg("60").spawn().unwrap();
             let limit = Duration::from_millis(100);
-            assert!(wait(&mut child, limit, || false).unwrap().is_none());
+            assert!(python::wait(&mut child, limit, || false).unwrap().is_none());
             child.kill().unwrap();
-            let status = wait(&mut child, Duration::from_secs(60), || false).unwrap();
+            let status = python::wait(&mut child, Duration::from_secs(60), || false).unwrap();
             assert!(!status.unwrap().success());
         }
         #[test]

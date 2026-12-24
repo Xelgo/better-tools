@@ -61,7 +61,9 @@ window.ideSettings = (() => {
     ["keys", "Горячие клавиши", "keyboard", shortcuts],
     ["interface", "Интерфейс", "layout-dashboard", appearance],
     ["debug", "Отладка", "bug", profiles],
+    ["transfer", "Импорт и экспорт", "arrow-left-right", transfer],
   ];
+  const densities = [["compact", "Компактный"], ["medium", "Средний"], ["large", "Крупный"]];
   let saved = { bindings: {}, profiles: [], selected: 0 };
   let bindings = defaults;
   let controls;
@@ -74,6 +76,19 @@ window.ideSettings = (() => {
     if (!key) return "";
     return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key]
       .filter(Boolean).join("+");
+  }
+
+  // The recorder and the import accept the same combinations.
+  function allowed(id, key) {
+    if (!/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(F([1-9]|1\d|2[0-4])|[A-Z\d]|Insert|Delete|Enter|Arrow(Up|Down))$/.test(key) ||
+        /^(Ctrl|Meta)\+([ACNOVWRXYZ0]|F[14]|Shift\+T)$/.test(key) || ["Alt+F4", "Ctrl+Alt+1"].includes(key)) return false;
+    const last = key.split("+").at(-1);
+    if (!inTree(id) && (/^(Insert|Delete|Enter|Arrow)/.test(last) || key === "Alt+Shift+F2")) return false;
+    return /^(F\d+|Insert|Delete)$/.test(last) || /Ctrl|Alt|Meta/.test(key);
+  }
+
+  function conflict(id, key, keys) {
+    return key && commands.find(([other]) => other !== id && overlaps(id, other) && keys[other] === key);
   }
 
   function dispatch(e) {
@@ -125,20 +140,23 @@ window.ideSettings = (() => {
       if (button) $(button).title = title + (bindings[id] ? " (" + bindings[id] + ")" : "");
     }
     $("closeProblems").title = "Закрыть" + (bindings.toggleProblems ? " (" + bindings.toggleProblems + ")" : "");
+    const keys = {};
     for (const button of $("dbgMenu").querySelectorAll("button")) {
       const id = ["dbgStart", "dbgContinue"].includes(button.id) ? "debug" : button.id;
       button.querySelector("kbd")?.remove();
       if (!bindings[id]) continue;
+      keys[button.id] = bindings[id];
       const kbd = document.createElement("kbd");
-      kbd.textContent = bindings[id];
+      kbd.textContent = displayKey(bindings[id]);
       button.append(kbd);
     }
+    window.oneCDebugMenu?.look({ keys });
   }
 
   function appearance(host, draft) {
     host.innerHTML = '<div class="ideSectionHead"><strong>Интерфейс</strong></div>' +
       controls.select("Размер интерфейса", "Density",
-        [["compact", "Компактный"], ["medium", "Средний"], ["large", "Крупный"]], draft.density || "compact") +
+        densities, draft.density || "compact") +
       '<p>Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.</p>' +
       '<label class="wsCheck"><input type="checkbox" id="wsMinimap">Показывать карту кода</label>' +
       '<p>Уменьшенный вид модуля с названиями областей справа от текста. Нажмите на карту, чтобы перейти к этому месту.</p>';
@@ -186,17 +204,16 @@ window.ideSettings = (() => {
         if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
         if (e.key === "Backspace" || (!inTree(id) && e.key === "Delete")) return assign("");
         const key = keyName(e, inTree(id));
-        if (!key || /^(Ctrl|Meta)\+([ACNOVWRXYZ0]|F[14]|Shift\+T)$/.test(key) ||
-            ["Alt+F4", "Ctrl+Alt+1"].includes(key) || !inTree(id) && key === "Alt+Shift+F2") {
+        if (!allowed(id, key)) {
           error.textContent = "Используйте свободную F-клавишу или букву либо цифру с Ctrl, Alt или Meta.";
           return;
         }
         assign(key);
       };
       function assign(key) {
-        const conflict = key && commands.find(([other]) => other !== id && overlaps(id, other) && keys[other] === key);
-        if (conflict) {
-          error.textContent = key + " уже назначено команде «" + conflict[1] + "».";
+        const other = conflict(id, key, keys);
+        if (other) {
+          error.textContent = key + " уже назначено команде «" + other[1] + "».";
           return;
         }
         keys[id] = key;
@@ -207,6 +224,129 @@ window.ideSettings = (() => {
     $("resetBindings").onclick = () => {
       draft.bindings = { ...defaults };
       shortcuts(host, draft);
+    };
+  }
+
+  const fileFormat = "better-tools-ide-settings", fileVersion = 1, fileLimit = 64 * 1024;
+  const record = value => !!value && typeof value === "object" && !Array.isArray(value);
+  const brief = names => names.slice(0, 5).map(name => name.slice(0, 40)).join(", ") +
+    (names.length > 5 ? " и ещё " + (names.length - 5) : "");
+
+  // Only the settings named here get into the file. Debug profiles hold logins, addresses and launch parameters.
+  function exported(draft) {
+    return JSON.stringify({
+      format: fileFormat, version: fileVersion,
+      bindings: Object.fromEntries(commands.map(([id]) => [id, draft.bindings[id]])),
+      density: draft.density || "compact", minimap: !!draft.minimap,
+    }, null, 2) + "\n";
+  }
+
+  /** Checks the whole text and returns new settings. The draft stays as it is. */
+  function imported(text, draft) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw Error("Файл повреждён или это не файл настроек IDE.");
+    }
+    if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
+    const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap, ...rest } = data;
+    if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
+    if (version > fileVersion)
+      throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
+    if (!record(keys)) throw Error("В файле нет списка горячих клавиш.");
+    if (!densities.some(([id]) => id === density)) throw Error("В файле неверно указан размер интерфейса.");
+    if (typeof minimap !== "boolean") throw Error("В файле неверно указана настройка карты кода.");
+    const known = {}, ignored = Object.keys(rest), released = [];
+    for (const [id, key] of Object.entries(keys)) {
+      const command = commands.find(([other]) => other === id);
+      if (!command) {
+        ignored.push(id);
+        continue;
+      }
+      if (typeof key !== "string" || key && !allowed(id, key))
+        throw Error('В файле недопустимое сочетание для команды "' + command[1] + '".');
+      const other = conflict(id, key, known);
+      if (other) throw Error('В файле сочетание ' + key + ' назначено двум командам: "' + other[1] + '" и "' + command[1] + '".');
+      known[id] = key;
+    }
+    // A command that is newer than the file keeps its combination unless the file gives it to another one.
+    const next = { ...draft.bindings, ...known };
+    for (const [id, title] of commands) {
+      if (id in known || !conflict(id, next[id], known)) continue;
+      next[id] = "";
+      released.push(title);
+    }
+    return { bindings: next, density, minimap, ignored, released };
+  }
+
+  /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
+  async function saveFile(name, text) {
+    const done = "Настройки записаны в файл.";
+    if (window.oneCSaveSettings) {
+      const { canceled, error } = await window.oneCSaveSettings(name, text);
+      if (canceled) throw new DOMException("", "AbortError");
+      if (error) throw Error(error);
+      return done;
+    }
+    if (window.showSaveFilePicker) {
+      const handle = await window.showSaveFilePicker({ suggestedName: name,
+        types: [{ description: "Настройки IDE", accept: { "application/json": [".json"] } }] });
+      const stream = await handle.createWritable();
+      await stream.write(text);
+      await stream.close();
+      return done;
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    return "Файл передан в загрузки браузера.";
+  }
+
+  function transfer(host, draft) {
+    host.innerHTML = `<div class="ideSectionHead"><strong>Импорт и экспорт</strong></div>
+      <p>Перенесите настройки в другую рабочую область или на другой компьютер. В файл попадут горячие клавиши
+      и раздел "Интерфейс". Конфигурации запуска, базы, пути и пароли в него не записываются.</p>
+      <div class="ideTransfer"><button type="button" id="settingsExport">${icon("download")}Экспортировать…</button>
+      <button type="button" id="settingsImport">${icon("upload")}Импортировать…</button>
+      <input type="file" id="settingsFile" accept=".json,application/json" aria-label="Файл настроек IDE" hidden></div>
+      <p id="settingsResult" role="status"></p>`;
+    const error = $("wsError"), input = $("settingsFile"), result = $("settingsResult");
+    const clear = () => { error.textContent = result.textContent = ""; };
+    $("settingsExport").onclick = async () => {
+      clear();
+      try {
+        result.textContent = await saveFile("better-tools-settings.json", exported(draft));
+      } catch (problem) {
+        if (problem.name !== "AbortError" && result.isConnected)
+          error.textContent = "Не удалось записать файл. " + problem.message;
+      }
+    };
+    $("settingsImport").onclick = () => input.click();
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return;
+      clear();
+      try {
+        if (file.size > fileLimit) throw Error("Файл слишком большой. Файл настроек IDE занимает не больше 64 КБ.");
+        const text = await file.text();
+        // The dialog could have been closed or switched to another section.
+        if (!result.isConnected) return;
+        const { bindings: keys, density, minimap, ignored, released } = imported(text, draft);
+        Object.assign(draft, { bindings: keys, density });
+        if (minimap) draft.minimap = true;
+        else delete draft.minimap;
+        result.textContent = ['Настройки загружены. Чтобы применить их, нажмите "Сохранить".',
+          ignored.length && "Пропущены неизвестные параметры: " + brief(ignored) + ".",
+          released.length && "Остались без сочетания, потому что оно занято: " + brief(released) + "."].filter(Boolean).join(" ");
+      } catch (problem) {
+        if (result.isConnected) error.textContent = problem.message + " Текущие настройки не изменены.";
+      } finally {
+        // The same file can be chosen again after a correction.
+        input.value = "";
+      }
     };
   }
 
@@ -324,6 +464,8 @@ window.ideSettings = (() => {
     try {
       apply(await api("ide-settings"));
     } catch (error) {
+      // The default combinations work, so the menus and hints must show them.
+      apply(saved);
       status("Не удалось прочитать настройки IDE. " + error.message, true);
     }
     $("ideSettings").onclick = () => open();

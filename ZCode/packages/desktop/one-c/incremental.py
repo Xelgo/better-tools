@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, field
 from hashlib import sha256
 from xml.etree import ElementTree as ET
@@ -15,6 +16,7 @@ from module_slots import ROOT_MODULES, SLOTS
 from object_kinds import LABELS, object_path, plural
 from reader_core import core
 from storage import checked
+from templates import RESOURCE as TEMPLATE_RESOURCE
 
 
 def read_xml(root, rel):
@@ -47,6 +49,32 @@ def module_descriptor(rel):
     if any(kind in LABELS and plural(kind) == folder and filename[:-4] in slots
            for kind, slots in SLOTS.items()):
         return f"{folder}/{name}.xml"
+
+
+def template_groups(paths, current):
+    groups = {}
+    for rel in paths:
+        if "/Templates/" not in rel:
+            continue
+        parts = rel.split("/", 4)
+        if len(parts) < 4 or parts[2] != "Templates":
+            continue
+        if len(parts) == 4 and rel.endswith(".xml"):
+            prefix = rel[:-4]
+        elif match := TEMPLATE_RESOURCE.fullmatch(rel):
+            prefix = match["base"]
+        else:
+            continue
+        groups[prefix] = {prefix + ".xml"}
+    if not groups:
+        return groups
+    # HTML 模板还包含各语言的页面，必须从同一份快照中一起选取。
+    for rel in current:
+        if "/Templates/" in rel:
+            prefix = rel.rpartition("/Ext/")[0]
+            if prefix in groups and TEMPLATE_RESOURCE.fullmatch(rel):
+                groups[prefix].add(rel)
+    return groups
 
 
 def module_plan(previous, current):
@@ -243,11 +271,8 @@ class VersionIndex:
         if unknown:
             return FullPlan("не удалось сопоставить новый файл с объектом · " + min(unknown))
 
-    def expand_forms(self, root, added, changed, current, plan):
+    def expand_forms(self, root, added, changed, current, plan, by_name):
         selected = set()
-        if not self.forms:
-            return selected
-        by_name = {name: uid for uid, (name, _) in self.rows.items()}
         for prefix, uid in self.forms.items():
             descriptor = prefix + ".xml"
             layout = prefix + "/Ext/Form.xml"
@@ -270,6 +295,44 @@ class VersionIndex:
             added.discard(module)
         return selected
 
+    def expand_templates(self, root, added, changed, current, plan, by_name):
+        # 1С 分别记录模板描述和内容的版本。新增模板时还要提交所有者的注册项。
+        registrations = {}
+        selected = set()
+        for prefix, group in sorted(template_groups(added | changed, current).items()):
+            descriptor = prefix + ".xml"
+            parent, _, template = prefix.rpartition("/Templates/")
+            owner = parent + ".xml"
+            if owner not in current or owner not in self.descriptors:
+                return FullPlan("не подтверждён владелец макета " + descriptor)
+            if descriptor not in current or not any(path.startswith(prefix + "/Ext/Template.") for path in group):
+                return FullPlan("нет описания или содержимого макета " + prefix)
+            if owner not in registrations:
+                links = read_xml(root, owner).findall("./*/ChildObjects/Template")
+                registrations[owner] = Counter((link.text or "").strip() for link in links)
+            if registrations[owner][template] != 1:
+                return FullPlan("у владельца не зарегистрирован макет " + descriptor)
+            name = self.rows[self.descriptors[owner]][0] + ".Template." + template
+            if descriptor in added:
+                if owner not in changed or not group <= added or name in by_name:
+                    return FullPlan("не подтверждена регистрация нового макета " + descriptor)
+                if not self.register_new(root, descriptor, name, plan):
+                    return FullPlan("не подтверждены имя или UUID нового макета " + descriptor)
+            else:
+                uid = by_name.get(name)
+                resource = by_name.get(name + ".Template")
+                obj = read_xml(root, descriptor)
+                if (not uid or len(obj) != 1 or obj[0].tag != "Template" or obj[0].get("uuid") != uid
+                        or obj[0].findtext("Properties/Name") != template):
+                    return FullPlan("изменено имя или UUID макета " + descriptor)
+                if not resource:
+                    return FullPlan("в индексе базы нет содержимого макета " + prefix)
+                plan.existing.update((uid, resource))
+            selected.update(group)
+        added.difference_update(selected)
+        changed.difference_update(selected)
+        return selected
+
     def partial(self, root, previous, current) -> PartialPlan | None:
         """Return only an eligible partial upload. Use plan() for the full ZIP reason."""
         result = self.plan(root, previous, current)
@@ -282,7 +345,12 @@ class VersionIndex:
         added = current.keys() - previous.keys()
         changed = {k for k in previous if current[k] != previous[k]}
         plan = PartialPlan([], set(), {})
-        forms = self.expand_forms(root, added, changed, current, plan) if added or changed else set()
+        if not added and not changed:
+            return plan
+        by_name = {}
+        if self.forms or any("/Templates/" in rel for rel in added | changed):
+            by_name = {name: uid for uid, (name, _) in self.rows.items()}
+        forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
         selected = added | changed | forms
@@ -297,9 +365,6 @@ class VersionIndex:
             plan.dependencies.add(delivery)
             changed.remove(RULES)
             selected.add("Configuration.xml")
-        plan.files = sorted(selected)
-        if len(subprocess.list2cmdline(plan.files)) > 24000:
-            return FullPlan("список файлов превышает лимит в 24 000 символов")
         # 1С 部分加载根模块时也会更新配置本身的版本，不能误判为其他对象被修改。
         roots = (added | changed) & ROOT_MODULES.keys()
         if roots and self.configuration:
@@ -319,6 +384,12 @@ class VersionIndex:
                 return FullPlan("не удалось подтвердить регистрацию новых объектов в Configuration.xml")
             changed.remove("Configuration.xml")
             added = {rel for rel in added if "/".join(rel.split("/")[:2]).removesuffix(".xml") not in folders}
+        templates = self.expand_templates(root, added, changed, current, plan, by_name)
+        if isinstance(templates, FullPlan):
+            return templates
+        plan.files = sorted(selected | templates)
+        if len(subprocess.list2cmdline(plan.files)) > 24000:
+            return FullPlan("список файлов превышает лимит в 24 000 символов")
         # 1С 不导出空模块。首次写入代码时按已有对象的描述和允许的模块类型确认归属。
         for rel in sorted(added):
             owner = module_descriptor(rel)
