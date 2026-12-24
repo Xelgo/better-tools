@@ -10,7 +10,6 @@ use anyhow::{anyhow, bail, ensure, Context, Error, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    env,
     fs::{self, File},
     io::{self, Read},
     os::windows::fs::OpenOptionsExt,
@@ -51,7 +50,7 @@ struct Installer {
 fn installer() -> Installer {
     // Tests have a file of their own. A released program does not contain this branch.
     #[cfg(debug_assertions)]
-    if let Ok(text) = env::var("BT_TEST_PYTHON") {
+    if let Ok(text) = std::env::var("BT_TEST_PYTHON") {
         let mut parts = text.split(' ').map(String::from);
         let mut next = || parts.next().unwrap();
         return Installer {

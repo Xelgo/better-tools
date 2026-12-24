@@ -259,7 +259,9 @@ fn obstacle() -> Option<String> {
 fn repair(program: &Path) -> String {
     let file = program.display();
     if cfg!(windows) {
-        return format!("Переустановите Python: \"Параметры\" → \"Приложения\". Его запускает файл {file}");
+        return format!(
+            "Переустановите Python: \"Параметры\" → \"Приложения\". Его запускает файл {file}"
+        );
     }
     format!("Переустановите его или проверьте файл {file}")
 }

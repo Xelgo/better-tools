@@ -62,6 +62,7 @@ def fake_python(file, version):
 
 def old_launcher(file, *versions, default=""):
     """`py` of Python 3.9: without PY_PYTHON and py.ini it takes the greatest version and compares versions as text."""
+    file.parent.mkdir(exist_ok=True)
     file.with_suffix(".json").write_text(json.dumps(dict(default=default, installed=[*versions])))
     return program(file, f"""import json, os, sys
 state = json.load(open({str(file.with_suffix(".json"))!r}))
