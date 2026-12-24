@@ -176,9 +176,15 @@ window.queryModel = (() => {
   const code = (text) => core.tokenizeSdbl(text, { includeComments: false });
   const branches = (query) => [query, ...(query.unions || []).map((u) => u.statement)];
   const setsName = "ГРУППИРУЮЩИМ НАБОРАМ";
+  // ДОБАВИТЬ is a clause only between the fields and the rest of the query, elsewhere it is a name.
+  const appends = (tokens, i) =>
+    tokens[i].raw.toUpperCase() === "ДОБАВИТЬ" && tokens[i + 1]?.type === "Identifier" && i > 0 &&
+    ![".", ",", "SELECT", "AS", "DISTINCT", "ALLOWED"].includes(tokens[i - 1].value) &&
+    (!tokens[i + 2] || tokens[i + 2].type === "Keyword" || tokens[i + 2].raw === "{");
   // The core does not know ДОБАВИТЬ, УНИКАЛЬНО and ГРУППИРУЮЩИМ НАБОРАМ. Hide them behind text
   // of the same length, so errors keep their place, and return them to the parsed tree.
-  function parse(text) {
+  // mark can add the places of the words to the tokens before they are parsed.
+  function parse(text, mark = (hidden) => hidden) {
     const tokens = code(text);
     let hidden = text, append, index;
     const hide = (from, to, value = "") => {
@@ -196,9 +202,7 @@ window.queryModel = (() => {
       if (word(t) === "ГРУППИРУЮЩИМ" && word(next) === "НАБОРАМ" && near(t, next))
         hide(t, next, setsName.replace(" ", "_"));
       if (depth) return;
-      if (word(t) === "ДОБАВИТЬ" && next?.type === "Identifier" && previous &&
-          ![".", ",", "SELECT", "AS", "DISTINCT", "ALLOWED"].includes(previous.value) &&
-          (!tokens[i + 2] || tokens[i + 2].type === "Keyword" || tokens[i + 2].raw === "{")) {
+      if (appends(tokens, i)) {
         append = next.raw;
         hide(t, t);
         hide(next, next);
@@ -211,7 +215,7 @@ window.queryModel = (() => {
           .replace(/([(.]) /g, "$1").replace(/ ([),.])/g, "$1");
       }
     });
-    const tree = core.parseSdbl(hidden);
+    const tree = core.parseSdbl(mark(hidden));
     if (tree._runtimeTemplate) throw Error("Подстановки %1, #Имя и &Текст можно править только в тексте.");
     const [query] = tree.queries;
     const last = branches(query).at(-1);
@@ -667,5 +671,8 @@ window.queryModel = (() => {
     decode,
     encode,
     copy,
+    parse,
+    chunks,
+    appends,
   };
 })();
