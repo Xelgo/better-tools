@@ -37,7 +37,8 @@ NESTED = """#Область Первая
 #КонецОбласти
 """
 # The visible parts of this text after each step: the condition, the method and the three regions are folded.
-STEPS = [[[1, 12]], [[1, 5], [7, 12]], [[1, 4], [8, 12]], [[1, 3], [10, 12]], [[1, 2], [11, 12]], [[1, 1], [12, 12]]]
+# The editor does not report the last empty line when nothing else of its part is visible.
+STEPS = [[[1, 12]], [[1, 5], [7, 12]], [[1, 4], [8, 12]], [[1, 3], [10, 12]], [[1, 2], [11, 12]], [[1, 1]]]
 MAC = sys.platform == "darwin"
 # The keys of the editor itself.
 FOLD_ONE = "Meta+Alt+BracketLeft" if MAC else "Control+Shift+BracketLeft"
