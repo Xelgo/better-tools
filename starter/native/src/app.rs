@@ -320,7 +320,11 @@ impl App {
                 } else {
                     text(&d["picked"])
                 };
-                let feed = self.download(&["catalog", source])?;
+                let feed = if source.is_empty() {
+                    self.download(&["catalog", ""])?
+                } else {
+                    apps::catalog(Path::new(source))?
+                };
                 self.releases = feed
                     .as_array()
                     .context("Некорректный каталог")?
@@ -343,18 +347,19 @@ impl App {
                     .iter()
                     .find(|r| r["kind"] == d["kind"] && r["version"] == d["version"])
                     .context("Обновите список версий.")?;
-                self.apps = self.download(&[
-                    "install",
-                    &self.source,
-                    text(&r["kind"]),
-                    text(&r["version"]),
-                    text(&r["digest"]),
-                ])?;
+                let [kind, version, digest] =
+                    ["kind", "version", "digest"].map(|key| text(&r[key]));
+                self.apps = if self.source.is_empty() {
+                    self.download(&["install", "", kind, version, digest])?
+                } else {
+                    let item = [kind, version, digest];
+                    apps::install(&self.cat.home, Path::new(&self.source), &item)?
+                };
                 if r["kind"] == "starter" {
                     self.releases.retain(|r| r["kind"] == "ide");
                 }
             }
-            "uninstall" => self.apps = packages(&["remove", text(&d["version"])])?,
+            "uninstall" => self.apps = apps::remove(&self.cat.home, text(&d["version"]))?,
             "restart" => {
                 let exe = self.update().context("Нет обновления")?;
                 let child = Command::new(exe)
@@ -533,6 +538,10 @@ mod tests {
         );
         run("directory", json!({"picked":root})).unwrap();
         assert!(run("online", json!({})).is_err());
+        let local = run("local", json!({"picked":root})).unwrap();
+        assert_eq!(local["info"]["releases"], json!([]));
+        let error = run("uninstall", json!({"version":"1.2.3"})).unwrap_err();
+        assert!(error.to_string().contains("не установлена"), "{error}");
         assert!(run("remove", json!({"path":root,"deleteFolder":true})).is_err());
         assert!(root.is_dir());
         run("remove", json!({"path":root})).unwrap();
