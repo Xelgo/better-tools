@@ -35,14 +35,13 @@ def add(package, name, data=b"data", mode=0o644):
     return entry
 
 
-class StarterInstall(unittest.TestCase):
-    setUpClass = contract.StarterContract.setUpClass
+class StarterInstall(contract.Native):
     write = contract.StarterContract.write
     call = contract.StarterContract.call
     both = contract.StarterContract.both
 
     def setUp(self):
-        contract.StarterContract.setUp(self)
+        super().setUp()
         self.feed = self.root / "Пакеты"
         self.feed.mkdir()
         self.target = self.parent / "better-tools-ide-1.2.3"

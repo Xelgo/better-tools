@@ -165,6 +165,15 @@ async function main() {
   else run("unzip", ["-q", join(packages, zip), "-d", starterFolder]);
   signature(starter);
 
+  // Without an IDE the starter opens "Версии" by itself. The line about Python comes a little later.
+  const area = join(base, "Область");
+  mkdirSync(area);
+  const versions = start(starter, [area]);
+  await until("starter window", () => windows("starter"));
+  await delay(5000);
+  screen("versions.png");
+  await stop(versions);
+
   const { version, digest } = manage("catalog", packages).find((item) => item.kind === "ide");
   const exe = manage("install", packages, "ide", version, digest).ide[version];
   signature(exe);
