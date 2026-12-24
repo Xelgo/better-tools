@@ -204,17 +204,20 @@ class Questions(Browser):
             expect(dialog).to_be_hidden()
 
     def test_git_commit(self):
-        def git(*args):
-            return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
+        # Only the project has to be in a repository. The operations need the built Git module of the desktop.
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        snapshot = dict(summary=dict(repoRoot="/repo", branchName="main", ahead=0, behind=0, trackingBranchName=""),
+                        branches=[dict(name="main", isCurrent=True)], refs=[], commits=[], remotes=[], stashes=[],
+                        unstagedChanges=[dict(workspaceRelativePath="Ext/SessionModule.bsl", isUntracked=True)],
+                        stagedChanges=[dict(workspaceRelativePath="Configuration.xml")])
+        sent = []
 
-        git("init", "-q", "-b", "main")
-        git("config", "user.name", "Test")
-        git("config", "user.email", "test@example.org")
-        git("add", ".")
-        git("commit", "-q", "-m", "initial")
-        write(self.root, "Ext/SessionModule.bsl", "// сеанс")
-        git("add", "Ext/SessionModule.bsl")
+        def answer(route):
+            sent.append(route.request.post_data_json["op"])
+            route.fulfill(json=snapshot)
+
         with self.session() as page:
+            page.route("**/api/git", answer)
             page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
             page.click("#perspective button[value=git]")
             page.fill("#gitMessage", "второй")
@@ -226,15 +229,23 @@ class Questions(Browser):
             # Another branch appeared on the panel while the question was open.
             page.click("#gitCommit")
             found = self.question(page, "Коммит")
-            git("checkout", "-q", "-b", "other")
+            snapshot["summary"]["branchName"] = "other"
+            snapshot["branches"] = [dict(name="other", isCurrent=True)]
             page.evaluate("() => gitTools.open()")
             self.answer(found, "Зафиксировать")
             expect(page.locator("#gitStatus")).to_contain_text("Состояние Git изменилось")
-            self.assertEqual(git("rev-list", "--count", "HEAD"), "1")
+            self.assertNotIn("commit", sent)
 
             page.click("#gitCommit")
-            self.answer(self.question(page, "Коммит"), "Зафиксировать")
-            expect(page.locator("#gitCommits")).to_contain_text("второй")
+            found = self.question(page, "Коммит")
+            with page.expect_request(lambda r: r.url.endswith("/api/git") and r.post_data_json["op"] == "commit"):
+                self.answer(found, "Зафиксировать")
+
+            # The command of the tree asks through the list of changes.
+            page.evaluate("() => gitTools.select(projects.nodes[0].workspaceId, null, 'stageProject')")
+            found = self.question(page, "Добавление в индекс")
+            expect(found).to_contain_text("Добавить изменения всего проекта в индекс?")
+            self.answer(found, "Отмена")
 
     def test_query_constructor(self):
         with self.session() as page:

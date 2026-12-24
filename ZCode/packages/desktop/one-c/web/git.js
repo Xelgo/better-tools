@@ -423,7 +423,11 @@ window.gitTools = (() => {
   }
 
   function stageProject() {
-    return indexPanel.stageProject("Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.");
+    return indexPanel.stageProject({
+      text: "Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.",
+      title: "Добавление в индекс",
+      yes: "Добавить",
+    });
   }
 
   async function commands(p) {
