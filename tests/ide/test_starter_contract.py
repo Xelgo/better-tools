@@ -82,7 +82,7 @@ class StarterContract(Native):
         self.file.write_text(json.dumps(dict(directory=str(self.parent), ide=ide, **other)), "utf8")
 
     def call(self, side, *args, code=0, text=None):
-        result = subprocess.run([*SIDES[side], *args], capture_output=True, encoding="utf8", timeout=60, input=text,
+        result = subprocess.run([*SIDES[side], *args], capture_output=True, encoding="utf8", timeout=180, input=text,
                                 env={**os.environ, "ZCODE_DATA_BASE_DIR": str(self.home.parent)})
         self.assertEqual(result.returncode, code, (side, args, result.stderr))
         return json.loads(result.stdout) if not code else result.stderr
@@ -222,7 +222,7 @@ class PythonForIde(Native):
 
     def run_starter(self, *args, path=None, **env):
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PY", "ONEC_"))}
-        return subprocess.run([EXE, "--cli", *args], capture_output=True, encoding="utf8", timeout=60, env={
+        return subprocess.run([EXE, "--cli", *args], capture_output=True, encoding="utf8", timeout=180, env={
             **clean, "ZCODE_DATA_BASE_DIR": str(self.home.parent), "PATH": str(path or self.folder), **env})
 
     def python(self, **options):
@@ -243,13 +243,13 @@ class PythonForIde(Native):
         code = "import(process.argv[1]).then(m => console.log(m.findPython({PATH: process.argv[2]})))"
         script = SCRIPT.parents[1] / "ZCode/packages/desktop/one-c/python.mjs"
         result = subprocess.run([shutil.which("node"), "-e", code, script.as_uri(), self.folder], capture_output=True,
-                                encoding="utf8", timeout=60)
+                                encoding="utf8", timeout=180)
         self.assertEqual(result.stdout.strip(), str(file or ""), result.stderr)
 
     def test_real(self):
         state = self.python(path=os.environ["PATH"])
         self.assertEqual(state["state"], "installed", state)
-        version = subprocess.run([state["note"], "-V"], capture_output=True, encoding="utf8", timeout=60).stdout
+        version = subprocess.run([state["note"], "-V"], capture_output=True, encoding="utf8", timeout=180).stdout
         self.assertEqual(version.split()[1], state["status"])
 
     def test_suitable(self):

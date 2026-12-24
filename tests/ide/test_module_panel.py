@@ -57,7 +57,12 @@ class Browser(unittest.TestCase):
     def layout(self, page, **body):
         url = page.url + "api/layout"
         if not body:
-            return page.request.get(url).json()
+            for _ in range(300):
+                # Windows cannot read the file while the server replaces it, the answer is null then.
+                if saved := page.request.get(url).json():
+                    break
+                page.wait_for_timeout(50)
+            return saved
         return page.request.post(url, data=body, headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"})
 
     def open_form(self, page):
