@@ -29,6 +29,8 @@ function rebuildMenu() {
     ] },
     { label: "Вид", submenu: [
       { label: "Увеличить масштаб", role: "zoomIn" }, { label: "Уменьшить масштаб", role: "zoomOut" },
+      // The role answers only to Ctrl+Shift+=, the hidden item adds the same key without Shift.
+      { label: "Увеличить масштаб", role: "zoomIn", accelerator: "CmdOrCtrl+=", visible: false },
       { label: "Фактический размер", role: "resetZoom" }, { label: "На весь экран", role: "togglefullscreen" },
     ] },
     oneCDebugMenu(),
