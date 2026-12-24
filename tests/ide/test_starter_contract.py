@@ -38,6 +38,12 @@ def link(path, target):
         path.symlink_to(target)
 
 
+def other_disk(folder):
+    """Another disk where the runner has one: tmpfs on Linux, the work drive on Windows."""
+    places = [Path(p) for p in ("/dev/shm", os.environ.get("RUNNER_TEMP", "")) if p and Path(p).is_dir()]
+    return next((p for p in places if p.stat().st_dev != folder.stat().st_dev), folder)
+
+
 def program(file, code):
     """A fake program. In Windows it is an exe built like the commands of pip: a stub, a shebang and a ZIP."""
     file.parent.mkdir(parents=True, exist_ok=True)

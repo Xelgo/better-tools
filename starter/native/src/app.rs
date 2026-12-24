@@ -1,29 +1,24 @@
 use crate::{
+    analyzer,
     apps::{self, Source},
     areas,
     catalog::{self, directory, Catalog},
-    curl,
-    download::{check, Cancelled, Pace},
-    proxy, python,
+    curl, proxy, python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
-    env, fs,
-    io::{BufRead, BufReader, Read, Write},
+    env,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering::SeqCst},
-        OnceLock,
-    },
-    thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(not(windows))]
-use std::fs::File;
+use std::{fs::File, time::Duration};
 
 const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
@@ -52,27 +47,6 @@ fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
         }
     }
     versions.first().copied()
-}
-
-/// Progress comes as separate JSON lines, the rest of the output is the result. Every stage gets its first and last event.
-fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
-    let mut result = String::new();
-    let mut step = None;
-    let mut pace = Pace::new();
-    for line in output.lines() {
-        let line = line?;
-        if line.starts_with("{\"progress\"") {
-            let event: Value = serde_json::from_str(&line)?;
-            let now = &event["progress"];
-            if pace.due() || step.as_ref() != Some(&now["step"]) || now["percent"] == 100 {
-                step = Some(now["step"].clone());
-                report(event);
-            }
-        } else {
-            result += &line;
-        }
-    }
-    Ok(result)
 }
 
 /// packaging/ide.mjs prints this line when the page has loaded.
@@ -118,10 +92,6 @@ fn failure(errors: &str, status: &str, helper: &Path) -> String {
 }
 
 fn base() -> Result<PathBuf> {
-    #[cfg(test)]
-    if let Some(folder) = env::var_os("BT_TEST_APP") {
-        return Ok(folder.into());
-    }
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
     Ok(if cfg!(target_os = "macos") {
@@ -141,10 +111,8 @@ fn helper_python() -> Result<&'static python::Python> {
 }
 
 /// `input` goes through stdin: other programs can see the arguments of a process.
-/// With `--cancel` one more line there means that the user has cancelled the command.
-fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
+fn helper(script: &str, args: &[&str], input: &Value) -> Result<Value> {
     let (base, python) = (base()?, helper_python()?);
-    let cancel = args.contains(&"--cancel");
     let mut child = python
         .command()
         .args(["-I", "-B", "-X", "utf8"])
@@ -152,83 +120,42 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
         .args(args)
         .args((!input.is_null()).then_some("--stdin"))
         .current_dir(&base)
-        .stdin(if input.is_null() {
-            Stdio::null()
-        } else {
-            Stdio::piped()
-        })
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .context("Проверьте установку Python 3.11 или новее")?;
-    let mut stdin = child.stdin.take();
-    if let Some(stdin) = &mut stdin {
+    if let Some(mut stdin) = child.stdin.take() {
         // If the command has already stopped, its own error below says more.
         let _ = stdin.write_all(format!("{input}\n").as_bytes());
     }
-    if !cancel {
-        stdin = None;
-    }
-    let stdout = child.stdout.take().context("Нет вывода команды")?;
-    let mut stderr = child.stderr.take().context("Нет вывода ошибок команды")?;
-    // Read both pipes at once: a full one would stop the command.
-    let errors = thread::spawn(move || {
-        let mut bytes = vec![];
-        let _ = stderr.read_to_end(&mut bytes);
-        bytes
-    });
-    let ready = AtomicBool::new(false);
-    let result = thread::scope(|scope| {
-        scope.spawn(|| {
-            while let (Some(stdin), false) = (&mut stdin, ready.load(SeqCst)) {
-                if check().is_err() {
-                    let _ = stdin.write_all(b"cancel\n");
-                    break;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-        });
-        let result = read_result(BufReader::new(stdout), report);
-        ready.store(true, SeqCst);
-        result
-    });
-    let status = child.wait()?;
-    let errors = errors.join().unwrap_or_default();
-    if cancel && !status.success() {
-        check()?;
-    }
+    let output = child.wait_with_output()?;
     ensure!(
-        status.success(),
+        output.status.success(),
         "{}",
-        String::from_utf8_lossy(&errors).trim()
+        String::from_utf8_lossy(&output.stderr).trim()
     );
-    Ok(serde_json::from_str(&result?)?)
-}
-/// The cancelled command has stopped at once and left its folder. A lock allows only one installation at a time.
-fn discard_analyzer(root: &str) {
-    let folder = Path::new(root).join(".metadata/BetterTools/tmp");
-    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
-        if item
-            .file_name()
-            .to_string_lossy()
-            .starts_with("bsl-install-")
-        {
-            let _ = fs::remove_dir_all(item.path());
-        }
-    }
+    // Progress comes as separate JSON lines before the result.
+    let text = String::from_utf8(output.stdout)?;
+    let result = text
+        .lines()
+        .filter(|line| !line.starts_with("{\"progress\""));
+    Ok(serde_json::from_str(&result.collect::<String>())?)
 }
 
 /// Without curl Python still downloads, but not through a proxy that the user has entered.
 /// Windows needs curl only for SOCKS.
-/// The second argument is a folder with packages, it needs no download.
+/// The second argument is a folder with packages, it needs no download. For the analyzer it is a workspace.
 pub fn download(
     args: &[&str],
     input: &Value,
     native: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
-    let online = args.get(1).is_none_or(|folder| folder.is_empty());
+    let analyzer = args.first() == Some(&"analyzer");
+    let online = analyzer || args.get(1).is_none_or(|folder| folder.is_empty());
     if cfg!(not(windows)) && online && curl::find().is_none() && helper_python().is_ok() {
-        return helper("starter/packages.py", args, input, &|_| ());
+        let script = if analyzer { "workspace" } else { "packages" };
+        return helper(&format!("starter/{script}.py"), args, input);
     }
     native()
 }
@@ -380,7 +307,6 @@ impl App {
     }
     pub fn run(&mut self, action: &str, d: &Value, report: &dyn Fn(Value)) -> Result<Value> {
         let path = Path::new(text(&d["path"]));
-        let root = text(&d["path"]);
         let version = text(&d["ideVersion"]);
         let name = text(&d["name"]).trim();
         let session = json!({"session":self.password});
@@ -526,17 +452,14 @@ impl App {
                         return Ok(json!({"settings":settings}));
                     }
                     "analyzer" => {
-                        let args = ["analyzer", root];
-                        let status = helper("starter/workspace.py", &args, &Value::Null, report)?;
+                        let status = analyzer::status(&self.cat.home, path)?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "analyzerInstall" => {
-                        let args = ["analyzer", root, "--install", "--cancel"];
-                        let result = helper("starter/workspace.py", &args, &session, report);
-                        if result.as_ref().is_err_and(|e| e.is::<Cancelled>()) {
-                            discard_analyzer(root);
-                        }
-                        let status = result?;
+                        let args = ["analyzer", text(&d["path"]), "--install"];
+                        let status = download(&args, &session, || {
+                            analyzer::install(&self.cat.home, path, &self.password, report)
+                        })?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {
@@ -608,7 +531,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::download::CANCELLED;
     #[test]
     fn fallback() {
         let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
@@ -650,6 +572,8 @@ mod tests {
         assert_eq!(local["info"]["releases"], json!([]));
         let error = run("uninstall", json!({"version":"1.2.3"})).unwrap_err();
         assert!(error.to_string().contains("не установлена"), "{error}");
+        let status = run("analyzer", json!({"path":root})).unwrap();
+        assert!(status["analyzer"]["state"].is_string());
         run("remove", json!({"path":root})).unwrap();
         assert!(App::new(home).unwrap().cat.entries.is_empty());
     }
@@ -762,100 +686,6 @@ mod tests {
         assert_eq!(root.to_str().unwrap().chars().count(), 256);
         assert_eq!(directory(&root).unwrap(), root);
     }
-    /// The real command of the starter. Only the file and its server are replaced.
-    const ANALYZER: &str = r#"
-import os, sys, time
-from hashlib import sha256
-from io import BytesIO
-sys.path[:0] = [REPO + "/ZCode/packages/desktop/one-c", REPO]
-os.environ.update(ZCODE_DATA_BASE_DIR=HOME + "/profile", ONEC_NO_LSP="", ONEC_BSL_ANALYZER="")
-import bsl_install, proxy
-from starter import workspace
-data = b"analyzer" * 200_000
-class Reply(BytesIO):
-    status, url = 200, "https://example.org/file"
-    def read(self, size=-1):
-        if SLOW:
-            time.sleep(0.1)
-            size = 1000
-        return super().read(size)
-bsl_install.current_asset = lambda: bsl_install.Asset("test-x64", len(data), sha256(data).hexdigest())
-bsl_install.urlopen = lambda *args, **options: Reply(data)
-proxy.receive(sys.argv)
-workspace.main()
-"#;
-    #[test]
-    fn analyzer_cancel_and_retry() {
-        let folder = tempfile::tempdir().unwrap();
-        let home = dunce::canonicalize(folder.path()).unwrap();
-        let (scripts, root) = (home.join("app/starter"), home.join("Область"));
-        fs::create_dir_all(&scripts).unwrap();
-        fs::create_dir(&root).unwrap();
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let repo = dunce::canonicalize(repo).unwrap();
-        let mut app = App::new(home.clone()).unwrap();
-        app.cat.add(&root, "").unwrap();
-        let temporary = || {
-            let items = fs::read_dir(root.join(".metadata/BetterTools/tmp")).unwrap();
-            items.count()
-        };
-        env::set_var("BT_TEST_APP", home.join("app"));
-        let mut install = |slow: bool| {
-            let values = format!(
-                "REPO, HOME, SLOW = {}, {}, {}",
-                json!(repo),
-                json!(home),
-                slow as u8
-            );
-            fs::write(scripts.join("workspace.py"), values + ANALYZER).unwrap();
-            CANCELLED.store(false, SeqCst);
-            app.run("analyzerInstall", &json!({"path":root}), &|event| {
-                if slow && event["progress"]["done"].as_u64() > Some(0) {
-                    assert_eq!(temporary(), 1);
-                    CANCELLED.store(true, SeqCst);
-                }
-            })
-        };
-        let error = install(true).unwrap_err();
-        assert!(error.is::<Cancelled>(), "{error:#}");
-        assert_eq!(temporary(), 0);
-        let result = install(false);
-        env::remove_var("BT_TEST_APP");
-        assert_eq!(result.unwrap()["analyzer"]["state"], "installed");
-        assert_eq!(temporary(), 0);
-    }
-    #[test]
-    fn cancelled_analyzer_leaves_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join(".metadata/BetterTools/tmp");
-        for name in ["bsl-install-ab", "other"] {
-            fs::create_dir_all(folder.join(name)).unwrap();
-            fs::write(folder.join(name).join("part"), "").unwrap();
-        }
-        discard_analyzer(root.path().to_str().unwrap());
-        assert!(!folder.join("bsl-install-ab").exists());
-        assert!(folder.join("other/part").exists());
-    }
-    #[test]
-    fn progress_and_result() {
-        let seen = std::cell::RefCell::new(vec![]);
-        let output = "{\"progress\": {\"percent\": 1}}\r\n{\"progress\": {\"percent\": 2}}\n{\n  \"port\": 3\n}\n";
-        let result = read_result(output.as_bytes(), &|v| seen.borrow_mut().push(v)).unwrap();
-        assert_eq!(result, "{  \"port\": 3}");
-        assert_eq!(seen.borrow().len(), 1);
-        // The window gets every stage and its end, the rest is too often.
-        let output = [("a", 1), ("a", 2), ("b", 3), ("b", 4), ("b", 100)]
-            .map(|(step, percent)| json!({"progress":{"step":step,"percent":percent}}).to_string());
-        seen.borrow_mut().clear();
-        read_result(output.join("\n").as_bytes(), &|v| seen.borrow_mut().push(v)).unwrap();
-        let percents = seen
-            .borrow()
-            .iter()
-            .map(|v| v["progress"]["percent"].clone())
-            .collect::<Vec<_>>();
-        assert_eq!(percents, [1, 3, 100]);
-    }
-
     #[cfg(unix)]
     mod unix {
         use super::super::*;
