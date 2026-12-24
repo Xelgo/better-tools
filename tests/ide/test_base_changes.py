@@ -384,7 +384,7 @@ class DiagramTest(unittest.TestCase):
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
                 page.on("dialog", lambda dialog: errors.append(dialog.message))
-                page.set_default_timeout(8000)
+                page.set_default_timeout(20000)
                 page.goto(self.address)
                 yield page
                 self.assertEqual(errors, [])

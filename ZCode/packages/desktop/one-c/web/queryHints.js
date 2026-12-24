@@ -66,6 +66,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     }
   }
   // A mirrored line accounts for wrapped expressions, tabs and the editor's scroll offset.
+  // Returns whether the caret is in view.
   function position(node) {
     const rect = node.getBoundingClientRect(),
       style = getComputedStyle(node);
@@ -88,10 +89,8 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     mirror.append(node.value.slice(0, node.selectionStart), marker);
     document.body.append(mirror);
     const x = rect.left + marker.offsetLeft - node.scrollLeft;
-    const y = Math.max(
-      rect.top,
-      Math.min(rect.bottom, rect.top + marker.offsetTop - node.scrollTop),
-    );
+    const line = rect.top + marker.offsetTop - node.scrollTop;
+    const y = Math.max(rect.top, Math.min(rect.bottom, line));
     const below = y + marker.offsetHeight + 6;
     mirror.remove();
     const above = innerHeight - below < popup.offsetHeight + 8 && y > innerHeight - below;
@@ -101,6 +100,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     if (list.offsetHeight > free) list.style.maxHeight = Math.max(50, free) + "px";
     popup.style.left = Math.max(8, Math.min(x, innerWidth - popup.offsetWidth - 8)) + "px";
     popup.style.top = Math.max(8, above ? y - popup.offsetHeight - 6 : below) + "px";
+    return line >= rect.top && line < rect.bottom && x >= rect.left && x <= rect.right;
   }
   function render(request, error, category = "Все") {
     const { node, result } = request;
@@ -251,7 +251,10 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     dialog.addEventListener(
       "scroll",
       (e) => {
-        if (current && !popup.contains(e.target)) close();
+        if (!current || popup.contains(e.target)) return;
+        // Typing can scroll the field, and this event comes after the list is on the screen.
+        if (e.target === current.node && (!choices || position(current.node))) return;
+        close();
       },
       true,
     );

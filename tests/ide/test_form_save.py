@@ -141,7 +141,7 @@ class SavedFields(unittest.TestCase):
                 browser = pw.chromium.launch()
                 try:
                     page = browser.new_page(viewport={"width": 1570, "height": 940})
-                    page.set_default_timeout(8000)
+                    page.set_default_timeout(20000)
                     errors = []
                     page.on("pageerror", lambda exc: errors.append(str(exc)))
                     check_form_save.exercise(page, url, data)

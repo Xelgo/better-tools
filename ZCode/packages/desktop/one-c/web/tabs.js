@@ -25,7 +25,8 @@ window.createTabBar = function createTabBar(closeOwners) {
       reason?.name === "Canceled" &&
       reason.message === "Canceled" &&
       reason.stack?.includes("/vendor/monaco-editor/") &&
-      reason.stack.includes(".dispose (")
+      // Returning to a tab cancels the task as well.
+      /\.(dispose|restoreViewState) \(/.test(reason.stack)
     ) event.preventDefault();
   });
   const buttonAt = (t) => [...strip.querySelectorAll(".tab")].find((b) => b.doc === t);

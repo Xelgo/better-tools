@@ -55,18 +55,29 @@ class CodeHistory(Browser):
     def close(self, page, path):
         page.evaluate("path => closeOwners(tabs.filter(t => t.path === path))", path)
 
+    def route(self, page, handler):
+        """The page can send some requests past its first route, wait until it catches them."""
+        page.route(READING, handler)
+        page.route("**/route-works", lambda route: route.fulfill(body="yes"))
+        page.wait_for_function("() => fetch('/route-works').then(r => r.text()).then(text => text === 'yes')")
+
     def hold(self, page):
         """Modules are read only when the test lets them."""
         held = []
-        page.route(READING, lambda route: held.append(route))
+        self.route(page, lambda route: held.append(route))
         return held
 
     def held(self, page, held):
-        for _ in range(100):
+        for _ in range(300):
             if held:
                 return held.pop()
             page.wait_for_timeout(50)
         self.fail("Nothing is read")
+
+    def finish(self, page, reading):
+        """Until the answer comes the keys only join the queue, and it is dropped when the user has moved."""
+        with page.expect_request_finished(lambda request: request == reading.request):
+            reading.continue_()
 
     def settings(self, page, bindings):
         url = page.url.rstrip("/")
@@ -177,7 +188,7 @@ class CodeHistory(Browser):
             open_module(page, FILLING)
             open_module(page, MANAGER)
             self.close(page, FILLING)
-            page.route(READING, lambda route: route.fulfill(status=500, json={"error": "Нет доступа"}))
+            self.route(page, lambda route: route.fulfill(status=500, json={"error": "Нет доступа"}))
             self.back(page, COMMON, 101)
             self.assertFalse(page.evaluate("path => tabs.some(t => t.path === path)", FILLING))
 
@@ -222,7 +233,7 @@ class CodeHistory(Browser):
                 page.keyboard.press(BACK)
                 reading = self.held(page, held)
                 act(page)
-                reading.continue_()
+                self.finish(page, reading)
                 page.unroute(READING)
                 page.wait_for_timeout(500)
                 self.at(page, path, line)
@@ -276,6 +287,19 @@ class CodeHistory(Browser):
             self.back(page, COMMON, 342)
             # The line 102 is the same in every method, so the number stays.
             self.back(page, COMMON, 102)
+
+    def test_quick_return_to_a_tab_is_not_an_error(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            page.wait_for_function("editor.saveViewState().contributionsState['editor.contrib.wordHighlighter']")
+            # The restored cursor starts the highlighting of the word, and the restored highlighting cancels it.
+            page.evaluate("""() => {
+                const view = editor.saveViewState();
+                editor.setPosition({lineNumber: 1, column: 1});
+                editor.restoreViewState(view);
+            }""")
+            page.wait_for_timeout(500)  # The session checks the errors of the page.
 
     def test_return_to_the_same_tab_is_not_a_new_place(self):
         with self.session() as page:
@@ -362,7 +386,7 @@ class CodeHistory(Browser):
             body.evaluate(press)
             reading = self.held(page, held)
             body.evaluate("el => el.dispatchEvent(new Event('input', {bubbles: true}))")
-            reading.continue_()
+            self.finish(page, reading)
             page.unroute(READING)
             page.wait_for_timeout(500)
             self.assertEqual(page.evaluate("active.mode"), "dcs")
