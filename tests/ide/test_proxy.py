@@ -956,7 +956,7 @@ Path(sys.argv[sys.argv.index("/log") + 1]).write_text("journal")
 if plan["works"]:
     target = Path(plan["works"])
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy({str(ready)!r}, target)
+    shutil.copy(Path({str(ready)!r}).with_name(target.name), target)
 sys.exit(plan["code"])
 """).read_bytes()
         self.url = "/ftp/python/9.9.9/python-9.9.9-amd64.exe"
@@ -975,7 +975,9 @@ sys.exit(plan["code"])
 
     @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
     def test_python_setup(self):
-        folder = self.root / "one-c/python-setup"
+        temp = Path(os.environ["LOCALAPPDATA"]) / "Temp"
+        folders = lambda: set(temp.glob("better-tools-python-*"))
+        before = folders()
         with self.python_installer() as data:
             state = self.starter("python", str(self.root))
             self.assertEqual(state["install"], dict(version="9.9.9", size=len(data)))
@@ -987,36 +989,42 @@ sys.exit(plan["code"])
                 with self.subTest(error), self.assertRaisesRegex(StarterError, f"(?s){error}.*вручную"):
                     self.install_python(works=self.launcher)
                 self.assertFalse(self.options.exists())
-                self.assertFalse(folder.exists())
+                self.assertEqual(folders(), before)
             GitHub.answers[self.url] = (200, {}, data)
             for code, error in ((1602, "отменена"), (0x80070642 - 2 ** 32, "отменена"), (1625, "администратор"),
                                 (1618, "другую программу"), (3010, "перезагрузите"), (0, "Python установлен, но")):
                 with self.subTest(code), self.assertRaisesRegex(StarterError, error):
                     self.install_python(code)
+            self.assertEqual(folders(), before)
             with self.assertRaisesRegex(StarterError, "ошибкой 1603.*install.log"):
                 self.install_python(1603)
+            # The profile of the starter can be in a shared folder, the installer never is.
+            folder, = folders() - before
+            self.addCleanup(shutil.rmtree, folder)
+            before.add(folder)
             self.assertEqual([p.name for p in folder.iterdir()], ["install.log"])
             for code in (0, 3010):
                 state = self.install_python(code, self.launcher)
                 self.assertEqual((state["state"], state["status"]), ("installed", "3.14.1"))
-                self.assertFalse(folder.exists())
+                self.assertEqual(folders(), before)
                 options = json.loads(self.options.read_text())
-                self.assertLessEqual({"/passive", "InstallAllUsers=0", "InstallLauncherAllUsers=0", "AssociateFiles=0",
+                self.assertLessEqual({"/passive", "/norestart", "InstallAllUsers=0", "InstallLauncherAllUsers=0", "AssociateFiles=0",
                                       "PrependPath=0", "Include_launcher=1"}, set(options))
                 self.launcher.unlink()
 
     @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
     def test_python_setup_beside_another(self):
         with self.python_installer():
-            old = contract.fake_python(self.root / "old/py.exe", (3, 10, 1))
-            os.environ["PATH"] += f";{old.parent}"
-            with patch.dict(os.environ, PY_PYTHON="3.10"):
-                self.assertNotIn("install", self.starter("python", str(self.root)))
-                with self.assertRaisesRegex(StarterError, "переменная PY_PYTHON"):
-                    self.install_python(works=old)
-            self.assertEqual(self.starter("python", str(self.root))["status"], "Найден Python 3.10.1, нужен 3.11 или новее.")
-            self.assertEqual(self.install_python(works=old)["status"], "3.14.1")
-            self.assertIn("Include_launcher=0", json.loads(self.options.read_text()))
+            # The same `py` stays, the installer only adds a version for it.
+            contract.old_launcher(self.root / "ready/py.exe", "3.9.13", "3.14.1", default="3.9")
+            for default in ("", "3.9"):
+                with self.subTest(default):
+                    old = contract.old_launcher(self.root / "old/py.exe", "3.9.13", default=default)
+                    os.environ["PATH"] = f"{os.path.expandvars('%SystemRoot%')}\\System32;{old.parent}"
+                    state = self.starter("python", str(self.root))
+                    self.assertEqual(state["status"], "Найден Python 3.9.13, нужен 3.11 или новее.")
+                    self.assertEqual(self.install_python(works=old.with_suffix(".json"))["status"], "3.14.1")
+                    self.assertIn("Include_launcher=0", json.loads(self.options.read_text()))
             # A suitable Python stays without questions.
             GitHub.requests.clear()
             self.assertEqual(self.install_python()["status"], "3.14.1")

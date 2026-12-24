@@ -114,19 +114,20 @@ fn base() -> Result<PathBuf> {
     })
 }
 
-fn helper_python() -> Result<&'static Path> {
-    static FOUND: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(file) = FOUND.get() {
-        return Ok(file);
+fn helper_python() -> Result<&'static python::Python> {
+    static FOUND: OnceLock<python::Python> = OnceLock::new();
+    if let Some(python) = FOUND.get() {
+        return Ok(python);
     }
-    let file = python::find(&base()?)?.program;
-    Ok(FOUND.get_or_init(|| file))
+    let python = python::find(&base()?)?;
+    Ok(FOUND.get_or_init(|| python))
 }
 
 /// `input` goes through stdin: other programs can see the arguments of a process.
 fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
-    let (base, program) = (base()?, helper_python()?);
-    let mut child = python::command(program)
+    let (base, python) = (base()?, helper_python()?);
+    let mut child = python
+        .command()
         .args(["-I", "-B", "-X", "utf8"])
         .arg(base.join(script))
         .args(args)
@@ -292,7 +293,7 @@ impl App {
             self.cat.home.join("windows").join(&id[..24]),
         );
         // The IDE needs Python. Say that it is missing before the IDE starts.
-        python::find(dir)?;
+        python::select(&mut command, python::find(dir)?.line);
         #[cfg(not(windows))]
         start_ide(
             &mut command,

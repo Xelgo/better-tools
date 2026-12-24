@@ -441,9 +441,11 @@ class Dialog(unittest.TestCase):
         expect(page.locator("#pythonPercent")).to_have_js_property("value", 33)
         expect(page.locator("#progress")).to_be_empty()
         self.screenshot("python-progress.png")
-        page.keyboard.press("Escape")
+        for _ in range(4):
+            page.keyboard.press("Escape")
         expect(dialog).to_be_visible()
         page.click("#pythonCancel")
+        expect(page.locator("#pythonStep")).to_have_text("Отменяем…")
         self.reply(self.request("cancel"))
         self.reply(number, error="Скачивание отменено.")
         expect(dialog.locator(".error")).to_have_text("Скачивание отменено.")
