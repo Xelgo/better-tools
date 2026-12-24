@@ -60,7 +60,7 @@ window.platformMenu = (e, app, helpers) => {
     ["Запустить Конфигуратор", "panels-top-left", () => launch(app, "designer"), busy()],
     null,
     ["Обновить", "database", () => operation(app, "update", "Обновить"), busy(app),
-      appFor(key) === app ? ideSettings.key("update") : "", "wsUpdateIcon"],
+      appFor(key) === app ? ideSettings.hint("update") : "", "wsUpdateIcon"],
     cmd("Полное сравнение с базой", "git-compare", "compare"),
     cmd("Полное обновление из проекта", "database", "full"),
     cmd("Обновить расширение…", projectNode("extension"), "extension", !data.projects.some((p) => linkedExtension(p, key))),
