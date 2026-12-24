@@ -453,7 +453,7 @@ window.queryModel = (() => {
       // Blank text before the query keeps the line and column of an error.
       const tree = parse(text.slice(0, start).replace(/[^\r\n]/g, " ") + part.source);
       const stmt = convert(tree, sources(batch, null, inventory));
-      // tree follows the edits, opened and origin stay as read.
+      // tree and text follow the edits, opened and origin stay as read. An edit with a mistake has no tree.
       batch.push(Object.assign(stmt, part, { head: !batch.length, origin: part.source, tree, opened: tree, initial: format(stmt[0], stmt.slice(1)) }));
     }
     batch.rest = rest;
@@ -605,6 +605,7 @@ window.queryModel = (() => {
     // The place of an error is counted from this query, not from the shown text.
     const explain = (err) => (stmt.notice ||= known(err).message.replace(/, строка \d+, колонка \d+/, ""));
     let text = sql;
+    stmt.tree = null;
     try {
       // The text of the model without its comments is kept when the core cannot lay it out exactly.
       const typed = core.tokenizeSdbl(sql).filter((t) => t.type === "Comment");
@@ -643,6 +644,7 @@ window.queryModel = (() => {
       const changed = !stmt.source || stmt.initial !== sql;
       if (!changed) stmt.tree = stmt.opened;
       const text = changed ? rewrite(stmt, sql).trimEnd() : stmt.source;
+      stmt.text = text;
       // A new query and the former first one had no separator before them.
       if (i) add(";" + (stmt.lead === undefined || stmt.head ? "\n\n" : ""));
       result += (!i === !!stmt.head ? lead : lead.trimStart()) + text + tail;

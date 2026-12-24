@@ -388,6 +388,19 @@ window.createQueryPages = (ctx, ui) => {
         if (add) preview();
       },
     );
+    paintScheme();
+  }
+  function paintScheme() {
+    const area = $("queryBatch").querySelector(".qscheme") || el("div", "qscheme");
+    $("queryBatch").append(area);
+    const statements = ctx.batch.map((s) => ({ tree: s.tree?.queries[0], text: s.text || "" }));
+    window.queryBatch.draw(area, statements, ui, {
+      current: ctx.batch.indexOf(ctx.stmt),
+      open: (i) => {
+        activate(ctx.batch[i], ctx.batch[i][0], "sources");
+        $("queryTabs").querySelector('[aria-pressed="true"]').focus();
+      },
+    });
   }
   function paintUnion() {
     const host = $("queryUnion"),
@@ -722,6 +735,7 @@ window.createQueryPages = (ctx, ui) => {
     paintIndex,
     paintReport,
     paintBatch,
+    paintScheme,
     paintRail,
     paintCriteria,
     operands,

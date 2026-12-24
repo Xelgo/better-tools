@@ -146,6 +146,7 @@ window.queryEditor = (() => {
     paintIndex,
     paintReport,
     paintBatch,
+    paintScheme,
     paintRail,
     paintCriteria,
   } = views;
@@ -273,6 +274,26 @@ window.queryEditor = (() => {
     );
     return row;
   }
+  // The pages are closed while the text is edited, the diagram stays available.
+  function showScheme() {
+    const area = $("querySchemeArea"), dialog = $("querySchemeDialog"), field = $("queryText");
+    let list;
+    try {
+      list = window.queryBatch.read(field.value);
+    } catch (err) {
+      return message("Схему не построить. " + err.message.replace(/[«»]/g, '"'));
+    }
+    if (!list.length) return message("В тексте нет запроса.");
+    dialog.showModal();
+    const at = list.findLastIndex((item) => item.start <= field.selectionStart);
+    window.queryBatch.draw(area, list, ui, {
+      current: Math.max(at, 0),
+      open: (i) => {
+        dialog.close();
+        reveal(list[i].start, list[i].start + list[i].text.length);
+      },
+    });
+  }
   function verify() {
     findErrors().catch((err) => message(err.message));
   }
@@ -303,10 +324,11 @@ window.queryEditor = (() => {
     message(problem || batch.find((s) => s.notice)?.notice.replace(/[«»]/g, '"') || "");
     $("queryApply").disabled = !!problem;
     original = false;
+    if (page === "batch") paintScheme();
   }
   function textMode(on) {
     manual = on;
-    $("queryParse").hidden = !on;
+    $("queryParse").hidden = $("queryScheme").hidden = !on;
     $("queryWorkspace").inert = $("queryTabs").inert = $("queryBranches").inert = on;
     dialog.classList.toggle("expanded", on);
     if (on) {
@@ -516,6 +538,9 @@ window.queryEditor = (() => {
         empty(
           'Кнопка "Форматировать" меняет только отступы и переносы строк. Кнопка "Проверить" находит ошибки. Нажмите на ошибку, чтобы увидеть её место. Исправление показано до того, как вы его примете.',
         ),
+        empty(
+          'На вкладке "Пакет запросов" показана схема: какой запрос создаёт временную таблицу и где она нужна. Нажмите на блок, чтобы открыть запрос. Кнопка "Поля" показывает, откуда берётся каждое поле.',
+        ),
         empty("Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». " +
           (target.project ? "Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. " :
             "Ctrl+Enter применяет изменения в черновике. ") +
@@ -564,6 +589,9 @@ window.queryEditor = (() => {
     };
     $("queryFormat").onclick = formatText;
     $("queryVerify").onclick = verify;
+    $("queryScheme").onclick = showScheme;
+    $("querySchemeClose").onclick = () => $("querySchemeDialog").close();
+    $("querySchemeDialog").onkeydown = (e) => e.stopPropagation();
     $("queryRevert").onclick = () => {
       $("queryText").focus();
       document.execCommand("undo");
