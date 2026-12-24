@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from form_resources import picture_paths, safe_file, valid_form
+from incoming import SINGLE_XML
 from merge_support import RULES, edited_delivery
 from metadata import xml
 from module_slots import ROOT_MODULES, SLOTS
@@ -17,6 +19,16 @@ from object_kinds import LABELS, object_path, plural
 from reader_core import core
 from storage import checked
 from templates import RESOURCE as TEMPLATE_RESOURCE
+
+FOLDERS = {plural(kind): kind for kind in LABELS}
+# Parts of an object that live only in the XML of their owner.
+EMBEDDED = {"Attribute", "TabularSection", "Dimension", "Resource", "EnumValue", "Command", "Column", "AddressingAttribute",
+            "AccountingFlag", "ExtDimensionAccountingFlag", "URLTemplate", "Method", "Operation", "Parameter"}
+# Files with a version of their own in ConfigDumpInfo.xml. Pages and pictures lie next to the first three.
+COMPANIONS = {"Help", "Picture", "Template"}
+RESOURCES = SINGLE_XML | COMPANIONS | {"CommandModule", "Package", "HomePageWorkArea", "MainSectionCommandInterface",
+                                       "ClientApplicationInterface"}
+COMPANION = re.compile(r"(.+/Ext/(?:" + "|".join(sorted(COMPANIONS)) + r"))(?:\.\w+|(/).+)")
 
 
 def read_xml(root, rel):
@@ -39,6 +51,7 @@ class PartialPlan:
     added: dict[str, str]
     new_modules: set[str] = field(default_factory=set)
     dependencies: set[str] = field(default_factory=set)
+    new_resources: set[str] = field(default_factory=set)
 
 
 def module_descriptor(rel):
@@ -49,6 +62,22 @@ def module_descriptor(rel):
     if any(kind in LABELS and plural(kind) == folder and filename[:-4] in slots
            for kind, slots in SLOTS.items()):
         return f"{folder}/{name}.xml"
+
+
+def record_name(rel, configuration):
+    """Name of the ConfigDumpInfo.xml record that holds the version of this file."""
+    if rel == "Configuration.xml":
+        return configuration
+    parts = rel.split("/")
+    names = []
+    while len(parts) > 1 and parts[0] in FOLDERS:
+        names += FOLDERS[parts[0]], parts[1].removesuffix(".xml")
+        parts = parts[2:]
+    if len(parts) > 1 and parts[0] == "Ext":
+        names = (names or [configuration]) + [parts[1].partition(".")[0]]
+    elif parts:
+        return ""
+    return ".".join(names)
 
 
 def template_groups(paths, current):
@@ -86,9 +115,14 @@ def module_plan(previous, current):
         owner = "Configuration.xml" if rel in ROOT_MODULES else module_descriptor(rel)
         if not owner or owner not in previous or previous[owner] != current[owner]:
             return None
-    if len(subprocess.list2cmdline(files)) > 24000:
-        return FullPlan("список файлов превышает лимит в 24 000 символов")
     return PartialPlan(files, set(), {})
+
+
+def command_line_plan(plan):
+    """Only ibcmd takes the files as arguments, everything else reads them from a list file."""
+    if isinstance(plan, PartialPlan) and len(subprocess.list2cmdline(plan.files)) > 24000:
+        return FullPlan("список файлов превышает лимит в 24 000 символов")
+    return plan
 
 
 def version_entries(text):
@@ -117,6 +151,7 @@ class VersionIndex:
         self.configuration = None
         self.forms = {}
         self.children = {}
+        self.subsystems = {}
         root_modules = {}
         values = []
         for name, uid, version, children in version_entries(text):
@@ -135,6 +170,8 @@ class VersionIndex:
                 self.forms[f"CommonForms/{parts[1]}"] = uid
             if len(parts) == 2 and parts[0] in LABELS and parts[0] != "Configuration":
                 self.descriptors[f"{plural(parts[0])}/{parts[1]}.xml"] = uid
+            if parts[0] == "Subsystem" and len(parts) > 3 and set(parts[::2]) == {"Subsystem"}:
+                self.subsystems["/".join("Subsystems/" + part for part in parts[1::2]) + ".xml"] = uid
             if len(parts) == 3 and parts[0] == "Configuration" and parts[2] in ROOT_MODULES.values():
                 root_modules[name] = uid
             elif len(parts) == 3 and parts[2] in SLOTS.get(parts[0], ()):
@@ -162,8 +199,11 @@ class VersionIndex:
             children.keys() - other.children.get(uid, {}).keys() for uid, children in self.children.items()
         )
 
+    def described(self, rel):
+        return self.descriptors.get(rel) or self.subsystems.get(rel)
+
     def same_descriptor(self, root, rel, *, plan=None):
-        uid = self.descriptors.get(rel)
+        uid = self.described(rel)
         if not uid:
             return False
         descriptor = read_xml(root, rel)
@@ -171,7 +211,7 @@ class VersionIndex:
             return False
         obj = descriptor[0]
         name = self.rows[uid][0]
-        if name != obj.tag + "." + obj.findtext("Properties/Name", ""):
+        if name.split(".")[-2:] != [obj.tag, obj.findtext("Properties/Name", "")]:
             return False
         children = {}
         pending = [(obj, name)]
@@ -179,14 +219,14 @@ class VersionIndex:
             parent, prefix = pending.pop()
             for child in parent.findall("ChildObjects/*"):
                 if not child.get("uuid"):
-                    # Referenced forms and templates have their own descriptors.
-                    if child.tag not in ("Form", "Template") or not child.text:
+                    # Referenced forms, templates and nested subsystems have their own descriptors.
+                    if child.tag not in ("Form", "Template", "Subsystem") or not child.text:
                         return False
                     linked = f"{rel[:-4]}/{object_path(child.tag, child.text.strip())}"
                     if not checked(root / linked).is_file():
                         return False
                     if plan is not None and "Configuration.xml" in plan.files:
-                        plan.dependencies.add(linked)
+                        self.add_linked(root, linked, plan)
                     continue
                 child_id = child.get("uuid")
                 child_name = child.findtext("Properties/Name")
@@ -202,9 +242,15 @@ class VersionIndex:
         if plan is None or len(set(children.values())) != len(children):
             return False
         for _, path in children.items() ^ previous.items():
-            if not path or not path.startswith(name + ".") or path.split(".")[-2] != "Attribute":
+            if not path or not path.startswith(name + ".") or path.split(".")[-2] not in EMBEDDED:
                 return False
         return True
+
+    def add_linked(self, root, rel, plan):
+        plan.dependencies.add(rel)
+        if rel.split("/")[-2] == "Subsystems" and checked(root / rel).is_file():
+            for child in read_xml(root, rel).findall("./Subsystem/ChildObjects/Subsystem"):
+                self.add_linked(root, f"{rel[:-4]}/{object_path('Subsystem', (child.text or '').strip())}", plan)
 
     def register_new(self, root, rel, name, plan):
         descriptor = read_xml(root, rel)
@@ -241,12 +287,70 @@ class VersionIndex:
         if (self.descriptors.keys() & previous.keys()) - registered.keys():
             return None
         new = registered.keys() - previous.keys()
-        if not new or not new <= added or new & self.descriptors.keys():
+        if not new <= added or new & self.descriptors.keys():
             return None
         for rel in new:
             if not self.register_new(root, rel, registered[rel], plan):
                 return None
         return {rel[:-4] for rel in new}
+
+    def new_subsystems(self, root, added, changed, plan):
+        for rel in sorted(added):
+            prefix, _, name = rel.rpartition("/Subsystems/")
+            owner = prefix + ".xml"
+            if not prefix or "/" in name or not name.endswith(".xml"):
+                continue
+            full = record_name(owner, "")
+            if not (owner in changed and self.described(owner) or full in plan.added.values()):
+                continue
+            links = read_xml(root, owner).findall("./Subsystem/ChildObjects/Subsystem")
+            if [(link.text or "").strip() for link in links].count(name[:-4]) == 1 and self.register_new(root, rel, full + ".Subsystem." + name[:-4], plan):
+                added.discard(rel)
+
+    def expand_resources(self, root, added, changed, current, plan, by_name):
+        """Rights, help, command modules and the like do not touch the XML of their owner."""
+        selected = set()
+        groups = set()
+        configuration = self.configuration[1] if self.configuration else ""
+        for rel in sorted(added | changed):
+            name = record_name(rel, configuration)
+            owner, _, resource = name.rpartition(".")
+            if resource not in RESOURCES or rel in self.modules:
+                continue
+            match = COMPANION.fullmatch(rel)
+            if resource in COMPANIONS and not match:
+                continue
+            parts = owner.split(".")
+            command = parts.pop() if len(parts) == 4 and parts[2] == "Command" else ""
+            uid = by_name.get(".".join(parts[:2]) if command else owner)
+            if not uid:
+                continue
+            if name in by_name:
+                plan.existing.add(by_name[name])
+            else:
+                # 1С не выгружает пустые ресурсы, поэтому у первого содержимого ещё нет своей версии.
+                path = object_path(*parts[:2])
+                if path not in changed and not self.same_descriptor(root, path):
+                    continue
+                commands = read_xml(root, path).findall("./*/ChildObjects/Command")
+                if command and command not in [item.findtext("Properties/Name") for item in commands]:
+                    continue
+                plan.new_resources.add(name)
+            plan.existing.add(uid)
+            selected.add(rel)
+            if match:
+                groups.add(match[1])
+        added.difference_update(selected)
+        changed.difference_update(selected)
+        if groups:
+            files = {rel: match for rel in current if (match := COMPANION.fullmatch(rel)) and match[1] in groups}
+            # Страницы и картинки 1С читает вместе с основным файлом, в списке загрузки их быть не должно.
+            plan.dependencies.update(rel for rel, match in files.items() if match[2])
+            main = {rel: match[1] for rel, match in files.items() if not match[2]}
+            if lost := groups - set(main.values()):
+                return FullPlan("нет основного файла " + min(lost))
+            selected.update(main)
+        return selected
 
     def new_forms(self, root, pending, changed, plan):
         forms = set()
@@ -347,9 +451,7 @@ class VersionIndex:
         plan = PartialPlan([], set(), {})
         if not added and not changed:
             return plan
-        by_name = {}
-        if self.forms or any("/Templates/" in rel for rel in added | changed):
-            by_name = {name: uid for uid, (name, _) in self.rows.items()}
+        by_name = {name: uid for uid, (name, _) in self.rows.items()}
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
@@ -378,18 +480,20 @@ class VersionIndex:
                     return FullPlan("в индексе базы нет версии модуля " + rel)
             added -= roots
             changed -= roots
-        if added and "Configuration.xml" in changed:
+        if "Configuration.xml" in changed:
             folders = self.new_objects(root, previous, added, plan)
-            if not folders:
-                return FullPlan("не удалось подтвердить регистрацию новых объектов в Configuration.xml")
+            if folders is None:
+                return FullPlan("не удалось подтвердить состав объектов в Configuration.xml")
             changed.remove("Configuration.xml")
             added = {rel for rel in added if "/".join(rel.split("/")[:2]).removesuffix(".xml") not in folders}
         templates = self.expand_templates(root, added, changed, current, plan, by_name)
         if isinstance(templates, FullPlan):
             return templates
-        plan.files = sorted(selected | templates)
-        if len(subprocess.list2cmdline(plan.files)) > 24000:
-            return FullPlan("список файлов превышает лимит в 24 000 символов")
+        self.new_subsystems(root, added, changed, plan)
+        resources = self.expand_resources(root, added, changed, current, plan, by_name)
+        if isinstance(resources, FullPlan):
+            return resources
+        plan.files = sorted((selected | templates | resources) - plan.dependencies)
         # 1С 不导出空模块。首次写入代码时按已有对象的描述和允许的模块类型确认归属。
         for rel in sorted(added):
             owner = module_descriptor(rel)
@@ -409,8 +513,8 @@ class VersionIndex:
                 if owner in self.descriptors:
                     plan.existing.add(self.descriptors[owner])
             elif self.same_descriptor(root, rel, plan=plan):
-                plan.existing.add(self.descriptors[rel])
-            elif rel in self.descriptors:
+                plan.existing.add(self.described(rel))
+            elif self.described(rel):
                 return FullPlan("изменено имя, UUID или состав объекта " + rel)
             else:
                 return FullPlan("частичная загрузка не поддерживается для " + rel)
@@ -427,19 +531,22 @@ class VersionIndex:
         for uid, name in plan.added.items():
             if result.rows.get(uid, (None,))[0] != name:
                 raise ValueError("Платформа не подтвердила добавление объекта · " + name)
+        names = {name for name, _ in result.rows.values()} if plan.new_resources else set()
+        for name in sorted(plan.new_resources - names):
+            raise ValueError("Платформа не подтвердила загрузку · " + name)
         added = set(plan.added.values())
+        linked = {record_name(rel, "") for rel in plan.dependencies} if "Configuration.xml" in plan.files else set()
         for key in self.differences(result) - new_ids:
             if key in result.rows:
                 name = result.rows[key][0]
                 if key in self.rows and self.rows[key][0] == name:
                     if key in plan.existing:
                         continue
-                    # 连同配置根导入时，平台也会重新生成所附表单和模板描述的版本。
-                    parts = name.split(".")
-                    if (RULES in plan.files and len(parts) == 4 and parts[2] in ("Form", "Template")
-                            and object_path(*parts[:2])[:-4] + "/" + object_path(*parts[2:]) in plan.dependencies):
+                    # 连同配置根导入时，平台也会重新生成所附表单、模板和下级子系统描述的版本。
+                    if name in linked:
                         continue
-                if key not in self.rows and (key in plan.added or name.rpartition(".")[0] in added
+                if key not in self.rows and (key in plan.added or name in plan.new_resources
+                                             or name.rpartition(".")[0] in added
                                              or ".".join(name.split(".")[:2]) in added):
                     continue
             raise ValueError("Во время частичной загрузки в базе изменились другие объекты. Повторите сравнение.")
