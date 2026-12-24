@@ -239,8 +239,9 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #pythonNote { margin: 0 0 8px; }
 #analyzer { margin-top: 8px; }
 #analyzerNote { white-space: pre-line; }
-#progress { color: #135ca7; }
-#percent { width: 100%; margin-top: 6px; accent-color: var(--accent); }
+#pythonStep:empty { display: none; }
+#progress, #pythonStep { color: #135ca7; }
+#percent, #pythonPercent { width: 100%; margin-top: 6px; accent-color: var(--accent); }
 #versions .actions { margin-top: 12px; }
 #versions button { font-size: 13px; }
 #versions[aria-busy=true] { cursor: progress; }

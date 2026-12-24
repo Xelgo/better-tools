@@ -393,11 +393,11 @@ fn system() -> (String, String) {
 }
 
 /// The list of Windows or macOS for curl, which knows only the ends of names. In these systems a name without `*`
-/// is one computer, so leave out a name that would take the hosts of GitHub below it too.
+/// is one computer, so leave out a name that would take the hosts of GitHub and python.org below it too.
 pub fn exceptions(list: &str) -> String {
     let above = |name: &str| {
         let end = format!(".{}", name.to_lowercase());
-        ["api.github.com", ".githubusercontent.com"]
+        ["api.github.com", ".githubusercontent.com", "www.python.org"]
             .iter()
             .any(|host| host.ends_with(&end))
     };
@@ -551,6 +551,7 @@ mod tests {
             ("*.github.com *github.com", ".github.com,github.com"),
             ("GitHub.com;com\ngithubusercontent.com;hub.com", "hub.com"),
             ("api.github.com", "api.github.com"),
+            ("python.org;www.python.org", "www.python.org"),
         ] {
             assert_eq!(exceptions(list), wanted, "{list}");
         }

@@ -219,7 +219,7 @@ class Proxies(unittest.TestCase):
         folder = Path(cls.enterClassContext(TemporaryDirectory())).resolve()
         cls.certificate = folder / "certificate.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                        "-subj", "/CN=api.github.com", "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com",
+                        "-subj", "/CN=api.github.com", "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com,DNS:www.python.org",
                         "-keyout", folder / "key.pem", "-out", cls.certificate], check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cls.certificate, folder / "key.pem")
@@ -940,6 +940,119 @@ class NativeProxies(Proxies):
                 self.assertEqual((proxy.load().get("secret"), proxy.load()["session"]), ("QlQx" if kept else None, True))
         # After a restart the starter asks for the password although the IDE may read its own one.
         self.assertTrue(self.show()["reenter"])
+
+
+    @contextmanager
+    def python_installer(self):
+        """A fake installer behind the address of the official one. It writes its options and does what `plan` says."""
+        ready = contract.fake_python(self.root / "ready/py.exe", (3, 14, 1))
+        self.plan, self.options = self.root / "plan.json", self.root / "options.json"
+        self.launcher = self.root / "Local/Programs/Python/Launcher/py.exe"
+        data = contract.program(self.root / "installer.exe", f"""import json, shutil, sys
+from pathlib import Path
+options, plan = Path({str(self.options)!r}), json.loads(Path({str(self.plan)!r}).read_text())
+options.write_text(json.dumps(sys.argv[1:]))
+Path(sys.argv[sys.argv.index("/log") + 1]).write_text("journal")
+if plan["works"]:
+    target = Path(plan["works"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy({str(ready)!r}, target)
+sys.exit(plan["code"])
+""").read_bytes()
+        self.url = "/ftp/python/9.9.9/python-9.9.9-amd64.exe"
+        GitHub.answers[self.url] = (200, {}, data)
+        self.save(self.form(self.proxy()))
+        with patch.dict(os.environ, BT_TEST_PYTHON=f"9.9.9 {len(data)} {sha256(data).hexdigest()}",
+                        LOCALAPPDATA=str(self.root / "Local"), PATH=os.path.expandvars("%SystemRoot%\\System32")):
+            for name in ("PY_PYTHON", "PY_PYTHON3", "PYTHON_MANAGER_DEFAULT"):
+                os.environ.pop(name, None)
+            yield data
+
+    def install_python(self, code=0, works=""):
+        self.options.unlink(missing_ok=True)
+        self.plan.write_text(json.dumps(dict(code=code, works=str(works))))
+        return self.starter("pythonInstall", str(self.root))
+
+    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
+    def test_python_setup(self):
+        folder = self.root / "one-c/python-setup"
+        with self.python_installer() as data:
+            state = self.starter("python", str(self.root))
+            self.assertEqual(state["install"], dict(version="9.9.9", size=len(data)))
+            self.assertEqual(GitHub.requests, [])
+            for answer, error in (((200, {}, data[:-1] + b"?"), "SHA-256"), ((200, {}, data + b"?"), "SHA-256"),
+                                  ((200, {"X-Broken": 1}, data), "python.org недоступен через прокси"),
+                                  ((404, {}, b""), "HTTP 404"), ((302, {"Location": "http://www.python.org/"}, b""), "небезопасную")):
+                GitHub.answers[self.url] = answer
+                with self.subTest(error), self.assertRaisesRegex(StarterError, f"(?s){error}.*вручную"):
+                    self.install_python(works=self.launcher)
+                self.assertFalse(self.options.exists())
+                self.assertFalse(folder.exists())
+            GitHub.answers[self.url] = (200, {}, data)
+            for code, error in ((1602, "отменена"), (0x80070642 - 2 ** 32, "отменена"), (1625, "администратор"),
+                                (1618, "другую программу"), (3010, "перезагрузите"), (0, "Python установлен, но")):
+                with self.subTest(code), self.assertRaisesRegex(StarterError, error):
+                    self.install_python(code)
+            with self.assertRaisesRegex(StarterError, "ошибкой 1603.*install.log"):
+                self.install_python(1603)
+            self.assertEqual([p.name for p in folder.iterdir()], ["install.log"])
+            for code in (0, 3010):
+                state = self.install_python(code, self.launcher)
+                self.assertEqual((state["state"], state["status"]), ("installed", "3.14.1"))
+                self.assertFalse(folder.exists())
+                options = json.loads(self.options.read_text())
+                self.assertLessEqual({"/passive", "InstallAllUsers=0", "InstallLauncherAllUsers=0", "AssociateFiles=0",
+                                      "PrependPath=0", "Include_launcher=1"}, set(options))
+                self.launcher.unlink()
+
+    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
+    def test_python_setup_beside_another(self):
+        with self.python_installer():
+            old = contract.fake_python(self.root / "old/py.exe", (3, 10, 1))
+            os.environ["PATH"] += f";{old.parent}"
+            with patch.dict(os.environ, PY_PYTHON="3.10"):
+                self.assertNotIn("install", self.starter("python", str(self.root)))
+                with self.assertRaisesRegex(StarterError, "переменная PY_PYTHON"):
+                    self.install_python(works=old)
+            self.assertEqual(self.starter("python", str(self.root))["status"], "Найден Python 3.10.1, нужен 3.11 или новее.")
+            self.assertEqual(self.install_python(works=old)["status"], "3.14.1")
+            self.assertIn("Include_launcher=0", json.loads(self.options.read_text()))
+            # A suitable Python stays without questions.
+            GitHub.requests.clear()
+            self.assertEqual(self.install_python()["status"], "3.14.1")
+            self.assertEqual(GitHub.requests, [])
+            self.assertFalse(self.options.exists())
+
+    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
+    def test_python_setup_is_impossible(self):
+        import winreg
+
+        @contextmanager
+        def key(root, path, name, kind, value):
+            with winreg.CreateKeyEx(root, path, access=winreg.KEY_ALL_ACCESS) as opened:
+                winreg.SetValueEx(opened, name, 0, kind, value)
+                try:
+                    yield
+                finally:
+                    winreg.DeleteValue(opened, name)
+        policy = r"Software\Policies\Microsoft\Windows\Installer"
+        core = r"Software\Python\PythonCore\9.9\InstallPath"
+        (self.root / "python.exe").touch()
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core[:-12])
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core)
+        with self.python_installer():
+            for args, error in (((winreg.HKEY_LOCAL_MACHINE, policy, "DisableMSI", winreg.REG_DWORD, 2), "администратор"),
+                                ((winreg.HKEY_LOCAL_MACHINE, policy, "DisableMSI", winreg.REG_DWORD, 1), "администратор"),
+                                ((winreg.HKEY_LOCAL_MACHINE, policy, "DisableUserInstalls", winreg.REG_DWORD, 1), "администратор"),
+                                ((winreg.HKEY_CURRENT_USER, core, "", winreg.REG_SZ, str(self.root)), "Python 9.9 уже установлен")):
+                with self.subTest(args[2:]), key(*args):
+                    state = self.starter("python", str(self.root))
+                    self.assertNotIn("install", state)
+                    self.assertIn(error, state["note"])
+                    with self.assertRaisesRegex(StarterError, error):
+                        self.install_python(works=self.launcher)
+                self.assertIn("install", self.starter("python", str(self.root)))
+            self.assertEqual(GitHub.requests, [])
 
 
 if __name__ == "__main__":

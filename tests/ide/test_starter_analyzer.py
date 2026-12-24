@@ -413,6 +413,69 @@ class Dialog(unittest.TestCase):
         expect(row).to_contain_text("3.14.2")
         expect(note).to_have_text("/usr/bin/python3")
 
+    OFFER = dict(state="error", status="Не найден Python 3.11 или новее.", note="Установите Python",
+                 install=dict(version="3.14.11", size=33_396_784))
+
+    def screenshot(self, name):
+        if folder := os.environ.get("STARTER_SCREENSHOTS"):
+            self.page.screenshot(path=Path(folder) / name)
+
+    def test_python_setup(self):
+        self.open([])
+        page, dialog = self.page, self.page.locator("#pythonSetup")
+        self.reply(0, python=self.OFFER)
+        page.locator("#python").get_by_role("button", name="Установить…").click()
+        expect(dialog).to_contain_text("Установить Python 3.14.11?")
+        expect(dialog).to_contain_text("(32\xa0МБ)")
+        expect(page.locator("#pythonNext")).to_be_hidden()
+        self.screenshot("python-consent.png")
+        page.click("#pythonCancel")
+        expect(dialog).to_be_hidden()
+        self.assertEqual(page.evaluate("sent"), [])
+
+        page.locator("#python .install").click()
+        page.click("#pythonInstall")
+        number = self.request("pythonInstall")
+        self.reply(0, progress=dict(step="Скачиваем", done=1, total=3))
+        expect(page.locator("#pythonStep")).to_have_text("Скачиваем")
+        expect(page.locator("#pythonPercent")).to_have_js_property("value", 33)
+        expect(page.locator("#progress")).to_be_empty()
+        self.screenshot("python-progress.png")
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_visible()
+        page.click("#pythonCancel")
+        self.reply(self.request("cancel"))
+        self.reply(number, error="Скачивание отменено.")
+        expect(dialog.locator(".error")).to_have_text("Скачивание отменено.")
+        self.screenshot("python-error.png")
+
+        page.click("#pythonInstall")
+        number = self.request("pythonInstall")
+        expect(dialog.locator(".error")).to_be_empty()
+        self.reply(0, progress=dict(step="Устанавливаем", done=0, total=0))
+        expect(page.locator("#pythonPercent")).to_be_hidden()
+        expect(page.locator("#pythonCancel")).to_be_disabled()
+        self.reply(number, python=dict(state="installed", status="3.14.11", note="python.exe"))
+        expect(dialog).to_be_hidden()
+        expect(page.locator("#python")).to_contain_text("3.14.11")
+        expect(page.locator("#python button")).to_have_count(0)
+        self.assertEqual(page.evaluate("sent"), [])
+
+    def test_python_setup_before_launch(self):
+        self.reply(self.request("list"), entries=AREAS, info=INFO, separator="/")
+        self.page.click("#launch")
+        self.reply(self.request("launch", "/areas/0"), entries=AREAS, info=INFO, selected="/areas/0", offer=self.OFFER)
+        dialog = self.page.locator("#pythonSetup")
+        expect(dialog).to_contain_text("После установки откроется IDE.")
+        self.page.click("#pythonCancel")
+        # The same offer when the starter is opened with a path.
+        self.reply(0, entries=AREAS, info=INFO, selected="/areas/1", offer=self.OFFER)
+        expect(dialog).to_be_visible()
+        self.page.click("#pythonInstall")
+        self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note=""))
+        expect(dialog).to_be_hidden()
+        self.request("launch", "/areas/1")
+
     def test_no_workspace(self):
         self.open([])
         expect(self.page.locator("#analyzerNote")).to_contain_text("выберите рабочую область")

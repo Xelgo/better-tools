@@ -4,10 +4,13 @@ mod apps;
 mod areas;
 mod catalog;
 mod curl;
+mod download;
 mod github;
 mod package;
 mod proxy;
 mod python;
+#[cfg(windows)]
+mod setup;
 #[cfg(windows)]
 mod winhttp;
 use anyhow::{bail, Context, Result};
@@ -52,7 +55,7 @@ fn main() {
         }
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     python::extend_path();
     if let Err(e) = run() {
         #[cfg(not(windows))]
@@ -112,7 +115,7 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
 }
 
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py and workspace.py, no window.
-/// Only `python` and `launch` do not exist there.
+/// Only `python`, `pythonInstall` and `launch` do not exist there.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;
     if args.last().is_some_and(|a| a == "--stdin") {
@@ -122,7 +125,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let session = form["session"].as_str().unwrap_or("");
     let home = profile()?.join("one-c");
     let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
-    let changes = matches!(args.first(), Some(&("install" | "remove" | "directory")));
+    let changes = matches!(args.first(), Some(&("install" | "remove" | "directory" | "pythonInstall")));
     let _locks = changes.then(|| lock_command(&home)).transpose()?;
     match args[..] {
         ["list"] => apps::list(&home),
@@ -149,6 +152,11 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         ["proxySave"] => proxy::save(&home, &form, session),
         ["proxyTest"] => app::download(&args, &form, || proxy::test(&home, &form, session)),
         ["python", folder] => Ok(python::status(Path::new(folder))),
+        #[cfg(windows)]
+        ["pythonInstall", folder] => {
+            setup::run(&home, session, Path::new(folder), &|_| ())?;
+            Ok(python::status(Path::new(folder)))
+        }
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         _ => bail!("Неизвестная команда."),
     }
@@ -213,7 +221,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if let Some(root) = root {
-        app.launch(&root)?;
+        app.first = app.open(&root)?;
         if app.exit {
             return Ok(());
         }
@@ -313,7 +321,7 @@ fn run() -> Result<()> {
                     let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes) else {
                         continue;
                     };
-                    (0, app.launch(&path))
+                    (0, app.open(&path))
                 }
             };
             if app.exit {
@@ -349,7 +357,12 @@ fn run() -> Result<()> {
                 }
                 let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
             }
+            Event::UserEvent(Ui::Request(req)) if req["action"] == "cancel" => {
+                download::CANCELLED.store(true, SeqCst);
+                let _ = web.evaluate_script(&format!("window.starter.receive({},{{}})", req["id"]));
+            }
             Event::UserEvent(Ui::Request(mut req)) => {
+                download::CANCELLED.store(false, SeqCst);
                 let title = match req["action"].as_str().unwrap_or("") {
                     "choose" => Some("Где создать рабочую область?"),
                     "add" => Some("Добавить рабочую область"),

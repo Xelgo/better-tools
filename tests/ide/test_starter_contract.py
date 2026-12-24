@@ -274,6 +274,17 @@ class PythonForIde(Native):
             self.assertEqual(self.python()["note"], str(file))
             self.assert_ide(file)
 
+    def test_module_is_missing(self):
+        code = "import importlib.util, sys\nreal = importlib.util.find_spec\n" \
+               "importlib.util.find_spec = lambda name: None if name == '_sqlite3' else real(name)\n" \
+               "sys.version_info = {}\nexec(sys.argv[sys.argv.index('-c') + 1])"
+        program(self.file, code.format((3, 12, 1)))
+        self.assert_error("В Python 3.12.1 не хватает модулей: sqlite3.", "py.ini" if os.name == "nt" else "install")
+        if os.name == "nt":  # The starter installs 3.14, and py would still take this newer one.
+            program(self.file, code.format((3, 15, 1)))
+            self.assert_error("sqlite3", "со всеми компонентами")
+            self.assertNotIn("install", self.python())
+
     def test_hanging(self):
         program(self.file, "import time\ntime.sleep(50)")
         begin = time.monotonic()
