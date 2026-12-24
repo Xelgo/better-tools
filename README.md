@@ -9,8 +9,8 @@
 | Condition coverage (%) | 48.3 |  |
 | Duplicated lines (%) | 0.4 | ≤ 1 |
 | Duplicated blocks | 4 |  |
-| Lines of code | 70499 |  |
-| Cyclomatic complexity | 28615 |  |
-| Cognitive complexity | 30186 |  |
+| Lines of code | 70509 |  |
+| Cyclomatic complexity | 28622 |  |
+| Cognitive complexity | 30197 |  |
 
-[Commit c7626136](https://github.com/Xelgo/better-tools/commit/c762613673fa33eac828c8995431e1df7b155638) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/51596041565)
+[Commit 9599cafc](https://github.com/Xelgo/better-tools/commit/9599cafc6d95d625651268dadbdd217fabadc515) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/51600195465)
