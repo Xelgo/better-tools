@@ -77,6 +77,9 @@ Settings files are read and checked by the renderer, see exported() and imported
 Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only
 commands, but never global commands. Menu hints and keyboard dispatch share one command
 list. The reader validates named keys and the same conflict rules within each workspace.
+Minus and plus are stored as KeyboardEvent.code (Minus, Equal, NumpadSubtract, NumpadAdd), the
+native menu gets their Electron names. Older versions reject a file with them, so the renderer
+does not write these keys while they are the defaults.
 The reader resolves tree-property requests against registered owners. /api/save validates
 the owner and resource revision before publishing characteristics, indexes or a help page.
 Tree duplication uses /api/create for files and /api/preview for embedded members.

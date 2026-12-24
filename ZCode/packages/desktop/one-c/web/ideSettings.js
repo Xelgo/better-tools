@@ -32,9 +32,14 @@ window.ideSettings = (() => {
     ["treeFolderChoiceForm", "Открыть основную форму для выбора группы", ""],
   ];
   const inTree = id => id.startsWith("tree");
-  const editorOnly = id => id === "point" || id === "watch";
+  const folding = id => id === "foldAll" || id === "unfoldAll";
+  const editorOnly = id => id === "point" || id === "watch" || folding(id);
   const overlaps = (id, other) => !(inTree(id) && editorOnly(other) || inTree(other) && editorOnly(id));
-  const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down)$/, "$1");
+  // Minus and plus are stored as KeyboardEvent.code: the main row and the numeric pad are different keys.
+  const signs = { Minus: ["-", "-"], Equal: ["+", "="], NumpadSubtract: ["Num -", "numsub"], NumpadAdd: ["Num +", "numadd"] };
+  const signKey = /(Minus|Equal|NumpadSubtract|NumpadAdd)$/;
+  const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down)$/, "$1")
+    .replace(signKey, name => signs[name][0]);
   const commands = [
     ["debug", "Запустить или продолжить отладку", "F5", "wsDebug"],
     ["update", "Обновить", "F7", "wsUpdate"],
@@ -44,6 +49,8 @@ window.ideSettings = (() => {
     ["dbgOut", "Шаг из", "Shift+F11"],
     ["point", "Установить или снять точку останова", "F9"],
     ["watch", "Добавить выражение в табло", "Shift+F9"],
+    ["foldAll", "Свернуть всё в модуле", "Ctrl+NumpadSubtract"],
+    ["unfoldAll", "Развернуть всё в модуле", "Ctrl+NumpadAdd"],
     ["dbgMeasure", "Начать или завершить замер", ""],
     ["dbgDisconnect", "Отключить отладчик", ""],
     ["dbgTerminate", "Завершить отладку", ""],
@@ -72,7 +79,8 @@ window.ideSettings = (() => {
     const key = navigator && (["Insert", "Delete"].includes(e.key) ||
       (e.ctrlKey || e.altKey || e.metaKey) && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) ? e.key :
       /^F([1-9]|1\d|2[0-4])$/.test(e.key) ? e.key :
-      (e.ctrlKey || e.altKey || e.metaKey) && /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) : "";
+      (e.ctrlKey || e.altKey || e.metaKey) && /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) :
+      (e.ctrlKey || e.altKey || e.metaKey) && e.code in signs ? e.code : "";
     if (!key) return "";
     return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key]
       .filter(Boolean).join("+");
@@ -80,7 +88,9 @@ window.ideSettings = (() => {
 
   // The recorder and the import accept the same combinations.
   function allowed(id, key) {
-    if (!/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(F([1-9]|1\d|2[0-4])|[A-Z\d]|Insert|Delete|Enter|Arrow(Up|Down))$/.test(key) ||
+    if (!/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(F([1-9]|1\d|2[0-4])|[A-Z\d]|Insert|Delete|Enter|Arrow(Up|Down)|Minus|Equal|Numpad(Subtract|Add))$/.test(key) ||
+        // On macOS these change the size of the window.
+        key.includes("Meta+") && !/Ctrl|Alt/.test(key) && signKey.test(key) ||
         /^(Ctrl|Meta)\+([ACNOVWRXYZ0]|F[14]|Shift\+T)$/.test(key) || ["Alt+F4", "Ctrl+Alt+1"].includes(key)) return false;
     const last = key.split("+").at(-1);
     if (!inTree(id) && (/^(Insert|Delete|Enter|Arrow)/.test(last) || key === "Alt+Shift+F2")) return false;
@@ -104,7 +114,7 @@ window.ideSettings = (() => {
         bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+"));
     if (!command) return;
     const [id, , , button] = command;
-    if (editorOnly(id) && !debugTools.editorFocused()) return;
+    if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
     if (inTree(id)) {
       if (!e.repeat) window.runTreeCommand(id);
       e.preventDefault();
@@ -121,7 +131,8 @@ window.ideSettings = (() => {
       panelDock.refresh?.("navigator");
       $("filter").focus();
       $("filter").select();
-    } else if (id === "point" || id === "watch") debugTools.editorCommand(id);
+    } else if (folding(id)) editor.getAction("editor." + id).run();
+    else if (id === "point" || id === "watch") debugTools.editorCommand(id);
     else $(button || id).click();
   }
 
@@ -137,15 +148,15 @@ window.ideSettings = (() => {
           bindings[id] && bindings[id] === bindings[other])) bindings[id] = "";
     }
     for (const [id, title, , button] of commands) {
-      if (button) $(button).title = title + (bindings[id] ? " (" + bindings[id] + ")" : "");
+      if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
     }
-    $("closeProblems").title = "Закрыть" + (bindings.toggleProblems ? " (" + bindings.toggleProblems + ")" : "");
+    $("closeProblems").title = "Закрыть" + (bindings.toggleProblems ? " (" + displayKey(bindings.toggleProblems) + ")" : "");
     const keys = {};
     for (const button of $("dbgMenu").querySelectorAll("button")) {
       const id = ["dbgStart", "dbgContinue"].includes(button.id) ? "debug" : button.id;
       button.querySelector("kbd")?.remove();
       if (!bindings[id]) continue;
-      keys[button.id] = bindings[id];
+      keys[button.id] = bindings[id].replace(signKey, name => signs[name][1]);
       const kbd = document.createElement("kbd");
       kbd.textContent = displayKey(bindings[id]);
       button.append(kbd);
@@ -173,11 +184,12 @@ window.ideSettings = (() => {
     const keys = draft.bindings;
     host.innerHTML = `<div class="ideSectionHead"><strong>Горячие клавиши</strong>
       <button type="button" id="resetBindings">Сбросить все</button></div>
-      <p>Нажмите на сочетание и введите новое. Backspace снимает назначение, Esc отменяет ввод.</p>` +
+      <p>Нажмите на сочетание и введите новое. Backspace снимает назначение, Esc отменяет ввод.
+      Num - и Num + находятся на цифровом блоке.</p>` +
       commands.map(([id, title]) => (id === "treeAdd" ? '<div class="ideSectionHead"><strong>Дерево метаданных</strong></div>' : "") +
         `<div class="ideBinding"><span>${title}</span>
         <button type="button" data-binding="${id}" aria-label="Назначить · ${title}"></button>
-        <button type="button" data-reset="${id}" title="По умолчанию · ${defaults[id] || "Без назначения"}"
+        <button type="button" data-reset="${id}" title="По умолчанию · ${displayKey(defaults[id]) || "Без назначения"}"
           aria-label="Сбросить · ${title}">${icon("rotate-ccw")}</button></div>`).join("");
     const error = $("wsError");
     for (const button of host.querySelectorAll("[data-binding]")) {
@@ -205,7 +217,7 @@ window.ideSettings = (() => {
         if (e.key === "Backspace" || (!inTree(id) && e.key === "Delete")) return assign("");
         const key = keyName(e, inTree(id));
         if (!allowed(id, key)) {
-          error.textContent = "Используйте свободную F-клавишу или букву либо цифру с Ctrl, Alt или Meta.";
+          error.textContent = "Используйте свободную F-клавишу или букву, цифру, минус либо плюс с Ctrl, Alt или Meta.";
           return;
         }
         assign(key);
@@ -213,7 +225,7 @@ window.ideSettings = (() => {
       function assign(key) {
         const other = conflict(id, key, keys);
         if (other) {
-          error.textContent = key + " уже назначено команде «" + other[1] + "».";
+          error.textContent = displayKey(key) + " уже назначено команде «" + other[1] + "».";
           return;
         }
         keys[id] = key;
@@ -267,7 +279,7 @@ window.ideSettings = (() => {
       if (typeof key !== "string" || key && !allowed(id, key))
         throw Error('В файле недопустимое сочетание для команды "' + command[1] + '".');
       const other = conflict(id, key, known);
-      if (other) throw Error('В файле сочетание ' + key + ' назначено двум командам: "' + other[1] + '" и "' + command[1] + '".');
+      if (other) throw Error('В файле сочетание ' + displayKey(key) + ' назначено двум командам: "' + other[1] + '" и "' + command[1] + '".');
       known[id] = key;
     }
     // A command that is newer than the file keeps its combination unless the file gives it to another one.
@@ -444,7 +456,9 @@ window.ideSettings = (() => {
     projects.modal("Настройки IDE", `<div class="idePreferences"><nav aria-label="Разделы настроек">${sections.map(
       ([id, name, glyph]) => `<button type="button" data-section="${id}">${icon(glyph)}${name}</button>`
     ).join("")}</nav><div id="ideSection"></div></div>`, "Сохранить", async () => {
-      apply(await projects.post({ settings: draft }, "ide-settings"));
+      // Versions without the keys of minus and plus reject them, so the default ones are not written.
+      const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] || !signKey.test(key));
+      apply(await projects.post({ settings: { ...draft, bindings: Object.fromEntries(own) } }, "ide-settings"));
     });
     const nav = document.querySelector(".idePreferences nav");
     for (const [id, , , render] of sections) {
@@ -475,7 +489,7 @@ window.ideSettings = (() => {
   return {
     init, open, dispatch, key: id => bindings[id], hint: id => displayKey(bindings[id]),
     matches: (event, id) => !!bindings[id] && bindings[id] === keyName(event, inTree(id)),
-    saveHint: () => bindings.save || "Сохранить",
+    saveHint: () => displayKey(bindings.save) || "Сохранить",
     profile, profilePicker, profileSummary,
     launched(index) {
       if (saved.profiles[index]) saved.lastLaunched = index;
