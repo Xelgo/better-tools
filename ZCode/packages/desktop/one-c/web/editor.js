@@ -355,6 +355,8 @@ async function createEditor() {
         "editor.findMatchHighlightBackground": dark ? "#397bff55" : "#397bff33",
         "editorBracketHighlight.foreground1": dark ? "#38e8c6" : "#087870",
         "editor.background": dark ? "#191c22" : "#ffffff",
+        // Without its own background the map keeps the color of the region names from the previous theme.
+        "minimap.background": dark ? "#191c22" : "#ffffff",
         "editorLineNumber.foreground": dark ? "#818b9b" : "#97a2af",
         "editor.lineHighlightBackground": dark ? "#242b36" : "#f3f7fc",
         "editorLineNumber.activeForeground": dark ? "#b8dbff" : "#2463a2",
@@ -367,7 +369,9 @@ async function createEditor() {
     domReadOnly: true,
     automaticLayout: true,
     theme: document.body.classList.contains("dark") ? "zc-dark" : "zc-light",
-    minimap: { enabled: false },
+    // The IDE settings switch the map on. Blocks instead of letters and a limited width keep long modules fast.
+    minimap: { enabled: false, renderCharacters: false, maxColumn: 100, showSlider: "always",
+      showMarkSectionHeaders: false, sectionHeaderLetterSpacing: 0 },
     fontFamily: "Consolas, monospace",
     fontSize: 15,
     lineHeight: 23,
