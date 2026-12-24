@@ -216,12 +216,16 @@ window.queryEditor = (() => {
   function clearFindings() {
     $("queryFindings").hidden = $("queryRevert").hidden = true;
   }
-  // The field scrolls to the selection when it gets the focus.
+  // Lines are not wrapped and the letters have one width, so the place is counted.
   function reveal(start, end = start) {
-    const field = $("queryText");
-    field.blur();
-    field.setSelectionRange(start, end);
+    const field = $("queryText"), style = getComputedStyle(field), pen = document.createElement("canvas").getContext("2d");
     field.focus();
+    field.setSelectionRange(start, end);
+    pen.font = style.font;
+    const lines = field.value.slice(0, start).split("\n");
+    const top = (lines.length - 1) * parseFloat(style.lineHeight), left = pen.measureText(lines.at(-1).replace(/\t/g, "    ")).width;
+    if (top < field.scrollTop || top > field.scrollTop + field.clientHeight / 2) field.scrollTop = top - field.clientHeight / 3;
+    if (left < field.scrollLeft || left > field.scrollLeft + field.clientWidth * 0.7) field.scrollLeft = left - field.clientWidth / 3;
   }
   // Change the text as if it was typed, so Ctrl+Z returns it.
   function type({ start, end, text }) {

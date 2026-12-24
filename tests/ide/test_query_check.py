@@ -154,7 +154,7 @@ class QueryCheck(Browser):
 
     def test_layout_refuses_a_broken_text(self):
         page = self.model()
-        for text in ("ВЫБРАТЬ (1 КАК А", 'ВЫБРАТЬ "а'):
+        for text in ("ВЫБРАТЬ (1", 'ВЫБРАТЬ "а'):
             error = page.evaluate("text => { try { return queryCheck.layout(text); } catch (err) { return err.message; } }", text)
             self.assertIn("Сначала исправьте ошибку. Не закрыта", error)
 
