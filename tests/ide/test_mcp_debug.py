@@ -364,6 +364,7 @@ class Agent(Debugger):
 
 class Window(Debugger):
     def test_agent_and_window_together(self):
+        self.ws.start_guard()
         page = self.browser.new_page()
         self.addCleanup(page.close)
         errors = []
