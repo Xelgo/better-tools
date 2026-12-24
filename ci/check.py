@@ -6,6 +6,9 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, "tests")
+import run_ide
+
 IDE = Path("ZCode/packages/desktop/one-c")
 PYTHON = sys.executable
 REPORTS = Path("reports")
@@ -68,19 +71,12 @@ def main():
 
     # Use a fresh browser profile and overwrite the one V8 report on every run.
     (REPORTS / "v8/coverage-browser.json").unlink(missing_ok=True)
-    run(
-        PYTHON,
-        "-m",
-        "coverage",
-        "run",
-        "-m",
-        "unittest",
-        "discover",
-        "-v",
-        "-s",
-        "tests/ide",
-    )
-    run(PYTHON, "-m", "coverage", "run", "--append", "tests/check_storage.py")
+    run(PYTHON, "-m", "coverage", "erase")
+    # Every process writes its own data.
+    if not run_ide.main(("-m", "coverage", "run", "--parallel-mode")):
+        sys.exit(1)
+    run(PYTHON, "-m", "coverage", "run", "--parallel-mode", "tests/check_storage.py")
+    run(PYTHON, "-m", "coverage", "combine", "--quiet")
     run(PYTHON, "-m", "coverage", "xml")
     run(PYTHON, "-m", "coverage", "report", "--fail-under=27")
     run(
