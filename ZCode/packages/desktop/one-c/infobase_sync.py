@@ -8,7 +8,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from incremental import FullPlan, PartialPlan, VersionIndex, module_plan
-from incoming import selected_files, selection
+from incoming import emptied_modules, selected_files, selection
 from merge_support import RULES, matches_snapshot
 from metadata_merge import Comparison, read
 from platform1c import command_connection, extension_name, update_targets
@@ -516,6 +516,7 @@ class Update:
                         or not matches_snapshot(raw, self.baselines[name].get("files"))):
                     paths = None
             if paths:
+                paths |= emptied_modules(partial, paths, self.baselines[name]["files"], activity.control.stopped)
                 activity.step(self.projects[name]["label"] + " · Входящие изменения · файлов " + str(len(paths)))
                 return partial, paths
         if not source.is_dir():
@@ -543,7 +544,7 @@ class Update:
             files = self.file_hashes(name, activity)
             received = self.review_files.get(name, compared.get(name))
             same = files == saved.get("files") or files == received
-            if not same and not (paths and all(files.get(rel) == received[rel] for rel in paths)):
+            if not same and not (paths and all(files.get(rel) == received.get(rel) for rel in paths)):
                 continue
             label = "Проверка совпадения · " + self.projects[name]["label"]
             if generation_id(folder, base, name, activity, label) != generation:
@@ -606,8 +607,8 @@ class Update:
                 scopes[name] = paths
                 if paths:
                     # 确认后只在内存中合成数据库一侧的基线，不能提前提交合并结果。
-                    self.review_files[name] = saved["files"] | {
-                        rel: file_digest(source / rel, activity.control.stopped) for rel in paths
+                    self.review_files[name] = {rel: value for rel, value in saved["files"].items() if rel not in paths} | {
+                        rel: file_digest(source / rel, activity.control.stopped) for rel in paths if (source / rel).is_file()
                     }
                 elif not saved and self.generations.get(name):
                     compared[name] = self.file_hashes(name, activity)

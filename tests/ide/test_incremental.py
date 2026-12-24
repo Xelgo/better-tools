@@ -42,6 +42,13 @@ XML = """<MetaDataObject><Catalog uuid="object"><Properties><Name>Тест</Name
 </ChildObjects></Catalog></MetaDataObject>"""
 MODULE = "Catalogs/Тест/Ext/ObjectModule.bsl"
 DESCRIPTOR = "Catalogs/Тест.xml"
+FORM_DESCRIPTOR = "Catalogs/Тест/Forms/Выбор.xml"
+FORM_LAYOUT = "Catalogs/Тест/Forms/Выбор/Ext/Form.xml"
+FORM_MODULE = "Catalogs/Тест/Forms/Выбор/Ext/Form/Module.bsl"
+FORM_FILES = {
+    FORM_DESCRIPTOR: '<MetaDataObject><Form uuid="form"><Properties><Name>Выбор</Name></Properties></Form></MetaDataObject>'.encode(),
+    FORM_LAYOUT: b"<Form/>",
+}
 
 
 class ExecutionModes(unittest.TestCase):
@@ -862,6 +869,71 @@ class Incremental(unittest.TestCase):
                             expected = changed[rel] if rel in returned else original[rel]
                             self.assertEqual((self.root / rel).read_bytes(), expected)
                             self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
+
+    def emptied_module_review(self, engine, agent, returned, module_text=b"// code"):
+        """The base has the same form with an empty module, so the platform exports only the returned files."""
+        self.configure_source()
+        entries = ('<Metadata name="Catalog.Тест.Form.Выбор" id="form" configVersion="old"/>'
+                   '<Metadata name="Catalog.Тест.Form.Выбор.Form" id="form.0" configVersion="old"/>')
+        previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entries + "</ConfigVersions>"))
+        for rel, data in {**FORM_FILES, FORM_MODULE: module_text}.items():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_bytes(data)
+        update = Update(self.workspace, self.app, self.projects, dict(command="update", engine=engine))
+        update.generations[""] = "a" * 40
+        update.record("", previous)
+
+        def delta(folder, base, output, name, baseline, callback):
+            for rel, data in returned.items():
+                (output / rel).parent.mkdir(parents=True, exist_ok=True)
+                (output / rel).write_bytes(data)
+            (output / "ConfigDumpInfo.xml").write_text(previous.text.replace('"old"', '"new"'), "utf8")
+
+        for target, value in {"platform_execution.active_session": dict(return_value=agent),
+                              "infobase_sync.generation_id": dict(return_value="b" * 40),
+                              "infobase_sync.configuration_changes": dict(return_value="Modified: Catalog.Тест.Form.Выбор"),
+                              "infobase_sync.export_delta": dict(side_effect=delta),
+                              "infobase_sync.export_objects": dict(side_effect=AssertionError("extra export")),
+                              "infobase_sync.export": dict(side_effect=AssertionError("full export"))}.items():
+            self.enterContext(patch(target, **value))
+        return update, update.before(self.folder, update.base, self.activity)
+
+    def test_emptied_form_module_is_removed_by_a_whole_form(self):
+        layout = {**FORM_FILES, FORM_LAYOUT: b'<Form id="2"/>'}
+        engines = [("ibcmd", None), ("designer", None), ("designer", SimpleNamespace(autonomous=False, label="Designer")),
+                   ("ibcmd", SimpleNamespace(autonomous=True, label="ibsrv"))]
+        for engine, agent in engines:
+            for returned, files in ((FORM_FILES, {FORM_MODULE}), (layout, {FORM_MODULE, FORM_LAYOUT})):
+                with self.subTest(engine=engine, agent=agent, files=files):
+                    update, review = self.emptied_module_review(engine, agent, returned)
+                    with closing(review):
+                        self.assertEqual({row["file"] for row in review.rows}, files)
+                        row, = (row for row in review.rows if row["file"] == FORM_MODULE)
+                        self.assertEqual((row["kind"], row["origin"], row["locked"]), ("remove", "База", False))
+                        # Без переноса код проекта считается правкой и вернётся в базу, как и предупреждает окно сравнения.
+                        update.accept_review()
+                        update.prepare([("", self.root)], Path(self.enterContext(TemporaryDirectory())), self.activity)
+                        self.assertIn(FORM_MODULE, update.partial[""].files)
+                        review.apply([row["id"] for row in review.rows])
+                    self.assertFalse((self.root / FORM_MODULE).exists())
+                    self.assertEqual((self.root / FORM_LAYOUT).read_bytes(), returned[FORM_LAYOUT])
+                    self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
+
+    def test_missing_form_module_without_proof_is_kept(self):
+        changed = {FORM_LAYOUT: b'<Form id="2"/>'}
+        # В ответе только изменённые файлы: он может быть неполным, и о модуле ничего не известно.
+        for returned in (changed, {**changed, FORM_DESCRIPTOR: FORM_FILES[FORM_DESCRIPTOR] + b"\n"}):
+            with self.subTest(returned=returned):
+                update, review = self.emptied_module_review("designer", None, returned)
+                with closing(review):
+                    self.assertEqual({row["file"] for row in review.rows}, {FORM_LAYOUT})
+                    review.apply([row["id"] for row in review.rows])
+                self.assertEqual((self.root / FORM_MODULE).read_bytes(), b"// code")
+                self.assertIn(FORM_MODULE, update.review_files[""])
+
+    def test_module_empty_on_both_sides_is_not_a_change(self):
+        for empty in (b"", b"\xef\xbb\xbf"):
+            self.assertIsNone(self.emptied_module_review("designer", None, FORM_FILES, empty)[1])
 
     def test_incoming_indexes_and_form_use_existing_delta(self):
         update = self.sync_fixture()

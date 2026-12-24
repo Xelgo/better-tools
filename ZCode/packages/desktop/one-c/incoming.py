@@ -1,11 +1,14 @@
 """Match changed platform index entries to files in the incremental export."""
 
+from codecs import BOM_UTF8
 from dataclasses import dataclass
+from hashlib import sha256
 
 from object_kinds import plural
 from merge_support import RULES
 from sources import inventory
 from storage import checked
+from sync_hashes import file_digest
 
 
 # Help, pictures, templates and WS definitions can have unversioned companion files.
@@ -13,6 +16,8 @@ SINGLE_XML = {
     "AdditionalIndexes", "CommandInterface", "Content", "Flowchart", "Predefined",
     "Rights", "Schedule", "Style",
 }
+
+EMPTY_MODULES = {sha256(raw).hexdigest() for raw in (b"", BOM_UTF8)}
 
 
 @dataclass
@@ -84,3 +89,19 @@ def matching_files(output, scope):
             return None
         files.update(received)
     return files
+
+
+def emptied_modules(output, paths, baseline, stop=None):
+    """Form modules that this export proves to be empty in the base."""
+    # 1С не выгружает пустой модуль формы. Его отсутствие - доказательство, только если платформа вернула форму целиком,
+    # то есть вместе с файлом, который не менялся после снимка. Ответ из одних изменённых файлов ничего не доказывает.
+    emptied = set()
+    for path in paths:
+        module = path[:-4] + "/Module.bsl"
+        if not path.endswith("/Ext/Form.xml") or module in paths or baseline.get(module, "") in {"", *EMPTY_MODULES}:
+            continue
+        for rel in (path, path.removesuffix("/Ext/Form.xml") + ".xml"):
+            if rel in baseline and checked(output / rel).is_file() and file_digest(output / rel, stop) == baseline[rel]:
+                emptied.add(module)
+                break
+    return emptied
