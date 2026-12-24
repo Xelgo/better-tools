@@ -526,6 +526,8 @@ py -B tests/check_metadata_scenarios.py --source "C:\Projects\Demo\cf"
 
 Браузерное ядро из CDT 41 работает локально. Две лицензии MIT лежат рядом с файлами в `ZCode/packages/desktop/one-c/web/dcs`. Для повторной сборки из локального клона CDT 41 используйте `node ZCode/packages/desktop/one-c/bundle-dcs.cjs <путь-к-клону>`. Скрипт читает только нужные файлы из закреплённого коммита. Для запуска IDE пересборка не нужна.
 
+Конструктор запросов использует полное ядро разбора и записи запросов, файл `query-core.js` в той же папке. Его собирает `node ZCode/packages/desktop/one-c/bundle-query.cjs <путь>`, где путь ведёт к папке `vendor/cdt41-query-builder/sdbl` исходников BSLEdit, коммит `8e1558cf`. Нужен esbuild 0.25.12 из `ci/package.json`. Перед сборкой скрипт сверяет контрольные суммы исходников. Править `query-core.js` вручную не нужно.
+
 Проверка на временной копии отчёта — `py -B tests/check_dcs.py`. Проверка общего макета с импортом и выгрузкой в отдельной временной базе — `py -B tests/check_dcs_platform.py`. Путь к другой версии `ibcmd.exe` можно передать первым аргументом.
 
 ## Табличные макеты MXL

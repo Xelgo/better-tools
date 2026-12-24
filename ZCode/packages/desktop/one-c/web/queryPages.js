@@ -430,7 +430,7 @@ window.createQueryPages = (ctx, ui) => {
           Object.assign(first, { indexes, sort });
           previous.sort = [];
           previous.indexes = [];
-          for (const k of ["mode", "temp", "totals", "auto", "lock", "locks"]) {
+          for (const k of ["mode", "temp", "totals", "auto"]) {
             first[k] = previous[k];
             previous[k] = blank()[k];
           }
