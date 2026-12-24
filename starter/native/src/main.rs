@@ -115,7 +115,7 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
 }
 
 /// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py and workspace.py, no window.
-/// Only `python`, `pythonInstall` and `launch` do not exist there.
+/// Only `python`, `pythonInstall`, `launch` and `open` do not exist there.
 /// `--progress` prints the events of the window. Then the form is one line, and any next line cancels the command.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;
@@ -183,6 +183,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
             Ok(python::status(Path::new(folder)))
         }
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
+        ["open", folder] => app::App::new(home)?.open(Path::new(folder)),
         _ => bail!("Неизвестная команда."),
     }
 }
@@ -203,15 +204,20 @@ fn show_python(folder: Result<PathBuf>, window: EventLoopProxy<Ui>) {
     thread::spawn(move || {
         let status = match folder {
             Ok(folder) => python::status(&folder),
-            Err(e) => {
-                json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")})
-            }
+            Err(e) => json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")}),
         };
         // A slow answer must not replace the one for a window opened later.
         if LAST.load(SeqCst) == number {
             let _ = window.send_event(Ui::Reply(0, json!({"python":status})));
         }
     });
+}
+
+/// Any other request starts a new command, which nobody has cancelled yet.
+fn cancels(request: &Value) -> bool {
+    let cancel = request["action"] == "cancel";
+    download::CANCELLED.store(cancel, SeqCst);
+    cancel
 }
 
 fn run() -> Result<()> {
@@ -392,12 +398,10 @@ fn run() -> Result<()> {
                 }
                 let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
             }
-            Event::UserEvent(Ui::Request(req)) if req["action"] == "cancel" => {
-                download::CANCELLED.store(true, SeqCst);
+            Event::UserEvent(Ui::Request(req)) if cancels(&req) => {
                 let _ = web.evaluate_script(&format!("window.starter.receive({},{{}})", req["id"]));
             }
             Event::UserEvent(Ui::Request(mut req)) => {
-                download::CANCELLED.store(false, SeqCst);
                 let title = match req["action"].as_str().unwrap_or("") {
                     "choose" => Some("Где создать рабочую область?"),
                     "add" => Some("Добавить рабочую область"),
@@ -427,6 +431,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_belongs_to_one_command() {
+        let cancelled = || download::CANCELLED.load(SeqCst);
+        assert!(!cancels(&json!({"action":"pythonInstall"})) && !cancelled());
+        assert!(cancels(&json!({"action":"cancel"})) && cancelled());
+        assert!(!cancels(&json!({"action":"pythonInstall"})) && !cancelled());
+    }
 
     #[test]
     fn locks() {

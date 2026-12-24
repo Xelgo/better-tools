@@ -18,6 +18,7 @@ use std::{
     process::Command,
     ptr::null_mut,
 };
+use tempfile::TempDir;
 use windows_sys::Win32::{
     Storage::FileSystem::FILE_SHARE_READ, System::Registry::*, UI::Shell::IsUserAnAdmin,
 };
@@ -27,8 +28,10 @@ const FORBIDDEN: &str = "Windows не разрешает устанавлива�
 const MANUALLY: &str =
     "Python можно установить и вручную с https://www.python.org/downloads/windows/";
 /// PATH gets only the folder of `py`, which the IDE needs.
-const OPTIONS: [&str; 7] = [
+const OPTIONS: [&str; 8] = [
     "/passive",
+    // Without this option `/passive` lets the installer restart the computer without a question.
+    "/norestart",
     "InstallAllUsers=0",
     // Without this option the installer asks for an administrator.
     "InstallLauncherAllUsers=0",
@@ -154,16 +157,15 @@ pub fn obstacle() -> Option<String> {
     let line = installer.line();
     present(line).then(|| {
         format!(
-            "Python {line} уже установлен, но команда py его не запускает. Проверьте файл py.ini. \
-             Если команды py нет, откройте \"Параметры\" → \"Приложения\" → Python {line} → \"Изменить\" и включите py launcher."
+            "Python {line} уже установлен, но команда py его не запускает. Откройте \"Параметры\" → \"Приложения\" → \
+             Python {line} → \"Изменить\" и включите py launcher. Если он уже включён, переустановите Python {line}."
         )
     })
 }
 
-/// `py` takes the newest Python, so an older one than ours does not matter after the installation.
-pub fn newer(version: &str) -> bool {
-    let line = |text: &str| crate::app::parse(text).map(|[major, minor, _]| [major, minor]);
-    line(&installer().version) > line(version)
+/// Our Python would take the place of this one.
+pub fn replaces(version: &str) -> bool {
+    version.rsplit_once('.').map(|(line, _)| line) == Some(installer().line())
 }
 
 /// What the window tells before the user agrees.
@@ -216,6 +218,18 @@ fn finish(code: u32, found: Result<python::Python>) -> Result<()> {
     }
 }
 
+/// Only this user can write here, even if the profile of the starter is in a shared folder:
+/// Windows would load a foreign library from the folder of the installer.
+fn place() -> Result<TempDir> {
+    let local = dirs::data_local_dir().context("Не найдена папка AppData")?;
+    let temp = local.join("Temp");
+    let failed = || at("Не удалось создать папку в", &temp);
+    fs::create_dir_all(&temp).with_context(failed)?;
+    let mut folder = tempfile::Builder::new();
+    folder.prefix("better-tools-python-");
+    folder.tempdir_in(&temp).with_context(failed)
+}
+
 /// `folder` is the one where Python will work.
 pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) -> Result<()> {
     let Err(problem) = python::find(folder) else {
@@ -224,25 +238,18 @@ pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) ->
     if offer(&problem).is_none() {
         return Err(problem);
     }
-    let place = home.join("python-setup");
-    if place.exists() {
-        fs::remove_dir_all(&place).with_context(|| at("Не удалось удалить папку", &place))?;
-    }
-    fs::create_dir(&place).with_context(|| at("Не удалось создать папку", &place))?;
-    let log = place.join("install.log");
-    let result = install(&place, &log, &proxy::saved_route(home, session)?, report);
-    // The journal stays only after a failure of the installer.
-    if result
-        .as_ref()
-        .is_ok_and(|code| failure(*code, &log).is_none())
-        || !log.is_file()
-    {
-        let _ = fs::remove_dir_all(&place);
-    }
-    let code = result?;
+    let route = proxy::saved_route(home, session)?;
+    let place = place()?;
+    let log = place.path().join("install.log");
+    let code = install(place.path(), &log, &route, report)?;
     if let Some(text) = failure(code, &log) {
+        // The folder stays only for the journal that the text names.
+        if text.contains(&*log.to_string_lossy()) {
+            let _ = place.keep();
+        }
         bail!(text);
     }
+    drop(place);
     python::extend_path();
     finish(code, python::find(folder))
 }
@@ -278,7 +285,7 @@ fn install(place: &Path, log: &Path, route: &proxy::Route, report: &dyn Fn(Value
     report(last_stage(
         "Устанавливаем Python. Отменить можно в окне установщика.",
     ));
-    // The present `py` also starts a new Python, so it stays as it is.
+    // The present `py` starts the new Python too, an old one with PY_PYTHON, so it stays as it is.
     let launcher = format!("Include_launcher={}", u8::from(!python::has_launcher()));
     let mut command = Command::new(&file);
     let command = command.args(OPTIONS).arg(launcher).arg("/log").arg(log);
@@ -320,6 +327,11 @@ mod tests {
         assert!(error.contains("перезагрузите"), "{error}");
         let error = finish(0, missing()).err().unwrap().to_string();
         assert!(error.contains("Python установлен") && error.contains("Не найден"));
+    }
+
+    #[test]
+    fn new_python_is_searched() {
+        assert!(python::LINES.contains(&installer().line()));
     }
 
     #[test]

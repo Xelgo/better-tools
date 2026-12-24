@@ -560,9 +560,11 @@ class Dialog(Window):
         expect(page.locator("#pythonPercent")).to_have_js_property("value", 25)
         expect(page.locator("#progress")).to_be_empty()
         self.screenshot("python-progress.png")
-        page.keyboard.press("Escape")
+        for _ in range(4):
+            page.keyboard.press("Escape")
         expect(dialog).to_be_visible()
         page.click("#pythonCancel")
+        expect(page.locator("#pythonStep")).to_have_text("Отменяем…")
         self.reply(self.request("cancel"))
         expect(page.locator("#pythonStep")).to_have_text("Отменяем…")
         self.reply(number, error="Установка отменена.", cancelled=True)

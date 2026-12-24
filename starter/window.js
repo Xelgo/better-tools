@@ -314,6 +314,8 @@ $("#pythonCancel").onclick = () => {
   pythonMeter.cancel();
 };
 pythonSetup.oncancel = event => { if (pending) event.preventDefault(); };
+// Without a click in between the browser closes the dialog after a few Escapes even if `cancel` is prevented.
+document.addEventListener("keydown", event => { if (pending && event.key === "Escape") event.preventDefault(); });
 window.starter.onOffer?.(offerPython);
 window.starter.onPython?.(displayPython);
 window.starter.onManage(showManager);
