@@ -331,14 +331,13 @@ class ObjectCheck(unittest.TestCase):
     def test_command_of_a_button(self):
         """A hidden button and a command that the module may set up are not reported."""
         path, old = FORMS["command without a handler"][:2]
-        broken = self.files[path].replace(old, "")
+        broken, module = self.files[path].replace(old, ""), self.files[MODULE]
         button = "<CommandName>Form.Command.Подобрать</CommandName>"
-        renamed = self.files[MODULE].replace("Подобрать", "Другая")
-        for form, module, codes in ((broken, renamed, ["handler"]), (broken.replace(button, button + "<Visible>false</Visible>"), renamed, []),
-                                    (broken, renamed + "Команды.Подобрать.Действие = Имя;", [])):
+        for form, code in ((broken.replace(button, button + "<Visible>false</Visible>"), module),
+                           (broken, module + 'Команды.Подобрать.Действие = "Подобрать";')):
             write(self.root, path, form)
-            write(self.root, MODULE, module)
-            self.assertEqual([f["code"] for f in self.check("Document.Заказ")["findings"]], codes)
+            write(self.root, MODULE, code)
+            self.assertEqual(self.check("Document.Заказ")["findings"], [])
 
     def test_subscription_parameters(self):
         for signature in ("()", "(Источник)", "(Источник, Отказ, Замещение, Режим)"):

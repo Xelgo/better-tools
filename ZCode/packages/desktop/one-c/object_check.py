@@ -30,6 +30,7 @@ GUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 HEAD = 8192
 HEAD_UUIDS = re.compile(rb"""(?:\buuid=["']|<(?:\w+:)?(?:Type|Value)Id>)([0-9a-fA-F-]{36})""")
 IDENTIFIER = re.compile(r"[^\W\d]\w*")
+ACTION = re.compile(r"\.(?:Действие|Action)\s*=", re.IGNORECASE)
 REFERENCE = re.compile(r"\w+(?:\.\w+)+")
 XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 PREFIXES = {uri: prefix for prefix, uri in NAMESPACES.items()}
@@ -722,7 +723,7 @@ class FormCheck:
     def handlers(self, nodes, commands):
         module = self.rel[:-4] + "/Module.bsl"
         found = self.check.module(module, self.rel, self.label)
-        source = self.check.texts.get(module, "").casefold()
+        assigned = ACTION.search(self.check.texts.get(module, ""))
         owner, types, paths = form_types(self.root, None)
         events = {}
         for node in [self.root, *nodes]:
@@ -748,9 +749,8 @@ class FormCheck:
         for command in commands:
             actions = [a for a in command.findall("Action") if a.get("callType") or not self.borrowed]
             if not self.borrowed and not any(text(a) for a in actions):
-                # Without a visible button the command is a leftover. A module that names it may set the action.
-                name = command.get("name", "").casefold()
-                if "form.command." + name in shown and name not in source:
+                # Without a visible button the command is a leftover. The module may set the actions by itself.
+                if "form.command." + command.get("name", "").casefold() in shown and not assigned:
                     self.add("warning", "handler", command, self.name(command), "Команда есть на кнопке, но обработчик не задан.")
                 continue
             for action in actions:
