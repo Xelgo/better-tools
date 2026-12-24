@@ -10,7 +10,27 @@ const out = join(__dirname, "web", "dcs");
 const read = (name) => execFileSync("git", ["show", revision + ":" + name], {
   cwd: process.argv[2], encoding: "utf8",
 });
-const core = (name) => read("resources/preview-core/" + name);
+// 1C has other defaults than the core: a link without <required> is required, a comparison of a filter without <viewMode>
+// is in quick access. The default of the other settings is not known, so the window does not name it. #155
+const changes = {
+  "dcs-preview.js": [
+    ["required: isTrue(firstChild(el, 'required'))", "required: textOf(firstChild(el, 'required')) !== 'false'"],
+    ["required: 'bool:false'", "required: 'bool:true'"],
+    // 1C writes the condition of a link before its start value.
+    ["'startExpression', 'linkConditionExpression', 'required']", "'linkConditionExpression', 'startExpression', 'required']"],
+    ["viewMode: textOf(firstChild(el, 'viewMode')) || 'Auto'",
+      "viewMode: textOf(firstChild(el, 'viewMode')) || (xsiType(el) === 'FilterItemComparison' ? 'QuickAccess' : '')"],
+    ["us.viewMode || '') ? us.viewMode : 'Auto'", "us.viewMode || '') ? us.viewMode : ''"],
+    ["if (mode !== 'Auto') lines.push", "if (mode === now.viewMode ? el && firstChild(el, 'viewMode') : mode) lines.push"],
+    ["Object.keys(VIEW_MODES).forEach(function (k) {", "(us.viewMode ? [] : ['']).concat(Object.keys(VIEW_MODES)).forEach(function (k) {"],
+    ["el('option', '', VIEW_MODES[k])", "el('option', '', VIEW_MODES[k] || 'По умолчанию')"],
+  ],
+};
+const core = (name) => (changes[name] || []).reduce((text, [from, to]) => {
+  const parts = text.split(from);
+  if (parts.length !== 2) throw Error("Cannot change the source, expected once: " + from);
+  return parts.join(to);
+}, read("resources/preview-core/" + name));
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "LICENSE-CDT.txt"), read("LICENSE"));
 writeFileSync(join(out, "LICENSE-preview-core.txt"), core("LICENSE"));
