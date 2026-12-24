@@ -172,7 +172,7 @@ class Command(unittest.TestCase):
         old.parent.mkdir(parents=True)
         old.write_bytes(DATA)
         self.home.mkdir(parents=True, exist_ok=True)
-        (self.home / "launcher.json").write_text(json.dumps([{"path": str(self.root)}]), "utf8")
+        (self.home / "launcher.json").write_text(json.dumps([dict(path=str(self.root), name="Область")]), "utf8")
         other = self.base / "Другая"
         other.mkdir()
         before = files(self.base)
@@ -257,10 +257,11 @@ class Native(Command):
         old = self.runtime / self.target.relative_to(self.home)
         old.parent.mkdir(parents=True)
         old.write_bytes(DATA)
-        (self.home / "launcher.json").write_text(json.dumps([{"path": str(self.root)}]), "utf8")
+        (self.home / "launcher.json").write_text(json.dumps([dict(path=str(self.root), name="Область")]), "utf8")
         other = self.base / "Другая"
         other.mkdir()
         self.assertEqual(self.starter(other, "--install")["state"], "installed")
+        self.assertTrue(os.access(self.target, os.X_OK))
         old.write_bytes(b"changed")
         self.assertEqual(self.reader(other).analyzer.select(), ("upstream", self.target))
         self.assertEqual([p.name for p in self.target.parent.iterdir()], [self.target.name])

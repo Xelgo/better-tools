@@ -782,6 +782,7 @@ class NativeProxies(Proxies):
             self.assertFalse(events[-1]["cancel"])
             self.assertEqual(list((area / ".metadata/BetterTools/tmp").iterdir()), [])
             self.assertEqual([p.name for p in installer.path.parent.iterdir()], [installer.path.name])
+            self.assertTrue(os.access(installer.path, os.X_OK))
             # The IDE takes this file, and nobody downloads it again.
             GitHub.requests.clear()
             self.assertTrue(installer.installed())
