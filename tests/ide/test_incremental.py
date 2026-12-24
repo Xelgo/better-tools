@@ -1450,7 +1450,7 @@ class Incremental(unittest.TestCase):
         self.assertIn("нет основного файла", index.plan(self.root, lost, {**lost, page: "new"}).reason)
         # The first content of a resource has no version in the base yet.
         first = "Catalogs/Тест/Ext/Predefined.xml"
-        self.put(first, "<PredefinedData><Item/></PredefinedData>")
+        self.put(first, "<PredefinedData><Item>1</Item></PredefinedData>")
         plan = index.plan(self.root, previous, {**previous, first: "new"})
         self.assertEqual((plan.files, plan.new_resources), ([first], {"Catalog.Тест.Predefined"}))
         with self.assertRaises(ValueError):
@@ -1562,7 +1562,9 @@ class Incremental(unittest.TestCase):
                 current = {**before, owner: "new", **dict.fromkeys([*early, *late], "file")}
                 self.assertEqual(set(index.plan(self.root, before, current).files), {owner, *early, *late})
                 for rel in early:
-                    self.assertIsInstance(index.plan(self.root, {**before, rel: "file"}, current), FullPlan, rel)
+                    plan = index.plan(self.root, {**before, rel: "file"}, current)
+                    self.assertIsInstance(plan, FullPlan, rel)
+                self.assertIn("до регистрации", index.plan(self.root, {**before, **dict.fromkeys(early, "file")}, current).reason)
         # The owner does not name the part any more, but its files are still in the project.
         self.put(DESCRIPTOR, XML)
         known = {"form": [("Catalog.Тест.Form.Старая", "form", 1), ("Catalog.Тест.Form.Старая.Form", "form.0", 1)],
@@ -1689,6 +1691,7 @@ class Incremental(unittest.TestCase):
             (self.root / rel).write_text(body, encoding="utf-8")
         hashes = {rel: sha256((self.root / rel).read_bytes()).hexdigest()
                   for rel in (DESCRIPTOR, template, form, layout, extra, MODULE)}
+        self.index = self.index_with(("Catalog.Тест.Form.Элемент", "form", 1), ("Catalog.Тест.Template.Печать", "template", 1))
         single = self.index.partial(self.root, {**hashes, DESCRIPTOR: "old"}, hashes)
         self.assertEqual(single.files, [DESCRIPTOR])
         self.assertFalse(single.dependencies)
@@ -1696,7 +1699,7 @@ class Incremental(unittest.TestCase):
         self.assertEqual(module_only.files, [MODULE])
         self.assertFalse(module_only.dependencies)
         config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
-        before = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
+        before = VersionIndex(self.index.text.replace("</ConfigVersions>", config + "</ConfigVersions>"))
         extra_object = "Catalogs/Второй.xml"
         (self.root / extra_object).write_text(XML.replace("Тест", "Второй").replace("object", "new")
                                              .replace("child", "second"), encoding="utf-8")

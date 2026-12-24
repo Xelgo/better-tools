@@ -31,6 +31,8 @@ LINKED = {"Form", "Template", "Subsystem"}
 COMPANIONS = {"Help", "Picture", "Template"}
 RESOURCES = SINGLE_XML | COMPANIONS | {"CommandModule", "Package", "HomePageWorkArea", "MainSectionCommandInterface",
                                        "ClientApplicationInterface"}
+# Rights, help, pictures and templates always hold something, and there can be thousands of them: they are not read for this.
+MAY_BE_BLANK = RESOURCES - COMPANIONS - {"Rights"}
 SUFFIXES = {"CommandModule": ".bsl", "Package": ".bin"}
 COMPANION = re.compile(r"(.+/Ext/(?:" + "|".join(sorted(COMPANIONS)) + r"))(?:\.xml|(?<=Template)\.(?:bin|txt)|(/).+)")
 
@@ -48,7 +50,7 @@ def broken_xml(rel, exc):
 
 
 def blank_xml(root, rel):
-    """No text and no attributes below the root. Reading stops at the first of them: rights can be large."""
+    """No text and no attributes below the root. Reading stops at the first of them."""
     top = None
     try:
         with checked(root / rel).open("rb") as source:
@@ -77,6 +79,8 @@ class PartialPlan:
     new_resources: set[str] = field(default_factory=set)
     # Команды, которые появились в описании владельца, исчезли из него или сменили имя.
     commands: set[str] = field(default_factory=set)
+    # Формы, макеты и подсистемы, которые владелец называет, а база ещё не знает.
+    unknown: set[str] = field(default_factory=set)
     # 1С не хранит ресурс без содержимого, поэтому у пустых загруженных файлов записи после загрузки может не быть.
     optional: set[str] = field(default_factory=set)
 
@@ -207,21 +211,22 @@ class VersionIndex:
                 self.children[uid] = children
             values.append((name, uid, version))
             parts = name.split(".")
-            if len(parts) == 2 and parts[0] == "Configuration":
+            size = len(parts)
+            if size == 2 and parts[0] == "Configuration":
                 self.configuration = (uid, name)
-            if len(parts) == 4 and parts[2] == "Form":
+            if size == 4 and parts[2] == "Form":
                 self.forms[f"{plural(parts[0])}/{parts[1]}/Forms/{parts[3]}"] = uid
-            if len(parts) == 2 and parts[0] == "CommonForm":
+            if size == 2 and parts[0] == "CommonForm":
                 self.forms[f"CommonForms/{parts[1]}"] = uid
-            if len(parts) == 2 and parts[0] in LABELS and parts[0] != "Configuration":
+            if size == 2 and parts[0] in LABELS and parts[0] != "Configuration":
                 self.descriptors[f"{plural(parts[0])}/{parts[1]}.xml"] = uid
-            if parts[0] == "Subsystem" and len(parts) > 3 and set(parts[::2]) == {"Subsystem"}:
+            if parts[0] == "Subsystem" and size > 3 and set(parts[::2]) == {"Subsystem"}:
                 self.subsystems["/".join("Subsystems/" + part for part in parts[1::2]) + ".xml"] = uid
-            if len(parts) > 3 and len(parts) % 2 == 0 and parts[-2] in LINKED:
+            if size > 3 and size % 2 == 0 and parts[-2] in LINKED:
                 self.linked.setdefault(".".join(parts[:-2]), set()).add(name)
-            if len(parts) == 3 and parts[0] == "Configuration" and parts[2] in ROOT_MODULES.values():
+            if size == 3 and parts[0] == "Configuration" and parts[2] in ROOT_MODULES.values():
                 root_modules[name] = uid
-            elif len(parts) == 3 and parts[2] in SLOTS.get(parts[0], ()):
+            elif size == 3 and parts[2] in SLOTS.get(parts[0], ()):
                 kind, obj, slot = parts
                 self.modules[f"{plural(kind)}/{obj}/Ext/{slot}.bsl"] = uid
         # 根模块位于 Ext，版本 ID 独立于配置 UUID，且索引行的顺序不固定。
@@ -287,8 +292,10 @@ class VersionIndex:
         names, known = set(nested), self.linked.get(name, set())
         if len(names) != len(nested) or known - names:
             return False
-        if names - known and (plan is None or names - known - set(plan.added.values())):
-            return False
+        if names - known:
+            if plan is None:
+                return False
+            plan.unknown |= names - known
         previous = self.children.get(uid, {})
         if children == previous:
             return True
@@ -579,10 +586,13 @@ class VersionIndex:
                 return FullPlan("изменено имя, UUID или состав объекта " + rel)
             else:
                 return FullPlan("частичная загрузка не поддерживается для " + rel)
+        if missing := plan.unknown - set(plan.added.values()):
+            return FullPlan("файлы лежали в проекте до регистрации · " + min(missing))
         if early := self.unregistered(previous, plan):
-            return FullPlan("в проекте уже лежали файлы без регистрации · " + early)
+            return FullPlan("файлы лежали в проекте до регистрации · " + early)
         for rel in plan.files:
-            if current[rel] in EMPTY_MODULES or rel in resources and rel.endswith(".xml") and blank_xml(root, rel):
+            kind = rel.rpartition("/")[2].removesuffix(".xml")
+            if current[rel] in EMPTY_MODULES or rel in resources and kind in MAY_BE_BLANK and blank_xml(root, rel):
                 plan.optional.add(record_name(rel, self.configuration[1] if self.configuration else ""))
                 plan.new_modules.discard(rel)
         plan.dependencies.difference_update(plan.files)
