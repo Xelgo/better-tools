@@ -332,7 +332,7 @@ class Proxies(unittest.TestCase):
                 server = self.proxy(auth="negotiate " + way)
                 self.check(self.form(server, login=login[0], password=login[1]))
                 self.assertEqual(server.seen[-1][1].lower(), way)
-        # The proxy knows this login only for Basic. Digest does not even take its letters.
+        # The proxy knows this login only for Basic, so Digest is refused before it.
         for auth in ("negotiate digest basic", "digest basic"):
             if auth.startswith("digest") and not (self.side == "rust" and os.name == "nt"):
                 continue  # curl takes only the strongest way.

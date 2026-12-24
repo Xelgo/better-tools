@@ -315,9 +315,8 @@ impl Request {
     fn ask(&self, headers: &[u16], way: Option<u32>, login: &Option<[Vec<u16>; 2]>) -> Result<u32> {
         let mut again = true;
         loop {
-            // Digest does not take some letters. That is a refusal too, the next way may take them.
-            if way.is_some_and(|way| self.sign_in(way, login).is_err()) {
-                return Ok(407);
+            if let Some(way) = way {
+                self.sign_in(way, login).or(Err(SignIn))?;
             }
             match self.send(headers) {
                 // The system needs a new connection for the same sign-in.
