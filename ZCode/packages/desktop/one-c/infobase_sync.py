@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from incremental import FullPlan, PartialPlan, VersionIndex, module_plan
+from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan
 from incoming import emptied_modules, missing_files, selected_files, selection
 from merge_support import RULES, matches_snapshot
 from metadata_merge import Comparison, read
@@ -412,6 +412,8 @@ class Update:
                 archive = FullPlan("версии базы и сохранённого снимка различаются")
             else:
                 archive = current.plan(path, previous["files"], files)
+            if execution.ibcmd:
+                archive = command_line_plan(archive)
             if isinstance(archive, PartialPlan):
                 if not archive.files:
                     activity.step(label + " · Нет изменений")

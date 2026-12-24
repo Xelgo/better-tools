@@ -612,7 +612,7 @@ class Comparison:
                 closed = reason
                 if protected and not reason:
                     closed = ("Это описание из другой конфигурации."
-                              if foreign and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
+                              if replaced and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
                               "Изменение закрыто правилами поддержки или описание принадлежит другому объекту.")
                 change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
                 full = path + trail
