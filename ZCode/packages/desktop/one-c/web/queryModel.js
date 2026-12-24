@@ -76,8 +76,8 @@ window.queryModel = (() => {
           ? q.fields.map((f) => expr(f) + (f.alias ? " КАК " + f.alias : "")).join(",\n    ")
           : "*"),
     );
-    if (extension("ВЫБРАТЬ")) lines.push(extension("ВЫБРАТЬ"));
     if (temporary(q)) lines.push(q.mode + " " + q.temp);
+    if (extension("ВЫБРАТЬ")) lines.push(extension("ВЫБРАТЬ"));
     if (q.tables.length) lines.push("ИЗ");
     q.tables.forEach((t, i) => {
       const name = t.name + (t.params != null ? "(" + closed(t.params) + ")" : "");
@@ -198,7 +198,7 @@ window.queryModel = (() => {
       if (depth) return;
       if (word(t) === "ДОБАВИТЬ" && next?.type === "Identifier" && previous &&
           ![".", ",", "SELECT", "AS", "DISTINCT", "ALLOWED"].includes(previous.value) &&
-          (!tokens[i + 2] || tokens[i + 2].type === "Keyword")) {
+          (!tokens[i + 2] || tokens[i + 2].type === "Keyword" || tokens[i + 2].raw === "{")) {
         append = next.raw;
         hide(t, t);
         hide(next, next);
@@ -215,7 +215,7 @@ window.queryModel = (() => {
     if (tree._runtimeTemplate) throw Error("Подстановки %1, #Имя и &Текст можно править только в тексте.");
     const [query] = tree.queries;
     const last = branches(query).at(-1);
-    if (append) (query.extensions ||= []).push({ after: "afterFields", raw: "ДОБАВИТЬ " + append });
+    if (append) query.extensions = [{ after: "afterFields", raw: "ДОБАВИТЬ " + append }, ...(query.extensions || [])];
     if (index) last.indexBy = [index.replace(/^НАБОРАМ \(\(([^()]*)\)( УНИКАЛЬНО)?\)$/iu, "$1$2")];
     if (last.indexSets?.length === 1) {
       last.indexBy = last.indexSets[0];
