@@ -6,7 +6,9 @@ window.createDebugPoints = ({ changed, save }) => {
   const key = "debugBaseTexts",
     points = [],
     modules = new Map(),
-    texts = new Map(), // The saved texts of the modules. Without one a point is stored, but neither shown nor sent.
+    texts = new Map(), // The saved texts of the modules. Without one a point is stored, but not sent.
+    missing = new Set(), // The modules that could not be read.
+    closed = new Map(), // The saved texts in the form that the parser of methods reads.
     dropped = new WeakSet(),
     synced = new Map(), // The points of the server by ID. The difference from them goes to the server.
     fields = ["line", "condition", "enabled", "code", "base"];
@@ -166,6 +168,7 @@ window.createDebugPoints = ({ changed, save }) => {
 
   function known(path, text) {
     texts.set(path, text);
+    missing.delete(path);
     if (base && !base.has(path)) base.set(path, text);
     remember();
   }
@@ -213,6 +216,32 @@ window.createDebugPoints = ({ changed, save }) => {
     return result;
   }
 
+  /** The name of the method around the point, or "" for the code of the module. */
+  function method({ path, line }) {
+    let source = modules.get(path)?.model;
+    if (!source) {
+      const text = texts.get(path);
+      source = closed.get(path);
+      if (source?.text !== text) {
+        const lines = split(text);
+        source = { text, getVersionId: () => 1, getLineCount: () => lines.length, getLineContent: (n) => lines[n - 1] };
+        closed.set(path, source);
+      }
+    }
+    const { routines, methods } = bslOutline(source);
+    const start = routines.findLast((r) => r.line <= line && line <= r.end)?.line;
+    return start ? methods.find((m) => m.line === start && m.kind !== "Область").name + "()" : "";
+  }
+
+  /** The user types in the header of a method: its points stay, but their list shows the name. */
+  function renamed(m) {
+    if (modules.get(m.path) !== m) return;
+    const names = live(m.path).map(method).join();
+    if (names === m.names) return;
+    m.names = names;
+    changed();
+  }
+
   function persist() {
     if (changes().length) save();
   }
@@ -221,7 +250,11 @@ window.createDebugPoints = ({ changed, save }) => {
     const m = { path, model, savedId: model.getAlternativeVersionId(), ids: [], history: new Map() };
     settle(path, model.getValue());
     modules.set(path, m);
-    model.onDidChangeContent((event) => edited(m, event));
+    model.onDidChangeContent((event) => {
+      edited(m, event);
+      clearTimeout(m.timer);
+      m.timer = setTimeout(renamed, 300, m);
+    });
     model.onWillDispose(() => detach(m));
     track(m);
     if (!m.marked.length) return;
@@ -284,7 +317,10 @@ window.createDebugPoints = ({ changed, save }) => {
       const doc = await api("document", path).catch(() => undefined);
       if (modules.has(path)) return;
       if (doc && !doc.missing) settle(path, doc.text);
-      else texts.delete(path); // The module is deleted or its project is offline.
+      else {
+        texts.delete(path); // The module is deleted or its project is offline.
+        missing.add(path);
+      }
     }));
     changed();
     persist();
@@ -415,6 +451,6 @@ window.createDebugPoints = ({ changed, save }) => {
     return locate(split(text), model.getLinesContent(), line) || Math.min(line, model.getLineCount());
   }
 
-  return { points, available, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
+  return { points, available, missing: (p) => missing.has(p.path), method, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
     shown, texts: () => new Map(texts) };
 };
