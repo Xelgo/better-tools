@@ -13,6 +13,8 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 const FILE: &str = "applications.json";
@@ -459,14 +461,20 @@ pub fn install(
 
 /// Windows does not let anyone write to a running program or move an open file,
 /// in Linux a running program is a busy text file.
-fn busy(error: io::Error, root: &Path) -> Error {
+fn occupied(error: &io::Error) -> bool {
     let shared = cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33));
-    match error.kind() {
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ExecutableFileBusy => (),
-        _ if shared => (),
-        _ => return Error::from(error).context(at("Не удалось переместить папку", root)),
+    let kinds = [
+        io::ErrorKind::PermissionDenied,
+        io::ErrorKind::ExecutableFileBusy,
+    ];
+    shared || kinds.contains(&error.kind())
+}
+
+fn busy(error: io::Error, root: &Path) -> Error {
+    if occupied(&error) {
+        return anyhow!("Закройте запущенную версию IDE и повторите удаление.");
     }
-    anyhow!("Закройте запущенную версию IDE и повторите удаление.")
+    Error::from(error).context(at("Не удалось переместить папку", root))
 }
 
 /// Returns the reason of the failure together with the place where the IDE is now.
@@ -487,9 +495,21 @@ fn put_back(stage: &Path, root: &Path, error: Error) -> Error {
 /// Takes the folder out of its place, but not if a foreign file has appeared there since the first check.
 fn withdraw(root: &Path, stage: &Path) -> Result<()> {
     let exe = root.join(executable("ide"));
-    let opened = File::options().read(true).write(true).open(exe);
-    // The file must be closed again before its folder moves.
-    let moved = opened.map(drop).and_then(|()| fs::rename(root, stage));
+    let take = || {
+        let opened = File::options().read(true).write(true).open(&exe);
+        // The file must be closed again before its folder moves.
+        opened.map(drop).and_then(|()| fs::rename(root, stage))
+    };
+    let begin = Instant::now();
+    let mut moved = take();
+    // In Windows the last processes of a closed IDE or an antivirus can hold its files a little longer.
+    while cfg!(windows)
+        && moved.as_ref().is_err_and(occupied)
+        && begin.elapsed() < Duration::from_secs(3)
+    {
+        thread::sleep(Duration::from_millis(100));
+        moved = take();
+    }
     moved.map_err(|e| busy(e, root))?;
     package::check_own(stage).map_err(|e| put_back(stage, root, e))
 }
@@ -570,6 +590,31 @@ mod tests {
         );
         assert!(root.join("mine").is_file() && !stage.exists());
         fs::remove_file(root.join("mine")).unwrap();
+        withdraw(&root, &stage).unwrap();
+        assert!(!root.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closed_ide_holds_its_files_a_little_longer() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let [root, stage] = ["ide", "stage"].map(|n| folder.path().join(n));
+        ide(&root);
+        let exe = root.join(executable("ide"));
+        let hold = || {
+            let mut options = File::options();
+            options.read(true).share_mode(0).open(&exe).unwrap()
+        };
+        let held = hold();
+        let error = withdraw(&root, &stage).unwrap_err().to_string();
+        assert!(error.contains("Закройте"), "{error}");
+        drop(held);
+        let held = hold();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(700));
+            drop(held);
+        });
         withdraw(&root, &stage).unwrap();
         assert!(!root.exists());
     }
