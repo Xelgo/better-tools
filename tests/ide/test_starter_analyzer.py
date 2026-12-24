@@ -1,4 +1,4 @@
-"""BSL Analyzer in the starter: the command, the packaged files and the settings dialog."""
+"""BSL Analyzer in the starter: the command and the settings dialog."""
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "tests/ide"), str(BASE / "packaging")]
+sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "tests/ide")]
 from playwright.sync_api import expect, sync_playwright
 import bsl_install
 from clean_dump import launch
@@ -275,18 +275,16 @@ class Native(Command):
         self.assertEqual(list((self.base / "outside").iterdir()), [])
 
 
-class Package(unittest.TestCase):
-    def test_packaged_command(self):
-        import build
+class Terminal(unittest.TestCase):
+    def test_documented_command(self):
         base = Path(self.enterContext(TemporaryDirectory())).resolve()
         root = base / "Область"
         root.mkdir()
-        build.build_app(base / "app", "starter", "1.2.3")
         env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="", ONEC_BSL_ANALYZER="",
                    https_proxy="http://127.0.0.1:1", no_proxy="")
 
         def run(*args):
-            return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", base / "app/starter/workspace.py",
+            return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/workspace.py",
                                    "analyzer", root, *args], env=env, capture_output=True, encoding="utf8")
 
         status = run()

@@ -3,17 +3,14 @@ use crate::{
     apps::{self, Source},
     areas,
     catalog::{self, directory, Catalog},
-    curl, proxy, python,
+    proxy, python,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
-    env,
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::OnceLock,
+    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -91,75 +88,6 @@ fn failure(errors: &str, status: &str, helper: &Path) -> String {
     format!("{reason}\n\n{last}").trim_end().to_owned()
 }
 
-fn base() -> Result<PathBuf> {
-    let bin = env::current_exe()?;
-    let dir = bin.parent().context("Нет каталога приложения")?;
-    Ok(if cfg!(target_os = "macos") {
-        dir.join("../Resources/app")
-    } else {
-        dir.join("resources/app")
-    })
-}
-
-fn helper_python() -> Result<&'static python::Python> {
-    static FOUND: OnceLock<python::Python> = OnceLock::new();
-    if let Some(python) = FOUND.get() {
-        return Ok(python);
-    }
-    let python = python::find(&base()?)?;
-    Ok(FOUND.get_or_init(|| python))
-}
-
-/// `input` goes through stdin: other programs can see the arguments of a process.
-fn helper(script: &str, args: &[&str], input: &Value) -> Result<Value> {
-    let (base, python) = (base()?, helper_python()?);
-    let mut child = python
-        .command()
-        .args(["-I", "-B", "-X", "utf8"])
-        .arg(base.join(script))
-        .args(args)
-        .args((!input.is_null()).then_some("--stdin"))
-        .current_dir(&base)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Проверьте установку Python 3.11 или новее")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // If the command has already stopped, its own error below says more.
-        let _ = stdin.write_all(format!("{input}\n").as_bytes());
-    }
-    let output = child.wait_with_output()?;
-    ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    // Progress comes as separate JSON lines before the result.
-    let text = String::from_utf8(output.stdout)?;
-    let result = text
-        .lines()
-        .filter(|line| !line.starts_with("{\"progress\""));
-    Ok(serde_json::from_str(&result.collect::<String>())?)
-}
-
-/// Without curl Python still downloads, but not through a proxy that the user has entered.
-/// Windows needs curl only for SOCKS.
-/// The second argument is a folder with packages, it needs no download. For the analyzer it is a workspace.
-pub fn download(
-    args: &[&str],
-    input: &Value,
-    native: impl FnOnce() -> Result<Value>,
-) -> Result<Value> {
-    let analyzer = args.first() == Some(&"analyzer");
-    let online = analyzer || args.get(1).is_none_or(|folder| folder.is_empty());
-    if cfg!(not(windows)) && online && curl::find().is_none() && helper_python().is_ok() {
-        let script = if analyzer { "workspace" } else { "packages" };
-        return helper(&format!("starter/{script}.py"), args, input);
-    }
-    native()
-}
-
 pub struct App {
     cat: Catalog,
     apps: Value,
@@ -228,11 +156,11 @@ impl App {
         let v = choose(text(&row["ideVersion"]), &self.versions())?;
         Some(PathBuf::from(self.apps["ide"][v].as_str()?))
     }
-    /// The working folder of the newest IDE. Without the IDE Python is needed by the starter.
+    /// The working folder of the newest IDE. Without the IDE the folder that holds it by default.
     pub fn python_folder(&self) -> Result<PathBuf> {
         match self.ide(&Value::Null) {
             Some(exe) => Ok(exe.parent().context("Не найден каталог IDE")?.into()),
-            None => base(),
+            None => Ok(self.cat.home.clone()),
         }
     }
     /// The adapter for MCP clients is in the IDE that opens this workspace.
@@ -309,7 +237,6 @@ impl App {
         let path = Path::new(text(&d["path"]));
         let version = text(&d["ideVersion"]);
         let name = text(&d["name"]).trim();
-        let session = json!({"session":self.password});
         if matches!(action, "settings" | "create") {
             ensure!(
                 !name.is_empty() && name.chars().count() <= 120,
@@ -340,9 +267,7 @@ impl App {
                 } else {
                     text(&d["picked"])
                 };
-                let feed = download(&["catalog", source], &session, || {
-                    apps::catalog(&Source::new(&self.cat.home, source, &self.password)?)
-                })?;
+                let feed = apps::catalog(&Source::new(&self.cat.home, source, &self.password)?)?;
                 self.releases = feed
                     .as_array()
                     .context("Некорректный каталог")?
@@ -367,11 +292,9 @@ impl App {
                     .context("Обновите список версий.")?;
                 let [kind, version, digest] =
                     ["kind", "version", "digest"].map(|key| text(&r[key]));
-                let args = ["install", &self.source, kind, version, digest];
-                self.apps = download(&args, &session, || {
-                    let source = Source::new(&self.cat.home, &self.source, &self.password)?;
-                    apps::install(&self.cat.home, &source, &[kind, version, digest], report)
-                })?;
+                let source = Source::new(&self.cat.home, &self.source, &self.password)?;
+                self.apps =
+                    apps::install(&self.cat.home, &source, &[kind, version, digest], report)?;
                 if r["kind"] == "starter" {
                     self.releases.retain(|r| r["kind"] == "ide");
                 }
@@ -404,10 +327,8 @@ impl App {
                 return Ok(json!({"proxy":proxy}));
             }
             "proxyTest" => {
-                let mut input = d.clone();
-                input["session"] = json!(self.password);
-                let test = || proxy::test(&self.cat.home, d, &self.password);
-                return Ok(json!({"proxy":download(&[action], &input, test)?}));
+                let proxy = proxy::test(&self.cat.home, d, &self.password)?;
+                return Ok(json!({"proxy":proxy}));
             }
             "choose" => return Ok(json!({"parent":d["picked"]})),
             "add" => {
@@ -456,10 +377,8 @@ impl App {
                         return Ok(json!({"analyzer":status}));
                     }
                     "analyzerInstall" => {
-                        let args = ["analyzer", text(&d["path"]), "--install"];
-                        let status = download(&args, &session, || {
-                            analyzer::install(&self.cat.home, path, &self.password, report)
-                        })?;
+                        let status =
+                            analyzer::install(&self.cat.home, path, &self.password, report)?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {
@@ -546,14 +465,14 @@ mod tests {
         assert!(parse("01.2.3").is_none());
     }
     #[test]
-    fn python_is_needed_only_by_its_commands() {
-        // The helper scripts are not next to the test program, so every call of Python fails here.
+    fn commands_in_an_empty_profile() {
         let folder = tempfile::tempdir().unwrap();
         let home = dunce::canonicalize(folder.path()).unwrap();
         let root = home.join("Project");
         std::fs::create_dir(&root).unwrap();
         let mut app = App::new(home.clone()).unwrap();
         app.cat.add(&root, "").unwrap();
+        assert!(app.python_folder().unwrap().is_dir());
         let mut run = |action, data| app.run(action, &data, &|_| ());
         assert_eq!(
             run("manager", json!({})).unwrap()["info"]["versions"],

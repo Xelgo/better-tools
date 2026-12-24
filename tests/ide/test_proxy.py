@@ -1023,11 +1023,8 @@ class NativeProxies(Proxies):
             for variables in (dict(ALL_PROXY="http://127.0.0.1:1", NO_PROXY="*"), {}):
                 with self.subTest(variables), patch.dict(os.environ, variables), self.assertRaisesRegex(StarterError, "Проверьте сеть"):
                     self.check({"mode": "system"})
-        if os.name == "nt":
-            return
-        self.assertEqual(self.log.read_text().splitlines()[:3], ["--disable", "--config", "-"])
-        with patch.dict(os.environ, PATH=str(self.root), ONEC_PYTHON=str(self.root / "missing")), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):
-            self.starter("catalog", "")
+        if os.name != "nt":
+            self.assertEqual(self.log.read_text().splitlines()[:3], ["--disable", "--config", "-"])
 
     def test_exceptions_for_redirects(self):
         digest = self.publish()[1]
@@ -1043,30 +1040,21 @@ class NativeProxies(Proxies):
                 self.starter("remove", "1.2.3")
 
     @unittest.skipIf(os.name == "nt", "Windows needs curl only for SOCKS")
-    def test_python_replaces_curl(self):
-        # The starter takes its scripts from its own package.
-        mac = sys.platform == "darwin"
-        exe = self.root / ("App/MacOS/starter" if mac else "App/starter")
-        scripts = self.root / ("App/Resources/app" if mac else "App/resources/app")
-        exe.parent.mkdir(parents=True)
-        shutil.copy2(contract.EXE, exe)
-        scripts.parent.mkdir()
-        scripts.symlink_to(BASE)
-        server, digest = self.proxy(), self.publish()[1]
-        with patch.dict(contract.SIDES, rust=[str(exe), "--cli"]), patch.dict(
-                os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, SSL_CERT_FILE=str(self.certificate),
-                https_proxy="http://127.0.0.1:%d" % server.server_address[1]):
-            self.assertEqual(self.starter("catalog", "")[0]["version"], "1.2.3")
-            self.assertIn("1.2.3", self.install(digest)["ide"])
-            self.check({"mode": "system"})
-            self.assertIn(("github.com:443", ""), server.seen)
-            with self.assertRaisesRegex(StarterError, "нужна программа curl"):
-                self.check(self.form(server))
-            with patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""):
-                GitHub.answers["/" + (bsl_install.RELEASE + bsl_install.current_asset().name).split("/", 3)[3]] = (200, {}, b"part")
-                # Only Python says it so.
-                with self.assertRaisesRegex(StarterError, "Файл получен не полностью"):
-                    self.starter("analyzer", str(self.root), "--install")
+    def test_without_curl(self):
+        data, digest = self.publish()
+        form = self.form(self.proxy())
+        folder = self.root / "Пакеты"
+        folder.mkdir()
+        file = folder / f"better-tools-ide-1.2.3-{packages.TARGET}.zip"
+        file.write_bytes(data)
+        file.with_suffix(".zip.sha256").write_text(digest, "ascii")
+        # Python is here, but the starter must not look for its help.
+        with patch.dict(os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""):
+            for args in (["catalog", ""], ["install", "", "ide", "1.2.3", digest], ["proxyTest"],
+                         ["analyzer", str(self.root), "--install"]):
+                with self.subTest(args[0]), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):
+                    self.starter(*args, **form)
+            self.assertIn("1.2.3", self.starter("install", str(folder), "ide", "1.2.3", digest)["ide"])
 
     def test_password_of_python(self):
         form = self.form(3128, "http", LOGIN, PASSWORD)

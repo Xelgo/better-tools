@@ -156,13 +156,11 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
-        ["catalog", folder] => app::download(&args, &form, || {
-            apps::catalog(&apps::Source::new(&home, folder, session)?)
-        }),
-        ["install", folder, kind, version, digest] => app::download(&args, &form, || {
+        ["catalog", folder] => apps::catalog(&apps::Source::new(&home, folder, session)?),
+        ["install", folder, kind, version, digest] => {
             let source = apps::Source::new(&home, folder, session)?;
             apps::install(&home, &source, &[kind, version, digest], &report)
-        }),
+        }
         ["remove", version] => apps::remove(&home, version),
         ["create", folder, ref options @ ..] => {
             areas::create(&home, Path::new(folder), &areas::Options::parse(options)?)
@@ -175,12 +173,12 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         }
         ["config", folder] => app::App::new(home)?.config(Path::new(folder)),
         ["analyzer", folder] => analyzer::status(&home, Path::new(folder)),
-        ["analyzer", folder, "--install"] => app::download(&args, &form, || {
+        ["analyzer", folder, "--install"] => {
             analyzer::install(&home, Path::new(folder), session, &report)
-        }),
+        }
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),
-        ["proxyTest"] => app::download(&args, &form, || proxy::test(&home, &form, session)),
+        ["proxyTest"] => proxy::test(&home, &form, session),
         ["python", folder] => Ok(python::status(Path::new(folder))),
         #[cfg(windows)]
         ["pythonInstall", folder] => {
