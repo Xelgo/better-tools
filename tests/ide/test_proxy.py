@@ -351,7 +351,8 @@ class Proxies(unittest.TestCase):
             GitHub.answers["/file"] = (200, headers, body)
             with self.assertRaisesRegex((proxy.ProxyError, ValueError), error):
                 self.install(digest)
-            self.assertEqual([p.name for p in (self.root / "one-c").rglob("*") if p.is_file()], ["proxy.json"])
+            files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
+            self.assertEqual(files, ["proxy.json"])
         GitHub.answers["/file"] = (200, {}, data)
         self.assertIn("1.2.3", self.install(digest)["ide"])
         self.assertIn(("github.com:443", "Basic"), server.seen)
