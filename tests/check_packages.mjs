@@ -187,6 +187,10 @@ async function main() {
       await stop(child);
       console.log(`The ${name} explains that Python is missing`);
     }
+    const list = start(starter, [], { PATH: join(base, "empty") });
+    await until("starter window without Python", () => windows("starter"));
+    await stop(list);
+    console.log("The starter shows its window without Python");
     const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
     if (existsSync(setting) && readFileSync(setting, "utf8").trim() === "1") {
       const child = start(starter, [project]);

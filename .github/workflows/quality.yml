@@ -46,6 +46,8 @@ jobs:
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
           python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
+      - name: Native starter
+        run: bash ci/starter.sh
       - name: Static checks, integration, browser and coverage
         run: python ci/check.py
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -102,6 +104,8 @@ jobs:
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
           python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
+      - name: Native starter
+        run: bash ci/starter.sh
       - name: Integration and browser tests
         run: python -m unittest discover -v -s tests/ide
       - name: Storage checks
@@ -133,7 +137,10 @@ jobs:
           python -m unittest discover -v -s tests/ide -p "test_proxy.py"
       - name: Native starter
         if: ${{ !cancelled() }}
-        run: cargo test --locked --manifest-path starter/native/Cargo.toml --target-dir "$RUNNER_TEMP/starter-target"
+        run: bash ci/starter.sh
+      - name: Python and native starter on one profile
+        if: ${{ !cancelled() }}
+        run: python -m unittest discover -v -s tests/ide -p "test_starter_contract.py"
 
   dashboard:
     name: Publish main metrics

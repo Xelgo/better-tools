@@ -1,9 +1,19 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
+mod apps;
 mod catalog;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::{env, fs, path::PathBuf, process::Command, sync::mpsc, thread, time::Duration};
+use std::{
+    env,
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
+    process::{exit, Command},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -20,6 +30,17 @@ enum Ui {
 }
 
 fn main() {
+    let mut args = env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--cli") {
+        match cli(args.collect()) {
+            Ok(result) => println!("{result}"),
+            Err(e) => {
+                eprintln!("{e:#}");
+                exit(1);
+            }
+        }
+        return;
+    }
     #[cfg(target_os = "macos")]
     app::extend_path();
     if let Err(e) = run() {
@@ -33,13 +54,33 @@ fn main() {
     }
 }
 
-fn run() -> Result<()> {
+/// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py, no window.
+fn cli(mut args: Vec<OsString>) -> Result<Value> {
+    if args.last().is_some_and(|a| a == "--stdin") {
+        args.pop();
+        // Only the network commands use this input, and they are still in Python.
+        serde_json::from_reader::<_, Value>(io::stdin())?;
+    }
+    let home = profile()?.join("one-c");
+    let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
+    match args[..] {
+        ["list"] => apps::list(&home),
+        ["directory", folder] => apps::directory(&home, Path::new(folder)),
+        _ => bail!("Неизвестная команда."),
+    }
+}
+
+fn profile() -> Result<PathBuf> {
     let profile = env::var_os("ZCODE_DATA_BASE_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join("BetterTools")))
         .context("Нет каталога профиля")?;
     fs::create_dir_all(profile.join("one-c"))?;
-    let profile = dunce::canonicalize(profile)?;
+    Ok(dunce::canonicalize(profile)?)
+}
+
+fn run() -> Result<()> {
+    let profile = profile()?;
     env::set_var("ZCODE_DATA_BASE_DIR", &profile);
     let home = profile.join("one-c");
     let arg = env::args_os().nth(1);
