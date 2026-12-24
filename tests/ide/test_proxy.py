@@ -64,17 +64,22 @@ class GitHub(BaseHTTPRequestHandler):
     def do_GET(self):
         self.requests.append((self.path, self.headers))
         status, headers, body = self.answers.get(self.path, (404, {}, b""))
+        chunked = "X-No-Length" in headers
+        self.protocol_version = "HTTP/1.1" if chunked else "HTTP/1.0"
         self.send_response(status)
-        for name, value in {**headers, "Content-Length": len(body)}.items():
-            if name != "Content-Length" or "X-No-Length" not in headers:
-                self.send_header(name, value)
+        length = {"Transfer-Encoding": "chunked"} if chunked else {"Content-Length": len(body)}
+        for name, value in {**headers, **length}.items():
+            self.send_header(name, value)
         self.end_headers()
         if "X-Silent" in headers:
             time.sleep(45)
         if "X-Slow" in headers:
             for start in range(0, len(body), 50):
-                self.wfile.write(body[start:start + 50])
+                part = body[start:start + 50]
+                self.wfile.write(b"%x\r\n%b\r\n" % (len(part), part) if chunked else part)
                 time.sleep(.1)
+            self.wfile.write(b"0\r\n\r\n" if chunked else b"")
+            self.close_connection = True
             return
         if "X-Stuck" in headers:
             self.wfile.write(body[:1000])
@@ -688,12 +693,16 @@ class NativeProxies(Proxies):
         error = process.stderr.read()
         return events, process.wait(), error, pressed and time.monotonic() - pressed
 
+    def files(self):
+        """Everything but the locks and the folder for versions itself."""
+        return {p: p.is_file() and p.read_bytes() for p in (self.root / "one-c").rglob("*")
+                if p.suffix != ".lock" and p.name != "IDE"}
+
     def progress_ways(self):
         """WinHTTP and curl on Windows, curl elsewhere."""
         for handler, kind in ((HttpProxy, "http"), (SocksProxy, "socks5")):
-            with self.subTest(kind):
-                self.save(self.form(self.proxy(handler), kind))
-                yield kind
+            self.save(self.form(self.proxy(handler), kind))
+            yield kind
 
     def test_progress(self):
         data, digest = self.publish()
@@ -725,11 +734,11 @@ class NativeProxies(Proxies):
                     (list_url, (200, {"X-Silent": 1}, releases[2]), lambda event: "Соединяемся" in event["step"]),
                     ("/file", (200, {"X-Stuck": 1}, data * 9), lambda event: "Скачиваем" in event["step"])):
                 GitHub.answers.update({list_url: releases, "/file": (200, {}, data), path: answer})
+                before = self.files()
                 events, code, error, seconds = self.watch(digest, ready)
                 self.assertEqual((code, error.strip()), (1, "Установка отменена."), (kind, path, events))
                 self.assertLess(seconds, 5)
-                files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
-                self.assertEqual(files, ["proxy.json"])
+                self.assertEqual(self.files(), before)
             GitHub.answers["/file"] = (200, {}, data)
             self.assertIn("1.2.3", self.install(digest)["ide"])
             self.starter("remove", "1.2.3")
