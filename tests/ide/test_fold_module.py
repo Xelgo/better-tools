@@ -48,6 +48,170 @@ ONE_KEYS = ("⌥⌘[", "⌥⌘]") if MAC else ("Ctrl+Shift+[", "Ctrl+Shift+]")
 FOLDED = [[1, 1], [10, 11], [13, 14]]
 
 
+# The first and the last hidden line of every fold. A region hides its last line, other blocks show it.
+RANGES = {
+    "method with directives": ("""&НаСервере
+Асинх Функция А(Б,
+        В) Экспорт
+    Г();
+КонецФункции""", [[2, 4]]),
+    "branches of a condition": ("""Если А Тогда
+    Б();
+ИначеЕсли В Тогда
+    Г();
+    Д();
+Иначе
+    Е();
+КонецЕсли;""", [[1, 7], [3, 5], [6, 7]]),
+    "loops and an attempt": ("""Для Каждого А Из Б Цикл
+Пока В Цикл
+Попытка
+Г();
+Исключение
+Д();
+КонецПопытки;
+КонецЦикла;
+КонецЦикла;""", [[1, 8], [2, 7], [3, 6], [5, 6]]),
+    "English in any case": ("""PROCEDURE A()
+for each B in C do
+if D then
+E();
+elsif F then
+G();
+else
+H();
+endif;
+enddo;
+while I do
+try
+J();
+except
+K();
+endtry;
+EndDo;
+EndProcedure
+#Region L
+async function M()
+N();
+endfunction
+#EndRegion""", [[1, 17], [2, 9], [3, 8], [5, 6], [7, 8], [11, 16], [12, 15], [14, 15], [19, 23], [20, 21]]),
+    "regions and preprocessor conditions": ("""#Если Сервер Тогда
+# Область А
+#Область Б
+Перем В;
+#КонецОбласти // Б
+#КонецОбласти
+#Иначе
+ВызватьИсключение Г;
+#КонецЕсли""", [[1, 8], [2, 6], [3, 5], [7, 8]]),
+    "the indent means nothing": ("""    Процедура А()
+Если Б Тогда
+// В();
+            Г = "ВЫБРАТЬ
+|ИЗ Д
+|ГДЕ Е";
+    КонецЕсли;
+  КонецПроцедуры""", [[1, 7], [2, 6], [4, 6]]),
+    "words that are not keywords": ("""Если А.Если И Б . Для Тогда // Если
+В = "Если ""Пока"" // " + Г["Цикл"]; // КонецЕсли
+constructor(ЕслиНет, Для_А, toString);
+Д = "
+|КонецЕсли;
+// КонецЕсли
+|""КонецЕсли"" ";
+КонецЕсли;""", [[1, 7], [4, 7]]),
+    "code after a long string": ("""Пока А("Б
+|В") Цикл
+Г();
+КонецЦикла;""", [[1, 3]]),
+    "an open quote is not a long string": ("""Если А Тогда
+Б = "В;
+КонецЕсли;""", [[1, 2]]),
+    "one line": ("""Если А Тогда Б(); КонецЕсли;
+Если В Тогда
+КонецЕсли;""", []),
+    "two blocks on a line": ("""Если А Тогда
+Б();
+КонецЕсли; Если В Тогда
+Г();
+КонецЕсли;""", [[1, 2], [3, 4]]),
+    "calls": ("""А(Б(1,
+2),
+3);
+В = Г(
+Д
+);
+Е(Ж);""", [[1, 3], [4, 5]]),
+    "an open bracket": ("""А(Б;
+В();
+Г(
+Если Д Тогда
+Е();
+КонецЕсли;
+Ж());""", [[4, 5]]),
+    "comments": ("""////////
+// Имя
+////////
+
+// 1
+// 2
+    // 3
+// 4
+// 5
+Перем А;""", [[5, 9]]),
+    "a method without its end": ("""Процедура А()
+Если Б Тогда
+Процедура В()
+Г();
+КонецПроцедуры
+Процедура Д()
+Е();
+КонецПроцедуры""", [[3, 4], [6, 7]]),
+    "a condition and a loop without the end": ("""Процедура А()
+Для Б = 1 По 2 Цикл
+Если В Тогда
+Г();
+КонецЦикла;
+Пока Д Цикл
+Е();
+КонецПроцедуры
+Процедура Ж()
+З();
+КонецПроцедуры""", [[1, 7], [2, 4], [9, 10]]),
+    "closing words without a beginning": ("""КонецЕсли;
+#КонецОбласти
+КонецПроцедуры
+Иначе
+Процедура А()
+КонецЦикла;
+Б();
+КонецПроцедуры
+#Иначе
+#КонецЕсли""", [[5, 7]]),
+    "a region without its end": ("""#Область А
+#Если Клиент Тогда
+#Область Б
+Перем В;
+#КонецЕсли
+#КонецОбласти""", [[1, 6], [2, 4]]),
+}
+# The left edge of 1C code: a comment and a query, and a condition with branches.
+LEFT = """Процедура Проба()
+    Если Истина Тогда
+// Сообщить(0);
+        Текст = "
+|ВЫБРАТЬ
+|   1";
+    ИначеЕсли Ложь Тогда
+        Сообщить(1);
+        Сообщить(2);
+    Иначе
+        Сообщить(3);
+    КонецЕсли;
+КонецПроцедуры
+"""
+
+
 class FoldModule(Browser):
     def setUp(self):
         super().setUp()
@@ -156,13 +320,70 @@ class FoldModule(Browser):
             # The last line of a region is part of its fold.
             self.cursor(page, 9)
             self.press(page, FOLD_ONE, STEPS[3], 3)
-            # A comment at the left edge ends the fold, the closing line still means this condition.
+            # A comment at the left edge is a part of the condition.
             page.evaluate("text => editor.getModel().setValue(text)",
                           NESTED.replace("    КонецЕсли;", "// Сообщить(0);\n    КонецЕсли;"))
             self.lines(page, [[1, 13]])
             page.wait_for_timeout(600)
             self.cursor(page, 8)
-            self.press(page, FOLD_ONE, [[1, 5], [7, 13]], 8)
+            self.press(page, FOLD_ONE, [[1, 5], [8, 13]], 8)
+
+    def test_ranges(self):
+        with self.session() as page:
+            for name, (text, expected) in RANGES.items():
+                with self.subTest(name):
+                    self.assertEqual(page.evaluate("""text => {
+                        const model = monaco.editor.createModel(text, "bsl");
+                        try {
+                            return codeFolding.ranges(model).map(r => [r.start, r.end]).sort((a, b) => a[0] - b[0]);
+                        } finally { model.dispose(); }
+                    }""", text), expected)
+
+    def test_left_edge_and_branches(self):
+        write(self.root, COMMON, LEFT)
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.lines(page, [[1, 14]])
+            # The query, the whole condition, the method.
+            self.cursor(page, 5)
+            self.press(page, FOLD_ONE, [[1, 4], [7, 14]], 4)
+            self.press(page, FOLD_ONE, [[1, 2], [12, 14]], 2)
+            self.press(page, FOLD_ONE, [[1, 1], [13, 14]], 1)
+            page.keyboard.press(UNFOLD)
+            self.lines(page, [[1, 14]])
+            # A branch goes first.
+            self.cursor(page, 8)
+            self.press(page, FOLD_ONE, [[1, 7], [10, 14]], 7)
+            self.press(page, FOLD_ONE, [[1, 2], [12, 14]], 2)
+            page.keyboard.press(UNFOLD)
+            self.cursor(page, 11)
+            self.press(page, FOLD_ONE, [[1, 10], [12, 14]], 10)
+            # The closing line means the whole condition.
+            self.cursor(page, 12)
+            self.press(page, FOLD_ONE, [[1, 2], [12, 14]], 12)
+            self.press(page, UNFOLD_ONE, [[1, 10], [12, 14]], 12)
+
+    def test_folds_survive_typing_and_saving(self):
+        write(self.root, COMMON, LEFT + MODULE)
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.cursor(page, 12)
+            self.press(page, FOLD_ONE, [[1, 2], [12, 27]], 12)
+            # Unfinished code after the fold, a line above it, unfinished code in the next method.
+            for line, text, visible in ((12, 'Если А("', [[1, 2], [12, 28]]), (1, "// Проба", [[1, 3], [13, 29]]),
+                                        (18, "Пока Б Цикл", [[1, 3], [13, 30]])):
+                page.evaluate("""([line, text]) => {
+                    editor.setPosition({lineNumber: line, column: 1});
+                    editor.trigger("keyboard", "type", {text: text + "\\n"});
+                }""", [line, text])
+                # The folds are counted again after a delay.
+                page.wait_for_timeout(600)
+                self.assertEqual(page.evaluate(VISIBLE), visible)
+            page.click("#save")
+            page.wait_for_function("!active.dirty && !active.saving")
+            page.wait_for_timeout(600)
+            self.assertEqual(page.evaluate(VISIBLE), [[1, 3], [13, 30]])
+            self.assertIn("Пока Б Цикл", (self.root / COMMON).read_text("utf-8-sig"))
 
     def test_context_menu(self):
         write(self.root, COMMON, NESTED)
