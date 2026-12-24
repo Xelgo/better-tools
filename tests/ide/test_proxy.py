@@ -675,7 +675,8 @@ class NativeProxies(Proxies):
             self.check(self.form(self.proxy()))
 
     def watch(self, digest, cancel=lambda event: False):
-        """Installs the IDE like the window: its events, the exit code, the errors and the seconds after the cancel."""
+        """Installs the IDE like the window: its events, the exit code, the errors and the seconds after the cancel.
+        In Windows the output ends only when its curl has stopped too."""
         process = self.enterContext(subprocess.Popen(
             [*contract.SIDES["rust"], "install", "", "ide", "1.2.3", digest, "--stdin", "--progress"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf8"))

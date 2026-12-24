@@ -1,4 +1,5 @@
 //! A long download in the window: how much has come and whether the user has cancelled it.
+use crate::curl;
 use anyhow::{bail, Context, Error, Result};
 use serde_json::{json, Value};
 use std::{
@@ -58,7 +59,7 @@ impl Pace {
 
 fn next<T>(source: &Receiver<T>) -> Result<T> {
     loop {
-        check()?;
+        check().inspect_err(|_| curl::stop())?;
         match source.recv_timeout(Duration::from_millis(50)) {
             Ok(value) => return Ok(value),
             Err(RecvTimeoutError::Timeout) => (),

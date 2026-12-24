@@ -1,11 +1,12 @@
 //! Downloads through the curl of the system, as in one-c/proxy.py. Windows needs it only for SOCKS, see winhttp.rs.
-use crate::{proxy::Route, python::hidden};
+use crate::{download::check, proxy::Route, python::hidden};
 use anyhow::{anyhow, ensure, Context, Error, Result};
 use std::{
     env, fmt,
     io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, ChildStdout, Stdio},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
 /// Another curl earlier in PATH may not know the certificates that a company adds to Windows.
@@ -122,8 +123,19 @@ impl Read for Reply {
     }
 }
 
+/// The download that runs now.
+static RUNNING: Mutex<Weak<Mutex<Child>>> = Mutex::new(Weak::new());
+
+/// Without this curl waits for a silent server even after the user has cancelled the download.
+pub fn stop() {
+    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(child) = running.upgrade() {
+        let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+    }
+}
+
 struct Process {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     out: BufReader<ChildStdout>,
     /// No proxy at all. With exceptions it is unknown which way has failed.
     direct: bool,
@@ -217,7 +229,11 @@ impl Process {
         }
         let mut child = run(&options)?;
         let out = BufReader::new(child.stdout.take().context("stdout")?);
+        let child = Arc::new(Mutex::new(child));
+        *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&child);
         let mut reply = Self { child, out, direct };
+        // The cancel may have come just before this process.
+        check()?;
         let (mut status, mut total, mut spent) = (300, None, false);
         while matches!(status / 100, 1 | 3) {
             let line = reply.line()?;
@@ -242,12 +258,17 @@ impl Process {
         self.out.read_until(b'\n', &mut line)?;
         Ok(String::from_utf8_lossy(&line).into_owned())
     }
+    fn child(&self) -> MutexGuard<'_, Child> {
+        self.child.lock().unwrap_or_else(PoisonError::into_inner)
+    }
     fn finish(&mut self) -> Result<()> {
         let mut errors = vec![];
-        if let Some(mut stderr) = self.child.stderr.take() {
+        let stderr = self.child().stderr.take();
+        if let Some(mut stderr) = stderr {
             stderr.read_to_end(&mut errors)?;
         }
-        match self.child.wait()?.code() {
+        let status = self.child().wait()?;
+        match status.code() {
             Some(0) => Ok(()),
             code => Err(failure(
                 code.unwrap_or(-1),
@@ -268,8 +289,9 @@ impl Read for Process {
 }
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut child = self.child();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
