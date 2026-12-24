@@ -237,8 +237,8 @@ class PythonForIde(Native):
         self.assertIn(advice, state["note"])
 
     def assert_ide(self, file):
-        """one-c/python.mjs gives the same answer. In macOS it also looks into the folders of the machine."""
-        if os.name == "nt" or sys.platform == "darwin" and not file:
+        """one-c/python.mjs gives the same answer. In macOS it also finds python3 of the machine."""
+        if os.name == "nt" or sys.platform == "darwin" and file != self.file:
             return
         code = "import(process.argv[1]).then(m => console.log(m.findPython({PATH: process.argv[2]})))"
         script = SCRIPT.parents[1] / "ZCode/packages/desktop/one-c/python.mjs"
