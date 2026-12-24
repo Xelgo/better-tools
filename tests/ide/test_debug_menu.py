@@ -163,7 +163,9 @@ class DebugMenu(unittest.TestCase):
 
         def debug(route):
             op = route.request.post_data_json["op"]
-            if op not in ("state", "evaluate"):
+            if op == "evaluate":
+                return route.fulfill(json={"values": []})
+            if op != "state":
                 commands.append(op)
             route.fulfill(json=dict(session="s", application="Проверка", recording=True, canTerminate=False,
                                     targets=[dict(id="t", kind="Server", connected=True)],
