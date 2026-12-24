@@ -40,7 +40,7 @@ CONTRAST = """() => {
 
 
 def written(bindings):
-    """The settings on disk omit the default keys of minus and plus: older versions reject them."""
+    """The settings on disk omit the default keys that older versions reject."""
     return {name: key for name, key in bindings.items() if not key.endswith(("Subtract", "Add"))}
 
 

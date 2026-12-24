@@ -401,6 +401,7 @@ async function createEditor() {
   queryEditor.install(editor);
   formatEditor.install(editor);
   editor.onDidChangeModel(bslContext.clearPreview);
+  editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {
     $("position").textContent = "Стр " + e.position.lineNumber + "   Стлб " + e.position.column;
   });
