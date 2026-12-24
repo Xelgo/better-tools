@@ -379,6 +379,8 @@ async function createEditor() {
     scrollBeyondLastLine: false,
     lineNumbersMinChars: 4,
     folding: true,
+    // With the default of 5000 the inner blocks of a long module cannot be folded.
+    foldingMaximumRegions: 65000,
     stickyScroll: { enabled: false },
     unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
     renderWhitespace: "selection",
@@ -399,6 +401,7 @@ async function createEditor() {
   queryEditor.install(editor);
   formatEditor.install(editor);
   editor.onDidChangeModel(bslContext.clearPreview);
+  editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {
     $("position").textContent = "Стр " + e.position.lineNumber + "   Стлб " + e.position.column;
   });

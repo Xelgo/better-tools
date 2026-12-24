@@ -54,6 +54,17 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(check_script, scripts))
     print(f"Checked {len(scripts)} JavaScript files", flush=True)
+    # The rules, their exceptions and the version are those of "pnpm lint" in ZCode.
+    subprocess.run(
+        [
+            "node",
+            "../ci/node_modules/oxlint/bin/oxlint",
+            "--quiet",
+            IDE.relative_to("ZCode"),
+        ],
+        cwd="ZCode",
+        check=True,
+    )
 
     # Use a fresh browser profile and overwrite the one V8 report on every run.
     (REPORTS / "v8/coverage-browser.json").unlink(missing_ok=True)

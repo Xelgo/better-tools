@@ -39,6 +39,11 @@ CONTRAST = """() => {
 }"""
 
 
+def written(bindings):
+    """The settings on disk omit the default keys that older versions reject."""
+    return {name: key for name, key in bindings.items() if not key.endswith(("Subtract", "Add"))}
+
+
 class DebugMenu(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -235,7 +240,7 @@ class DebugMenu(unittest.TestCase):
                     self.apply(page)
                 with self.session(area) as page:
                     saved = self.settings(page)
-                    self.assertEqual(saved["bindings"], data["bindings"])
+                    self.assertEqual(saved["bindings"], written(data["bindings"]))
                     self.assertEqual((saved["density"], saved["minimap"]), ("large", True))
                     self.assertEqual(saved["profiles"], [other])
                     shown = dict(KEYS, dbgStep="F8")
@@ -279,7 +284,7 @@ class DebugMenu(unittest.TestCase):
             self.choose(page, b"\xff\xfe\x00")
             expect(error).to_contain_text("повреждён")
             self.apply(page)
-            self.assertEqual(self.settings(page)["bindings"], good["bindings"])
+            self.assertEqual(self.settings(page)["bindings"], written(good["bindings"]))
 
     def test_unknown_and_missing_settings(self):
         with self.session(self.area("Проект")) as page:
