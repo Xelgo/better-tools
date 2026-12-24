@@ -118,8 +118,8 @@ def launch_scenario(page, owner, headers, url, src, agent_directory=None, *, des
         if not terminate:
             return
         address = page.request.post(url + "api/debug", headers=headers, data={"op": "state"}).json()["address"]
-        page.once("dialog", lambda dialog: dialog.accept())
         command("dbgTerminate")
+        page.click("dialog.question .yes")
         expect(page.locator("#dbgStatus")).to_contain_text("Нет подключения")
         expect(page.locator("#perspective button[value=development]")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#dbgStack [data-frame]")).to_have_count(0)
@@ -192,8 +192,8 @@ def launch_scenario(page, owner, headers, url, src, agent_directory=None, *, des
             document.querySelector('#sessionQuestion[open]') ||
             ['done','error'].includes(document.querySelector('#processes').dataset.state)""", timeout=35000)
         if page.locator("#mergeDialog").is_visible():
-            page.once("dialog", lambda dialog: dialog.accept())
             page.click("#mergeResume")
+            page.click("dialog.question .yes")
         if agent_directory and not designer_agent:
             page.wait_for_function("""() => document.querySelector('#sessionQuestion[open]') ||
                 ['done','error'].includes(document.querySelector('#processes').dataset.state)""", timeout=35000)
@@ -707,8 +707,8 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             expect(page.locator("#dbgStatus")).to_contain_text(f"Строка {STEP_LINE}", timeout=25000)
             expect(page.locator("#dbgTerminate")).to_be_enabled()
             address = page.request.post(url + "api/debug", headers=headers, data={"op": "state"}).json()["address"]
-            page.once("dialog", lambda dialog: dialog.accept())
             command("dbgTerminate")
+            page.click("dialog.question .yes")
             expect(page.locator("#dbgStatus")).to_contain_text("Нет подключения")
             expect(page.locator("#perspective button[value=development]")).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#dbgStack [data-frame]")).to_have_count(0)

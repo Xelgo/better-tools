@@ -55,7 +55,8 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
       const next = await result;
       copying = false;
       await connected(next, p.id);
-      if (next.moveWarning) window.alert(next.moveWarning);
+      if (next.moveWarning)
+        await ask(next.moveWarning, { title: "Репозиторий подключён", yes: "Понятно", no: "" });
     } finally {
       copying = false;
       $("gitTransfer").hidden = true;

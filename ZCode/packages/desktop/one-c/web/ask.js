@@ -1,0 +1,43 @@
+// Questions of the IDE in its own window: the one of the browser has English buttons and no title.
+// Unlike confirm() the page goes on while it is open: a caller checks its state again after the answer.
+window.ask = (() => {
+  let last = Promise.resolve();
+  function show(text, { title, yes, no = "Отмена", danger = false }) {
+    return new Promise((resolve) => {
+      const focused = document.activeElement;
+      const box = document.createElement("dialog");
+      box.className = "question";
+      box.innerHTML = '<div class="wsBar"><strong id="questionTitle"></strong></div><p id="questionText"></p>' +
+        '<div class="wsFoot"><button type="button" class="yes"></button><button type="button"></button></div>';
+      box.setAttribute("aria-labelledby", "questionTitle");
+      box.setAttribute("aria-describedby", "questionText");
+      const [heading, message, accept, refuse] = box.querySelectorAll("strong, p, button");
+      heading.textContent = title;
+      message.textContent = text;
+      accept.textContent = yes;
+      accept.classList.toggle("danger", danger);
+      refuse.textContent = no;
+      refuse.hidden = !no;
+      accept.onclick = () => box.close("yes");
+      refuse.onclick = () => box.close();
+      box.onkeydown = (e) => {
+        // The keys of a question do not reach the page under it, as with confirm().
+        e.stopPropagation();
+        // A held key must not answer. Escape left to the browser may close the window below as well.
+        if (e.key === "Escape" || (e.key === "Enter" && e.repeat)) e.preventDefault();
+        if (e.key === "Escape") box.close();
+      };
+      box.onclose = () => {
+        box.remove();
+        if (focused?.isConnected) focused.focus();
+        resolve(box.returnValue === "yes");
+      };
+      document.body.append(box);
+      box.showModal();
+      // Enter does not destroy anything by itself.
+      (danger && no ? refuse : accept).focus();
+    });
+  }
+  // The next question waits for the answer to the previous one.
+  return (text, options) => (last = last.then(() => show(text, options)));
+})();

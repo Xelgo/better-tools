@@ -233,12 +233,17 @@ window.createQuerySources = (ctx, ui, views) => {
         });
     }
   }
-  function removeTable() {
+  async function removeTable() {
     const t = selectedTable;
     if (!t) return;
     const prefix = t.alias + ".";
-    const used = ctx.draft.fields.filter((f) => f.expr.includes(prefix));
-    if (used.length && !confirm("Удалить таблицу и связанные поля выборки?")) return;
+    const draft = ctx.draft;
+    if (draft.fields.some((f) => f.expr.includes(prefix))) {
+      const accepted = await ask("Удалить таблицу и связанные поля выборки?",
+        { title: "Конструктор запроса", yes: "Удалить", danger: true });
+      if (!accepted || ctx.draft !== draft || !ctx.dialog.open || !draft.tables.includes(t)) return;
+    }
+    const used = draft.fields.filter((f) => f.expr.includes(prefix));
     ctx.draft.locks = ctx.draft.locks.filter((name) => name !== t.name);
     ctx.draft.tables = ctx.draft.tables.filter((x) => x !== t);
     for (const f of used) removeField(ctx.draft, f);
@@ -486,8 +491,12 @@ window.createQuerySources = (ctx, ui, views) => {
       () => addTable(selectedSource),
       addAll,
       removeTable,
-      () => {
-        if (!ctx.draft.tables.length || !confirm("Убрать все таблицы и выбранные поля?")) return;
+      async () => {
+        const draft = ctx.draft;
+        if (!draft.tables.length) return;
+        const accepted = await ask("Убрать все таблицы и выбранные поля?",
+          { title: "Конструктор запроса", yes: "Убрать всё", danger: true });
+        if (!accepted || ctx.draft !== draft || !ctx.dialog.open) return;
         ctx.draft.tables = [];
         ctx.draft.locks = [];
         selectedTable = null;
