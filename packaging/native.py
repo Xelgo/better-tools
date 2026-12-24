@@ -22,11 +22,22 @@ def toolchain():
     return env
 
 
+def set_flags(env, target, *flags):
+    """Rust writes the paths of source files into programs. Replace the folders of this computer with neutral names."""
+    given = env.get("CARGO_ENCODED_RUSTFLAGS") or "\x1f".join(env.get("RUSTFLAGS", "").split())
+    folders = {env.get("CARGO_HOME") or Path.home() / ".cargo": "cargo", BASE: "better-tools", target: "target"}
+    remap = [f"--remap-path-prefix={folder}={name}" for folder, name in folders.items()]
+    # The encoded form allows spaces in paths.
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [given, *remap, *flags]))
+
+
 def build_native(root, version):
     env = toolchain()
     env["BT_VERSION"] = version
     target = Path(env.get("CARGO_TARGET_DIR", CRATE / "target")).resolve()
     env["CARGO_TARGET_DIR"] = str(target)
+    # The starter must open on Windows without the Visual C++ runtime.
+    set_flags(env, target, *(["-Ctarget-feature=+crt-static"] if SYSTEM == "win" else []))
     cargo = shutil.which("cargo", path=env["PATH"])
     if not cargo:
         raise RuntimeError("Установите Rust и Cargo для сборки стартера.")
@@ -38,7 +49,7 @@ def build_native(root, version):
     if SYSTEM == "win":
         # GNU uses a loader DLL. The MSVC target statically links the same loader.
         if b"webview2loader.dll" in exe.read_bytes().lower():
-            loaders = list(release.glob(f"build/webview2-com-sys-*/out/{ARCH}/WebView2Loader.dll"))
+            loaders = list(release.glob(f"build/webview2-com-sys*/**/{ARCH}/WebView2Loader.dll"))
             if not loaders:
                 raise RuntimeError("WebView2Loader.dll not found")
             shutil.copy(max(loaders, key=lambda p: p.stat().st_mtime), root)

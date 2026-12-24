@@ -9,7 +9,7 @@ import sys
 BASE = Path(__file__).resolve().parents[1]
 os.environ["BT_DISABLE_RUST"] = "1"  # Do not lock the installed library during a rebuild.
 sys.path[:0] = [str(BASE / "packaging"), str(BASE / "starter"), str(BASE / "ZCode/packages/desktop/one-c")]
-from native import toolchain
+from native import set_flags, toolchain
 from reader_core import SOURCE_WATCH, development_install
 from storage import runtime, checked, atomic_write
 
@@ -21,6 +21,7 @@ def build(workspace, install):
     temp.mkdir(parents=True, exist_ok=True)
     target = checked(work / "target")
     env.update(CARGO_TARGET_DIR=str(target), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+    set_flags(env, target)
 
     def run(tool, *args):
         exe = shutil.which(tool, path=env["PATH"])
@@ -28,8 +29,10 @@ def build(workspace, install):
             raise RuntimeError(f"Для сборки нужны Rust и Cargo ({tool})")
         subprocess.run([exe, *args], env=env, cwd=BASE / "ide-core", check=True)
 
+    env["BT_FILE"] = "bt_reader.pyd"  # The names are for the file information in Windows.
     run("cargo", "build", "--release", "--locked", "--lib")
     if sys.platform == "win32":
+        env["BT_FILE"] = SOURCE_WATCH.name
         # Python brings VCRUNTIME140.dll for the library. The separate program has to include it.
         run("cargo", "rustc", "--release", "--locked", "--bin", SOURCE_WATCH.stem,
             "--", "-Ctarget-feature=+crt-static")

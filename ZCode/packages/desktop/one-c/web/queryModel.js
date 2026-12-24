@@ -176,9 +176,11 @@ window.queryModel = (() => {
   const code = (text) => core.tokenizeSdbl(text, { includeComments: false });
   const branches = (query) => [query, ...(query.unions || []).map((u) => u.statement)];
   const setsName = "ГРУППИРУЮЩИМ НАБОРАМ";
+  // Names the platform can give a field without an alias: all its parts together or only the last ones.
+  const autoNames = (parts) => parts.map((_, i) => parts.slice(i).join(""));
   // ДОБАВИТЬ is a clause only between the fields and the rest of the query, elsewhere it is a name.
   const appends = (tokens, i) =>
-    tokens[i].raw.toUpperCase() === "ДОБАВИТЬ" && tokens[i + 1]?.type === "Identifier" && i > 0 &&
+    /^(ДОБАВИТЬ|ADD)$/i.test(tokens[i].raw) && tokens[i + 1]?.type === "Identifier" && i > 0 &&
     ![".", ",", "SELECT", "AS", "DISTINCT", "ALLOWED"].includes(tokens[i - 1].value) &&
     (!tokens[i + 2] || tokens[i + 2].type === "Keyword" || tokens[i + 2].raw === "{");
   // The core does not know ДОБАВИТЬ, УНИКАЛЬНО and ГРУППИРУЮЩИМ НАБОРАМ. Hide them behind text
@@ -453,7 +455,7 @@ window.queryModel = (() => {
       // Blank text before the query keeps the line and column of an error.
       const tree = parse(text.slice(0, start).replace(/[^\r\n]/g, " ") + part.source);
       const stmt = convert(tree, sources(batch, null, inventory));
-      // tree follows the edits, opened and origin stay as read.
+      // tree and text follow the edits, opened and origin stay as read. An edit with a mistake has no tree.
       batch.push(Object.assign(stmt, part, { head: !batch.length, origin: part.source, tree, opened: tree, initial: format(stmt[0], stmt.slice(1)) }));
     }
     batch.rest = rest;
@@ -605,6 +607,7 @@ window.queryModel = (() => {
     // The place of an error is counted from this query, not from the shown text.
     const explain = (err) => (stmt.notice ||= known(err).message.replace(/, строка \d+, колонка \d+/, ""));
     let text = sql;
+    stmt.tree = null;
     try {
       // The text of the model without its comments is kept when the core cannot lay it out exactly.
       const typed = core.tokenizeSdbl(sql).filter((t) => t.type === "Comment");
@@ -643,6 +646,7 @@ window.queryModel = (() => {
       const changed = !stmt.source || stmt.initial !== sql;
       if (!changed) stmt.tree = stmt.opened;
       const text = changed ? rewrite(stmt, sql).trimEnd() : stmt.source;
+      stmt.text = text;
       // A new query and the former first one had no separator before them.
       if (i) add(";" + (stmt.lead === undefined || stmt.head ? "\n\n" : ""));
       result += (!i === !!stmt.head ? lead : lead.trimStart()) + text + tail;
@@ -674,5 +678,6 @@ window.queryModel = (() => {
     parse,
     chunks,
     appends,
+    autoNames,
   };
 })();
