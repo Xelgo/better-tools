@@ -196,6 +196,14 @@ class Incremental(unittest.TestCase):
                 self.assertEqual(data.read(MODULE), b"// second")
             archive.unlink()
 
+    def test_broken_xml_names_the_file(self):
+        first, _ = self.prepare("auto", "ibcmd")
+        first.record("", self.index, first.inputs[""])
+        (self.folder / "project-0.zip").unlink()
+        (self.root / DESCRIPTOR).write_text(XML[:-5], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, DESCRIPTOR + r" · unclosed token: line \d+"):
+            self.prepare("auto", "ibcmd")
+
     def configure_source(self):
         config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
         self.index = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
