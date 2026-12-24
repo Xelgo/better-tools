@@ -1,6 +1,7 @@
 """Questions of the IDE in its own window instead of the one of the browser, with English buttons."""
 
 import re
+import shutil
 import subprocess
 import unittest
 
@@ -203,6 +204,39 @@ class Questions(Browser):
             self.answer(self.question(page, "Поддержка конфигурации"), "Сбросить")
             expect(dialog).to_be_hidden()
 
+    def test_merge_into_the_project(self):
+        other = self.folder / "other"
+        shutil.copytree(self.root, other)
+        write(other, COMMON, "// из другой выгрузки")
+        module = self.root / COMMON
+        original = module.read_bytes()
+        with self.session() as page:
+            page.locator(".projectRow").first.click(button="right")
+            page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.locator(".mergeRow.leaf").filter(has_text="Модуль").locator("input").check()
+            page.click("#mergeApply")
+            found = self.question(page, "Объединение с проектом")
+            expect(found).to_contain_text("Выбрано 1, файлов к удалению 0.")
+            expect(found).to_contain_text("База останется без изменений.")
+            self.answer(found, "Отмена")
+            expect(page.locator("#mergeDialog")).to_be_visible()
+
+            # A draft appeared under the question: the files stay as they are.
+            page.click("#mergeApply")
+            found = self.question(page, "Объединение с проектом")
+            page.evaluate("() => { tabs[0].dirty = true; }")
+            self.answer(found, "Применить")
+            expect(page.locator("#mergeDialog")).to_be_visible()
+            self.assertEqual(module.read_bytes(), original)
+
+            page.evaluate("() => { tabs[0].dirty = false; }")
+            page.click("#mergeApply")
+            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/workspace")):
+                self.answer(self.question(page, "Объединение с проектом"), "Применить")
+            self.assertIn("из другой выгрузки", module.read_text("utf-8-sig"))
+
     def test_git_commit(self):
         # Only the project has to be in a repository. The operations need the built Git module of the desktop.
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
@@ -266,6 +300,15 @@ class Questions(Browser):
             expect(tables).to_have_count(1)
             page.click("#queryDeleteSource")
             self.answer(self.question(page, "Конструктор запроса"), "Удалить")
+            expect(tables).to_have_count(0)
+
+            page.locator("#queryDialog").get_by_text("Справочник." + CATALOG, exact=True).first.dblclick()
+            clear = page.locator("#querySourceActions").get_by_title("Убрать все")
+            clear.click()
+            self.answer(self.question(page, "Конструктор запроса"), "Отмена")
+            expect(tables).to_have_count(1)
+            clear.click()
+            self.answer(self.question(page, "Конструктор запроса"), "Убрать всё")
             expect(tables).to_have_count(0)
 
 
