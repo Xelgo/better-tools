@@ -28,6 +28,20 @@ _active = ContextVar("platform_session", default=None)
 _GENERATION = re.compile(r"(?<![\da-f])[\da-f]{40}(?![\da-f])", re.I)
 
 
+def java_environment():
+    """ibsrv 8.5 starts Java from JAVA_HOME only. Set it from the installed java when the user has not."""
+    if os.environ.get("JAVA_HOME"):
+        return None
+    java = shutil.which("java")
+    if not java:
+        return None
+    home = Path(java).resolve().parent.parent
+    # /usr/bin/java на macOS может быть заглушкой, а не ссылкой на установленную Java.
+    if not any((home / "lib" / name).is_file() for name in ("modules", "rt.jar")):
+        return None
+    return dict(os.environ, JAVA_HOME=str(home))
+
+
 def loading_issues(body):
     # 1С 将具体的文件错误放在 ConfigFilesError 的数组中，顶层通常只有通用提示。
     if not isinstance(body, list):
@@ -211,7 +225,8 @@ class PlatformSession:
                         "/AgentBaseDir", self.root]
         self.process = reader_processes.start_service(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                      stdout=subprocess.PIPE if self.autonomous else subprocess.DEVNULL,
-                                                     cwd=self.root)
+                                                     cwd=self.root,
+                                                     env=java_environment() if self.autonomous else None)
         if self.autonomous:
             self.wait_autonomous_ready(self.process)
         password = ibcmd_auth.password_bytes(self.base) or b""
@@ -265,18 +280,25 @@ class PlatformSession:
     @staticmethod
     def wait_autonomous_ready(process):
         ready = threading.Event()
+        no_java = threading.Event()
 
         def read():
             with process.stdout as output:
                 for line in output:
                     if line.rstrip().endswith(b" Stand-alone Server ready."):
                         ready.set()
+                    # Без Java ibsrv не завершается и не сообщает о готовности.
+                    elif b"Unable to start process" in line and b"-Dconsole=none" in line:
+                        no_java.set()
 
         # SSH 端口可能先于数据库可用，须等待 ibsrv 的就绪消息并持续读取管道。
         threading.Thread(target=read, daemon=True, name="ibsrv-output").start()
         deadline = monotonic() + 60
         while not ready.wait(0.1):
             reader_processes.check_batch()
+            if no_java.is_set():
+                raise OSError("Автономный сервер не смог запустить Java. Установите Java, укажите её папку "
+                              "в переменной JAVA_HOME и перезапустите IDE")
             code = process.poll()
             if code is not None:
                 raise OSError(f"Автономный сервер завершился до готовности (код {code})")
