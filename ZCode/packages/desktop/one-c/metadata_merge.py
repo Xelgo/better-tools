@@ -360,17 +360,20 @@ def descriptor_path(rel):
     base = rel.rpartition("/Ext/")[0]
     if not base:
         return CONFIG if rel.startswith("Ext/") else rel
-    path = Path(base)
-    return (path.parent.parent if path.parent.name == "Commands" else path).as_posix() + ".xml"
+    parts = base.rsplit("/", 2)
+    return (parts[0] if len(parts) == 3 and parts[1] == "Commands" else base) + ".xml"
 
 
 def writable(dump, source, rel, left, right, rules):
     """Files of an object or a command that the project does not have yet follow the incoming descriptor."""
-    if left is None and (base := rel.rpartition("/Ext/")[0]):
-        command = Path(base).parent.name == "Commands"
+    if left is None and not rel.startswith("Ext/"):
         owner = descriptor_path(rel)
+        if owner == rel:
+            uid = source.learn(rel, right)
+            return bool(uid and rules.mode(uid))
+        command = not rel.startswith(owner[:-4] + "/Ext/")
         # A new command also needs a writable object in the project.
-        if not dump.path(owner).exists() or (
+        if not dump.has(owner) or (
                 command and not dump.owner_id(rel) and dump.permission(owner, support=rules)[0]):
             uid = source.owner_id(rel)
             return bool(uid and rules.mode(uid))
