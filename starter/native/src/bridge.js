@@ -1,6 +1,6 @@
 (() => {
   const replies = new Map();
-  let sequence = 0, manage, progress;
+  let sequence = 0, manage, progress, python;
   window.starter = {
     command(action, data = {}) {
       return new Promise(resolve => {
@@ -11,10 +11,12 @@
     },
     onManage(callback) { manage = callback; },
     onProgress(callback) { progress = callback; },
+    onPython(callback) { python = callback; },
     receive(id, result) {
       if (!id) {
         if (result.manage) manage?.(result);
         if (result.progress) progress?.(result.progress);
+        if (result.python) python?.(result.python);
         if (result.error) document.querySelector("#error").textContent = result.error;
         return;
       }

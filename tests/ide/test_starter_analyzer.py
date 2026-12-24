@@ -381,6 +381,29 @@ class Dialog(unittest.TestCase):
         page.click("#proxy .cancel")
         expect(page.locator("#proxy")).to_be_hidden()
 
+    def test_python(self):
+        self.open([])
+        row, note = self.page.locator("#python"), self.page.locator("#pythonNote")
+        expect(row).to_contain_text("Проверяем…")
+        # The window does not wait: its other commands work before the answer.
+        self.page.click("#online")
+        number = self.request("online")
+        self.reply(0, python=dict(state="error", status="Не найден Python 3.11 или новее.", note="Установите Python"))
+        self.reply(number, info=INFO, refreshed=True)
+        expect(row).to_contain_text("Python для IDEНе найден Python 3.11 или новее.")
+        expect(row).to_have_attribute("data-state", "error")
+        expect(note).to_have_text("Установите Python")
+        if folder := os.environ.get("STARTER_SCREENSHOTS"):
+            self.page.screenshot(path=Path(folder) / "python.png")
+        self.page.click("#done")
+        self.page.click("#manager")
+        self.reply(self.request("manager"), info=INFO, manage=True)
+        expect(row).to_contain_text("Проверяем…")
+        expect(note).to_be_empty()
+        self.reply(0, python=dict(state="installed", status="3.14.2", note="/usr/bin/python3"))
+        expect(row).to_contain_text("3.14.2")
+        expect(note).to_have_text("/usr/bin/python3")
+
     def test_no_workspace(self):
         self.open([])
         expect(self.page.locator("#analyzerNote")).to_contain_text("выберите рабочую область")
