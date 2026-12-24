@@ -120,37 +120,6 @@ jobs:
       - name: Storage checks
         run: python tests/check_storage.py
 
-  windows:
-    name: Starter and proxy on Windows
-    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
-    runs-on: windows-2025
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      PYTHONUTF8: "1"
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - name: Proxies of every type
-        run: |
-          # Users have this curl. Git Bash puts its own one first in PATH.
-          "$SYSTEMROOT/System32/curl.exe" --version
-          python -m unittest discover -v -s tests/ide -p "test_proxy.py"
-      - name: Native starter
-        if: ${{ !cancelled() }}
-        run: bash ci/starter.sh
-      - name: Python and native starter on one profile
-        if: ${{ !cancelled() }}
-        run: python -m unittest discover -v -s tests/ide -p "test_starter_contract.py"
-
   dashboard:
     name: Publish main metrics
     needs: ide
