@@ -201,12 +201,12 @@ def publication_dir(target):
     return target.parent
 
 
-def publish_new(source, target, *, validate_copy=None):
+def publish_new(source, target):
     """Create a file without replacing anything, including across volumes."""
     if source.stat().st_dev == target.parent.stat().st_dev:
         os.link(source, target)
         return
-    publish_copy(source, target, validate_copy)
+    publish_copy(source, target)
 
 
 def publish_copy(source, target, validate=None):

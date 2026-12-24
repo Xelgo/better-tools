@@ -100,6 +100,12 @@ class Command(unittest.TestCase):
         self.assertEqual(self.install()[-1]["state"], "installed")
         self.assertEqual(self.urlopen.call_count, 1)
 
+    @unittest.skipUnless(os.name == "nt", "Only in Windows a file takes the rights of its folder")
+    def test_rights_of_the_profile(self):
+        contract.share(self.root)
+        self.install()
+        self.assertFalse(contract.shared(self.target))
+
     def test_failed_download_and_retry(self):
         for response, message in ((Download(DATA[:-1] + b"?"), "SHA-256"), (Download(DATA[:-1]), "не полностью"),
                                   (Broken(DATA), "Соединение разорвано")):

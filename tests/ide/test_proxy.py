@@ -761,15 +761,23 @@ class NativeProxies(Proxies):
             # With curl the profile is on another disk than the workspace.
             place = contract.other_disk(self.root) if kind == "socks5" else self.root
             area = Path(self.enterContext(TemporaryDirectory(dir=place))).resolve()
+            if os.name == "nt":
+                contract.share(area)
+            # A killed starter has left it.
+            dead = runtime(area) / "tmp/bsl-install-dead"
+            dead.mkdir(parents=True)
+            (dead / "starter.lock").touch()
             install = "analyzer", str(area), "--install"
             for answer, message in (((200, {}, data[:-1] + b"?"), "SHA-256 файла"), ((200, {}, data + b"?"), "Размер файла"),
                                     ((200, {}, data[:-1]), "Размер файла"), ((200, {"X-Broken": 1}, data), "GitHub недоступен"),
-                                    ((404, {}, b""), "HTTP 404"), ((200, {"X-Stuck": 1}, data), "Установка отменена")):
+                                    ((404, {}, b""), "HTTP 404"), ((200, {"X-Stuck": 1}, data), "^Установка отменена"),
+                                    ((200, {"X-Silent": 1}, data), "^Установка отменена")):
                 GitHub.answers[path] = answer
-                events, code, error, seconds = self.watch(*install, cancel=lambda event: "Скачивание" in event["step"] and "X-Stuck" in answer[1])
+                stage = "Скачивание" if "X-Stuck" in answer[1] else "Соединение" if "X-Silent" in answer[1] else None
+                events, code, error, seconds = self.watch(*install, cancel=lambda event: stage and stage in event["step"])
                 with self.subTest(kind=kind, message=message):
                     self.assertEqual(code, 1, events)
-                    self.assertIn(message, error)
+                    self.assertRegex(error, message)
                     self.assertLess(seconds or 0, 5)
                     self.assertFalse(installer.path.exists())
                     self.assertEqual(sorted(p.name for p in area.rglob("*")), [".gitignore", ".metadata", "BetterTools", "tmp"])
@@ -783,6 +791,7 @@ class NativeProxies(Proxies):
             self.assertEqual(list((area / ".metadata/BetterTools/tmp").iterdir()), [])
             self.assertEqual([p.name for p in installer.path.parent.iterdir()], [installer.path.name])
             self.assertTrue(os.access(installer.path, os.X_OK))
+            self.assertFalse(os.name == "nt" and contract.shared(installer.path))
             # The IDE takes this file, and nobody downloads it again.
             GitHub.requests.clear()
             self.assertTrue(installer.installed())

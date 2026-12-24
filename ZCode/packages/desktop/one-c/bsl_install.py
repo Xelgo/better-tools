@@ -14,7 +14,7 @@ from zlib import error as CompressionError
 
 from process_log import ProcessLog
 from proxy import urlopen
-from storage import checked, exclusive_lock, known_runtimes, profile, publish_copy, publish_new, temporary_directory
+from storage import checked, exclusive_lock, known_runtimes, profile, publish_copy, temporary_directory
 
 # The starter reads the same file.
 PINNED = json.loads(Path(__file__).with_name("bsl_analyzer.json").read_bytes())
@@ -232,6 +232,7 @@ class AnalyzerInstall:
             log.step("Установка для всех рабочих областей")
             checked(target).parent.mkdir(parents=True, exist_ok=True)
             try:
-                publish_new(stage, checked(target), validate_copy=lambda copy: verify(copy, asset))
+                # A link would keep the rights of the workspace, a copy gets the ones of the profile.
+                publish_copy(stage, checked(target), lambda copy: verify(copy, asset))
             except FileExistsError:
                 verify(target, asset)

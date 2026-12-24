@@ -18,10 +18,15 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     iter,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tempfile::NamedTempFile;
 
 const RUNTIME: &str = ".metadata/BetterTools";
+const PREFIX: &str = "bsl-install-";
+/// The starter keeps this file in its temporary folder locked while it works.
+const OWNER: &str = "starter.lock";
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The version, sizes and SHA-256. The IDE reads the same file.
 fn release() -> Value {
@@ -30,6 +35,52 @@ fn release() -> Value {
     #[cfg(debug_assertions)]
     let text = &env::var("BT_TEST_ANALYZER").unwrap_or(text.into());
     serde_json::from_str(text).expect("bsl_analyzer.json")
+}
+
+/// The IDE takes the build for the processor, and Windows on ARM also runs this program for x64.
+fn cpu() -> String {
+    #[cfg(windows)]
+    if let Some(name) = crate::setup::processor() {
+        return name.to_lowercase();
+    }
+    match ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+    .into()
+}
+
+/// "Из папки…" of the starter does not install the analyzer.
+fn failed(error: Error) -> Error {
+    let text = format!("{error:#}").replace(
+        "выберите \"Из папки…\"",
+        "нажмите в IDE \"Выбрать офлайн-архив\"",
+    );
+    anyhow!("Не удалось скачать BSL Analyzer с GitHub. {text}")
+}
+
+/// Deletes what killed installations have left. Profiles have separate locks but can share a workspace,
+/// so a folder of a starter must be without its owner. The IDE marks nothing: its folder must be older than `age`.
+fn clean(temp: &Path, age: Duration) {
+    for item in fs::read_dir(temp).into_iter().flatten().flatten() {
+        let folder = item.path();
+        let name = item.file_name();
+        if !name.to_str().is_some_and(|name| name.starts_with(PREFIX))
+            || !item.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let dead = if folder.join(OWNER).is_file() {
+            matches!(try_lock(&folder, OWNER), Ok(Some(_)))
+        } else {
+            let changed = item.metadata().and_then(|data| data.modified());
+            changed.is_ok_and(|time| time.elapsed().is_ok_and(|passed| passed > age))
+        };
+        if dead {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
 }
 
 struct Analyzer {
@@ -53,12 +104,7 @@ impl Analyzer {
         } else {
             env::consts::OS
         };
-        let cpu = match ARCH {
-            "x86_64" => "amd64",
-            "aarch64" => "arm64",
-            other => other,
-        };
-        let target = format!("{system}-{cpu}");
+        let target = format!("{system}-{}", cpu());
         let asset = &release["assets"][&target];
         let mut analyzer = Self {
             home: home.into(),
@@ -178,6 +224,7 @@ impl Analyzer {
         Ok(true)
     }
 
+    /// A copy gets the rights of the profile, a link would keep the ones of the workspace.
     /// Never replaces a file: the IDE could publish its own copy first, and the caller checks that one.
     fn publish_copy(&self, file: &Path) -> Result<()> {
         let folder = self.path.parent().context("Нет папки")?;
@@ -196,14 +243,16 @@ impl Analyzer {
     }
 
     fn download(&self, session: &str, report: &dyn Fn(Value)) -> Result<()> {
-        let failed = |e: Error| anyhow!("Не удалось скачать BSL Analyzer с GitHub. {e:#}");
         let route = proxy::saved_route(&self.home, session)?;
         let temp = checked(&self.runtime.join("tmp"))?;
+        clean(&temp, DAY);
         let place = fs::create_dir_all(&temp).and_then(|()| {
             let mut folder = tempfile::Builder::new();
-            folder.prefix("bsl-install-").tempdir_in(&temp)
+            folder.prefix(PREFIX).tempdir_in(&temp)
         });
         let place = place.with_context(|| at("Не удалось создать временную папку в", &temp))?;
+        // Some network disks have no locks. Then nobody deletes this folder.
+        let _owner = try_lock(place.path(), OWNER);
         let stage = place.path().join(&self.name);
         let url = format!(
             "https://github.com/itrous/bsl-analyzer/releases/download/v{}/{}",
@@ -225,12 +274,7 @@ impl Analyzer {
         self.verify_program(&stage)?;
         check()?;
         report(last_stage("Установка для всех рабочих областей"));
-        let folder = self.path.parent().context("Нет папки")?;
-        fs::create_dir_all(folder).with_context(|| at("Не удалось создать папку", folder))?;
-        if fs::hard_link(&stage, &self.path).is_err() {
-            // The profile is on another disk, or its disk has no hard links.
-            self.publish_copy(&stage)?;
-        }
+        self.publish_copy(&stage)?;
         self.verify_program(&self.path)
     }
 
@@ -298,5 +342,41 @@ mod tests {
         analyzer.publish_copy(&source).unwrap();
         assert_eq!(fs::read(&analyzer.path).unwrap(), b"other");
         assert_eq!(files(), 1);
+    }
+
+    #[test]
+    fn only_dead_installations_are_cleaned() {
+        let folder = tempfile::tempdir().unwrap();
+        let temp = folder.path();
+        let names = [
+            "bsl-install-dead",
+            "bsl-install-live",
+            "bsl-install-ide",
+            "bt-build-1",
+        ];
+        for name in names {
+            fs::create_dir(temp.join(name)).unwrap();
+            fs::write(temp.join(name).join("part"), "part").unwrap();
+        }
+        fs::write(temp.join(names[0]).join(OWNER), "").unwrap();
+        let live = try_lock(&temp.join(names[1]), OWNER).unwrap().unwrap();
+        let left = || names.map(|name| temp.join(name).join("part").is_file());
+        clean(temp, DAY);
+        assert_eq!(left(), [false, true, true, true]);
+        std::thread::sleep(Duration::from_millis(50));
+        clean(temp, Duration::ZERO);
+        assert_eq!(left(), [false, true, false, true]);
+        drop(live);
+        clean(temp, DAY);
+        assert_eq!(left(), [false, false, false, true]);
+    }
+
+    #[test]
+    fn advice_is_about_the_analyzer() {
+        let text = failed(crate::curl::failure(6, "", true)).to_string();
+        assert!(
+            text.contains("нажмите в IDE") && !text.contains("Из папки"),
+            "{text}"
+        );
     }
 }
