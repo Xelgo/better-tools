@@ -274,6 +274,9 @@ class Questions(Browser):
             found = self.question(page, "Коммит")
             with page.expect_request(lambda r: r.url.endswith("/api/git") and r.post_data_json["op"] == "commit"):
                 self.answer(found, "Зафиксировать")
+            # A command during the operation is refused. The message is cleared by the end of the operation.
+            expect(page.locator("#gitMessage")).to_have_value("")
+            expect(page.locator("#gitMessage")).to_be_enabled()
 
             # The command of the tree asks through the list of changes.
             page.evaluate("() => gitTools.select(projects.nodes[0].workspaceId, null, 'stageProject')")
@@ -285,7 +288,7 @@ class Questions(Browser):
         with self.session() as page:
             open_module(page, MANAGER)
             page.locator("#editor .view-lines").click()
-            page.keyboard.press("Control+Alt+q")
+            page.keyboard.press("ControlOrMeta+Alt+q")  # Monaco takes Cmd instead of Ctrl on macOS.
             page.fill("#querySearch", CATALOG)
             page.locator("#queryDialog").get_by_text("Справочник." + CATALOG, exact=True).first.dblclick()
             page.locator("#queryFields").get_by_text("Ссылка", exact=True).dblclick()
