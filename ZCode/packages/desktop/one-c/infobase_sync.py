@@ -651,7 +651,10 @@ class Update:
                 if state[name] == "missing" or (state[name] == "empty" and
                         (name in self.inputs or indexes[name] is not self.baselines[name].get("index"))):
                     raise ValueError("Платформа не подтвердила обновление конфигурации")
-                if name in self.partial and name not in self.load_indexes and indexes[name] is not None:
+                if name in self.partial and name in self.load_indexes:
+                    # Агент уже вернул индекс этой загрузки, новых запросов к базе нет.
+                    self.partial[name].verify_added(indexes[name])
+                elif name in self.partial and indexes[name] is not None:
                     if self.indexes[name] is not None:
                         self.indexes[name].verify_partial(self.partial[name], indexes[name])
                     else:

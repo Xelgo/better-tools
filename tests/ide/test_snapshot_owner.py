@@ -186,6 +186,25 @@ class SnapshotOwner(unittest.TestCase):
         self.assertEqual({row["file"] for row in ws.platform.review.rows}, {MODULE})
         self.assertEqual(self.database(name=ADDON), REMOTE)
 
+    def test_refused_partial_load_suggests_the_full_one(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        write(self.root, MODULE, LOCAL)
+        run = self.db.run
+        for refused, mode, advised in (("/LoadConfigFromFiles", "auto", True), ("/LoadConfigFromFiles", "full", False),
+                                       ("/UpdateDBCfg", "auto", False)):
+            def answer(*args):
+                if args[4][0] == refused:
+                    raise PlatformFailure("Ошибка 1С", "Ошибка 1С")
+                return run(*args)
+
+            self.db.run = answer
+            self.change(ws, op="run", command="update", id=key, confirm=key, syncMode=mode)
+            job = self.finish(ws)
+            self.assertEqual(job["state"], "error")
+            self.assertIn("Ошибка 1С", job["message"])
+            self.assertEqual("Полное обновление из проекта" in job["message"], advised, (refused, mode))
+
     def two_applications(self):
         """The first application updated the base. Then a colleague changed it and somebody imported that version."""
         ws = self.workspace(self.outside)

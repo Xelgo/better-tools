@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from event_log import EventLog
-from incremental import FullPlan, VersionIndex, command_line_plan, module_plan, zip_steps
+from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan, zip_steps
 from incoming import selected_files, selection
 from infobase_sync import Update
 from metadata_merge import Comparison
@@ -1408,10 +1408,14 @@ class Incremental(unittest.TestCase):
         self.assertEqual((plan.files, plan.added), (sorted([top, extra]), {"extra": "Subsystem.Верх.Subsystem.Новая"}))
         index.verify_partial(plan, self.index_with(*rows, ("Subsystem.Верх.Subsystem.Новая", "extra", 5)))
         self.assertIsInstance(index.plan(self.root, previous, {**current, top: "old"}), FullPlan)
-        # Nothing is guessed when the description does not match the base.
-        for uid, children in (("other", ["Середина"]), ("top", ["Нет"])):
+        # Nothing is guessed when the description does not match the base. The files of "Середина" and "Новая" stay.
+        previous[extra] = "old"
+        for uid, children in (("other", ["Середина"]), ("top", ["Нет"]), ("top", []), ("top", ["Середина", "Новая"])):
             self.subsystem(top, uid, *children)
-            self.assertIsInstance(index.plan(self.root, previous, {**previous, top: "new"}), FullPlan)
+            self.assertIsInstance(index.plan(self.root, previous, {**previous, top: "new"}), FullPlan, children)
+        self.subsystem(top, "top", "Новая", "Середина")
+        both = self.index_with(*rows, ("Subsystem.Верх.Subsystem.Новая", "extra", 5))
+        self.assertEqual(both.plan(self.root, previous, {**previous, top: "new"}).files, [top])
 
     def test_new_parts_of_an_object_only_need_owner(self):
         for part in ("TabularSection", "Dimension", "Resource", "EnumValue", "Command"):
@@ -1444,14 +1448,81 @@ class Incremental(unittest.TestCase):
         self.assertIn("нет основного файла", index.plan(self.root, lost, {**lost, page: "new"}).reason)
         # The first content of a resource has no version in the base yet.
         first = "Catalogs/Тест/Ext/Predefined.xml"
+        self.put(first, "<PredefinedData><Item/></PredefinedData>")
         plan = index.plan(self.root, previous, {**previous, first: "new"})
         self.assertEqual((plan.files, plan.new_resources), ([first], {"Catalog.Тест.Predefined"}))
         with self.assertRaises(ValueError):
             index.verify_partial(plan, index)
         row = '<Metadata name="Catalog.Тест.Predefined" id="object.7" configVersion="1"/></ConfigVersions>'
         index.verify_partial(plan, VersionIndex(index.text.replace("</ConfigVersions>", row)))
-        for stray in ("Catalogs/Тест/Commands/Нет/Ext/CommandModule.bsl", "Catalogs/Нет/Ext/Help.xml", "Catalogs/Тест/Ext/Other.xml"):
-            self.assertIsInstance(index.plan(self.root, previous, {**previous, stray: "new"}), FullPlan)
+        foreign = '<Metadata name="Catalog.Чужой" id="foreign" configVersion="1"/>'
+        with self.assertRaises(ValueError):
+            index.verify_partial(plan, VersionIndex(index.text.replace("</ConfigVersions>", foreign + row)))
+        for stray in ("Catalogs/Тест/Commands/Нет/Ext/CommandModule.bsl", "Catalogs/Нет/Ext/Help.xml", "Catalogs/Тест/Ext/Other.xml",
+                      first + ".orig", "CommonPictures/Знак/Ext/Picture.bak"):
+            self.assertIsInstance(index.plan(self.root, previous, {**previous, stray: "new"}), FullPlan, stray)
+        self.put(DESCRIPTOR, XML.replace('uuid="object"', 'uuid="other"'))
+        self.assertIsInstance(index.plan(self.root, previous, {**previous, first: "new"}), FullPlan)
+
+    def test_resource_kinds_outside_objects(self):
+        records = {"XDTOPackages/Пакет/Ext/Package.bin": "XDTOPackage.Пакет.Package",
+                   "CommonTemplates/Макет/Ext/Template.txt": "CommonTemplate.Макет.Template"}
+        for kind in ("HomePageWorkArea", "MainSectionCommandInterface", "ClientApplicationInterface"):
+            records[f"Ext/{kind}.xml"] = "Configuration.Демо." + kind
+        index = self.index_with(("Configuration.Демо", "cfg", 1), ("XDTOPackage.Пакет", "package", 1), ("CommonTemplate.Макет", "text", 1),
+                                *((name, rel, 1) for rel, name in records.items()))
+        previous = dict.fromkeys(records, "old")
+        for rel in records:
+            plan = index.plan(self.root, previous, {**previous, rel: "new"})
+            self.assertIsInstance(plan, PartialPlan, rel)
+            self.assertEqual(plan.files, [rel])
+            self.assertIn(rel, plan.existing)
+
+    def with_command(self):
+        command = '<Command uuid="command"><Properties><Name>Печать</Name></Properties></Command></ChildObjects>'
+        self.put(DESCRIPTOR, XML.replace("</ChildObjects>", command))
+        return "Catalogs/Тест/Commands/Печать/Ext/CommandModule.bsl", "Catalog.Тест.Command.Печать.CommandModule"
+
+    def test_resource_without_content_may_have_no_record(self):
+        first, (module, record) = "Catalogs/Тест/Ext/Predefined.xml", self.with_command()
+        full = self.index_with(("Catalog.Тест.Predefined", "object.7", 1), (record, "command.2", 1))
+        previous = dict.fromkeys([DESCRIPTOR, MODULE, first, module], "old")
+        plan = full.plan(self.root, previous, {**previous, first: "new", module: "new"})
+        for result in (self.index, full):
+            full.verify_partial(plan, result)
+        lost = INDEX.replace('<Metadata name="Catalog.Тест.ObjectModule" id="different-id" configVersion="v2"/>', "")
+        with self.assertRaises(ValueError):
+            full.verify_partial(plan, VersionIndex(lost))
+        # The same for the first content.
+        previous, empty = {DESCRIPTOR: "old", MODULE: "old"}, sha256(b"").hexdigest()
+        for body, digest, valid in (("", empty, True), ("<Item/>", empty, False), ("", "new", False)):
+            self.put(first, f"<PredefinedData>{body}</PredefinedData>")
+            plan = self.index.plan(self.root, previous, {**previous, DESCRIPTOR: "new", first: "new", module: digest})
+            self.index.verify_partial(plan, full)
+            if valid:
+                self.index.verify_partial(plan, self.index)
+            else:
+                with self.assertRaises(ValueError):
+                    self.index.verify_partial(plan, self.index)
+
+    def test_agent_index_confirms_new_parts(self):
+        update = self.generation_fixture()
+        module, record = self.with_command()
+        self.put(module, "// new")
+        self.assertIsNone(update.before(self.folder, update.base, self.activity))
+        update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder)
+        self.assertEqual(update.partial[""].files, sorted([DESCRIPTOR, module]))
+        original = update.state_file("").read_bytes()
+        self.generation.return_value = "b" * 40
+        answer = update.load_indexes[""] / "ConfigDumpInfo.xml"
+        answer.write_text(self.index.text, "utf8")
+        with self.assertRaisesRegex(ValueError, record):
+            update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.state_file("").read_bytes(), original)
+        row = f'<Metadata name="{record}" id="command.2" configVersion="1"/></ConfigVersions>'
+        answer.write_text(self.index.text.replace("</ConfigVersions>", row), "utf8")
+        update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.saved("")["generationId"], "b" * 40)
 
     def test_configuration_properties(self):
         self.configure_source()
@@ -1463,6 +1534,13 @@ class Incremental(unittest.TestCase):
         for before, after in [("cfg", "other"), ("Демо", "Другая"), ("<Catalog>Тест</Catalog>", "")]:
             self.put("Configuration.xml", text.replace(before, after))
             self.assertIsInstance(self.index.plan(self.root, previous, {**previous, "Configuration.xml": "new"}), FullPlan)
+        # An object is new when the base does not have it, even if its file has been in the project for a long time.
+        extra = "Catalogs/Второй.xml"
+        self.put(extra, '<MetaDataObject><Catalog uuid="second"><Properties><Name>Второй</Name></Properties></Catalog></MetaDataObject>')
+        self.put("Configuration.xml", text.replace("</ChildObjects>", "<Catalog>Второй</Catalog></ChildObjects>"))
+        current = {**previous, "Configuration.xml": "new", extra: "file"}
+        self.assertEqual(self.index.plan(self.root, previous, current).files, [extra, "Configuration.xml"])
+        self.assertIsInstance(self.index.plan(self.root, {**previous, extra: "file"}, current), FullPlan)
 
     def test_long_list_of_files_limits_only_the_command_line(self):
         rels = [f"CommonModules/Модуль{number:04}/Ext/Module.bsl" for number in range(700)]
