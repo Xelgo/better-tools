@@ -4,7 +4,7 @@ import re
 import unittest
 
 from test_module_panel import COMMON, Browser, expect, open_module, write
-from test_query_core import BOOKS, QUERIES, TEXT_ONLY, WEB, WRITTEN, comments, literals
+from test_query_core import QUERIES, TEXT_ONLY, WEB, WRITTEN, comments, literals
 from clean_dump import CATALOG
 
 # Every text is written for this test.
