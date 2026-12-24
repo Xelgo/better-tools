@@ -36,8 +36,29 @@ const answers = [];
 for (const [action, args] of JSON.parse(process.argv[4]))
   answers.push(await debug(api, action, args).catch((error) => ({ error: error.message })));
 console.log(JSON.stringify(answers));"""
+# mcp.mjs needs the SDK, which the CI does not install. A stub keeps the tools, zod is the real one.
+TOOLS = """import { registerHooks } from "node:module";
+const { calls, zod } = JSON.parse(process.argv[4]);
+globalThis.tools = new Map();
+const stub = "data:text/javascript," + encodeURIComponent(
+  "export class McpServer { registerTool(name, { inputSchema }, run) { tools.set(name, { inputSchema, run }); } connect() {} }" +
+  "export class StdioServerTransport {}");
+registerHooks({ resolve(name, context, next) {
+  if (name.startsWith("@modelcontextprotocol/")) return { url: stub, shortCircuit: true };
+  return next(name, name === "zod" ? { ...context, parentURL: zod } : context);
+} });
+await import(new URL("mcp.mjs", process.argv[1]));
+const answers = [];
+for (const [name, args] of calls) {
+  const { inputSchema, run } = tools.get(name);
+  const parsed = inputSchema.safeParse(args);
+  const reply = parsed.success ? await run(parsed.data, {}) : { refused: parsed.error.issues.map((issue) => issue.path.join()) };
+  answers.push(reply.refused ? reply : reply.isError ? { error: reply.content[0].text } : reply.structuredContent);
+}
+console.log(JSON.stringify(answers));"""
 TARGET = "<id>t</id><targetType>Server</targetType><userName>Проба</userName><seanceNo>7</seanceNo>"
 LONG = "0123456789" * 1000
+ZOD = IDE.parents[3] / "ci/node_modules/zod/package.json"
 
 
 def encoded(text):
@@ -64,6 +85,11 @@ VALUES = {
     ("Заказ", "Товары", "collection"): f"<resultValueInfo>{info('Таблица', size=70)}</resultValueInfo>"
         "<calculationResult>" + f"<valueOfCollectionInfo><valueInfo>{info('Строка', 'СтрокаТаблицы')}</valueInfo>"
         f"{prop('Цена', info('5', 'Число'))}{prop('Имя', info(LONG))}</valueOfCollectionInfo>" * 50 + "</calculationResult>",
+    ("Ф()", "none"): f"<resultValueInfo>{info(LONG)}</resultValueInfo>",
+    ("Ф()", "collection"): f"<resultValueInfo>{info('Т', size=50)}</resultValueInfo><calculationResult>"
+        + (f"<valueOfCollectionInfo><valueInfo>{info(LONG)}</valueInfo>"
+           + "".join(prop(f"Реквизит{i:02}", info(LONG)) for i in range(40)) + "</valueOfCollectionInfo>") * 50
+        + "</calculationResult>",
     ("Записать()", "none"): f"<resultValueInfo>{info('Да', 'Булево')}</resultValueInfo>",
 }
 
@@ -85,7 +111,7 @@ class Server1C(BaseHTTPRequestHandler):
         if command == "attachDebugUI":
             answer = "<result>registered</result>"
         elif command == "getDbgTargets":
-            answer = f"<id>{TARGET}</id>"
+            answer = "".join(f"<id>{target}</id>" for target in fake.targets)
         elif command == "pingDebugUIParams":
             try:
                 answer = fake.events.get(timeout=0.05)
@@ -125,6 +151,7 @@ class Debugger(test_module_panel.Browser):
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.name = self.ws.state["projects"][0]["label"]
         self.shown = []
+        self.shifts = 0
 
     def run_server(self, server):
         thread = threading.Thread(target=server.serve_forever, args=(0.02,))
@@ -137,10 +164,11 @@ class Debugger(test_module_panel.Browser):
         """The user has started debugging in the window."""
         fake = self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Server1C)
         fake.events, fake.steps, fake.points, fake.asked, fake.script = Queue(), [], [], [], []
+        fake.targets = [TARGET]
         module = module_id(self.root, COMMON)
         frame = ("<callStack>{module}<lineNo>{line}</lineNo><presentation>" + encoded("Проба") + "</presentation></callStack>")
-        fake.stop = lambda *lines: fake.events.put(
-            f"<result><cmdID>callStackFormed</cmdID><targetID>{TARGET}</targetID>"
+        fake.stop = lambda *lines, target=TARGET: fake.events.put(
+            f"<result><cmdID>callStackFormed</cmdID><targetID>{target}</targetID>"
             + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
         self.run_server(fake)
         session = DebugSession("x", dict(owner="main", base=dict(name="База")), self.ws.state["projects"],
@@ -170,6 +198,24 @@ class Debugger(test_module_panel.Browser):
     def lines(self):
         return [(row["line"], row["condition"], row["enabled"]) for row in self.points()["breakpoints"]]
 
+    def shift(self, count=1):
+        """Another program writes new lines before the line 3."""
+        self.shifts += 1
+        file = self.root / COMMON
+        lines = file.read_text("utf-8-sig").split("\n")
+        lines[2:2] = [f"    Б{self.shifts}{i} = 1;" for i in range(count)]
+        file.write_text("\n".join(lines), encoding="utf-8")
+
+    def change(self, *changes, revision=0, page="окно"):
+        return self.post("/api/breakpoints", changes=list(changes), revision=revision, page=page)
+
+    def post_get(self):
+        with urlopen(self.url + "/api/breakpoints", timeout=40) as response:
+            return json.load(response)["points"]
+
+    def stop_of(self, uid):
+        return self.session1c.stops[uid]["id"]
+
     def stop(self, *lines):
         self.fake.stop(*lines)
         return self.ask("read", waitSeconds=10)["stops"][0]
@@ -183,17 +229,44 @@ class Debugger(test_module_panel.Browser):
 
 class Agent(Debugger):
     @unittest.skipUnless(shutil.which("node"), "The MCP adapter needs Node.js")
+    def node(self, script, data):
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script, (IDE / "mcpReader.mjs").as_uri(), self.url,
+             self.server.workspace_key, json.dumps(data)],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    @unittest.skipUnless(shutil.which("node") and ZOD.exists(), "The tools need Node.js and zod")
+    def test_registered_tools(self):
+        self.debug()
+        stop = self.stop(3)["stopId"]
+        name = dict(projectName=self.name)
+        point = dict(name, action="set", modulePath=COMMON, line=7)
+        calls = [("debug_read", name), ("debug_read", dict(name, stopId=stop, expression="Текст", offset=4000)),
+                 ("debug_read", dict(name, waitSeconds=31)), ("debug_read", dict(name, confirm=False)),
+                 ("debug_breakpoints", dict(point, condition="Ф()")),
+                 ("debug_breakpoints", dict(point, condition="Ф()", confirm=True)),
+                 ("debug_breakpoints", dict(point, line=0)), ("debug_breakpoints", dict(name, action="list")),
+                 ("debug_control", dict(name, action="terminate")), ("debug_control", dict(name, action="disconnect")),
+                 ("debug_control", dict(name, action="over", stopId=stop, waitSeconds=0))]
+        state, text, wait, consent, asked, kept, line, listed, terminate, disconnect, step = self.node(
+            TOOLS, dict(calls=calls, zod=ZOD.as_uri()))
+        self.assertEqual((state["stops"][0]["stopId"], text["value"], text["nextOffset"]), (stop, LONG[:4000], 8000))
+        self.assertEqual([row["refused"] for row in (wait, consent, line, terminate)],
+                         [["waitSeconds"], ["confirm"], ["line"], ["action"]])
+        self.assertEqual((asked["error"], kept["condition"]), (debug_agent.CONSENT, "Ф()"))
+        self.assertEqual([row["line"] for row in listed["breakpoints"]], [7])
+        self.assertIn("confirm", disconnect["error"])
+        self.assertEqual((step["connected"], self.fake.steps), (True, ["Step"]))
+
+    @unittest.skipUnless(shutil.which("node"), "The MCP adapter needs Node.js")
     def test_adapter_without_a_session(self):
         name = dict(projectName=self.name)
         calls = [("read", name), ("control", dict(name, action="over", stopId="x")), ("read", dict(projectName="Чужой")),
                  ("breakpoints", dict(name, action="set", modulePath=COMMON, line=3)),
                  ("breakpoints", dict(name, action="list"))]
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", REQUEST, (IDE / "mcpReader.mjs").as_uri(), self.url,
-             self.server.workspace_key, json.dumps(calls)],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        state, step, foreign, point, listed = json.loads(result.stdout)
+        state, step, foreign, point, listed = self.node(REQUEST, calls)
         self.assertEqual((state["connected"], state["next"]), (False, debug_agent.START))
         self.assertEqual(step["error"], debug_agent.START)
         self.assertIn(self.name, foreign["error"])
@@ -217,7 +290,99 @@ class Agent(Debugger):
         self.assertIn("нет точки", self.points("remove", 7)["error"])
         text = (self.root / COMMON).read_text("utf-8-sig")
         (self.root / COMMON).write_text("// Новая\n" + text, encoding="utf-8")
+        self.assertEqual(self.lines(), [(4, "", True)])
+        self.assertNotIn("codeChanged", self.points()["breakpoints"][0])
+        (self.root / COMMON).write_text("// Новая", encoding="utf-8")
         self.assertTrue(self.points()["breakpoints"][0]["codeChanged"])
+        self.points("remove", 3)
+        self.assertEqual(self.lines(), [])
+
+    def test_two_points_that_had_one_line(self):
+        self.points("set", 3, condition="Текст = 1", enabled=False)
+        self.shift()
+        self.points("set", 3, condition="Х = 1")
+        self.points("set", 3, enabled=False)
+        self.assertEqual(self.lines(), [(3, "Х = 1", False), (4, "Текст = 1", False)])
+        # The first point is found on its new line.
+        self.points("set", 4, enabled=True)
+        self.points("remove", 3)
+        self.assertEqual(self.lines(), [(4, "Текст = 1", True)])
+
+    def test_the_point_of_the_user_wins(self):
+        row = dict(id="u", path=COMMON, line=3, condition="А = 1", enabled=True, code="Сообщить(Текст);")
+        self.change(row)
+        # The agent does not know the point of the user.
+        self.assertIn("А = 1", self.points("set", 3, condition="")["error"])
+        self.assertIn("breakpoints", self.points())
+        self.points("set", 3, condition="Б = 1")
+        self.points("set", 7)
+        # A window without these changes moves the point, then changes its condition.
+        self.assertEqual(len(self.change(dict(id="u", line=4), revision=1)["edits"]), 3)
+        self.assertEqual(self.post_get()[0]["condition"], "Б = 1")
+        self.assertNotIn("error", self.points("set", 3, enabled=False))
+        self.change(dict(id="u", condition="В = 1"), revision=1)
+        self.assertEqual((self.post_get()[0]["condition"], self.post_get()[0]["enabled"]), ("В = 1", False))
+        for _ in range(2):
+            error = self.points("remove", 3)
+            self.change(dict(id="u", enabled=True), revision=1)
+            self.change(dict(id="u", enabled=False), revision=1)
+            self.assertIn("В = 1", error["error"])
+        self.points()
+        self.assertTrue(self.points("remove", 3)["removed"])
+        # A moved line does not return the point, a new condition does.
+        self.change(dict(id="u", line=5), revision=1)
+        self.assertEqual(len(self.post_get()), 1)
+        self.change(dict(id="u", condition="Г = 1"), revision=1)
+        self.assertEqual(self.post_get()[1]["condition"], "Г = 1")
+        # Another window has not removed the point that it does not know.
+        self.change(dict(row, id="w", line=6), page="второе")
+        self.assertEqual(len(self.post_get()), 3)
+
+    def test_the_agent_learns_that_its_point_is_changed(self):
+        self.debug()
+        self.points("set", 3)
+        self.assertNotIn("breakpointsChanged", self.ask("read"))
+        self.change(dict(id=self.post_get()[0]["id"], remove=True))
+        self.assertIn("breakpointsChanged", self.ask("read"))
+        self.points()
+        self.assertNotIn("breakpointsChanged", self.ask("read"))
+
+    def test_a_slow_debug_server_does_not_block_the_window(self):
+        self.debug()
+        send, started, go = self.session1c.http.breakpoints, threading.Event(), threading.Event()
+
+        def slow(points):
+            started.set()
+            go.wait(20)
+            send(points)
+
+        with patch.object(self.session1c.http, "breakpoints", slow), ThreadPoolExecutor() as pool:
+            try:
+                first = pool.submit(self.points, "set", 3)
+                self.assertTrue(started.wait(10))
+                second = pool.submit(self.points, "set", 3, condition="А = 1")
+                self.assertEqual(pool.submit(self.post, "/api/pins", pins=[]).result(timeout=5), {"count": 0})
+                self.wait(lambda: [p["condition"] for p in self.post_get()], ["А = 1"])
+                # This list was read before the second change. It waits for the session and is out of date by then.
+                stale = pool.submit(self.post, "/api/debug", op="points", session=self.session1c.http.uid, points=[],
+                                    revision=1, page="окно")
+                time.sleep(0.2)
+            finally:
+                go.set()
+            self.assertTrue(first.result()["session"] and second.result()["session"])
+            stale.result()
+        self.assertEqual(self.fake.points[-1], [(3, "А = 1")])
+
+    def test_a_point_that_1c_has_not_received(self):
+        self.debug()
+        with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("Нет ответа")):
+            self.assertIn("Нет ответа", self.points("set", 3)["warning"])
+        self.assertEqual(self.lines(), [(3, "", True)])
+        self.points("set", 7)
+        # The old line of the point is taken in the base: 1C keeps the point of the user.
+        self.shift(4)
+        self.assertIn("не отправлена", self.points("set", 7)["warning"])
+        self.assertEqual(self.fake.points[-1], [(7, None)])
 
     def test_points_reach_the_running_session(self):
         self.points("set", 3)
@@ -226,20 +391,21 @@ class Agent(Debugger):
         self.assertEqual(self.fake.points[-1], [(7, "Текст = 1")])
         # The page has not seen the point yet: neither its list for 1C nor the stored one drops it.
         uid = self.session1c.http.uid
-        self.post("/api/debug", op="points", session=uid, points=[], revision=1)
+        self.post("/api/debug", op="points", session=uid, points=[], revision=1, page="окно")
         self.assertEqual(self.fake.points[-1], [(7, "Текст = 1")])
-        stale = dict(path=COMMON, line=3, condition="", enabled=False, code="Сообщить(Текст);")
-        reply = self.post("/api/breakpoints", points=[stale], revision=1)
-        self.assertEqual((reply["revision"], len(reply["edits"])), (2, 1))
+        known = next(p["id"] for p in self.post_get() if p["line"] == 3)
+        reply = self.change(dict(id=known, enabled=False), revision=1)
+        self.assertEqual((reply["revision"], [edit["by"] for edit in reply["edits"]]), (3, ["agent", "окно"]))
         self.assertEqual(self.lines(), [(3, "", False), (7, "Текст = 1", True)])
-        self.post("/api/debug", op="points", session=uid, points=[], revision=2)
+        # The last change is its own.
+        self.post("/api/debug", op="points", session=uid, points=[], revision=2, page="окно")
         self.assertEqual(self.fake.points[-1], [])
         self.points("set", 7, condition="")
         self.points("remove", 7)
         self.assertEqual(self.fake.points[-1], [])
         self.assertNotIn("warning", self.points("set", 7))
         os.utime(self.root / COMMON, (time.time() + 60,) * 2)
-        self.assertIn("warning", self.points("set", 3))
+        self.assertIn("warning", self.points("set", 4))
 
     def test_steps(self):
         self.debug()
@@ -269,6 +435,31 @@ class Agent(Debugger):
         reply = self.ask("control", do="into", stopId=second["stopId"], waitSeconds=0)
         self.assertEqual((reply["stops"], reply["next"]), ([], debug_agent.RUNNING))
         self.assertEqual(self.fake.steps, ["Step", "StepIn"])
+        # The next breakpoint raises the window again.
+        self.stop(3)
+        self.assertEqual(self.shown, [True, True])
+
+    def test_a_stop_of_another_target_raises_the_window(self):
+        self.debug()
+        first = self.stop(3)
+        with ThreadPoolExecutor() as pool:
+            waiting = pool.submit(self.ask, "control", do="over", stopId=first["stopId"], waitSeconds=20)
+            self.wait(lambda: self.fake.steps, ["Step"])
+            started = time.monotonic()
+            self.fake.targets.append(TARGET.replace("<id>t<", "<id>u<"))
+            self.fake.stop(7, target=self.fake.targets[1])
+            self.assertEqual(waiting.result()["stops"][0]["line"], 7)
+            # The stop ends the wait at once.
+            self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(self.shown, [True, True])
+        # A new stop goes before the known one.
+        self.fake.stop(4)
+        self.wait(lambda: len(self.ask("read")["stops"]), 2)
+        lines = [row["line"] for row in self.ask("read")["stops"]]
+        last = self.ask("read")["stops"][1]
+        self.fake.script = [[5]]
+        reply = self.ask("control", do="over", stopId=self.stop_of("t"), waitSeconds=10)
+        self.assertEqual((lines, [row["line"] for row in reply["stops"]], last["line"]), ([7, 4], [5, 7], 4))
 
     def test_the_user_steps_while_the_agent_waits(self):
         self.debug()
@@ -332,6 +523,39 @@ class Agent(Debugger):
         self.assertIn("expression", self.ask("read", **frame, expand="properties")["error"])
         self.assertEqual(self.ask("read", stopId="x")["error"], debug_agent.GONE)
 
+    def test_pages_of_a_large_value(self):
+        self.debug()
+        value = dict(stopId=self.stop(3)["stopId"], expression="Ф()", confirm=True)
+        text, offset = "", 0
+        while offset is not None:
+            part = self.ask("read", **value, offset=offset)
+            text, offset = text + part["value"], part["nextOffset"]
+        self.assertEqual((text, len(self.fake.asked)), (LONG, 1))
+        self.ask("read", **value)
+        self.assertEqual(len(self.fake.asked), 2)
+        page = self.ask("read", **value, expand="collection")
+        self.assertLess(len(json.dumps(page, ensure_ascii=False)), 17000)
+        self.assertEqual((page["items"][0]["fieldsTotal"], page["nextOffset"]), (40, len(page["items"])))
+        self.assertEqual(self.ask("read", **value, expand="collection", offset=page["nextOffset"])["items"][0]["name"],
+                         page["nextOffset"])
+        self.assertEqual(len(self.fake.asked), 3)
+        # Another stop has other values.
+        other = dict(value, stopId=self.next_stop())
+        self.ask("read", **other, expand="collection", offset=1)
+        self.assertEqual(len(self.fake.asked), 4)
+        error = "<exceptionStr>" + encoded(LONG) + "</exceptionStr>"
+        failed = lambda *args: ElementTree.fromstring(
+            f"<result><expressionResultID>{args[4]}</expressionResultID>{error}</result>")
+        with patch.object(debug_agent, "TEXT", 50), patch.object(self.session1c.http, "evaluate", failed):
+            for extra in ({}, dict(expand="properties")):
+                self.assertLess(len(self.ask("read", **other, **extra)["error"]), 100)
+
+    def next_stop(self):
+        old = self.stop_of("t")
+        self.fake.stop(4)
+        self.wait(lambda: self.stop_of("t") != old, True)
+        return self.stop_of("t")
+
     def test_a_call_needs_consent_and_runs_once(self):
         self.debug()
         stop = self.stop(3)["stopId"]
@@ -339,9 +563,12 @@ class Agent(Debugger):
         self.assertEqual(self.fake.asked, [])
         self.assertEqual(self.ask("read", stopId=stop, expression="Записать()", confirm=True)["value"], "Да")
         self.assertEqual(len(self.fake.asked), 1)
-        for text in ("Ф()", "А.Записать ()", "А И Ф(1)", '"" + Ф()', '1 // "\n + Ф() + "', "А.Сред(1)", "Новый Файл(А)"):
+        for text in ("Ф()", "А.Записать ()", "А И Ф(1)", '"" + Ф()', '1 // "\n + Ф() + "', "А.Сред(1)", "Новый Файл(А)",
+                     "'2026\"01\"01' <> А.Удалить() Или \"\" = \"\"", '"а\n// "\n|б" = А.Удалить() Или "" = ""',
+                     "А //", 'А = "', "А +\nБ", "А[0](1)"):
             self.assertTrue(debug_agent.has_call(text), text)
-        for text in ("А.Б[0].В", "А И (Б ИЛИ НЕ (В))", '"Ф()" = А', "?(А, 1, 2)", "Сред(А, 1, 5)", "А > (Б + 1)"):
+        for text in ("А.Б[0].В", "А И (Б ИЛИ НЕ (В))", '"Ф()" = А', "?(А, 1, 2)", "Сред(А, 1, 5)", "А > (Б + 1)",
+                     "Дата > '20260101'", '"а""б // (" = А'):
             self.assertFalse(debug_agent.has_call(text), text)
 
     def test_projects(self):
@@ -363,6 +590,212 @@ class Agent(Debugger):
 
 
 class Window(Debugger):
+    def page(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        self.errors = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+        page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        page.set_default_timeout(8000)
+        page.goto(self.url)
+        page.wait_for_function("() => typeof active === 'object' && active?.ready")
+        return page
+
+    def rows(self, page):
+        return sorted(map(tuple, page.evaluate("""() => [...document.querySelectorAll('#dbgPoints tbody tr')].map(tr => [
+            Number(tr.cells[2].textContent), tr.querySelector('[data-condition]').value,
+            tr.querySelector('[data-enable]').checked])""")))
+
+    def both(self, page, *expected):
+        """The page and the file have the same points."""
+        deadline = time.monotonic() + 10
+        stored = lambda: sorted((p["line"], p["condition"], p["enabled"]) for p in self.post_get())
+        while (self.rows(page), stored()) != (list(expected), list(expected)) and time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+        self.assertEqual((self.rows(page), stored()), (list(expected), list(expected)))
+
+    def wait_1c(self, page, *expected):
+        for _ in range(200):
+            if sorted(self.fake.points[-1]) == list(expected):
+                break
+            page.wait_for_timeout(50)
+        self.assertEqual(sorted(self.fake.points[-1]), list(expected))
+
+    def hide(self, page, hidden):
+        page.evaluate("""hidden => {
+            Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""", hidden)
+        if hidden:
+            page.wait_for_timeout(800)
+
+    def field(self, page, line, name="condition"):
+        return page.locator("#dbgPoints tbody tr").filter(
+            has=page.locator(f"td:nth-child(3)[title='{line}']")).locator(f"[data-{name}]")
+
+    def test_the_agent_edits_the_module_and_sets_a_point(self):
+        self.ws.start_guard()
+        page = self.page()
+        self.points("set", 3, condition="Текст = 1", enabled=False)
+        self.both(page, (3, "Текст = 1", False))
+        for number, opened in enumerate((False, True)):
+            with self.subTest(opened=opened):
+                if opened:
+                    open_module(page, COMMON)
+                self.hide(page, True)
+                self.shift()
+                self.points("set", 3, condition=f"А = {number}")
+                self.hide(page, False)
+                self.both(page, *[(3 + i, f"А = {number - i}", True) for i in range(number + 1)],
+                          (4 + number, "Текст = 1", False))
+
+    def test_a_point_whose_line_is_deleted_in_the_draft(self):
+        self.ws.start_guard()
+        page = self.page()
+        self.points("set", 3)
+        self.points("set", 7, condition="Истина")
+        self.both(page, (3, "", True), (7, "Истина", True))
+        open_module(page, COMMON)
+        delete = lambda line: (page.evaluate("line => jumpLine(line)", line), page.keyboard.press("ControlOrMeta+Shift+k"))
+        delete(3)
+        self.wait_rows(page, (6, "Истина", True))
+        self.hide(page, True)
+        self.points("remove", 3)
+        self.points("set", 2, condition="А = 1")
+        self.hide(page, False)
+        self.wait_rows(page, (2, "А = 1", True), (6, "Истина", True))
+        page.keyboard.press("ControlOrMeta+z")
+        self.both(page, (2, "А = 1", True), (7, "Истина", True))
+        # The agent changes one deleted line and sets a point on another.
+        delete(7)
+        delete(3)
+        self.wait_rows(page, (2, "А = 1", True))
+        self.points("set", 7, condition="Б = 1")
+        self.points("set", 3)
+        self.wait_rows(page, (2, "А = 1", True), (3, "", True))
+        page.evaluate("while (active.dirty) editor.trigger('test', 'undo')")
+        self.both(page, (2, "А = 1", True), (3, "", True), (7, "Б = 1", True))
+        self.assertEqual(page.locator("#dbgPoints .dbgOff").count(), 0)
+
+    def wait_rows(self, page, *expected):
+        for _ in range(200):
+            if self.rows(page) == list(expected):
+                break
+            page.wait_for_timeout(50)
+        self.assertEqual(self.rows(page), list(expected))
+
+    def test_two_windows(self):
+        self.ws.start_guard()
+        first, second = self.page(), self.page()
+        for page in (first, second):
+            open_module(page, COMMON)
+        # Neither window knows the point of the other one yet.
+        for page in (first, second):
+            page.evaluate("panelDock.show('dbgPoints')")
+            self.hide(page, True)
+        for page, line in ((first, 3), (second, 7)):
+            page.evaluate("line => jumpLine(line)", line)
+            page.keyboard.press("F9")
+        for page in (first, second):
+            self.hide(page, False)
+            self.both(page, (3, "", True), (7, "", True))
+        # Both change one point: different fields.
+        for page in (first, second):
+            self.hide(page, True)
+        self.field(first, 3, "enable").click()
+        self.field(second, 3).fill("А = 1")
+        self.field(second, 3).press("Enter")
+        for page in (first, second):
+            self.hide(page, False)
+            self.both(page, (3, "А = 1", False), (7, "", True))
+        # One saves a moved module, the other removes a point.
+        first.evaluate("jumpLine(1)")
+        first.keyboard.press("Enter")
+        first.click("#save")
+        self.wait_rows(second, (4, "А = 1", False), (8, "", True))
+        self.field(second, 8, "remove").click()
+        for page in (first, second):
+            self.both(page, (4, "А = 1", False))
+
+    def test_an_unfinished_condition(self):
+        self.ws.start_guard()
+        page = self.page()
+        self.points("set", 3)
+        self.points("set", 7)
+        self.both(page, (3, "", True), (7, "", True))
+        page.evaluate("panelDock.show('dbgPoints')")
+        self.field(page, 7).fill("Тек")
+        self.points("remove", 3)
+        self.points("set", 7, condition="А = 1")
+        self.wait_seen(page)
+        page.keyboard.type("ст = 1")
+        page.keyboard.press("Enter")
+        self.both(page, (7, "Текст = 1", True))
+        self.assertIn("Текст = 1", self.points("set", 7, condition="")["error"])
+        self.points()
+        # The point that the user is changing returns after its removal.
+        self.field(page, 7).fill("Б = 1")
+        self.points("remove", 7)
+        self.wait_seen(page)
+        page.keyboard.press("Enter")
+        self.both(page, (7, "Б = 1", True))
+        # Nothing has changed: the list only waits for the end of typing.
+        self.field(page, 7).fill("Б")
+        self.points("set", 3)
+        self.wait_seen(page)
+        self.field(page, 7).fill("Б = 1")
+        page.evaluate("document.activeElement.blur()")
+        self.both(page, (3, "", True), (7, "Б = 1", True))
+
+    def wait_seen(self, page):
+        page.wait_for_function("count => debugTools.pointsSeen() >= count", arg=len(self.ws.point_log))
+
+    def test_1c_keeps_the_point_of_the_user_with_a_hidden_window(self):
+        self.ws.start_guard()
+        page = self.page()
+        self.points("set", 7, condition="Истина")
+        self.both(page, (7, "Истина", True))
+        self.debug()
+        page.evaluate("options => debugTools.started(options)", self.session1c.settings)
+        page.wait_for_function("debugTools.connected()")
+        self.wait(lambda: self.fake.points[-1:], [[(7, "Истина")]])
+        self.shift(4)
+        self.wait_rows(page, (11, "Истина", True))
+        self.hide(page, True)
+        self.assertIn("не отправлена", self.points("set", 7)["warning"])
+        self.assertEqual(self.fake.points[-1], [(7, "Истина")])
+        self.hide(page, False)
+        self.both(page, (7, "", True), (11, "Истина", True))
+        self.wait_1c(page, (3, None), (7, "Истина"))
+
+    def test_the_page_repeats_what_the_server_has_not_taken(self):
+        page = self.page()
+        self.debug()
+        page.evaluate("options => debugTools.started(options)", self.session1c.settings)
+        page.wait_for_function("debugTools.connected()")
+        open_module(page, COMMON)
+        # The page does not ask for changes here: the answer to its own change brings the change of the agent.
+        self.hide(page, True)
+        self.points("set", 7, condition="А = 1")
+        page.route("**/api/breakpoints", lambda route: route.fulfill(status=500, json={"error": "Проба"}))
+        page.evaluate("jumpLine(2)")
+        page.keyboard.press("F9")
+        expect(page.locator("#status")).to_contain_text("не сохранены")
+        # The list without the point of the agent does not reach 1C.
+        page.wait_for_timeout(500)
+        self.assertEqual(self.fake.points[-1], [(7, "А = 1")])
+        page.unroute("**/api/breakpoints")
+        page.evaluate("jumpLine(3)")
+        page.keyboard.press("F9")
+        self.both(page, (2, "", True), (3, "", True), (7, "А = 1", True))
+        self.wait_1c(page, (2, None), (3, None), (7, "А = 1"))
+        # The list was refused and is the same after the changes of the agent: it goes again.
+        self.points("set", 6)
+        self.points("remove", 6)
+        page.evaluate("jumpLine(4)")
+        page.keyboard.press("F9")
+        self.wait_1c(page, (2, None), (3, None), (4, None), (7, "А = 1"))
+
     def test_agent_and_window_together(self):
         self.ws.start_guard()
         page = self.browser.new_page()

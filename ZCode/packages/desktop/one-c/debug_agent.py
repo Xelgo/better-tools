@@ -1,8 +1,10 @@
 """The debugger for an agent (MCP). It joins the session that the user has started in the window:
 it neither starts 1C nor sets values, and a call in an expression needs the consent of the user."""
 
+import json
 import re
 from time import monotonic, sleep
+from uuid import uuid4
 
 import breakpoints
 from debug_modules import PROPERTIES
@@ -15,14 +17,18 @@ RUNNING = ("Программа выполняется. Ждите останов
 GONE = "Этой остановки уже нет, программа пошла дальше. Получите новую через debug_read."
 CONSENT = ("В выражении есть вызов, он может изменить данные. Покажите выражение пользователю "
            "и после его согласия повторите с confirm=true.")
+CHANGED = "Пользователь изменил или снял точку, которую ставили вы. Проверьте debug_breakpoints list."
 STEPS = {"continue": "Continue", "over": "Step", "into": "StepIn", "out": "StepOut"}
 VIEWS = {"properties": "context", "collection": "collection", "enum": "enum"}
 MAX_WAIT = 30
 ROWS, ITEMS, FIELDS = 50, 20, 30
+PAGE = 16000  # The characters of one page of rows.
 BRIEF, FIELD, TEXT = 300, 100, 4000
 PLATFORM_TEXT = 16384  # 1C cuts a longer presentation, see debug_http.calculation.
 
-NOT_CODE = re.compile(r'"(?:[^"]|"")*"|//[^\n]*')
+LITERAL = re.compile(r"""\"(?:[^"]|"")*"|'[^'"]*'""")
+# A comment, a literal of several lines and an unpaired quote can hide a call.
+UNCLEAR = re.compile(r"""["']|//|[\])]\s*\(""")
 CALL = re.compile(r"(\.?)\s*([^\W\d]\w*)\s*\(")
 OPERATORS = {"и", "или", "не", "and", "or", "not"}
 HARMLESS = {"сред", "mid", "лев", "left", "прав", "right", "стрдлина", "strlen", "значениезаполнено", "valueisfilled",
@@ -30,8 +36,10 @@ HARMLESS = {"сред", "mid", "лев", "left", "прав", "right", "стрд�
 
 
 def has_call(expression):
-    return any(dot or name.casefold() not in OPERATORS | HARMLESS
-               for dot, name in CALL.findall(NOT_CODE.sub(" ", expression)))
+    """If it is not clear, the answer is yes: the user decides."""
+    code = LITERAL.sub(" ", expression)
+    return len(expression.splitlines()) > 1 or bool(UNCLEAR.search(code)) or any(
+        dot or name.casefold() not in OPERATORS | HARMLESS for dot, name in CALL.findall(code))
 
 
 def require_consent(expression, body):
@@ -41,6 +49,17 @@ def require_consent(expression, body):
 
 def cut(text, size):
     return text if len(text) <= size else f"{text[:size]}… [всего знаков: {len(text)}]"
+
+
+def fit(rows):
+    """A page of a wide table is shorter, the next offset goes on from it."""
+    shown, size = [], 0
+    for row in rows:
+        size += len(json.dumps(row, ensure_ascii=False))
+        if shown and size > PAGE:
+            break
+        shown.append(row)
+    return shown
 
 
 def following(offset, shown, total):
@@ -132,6 +151,8 @@ def state(workspace, session, known=(), targets=False):
         result["targetsTotal"] = len(found)
     if error:
         result["error"] = cut(error, BRIEF)
+    if breakpoints.overridden(workspace):
+        result["breakpointsChanged"] = CHANGED
     if all(row["stopId"] in known for row in stops):
         result["next"] = RUNNING
     return result
@@ -155,13 +176,14 @@ def control(workspace, session, body, deadline):
         uid, stop = stopped(session, body.get("stopId"))
         known = {row["id"] for row in session.stops.values()}
         # The window comes to the front at a breakpoint, but not after each step of the agent.
-        session.quiet = body["do"] != "continue"
+        if body["do"] != "continue":
+            session.quiet.add(uid)
         try:
             session.command(dict(op=STEPS[body["do"]], agent=True, session=session.http.uid, target=uid,
                                  stop=stop["id"], version=session.version))
             session.wait_stop(known, deadline - monotonic())
         finally:
-            session.quiet = False
+            session.quiet.discard(uid)
     return state(workspace, session, known)
 
 
@@ -176,23 +198,39 @@ def inspect(workspace, session, body):
         shown = range(offset, min(offset + ROWS, len(frames)))
         return dict(stopId=stop["id"], stack=[place(workspace, session, frames, i) for i in shown],
                     total=len(frames), nextOffset=following(offset, len(shown), len(frames)))
-    if expression is not None:
-        require_consent(expression, body)
     view = "context" if expression is None else VIEWS[expand] if expand else "none"
     paged = view in ("collection", "enum")
-    reply = session.command(dict(
-        op="evaluate", session=session.http.uid, target=uid, stop=stop["id"], frame=body.get("frame") or 0,
-        expression=expression, path=path, view=view, offset=offset if paged else 0))
+    start, reply = evaluated(session, uid, stop, body, dict(
+        frame=body.get("frame") or 0, expression=expression, path=path, view=view, offset=offset if paged else 0))
     rows = reply["values"]
     if paged:
-        shown = [item(row) for row in rows[:ITEMS]]
+        shown = fit(item(row) for row in rows[offset - start:][:ITEMS])
         return dict(items=shown, total=reply["count"], nextOffset=following(offset, len(shown), reply["count"]))
     if rows and "path" not in rows[0]:
-        return dict(error=rows[0]["value"])
+        return dict(error=cut(rows[0]["value"], TEXT))
     if view == "none":
         return whole(rows[0], offset)
-    shown = [brief(row) for row in rows[offset:offset + ROWS]]
+    shown = fit(brief(row) for row in rows[offset:offset + ROWS])
     return dict(variables=shown, total=len(rows), nextOffset=following(offset, len(shown), len(rows)))
+
+
+def evaluated(session, uid, stop, body, request):
+    """The parts of one value come from one calculation: a call in the expression does not run again."""
+    key = [stop["id"], *(request[name] for name in ("frame", "expression", "path", "view"))]
+    with session.lock:
+        if body.get("offset") and session.kept and session.kept[0] == key:
+            _, start, reply = session.kept
+            if start <= request["offset"] < start + len(reply["values"]) or "count" not in reply:
+                return start, reply
+        for text in (request["expression"] or "", *request["path"]):
+            if isinstance(text, str):
+                require_consent(text, body)
+        try:
+            reply = session.command(dict(request, op="evaluate", session=session.http.uid, target=uid, stop=stop["id"]))
+        except ValueError as exc:
+            raise ValueError(cut(str(exc), TEXT)) from exc
+        session.kept = key, request["offset"], reply
+        return request["offset"], reply
 
 
 def brief(row):
@@ -234,77 +272,115 @@ def source(workspace, path):
     return file.read_text("utf-8-sig").split("\n")
 
 
+def described(point):
+    return ((f'условие "{cut(point["condition"], BRIEF)}"' if point["condition"] else "без условия")
+            + (", включена" if point["enabled"] else ", отключена"))
+
+
 def points(workspace, body):
     if body["do"] == "list":
         return listed(workspace, body)
     if not body.get("modulePath") or not body.get("line"):
         raise ValueError("Укажите modulePath и line")
-    path, line = prefix(body["project"]) + body["modulePath"], body["line"]
+    path, line, remove = prefix(body["project"]) + body["modulePath"], body["line"], body["do"] == "remove"
     with workspace.writer:
-        stored = next((p for p in breakpoints.read(workspace) if (p["path"], p["line"]) == (path, line)), None)
-        if body["do"] == "remove":
-            if not stored:
-                raise ValueError("В этой строке нет точки останова")
-            edit = dict(path=path, line=line, remove=True)
-        else:
+        try:
             lines = source(workspace, path)
+        except (OSError, ValueError):
+            if not remove:
+                raise
+            lines = []
+        places = [(breakpoints.located(lines, p), p) for p in breakpoints.read(workspace) if p["path"] == path]
+        found = [p for at, p in places if (at or remove and p["line"]) == line]
+        if remove:
+            if not found:
+                raise ValueError("В этой строке нет точки останова")
+            changes = [dict(id=p["id"], remove=True) for p in found]
+        else:
             code = lines[line - 1].strip() if line <= len(lines) else ""
             if not code or code.startswith("//"):
                 raise ValueError(f"В строке {line} сохранённого модуля нет кода")
-            if stored and stored["code"] != code:
-                stored = None
-            edit = dict(path=path, line=line, code=code, enabled=True, condition="")
-            if stored:
-                edit.update(enabled=stored["enabled"], condition=stored["condition"])
-            edit.update({key: body[key] for key in ("enabled", "condition") if key in body})
-            edit["condition"] = edit["condition"].strip()
-            if "condition" in body:
-                require_consent(edit["condition"], body)
-        session = current(workspace)
-        active = bool(session and prefix(body["project"]) in session.modules.roots)
-        base = (stored or {}).get("base", line)
-        if active:
-            send(session, edit, base)
-        breakpoints.edit(workspace, edit)
+            found = sorted(found, key=lambda p: p["line"] != line)[:1]
+            change = {key: body[key] for key in ("enabled", "condition") if key in body}
+            if "condition" in change:
+                change["condition"] = change["condition"].strip()
+                require_consent(change["condition"], body)
+            if not found:
+                change = dict(dict(path=path, condition="", enabled=True), **change)
+            changes = [dict(change, id=found[0]["id"] if found else str(uuid4()), line=line, code=code)]
+        ids = [change["id"] for change in changes]
+        differs = remove or any(p[key] != changes[0].get(key, p[key]) for p in found for key in ("enabled", "condition"))
+        if differs and breakpoints.decided(workspace, ids):
+            breakpoints.show(workspace, ids)
+            raise ValueError(f"Точку в строке {line} поставил или изменил пользователь: {described(found[0])}. "
+                             "Она осталась как есть. Если её всё же нужно изменить, повторите вызов.")
+        breakpoints.apply(workspace, changes, breakpoints.AGENT, len(lines))
+        breakpoints.show(workspace, ids)
+        point = next((p for p in breakpoints.read(workspace) if p["id"] == ids[0]), None)
+    # 1C may answer slowly, so the window saves its files meanwhile.
+    session = current(workspace)
+    active = bool(session and prefix(body["project"]) in session.modules.roots)
+    warning = send(workspace, session, ids) if active else ""
     result = dict(project=named(workspace, path)["project"], modulePath=body["modulePath"], line=line, session=active)
-    if edit.get("remove"):
-        return dict(result, removed=True)
-    result.update(code=cut(edit["code"], FIELD), condition=edit["condition"], enabled=edit["enabled"])
-    if active and (not base or changed(workspace, session, path)):
-        result["warning"] = ("Модуль изменён после начала отладки. Если база не обновлена, строки в ней другие "
-                             "и точка сработает только после обновления базы и нового запуска отладки.")
-    return result
+    if remove:
+        result["removed"] = True
+    else:
+        result.update(code=cut(point["code"], FIELD), condition=point["condition"], enabled=point["enabled"])
+        if active and not warning and changed(workspace, session, path):
+            warning = ("Модуль изменён после начала отладки. Если база не обновлена, строки в ней другие "
+                       "и точка сработает только после обновления базы и нового запуска отладки.")
+    return dict(result, warning=warning) if warning else result
 
 
-def send(session, edit, base):
-    """The page may be closed, so the session gets the point at once. An open page corrects the line of the base."""
+def send(workspace, session, ids):
+    """The page may be closed or hidden, so the session gets the points at once. An open page corrects the lines of the base.
+    The points are taken under the lock of the session: of two changes at a time the last one reaches 1C."""
     with session.lock:
-        rows = [p for p in session.settings["points"] if (p["path"], p["line"]) != (edit["path"], base)]
-        if base and not edit.get("remove"):
-            rows.append(dict(path=edit["path"], line=base, condition=edit["condition"], enabled=edit["enabled"]))
-        session.command(dict(op="points", agent=True, session=session.http.uid, version=session.version, points=rows))
+        lines = {p.get("id"): p["line"] for p in session.settings["points"]}
+        rows = [p for p in session.settings["points"] if p.get("id") not in ids]
+        warning = ""
+        for point in filter(None, (breakpoints.last(workspace, uid) for uid in ids)):
+            line = lines.get(point["id"], point.get("base", point["line"]))
+            if not line or point["enabled"] and any(
+                    p["enabled"] and (p["path"], p["line"]) == (point["path"], line) for p in rows):
+                warning = ("Точка сохранена, но в 1С не отправлена: модуль изменён после начала отладки, и её строка в базе "
+                           "неизвестна. Её уточнит открытое окно IDE, иначе точка сработает после обновления базы "
+                           "и нового запуска отладки.")
+                continue
+            rows.append(dict(id=point["id"], path=point["path"], line=line, condition=point["condition"],
+                             enabled=point["enabled"]))
+        try:
+            session.command(dict(op="points", agent=True, session=session.http.uid, version=session.version, points=rows))
+        except ValueError as exc:
+            warning = f"Изменение сохранено, но 1С его не получила: {cut(str(exc), BRIEF)}"
+    return warning
 
 
 def listed(workspace, body):
     key, offset = body["project"], body.get("offset", 0)
     scopes = {prefix(p["id"]) for p in workspace.state["projects"]
               if key == p["id"] or p["kind"] == "extension" and p.get("owner") == key}
-    rows = []
+    rows, texts, known = [], {}, breakpoints.removed(workspace)
     for point in breakpoints.read(workspace):
         path = point["path"]
         scope = path.partition("/")[0] + "/" if path.startswith("@") else ""
-        if scope in scopes and body.get("modulePath") in (None, path.removeprefix(scope)):
-            rows.append(point)
+        if scope not in scopes or body.get("modulePath") not in (None, path.removeprefix(scope)):
+            continue
+        if path not in texts:
+            try:
+                texts[path] = source(workspace, path)
+            except (OSError, ValueError):
+                texts[path] = []
+        line = breakpoints.located(texts[path], point)
+        rows.append(dict(point, line=line or point["line"], found=line > 0))
+        known.add(point["id"])
+    breakpoints.show(workspace, known)
     rows.sort(key=lambda p: (p["path"], p["line"]))
     shown = []
     for point in rows[offset:offset + ROWS]:
         row = dict(named(workspace, point["path"]), line=point["line"], enabled=point["enabled"],
                    condition=point["condition"], code=cut(point["code"], FIELD))
-        try:
-            found = source(workspace, point["path"])[point["line"] - 1].strip() == point["code"]
-        except (OSError, ValueError, IndexError):
-            found = False
-        if not found:
+        if not point["found"]:
             row["codeChanged"] = True
         shown.append(row)
     return dict(breakpoints=shown, total=len(rows), nextOffset=following(offset, len(shown), len(rows)))

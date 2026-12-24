@@ -703,17 +703,19 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get('op') == 'agent':
                     self.reply(debug_agent.request(workspace, body))
                     return
-                latest = len(workspace.point_edits)
-                if body.get('op') == 'points' and body.get('revision', latest) != latest:
-                    # The page sends its points again with the change of the agent it has not seen.
-                    body['op'] = 'state'
                 session = workspace.platform.debug_session
                 if not session or session.done.is_set():
                     if body.get('op') != 'state':
                         raise ValueError('Нет подключения к серверу отладки')
                     self.reply({})
                 else:
-                    self.reply(session.command(body))
+                    with session.lock:
+                        # An agent sends its point under the same lock, after it has stored it.
+                        if body.get('op') == 'points' and breakpoints.stale(workspace, body.get('page'), body.get('revision')):
+                            # The page sends its points again with the change it has not seen.
+                            body['op'] = 'state'
+                        result = session.command(body)
+                    self.reply(result)
                 return
             if self.path == '/api/events':
                 workspace.events.renderer(body)
@@ -799,7 +801,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/pins':
                     payload=write_pins(workspace,body.get('pins'))
                 elif self.path == '/api/breakpoints':
-                    payload = breakpoints.write(workspace, body.get('points'), body.get('revision'))
+                    payload = breakpoints.write(workspace, body)
                 elif self.path == '/api/ide-settings':
                     payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/layout':

@@ -162,20 +162,27 @@ class Reader(unittest.TestCase):
         module = self.root / "Ext/SessionModule.bsl"
         module.parent.mkdir()
         module.write_text("А = 1;", encoding="utf-8-sig")
-        point = dict(path="Ext/SessionModule.bsl", line=1, condition="", enabled=False, code="А = 1;", base=2)
-        self.api("breakpoints", dict(points=[point]))
+        point = dict(id="a", path="Ext/SessionModule.bsl", line=1, condition="", enabled=False, code="А = 1;", base=2)
+        self.api("breakpoints", dict(changes=[point]))
         self.assertEqual(self.api("breakpoints")["points"], [point])
         for bad in (dict(point, line=0), dict(point, path="../x.bsl"), dict(point, enabled=1), dict(point, code=None),
-                    dict(point, base=-1), None):
-            self.api("breakpoints", dict(points=[bad]), 400)
+                    dict(point, base=-1), dict(point, id=""), None):
+            self.api("breakpoints", dict(changes=[dict(point, line=5), bad]), 400)
         self.assertEqual(self.api("breakpoints")["points"], [point])
         # The branch without the module and the disconnected project come back with their points.
         module.unlink()
-        rows = [point, dict(point, path="@offline/Ext/SessionModule.bsl")]
-        self.api("breakpoints", dict(points=rows))
+        rows = [point, dict(point, id="b", path="@offline/Ext/SessionModule.bsl")]
+        self.api("breakpoints", dict(changes=rows[1:]))
         self.assertEqual(self.api("breakpoints")["points"], rows)
         # An unreadable file is an error: an empty list would overwrite it.
         file = self.workspace.file.with_name("breakpoints.json")
+        # An older IDE reads the same fields and writes them back without the IDs.
+        old = [{key: value for key, value in row.items() if key != "id"} for row in rows]
+        file.write_text(json.dumps(old), encoding="utf-8")
+        first, second = self.api("breakpoints")["points"]
+        self.assertEqual([dict(first, id="a"), dict(second, id="b")], rows)
+        self.api("breakpoints", dict(changes=[dict(id=second["id"], enabled=True)]))
+        self.assertEqual(self.api("breakpoints")["points"], [first, dict(second, enabled=True)])
         file.unlink()
         self.assertEqual(self.api("breakpoints")["points"], [])
         file.mkdir()

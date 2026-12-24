@@ -76,7 +76,8 @@ class DebugSession:
         self.rows = {}
         self.version = 0
         self.started = time()
-        self.quiet = False
+        self.quiet = set()  # The targets that an agent steps through.
+        self.kept = None  # The last value that an agent reads in parts.
 
     def start(self, server, settings, password):
         try:
@@ -228,7 +229,7 @@ class DebugSession:
                 if self.error == self.stops[uid]["error"]:
                     self.error = ""
                 self.calculated.notify_all()
-                if newly_stopped and self.on_stop and not self.quiet:
+                if newly_stopped and self.on_stop and uid not in self.quiet:
                     self.on_stop()
         elif command in ("rteProcessing", "rteOnBPConditionProcessing"):
             message = event.findtext(".//descr") or event.findtext(".//message", "Ошибка 1С")
