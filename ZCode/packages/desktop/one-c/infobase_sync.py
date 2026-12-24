@@ -96,12 +96,15 @@ class Update:
     def inspection_base(self):
         return current_execution(self.base).inspection_base(self.base, self.debug_client)
 
-    def state_file(self, name, app=None):
+    def state_file(self, name, app=None, *, older=False):
         # Свой снимок у каждого проекта каждого приложения: версию базы, полученную другими, этот проект ещё не видел.
         project = self.projects[name]
-        identity = [self.app["id"] if app is None else app, *database_address(self.base),
-                    project["id"], project["path"], name.casefold()]
-        return checked(self.folder / (sha256(json.dumps(identity).encode()).hexdigest() + ".json"))
+        app = self.app["id"] if app is None else app
+        identity = [app, *database_address(self.base), project["id"], project["path"], name.casefold()]
+        digest = sha256(json.dumps(identity).encode()).hexdigest()
+        # По имени файла snapshot_cleanup.py узнаёт владельца, не читая снимок.
+        return checked(self.folder / (digest + ".json" if older else
+                                      f"{app or 'import'}-{project['id']}-{digest[:16]}.json"))
 
     def legacy_file(self, name):
         p = self.projects[name]
@@ -120,9 +123,11 @@ class Update:
 
     def snapshot_file(self, name):
         # Импорт записывает снимок без приложения. Им пользуется каждое приложение проекта до своей первой сверки.
-        for path in (self.state_file(name), self.state_file(name, "")):
-            if path.is_file():
-                return path
+        for app in (None, ""):
+            for older in (False, True):
+                path = self.state_file(name, app, older=older)
+                if path.is_file():
+                    return path
         return self.legacy_file(name)
 
     def adopt(self, name, files=None):
@@ -131,7 +136,7 @@ class Update:
         shared = sha256(json.dumps([*address, name.casefold()]).encode()).hexdigest() + ".json"
         older = [folder / shared for folder in (self.folder, self.previous_folder) if (folder / shared).is_file()]
         # Адреса других баз могут быть сетевыми. Без общего снимка их не проверять.
-        if (not older or self.state_file(name).is_file() or self.state_file(name, "").is_file()
+        if (not older or self.snapshot_file(name) != self.legacy_file(name)
                 or [a["id"] for a in self.apps if database_address(a["base"]) == address] != [self.app["id"]]):
             return
         for path in older:

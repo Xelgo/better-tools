@@ -1,6 +1,9 @@
 """Every application keeps its own snapshot of each project. The base is a folder of sources and 1C never starts."""
 
 import json
+import os
+import subprocess
+import sys
 import unittest
 from hashlib import sha1, sha256
 from pathlib import Path
@@ -337,6 +340,170 @@ class SnapshotOwner(unittest.TestCase):
             for key in keys:
                 self.assertEqual(self.update(ws, key), ("done", []))
                 self.assertEqual(self.db.exports, exports)
+
+    def snapshots(self, ws):
+        return {path.name for path in (ws.runtime / "sync").glob("*.json")}
+
+    def clean(self, ws):
+        """What the IDE does after opening the workspace."""
+        ws.snapshots.start()
+        ws.snapshots.worker.join()
+        return self.snapshots(ws)
+
+    def reopen(self, ws):
+        ws.close()
+        ws = self.workspace(self.outside)
+        self.clean(ws)
+        return ws
+
+    def test_removed_application_and_project(self):
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        addon = ws.state["projects"][-1]["id"]
+        first, second = self.synchronized(ws, "Первое", "Второе")
+        imported = self.load(ws)["id"]
+        own = self.job(ws, second)
+        kept = {own.state_file(name).name for name in ("", ADDON)}
+        unbound, = (name for name in self.snapshots(ws) if imported in name)
+        self.assertEqual(len(self.snapshots(ws)), 5)
+        self.change(ws, op="unbind", id=first)
+        ws.snapshots.worker.join()
+        self.assertEqual(self.snapshots(ws), kept | {unbound})
+        self.change(ws, op="detach", id=addon)
+        ws.snapshots.worker.join()
+        self.assertEqual(self.snapshots(ws), {own.state_file("").name, unbound})
+        self.assertEqual(self.update(ws, second), ("done", []))
+        # Вместе с конфигурацией исчезает и её приложение.
+        self.change(ws, op="detach", id="main")
+        ws.snapshots.worker.join()
+        self.assertEqual(self.snapshots(ws), {unbound})
+
+    def test_unneeded_snapshots_of_an_opened_workspace(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        project = self.load(ws)["id"]
+        kept = self.snapshots(ws)
+        self.assertEqual(len(kept), 2)
+        folder, legacy = ws.runtime / "sync", self.job(ws, key).legacy_folder
+        legacy.mkdir(parents=True)
+        unneeded = [folder / f"{owner}-{'0' * 16}.json" for owner in (
+            f"{uuid4().hex}-main", f"{key}-{uuid4().hex}", f"import-{uuid4().hex}")]
+        unneeded += [folder / ("1" * 64 + ".json"), legacy / ("2" * 64 + ".json")]
+        foreign = [folder / name for name in (
+            "notes.json", f"{uuid4().hex}-main.json", f"{uuid4().hex}-main-{'0' * 16}.json.bak", "3" * 63 + ".json")]
+        foreign += [folder / "file-cache" / ("4" * 64 + ".json"), legacy / "notes.json",
+                    legacy.with_name("other") / ("5" * 64 + ".json")]
+        for path in unneeded + foreign:
+            path.parent.mkdir(exist_ok=True)
+            # Содержимое не читается: решает только имя.
+            path.write_bytes(b"\xff")
+        named = folder / f"{uuid4().hex}-main-{'6' * 16}.json"
+        named.mkdir()
+        ws.close()
+        with subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(connection.BASE / "ZCode/packages/desktop/one-c/app.py"),
+                               str(self.outside), "--port", "0", "--stdio-parent"],
+                              env=dict(os.environ), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+            self.assertIn(b"http://", reader.stdout.readline())
+            self.until(lambda: not any(path.exists() for path in unneeded))
+            reader.stdin.close()
+            reader.wait(20)
+        self.assertEqual([path for path in foreign if not path.is_file()], [])
+        self.assertTrue(named.is_dir())
+        ws = self.workspace(self.outside)
+        self.assertLessEqual(kept, self.snapshots(ws))
+        self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual(self.update(ws, self.bind(ws, "Новое", project)), ("done", []))
+        self.assertEqual(self.db.exports, [])
+
+    def test_older_snapshot_until_everybody_has_an_own_one(self):
+        ws = self.workspace(self.outside)
+        first, = self.synchronized(ws)
+        self.shared(ws, first)
+        older, = self.snapshots(ws)
+        ws = self.reopen(ws)
+        self.assertEqual(self.snapshots(ws), {older})
+        self.assertEqual(self.update(ws, first), ("done", []))
+        self.assertEqual(self.db.exports, [])
+        second = self.bind(ws, "Второе")
+        self.assertIn(older, self.clean(ws))
+        self.assertEqual(self.update(ws, second), ("done", []))
+        self.assertEqual(self.clean(ws), {self.job(ws, key).state_file("").name for key in (first, second)})
+
+    def test_snapshot_named_by_the_previous_version(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        update = self.job(ws, key)
+        own = update.state_file("")
+        own.replace(update.state_file("", older=True))
+        self.assertEqual(self.clean(ws), {update.state_file("", older=True).name})
+        write(self.root, MODULE, LOCAL)
+        self.assertEqual(self.update(ws, key), ("done", [("", [MODULE])]))
+        self.assertEqual(self.db.exports, [])
+        self.assertEqual(self.clean(ws), {own.name})
+
+    def test_snapshot_of_the_previous_address(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        previous, = self.snapshots(ws)
+        self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("copy"), name="Первое"))
+        # Обновления по новому адресу ещё не было: адрес могли указать по ошибке.
+        self.assertEqual(self.clean(ws), {previous})
+        self.assertEqual(self.update(ws, key), ("done", []))
+        both = self.snapshots(ws)
+        self.assertEqual(len(both), 2)
+        # Сетевой диск отключён, и его буква больше не раскрывается в прежний адрес.
+        with patch("infobase_sync.database_address", return_value=("file", "z:")):
+            self.assertEqual(self.clean(ws), both)
+        ws = self.reopen(ws)
+        self.assertEqual(self.snapshots(ws), both - {previous})
+        self.assertEqual(self.update(ws, key), ("done", []))
+
+    def test_project_on_a_disconnected_disk(self):
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key, = self.synchronized(ws)
+        saved = self.snapshots(ws)
+        self.assertEqual(len(saved), 2)
+        ws.close()
+        away = [(path, path.with_name(path.name + " диск")) for path in (self.root, self.addon)]
+        for path, other in away:
+            path.rename(other)
+        ws = self.workspace(self.outside)
+        self.assertEqual(self.clean(ws), saved)
+        ws.close()
+        for path, other in away:
+            other.rename(path)
+        ws = self.workspace(self.outside)
+        self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual(self.db.exports, [])
+
+    def test_another_window(self):
+        ws = self.workspace(self.outside)
+        first, second = self.synchronized(ws, "Первое", "Второе")
+        saved = self.snapshots(ws)
+        # Окно с другим профилем открыто раньше и ещё показывает удалённое приложение.
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "other")):
+            window = self.workspace(self.outside)
+        self.assertEqual(window.state["apps"], ws.state["apps"])
+        self.change(ws, op="unbind", id=first)
+        ws.snapshots.worker.join()
+        self.assertEqual(self.snapshots(ws), saved)
+        self.assertEqual(self.update(window, first), ("done", []))
+        self.assertEqual(self.db.exports, [])
+        window.close()
+        self.assertEqual(self.clean(ws), {self.job(ws, second).state_file("").name})
+
+    def test_lost_snapshot(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        write(self.root, MODULE, LOCAL)
+        write(self.db.trees[""], OTHER, REMOTE)
+        own = self.job(ws, key).state_file("")
+        own.replace(own.with_suffix(".lost"))
+        self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertEqual(self.db.exports, [""])
+        self.assertEqual({row["file"] for row in ws.platform.review.rows}, {MODULE, OTHER})
+        self.assertEqual((self.database(), self.database(OTHER)), ("// 1", REMOTE))
 
 
 if __name__ == "__main__":

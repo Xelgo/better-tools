@@ -24,6 +24,7 @@ from database_update import database_update
 from workspace_mcp import keep_main_connection, workspace_threads
 from platform_session import WorkspaceConnection, identity as session_identity
 from platform_execution import current_execution, execution_for
+from snapshot_cleanup import SnapshotCleanup
 from source_guard import SourceGuard
 from incremental import VersionIndex
 from git_connection import project_folder, repository
@@ -163,6 +164,7 @@ class Workspace:
         self.agent_points = {}  # The points that an agent has set, as it knows them.
         self.sources = None
         self.base_status = None
+        self.snapshots = SnapshotCleanup(self)
 
     def platforms(self):
         return [self.platform, *self.parallel]
@@ -493,6 +495,7 @@ class Workspace:
             server.close()
         for worker in self.platforms():
             worker.close()
+        self.snapshots.close()
         self.main_connection.close()
         self.events.close()
 
@@ -588,7 +591,11 @@ class Workspace:
             return [(p["id"], p["path"]) for p in projects]
 
         previous, previous_base = self.state["projects"], self.main_base()
+        removed = {row["id"] for row in previous + self.state["apps"]} - {
+            row["id"] for row in state["projects"] + state["apps"]}
         self.state = state
+        if removed:
+            self.snapshots.start()
         current = {p["id"]: p for p in state["projects"]}
         for project in previous:
             key = project["id"]

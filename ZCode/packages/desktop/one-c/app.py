@@ -1018,6 +1018,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         server.writer=server.workspace.writer
         server.workspace.start_guard()
         server.workspace.start_main_connection()
+        server.workspace.snapshots.start()
         if stdio_parent or host:
             # py.exe 是启动器。父进程关闭管道后由实际运行的 Python 结束服务。
             def watch_parent():
