@@ -12,8 +12,11 @@ import stat
 import sys
 import tempfile
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"))
+import proxy
 
 VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
 SYSTEM = {"win32": "win", "darwin": "mac", "linux": "linux"}[sys.platform]
@@ -38,13 +41,6 @@ def resources(kind):
     return f"{product(kind)}.app/Contents/Resources/app" if SYSTEM == "mac" else "resources/app"
 
 
-class ReleaseRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith("https://"):
-            raise ValueError("GitHub вернул небезопасную ссылку для скачивания.")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def github(endpoint, output=None):
     download = output is not None
     request = Request(f"https://api.github.com/{endpoint}", headers={
@@ -52,7 +48,7 @@ def github(endpoint, output=None):
         "Accept": "application/octet-stream" if download else "application/vnd.github+json",
     })
     try:
-        with build_opener(ReleaseRedirect()).open(request, timeout=60 if download else 25) as response:
+        with proxy.urlopen(request, timeout=60 if download else 25) as response:
             if download:
                 shutil.copyfileobj(response, output, length=1024 * 1024)
                 return
@@ -307,7 +303,9 @@ class Store:
                 raise
 
 
-def main(action, *args):
+def main(action, *args, form=None):
+    if action in ("proxy", "proxySave", "proxyTest"):
+        return {"proxy": proxy.show, "proxySave": lambda: proxy.save(form), "proxyTest": lambda: proxy.test(form)}[action]()
     store = Store(Path(os.environ["ZCODE_DATA_BASE_DIR"]) / "one-c")
     if action == "catalog":
         return [dict(kind=k, version=v, digest=d) for (k, v), (d, _) in catalog(*args).items()]
@@ -324,6 +322,7 @@ def main(action, *args):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(main(*sys.argv[1:])))
+        form = proxy.receive(sys.argv)
+        print(json.dumps(main(*sys.argv[1:], form=form)))
     except (ValueError, OSError, zipfile.BadZipFile, KeyError, RuntimeError) as error:
         sys.exit(str(error))
