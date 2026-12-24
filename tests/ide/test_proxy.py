@@ -669,29 +669,40 @@ class NativeProxies(Proxies):
                 self.check({"mode": "system"})
                 self.assertEqual(server.seen, [("api.github.com:443", "")])
 
-    @staticmethod
     @contextmanager
-    def registry(**values):
-        import winreg
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
-            for name, value in values.items():
-                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ, value)
-            try:
-                yield
-            finally:
-                for name in values:
-                    winreg.DeleteValue(key, name)
+    def settings(self, proxy=None, script=None):
+        """The settings of Windows for this user, through the same function as in its own window."""
+        class Value(ctypes.Union):
+            _fields_ = [("number", ctypes.c_ulong), ("text", ctypes.c_wchar_p)]
+
+        class Option(ctypes.Structure):
+            _fields_ = [("name", ctypes.c_ulong), ("value", Value)]
+
+        class List(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("connection", ctypes.c_wchar_p), ("count", ctypes.c_ulong),
+                        ("error", ctypes.c_ulong), ("options", ctypes.POINTER(Option))]
+
+        def save(flags, *texts):
+            options = (Option * 4)(Option(1, Value(number=flags)), *(Option(n, Value(text=t)) for n, t in enumerate(texts, 2)))
+            data = List(ctypes.sizeof(List), None, 4, 0, options)
+            self.assertTrue(ctypes.WinDLL("wininet").InternetSetOptionW(None, 75, ctypes.byref(data), data.size))
+        # 1 is a direct connection, 2 a proxy, 4 a script and 8 a search in the network, as in a new Windows.
+        save(1 | 2 * bool(proxy) | 4 * bool(script), proxy, "*.test;<local>;github.com" if proxy else None, script)
+        try:
+            yield
+        finally:
+            save(1 | 8, None, None, None)
 
     @unittest.skipUnless(os.name == "nt", "The settings of Windows")
     def test_windows_settings(self):
         server = self.proxy()
         address = "127.0.0.1:%d" % server.server_address[1]
-        with self.registry(ProxyServer=f"http=x.test:1;https={address}", ProxyOverride="*.test;<local>;github.com", ProxyEnable=1):
+        with self.settings(proxy=f"http=x.test:1;https={address}"):
             self.check({"mode": "system"})
         self.assertEqual(server.seen, [("api.github.com:443", "")])
         # This setting means SOCKS4, and the proxy of the test does not know it. Only curl tries.
         address = "127.0.0.1:%d" % self.proxy(SocksProxy).server_address[1]
-        with self.registry(ProxyServer=f"socks={address}", ProxyEnable=1), self.assertRaisesRegex(StarterError, r"\(curl 97\)"):
+        with self.settings(proxy=f"socks={address}"), self.assertRaisesRegex(StarterError, r"\(curl 97\)"):
             self.check({"mode": "system"})
 
     @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
@@ -710,7 +721,7 @@ class NativeProxies(Proxies):
         script = ("function FindProxyForURL(url, host) { return host == 'github.com' ? 'PROXY 127.0.0.1:%d' : 'PROXY 127.0.0.1:%d'; }"
                   % (second.server_address[1], first.server_address[1])).encode()
         server = self.enterContext(self.serve(ThreadingHTTPServer, Script))
-        with self.registry(AutoConfigURL="http://127.0.0.1:%d/proxy.pac" % server.server_address[1]):
+        with self.settings(script="http://127.0.0.1:%d/proxy.pac" % server.server_address[1]):
             self.assertIn("1.2.3", self.install(self.publish()[1])["ide"])
         self.assertEqual({host for host, _ in first.seen}, {"api.github.com:443"})
         self.assertEqual({host for host, _ in second.seen}, {"github.com:443"})
