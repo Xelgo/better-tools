@@ -223,6 +223,9 @@ class PythonWatchTest(Scenario, unittest.TestCase):
 class RustWatchTest(Scenario, unittest.TestCase):
     command = [str(SOURCE_WATCH)]
 
+    def test_needs_no_visual_c_runtime(self):
+        self.assertNotIn(b"VCRUNTIME", SOURCE_WATCH.read_bytes().upper())
+
 
 if __name__ == "__main__":
     unittest.main()
