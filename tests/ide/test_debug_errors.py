@@ -194,6 +194,13 @@ class ErrorPage(test_module_panel.Browser):
             at(page, MANAGER, 6)
             expect(page.locator("#dbgStatus")).to_have_text("Строка 6 · " + CAUSES)
             expect(page.locator("#status")).to_have_text("Строка 6 · " + CAUSES)
+            # A long chain of causes stays inside the bar.
+            page.evaluate("status('Причина ошибки → '.repeat(40), true, false)")
+            self.assertTrue(page.evaluate("""() => {
+                const text = document.querySelector("#status").getBoundingClientRect();
+                const bar = document.querySelector("footer").getBoundingClientRect();
+                return text.top >= bar.top && text.bottom <= bar.bottom;
+            }"""))
             # The base has the text without the new lines.
             open_module(page, COMMON)
             page.evaluate("jumpLine(1)")
