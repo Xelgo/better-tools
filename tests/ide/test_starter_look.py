@@ -1,0 +1,161 @@
+"""The window of the starter in both themes: every state fits, and its texts and fields can be read."""
+import os
+from pathlib import Path
+import unittest
+
+from playwright.sync_api import expect
+import test_starter_analyzer as starter
+
+NOW = 1_700_000_000_000
+AREAS = [dict(path=f"/home/user/areas/{name}", name=name, pinned=n == 0, lastUsed=NOW - n * 10 ** 9, ideVersion=version)
+         for n, (name, version) in enumerate((("Торговля", ""), ("Зарплата и кадры", "1.0.9"), ("Бухгалтерия", "1.0.8"),
+                                              ("Документооборот", ""), ("Обмен с сайтом", ""), ("Склад", ""),
+                                              ("Производство", ""), ("Отчёты", "")))]
+LONG = [dict(AREAS[0], name="Управление торговлей, редакция 11.5, доработки для розничных магазинов и складов " * 2,
+             path="/home/user/" + "очень длинное имя папки/" * 9),
+        dict(AREAS[1], name="БезПробелов" * 11, path="/home/" + "папка" * 40, pinned=True)]
+INFO = dict(starter.INFO, versions=["1.0.10", "1.0.9"], resolved={"1.0.9": "1.0.9"}, directory="/home/user/apps/IDE",
+            paths={"1.0.10": "/ide/1.0.10", "1.0.9": "/ide/1.0.9"}, starterVersion="1.1.9",
+            releases=[dict(kind="ide", version="1.0.11"), dict(kind="starter", version="1.2.0")])
+FAILURE = "Не удалось скачать пакет с GitHub: соединение разорвано. Проверьте сеть или настройте прокси."
+
+# Texts of the open dialog or of the window with less than 4.5:1, fields with less than 3:1, and what is cut off.
+PROBLEMS = """() => {
+  const root = document.querySelector("#proxy[open]") || document.querySelector("dialog[open]") || document.body;
+  const parts = color => color.match(/[\\d.]+/g).map(Number);
+  const light = color => parts(color).slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((x, y) => y - x); return (x + .05) / (y + .05); };
+  const paint = e => { const c = getComputedStyle(e).backgroundColor; return parts(c)[3] === 0 ? paint(e.parentElement) : c; };
+  const found = [];
+  for (const e of root.querySelectorAll("*")) {
+    if (e.closest("[aria-hidden], :disabled, option, svg") || !e.checkVisibility() || root === document.body && e.closest("dialog"))
+      continue;
+    const style = getComputedStyle(e), name = e.id || e.className || e.tagName;
+    const field = e.matches("input:not([type=checkbox]), select");
+    if (field || [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) {
+      const ratio = contrast(style.color, paint(e));
+      if (ratio < 4.5) found.push(name + ": text " + ratio.toFixed(2));
+    }
+    const box = e.closest(".search") || e;
+    if (field && contrast(getComputedStyle(box).borderTopColor, paint(box.parentElement)) < 3) found.push(name + ": edge");
+    const { left, right } = e.getBoundingClientRect();
+    if (left < 0 || right > innerWidth) found.push(name + ": outside the window");
+  }
+  if (root.scrollWidth > root.clientWidth) found.push("horizontal scroll");
+  for (const button of root.querySelectorAll(root === document.body ? "nav button, footer button" : ".actions button")) {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    if (!button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button") !== button)
+      found.push(button.id + ": covered");
+  }
+  return found;
+}"""
+
+
+class Look(starter.Window):
+    def shot(self, name):
+        if folder := os.environ.get("STARTER_SCREENSHOTS"):
+            self.page.screenshot(path=Path(folder) / f"{self.name}-{name}.png")
+        with self.subTest(state=f"{self.name}-{name}"):
+            self.assertEqual(self.page.evaluate(PROBLEMS), [])
+
+    def list(self, entries, info=INFO):
+        self.page.reload()
+        self.reply(self.request("list"), entries=entries, info=info, separator="/")
+
+    def manager(self, info=INFO):
+        self.page.click("#manager")
+        self.reply(self.request("manager"), info=info, manage=True)
+        self.reply(self.request("analyzer"), analyzer=starter.MISSING)
+
+    def check_list(self):
+        self.list([])
+        self.shot("empty")
+        self.list(AREAS)
+        self.shot("list")
+        self.page.keyboard.press("Tab")
+        self.shot("focus")
+        self.page.fill("#search", "нет такой")
+        self.shot("nothing")
+        self.list(LONG, starter.INFO)
+        self.page.click("#launch")
+        self.reply(self.request("launch"), error=FAILURE)
+        self.shot("long")
+
+    def check_area(self):
+        self.list(AREAS)
+        self.page.click("#create")
+        self.page.fill("#name", "Розница")
+        self.shot("create")
+        self.page.click("#edit .cancel")
+        self.page.click("#settings")
+        self.reply(self.request("readSettings"), settings=dict(hashThreads=16, enabled=True, port=4100))
+        self.shot("settings")
+        self.page.click("#save")
+        self.reply(self.request("settings"), error="Порт 4100 занят другой рабочей областью. Укажите другой порт.")
+        self.shot("settings-error")
+        self.page.click("#edit .cancel")
+        self.page.click("#remove")
+        self.page.check("#deleteFolder")
+        self.shot("delete")
+
+    def check_versions(self):
+        self.list(AREAS)
+        self.manager()
+        self.reply(0, python=dict(state="installed", status="3.14.2", note="/usr/bin/python3"))
+        self.shot("versions")
+        self.page.click("#online")
+        self.shot("running")
+        self.reply(self.request("online"), error=FAILURE)
+        self.shot("versions-error")
+        self.page.click("#analyzer button")
+        self.reply(0, progress=dict(step="Скачивание с GitHub", percent=37))
+        self.shot("progress")
+        self.reply(self.request("analyzerInstall"), analyzer=dict(starter.MISSING, state="installed"))
+        self.page.click("#proxyOpen")
+        self.reply(self.request("proxy"), proxy=dict(mode="manual", type="http", host="proxy.test", port="3128"))
+        self.shot("proxy")
+        self.page.click("#proxyTest")
+        self.reply(self.request("proxyTest"), error="Прокси требует вход. Укажите логин и пароль.")
+        self.shot("proxy-error")
+
+    def test_states(self):
+        for theme in ("light", "dark"):
+            self.page.emulate_media(color_scheme=theme)
+            for width, height in ((620, 600), (510, 390)):
+                self.page.set_viewport_size(dict(width=width, height=height))
+                self.name = f"{theme}-{width}"
+                self.check_list()
+                self.check_area()
+                self.check_versions()
+
+    def test_theme_of_the_system(self):
+        self.list(AREAS)
+        colors = []
+        for theme in ("light", "dark"):
+            self.page.emulate_media(color_scheme=theme)
+            colors.append(self.page.evaluate("getComputedStyle(document.body).backgroundColor"))
+        self.assertEqual(colors, ["rgb(255, 255, 255)", "rgb(25, 28, 34)"])
+
+    def test_focus_is_visible(self):
+        self.list(AREAS)
+        seen = []
+        for _ in range(9):
+            self.page.keyboard.press("Tab")
+            seen.append(self.page.evaluate("""() => {
+              const e = document.activeElement, shown = e.closest(".search") || (e.id === "list" ? e.querySelector(".selected") : e);
+              return [e.id, getComputedStyle(shown).outlineStyle, getComputedStyle(shown).outlineWidth];
+            }"""))
+        self.assertEqual(seen, [[name, "solid", "2px"] for name in
+                                ("search", "add", "create", "manager", "list", "folder", "settings", "remove", "launch")])
+
+    def test_buttons_stay_in_a_low_window(self):
+        self.page.set_viewport_size(dict(width=510, height=390))
+        self.list(AREAS)
+        self.manager()
+        for name in ("#done", "#versions .foot"):
+            expect(self.page.locator(name)).to_be_in_viewport(ratio=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

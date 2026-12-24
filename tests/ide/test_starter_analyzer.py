@@ -240,7 +240,7 @@ INFO = dict(versions=[], releases=[], resolved={}, paths={}, directory="/ide", s
 MISSING = dict(state="missing", message="", version="0.4.10", size=88620544)
 
 
-class Dialog(unittest.TestCase):
+class Window(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         pw = sync_playwright().start()
@@ -279,6 +279,8 @@ class Dialog(unittest.TestCase):
         self.reply(self.request("manager"), info=INFO, manage=True)
         expect(self.page.locator("#versions")).to_be_visible()
 
+
+class Dialog(Window):
     def test_download_error_and_retry(self):
         self.open(AREAS)
         self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)

@@ -29,7 +29,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::WindowBuilder,
+    window::{Theme, WindowBuilder},
 };
 use wry::{http::Response, WebContext, WebViewBuilder};
 
@@ -226,7 +226,13 @@ fn run() -> Result<()> {
         .build(&events)?;
     let notify = events.create_proxy();
     let mut context = WebContext::new(Some(home.join("starter-web")));
+    // Without it the dark window starts with a white flash.
+    let background = match win.theme() {
+        Theme::Dark => (0x19, 0x1c, 0x22, 255),
+        _ => (255, 255, 255, 255),
+    };
     let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_background_color(background)
         .with_devtools(false)
         .with_custom_protocol("btstarter".into(), |_, request| {
             let (mime, content): (&str, &'static [u8]) = match request.uri().path() {

@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Рабочие области · better tools</title>
   <link rel="stylesheet" href="style.css">
@@ -9,18 +10,19 @@
 </head>
 <body>
   <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V6q0-2 2-2h5l2 3h7q2 0 2 2v2M3 18l3-7h16l-3 8a1 1 0 0 1-1 1H5q-2 0-2-2Z"/></symbol>
-    <symbol id="i-add" viewBox="0 0 24 24"><path d="M2 18V6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM9 13.5h6M12 10.5v6"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol>
-    <symbol id="i-remove" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14m-9 4v7m4-7v7"/></symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.25"/><path d="M10 2h4l.7 2.6 2 .9 2.5-1.1 2 3.5-2 1.9v4.4l2 1.9-2 3.5-2.5-1.1-2 .9L14 22h-4l-.7-2.6-2-.9-2.5 1.1-2-3.5 2-1.9V9.8l-2-1.9 2-3.5 2.5 1.1 2-.9Z"/></symbol>
-    <symbol id="i-pin" viewBox="0 0 24 24"><path d="m15 3 6 6-4 1-4 5v4l-8-8h4l5-4ZM9 15l-6 6"/></symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <!-- lucide-static 0.468.0, like in the IDE. -->
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+    <symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></symbol>
+    <symbol id="i-settings-2" viewBox="0 0 24 24"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
   </svg>
   <header>
-    <img src="../ZCode/packages/desktop/one-c/web/brand/better-tools.svg" width="32" height="32" alt="">
+    <img src="../ZCode/packages/desktop/one-c/web/brand/better-tools.svg" alt="">
     <strong>better <span>tools</span></strong>
     <h1>Рабочие области</h1>
   </header>
@@ -28,7 +30,7 @@
     <label class="search"><svg><use href="#i-search"/></svg>
       <input id="search" type="search" placeholder="Поиск по имени или пути" aria-label="Поиск по имени или пути" title="Поиск (Ctrl+F)">
     </label>
-    <button id="add" title="Добавить существующую папку"><svg><use href="#i-add"/></svg>Добавить</button>
+    <button id="add" title="Добавить существующую папку"><svg><use href="#i-folder-plus"/></svg>Добавить</button>
     <button id="create" title="Создать рабочую область (Ctrl+N)"><svg><use href="#i-plus"/></svg>Создать</button>
     <button id="manager" title="Настройки стартера и версии IDE" aria-label="Настройки стартера и версии IDE"><svg><use href="#i-layers"/></svg>Версии</button>
   </nav>
@@ -52,9 +54,9 @@
   </template>
   <div class="error" id="error" role="alert"></div>
   <footer>
-    <button id="folder" title="Открыть папку в проводнике"><svg><use href="#i-folder"/></svg>Открыть папку</button>
-    <button id="settings" title="Настроить рабочую область (F2)"><svg><use href="#i-settings"/></svg>Настроить</button>
-    <button id="remove" aria-label="Удалить из списка" title="Удалить из списка (Delete)"><svg><use href="#i-remove"/></svg></button>
+    <button id="folder" title="Открыть папку в проводнике"><svg><use href="#i-folder-open"/></svg>Открыть папку</button>
+    <button id="settings" title="Настроить рабочую область (F2)"><svg><use href="#i-settings-2"/></svg>Настроить</button>
+    <button id="remove" aria-label="Удалить из списка" title="Удалить из списка (Delete)"><svg><use href="#i-trash-2"/></svg></button>
     <button id="launch" class="primary" title="Запустить (Enter)"><svg><use href="#i-play"/></svg>Запустить</button>
   </footer>
   <dialog id="edit" aria-labelledby="heading">
@@ -63,7 +65,7 @@
       <label>Название<input id="name" required maxlength="120" autocomplete="off" autofocus></label>
       <div id="location">
         <label for="parent">Создать в папке</label>
-        <div class="picker"><input id="parent" autocomplete="off"><button type="button" id="choose" aria-label="Выбрать папку"><svg><use href="#i-folder"/></svg></button></div>
+        <div class="picker"><input id="parent" autocomplete="off"><button type="button" id="choose" aria-label="Выбрать папку"><svg><use href="#i-folder-open"/></svg></button></div>
         <p id="preview"></p>
       </div>
       <div id="preferences">
@@ -87,8 +89,10 @@
       </div>
       <p id="mcpHint"></p>
       <button id="copyMcp" type="button" aria-live="polite">Скопировать JSON для MCP</button>
-      <div class="error" role="alert"></div>
-      <div class="actions"><button class="cancel" type="button">Отмена</button><button id="save" class="primary"></button></div>
+      <div class="foot">
+        <div class="error" role="alert"></div>
+        <div class="actions"><button class="cancel" type="button">Отмена</button><button id="save" class="primary"></button></div>
+      </div>
     </form>
   </dialog>
   <dialog id="deletion" aria-labelledby="question">
@@ -97,15 +101,17 @@
     <p id="targetPath"></p>
     <label class="check"><input id="deleteFolder" type="checkbox" aria-describedby="deletionHint">Удалить папку рабочей области с диска</label>
     <p id="deletionHint" aria-live="polite"></p>
-    <div class="error" role="alert"></div>
-    <div class="actions"><button class="cancel" autofocus>Отмена</button><button id="confirm">Удалить из списка</button></div>
+    <div class="foot">
+      <div class="error" role="alert"></div>
+      <div class="actions"><button class="cancel" autofocus>Отмена</button><button id="confirm">Удалить из списка</button></div>
+    </div>
   </dialog>
   <dialog id="versions" aria-labelledby="versionsTitle">
     <h2 id="versionsTitle">Настройки стартера</h2>
     <label for="installPath">Папка для новых версий IDE</label>
     <div class="picker">
       <input id="installPath" readonly>
-      <button id="directory" aria-label="Изменить папку"><svg><use href="#i-folder"/></svg></button>
+      <button id="directory" aria-label="Изменить папку"><svg><use href="#i-folder-open"/></svg></button>
     </div>
     <div class="versionHeading">
       <strong>Прокси</strong>
@@ -124,10 +130,12 @@
     <div class="versionHeading"><strong>BSL Analyzer</strong></div>
     <div id="analyzer" class="package"></div>
     <p id="analyzerNote"></p>
-    <p id="progress" role="status"></p>
-    <progress id="percent" max="100" aria-label="Скачивание BSL Analyzer" hidden></progress>
-    <div class="error" role="alert"></div>
-    <div class="actions"><button id="done" class="primary">Готово</button></div>
+    <div class="foot">
+      <p id="progress" role="status"></p>
+      <progress id="percent" max="100" aria-label="Скачивание BSL Analyzer" hidden></progress>
+      <div class="error" role="alert"></div>
+      <div class="actions"><button id="done" class="primary">Готово</button></div>
+    </div>
   </dialog>
   <dialog id="proxy" aria-labelledby="proxyTitle">
     <form><fieldset>
@@ -148,12 +156,14 @@
         <label>Пароль<input id="proxyPassword" type="password" autocomplete="off"></label>
         <p id="proxyHint" class="wide">Оставьте логин пустым, если прокси не требует входа или принимает вашу учётную запись Windows или билет Kerberos.</p>
       </div>
-      <p id="proxyNote" role="status"></p>
-      <div class="error" role="alert"></div>
-      <div class="actions">
-        <button id="proxyTest" type="button">Проверить</button>
-        <button class="cancel" type="button">Отмена</button>
-        <button id="proxySave" class="primary">Сохранить</button>
+      <div class="foot">
+        <p id="proxyNote" role="status"></p>
+        <div class="error" role="alert"></div>
+        <div class="actions">
+          <button id="proxyTest" type="button">Проверить</button>
+          <button class="cancel" type="button">Отмена</button>
+          <button id="proxySave" class="primary">Сохранить</button>
+        </div>
       </div>
     </fieldset></form>
   </dialog>
