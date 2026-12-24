@@ -129,15 +129,15 @@ class FoldModule(Browser):
     def test_minus_and_plus_are_recorded(self):
         with self.session() as page:
             open_module(page, COMMON)
-            fold = self.assign(page, "foldAll", "Control+Minus")
-            expect(fold).to_have_text("Ctrl+-")
+            fold = self.assign(page, "foldAll", "Control+Alt+Minus")
+            expect(fold).to_have_text("Ctrl+Alt+-")
             # The same signs of the main row and of the numeric pad are different keys.
             unfold = self.assign(page, "unfoldAll", "Control+Equal")
             expect(unfold).to_have_text("Ctrl++")
             step = self.assign(page, "dbgStep", FOLD)
             expect(step).to_have_text("Ctrl+Num -")
-            self.assign(page, "dbgIn", "Control+Minus")
-            expect(page.locator("#wsError")).to_have_text('Ctrl+- уже назначено команде «Свернуть всё в модуле».')
+            self.assign(page, "dbgIn", "Control+Alt+Minus")
+            expect(page.locator("#wsError")).to_have_text('Ctrl+Alt+- уже назначено команде «Свернуть всё в модуле».')
             for key in ("Minus", "Shift+NumpadAdd", "Meta+Minus", "Shift+Meta+Equal"):
                 self.assign(page, "dbgIn", key)
                 expect(page.locator("#wsError")).to_contain_text("минус либо плюс")
@@ -145,9 +145,9 @@ class FoldModule(Browser):
             self.save(page)
             saved = self.settings(page)["bindings"]
             self.assertEqual([saved[name] for name in ("foldAll", "unfoldAll", "dbgStep")],
-                             ["Ctrl+Minus", "Ctrl+Equal", "Ctrl+NumpadSubtract"])
+                             ["Ctrl+Alt+Minus", "Ctrl+Equal", "Ctrl+NumpadSubtract"])
             self.cursor(page, 14)
-            page.keyboard.press("Control+Minus")
+            page.keyboard.press("Control+Alt+Minus")
             self.lines(page, FOLDED)
             page.keyboard.press("Control+Equal")
             self.lines(page, ALL)
@@ -180,11 +180,11 @@ class FoldModule(Browser):
     def test_native_menu_gets_the_names_of_electron(self):
         with self.session() as page:
             page.evaluate("window.oneCDebugMenu = {look: value => { if (value.keys) window.menuKeys = value.keys; }}")
-            self.assign(page, "dbgStep", "Control+Minus")
+            self.assign(page, "dbgStep", "Control+Alt+Minus")
             self.assign(page, "dbgIn", "Alt+NumpadAdd")
             self.save(page)
             keys = page.evaluate("menuKeys")
-            self.assertEqual((keys["dbgStep"], keys["dbgIn"]), ("Ctrl+-", "Alt+numadd"))
+            self.assertEqual((keys["dbgStep"], keys["dbgIn"]), ("Ctrl+Alt+-", "Alt+numadd"))
 
 
 if __name__ == "__main__":

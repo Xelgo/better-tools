@@ -67,11 +67,27 @@ class FileSupport:
     exact: bool
 
 
+class ComparedDump(Dump):
+    """One side of a comparison: an object's description is read once for all files of the object."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.owners = {}
+
+    def owner_id(self, rel, raw=None):
+        folder, inside, _ = rel.rpartition("/Ext/")
+        if not inside:
+            return super().owner_id(rel, raw)
+        if folder not in self.owners:
+            self.owners[folder] = super().owner_id(rel)
+        return self.owners[folder]
+
+
 class DatabaseRules:
-    def __init__(self, dump, other, only, baseline):
+    def __init__(self, dump, source, only, baseline):
         self.dump = dump
         self.local = dump.support
-        self.source = Dump(other)
+        self.source = source
         self.inherited = only is not None and RULES not in only
         if self.inherited and (self.local.error or not matches_snapshot(self.local.raw, baseline)):
             raise ValueError("Правила поддержки изменились. Повторите полное сравнение с базой.")

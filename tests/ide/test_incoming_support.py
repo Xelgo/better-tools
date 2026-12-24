@@ -193,6 +193,43 @@ class IncomingSupport(unittest.TestCase):
         self.assertFalse(self.compare().rows)
         self.assertEqual((self.local / RULES).read_bytes(), rules())
 
+    def test_owner_is_read_once(self):
+        paths = self.add_object("Catalog", "Catalogs", ["ObjectModule", "ManagerModule"], OTHER)
+        (self.remote / MODULE).write_bytes(b"// incoming")
+        self.set_rules(rules(1, 1))
+        read = Dump.owner_id
+        for database in (True, False):
+            with patch.object(Dump, "owner_id", autospec=True, side_effect=read) as calls:
+                self.assertLessEqual(paths, {row["file"] for row in self.compare(database).rows})
+            owners = [(call.args[0].root, call.args[1].rpartition("/Ext/")[0])
+                      for call in calls.call_args_list if "/Ext/" in call.args[1]]
+            self.assertIn((self.remote, "Catalogs/NewCatalog"), owners)
+            self.assertEqual(len(owners), len(set(owners)))
+
+    def test_unreadable_rules_close_everything(self):
+        paths = self.add_object("Catalog", "Catalogs", ["ObjectModule"], "66666666-6666-6666-6666-666666666666")
+        (self.remote / MODULE).write_bytes(b"// incoming")
+        (self.local / RULES).write_bytes(b"{6,broken}")
+        self.assertTrue(Dump(self.local).support.error)
+        rows = self.compare(False).rows
+        self.assertLessEqual(paths | {MODULE}, {row["file"] for row in rows})
+        self.assertEqual([row["file"] for row in rows if not row["locked"]], [])
+
+    def test_nested_closed_object(self):
+        """An attribute of the vendor closes the description of an own object that comes or goes."""
+        rel = "Catalogs/NewCatalog.xml"
+        self.add_object("Catalog", "Catalogs", [], "66666666-6666-6666-6666-666666666666")
+        path = self.remote / rel
+        path.write_text(path.read_text().replace(
+            "<ChildObjects>", f'<ChildObjects><Attribute uuid="{OTHER}"><Properties><Name>A</Name></Properties></Attribute>'))
+        for sides in ((self.local, self.remote), (self.remote, self.local)):
+            self.local, self.remote = sides
+            self.project["path"] = str(self.local)
+            for mode, closed in ((0, True), (1, False)):
+                self.set_rules(rules(1, mode))
+                row, = (row for row in self.compare(False).rows if row["file"] == rel)
+                self.assertEqual(row["locked"], closed, (row["kind"], mode))
+
     def test_new_vendor_object_stays_closed(self):
         self.add_object("Document", "Documents", ["ObjectModule", "ManagerModule"], OTHER)
         closed = {"Documents/NewDocument.xml", "Documents/NewDocument/Ext/ObjectModule.bsl",

@@ -15,8 +15,8 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from form_resources import picture_paths, safe_file, valid_form
-from metadata import EXTRAS, GENERAL, LABELS, MODULES, Dump, object_path, plural, xml
-from merge_support import DatabaseRules, RULES, link_choices
+from metadata import EXTRAS, GENERAL, LABELS, MODULES, object_path, plural, xml
+from merge_support import ComparedDump, DatabaseRules, RULES, link_choices
 from properties import _LABELS, _spans
 from reader_core import core
 from sources import METADATA_DIRS, configuration_descriptor, inventory
@@ -453,8 +453,7 @@ class Comparison:
             ref, other_ext = configuration_descriptor(other)
         if ext != other_ext or ext != (project["kind"] == "extension"):
             raise ValueError("Вид исходников не совпадает с видом проекта")
-        dump = Dump(root)
-        source = Dump(other)
+        dump, source = ComparedDump(root), ComparedDump(other)
         rules = dump.support
         replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
                             and not (other / RULES).exists()
@@ -477,7 +476,7 @@ class Comparison:
         if database and not supplier and not ext and _cfg.get("uuid") and (
             (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower()
         ):
-            support = DatabaseRules(dump, other, only, baseline)
+            support = DatabaseRules(dump, source, only, baseline)
             self.database_rules[key] = support
         if progress:
             progress(0, 0)
