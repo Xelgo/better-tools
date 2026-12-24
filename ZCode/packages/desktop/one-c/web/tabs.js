@@ -358,7 +358,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const el = e.target.closest(".tab");
     if (!el) return;
     if (e.target.closest(".tabPin")) pinTab(el.doc);
-    else if (e.target.closest(".tabClose")) close([el.doc]);
+    else if (e.target.closest(".tabClose")) void close([el.doc]);
     else switchTo(el.doc);
   };
   strip.onmousedown = (e) => {
@@ -368,7 +368,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const el = e.target.closest(".tab");
     if (e.button === 1 && el) {
       e.preventDefault();
-      close([el.doc]);
+      void close([el.doc]);
     }
   };
   strip.onwheel = (e) => {
@@ -453,7 +453,7 @@ window.createTabBar = function createTabBar(closeOwners) {
             dismiss();
             if (!$("gitDiff").hidden) {
               if (current()) switchTo(current());
-            } else if (current()) close([current()]);
+            } else if (current()) void close([current()]);
           };
         if (e.shiftKey && e.code === "KeyT")
           run = () => {

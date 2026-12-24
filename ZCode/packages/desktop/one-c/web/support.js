@@ -311,7 +311,7 @@ window.supportEditor = (() => {
     dialog.close();
   }
   $("supportClose").onclick=$("supportCancel").onclick=cancel;
-  dialog.oncancel=e=>{e.preventDefault();cancel();};
+  dialog.oncancel=e=>{e.preventDefault();void cancel();};
   dialog.onclose=()=>{
     clearTimeout(timer);
     target=rows=groups=shown=matching=history=pending=null;
