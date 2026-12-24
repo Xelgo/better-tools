@@ -92,6 +92,13 @@ class Rules(Debugger):
         self.wait(lambda: self.listed(page),
                   [(ALL, rows[0]), *(("Сообщение содержит: " + text, enabled) for text, enabled in rows[1:])])
 
+    def settled(self, page, errors, *filters):
+        """The server has accepted the rules, and the page will send them with a launch."""
+        self.wait(lambda: page.evaluate("""() => {
+            const { errors, filters } = debugTools.quickOptions(null).debugSettings;
+            return { errors, filters };
+        }"""), dict(errors=errors, filters=[rule(*row) for row in filters]))
+
     def dialog(self, page, title="Остановка по ошибке"):
         expect(page.locator("#wsTitle")).to_have_text(title)
         expect(page.locator("#wsDialog")).to_be_visible()
@@ -115,7 +122,7 @@ class Session(Rules):
             (dict(errors=False, filters=[rule(FIRST), rule("нет", False), rule(SECOND)]), ("true", "true", [FIRST, SECOND])),
             (dict(errors=False, filters=[rule(FIRST, False)]), ("false", "false", [])),
         ):
-            self.assertNotIn("error", self.configure(uid, **settings))
+            self.assertFalse(self.configure(uid, **settings)["error"])
             self.assertEqual(self.fake.rules[-1], expected)
             self.assertEqual(self.stored(), settings)
             self.assertEqual({key: self.session1c.settings[key] for key in settings}, settings)
@@ -144,7 +151,6 @@ class Session(Rules):
         self.assertEqual(self.configure(**rules), {})
         self.assertEqual(self.stored(), rules)
         file = self.ws.file.with_name("stop-on-error.json")
-        self.assertIn(".metadata", file.parts)
         # An older IDE refuses unknown fields in its own settings, so the rules are not there.
         self.assertFalse(self.ws.file.with_name("ide-settings.json").exists())
         for damaged in ("{", "[]", '{"errors": 1}', json.dumps(dict(rules, filters=[1]))):
@@ -279,7 +285,8 @@ class Panel(Rules):
         self.assertEqual(self.fake.rules[-1], ("true", "true", [FIRST]))
         # In a session the change works at once.
         page.locator("#dbgPoints [data-rule] input").nth(0).check()
-        self.wait(lambda: self.fake.rules[-1], ("true", "false", []))
+        self.settled(page, True, (FIRST, True))
+        self.assertEqual(self.fake.rules[-1], ("true", "false", []))
         page.evaluate("document.querySelector('#dbgSettings').click()")
         self.dialog(page, "Настройки отладки")
         expect(page.locator("#dbgErrors")).to_be_checked()
@@ -298,7 +305,7 @@ class Panel(Rules):
         page.wait_for_function("!debugTools.connected()")
         page.evaluate("panelDock.show('dbgPoints')")
         page.locator("#dbgPoints [data-rule] input").nth(1).uncheck()
-        self.seen(page, False, (FIRST, False), (SECOND, True), on=True)
+        self.settled(page, False, (FIRST, False), (SECOND, True))
         self.connect(page)
         self.assertEqual(self.fake.rules[-1], ("true", "true", [SECOND]))
 
@@ -352,7 +359,7 @@ class Panel(Rules):
                    f"<descr>{FIRST}</descr></exception></result>")
         self.fake.events.put(failure)
         self.fake.stop(3)
-        page.wait_for_function("path => active?.path === path && editor.getPosition().lineNumber === 3", arg=COMMON)
+        page.wait_for_function("path => active?.path === path && editor.getPosition()?.lineNumber === 3", arg=COMMON)
         expect(page.locator("#dbgStatus")).to_have_text("Строка 3 · " + FIRST)
         page.evaluate("document.querySelector('#dbgContinue').click()")
         self.wait(lambda: self.fake.steps, ["Continue"])

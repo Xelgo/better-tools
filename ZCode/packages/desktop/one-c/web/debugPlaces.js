@@ -23,9 +23,8 @@ window.createDebugPlaces = (tracker) => {
     const parts = owner.split("/"), external = parts.length % 2;
     const names = parts.filter((name, i) => name && i % 2 !== external);
     if (!external) {
-      const group = walkTree(node.children, (n) =>
-        n.kind === "group" && n.children?.[0]?.path?.startsWith(prefix + parts[0] + "/"));
-      names.unshift(group?.label || parts[0]);
+      const object = walkTree(node.children, (n) => n.top && n.path?.startsWith(prefix + parts[0] + "/"));
+      names.unshift(object?.parent.label || parts[0]);
     }
     // A common module or a service has only one module. Its type adds nothing.
     return [...names, types[slot]].filter(Boolean).join(" → ");
