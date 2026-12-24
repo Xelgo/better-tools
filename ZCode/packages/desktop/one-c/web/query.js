@@ -379,6 +379,8 @@ window.queryEditor = (() => {
     });
     $("queryClose").onclick = $("queryCancel").onclick = () => dialog.close();
     dialog.onclose = () => {
+      // The event comes with the next frame, the dialog can be open again by then.
+      if (dialog.open) return;
       loading++;
       const focusEditor = target?.model;
       target = draft = catalog = batch = stmt = inventory = null;

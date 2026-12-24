@@ -56,6 +56,9 @@ window.queryModel = (() => {
   const sorted = (s) => (s.text && names(s.field).includes(s.text.toLowerCase()) ? s.text : ref(s.field));
   const shortName = (name) => name.split(".").at(-1).replace(/^&/, "");
   const temporary = (q) => q.mode === "ПОМЕСТИТЬ" || q.mode === "ДОБАВИТЬ";
+  // The group keeps its name as well, but only while the expression is the same.
+  const grouping = (f) =>
+    f.groupText && f.groupOf === f.expr && names(f).includes(f.groupText.toLowerCase()) ? f.groupText : expr(f);
   // The clauses of the model as plain text. The core parses it and writes the final layout.
   function format(q, branches = []) {
     if (q.mode === "УНИЧТОЖИТЬ") return q.mode + " " + q.temp;
@@ -87,11 +90,11 @@ window.queryModel = (() => {
     });
     if (q.where.trim()) lines.push("ГДЕ", "    " + q.where.trim());
     if (extension("ГДЕ")) lines.push(extension("ГДЕ"));
-    const grouped = q.fields.filter((f) => f.group && !f.fn).map(expr);
+    const grouped = q.fields.filter((f) => f.group && !f.fn).map(grouping);
     if (q.sets.length)
       lines.push(
         "СГРУППИРОВАТЬ ПО ГРУППИРУЮЩИМ НАБОРАМ (\n    " +
-          q.sets.map((set) => "(" + set.map(expr).join(", ") + ")").join(",\n    ") +
+          q.sets.map((set) => "(" + set.map(grouping).join(", ") + ")").join(",\n    ") +
           "\n)",
       );
     else if (grouped.length) lines.push("СГРУППИРОВАТЬ ПО", "    " + grouped.join(",\n    "));
@@ -237,18 +240,19 @@ window.queryModel = (() => {
   // Case does not matter, except in a literal: it is compared character by character.
   const key = (t) => t.type + ":" + (t.type === "StringLiteral" ? t.raw : t.value.toUpperCase());
   const exact = (text) => (/^[\p{L}\d_.]*$/u.test(text) ? text.toUpperCase() : code(text).map(key).join(" "));
-  // Compare meaning only: the order of groups, ВОЗР and the layout of builder clauses do not matter.
+  // Compare meaning only: the order and repeats of groups, ВОЗР, the place and the layout of builder clauses do not matter.
   function meaning(tree) {
     // The value of a literal in the core has other line ends than the text.
     const source = JSON.parse(JSON.stringify(tree.queries), (_, x) =>
       x?.type === "Literal" && ["string", "date"].includes(x.valueType) ? { ...x, value: x.raw } : x);
-    const queries = core.semanticAst(source);
+    const queries = JSON.parse(JSON.stringify(core.semanticAst(source)), (_, x) => (typeof x === "string" ? exact(x) : x));
     for (const q of queries.flatMap(branches)) {
       const groups = q.groupBy?.map((x) => JSON.stringify(x));
-      if (groups) q.groupBy = groups.sort((a, b) => a.localeCompare(b)).map((x) => JSON.parse(x));
-      for (const item of q.orderBy || []) if (item.direction === "Asc") delete item.direction;
+      if (groups) q.groupBy = [...new Set(groups)].sort((a, b) => a.localeCompare(b));
+      for (const item of q.orderBy || []) if (item.direction === "ASC") delete item.direction;
+      for (const item of q.extensions || []) delete item.after;
     }
-    return JSON.stringify(queries, (_, x) => (typeof x === "string" ? exact(x) : x));
+    return JSON.stringify(queries);
   }
   // The core indents every line it writes. Text of several lines is hidden from it and returned as it was.
   function lay(tree, writer) {
@@ -337,8 +341,9 @@ window.queryModel = (() => {
     for (const source of select.from || []) {
       q.tables.push({ ...table(source, inventory), join: "", on: "", optional: false });
       for (const j of source.joins || []) {
+        if (!j.optional !== !j.optionalEnd) throw Error("Несколько соединений в одних скобках {…} можно править только в тексте.");
         const join = joinTypes[["Left", "Inner", "Right", "Full"].indexOf(j.joinType)];
-        q.tables.push({ ...table(j, inventory), join, on: write(j.on), optional: !!(j.optional && j.optionalEnd) });
+        q.tables.push({ ...table(j, inventory), join, on: write(j.on), optional: !!j.optional });
       }
     }
     if (select.where) q.where = clause({ where: select.where });
@@ -353,9 +358,15 @@ window.queryModel = (() => {
     }
     if (first && q.mode) throw Error("Временную таблицу задаёт первый запрос объединения.");
     const groups = select.groupBy || [];
-    if (groups[0]?.name === setsName)
-      q.sets = groups[0].args.map((set) => (set.items || []).map((e) => find(q, e, "группировки")));
-    for (const f of q.sets.length ? q.sets.flat() : groups.map((e) => find(q, e, "группировки"))) f.group = true;
+    const group = (e) => {
+      const f = find(q, e, "группировки");
+      f.group = true;
+      f.groupText ||= write(e);
+      f.groupOf = f.expr;
+      return f;
+    };
+    if (groups[0]?.name === setsName) q.sets = groups[0].args.map((set) => (set.items || []).map(group));
+    else groups.forEach(group);
     for (const item of select.orderBy || [])
       result.sort.push({ field: find(result, item.expression, "порядка"), text: write(item.expression), desc: item.direction === "Desc", asc: item.direction === "Asc", hierarchy: item.hierarchy });
     if (select.autoOrder) result.auto = true;
@@ -384,6 +395,9 @@ window.queryModel = (() => {
     if (!same) throw Error("Конструктор не может показать этот запрос без потерь.");
     return stmt;
   }
+
+  // Errors of the core and the builder explain the reason, any other one comes from the browser.
+  const known = (err) => (err.name === "Error" ? err : Error("Конструктор не смог обработать запрос. Его можно править только в тексте."));
 
   function sources(batch, active, inventory) {
     const temps = new Map();
@@ -417,6 +431,13 @@ window.queryModel = (() => {
   }
   // Throws an error with the reason when the text cannot be shown.
   function read(text, inventory) {
+    try {
+      return open(text, inventory);
+    } catch (err) {
+      throw known(err);
+    }
+  }
+  function open(text, inventory) {
     const batch = [];
     if (!text.trim()) {
       batch.push([blank()]);
@@ -578,7 +599,7 @@ window.queryModel = (() => {
   function rewrite(stmt, sql) {
     const origin = stmt.origin || "";
     // The place of an error is counted from this query, not from the shown text.
-    const explain = (err) => (stmt.notice ||= err.message.replace(/, строка \d+, колонка \d+/, ""));
+    const explain = (err) => (stmt.notice ||= known(err).message.replace(/, строка \d+, колонка \d+/, ""));
     let text = sql;
     try {
       // The text of the model without its comments is kept when the core cannot lay it out exactly.

@@ -529,246 +529,6 @@ var BslQueryBuilderCore = (() => {
     return tokens;
   }
 
-  // sdblAstEquivalence.ts
-  function semanticAst(value) {
-    if (Array.isArray(value)) return value.map(semanticAst);
-    if (!value || typeof value !== "object") return value;
-    if (value.type === "Literal") {
-      return {
-        type: "Literal",
-        valueType: value.valueType,
-        value: value.valueType === "null" && /^(UNDEFINED|НЕОПРЕДЕЛЕНО)$/i.test(value.raw || "") ? { undefined: true } : value.value ?? null,
-        omitted: value.raw === "" ? true : void 0
-      };
-    }
-    const result = {};
-    for (const key of Object.keys(value).sort()) {
-      if (key.startsWith("_") || ["whereConditions", "havingConditions", "t1", "isCustom", "isVirtual"].includes(key) || key === "raw" && (value.type === "Literal" || !value.type && "expression" in value)) continue;
-      if (Array.isArray(value[key]) && !value[key].length && ["from", "joins", "groupBy", "unions", "orderBy", "indexBy", "forUpdateTables", "extensions"].includes(key)) continue;
-      if (value[key] === false && ["allowed", "distinct", "forUpdate", "autoOrder", "optional", "optionalEnd", "inHierarchy"].includes(key)) continue;
-      if (value[key] !== void 0) result[key] = semanticAst(value[key]);
-    }
-    if (result.type === "FunctionCall" && /^(CAST|ВЫРАЗИТЬ)$/i.test(result.name)) result.name = "CAST";
-    if (["In", "Between", "Like"].includes(result.type)) {
-      const negative = result.not;
-      delete result.not;
-      if (negative) return { type: "UnaryOp", operator: "NOT", operand: result };
-    }
-    if (result.type === "BinaryOp" && result.operator === "IS NOT NULL") {
-      return { type: "UnaryOp", operator: "NOT", operand: { ...result, operator: "IS NULL" } };
-    }
-    if (result.type === "BinaryOp" && ["AND", "OR"].includes(result.operator)) {
-      return {
-        type: "BooleanChain",
-        operator: result.operator,
-        operands: [result.left, result.right].flatMap((x) => x?.type === "BooleanChain" && x.operator === result.operator ? x.operands : [x])
-      };
-    }
-    return result;
-  }
-  function semanticKey(value) {
-    return JSON.stringify(semanticAst(value), (_, item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item);
-  }
-
-  // sdblComments.ts
-  function tokenKey(t) {
-    return t.type + ":" + (t.type === "StringLiteral" /* StringLiteral */ ? t.value : t.value.toUpperCase());
-  }
-  function captureComments(text, ast, opaqueRanges) {
-    const tokens = tokenizeSdbl(text, { includeComments: true });
-    const lines = text.split(/\r?\n/);
-    const contextLines = [...lines];
-    for (const token of tokens) if (token.type === "Comment" /* Comment */)
-      contextLines[token.line - 1] = contextLines[token.line - 1].slice(0, token.column - 1);
-    let queryIndex = 0, seenCode = false, delimiterLine = -1;
-    const owners = /* @__PURE__ */ new Map();
-    for (const token of tokens) {
-      if (token.type === "Comment" /* Comment */) {
-        const index = !seenCode && token.line === delimiterLine ? queryIndex - 1 : queryIndex;
-        owners.set(token, Math.max(0, Math.min(index, ast.queries.length - 1)));
-        const query = ast.queries[Math.max(0, Math.min(index, ast.queries.length - 1))];
-        if (!query) continue;
-        const prefix = (lines[token.line - 1] || "").slice(0, token.column - 1).trim();
-        const previous = contextLines.slice(0, token.line - 1).reverse().find((line) => line.trim());
-        const next = contextLines.slice(token.line).find((line) => line.trim());
-        const context = prefix || (seenCode ? previous : next) || "";
-        (query._displayComments || (query._displayComments = [])).push({ text: token.raw, line: token.line, context: context.trim() });
-      } else if (token.type === "Symbol" /* Symbol */ && token.value === ";" && !opaqueRanges.some(([start2, end]) => token.offset >= start2 && token.offset < end)) {
-        if (seenCode) queryIndex++;
-        seenCode = false;
-        delimiterLine = token.line;
-      } else if (token.type !== "EOF" /* EOF */) seenCode = true;
-    }
-    const comments = tokens.filter((t) => t.type === "Comment" /* Comment */ && !opaqueRanges.some(([start2, end]) => t.offset >= start2 && t.offset < end));
-    if (!comments.length) return;
-    const code = tokens.filter((t) => t.type !== "Comment" /* Comment */), keys = code.map(tokenKey);
-    const ranges = [];
-    let start = 0;
-    code.forEach((t, i) => {
-      const separator = t.type === "Symbol" /* Symbol */ && t.value === ";" && !opaqueRanges.some(([from, to]) => t.offset >= from && t.offset < to);
-      if (!separator && t.type !== "EOF" /* EOF */) return;
-      if (i > start) ranges.push({ start, end: i });
-      start = i + 1;
-    });
-    if (code.length > start) ranges.push({ start, end: code.length });
-    const anchored = ranges.length === ast.queries.length;
-    if (anchored) ast.queries.forEach((query, k) => {
-      query._commentKey = k;
-      query._commentSemantics = semanticKey(query);
-    });
-    ast._comments = comments.map((t) => {
-      const boundary = code.findIndex((x) => x.offset > t.offset);
-      const index = boundary < 0 ? code.length : boundary;
-      const trailing = (lines[t.line - 1] || "").slice(0, t.column - 1).trim() !== "";
-      const comment = {
-        text: t.raw,
-        before: keys.slice(Math.max(0, index - 4), index),
-        after: keys.slice(index, index + 4),
-        trailing,
-        line: t.line,
-        column: t.column,
-        context: { before: keys.slice(Math.max(0, index - 64), index), after: keys.slice(index, index + 64) },
-        ordinal: 0,
-        count: 0
-      };
-      const matches = windowMatches(keys, comment);
-      comment.ordinal = matches.indexOf(index);
-      comment.count = matches.length;
-      const owner = owners.get(t);
-      if (anchored && owner !== void 0) comment.statement = statementAnchor(
-        keys.slice(ranges[owner].start, ranges[owner].end),
-        index - ranges[owner].start,
-        owner,
-        index > ranges[owner].end
-      );
-      return comment;
-    });
-    ast._originalText = text;
-    ast._originalSemantics = semanticKey(ast);
-  }
-  function statementAnchor(keys, index, key, afterSeparator) {
-    const at = Math.max(0, Math.min(index, keys.length));
-    const anchor = {
-      key,
-      afterSeparator,
-      before: keys.slice(Math.max(0, at - 4), at),
-      after: keys.slice(at, at + 4),
-      context: { before: keys.slice(Math.max(0, at - 64), at), after: keys.slice(at, at + 64) },
-      ordinal: 0,
-      count: 0
-    };
-    const matches = windowMatches(keys, anchor);
-    anchor.ordinal = matches.indexOf(at);
-    anchor.count = matches.length;
-    return anchor;
-  }
-  function sameKeys(keys, start, expected) {
-    if (start < 0 || start + expected.length > keys.length) return false;
-    for (let i = 0; i < expected.length; i++) if (keys[start + i] !== expected[i]) return false;
-    return true;
-  }
-  function windowMatches(keys, comment) {
-    if (!comment.before.length && !comment.after.length) return [0];
-    const result = [];
-    for (let i = comment.before.length; i <= keys.length; i++)
-      if (sameKeys(keys, i - comment.before.length, comment.before) && sameKeys(keys, i, comment.after)) result.push(i);
-    return result;
-  }
-  function contextAgreement(keys, i, context) {
-    let score = 0;
-    for (let k = 1; k <= context.before.length && keys[i - k] === context.before[context.before.length - k]; k++) score++;
-    for (let k = 0; k < context.after.length && keys[i + k] === context.after[k]; k++) score++;
-    return score;
-  }
-  var MIN_CONTEXT_AGREEMENT = 6;
-  function contextPosition(keys, comment) {
-    if (!comment.context) return -1;
-    let best = -1, at = -1, ties = 0;
-    for (let i = 0; i <= keys.length; i++) {
-      const score = contextAgreement(keys, i, comment.context);
-      if (score > best) {
-        best = score;
-        at = i;
-        ties = 1;
-      } else if (score === best) ties++;
-    }
-    return best >= MIN_CONTEXT_AGREEMENT && ties === 1 ? at : -1;
-  }
-  function commentPosition(keys, comment, unchanged) {
-    const candidates = windowMatches(keys, comment);
-    if (candidates.length === 1) return candidates[0];
-    if (!candidates.length) {
-      const at = contextPosition(keys, comment);
-      if (at >= 0) return at;
-      if (!comment.before.length) return 0;
-      if (!comment.after.length) return keys.length;
-      return -1;
-    }
-    if (unchanged && comment.count === candidates.length && comment.ordinal >= 0) return candidates[comment.ordinal];
-    if (!comment.context) return -1;
-    const scores = candidates.map((i) => contextAgreement(keys, i, comment.context));
-    const best = Math.max(...scores);
-    return scores.filter((score) => score === best).length === 1 ? candidates[scores.indexOf(best)] : -1;
-  }
-  function statementPosition(keys, comment, ast, counts) {
-    const anchor = comment.statement;
-    if (!anchor || !counts || counts.length !== ast.queries.length) return -1;
-    const owners = ast.queries.map((q, k2) => q?._commentKey === anchor.key ? k2 : -1).filter((k2) => k2 >= 0);
-    if (owners.length !== 1) return -1;
-    const k = owners[0];
-    let start = 0;
-    for (let i = 0; i < k; i++) start += counts[i] + 1;
-    const end = start + counts[k];
-    if (end > keys.length) return -1;
-    const query = ast.queries[k];
-    const unchanged = query._commentSemantics !== void 0 && semanticKey(query) === query._commentSemantics;
-    const at = commentPosition(keys.slice(start, end), anchor, unchanged);
-    if (at < 0) return -1;
-    if (anchor.afterSeparator && at === end - start && keys[end] === "Symbol" /* Symbol */ + ":;") return end + 1;
-    return start + at;
-  }
-  function restoreComments(text, ast, statements) {
-    if (!ast._comments?.length) return text;
-    const tokens = tokenizeSdbl(text, { includeComments: false }).filter((t) => t.type !== "EOF" /* EOF */);
-    const keys = tokens.map(tokenKey), insertions = /* @__PURE__ */ new Map();
-    const unchanged = ast._originalSemantics !== void 0 && semanticKey(ast) === ast._originalSemantics;
-    const counts = statements?.map((s) => tokenizeSdbl(s, { includeComments: false }).filter((t) => t.type !== "EOF" /* EOF */).length);
-    for (const comment of ast._comments) {
-      let at = statementPosition(keys, comment, ast, counts);
-      if (at < 0) at = commentPosition(keys, comment, unchanged);
-      if (at < 0) {
-        const error = new Error("Нельзя однозначно сохранить положение комментария после этой правки: " + comment.text);
-        if (comment.line) Object.assign(error, { sdblLine: comment.line, sdblColumn: comment.column, sdblLength: comment.text.length });
-        throw error;
-      }
-      const previous = tokens[at - 1], next = tokens[at];
-      let position, insert;
-      if (comment.trailing && previous) {
-        const end = text.indexOf("\n", previous.offset + previous.raw.length);
-        position = end < 0 ? text.length : end;
-        insert = " " + comment.text;
-      } else {
-        const offset = next ? next.offset : text.length;
-        const lineStart = text.lastIndexOf("\n", offset - 1) + 1;
-        const lead = text.slice(lineStart, offset);
-        if (next && !lead.trim()) {
-          position = lineStart;
-          insert = lead + comment.text + "\n";
-        } else {
-          position = offset;
-          insert = "\n" + comment.text + "\n";
-        }
-      }
-      const list = insertions.get(position) || [];
-      list.push(insert);
-      insertions.set(position, list);
-    }
-    for (const [position, inserts] of [...insertions].sort((a, b) => b[0] - a[0])) {
-      text = text.slice(0, position) + inserts.join("") + text.slice(position);
-    }
-    return text;
-  }
-
   // sdblParser.ts
   function parseSdbl(input) {
     const tokens = typeof input === "string" ? tokenizeSdbl(input, { includeComments: false, includeEof: true }) : input.filter((t) => t.type !== "Comment" /* Comment */);
@@ -787,10 +547,8 @@ var BslQueryBuilderCore = (() => {
     try {
       pkg = parser.parsePackage();
     } catch (error) {
-      if (error instanceof Error && !error.sdblParse) parser.fail(error.message);
       throw error;
     }
-    if (typeof input === "string") captureComments(input, pkg, parser.opaqueRanges);
     return pkg;
   }
   var RESERVED_KEYWORDS = /* @__PURE__ */ new Set([
@@ -2126,7 +1884,7 @@ var BslQueryBuilderCore = (() => {
     const indent = options?.indent ?? DEFAULT_INDENT;
     const newline = options?.newline ?? DEFAULT_NEWLINE;
     const statements = pkg.queries.map((query) => formatStatement(query, indent, newline));
-    return withSeparators(restoreComments(statements.join(`${newline};${newline}${newline}`), pkg, statements), newline);
+    return withSeparators(statements.join(`${newline};${newline}${newline}`), newline);
   }
   var SEPARATOR = "/".repeat(80);
   function withSeparators(text, newline) {
@@ -2646,10 +2404,10 @@ var BslQueryBuilderCore = (() => {
     if (typeof expr === "string") return expr;
     if (!expr || typeof expr !== "object") return "";
     const text = layExpressionCore(expr, at, indent, newline);
-    return getOperatorPrecedence(expr) < parentPrecedence || keepBrackets && bracketed(expr) ? `(${text})` : text;
+    return getOperatorPrecedence(expr) < parentPrecedence || parentPrecedence === 50 && getOperatorPrecedence(expr) === 50 && bracketed(expr) || keepBrackets && bracketed(expr) ? `(${text})` : text;
   }
   function layExpressionCore(expr, at, indent, newline) {
-    const pad = (level) => indent.repeat(level);
+    const pad = (level) => indent.repeat(Math.max(0, level));
     const after = (text, deeper = true) => {
       const line = lastLevel(text, at, indent, newline);
       return { line, base: at.base + (deeper ? 1 : 0) };
@@ -2778,7 +2536,7 @@ var BslQueryBuilderCore = (() => {
     }
     const currentPrecedence = getOperatorPrecedence(expr);
     const formatted = formatExpressionCore(expr, indent, newline);
-    if (currentPrecedence < parentPrecedence) {
+    if (currentPrecedence < parentPrecedence || parentPrecedence === 50 && getOperatorPrecedence(expr) === 50 && bracketed(expr)) {
       return `(${formatted})`;
     }
     return formatted;
@@ -2949,6 +2707,44 @@ var BslQueryBuilderCore = (() => {
       default:
         return "";
     }
+  }
+
+  // sdblAstEquivalence.ts
+  function semanticAst(value) {
+    if (Array.isArray(value)) return value.map(semanticAst);
+    if (!value || typeof value !== "object") return value;
+    if (value.type === "Literal") {
+      return {
+        type: "Literal",
+        valueType: value.valueType,
+        value: value.valueType === "null" && /^(UNDEFINED|НЕОПРЕДЕЛЕНО)$/i.test(value.raw || "") ? { undefined: true } : value.value ?? null,
+        omitted: value.raw === "" ? true : void 0
+      };
+    }
+    const result = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key.startsWith("_") || ["whereConditions", "havingConditions", "t1", "isCustom", "isVirtual"].includes(key) || key === "raw" && (value.type === "Literal" || !value.type && "expression" in value)) continue;
+      if (Array.isArray(value[key]) && !value[key].length && ["from", "joins", "groupBy", "unions", "orderBy", "indexBy", "forUpdateTables", "extensions"].includes(key)) continue;
+      if (value[key] === false && ["allowed", "distinct", "forUpdate", "autoOrder", "optional", "optionalEnd", "inHierarchy"].includes(key)) continue;
+      if (value[key] !== void 0) result[key] = semanticAst(value[key]);
+    }
+    if (result.type === "FunctionCall" && /^(CAST|ВЫРАЗИТЬ)$/i.test(result.name)) result.name = "CAST";
+    if (["In", "Between", "Like"].includes(result.type)) {
+      const negative = result.not;
+      delete result.not;
+      if (negative) return { type: "UnaryOp", operator: "NOT", operand: result };
+    }
+    if (result.type === "BinaryOp" && result.operator === "IS NOT NULL") {
+      return { type: "UnaryOp", operator: "NOT", operand: { ...result, operator: "IS NULL" } };
+    }
+    if (result.type === "BinaryOp" && ["AND", "OR"].includes(result.operator)) {
+      return {
+        type: "BooleanChain",
+        operator: result.operator,
+        operands: [result.left, result.right].flatMap((x) => x?.type === "BooleanChain" && x.operator === result.operator ? x.operands : [x])
+      };
+    }
+    return result;
   }
   return __toCommonJS(stdin_exports);
 })();

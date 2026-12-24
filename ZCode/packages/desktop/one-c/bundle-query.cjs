@@ -8,7 +8,6 @@ const { build } = require("esbuild");
 const sources = {
   "sdblAstEquivalence.ts": "b33e282e58795995218c558010c6c2d7fbcfec06fbd636342a722dc93814fbf0",
   "sdblAstVisitor.ts": "994cc6109ef5cdee72c65e3058919bdeb226d0853036434470e6f92249aff0ea",
-  "sdblComments.ts": "aee4364ad8102148719734059bd82260925112d7d6834dbdbdfce4fee934f755",
   "sdblFormatter.ts": "be5f0fa905a9ffd8bdfb2586d8bace7a9beac85cdf631bca15a7d4bafb880825",
   "sdblParser.ts": "706c9b4afd2306df828b108c9f0d79836e3a3715b2a6c48454df889051fd0921",
   "sdblTokenizer.ts": "374a07d8c0fd22b0397318fa46cd0d5a68c33d31783db6b83db6d1808c189204",
@@ -28,6 +27,10 @@ const changes = {
     const place = "    // INDEX BY / ИНДЕКСИРОВАТЬ ПО (canonical";
     const block = cut(text, "    // Trailing FOR UPDATE", "    // Trailing AUTOORDER (if after FOR UPDATE)");
     text = swap(text, lock, lock.replace("(this", "(!forUpdate && this"));
+    // The builder keeps comments itself and tells an unexpected error from a syntax error.
+    for (const part of ["import { captureComments } from './sdblComments';",
+      "  if (typeof input === 'string') captureComments(input, pkg, parser.opaqueRanges);",
+      "    if (error instanceof Error && !(error as SdblParseError).sdblParse) parser.fail(error.message);"]) text = swap(text, part, "");
     return swap(swap(text, place, block + place), "return normalizeFromClauses(list);", "return list;");
   },
   // The same guide: ДЛЯ ИЗМЕНЕНИЯ ends the description of a query, ИНДЕКСИРОВАТЬ ends the whole query.
@@ -35,6 +38,14 @@ const changes = {
     const index = cut(text, "  // INDEX BY / ИНДЕКСИРОВАТЬ ПО (after", "  extras('afterIndex');");
     const lock = cut(text, "  // 12. FOR UPDATE", "  extras('end');");
     text = swap(swap(text, lock, index), index + "  extras('afterIndex');", lock + "  extras('afterIndex');");
+    text = swap(text, "import { restoreComments } from './sdblComments';", "");
+    text = swap(text, "restoreComments(statements.join(`${newline};${newline}${newline}`), pkg, statements)",
+      "statements.join(`${newline};${newline}${newline}`)");
+    // A deep condition has no negative indent, and a comparison of a comparison keeps its brackets.
+    text = swap(text, "=> indent.repeat(level);", "=> indent.repeat(Math.max(0, level));");
+    const kept = " || parentPrecedence === 50 && getOperatorPrecedence(expr) === 50 && bracketed(expr)";
+    for (const part of ["getOperatorPrecedence(expr) < parentPrecedence", "currentPrecedence < parentPrecedence"])
+      text = swap(text, part, part + kept);
     return swap(text, "stmt.from ? normalizeFromClauses(stmt.from) : undefined", "stmt.from");
   },
   // Any blank character separates words, and a number may start with a point.

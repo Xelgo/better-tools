@@ -100,11 +100,24 @@ EDITS = [
     ("ВЫБРАТЬ К.Дата ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО Дата", "q.fields[0].alias = 'День'", "УПОРЯДОЧИТЬ ПО\n    День", ""),
     ("ВЫБРАТЬ К.Дата КАК Дата ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО К.Дата", "q.fields[0].alias = 'День'",
      "УПОРЯДОЧИТЬ ПО\n    К.Дата", ""),
+    ("ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К СГРУППИРОВАТЬ ПО А", "q.fields[0].alias = 'Б'", "СГРУППИРОВАТЬ ПО\n    К.А", ""),
+    ("ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К СГРУППИРОВАТЬ ПО А", "q.fields[0].expr = 'К.Б'", "СГРУППИРОВАТЬ ПО\n    К.Б", ""),
     ("ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО А ДЛЯ ИЗМЕНЕНИЯ", "q.distinct = true",
      "КАК К\nДЛЯ ИЗМЕНЕНИЯ\n\nУПОРЯДОЧИТЬ ПО\n    А", ""),
     ("ВЫБРАТЬ К.А КАК А ПОМЕСТИТЬ Т ИЗ Справочник.Книги КАК К ИНДЕКСИРОВАТЬ ПО А УПОРЯДОЧИТЬ ПО А", "q.distinct = true",
      "УПОРЯДОЧИТЬ ПО\n    А\n\nИНДЕКСИРОВАТЬ ПО\n    А", ""),
 ]
+# Text and its end as the builder writes it, in one line.
+BOOKS = "ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К"
+WRITTEN = {
+    BOOKS + " ГДЕ К.А ИЛИ К.Б И (К.В ИЛИ К.Г И (К.Д ИЛИ К.Е И К.Ж))": "ГДЕ К.А ИЛИ К.Б И (К.В ИЛИ К.Г И (К.Д ИЛИ К.Е И К.Ж))",
+    BOOKS + " СГРУППИРОВАТЬ ПО К.А, к.а": "КАК К СГРУППИРОВАТЬ ПО К.А",
+    BOOKS + " СГРУППИРОВАТЬ ПО А": "КАК К СГРУППИРОВАТЬ ПО А",
+    "ВЫБРАТЬ К.А КАК А {ГДЕ К.Б} ИЗ Справочник.Книги КАК К": "КАК А ИЗ Справочник.Книги КАК К {ГДЕ К.Б}",
+    BOOKS + " {ГДЕ К.Б} ГДЕ К.В = 1": "КАК К ГДЕ К.В = 1 {ГДЕ К.Б}",
+    BOOKS + " ГДЕ (К.А = К.Б) = К.В И (К.Г > 1) В (&Д)": "ГДЕ (К.А = К.Б) = К.В И (К.Г > 1) В(&Д)",
+    "ВЫБРАТЬ (К.А = К.Б) = К.В КАК А ИЗ Справочник.Книги КАК К": "ВЫБРАТЬ (К.А = К.Б) = К.В КАК А ИЗ Справочник.Книги КАК К",
+}
 # A text the builder cannot show and a part of the reason.
 TEXT_ONLY = {
     "ВЫБРАТЬ К.Код\nИЗ Справочник.Книги КАК К\nГДЕ (К.Код = 1": "строка 3, колонка 5",
@@ -116,6 +129,11 @@ TEXT_ONLY = {
     "ВЫБРАТЬ К.Код ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО К.Имя": "порядка нет среди выбранных: К.Имя",
     "ВЫБРАТЬ К.Код ИЗ Справочник.Книги КАК К ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Полки КАК П "
     "ЛЕВОЕ СОЕДИНЕНИЕ Документ.Выдача КАК Д ПО П.А = Д.А ПО К.А = П.А": "Соединения внутри соединений",
+    BOOKS + " {ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Полки КАК П ПО К.А = П.А ЛЕВОЕ СОЕДИНЕНИЕ Документ.Выдача КАК Д ПО К.А = Д.А}":
+        "Несколько соединений в одних скобках",
+    BOOKS + " {ГДЕ К.А} {ГДЕ К.Б}": "Раздел построителя",
+    # The stack of the browser ends before the text does.
+    "ВЫБРАТЬ " + "(" * 20000: "Конструктор не смог обработать запрос",
     "// только комментарий": "нет запроса",
     "ВЫБРАТЬ К.Код КАК Код ИЗ Справочник.Книги КАК К {ГДЕ К.Код // код\n}": "Комментарий внутри {…}",
     "ВЫБРАТЬ 1 КАК А ДЛЯ ИЗМЕНЕНИЯ УПОРЯДОЧИТЬ ПО А ДЛЯ ИЗМЕНЕНИЯ": "Синтаксическая ошибка",
@@ -210,6 +228,15 @@ class QueryCore(Browser):
             page.evaluate(OPEN, QUERIES[name])
             self.assertIn(part, page.evaluate(REWRITE)[0])
 
+    def test_changed_query_keeps_its_parts(self):
+        page = self.model()
+        for text, expected in WRITTEN.items():
+            with self.subTest(text):
+                self.assertEqual(page.evaluate(OPEN, text), text)
+                written, notice = page.evaluate(REWRITE)
+                self.assertTrue(" ".join(written.split()).endswith(expected), written)
+                self.assertEqual(notice, "")
+
     def test_reason_is_reported(self):
         page = self.model()
         for text, reason in TEXT_ONLY.items():
@@ -273,6 +300,13 @@ class QueryCore(Browser):
             self.assertEqual(page.evaluate("editor.getValue()"), before)
 
             open_query()
+            # The event of the closing comes when the dialog is open again.
+            page.evaluate("""() => new Promise(done => {
+                queryDialog.addEventListener('close', () => setTimeout(done), {once: true});
+                queryCancel.click();
+                editor.getAction('one-c.query').run();
+            })""")
+            expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
             page.locator("#querySelected .expr").focus()
             page.locator("#querySelected .alias").fill("Объект")
             expect(text).to_have_value(re.compile(r"Т\.Ссылка КАК Объект // ссылка\n"))
