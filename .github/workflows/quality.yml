@@ -46,6 +46,8 @@ jobs:
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
           python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
+      - name: Native starter
+        run: bash ci/starter.sh
       - name: Static checks, integration, browser and coverage
         run: python ci/check.py
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -68,14 +70,23 @@ jobs:
             reports/form-failure.png
             reports/dashboard/
 
-  macos:
-    name: Reader and IDE tests on macOS
+  systems:
+    name: Reader and IDE tests on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-15 }
+          - { name: Windows, os: windows-2025 }
     # A branch with a pull request would otherwise wait for two scarce macOS machines.
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
       contents: read
+    defaults:
+      run:
+        shell: bash
     env:
       PYTHONUTF8: "1"
       ONEC_NO_LSP: "1"
@@ -102,38 +113,12 @@ jobs:
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
           python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
+      - name: Native starter
+        run: bash ci/starter.sh
       - name: Integration and browser tests
         run: python -m unittest discover -v -s tests/ide
       - name: Storage checks
         run: python tests/check_storage.py
-
-  windows:
-    name: Starter and proxy on Windows
-    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
-    runs-on: windows-2025
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      PYTHONUTF8: "1"
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - name: Proxies of every type
-        run: |
-          # Users have this curl. Git Bash puts its own one first in PATH.
-          "$SYSTEMROOT/System32/curl.exe" --version
-          python -m unittest discover -v -s tests/ide -p "test_proxy.py"
-      - name: Native starter
-        if: ${{ !cancelled() }}
-        run: cargo test --locked --manifest-path starter/native/Cargo.toml --target-dir "$RUNNER_TEMP/starter-target"
 
   dashboard:
     name: Publish main metrics

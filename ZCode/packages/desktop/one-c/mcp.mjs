@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { randomUUID } from "node:crypto";
-import { checkModule } from "./mcpCheck.mjs";
+import { checkModule, checkObject } from "./mcpCheck.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import "./web/formCommon.js";
@@ -700,6 +700,13 @@ tool(
     waitSeconds: z.int().min(0).max(30).default(20),
   },
   (args) => checkModule(api, args),
+  false,
+);
+tool(
+  "check_object",
+  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. Не заменяет validate_configuration. Модули проверяет check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
+  { projectName: z.string(), fqn, ...page },
+  (args) => checkObject(api, args),
   false,
 );
 tool(

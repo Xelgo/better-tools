@@ -1,5 +1,6 @@
 """A real workspace watcher on temporary files. No platform process or working database."""
 
+import ctypes
 import json
 import os
 import shutil
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/des
 import sync_hashes
 from infobase_sync import Update
 from process_log import ProcessLog
-from source_guard import SourceGuard
+from source_guard import SOURCE_WATCH, SourceGuard, watcher_command
 from storage import root_key
 
 
@@ -241,11 +242,19 @@ class GuardTest(unittest.TestCase):
     @contextmanager
     def paused(self):
         """The watcher sees everything done inside only afterwards, whatever the speed of the machine."""
-        self.guard.process.send_signal(signal.SIGSTOP)
+        process = self.guard.process
+        if os.name == "nt":
+            handle = ctypes.c_void_p(int(process._handle))
+            self.assertEqual(ctypes.windll.ntdll.NtSuspendProcess(handle), 0)
+        else:
+            process.send_signal(signal.SIGSTOP)
         try:
             yield
         finally:
-            self.guard.process.send_signal(signal.SIGCONT)
+            if os.name == "nt":
+                ctypes.windll.ntdll.NtResumeProcess(handle)
+            else:
+                process.send_signal(signal.SIGCONT)
 
     def edits_are_seen(self, *files):
         for file in files:
@@ -257,7 +266,8 @@ class GuardTest(unittest.TestCase):
                 hashes = self.guard.snapshot(self.project)
                 self.assertTrue(hashes is None or hashes[rel] == sha256(text).hexdigest())
 
-    @unittest.skipUnless(sys.platform == "linux" and shutil.which("node"), "One watch per directory")
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("node") or watcher_command() == [str(SOURCE_WATCH)],
+                         "The Python watcher and macOS do not follow a new folder")
     def test_replaced_root(self):
         self.start()
         fresh = self.folder / "fresh"

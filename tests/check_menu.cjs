@@ -160,6 +160,22 @@ async function check(tmp) {
       assert.ok(await debug(label));
       await page.getByRole("region", { name: label, exact: true }).waitFor();
     }
+    const panels = () => desktop.evaluate(({ Menu }) => Menu.getApplicationMenu().items
+      .find(i => i.label === "Окно").submenu.items.find(i => i.label === "Показать панель")
+      .submenu.items.filter(i => i.label).map(i => [i.label, i.enabled]));
+    const showPanel = label => desktop.evaluate(({ Menu }, { win, label }) => Menu.getApplicationMenu().items
+      .find(i => i.label === "Окно").submenu.items.find(i => i.label === "Показать панель")
+      .submenu.items.find(i => i.label === label).click({}, win, win.webContents), { win, label });
+    const quick = await panels();
+    assert.equal(quick.length, 8);
+    assert.equal(quick.at(-1)[0], "Другие…");
+    // No document is open, so there is nothing to show in the properties.
+    assert.deepEqual(quick.filter(([, enabled]) => !enabled).map(([label]) => label), ["Свойства / Структура модуля"]);
+    await showPanel("Процессы");
+    await page.waitForSelector('.dockTab[data-panel="processes"]:focus');
+    await showPanel("Другие…");
+    await page.locator("#panelDialog").getByRole("button", { name: "Журнал событий" }).click();
+    await page.waitForSelector('.dockTab[data-panel="journal"]:focus');
     const watchDraft = () => page.evaluate(() => monaco.editor.getEditors()
       .find(input => input.getContainerDomNode().id === "dbgExpression").getValue());
     await page.locator("#dbgExpression .monaco-editor").click();

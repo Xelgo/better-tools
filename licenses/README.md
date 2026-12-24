@@ -24,5 +24,8 @@ Better Tools подключает локальный анализатор чер
 | [Monaco Editor](https://github.com/microsoft/monaco-editor) | Редактор кода | [MIT](https://github.com/microsoft/monaco-editor/blob/main/LICENSE.txt) |
 | [1C Syntax](https://github.com/1c-syntax/vsc-language-1c-bsl/tree/v2.1.4) | Грамматики BSL и запросов | [MIT](https://github.com/1c-syntax/vsc-language-1c-bsl/blob/v2.1.4/LICENSE.md) |
 | [CDT 41](https://github.com/lekot/VScodePluginFor1CDev/tree/c92d2273659edcbb82081199a8330bed5b113faf) | Предпросмотр схемы компоновки данных | [MIT](https://github.com/Xelgo/better-tools/blob/main/ZCode/packages/desktop/one-c/web/dcs/LICENSE-CDT.txt) |
+| [CDT 41](https://github.com/lekot/VScodePluginFor1CDev/tree/83048608e7a195999ee1fe56f7bf5ee0b4f8a6b2) с правками [BslEdit](https://github.com/alonehobo/BslEdit), коммит `8e1558cf` передан автором | Разбор и запись текста в конструкторе запросов, `web/dcs/query-core.js` | [MIT](https://github.com/Xelgo/better-tools/blob/main/ZCode/packages/desktop/one-c/web/dcs/LICENSE-CDT.txt) |
 | [BslEdit](https://github.com/alonehobo/BslEdit) | Модули предпросмотра в составе CDT 41 | [MIT](https://github.com/Xelgo/better-tools/blob/main/ZCode/packages/desktop/one-c/web/dcs/LICENSE-preview-core.txt) |
+| [BSLEdit](https://github.com/alonehobo/BslEdit), коммит `8e1558cf` | Часть правил проверки объекта и формы в `object_check.py` | [MIT](BSLEdit/LICENSE) |
+| [cc-1c-skills](https://github.com/Nikolay-Shirokov/cc-1c-skills), form-validate 1.19 в составе BSLEdit | Часть правил проверки формы в `object_check.py` | [MIT](cc-1c-skills/LICENSE) |
 | [Lucide](https://github.com/lucide-icons/lucide) | Значки | [ISC и MIT](https://github.com/lucide-icons/lucide/blob/main/LICENSE) |
