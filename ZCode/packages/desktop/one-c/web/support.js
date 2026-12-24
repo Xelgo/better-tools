@@ -312,10 +312,6 @@ window.supportEditor = (() => {
   }
   $("supportClose").onclick=$("supportCancel").onclick=cancel;
   dialog.oncancel=e=>{e.preventDefault();cancel();};
-  // Left to the browser, an Escape after a refused question may close the window past oncancel and lose the rules.
-  dialog.onkeydown=e=>{
-    if (e.key==="Escape" && dirty() && !(e.target.type==="search" && e.target.value)) { e.preventDefault(); cancel(); }
-  };
   dialog.onclose=()=>{
     clearTimeout(timer);
     target=rows=groups=shown=matching=history=pending=null;
