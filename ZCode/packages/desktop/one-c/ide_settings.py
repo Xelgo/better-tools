@@ -53,7 +53,8 @@ def validate(data):
             raise ValueError("Проверьте команду и сочетание клавиш")
         if key:
             tree = command.startswith("tree")
-            scope = "tree" if tree else "editor" if command in ("point", "watch", "foldAll", "unfoldAll") else "global"
+            editor = command in ("point", "watch", "fold", "unfold", "foldAll", "unfoldAll")
+            scope = "tree" if tree else "editor" if editor else "global"
             scopes = assigned.setdefault(key, set())
             named = key.split("+")[-1] in ("Insert", "Delete", "Enter", "ArrowUp", "ArrowDown")
             if (not SHORTCUT.fullmatch(key) or (named and not tree)

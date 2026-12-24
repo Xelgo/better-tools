@@ -506,6 +506,7 @@
           </div>
           <div id="dbgPoints" class="wsColumn dbgPanel" role="region" aria-label="Точки останова" hidden>
             <div class="wsBar"><strong>Точки останова</strong><div class="fill"></div>
+              <button id="dbgErrorRules" data-icon="octagon-alert" title="Остановка по ошибке…" aria-label="Остановка по ошибке…" aria-pressed="false"></button>
               <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
             <div class="dbgBody" data-debug="points"></div>
@@ -620,6 +621,7 @@
       <hr>
       <button id="dbgShowTargets" aria-controls="dbgTargets"><span data-icon="monitor-dot"></span><span>Предметы отладки</span></button>
       <button id="dbgShowPoints" aria-controls="dbgPoints"><span data-icon="circle-dot"></span><span>Точки останова</span></button>
+      <button id="dbgShowErrors"><span data-icon="octagon-alert"></span><span>Остановка по ошибке…</span></button>
       <button id="dbgShowStack" aria-controls="dbgStack"><span data-icon="layers"></span><span>Стек вызовов</span></button>
       <button id="dbgShowLocals" aria-controls="dbgLocals"><span data-icon="variable"></span><span>Локальные переменные</span></button>
       <button id="dbgShowWatch" aria-controls="dbgWatchPanel"><span data-icon="eye"></span><span>Табло</span></button>
@@ -1234,6 +1236,7 @@
     <script src="moduleBorrow.js"></script>
     <script src="subscriptions.js"></script>
     <script src="codeHistory.js"></script>
+    <script src="folding.js"></script>
     <script src="editor.js"></script>
     <script src="problemRules.js"></script>
     <script src="subsystemFilter.js"></script>
@@ -1290,6 +1293,8 @@
     <script src="debugInspector.js"></script>
     <script src="debugValues.js"></script>
     <script src="debugPoints.js"></script>
+    <script src="debugPlaces.js"></script>
+    <script src="debugErrors.js"></script>
     <script src="debugger.js"></script>
     <script src="processes.js"></script>
     <script src="merge.js"></script>

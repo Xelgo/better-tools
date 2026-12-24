@@ -307,10 +307,12 @@ async function createEditor() {
       ["(", ")"],
       ["[", "]"],
     ],
+    // The code map takes the names of the regions from here. The folds themselves come from folding.js.
     folding: {
       markers: { start: /^\s*#\s*(Область|Region)\s/i, end: /^\s*#\s*(КонецОбласти|EndRegion)/i },
     },
   });
+  monaco.languages.registerFoldingRangeProvider("bsl", { provideFoldingRanges: codeFolding.ranges });
   monaco.languages.registerDefinitionProvider("bsl", { provideDefinition: bslContext.definition });
   monaco.editor.registerEditorOpener({ openCodeEditor: bslContext.openDefinition });
   monaco.languages.registerCompletionItemProvider("bsl", {
@@ -400,6 +402,7 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  codeFolding.install(editor);
   editor.onDidChangeModel(bslContext.clearPreview);
   editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {
