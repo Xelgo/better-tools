@@ -1,10 +1,13 @@
 // node tests/check_packages.mjs PACKAGES REPORT
 // Installs the built Linux or macOS packages like a user, opens them on a synthetic project and saves screenshots.
-// PACKAGES holds one starter ZIP and one IDE ZIP with checksums. Linux needs DISPLAY, xdotool, ImageMagick and unzip.
+// PACKAGES holds one starter ZIP and one IDE ZIP with checksums. Linux needs DISPLAY and unzip, tests/check_linux.sh
+// prepares a clean container. BT_SCREEN is the picture file of Xvfb (-fbdir) for screenshots in the XWD format.
 // BT_SUDO=1 lets the script run the sandbox command that the starter prints. Set it only on a disposable machine.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -65,7 +68,7 @@ async function stop(child) {
 }
 
 function processes(text) {
-  return run("ps", ["-axww", "-o", "pid=,args="], { env: { ...env, LC_ALL: "en_US.UTF-8" } }).split("\n").filter((line) => line.includes(text))
+  return run("ps", ["-axww", "-o", "pid=,args="], { env: { ...env, LC_ALL: mac ? "en_US.UTF-8" : "C.UTF-8" } }).split("\n").filter((line) => line.includes(text))
     .map((line) => Number(line.trim().split(" ")[0]));
 }
 
@@ -74,16 +77,38 @@ for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! 
   let b = w["kCGWindowBounds"] as! [String: Any]
   if (w["kCGWindowLayer"] as? Int) == 0, (b["Height"] as! Double) > 300 { print(w["kCGWindowOwnerName"] ?? "") }
 }`;
+// Python and libX11 are already here for the programs. A separate tool could bring a library that they lack.
+const X11 = `import ctypes as c
+x = c.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+x.XDefaultRootWindow.restype = c.c_ulong
+d = c.c_void_p(x.XOpenDisplay(None))
+def visit(window):
+    root, parent, items, count = c.c_ulong(), c.c_ulong(), c.POINTER(c.c_ulong)(), c.c_uint()
+    x.XQueryTree(d, c.c_ulong(window), c.byref(root), c.byref(parent), c.byref(items), c.byref(count))
+    for child in items[:count.value]:
+        kind, size, data = c.c_ulong(), c.c_int(), c.c_void_p()
+        left, right = c.c_ulong(), c.c_ulong()
+        name = c.c_ulong(x.XInternAtom(d, b"_NET_WM_NAME", 0))
+        x.XGetWindowProperty(d, c.c_ulong(child), name, c.c_long(0), c.c_long(99), 0, c.c_ulong(0), c.byref(kind),
+                             c.byref(size), c.byref(left), c.byref(right), c.byref(data))
+        state = (c.c_char * 256)()
+        x.XGetWindowAttributes(d, c.c_ulong(child), state)
+        # XWindowAttributes: height is the fourth number, map_state is at 92, 2 means visible.
+        height, visible = c.c_int.from_buffer(state, 12).value, c.c_int.from_buffer(state, 92).value == 2
+        if data.value and visible and height > 300:
+            print(c.string_at(data.value).decode())
+        visit(child)
+visit(x.XDefaultRootWindow(d))`;
 function windows(kind) {
-  if (!mac) return run("xdotool", ["search", "--onlyvisible", "--name", "better tools"]).trim();
+  if (!mac) return run(python, ["-I", "-X", "utf8", "-c", X11]).includes("better tools");
   const script = join(base, "windows.swift");
   writeFileSync(script, SWIFT);
   return run("swift", [script]).split("\n").includes(kind === "ide" ? "Better Tools IDE" : "Better Tools Starter");
 }
 function screen(name) {
-  const file = join(report, name);
-  if (mac) run("screencapture", ["-x", file]);
-  else run("import", ["-window", "root", file]);
+  if (mac) run("screencapture", ["-x", join(report, name)]);
+  else if (process.env.BT_SCREEN) copyFileSync(process.env.BT_SCREEN, join(report, name.replace(".png", ".xwd")));
 }
 
 async function page(port) {
@@ -173,6 +198,15 @@ async function main() {
       sudo("chown", "root:root", helper);
       sudo("chmod", "4755", helper);
     }
+    // The sandbox is allowed now, but another failure must still be seen.
+    const library = join(dirname(exe), "libffmpeg.so");
+    renameSync(library, library + ".moved");
+    const child = start(starter, [project]);
+    await said(child, "libffmpeg.so");
+    console.log("Refused without a library:", child.output.trim());
+    assert(!child.output.includes("sudo"), child.output);
+    await stop(child);
+    renameSync(library + ".moved", library);
   }
 
   await openIde(exe);
@@ -187,8 +221,13 @@ async function main() {
   await stop(window);
   console.log("The starter showed its window");
 
+  const begin = Date.now();
   const launcher = start(starter, [project]);
   assert.equal(await launcher.done, 0, launcher.output);
+  const seconds = (Date.now() - begin) / 1000;
+  // Half a minute is the limit of the starter. A longer wait means that it has not noticed the open page.
+  assert(seconds < 25, `The starter waited ${seconds} s`);
+  console.log(`The starter closed after ${seconds} s`);
   let pids = [];
   try {
     pids = await until("IDE process", () => {
@@ -206,6 +245,8 @@ async function main() {
   await until("IDE stopped", () => !processes(exe).length, 20);
   console.log("The starter opened the IDE");
 
+  // Finder leaves such a file in a folder that the user has opened.
+  if (mac) writeFileSync(join(dirname(exe), ".DS_Store"), "");
   assert.deepEqual(manage("remove", version).ide, {});
   assert(!existsSync(exe));
   console.log("The IDE is removed");

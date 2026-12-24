@@ -64,6 +64,7 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           export CARGO_TARGET_DIR="$RUNNER_TEMP/starter-target"
+          cargo test --locked --manifest-path starter/native/Cargo.toml
           python -B packaging/build.py starter "$STARTER_VERSION" "$RUNNER_TEMP/packages"
           python -B packaging/build.py ide "$IDE_VERSION" "$RUNNER_TEMP/packages"
           ls -l "$RUNNER_TEMP/packages"
@@ -74,7 +75,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      # macOS machines are scarce, so the check runs here. Linux packages are checked on clean machines below.
+      # macOS machines are scarce, so the check runs here. Linux packages are checked in clean containers below.
       - name: Install and open the packages
         if: runner.os == 'macOS'
         run: node tests/check_packages.mjs "$RUNNER_TEMP/packages" "$RUNNER_TEMP/report"
@@ -86,15 +87,18 @@ jobs:
           retention-days: 3
 
   linux:
-    name: Check on ${{ matrix.os }}
+    name: Check on clean Ubuntu ${{ matrix.ubuntu }}
     needs: build
     # A failed macOS build must not hide the Linux result.
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+        include:
+          # Ubuntu 24.04 does not let programs create user namespaces, Ubuntu 22.04 does. The kernel is common.
+          - { ubuntu: "22.04", restricted: 0 }
+          - { ubuntu: "24.04", restricted: 1 }
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,26 +111,27 @@ jobs:
         with:
           name: packages-linux-x64
           path: ${{ runner.temp }}/packages
-      - name: Install the libraries named in docs/starter.md
+      # The runner has many libraries of its own, so the check runs in a container without them.
+      - name: Install and open the packages in a clean container
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            libwebkit2gtk-4.1-0 zenity xvfb xauth xdotool imagemagick unzip
-          # The system Python of Ubuntu 22.04 is 3.10. This is the oldest supported version.
-          if [[ "${{ matrix.os }}" == ubuntu-22.04 ]]; then sudo apt-get install --yes python3.11; fi
-          # An ordinary Ubuntu 24.04 has this restriction, a runner image may lift it.
-          if [[ "${{ matrix.os }}" == ubuntu-24.04 ]]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
-          fi
-      - name: Install and open the packages
-        env:
-          BT_SUDO: "1"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.restricted }}
+          mkdir "$RUNNER_TEMP/report"
+          # Docker itself forbids namespaces. These options leave the decision to the system, as on a real machine.
+          docker run --rm --init --shm-size=1g --cap-add=SYS_ADMIN \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$RUNNER_TEMP/packages:/packages:ro" \
+            --volume "$RUNNER_TEMP/report:/report" --volume "$(dirname "$(dirname "$(which node)")"):/opt/node:ro" \
+            "ubuntu:${{ matrix.ubuntu }}" bash /source/tests/check_linux.sh /packages /report
+      - name: Convert screenshots
+        if: always()
         run: |
-          xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
-            node tests/check_packages.mjs "$RUNNER_TEMP/packages" "$RUNNER_TEMP/report"
+          sudo chown -R "$USER" "$RUNNER_TEMP/report"
+          sudo apt-get install --yes --no-install-recommends imagemagick >/dev/null
+          cd "$RUNNER_TEMP/report"
+          for file in *.xwd; do convert "xwd:$file" "${file%.xwd}.png"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: screenshots-${{ matrix.os }}
-          path: ${{ runner.temp }}/report
+          name: screenshots-ubuntu-${{ matrix.ubuntu }}
+          path: ${{ runner.temp }}/report/*.png
           retention-days: 3
