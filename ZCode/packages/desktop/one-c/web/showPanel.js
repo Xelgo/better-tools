@@ -102,11 +102,9 @@ window.initPanelChoice = function initPanelChoice() {
       showOthers();
     };
     menu.replaceChildren(...quick.map(panel => option(panel, () => menu.hidePopover())), others);
+    menu.querySelector("button:enabled").autofocus = true;
     const rect = button.getBoundingClientRect();
     menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - 260)) + "px";
     menu.style.top = rect.bottom + "px";
-  };
-  menu.ontoggle = e => {
-    if (e.newState === "open") menu.querySelector("button:enabled").focus();
   };
 };

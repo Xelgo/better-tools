@@ -161,6 +161,8 @@ class ShowPanel(Browser):
             page.reload()
             page.wait_for_function("() => typeof active === 'object' && active?.ready && window.command")
             expect(page.locator("#panelChoiceButton")).to_be_hidden()
+            # No document is open when the page sends the list for the first time.
+            self.assertEqual([panel["id"] for panel in page.evaluate("sent[0]") if panel["reason"]], ["inspector"])
             open_module(page, COMMON)
             page.wait_for_function("sent.at(-1).every(panel => !panel.reason)")
             self.assertEqual([panel["title"] for panel in page.evaluate("sent.at(-1)")], QUICK)
