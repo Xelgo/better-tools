@@ -112,8 +112,9 @@ class Command(unittest.TestCase):
         self.urlopen.side_effect = [Download(DATA)]
         self.assertEqual(self.install()[-1]["state"], "installed")
 
-    def cancel(self, stage):
-        """Runs the real command. Its download or the publication of its file waits, and the cancel comes there."""
+    def run_command(self, stage=""):
+        """Runs the real command. Its download or the publication of its file waits, and the cancel comes there.
+        Without a stage nobody cancels. The pipe stays open until the end of the process, as in the starter."""
         code = f"""import sys, time
 sys.path[:0] = {[str(BASE / "ZCode/packages/desktop/one-c"), str(BASE)]!r}
 from hashlib import sha256
@@ -138,21 +139,26 @@ workspace.main()
 """
         process = self.enterContext(subprocess.Popen([sys.executable, "-X", "utf8", "-c", code], stdin=subprocess.PIPE,
                                                      stdout=subprocess.PIPE, encoding="utf8"))
+        begin = time.monotonic()
         for line in process.stdout:
             event = json.loads(line).get("progress", {})
-            if event.get("done") if stage == "read" else event.get("cancel") is False:
+            if stage and (event.get("done") if stage == "read" else event.get("cancel") is False):
                 begin = time.monotonic()
                 process.stdin.write("cancel\n")
                 process.stdin.flush()
         return process.wait(), time.monotonic() - begin
 
     def test_cancel(self):
-        code, seconds = self.cancel("read")
+        code, seconds = self.run_command("read")
         self.assertEqual(code, 1)
         self.assertLess(seconds, 20)
         self.assertFalse(self.target.exists())
         # Too late: the file is already on its way to its place.
-        self.assertEqual(self.cancel("publish")[0], 0)
+        self.assertEqual(self.run_command("publish")[0], 0)
+        self.assertTrue(self.target.exists())
+
+    def test_exit_with_an_open_pipe(self):
+        self.assertEqual(self.run_command()[0], 0)
         self.assertTrue(self.target.exists())
 
     def test_damaged_file_is_kept(self):
@@ -585,6 +591,30 @@ class Dialog(Window):
         expect(page.locator("#python")).to_contain_text("3.14.11")
         expect(page.locator("#python button")).to_have_count(0)
         self.assertEqual(page.evaluate("sent"), [])
+
+    def test_analyzer_after_python_setup(self):
+        self.open(AREAS)
+        error = self.page.locator("#versions .error")
+        self.reply(self.request("analyzer", "/areas/0"), error="Не найден Python 3.11 или новее.")
+        expect(error).to_have_text("Не найден Python 3.11 или новее.")
+        self.reply(0, python=self.OFFER)
+        self.page.locator("#python .install").click()
+        self.page.click("#pythonInstall")
+        self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="python.exe"))
+        number = self.request("analyzer", "/areas/0")
+        expect(error).to_be_empty()
+        self.reply(number, analyzer=MISSING)
+        expect(self.page.locator("#analyzer")).to_contain_text("Не установлен")
+
+    def test_python_setup_waits_for_another_command(self):
+        self.open(AREAS)
+        number = self.request("analyzer", "/areas/0")
+        self.reply(0, python=self.OFFER)
+        button = self.page.locator("#python .install")
+        expect(button).to_be_disabled()
+        self.reply(number, analyzer=MISSING)
+        button.click()
+        expect(self.page.locator("#pythonSetup")).to_be_visible()
 
     def test_python_setup_before_launch(self):
         self.reply(self.request("list"), entries=AREAS, info=INFO, separator="/")

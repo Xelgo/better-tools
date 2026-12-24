@@ -79,7 +79,12 @@ function displayPython({ state = "", status = "Проверяем…", note = ""
   const row = $("#python");
   row.dataset.state = state;
   row.replaceChildren(...packageRow("Python для IDE", status, install && "install", "Установить…").childNodes);
-  if (install) row.querySelector("button").onclick = () => askPython({ status, install });
+  if (install) {
+    const button = row.querySelector("button");
+    // The answer can come during another command, which enables all buttons at its end.
+    button.disabled = manager.ariaBusy === "true";
+    button.onclick = () => askPython({ status, install });
+  }
   $("#pythonNote").textContent = note;
 }
 
@@ -304,8 +309,10 @@ async function installPython() {
     button.focus();
   }
   if (ready) pythonSetup.close();
-  if (ready && pythonArea) void command("launch", { path: pythonArea });
-  else readAnalyzer();
+  if (ready && pythonArea) return void command("launch", { path: pythonArea });
+  // Its check has failed without Python.
+  if (ready) analyzer = undefined;
+  readAnalyzer();
 }
 
 $("#pythonInstall").onclick = installPython;

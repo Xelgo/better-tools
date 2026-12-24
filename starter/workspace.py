@@ -74,7 +74,8 @@ def analyzer(root, install, cancel):
 
     def wait_for_cancel():
         # A silent server blocks the main thread. The starter deletes the temporary folder after this process.
-        if sys.stdin.buffer.readline():
+        # Without the buffer: Python cannot exit while another thread holds its lock, and the pipe stays open until then.
+        if os.read(0, 1):
             with guard:
                 if not final:
                     os._exit(1)

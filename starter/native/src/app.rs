@@ -118,6 +118,10 @@ fn failure(errors: &str, status: &str, helper: &Path) -> String {
 }
 
 fn base() -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(folder) = env::var_os("BT_TEST_APP") {
+        return Ok(folder.into());
+    }
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
     Ok(if cfg!(target_os = "macos") {
@@ -604,6 +608,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::download::CANCELLED;
     #[test]
     fn fallback() {
         let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
@@ -756,6 +761,68 @@ mod tests {
         let root = parent.join(name);
         assert_eq!(root.to_str().unwrap().chars().count(), 256);
         assert_eq!(directory(&root).unwrap(), root);
+    }
+    /// The real command of the starter. Only the file and its server are replaced.
+    const ANALYZER: &str = r#"
+import os, sys, time
+from hashlib import sha256
+from io import BytesIO
+sys.path[:0] = [REPO + "/ZCode/packages/desktop/one-c", REPO]
+os.environ.update(ZCODE_DATA_BASE_DIR=HOME + "/profile", ONEC_NO_LSP="", ONEC_BSL_ANALYZER="")
+import bsl_install, proxy
+from starter import workspace
+data = b"analyzer" * 200_000
+class Reply(BytesIO):
+    status, url = 200, "https://example.org/file"
+    def read(self, size=-1):
+        if SLOW:
+            time.sleep(0.1)
+            size = 1000
+        return super().read(size)
+bsl_install.current_asset = lambda: bsl_install.Asset("test-x64", len(data), sha256(data).hexdigest())
+bsl_install.urlopen = lambda *args, **options: Reply(data)
+proxy.receive(sys.argv)
+workspace.main()
+"#;
+    #[test]
+    fn analyzer_cancel_and_retry() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let (scripts, root) = (home.join("app/starter"), home.join("Область"));
+        fs::create_dir_all(&scripts).unwrap();
+        fs::create_dir(&root).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo = dunce::canonicalize(repo).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        app.cat.add(&root, "").unwrap();
+        let temporary = || {
+            let items = fs::read_dir(root.join(".metadata/BetterTools/tmp")).unwrap();
+            items.count()
+        };
+        env::set_var("BT_TEST_APP", home.join("app"));
+        let mut install = |slow: bool| {
+            let values = format!(
+                "REPO, HOME, SLOW = {}, {}, {}",
+                json!(repo),
+                json!(home),
+                slow as u8
+            );
+            fs::write(scripts.join("workspace.py"), values + ANALYZER).unwrap();
+            CANCELLED.store(false, SeqCst);
+            app.run("analyzerInstall", &json!({"path":root}), &|event| {
+                if slow && event["progress"]["done"].as_u64() > Some(0) {
+                    assert_eq!(temporary(), 1);
+                    CANCELLED.store(true, SeqCst);
+                }
+            })
+        };
+        let error = install(true).unwrap_err();
+        assert!(error.is::<Cancelled>(), "{error:#}");
+        assert_eq!(temporary(), 0);
+        let result = install(false);
+        env::remove_var("BT_TEST_APP");
+        assert_eq!(result.unwrap()["analyzer"]["state"], "installed");
+        assert_eq!(temporary(), 0);
     }
     #[test]
     fn cancelled_analyzer_leaves_nothing() {
