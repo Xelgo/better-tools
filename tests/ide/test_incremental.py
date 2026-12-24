@@ -1513,7 +1513,7 @@ class Incremental(unittest.TestCase):
         update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder)
         self.assertEqual(update.partial[""].files, sorted([DESCRIPTOR, module]))
         original = update.state_file("").read_bytes()
-        self.generation.return_value = "b" * 40
+        self.agent.generations[""] = "b" * 40
         answer = update.load_indexes[""] / "ConfigDumpInfo.xml"
         answer.write_text(self.index.text, "utf8")
         with self.assertRaisesRegex(ValueError, record):
