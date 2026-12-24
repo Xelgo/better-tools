@@ -1,6 +1,7 @@
 """Background verification and scoped source notifications for a single workspace."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from queue import Empty, Queue
 from uuid import uuid4
 
 from process_log import ProcessLog
+from reader_core import SOURCE_WATCH
 from reader_processes import OperationStopped
 from sources import METADATA_DIRS, inventory
 from storage import checked, in_workspace, process_env
@@ -23,6 +25,9 @@ from workspace_mcp import DEFAULT_HASH_THREADS
 
 def watcher_command():
     if sys.platform == "win32":
+        if os.getenv("BT_DISABLE_RUST") != "1" and SOURCE_WATCH.is_file():
+            return [str(SOURCE_WATCH)]
+        # For sources without a build. Remove it two releases after the Rust program, see #116.
         return [sys.executable, "-I", "-S", "-X", "utf8", str(Path(__file__).with_name("windows_source_watch.py"))]
     node = shutil.which("node")
     if node:
