@@ -138,6 +138,7 @@ window.dcsEditor = (() => {
           window.historyStep(e.shiftKey || e.code === "KeyY");
         }
       }, true);
+      frame.contentDocument.addEventListener("keyup", ideSettings.released, true);
       draw(t);
     };
     // Содержимое макета передаётся парсеру как строка и никогда не вставляется в HTML.
