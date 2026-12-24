@@ -27,8 +27,9 @@ def buttons(question):
 
 class Questions(Browser):
     def question(self, page, title):
-        found = page.get_by_role("dialog", name=title)
-        expect(found).to_be_visible()
+        # The window below may carry the same name as its question.
+        found = page.locator("dialog.question")
+        expect(found.locator("strong")).to_have_text(title)
         return found
 
     def answer(self, question, name):
@@ -146,7 +147,8 @@ class Questions(Browser):
             page.evaluate("() => debugTools.started({types: [], users: [], errors: false, texts: [], points: []})")
             status = page.locator("#dbgStatus")
             expect(status).to_contain_text("Первая")
-            page.locator("#dbgTerminate").click()
+            page.click("#dbgMenuButton")
+            page.click("#dbgTerminate")
             found = self.question(page, "Завершение отладки")
             expect(found.get_by_role("button", name="Отмена")).to_be_focused()
             # Another session started while the question was open.
@@ -157,7 +159,8 @@ class Questions(Browser):
                 with page.expect_response("**/api/debug"):
                     pass
             self.assertNotIn("terminate", sent)
-            page.locator("#dbgTerminate").click()
+            page.click("#dbgMenuButton")
+            page.click("#dbgTerminate")
             found = self.question(page, "Завершение отладки")
             with page.expect_request(lambda r: r.url.endswith("/api/debug") and r.post_data_json["op"] == "terminate"):
                 self.answer(found, "Завершить")
@@ -212,6 +215,7 @@ class Questions(Browser):
         write(self.root, "Ext/SessionModule.bsl", "// сеанс")
         git("add", "Ext/SessionModule.bsl")
         with self.session() as page:
+            page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
             page.click("#perspective button[value=git]")
             page.fill("#gitMessage", "второй")
             page.click("#gitCommit")
