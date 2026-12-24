@@ -349,6 +349,20 @@ def added_object_files(names, local, incoming):
     return owners
 
 
+def writable(dump, source, rel, left, right, rules):
+    """Files of an object or a command that the project does not have yet follow the incoming descriptor."""
+    if left is None and (base := rel.rpartition("/Ext/")[0]):
+        path = Path(base)
+        command = path.parent.name == "Commands"
+        owner = (path.parent.parent if command else path).as_posix() + ".xml"
+        # A command is described inside its object, so a new one also needs a writable object in the project.
+        if not dump.path(owner).exists() or (
+                command and not dump.owner_id(rel) and dump.permission(owner, support=rules)[0]):
+            uid = source.owner_id(rel)
+            return bool(uid and rules.mode(uid))
+    return bool(dump.permission(rel, left if left is not None else right, rules)[0])
+
+
 def valid_added_owner(rel, raw):
     obj = xml(raw)
     kind = {"CommonModules": "CommonModule", "CommonForms": "CommonForm", "Forms": "Form"}[Path(rel).parent.name]
@@ -432,6 +446,7 @@ class Comparison:
         if ext != other_ext or ext != (project["kind"] == "extension"):
             raise ValueError("Вид исходников не совпадает с видом проекта")
         dump = Dump(root)
+        source = Dump(other)
         rules = dump.support
         replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
                             and not (other / RULES).exists()
@@ -508,10 +523,8 @@ class Comparison:
             if invalid_owner:
                 locked = True
             if rules.rules and (is_xml or is_bsl):
-                # 新对象的描述文件尚未写入本地。仅同组新增文件继承已校验的描述文件权限，
-                # 已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
-                if not owner or owner == rel:
-                    locked |= not dump.permission(rel, left if left is not None else right, rules)[0]
+                # 新对象的描述文件尚未写入本地，已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
+                locked |= not writable(dump, source, rel, left, right, rules)
                 if is_xml and (left is None or right is None):
                     locked |= has_lock(ET.fromstring(left or right), rules)
             kind = "add" if left is None else "remove" if right is None else "edit"
