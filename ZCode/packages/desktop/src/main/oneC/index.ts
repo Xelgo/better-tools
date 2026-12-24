@@ -124,8 +124,19 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   const script = join(app.getAppPath(), "one-c", "app.py");
   const reader = spawn(
-    process.platform === "win32" ? "py" : "python3",
-    ["-I", "-X", "utf8", script, "--electron-bsl", folder],
+    process.platform === "win32" ? "py" : process.env.ONEC_PYTHON || "python3",
+    [
+      "-I",
+      "-X",
+      "utf8",
+      // New files inside a macOS application would break its signature.
+      ...(process.platform === "darwin"
+        ? ["-X", `pycache_prefix=${join(app.getPath("userData"), "python")}`]
+        : []),
+      script,
+      "--electron-bsl",
+      folder,
+    ],
     {
       windowsHide: true,
       stdio: ["pipe", "pipe", "ignore"],
