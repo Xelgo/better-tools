@@ -38,6 +38,8 @@ import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
 import attribute_removal
+import breakpoints
+import debug_agent
 import object_removal
 import module_methods
 import object_check
@@ -146,47 +148,6 @@ def write_pins(workspace, records):
     pins = [pin for pin in map(pin_record, records) if valid_pin(pin["path"], workspace)]
     write_json(workspace.file.with_name("tabs.json"), pins)
     return {"count": len(pins)}
-
-
-MAX_BREAKPOINTS = 2000
-
-
-def breakpoint_record(entry):
-    """The line belongs to the saved text. The code finds it again after a change outside the IDE."""
-    if not isinstance(entry, dict):
-        raise ValueError("Недопустимая точка останова")
-    rel = pin_record({"path": entry.get("path"), "mode": "bsl"})["path"]
-    line, base = entry.get("line"), entry.get("base")
-    if (not rel.endswith(".bsl") or type(line) is not int or line < 1 or type(entry.get("enabled")) is not bool
-            or not all(isinstance(entry.get(key), str) for key in ("condition", "code"))
-            or base is not None and (type(base) is not int or base < 0)):
-        raise ValueError("Недопустимая точка останова")
-    record = {key: entry[key] for key in ("path", "line", "condition", "enabled", "code")}
-    return record if base is None else dict(record, base=base)
-
-
-def read_breakpoints(workspace):
-    """Points of an absent module are returned too: the page keeps them and stores them back."""
-    file = checked(workspace.file.with_name("breakpoints.json"))
-    try:
-        records = json.loads(file.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError, RecursionError):
-        return []
-    points = []
-    for entry in records[:MAX_BREAKPOINTS] if isinstance(records, list) else []:
-        try:
-            points.append(breakpoint_record(entry))
-        except ValueError:
-            continue
-    return points
-
-
-def write_breakpoints(workspace, records):
-    if not isinstance(records, list) or len(records) > MAX_BREAKPOINTS:
-        raise ValueError("Недопустимый список точек останова")
-    points = [breakpoint_record(entry) for entry in records]
-    write_json(workspace.file.with_name("breakpoints.json"), points)
-    return {"count": len(points)}
 
 
 def validate_layout(data, nested=False):
@@ -639,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/pins':
             return read_pins(workspace)
         if path=='/api/breakpoints':
-            return read_breakpoints(workspace)
+            return breakpoints.load(workspace)
         if path=='/api/ide-settings':
             return ide_settings.load(workspace)
         if path=='/api/layout':
@@ -739,6 +700,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/debug':
+                if body.get('op') == 'agent':
+                    self.reply(debug_agent.request(workspace, body))
+                    return
+                revision = len(workspace.point_edits)
+                if body.get('op') == 'points' and body.get('revision', revision) != revision:
+                    # The page sends its points again with the change of the agent it has not seen.
+                    body['op'] = 'state'
                 session = workspace.platform.debug_session
                 if not session or session.done.is_set():
                     if body.get('op') != 'state':
@@ -831,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/pins':
                     payload=write_pins(workspace,body.get('pins'))
                 elif self.path == '/api/breakpoints':
-                    payload = write_breakpoints(workspace, body.get('points'))
+                    payload = breakpoints.write(workspace, body.get('points'), body.get('revision'))
                 elif self.path == '/api/ide-settings':
                     payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/layout':
@@ -912,6 +880,9 @@ class Handler(BaseHTTPRequestHandler):
                     changes = guard.changes(after, token) if guard else dict(
                         polling=True, revision=0, token='', paths=[], roots=[])
                     bases = self.server.workspace.base_status
+                    seen = params.get('points', [''])[0]
+                    if seen.isdecimal():
+                        changes = dict(changes, points=breakpoints.news(self.server.workspace, int(seen)))
                     self.reply(dict(changes, platformRunning=self.server.workspace.busy(),
                                     baseStatus=bases.revision if bases else 0))
                     return

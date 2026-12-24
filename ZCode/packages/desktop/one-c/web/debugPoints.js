@@ -234,6 +234,36 @@ window.createDebugPoints = ({ changed, save }) => {
     persist();
   }
 
+  /** Put a point of the saved text on its line in the editor. The page may still have the text before the last save. */
+  function place(p) {
+    const text = texts.get(p.path);
+    if (text === undefined) return p;
+    const lines = split(text), model = modules.get(p.path)?.model;
+    let line = lines[p.line - 1]?.trim() === p.code ? p.line : nearest(lines, p.line, p.code);
+    if (line && model) line = locate(lines, model.getLinesContent(), line);
+    p.lost = !line || live(p.path).some((other) => other.line === line);
+    if (!p.lost) p.line = line;
+    return p;
+  }
+
+  /** An agent has changed points by the lines of the saved texts. */
+  async function merge(edits) {
+    const added = new Set();
+    for (const { path, line, code, condition, enabled, remove: removed } of edits) {
+      const found = storedAll().filter(([p, at]) => p.path === path && at === line).map(([p]) => p);
+      const same = found.filter((p) => !p.lost);
+      if (removed) for (const p of found) remove(points.indexOf(p));
+      else if (same.length) for (const p of same) Object.assign(p, { condition, enabled });
+      else {
+        points.push(place({ path, line, code, condition, enabled }));
+        added.add(path);
+      }
+    }
+    await sourcesChanged((path) => added.has(path));
+    update();
+    changed();
+  }
+
   function load(rows) {
     points.push(...rows);
     lastSaved = JSON.stringify(rows);
@@ -304,6 +334,6 @@ window.createDebugPoints = ({ changed, save }) => {
     return locate(split(text), model.getLinesContent(), line) || Math.min(line, model.getLineCount());
   }
 
-  return { points, available, attach, saved, update, remove, sourcesChanged, load, begin, resume, end, baseLine, wire,
+  return { points, available, attach, saved, update, remove, sourcesChanged, merge, load, begin, resume, end, baseLine, wire,
     shown, texts: () => new Map(texts) };
 };

@@ -62,6 +62,7 @@ window.debugTools = (() => {
     loaded, // Without the stored points nothing may overwrite them.
     ready,
     sent,
+    seen, // The last change of the points by an agent that this page has.
     updating = new Map();
   let decorations,
     message = "",
@@ -336,16 +337,28 @@ window.debugTools = (() => {
   }
 
   function savePoints(rows) {
+    const revision = seen;
     saving = saving
       .then(async () => {
         const response = await fetch("/api/breakpoints", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
-          body: JSON.stringify({ points: rows }),
+          body: JSON.stringify({ points: rows, revision }),
         });
-        if (!response.ok) throw Error((await response.json()).error);
+        const result = await response.json();
+        if (!response.ok) throw Error(result.error);
+        syncPoints(result);
       })
       .catch((error) => status("Точки останова не сохранены · " + error.message, true));
+  }
+
+  /** An agent works with the same points through the reader. */
+  function syncPoints({ revision, edits } = {}) {
+    const count = revision - seen;
+    if (!(count > 0)) return;
+    seen = revision;
+    sent = "";
+    tracker.merge(edits.slice(-count)).catch(fail);
   }
 
   function wirePoints() {
@@ -359,7 +372,7 @@ window.debugTools = (() => {
       text = JSON.stringify(wire);
     if (text === sent) return;
     sent = text;
-    send("points", { points: wire }).catch(() => (sent = ""));
+    send("points", { points: wire, revision: seen }).catch(() => (sent = ""));
   }
 
   function pointsChanged() {
@@ -633,7 +646,8 @@ window.debugTools = (() => {
 
   function init(saved) {
     loaded = !!saved;
-    void tracker.load(saved || []).then(() => {
+    seen = saved?.revision;
+    void tracker.load(saved?.points || []).then(() => {
       ready = true;
       if (loaded) sendPoints();
     });
@@ -716,6 +730,7 @@ window.debugTools = (() => {
   return {
     init, launchDialog, quickOptions, started, startOrContinue, editorCommand, basesUpdated,
     attach: tracker.attach, saved: tracker.saved, sourcesChanged: tracker.sourcesChanged,
+    syncPoints, pointsSeen: () => seen ?? "",
     connected: () => !!state.session,
     editorFocused: () => active?.mode === "bsl" && editor.hasTextFocus(),
   };

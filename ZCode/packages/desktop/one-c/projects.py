@@ -158,6 +158,7 @@ class Workspace:
                                  on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
                                  before_update=self.stop_debug_clients, on_finish=self.bases_changed)
         self.parallel = []
+        self.point_edits = []  # Changes of breakpoints by agents, the page takes them from here.
         self.sources = None
         self.base_status = None
 
