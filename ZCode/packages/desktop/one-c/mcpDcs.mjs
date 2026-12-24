@@ -144,6 +144,18 @@ const ONLY = {
   DataSetFieldNestedDataSet: ["dataPath", "field", "title"],
   StructureItemNestedObject: ["userSetting"],
 };
+// The order in which 1C writes a link. The core has another one.
+const LINK = [
+  "sourceDataSet",
+  "destinationDataSet",
+  "sourceExpression",
+  "destinationExpression",
+  "parameter",
+  "parameterListAllowed",
+  "linkConditionExpression",
+  "startExpression",
+  "required",
+];
 const VIEW_MODES = ["Auto", "Normal", "QuickAccess", "Inaccessible"];
 const USER_SETTING = ["viewMode", "userSettingID", "userSettingPresentation"];
 const AREAS = [
@@ -267,6 +279,13 @@ function parameterRows(entry, prop) {
 }
 const parameters = (prop) => (entry) => parameterRows(entry, prop)?.map(({ result }) => result);
 const isComparison = (el) => kindOf(el) === "FilterItemComparison";
+/** 1C leaves out QuickAccess of a filter item. For other elements the default is not known, so it is not named. */
+function userSetting({ el }, { model, id }) {
+  const setting = core().userSettingOf(model, id);
+  if (!setting) return undefined;
+  const viewMode = child(el, "viewMode")?.textContent ?? (isComparison(el) ? "QuickAccess" : undefined);
+  return { include: setting.include, ...(viewMode && { viewMode }), presentation: setting.presentation };
+}
 /** Properties that the core reads or writes with losses are read here from the elements. */
 const COMPLEX = {
   name: ({ kind, el }) => (kind === "set" ? child(el, "name")?.textContent : undefined),
@@ -294,7 +313,9 @@ const COMPLEX = {
   appearance: (_, entry) => parameters("appearance")(entry),
   inputParameters: (_, entry) => parameters("inputParameters")(entry),
   outputParameters: (_, entry) => parameters("outputParameters")(entry),
-  userSetting: (_, { model, id }) => core().userSettingOf(model, id) ?? undefined,
+  userSetting,
+  // The core takes a missing element for false, and 1C for true.
+  required: ({ kind, el }) => (kind === "link" ? child(el, "required")?.textContent.trim() !== "false" : undefined),
   fields: ({ el, list }) =>
     list === "appearance"
       ? childrenOf(child(el, "selection"), "item").map((c) => row(c, ["field"], { field: child(c, "field")?.textContent ?? "" }))
@@ -340,6 +361,7 @@ function brief(entry) {
     if (shown === null || shown === "" || shown?.length === 0 || shown === DEFAULT_TRUE.includes(key)) continue;
     result[key] = shown;
   }
+  if (item.required !== undefined) result.required = valueOf(entry, "required");
   if (Array.isArray(item.fields)) result.fields = item.fields.length;
   if (item.query) result.queryLength = item.query.text.length;
   for (const key of LISTS) if (Array.isArray(item[key]) && item[key].length) result[key] = item[key].length;
@@ -552,6 +574,25 @@ function parameterEdit(schema, entry, prop, value) {
   return core().schemaEdit(model, { op: "parameters", id: holder(id, prop), list: prop, rows: rows.map(({ source }) => source) });
 }
 
+/** The edit for a property of a link that the core would remove, or put in another place than 1C does. */
+function linkEdit(schema, { el }, prop, value) {
+  const old = child(el, prop);
+  if (prop === "parameterListAllowed" && value && !child(el, "parameter")?.textContent.trim())
+    throw Error("Сначала задайте parameter: без него 1С не сохранит parameterListAllowed.");
+  if (prop === "required" ? value : typeof value === "string" && !value.trim()) {
+    const gone = [old, prop === "parameter" && child(el, "parameterListAllowed")].filter(Boolean);
+    return gone.length ? together(schema, gone.map((c) => erase(schema, c))) : null;
+  }
+  const tag = el.tagName.replace(/[^:]+$/, prop),
+    rows = [[0, `<${tag}>${escaped(String(value))}</${tag}>`]];
+  if (old) return replace(schema, old, rows);
+  const { pos, eol } = schema.root.source,
+    earlier = LINK.slice(0, LINK.indexOf(prop));
+  const { start, close } = pos.rec(el.children.filter((c) => earlier.includes(c.localName)).at(-1) ?? el.children[0]);
+  const indent = indentAt(schema.source, start);
+  return { start: close, end: close, text: eol + indent + join(rows, indent, eol) };
+}
+
 /** The edit for a new value of one property. */
 function setter(schema, entry, prop, value) {
   const { id, model } = entry,
@@ -664,9 +705,15 @@ function setter(schema, entry, prop, value) {
     }
     case "userSetting": {
       const next = only(value, ["include", "viewMode", "presentation"], prop);
-      if (next.viewMode !== undefined && !VIEW_MODES.includes(next.viewMode))
-        throw Error("viewMode: " + VIEW_MODES.join(", ") + ".");
-      return edit("userSetting", { data: { ...now, ...next } });
+      const written = child(el, "viewMode")?.textContent,
+        mode = next.viewMode === now.viewMode ? written : (next.viewMode ?? written);
+      if (mode !== undefined && !VIEW_MODES.includes(mode)) throw Error("viewMode: " + VIEW_MODES.join(", ") + ".");
+      // The core leaves out Auto as a default, but 1C has another one. So the core writes a different word in its place.
+      const spare = written === "Normal" ? "Inaccessible" : "Normal";
+      const result = edit("userSetting", { data: { ...now, ...next, viewMode: mode === "Auto" ? spare : (mode ?? "Auto") } });
+      return mode === "Auto" && result?.text
+        ? { ...result, text: result.text.replace(`viewMode>${spare}<`, "viewMode>Auto<") }
+        : result;
     }
   }
   if (list === "appearance" && ["fields", "conditions", "areas", "presentation"].includes(prop)) {
@@ -698,6 +745,9 @@ function setter(schema, entry, prop, value) {
   if (typeof value !== typeof now)
     throw Error(`${prop}: нужно ${typeof now === "boolean" ? "true или false" : "строковое значение"}.`);
   if (field) return edit("userField", { data: { ...field, [prop]: value } });
+  const own = kind === "link" && LINK.indexOf(prop) >= LINK.indexOf("parameter");
+  // The core keeps the tag of a text that stays.
+  if (own && !(typeof value === "string" && value.trim() && child(el, prop))) return linkEdit(schema, { el }, prop, value);
   return prop === "name" && kind === "set" ? edit("renameSet", { name: value }) : edit("set", { prop, value });
 }
 const string = (value, prop) => {
@@ -792,7 +842,12 @@ const OWN = {
   restrict: ["useRestriction"],
   attrRestrict: ["attributeUseRestriction"],
 };
-const FOLLOW = { type: ["value"], detail: ["detailExpressionPresentation"], total: ["totalExpressionPresentation"] };
+const FOLLOW = {
+  type: ["value"],
+  parameter: ["parameterListAllowed"],
+  detail: ["detailExpressionPresentation"],
+  total: ["totalExpressionPresentation"],
+};
 const besides = (name) => Error(`Правка потеряла бы или изменила бы ${name} рядом. Измените это место в Конфигураторе.`);
 
 /** Everything outside the property has to stay. Returns the names of the other places that changed with it. */

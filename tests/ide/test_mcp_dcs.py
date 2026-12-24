@@ -650,6 +650,66 @@ class McpDcs(unittest.TestCase):
         self.refused("рядом", dict(op="set", id="field:Продажи:Сумма", prop="role", value=dict(required=True)))
         self.refused("рядом", dict(op="set", id="variant:0/s|appearance:0", prop="presentation", value="Красный"))
 
+    def test_link(self):
+        """1C takes a missing "required" for true, writes the link in its own order and drops a list without a parameter."""
+        self.serve()
+        last = "<destinationExpression>Товар</destinationExpression>"
+
+        def link(*rows):
+            return TEXT.replace(last, "\n\t\t".join([last, *rows]))
+
+        def change(prop, value):
+            return dict(op="set", id="link:0", prop=prop, value=value)
+
+        def required():
+            answer = self.read(id="link:0")
+            row = next(row for row in self.read()["items"] if row["id"] == "link:0")
+            self.assertEqual(answer["item"]["required"], answer["props"]["required"])
+            self.assertEqual(row["required"], answer["props"]["required"])
+            return row["required"]
+
+        self.assertEqual(TEXT.count(last), 1)
+        self.assertIs(required(), True)
+        self.assertFalse(self.edit(change("required", True))["changed"])
+        self.refused("Сначала задайте parameter", change("parameterListAllowed", True))
+        self.edit(change("required", False))
+        optional = "<required>false</required>"
+        self.assertEqual(self.file.read_bytes(), packed(link(optional)))
+        self.assertIs(required(), False)
+        self.edit(change("startExpression", '"А"'), change("linkConditionExpression", "1 < 2"),
+                  change("parameter", "Период"), change("parameterListAllowed", True))
+        rest = ["<linkConditionExpression>1 &lt; 2</linkConditionExpression>", '<startExpression>"А"</startExpression>', optional]
+        parameter, many = "<parameter>Период</parameter>", "<parameterListAllowed>true</parameterListAllowed>"
+        self.assertEqual(self.file.read_bytes(), packed(link(parameter, many, *rest)))
+        self.edit(change("parameterListAllowed", False))
+        self.assertEqual(self.file.read_bytes(), packed(link(parameter, many.replace("true", "false"), *rest)))
+        answer = self.edit(change("parameter", ""), change("required", True))
+        self.assertEqual(answer["also"], [dict(operation=1, elements=["parameterListAllowed"])])
+        self.assertEqual(self.file.read_bytes(), packed(link(*rest[:2])))
+        self.file.write_bytes(packed(link("<required>true</required>")))
+        self.assertIs(required(), True)
+        self.edit(change("required", False))
+        self.assertEqual(self.file.read_bytes(), packed(link(optional)))
+
+    def test_view_mode(self):
+        """Without the element 1C takes a filter item for QuickAccess, not for Auto."""
+        self.serve()
+        node = "variant:0/s"
+        self.edit(dict(op="add", what="filter", id=node + "|filter", value=dict(field="Сумма", value=1)))
+        text = self.file.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+        right = '<dcsset:right xsi:type="xs:decimal">1</dcsset:right>'
+        auto = "\n\t\t\t\t\t<dcsset:viewMode>Auto</dcsset:viewMode>"
+        change = dict(op="set", id=node + "|filter:0", prop="userSetting")
+        self.assertEqual(self.read(id=node + "|filter:0")["props"]["userSetting"]["viewMode"], "QuickAccess")
+        self.assertNotIn("viewMode", self.read(id=node + "|selection")["props"]["userSetting"])
+        self.assertFalse(self.edit(change | dict(value=dict(viewMode="QuickAccess")))["changed"])
+        self.check(text, right, right + auto, change | dict(value=dict(viewMode="Auto")))
+        self.edit(change | dict(value=dict(presentation="Сумма")))
+        self.assertIn(auto.strip(), self.file.read_bytes().decode("utf-8-sig"))
+        self.edit(change | dict(value=dict(viewMode="Normal")), change | dict(value=dict(viewMode="Auto")),
+                  dict(op="set", id=node + "|selection", prop="userSetting", value=dict(viewMode="Auto")))
+        self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count(auto.strip()), 2)
+
     def test_query_syntax(self):
         self.serve()
         answer = self.edit(dict(op="set", id="set:Продажи", prop="query", value="ВЫБРАТЬ\n(П.Товар КАК Товар ИЗ"))
