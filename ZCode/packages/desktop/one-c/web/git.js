@@ -227,7 +227,15 @@ window.gitTools = (() => {
 
   async function mutate(op, data = {}, question, onSuccess) {
     if (!snapshot || writing) return;
-    if (question && !confirm(question + "\n" + snapshot.summary.repoRoot)) return;
+    if (question) {
+      const { repoRoot, branchName } = snapshot.summary;
+      const asked = project;
+      if (!await ask(question.text + "\n" + repoRoot, question)) return;
+      // The panel was refreshed while the question was open: it may name another repository or branch.
+      if (project !== asked || !snapshot || writing || snapshot.summary.repoRoot !== repoRoot ||
+          snapshot.summary.branchName !== branchName)
+        return message("Состояние Git изменилось. Повторите операцию.", true);
+    }
     const modifiesFiles = ![
       "stage",
       "stageProject",
@@ -319,7 +327,8 @@ window.gitTools = (() => {
       URL.revokeObjectURL(link.href);
       return;
     }
-    if (op === "ignore") return mutate(op, { path: path() }, title + " «" + path() + "»?");
+    if (op === "ignore")
+      return mutate(op, { path: path() }, { text: title + " «" + path() + "»?", title: "Git", yes: "Добавить" });
     let fields = "";
     if (["fetch", "pull"].includes(op) && !remotes.length)
       return message("Сначала добавьте удалённый репозиторий.", true);
@@ -346,7 +355,15 @@ window.gitTools = (() => {
       if (op === "reset")
         fields +=
           "<p>Ветка переместится на выбранный коммит. Индекс будет сброшен, рабочие файлы сохранятся.</p>";
-    } else return mutate(op, {}, title + " · " + summary.branchName + "?");
+    } else {
+      const [yes, danger] = {
+        stash: ["Спрятать"],
+        mergeAbort: ["Прервать слияние", true],
+        rebaseContinue: ["Продолжить"],
+        rebaseAbort: ["Прервать перебазирование", true],
+      }[op] || ["Выполнить"];
+      return mutate(op, {}, { text: title + " · " + summary.branchName + "?", title: "Git", yes, danger });
+    }
     projects.modal(
       title,
       "<p>" + esc(summary.repoRoot) + "</p>" + fields,
@@ -406,7 +423,11 @@ window.gitTools = (() => {
   }
 
   function stageProject() {
-    return indexPanel.stageProject("Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.");
+    return indexPanel.stageProject({
+      text: "Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.",
+      title: "Добавление в индекс",
+      yes: "Добавить",
+    });
   }
 
   async function commands(p) {
@@ -453,7 +474,9 @@ window.gitTools = (() => {
   $("gitBranch").onchange = (e) => {
     const branch = e.target.value;
     render();
-    if (branch) void mutate("switch", { branch }, "Переключить репозиторий на ветку «" + branch + "»?");
+    if (branch) void mutate("switch", { branch }, {
+      text: "Переключить репозиторий на ветку «" + branch + "»?", title: "Переключение ветки", yes: "Переключить",
+    });
   };
   $("gitCreate").onclick = () => action("create", "Создать ветку и переключиться");
   $("gitAction").onchange = (e) => {
@@ -487,22 +510,28 @@ window.gitTools = (() => {
     mutate(
       "restore",
       { path: path(), ref: ref() },
-      "Заменить «" +
-        path() +
-        "» версией " +
-        ref() +
-        "? Несохранённые в Git изменения файла будут потеряны.",
+      {
+        text: "Заменить «" + path() + "» версией " + ref() + "? Несохранённые в Git изменения файла будут потеряны.",
+        title: "Восстановление файла",
+        yes: "Заменить",
+        danger: true,
+      },
     );
-  $("gitOurs").onclick = () =>
-    mutate("ours", { path: path() }, "Заменить «" + path() + "» нашей версией (ours)?");
-  $("gitTheirs").onclick = () =>
-    mutate("theirs", { path: path() }, "Заменить «" + path() + "» другой версией (theirs)?");
+  const takeSide = (op, side) => mutate(op, { path: path() }, {
+    text: "Заменить «" + path() + "» " + side + "?", title: "Разрешение конфликта", yes: "Заменить", danger: true,
+  });
+  $("gitOurs").onclick = () => takeSide("ours", "нашей версией (ours)");
+  $("gitTheirs").onclick = () => takeSide("theirs", "другой версией (theirs)");
   $("gitPushHead").onclick = () => action("push").catch((error) => message(error.message, true));
   $("gitCommit").onclick = () =>
     mutate(
       "commit",
       { message: $("gitMessage").value },
-      "Зафиксировать содержимое индекса в ветке «" + snapshot.summary.branchName + "»?",
+      {
+        text: "Зафиксировать содержимое индекса в ветке «" + snapshot.summary.branchName + "»?",
+        title: "Коммит",
+        yes: "Зафиксировать",
+      },
     );
   return { open, select, commands, showComparison };
 })();

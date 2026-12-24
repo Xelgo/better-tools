@@ -16,6 +16,7 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "starter"))
 import electron
 import macos
+import windows
 from packages import VERSION, SYSTEM, TARGET, executable, product, resources
 from native import build_native
 
@@ -98,9 +99,13 @@ def build(kind, version, output):
         else:
             with tempfile.TemporaryDirectory(dir=output.resolve()) as build_workspace:
                 subprocess.run([sys.executable, "-B", BASE / "ide-core/build.py", build_workspace,
-                                "--install", (root / resources(kind) / "one-c/native").resolve()], check=True)
+                                "--install", (root / resources(kind) / "one-c/native").resolve()],
+                               env=dict(os.environ, BT_VERSION=version), check=True)
             if SYSTEM == "win":
                 subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", "--prepare"], check=True)
+                exe = root / executable(kind)
+                shutil.copyfile(RUNTIME / "better tools.exe", exe)
+                windows.describe(exe, version)
             elif SYSTEM == "mac":
                 macos.sign(root / f"{product(kind)}.app")
         shutil.copytree(BASE / "licenses", root / "licenses")
@@ -115,11 +120,12 @@ def build(kind, version, output):
                     pack(package, file, file.relative_to(root))
             for file in (sorted(RUNTIME.rglob("*")) if kind == "ide" and SYSTEM == "win" else []):
                 rel = file.relative_to(RUNTIME)
-                if not file.is_file() or rel.as_posix() in ("resources/default_app.asar", "electron.exe"):
+                if not file.is_file() or rel.as_posix() in ("resources/default_app.asar", "electron.exe",
+                                                              "better tools.exe"):
                     continue
                 if len(rel.parts) > 1 and rel.parts[0] != "locales":
                     continue
-                package.write(file, executable(kind) if file.name == "better tools.exe" else rel)
+                package.write(file, rel)
         archive.replace(target)
     with target.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()

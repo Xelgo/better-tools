@@ -279,8 +279,8 @@ def exercise(base):
             row.locator("button").first.click()
             page.wait_for_selector("#mergeDiff .monaco-diff-editor")
             row.locator("input").check()
-            page.on("dialog", lambda d: d.accept())
             page.click("#mergeApply")
+            page.click("dialog.question .yes")
             page.wait_for_selector("#mergeDialog", state="hidden")
             assert (root / module).read_text() == "// Версия из Git" and ">2<" in cfg.read_text()
             page.wait_for_selector(".projectRow")
@@ -348,6 +348,7 @@ def exercise(base):
             page.click("#moduleCancel")
             page.locator(".mergeRow.leaf").filter(has_text="Версия").locator("input").check()
             page.click("#mergeApply")
+            page.click("dialog.question .yes")
             page.wait_for_selector("#mergeDialog", state="hidden")
             assert (root / module).read_bytes() == target.replace("\n", "\r\n").encode("utf-8-sig")
             assert (other / module).read_bytes() == incoming.encode()
@@ -406,6 +407,7 @@ def exercise(base):
             expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 0")
             content.locator("input").check()
             page.click("#mergeApply")
+            page.click("dialog.question .yes")
             page.wait_for_selector("#mergeDialog", state="hidden")
             for path in ("Documents/Заказ/Forms/Дополнение.xml",
                          "Documents/Заказ/Forms/Дополнение/Ext/Form.xml",
