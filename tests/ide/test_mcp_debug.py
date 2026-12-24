@@ -713,6 +713,11 @@ class Window(Debugger):
         first.keyboard.press("Enter")
         first.click("#save")
         self.wait_rows(second, (4, "А = 1", False), (8, "", True))
+        for page in (first, second):
+            self.both(page, (4, "А = 1", False), (8, "", True))
+        # The window with the old text has not sent the old line back.
+        lines = [entry["point"]["line"] for entry in self.ws.point_log if entry["point"]["condition"]]
+        self.assertEqual(lines, sorted(lines))
         self.field(second, 8, "remove").click()
         for page in (first, second):
             self.both(page, (4, "А = 1", False))
@@ -746,6 +751,24 @@ class Window(Debugger):
         self.field(page, 7).fill("Б = 1")
         page.evaluate("document.activeElement.blur()")
         self.both(page, (3, "", True), (7, "Б = 1", True))
+
+    def test_a_change_that_is_not_saved_yet_outlives_the_removal(self):
+        self.ws.start_guard()
+        page = self.page()
+        self.points("set", 3)
+        self.points("set", 7)
+        self.both(page, (3, "", True), (7, "", True))
+        page.evaluate("panelDock.show('dbgPoints')")
+        page.route("**/api/breakpoints", lambda route: route.fulfill(status=500, json={"error": "Проба"}))
+        self.field(page, 3).fill("А = 1")
+        self.field(page, 3).press("Enter")
+        expect(page.locator("#status")).to_contain_text("не сохранены")
+        self.points("remove", 3)
+        self.points("remove", 7)
+        self.wait_seen(page)
+        page.unroute("**/api/breakpoints")
+        self.field(page, 3, "enable").click()
+        self.both(page, (3, "А = 1", False))
 
     def wait_seen(self, page):
         page.wait_for_function("count => debugTools.pointsSeen() >= count", arg=len(self.ws.point_log))
