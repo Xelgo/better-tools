@@ -144,7 +144,7 @@ const ONLY = {
   DataSetFieldNestedDataSet: ["dataPath", "field", "title"],
   StructureItemNestedObject: ["userSetting"],
 };
-// The order in which 1C writes a link. The core has another one.
+// The order in which 1C writes a link.
 const LINK = [
   "sourceDataSet",
   "destinationDataSet",
@@ -279,12 +279,12 @@ function parameterRows(entry, prop) {
 }
 const parameters = (prop) => (entry) => parameterRows(entry, prop)?.map(({ result }) => result);
 const isComparison = (el) => kindOf(el) === "FilterItemComparison";
-/** 1C leaves out QuickAccess of a filter item. For other elements the default is not known, so it is not named. */
-function userSetting({ el }, { model, id }) {
+/** Without the element the core names the mode of a comparison only. For the others the default of 1C is not known. */
+function userSetting(_, { model, id }) {
   const setting = core().userSettingOf(model, id);
   if (!setting) return undefined;
-  const viewMode = child(el, "viewMode")?.textContent ?? (isComparison(el) ? "QuickAccess" : undefined);
-  return { include: setting.include, ...(viewMode && { viewMode }), presentation: setting.presentation };
+  const { include, viewMode, presentation } = setting;
+  return { include, ...(viewMode && { viewMode }), presentation };
 }
 /** Properties that the core reads or writes with losses are read here from the elements. */
 const COMPLEX = {
@@ -314,8 +314,6 @@ const COMPLEX = {
   inputParameters: (_, entry) => parameters("inputParameters")(entry),
   outputParameters: (_, entry) => parameters("outputParameters")(entry),
   userSetting,
-  // The core takes a missing element for false, and 1C for true.
-  required: ({ kind, el }) => (kind === "link" ? child(el, "required")?.textContent.trim() !== "false" : undefined),
   fields: ({ el, list }) =>
     list === "appearance"
       ? childrenOf(child(el, "selection"), "item").map((c) => row(c, ["field"], { field: child(c, "field")?.textContent ?? "" }))
@@ -574,7 +572,7 @@ function parameterEdit(schema, entry, prop, value) {
   return core().schemaEdit(model, { op: "parameters", id: holder(id, prop), list: prop, rows: rows.map(({ source }) => source) });
 }
 
-/** The edit for a property of a link that the core would remove, or put in another place than 1C does. */
+/** The edit for a property of a link. The list of parameters goes away with its parameter. */
 function linkEdit(schema, { el }, prop, value) {
   const old = child(el, prop);
   if (prop === "parameterListAllowed" && value && !child(el, "parameter")?.textContent.trim())
@@ -704,16 +702,10 @@ function setter(schema, entry, prop, value) {
       return edit("role", { role: { ...now, ...only(value, ROLE, prop) } });
     }
     case "userSetting": {
-      const next = only(value, ["include", "viewMode", "presentation"], prop);
-      const written = child(el, "viewMode")?.textContent,
-        mode = next.viewMode === now.viewMode ? written : (next.viewMode ?? written);
-      if (mode !== undefined && !VIEW_MODES.includes(mode)) throw Error("viewMode: " + VIEW_MODES.join(", ") + ".");
-      // The core leaves out Auto as a default, but 1C has another one. So the core writes a different word in its place.
-      const spare = written === "Normal" ? "Inaccessible" : "Normal";
-      const result = edit("userSetting", { data: { ...now, ...next, viewMode: mode === "Auto" ? spare : (mode ?? "Auto") } });
-      return mode === "Auto" && result?.text
-        ? { ...result, text: result.text.replace(`viewMode>${spare}<`, "viewMode>Auto<") }
-        : result;
+      const next = { ...now, ...only(value, ["include", "viewMode", "presentation"], prop) };
+      if (next.viewMode !== undefined && !VIEW_MODES.includes(next.viewMode))
+        throw Error("viewMode: " + VIEW_MODES.join(", ") + ".");
+      return edit("userSetting", { data: next });
     }
   }
   if (list === "appearance" && ["fields", "conditions", "areas", "presentation"].includes(prop)) {
