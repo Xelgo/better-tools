@@ -222,6 +222,21 @@ class BaseStatusTest(unittest.TestCase):
         self.check(ws, key)
         self.assertEqual(self.wait(ws, key, "unknown")["groups"][0]["problem"], "missing")
 
+    def test_older_snapshots_of_two_versions(self):
+        ws, key = self.pair(self.outside)
+        update = self.synchronize(ws, key)
+        own = update.state_file("")
+        shared = own.with_name(sha256(json.dumps([*database_address(update.base), ""]).encode()).hexdigest() + ".json")
+        saved = json.loads(own.read_bytes())
+        legacy = update.legacy_file("")
+        ws.close()
+        move(own, shared)
+        # Самый старый снимок остаётся на диске после переноса и описывает давнюю версию проекта.
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(json.dumps(saved | dict(files=saved["files"] | {MODULE: "0" * 64})), "utf8")
+        ws = self.open(self.outside)
+        self.wait(ws, key, "none")
+
     def test_unreadable_sources(self):
         ws, key = self.pair()
         with patch("source_guard.project_hashes", side_effect=ValueError("test")):

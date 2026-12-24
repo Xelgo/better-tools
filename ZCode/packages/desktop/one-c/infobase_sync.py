@@ -128,12 +128,14 @@ class Update:
     def adopt(self, name, files=None):
         """Older versions kept one snapshot per base. Take it over only if it certainly describes this project."""
         address = database_address(self.base)
-        if (self.snapshot_file(name).is_file()
+        shared = sha256(json.dumps([*address, name.casefold()]).encode()).hexdigest() + ".json"
+        older = [folder / shared for folder in (self.folder, self.previous_folder) if (folder / shared).is_file()]
+        # Адреса других баз могут быть сетевыми. Без общего снимка их не проверять.
+        if (not older or self.state_file(name).is_file() or self.state_file(name, "").is_file()
                 or [a["id"] for a in self.apps if database_address(a["base"]) == address] != [self.app["id"]]):
             return
-        shared = sha256(json.dumps([*address, name.casefold()]).encode()).hexdigest() + ".json"
-        for folder in (self.folder, self.previous_folder):
-            saved = self.read_snapshot(name, folder / shared)
+        for path in older:
+            saved = self.read_snapshot(name, path)
             # Отличие файлов может быть и правкой, и изменением базы, которого проект не видел.
             if saved and saved["files"] == (self.file_hashes(name, None) if files is None else files):
                 saved.pop("index", None)
@@ -269,6 +271,13 @@ class Update:
             try:
                 use_generation = indexes is not None and (after or previous is not None or saved.get("sourceUuid"))
                 generation = generation_id(folder, base, name, activity, label) if use_generation else None
+                if not saved and indexes is self.indexes and self.mode == "auto":
+                    # Снимка нет. Поколение понадобится, только если выгрузка совпадёт с проектом.
+                    try:
+                        generation = generation_id(folder, base, name, activity, label)
+                    except PlatformFailure:
+                        # Доступ к базе и наличие расширения проверит чтение версий.
+                        pass
                 applied = after and name in self.inputs
                 if after and not applied and generation and generation == self.generations.get(name):
                     # 确认合并后，未写入的目标沿用本轮已核验的索引，不能退回磁盘上的旧基线。
@@ -515,7 +524,7 @@ class Update:
             raise ValueError("Во время выгрузки база изменилась. Повторите обновление.")
         return source, None
 
-    def match_unchanged(self, folder, base, scopes, activity):
+    def match_unchanged(self, folder, base, scopes, compared, activity):
         # 仅在比较没有差异时复用已核对的文件，不能在用户确认前自动写入项目。
         if self.mode != "auto":
             return
@@ -529,11 +538,11 @@ class Update:
             if previous:
                 if previous.configuration != current.configuration or previous.removed_from(current):
                     continue
-            elif not current.configuration or saved.get("sourceUuid") != current.configuration[0].lower():
+            elif saved and (not current.configuration or saved.get("sourceUuid") != current.configuration[0].lower()):
                 continue
             files = self.file_hashes(name, activity)
-            received = self.review_files.get(name)
-            same = files == saved["files"] or files == received
+            received = self.review_files.get(name, compared.get(name))
+            same = files == saved.get("files") or files == received
             if not same and not (paths and all(files.get(rel) == received[rel] for rel in paths)):
                 continue
             label = "Проверка совпадения · " + self.projects[name]["label"]
@@ -577,6 +586,7 @@ class Update:
             state = self.inspect(folder, base, review.folder, activity, indexes=self.indexes)
             alerts = []
             scopes = {}
+            compared = {}
             for number, (name, project) in enumerate(self.projects.items()):
                 saved = self.baselines[name]
                 prior = saved.get("version")
@@ -599,11 +609,13 @@ class Update:
                     self.review_files[name] = saved["files"] | {
                         rel: file_digest(source / rel, activity.control.stopped) for rel in paths
                     }
+                elif not saved and self.generations.get(name):
+                    compared[name] = self.file_hashes(name, activity)
                 activity.step("Сравнение файлов · " + project["label"])
                 review.compare(project, source, baseline=saved.get("files") if prior else None,
                                progress=activity.files, only=paths, database=True, stop=activity.control.stopped)
             if not review.rows and not alerts:
-                self.match_unchanged(folder, base, scopes, activity)
+                self.match_unchanged(folder, base, scopes, compared, activity)
                 return None
             # The decision resumes the whole batch, including its initially unchanged projects.
             if self.body.get("verifyReview"):
