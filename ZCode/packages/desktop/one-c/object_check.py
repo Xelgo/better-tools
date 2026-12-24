@@ -179,7 +179,7 @@ class Check:
                 self.broken[rel] = "error", "missing-file", "Файл не найден.", None
             except (OSError, ValueError) as error:
                 self.broken[rel] = ("warning", "unread",
-                                    f"Файл не проверен, его не удалось прочитать: {short(getattr(error, "strerror", None) or error)}.", None)
+                                    f"Файл не проверен, его не удалось прочитать: {short(getattr(error, 'strerror', None) or error)}.", None)
         if label is not None:
             self.files.add(rel)
             if rel in self.broken:
