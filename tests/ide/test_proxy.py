@@ -1048,8 +1048,14 @@ class NativeProxies(Proxies):
         file = folder / f"better-tools-ide-1.2.3-{packages.TARGET}.zip"
         file.write_bytes(data)
         file.with_suffix(".zip.sha256").write_text(digest, "ascii")
-        # Python is here, but the starter must not look for its help.
-        with patch.dict(os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""):
+        # A package and Python are here, but the starter must not look for their help.
+        exe = self.root / "App/MacOS/starter"
+        exe.parent.mkdir(parents=True)
+        shutil.copy2(contract.EXE, exe)
+        for app in ("MacOS/resources/app", "Resources/app"):
+            (self.root / "App" / app).mkdir(parents=True, exist_ok=True)
+        with patch.dict(contract.SIDES, rust=[str(exe), "--cli"]), patch.dict(
+                os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""):
             for args in (["catalog", ""], ["install", "", "ide", "1.2.3", digest], ["proxyTest"],
                          ["analyzer", str(self.root), "--install"]):
                 with self.subTest(args[0]), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):

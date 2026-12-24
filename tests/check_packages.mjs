@@ -209,8 +209,8 @@ async function main() {
   signature(exe);
   const fresh = join(base, "Новая область");
   const settings = manage("create", fresh, "--hash-threads", "4");
-  assert.deepEqual(manage("settings", fresh, "--disable"), { ...settings, enabled: false });
   assert.equal(manage("config", fresh).mcpServers["better-tools"].command, "node");
+  assert.deepEqual(manage("settings", fresh, "--disable"), { ...settings, enabled: false });
   assert.equal(manage("analyzer", fresh).state, "missing");
   assert.equal(manage("proxy").mode, "system");
   console.log(`Installed IDE ${version}. It will work with ${run(python, ["--version"]).trim()} (${python})`);
