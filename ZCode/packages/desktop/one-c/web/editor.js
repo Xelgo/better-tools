@@ -381,6 +381,7 @@ async function createEditor() {
     smoothScrolling: true,
     mouseWheelZoom: true,
     contextmenu: true,
+    fixedOverflowWidgets: true,
     wordBasedSuggestions: "off",
     // 切换模块会释放 Monaco 的延迟高亮请求，限制到当前模型。
     occurrencesHighlight: "singleFile",
