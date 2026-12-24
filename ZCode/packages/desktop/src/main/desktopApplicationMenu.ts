@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu } from "electron";
-import { oneCDebugMenu, showOneCWindow } from "./oneC/index.js";
+import { oneCDebugMenu, oneCPanelsMenu, showOneCWindow } from "./oneC/index.js";
 import {
   DesktopCommandIds,
   desktopMenuMessageIds,
@@ -247,6 +247,7 @@ function buildApplicationMenuTemplate(options: {
     {
       label: getLabel(desktopMenuMessageIds.window),
       submenu: [
+        ...(process.env.ZCODE_1C_ROOT ? [oneCPanelsMenu(), { type: "separator" as const }] : []),
         { label: getLabel(desktopMenuMessageIds.windowMinimize), role: "minimize" as const },
         ...(process.platform === "darwin"
           ? [

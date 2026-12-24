@@ -163,7 +163,7 @@ main > [data-dock-edge] .dockGrip {
   touch-action: none;
 }
 .panelHandle:hover { color: var(--accent); }
-#panelMenu {
+.panelMenu {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -175,8 +175,27 @@ main > [data-dock-edge] .dockGrip {
   box-shadow: 0 5px 20px #0002;
   font-size: var(--control);
 }
-#panelMenu button { display: flex; width: 100%; color: inherit; }
-#panelMenu button:last-child { border-top: 1px solid var(--line); border-radius: 0; }
+.panelMenu button { display: flex; width: 100%; color: inherit; }
+.panelMenu button:last-child { border-top: 1px solid var(--line); border-radius: 0; }
+.panelMenu button:disabled, #panelGroups button:disabled { opacity: .5; cursor: default; }
+#panelDialog {
+  width: min(340px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 10px 36px #10233e33;
+  font-size: var(--control);
+}
+#panelDialog::backdrop { background: #081e3544; }
+#panelDialog .bar { padding: 0 14px; border-bottom: 1px solid var(--line); }
+#panelGroups { padding: 8px; }
+#panelGroups fieldset { margin: 0 0 8px; padding: 0; min-width: 0; border: 0; }
+#panelGroups legend { padding: 4px 8px; font-weight: 600; }
+#panelGroups button { display: flex; width: 100%; padding: 5px 8px 5px 20px; color: inherit; }
+#panelGroups button:focus { background: var(--active); }
 #panelPreview {
   position: fixed;
   z-index: 100;
