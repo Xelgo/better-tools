@@ -382,7 +382,161 @@
 }
 .dbgBody [data-condition] {
   width: 100%;
-  min-width: clamp(14em, 34cqw, 32em);
+}
+[data-debug="points"] {
+  container-type: inline-size;
+}
+[data-debug="points"] table {
+  table-layout: fixed;
+}
+[data-debug="points"] th:first-child {
+  width: 3.4em;
+}
+[data-debug="points"] th:nth-child(3) {
+  width: clamp(16em, 36cqw, 34em);
+}
+[data-debug="points"] th:last-child {
+  width: 2.8em;
+}
+@container (width < 40em) {
+  [data-debug="points"] th:nth-child(3) {
+    width: 7em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.dbgPlace,
+.dbgPlace .dbgLink {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.dbgPlace > :is(.dbgDot, svg) {
+  flex: none;
+}
+.dbgPlace span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The path gives way first, then the line with the method. */
+.dbgPlace .dbgModule {
+  flex: 0 1000 auto;
+}
+.dbgPlace .dbgWhere {
+  flex: 0 1 auto;
+  margin-inline-start: 0.4em;
+}
+.dbgBody .dbgMissing {
+  color: var(--muted);
+}
+.dbgBody .dbgRuleName {
+  max-width: 100%;
+  padding-inline: 0;
+  color: var(--fg);
+}
+.dbgRuleName svg {
+  width: 14px;
+  height: 14px;
+  margin-inline: -2px 6px;
+  flex: none;
+  color: var(--tree-rose);
+}
+.dbgBody .dbgIdle,
+.dbgIdle svg {
+  color: var(--muted);
+}
+#dbgErrorRules[aria-pressed="true"] {
+  color: var(--tree-rose);
+  background: var(--active);
+  box-shadow: inset 0 -2px var(--tree-rose);
+}
+#dbgRules {
+  display: grid;
+  gap: var(--ui-gap);
+}
+#dbgRules .dbgRuleAll {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dbgRuleHead,
+#dbgRuleEntry:not([hidden]),
+.dbgRuleActions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dbgRuleHead input,
+#dbgRuleEntry input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--ui-pad) 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+}
+#dbgRuleList {
+  height: clamp(90px, 24vh, 200px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.dbgFields #dbgRuleList {
+  height: clamp(76px, 14vh, 120px);
+}
+#dbgRuleList > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline-start: 8px;
+}
+#dbgRuleList > div:hover {
+  background: var(--hover);
+}
+#dbgRuleList > .dbgSelected {
+  background: var(--active);
+}
+#dbgRuleList button {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: var(--ui-pad) 6px;
+  color: var(--fg);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#dbgRuleFull {
+  max-height: 6em;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--sidebg);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.dbgRuleActions button {
+  padding: var(--ui-pad) 10px;
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+#dbgRuleEntry button {
+  padding: 4px;
+}
+#dbgRuleEntry svg {
+  width: 16px;
+  height: 16px;
+}
+#dbgRules #dbgRuleHint,
+#dbgRuleList p {
+  margin: 0;
+}
+#dbgRuleList p {
+  padding: 8px 10px;
 }
 .dbgFields {
   display: grid;

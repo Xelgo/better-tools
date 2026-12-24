@@ -32,7 +32,7 @@ window.ideSettings = (() => {
     ["treeFolderChoiceForm", "Открыть основную форму для выбора группы", ""],
   ];
   const inTree = id => id.startsWith("tree");
-  const folding = id => id === "foldAll" || id === "unfoldAll";
+  const folding = id => ["fold", "unfold", "foldAll", "unfoldAll"].includes(id);
   const editorOnly = id => id === "point" || id === "watch" || folding(id);
   const overlaps = (id, other) => !(inTree(id) && editorOnly(other) || inTree(other) && editorOnly(id));
   // Minus and plus are stored as KeyboardEvent.code: the main row and the numeric pad are different keys.
@@ -53,6 +53,8 @@ window.ideSettings = (() => {
     ["dbgOut", "Шаг из", "Shift+F11"],
     ["point", "Установить или снять точку останова", "F9"],
     ["watch", "Добавить выражение в табло", "Shift+F9"],
+    ["fold", "Свернуть блок под курсором", ""],
+    ["unfold", "Развернуть блок под курсором", ""],
     ["foldAll", "Свернуть всё в модуле", "Ctrl+NumpadSubtract"],
     ["unfoldAll", "Развернуть всё в модуле", "Ctrl+NumpadAdd"],
     ["dbgMeasure", "Начать или завершить замер", ""],
@@ -150,7 +152,7 @@ window.ideSettings = (() => {
       panelDock.refresh?.("navigator");
       $("filter").focus();
       $("filter").select();
-    } else if (folding(id)) editor.getAction("editor." + id).run();
+    } else if (folding(id)) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
     else if (id === "point" || id === "watch") debugTools.editorCommand(id);
     else $(button || id).click();
   }

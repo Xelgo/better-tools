@@ -17,7 +17,7 @@ from platform1c import Platform
 
 def exercise(folder, root):
     app = {"owner": "main", "id": "one", "base": {"name": "Probe", "kind": "file", "folder": str(root)}}
-    settings = {"types": ["ManagedClient"], "errors": False, "texts": [], "points": [], "users": []}
+    settings = {"types": ["ManagedClient"], "errors": False, "filters": [], "points": [], "users": []}
     servers = []
     clients = []
     popen = subprocess.Popen

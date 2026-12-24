@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from debug_http import DebugHTTP, decode, values
 from debug_modules import Modules
+from stop_rules import validate, wire
 
 
 def target_info(node):
@@ -76,6 +77,7 @@ class DebugSession:
         self.rows = {}
         self.version = 0
         self.started = time()
+        self.settings = {}
         self.quiet = set()  # The targets that an agent steps through.
         self.kept = None  # The last value that an agent reads in parts.
 
@@ -98,16 +100,20 @@ class DebugSession:
             self.close()
             raise
 
-    def configure(self, settings):
+    def configure(self, changes):
+        """Rules for errors come without the other settings, which stay as they are."""
+        settings = {**self.settings, **changes}
         types = settings["types"]
         if not types or not all(isinstance(t, str) and t.isalnum() for t in types):
             raise ValueError("Выберите типы предметов отладки")
         users = {u.strip().casefold() for u in settings["users"] if u.strip()}
-        points = self.modules.points(settings["points"])
-        self.http.breakpoints(points)
-        self.http.errors(bool(settings["errors"]), settings["texts"])
+        validate(settings)
+        if "points" in changes:
+            self.http.breakpoints(self.modules.points(settings["points"]))
         # A type-only subscription must never attach another user's session.
         self.http.auto([] if users else types)
+        # The last one: after a refusal 1C has the old rules, as the window shows.
+        self.http.errors(*wire(settings))
         self.types, self.users = types, users
         self.settings = settings
         excluded = [
@@ -337,7 +343,8 @@ class DebugSession:
                 return {}
             if op == "configure":
                 self.configure(body["settings"])
-                self.discover()
+                if "types" in body["settings"]:
+                    self.discover()
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
