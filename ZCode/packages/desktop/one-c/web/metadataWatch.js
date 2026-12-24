@@ -181,9 +181,11 @@ window.watchMetadata = () => {
   }
 
   async function refresh(manual) {
-    const response = await fetch("/api/source-changes?after=" + revision + "&token=" + encodeURIComponent(token));
+    const response = await fetch("/api/source-changes?after=" + revision + "&token=" + encodeURIComponent(token) +
+      "&points=" + debugTools.pointsSeen());
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
+    debugTools.syncPoints(changes.points);
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
     await projects.updateBaseStatus(changes.baseStatus);
     const changed = new Set(changes.paths);

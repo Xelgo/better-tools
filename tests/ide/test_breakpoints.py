@@ -51,7 +51,7 @@ class Breakpoints(test_module_panel.Browser):
     def stored(self, page):
         response = page.request.get(page.url + "api/breakpoints")
         self.assertTrue(response.ok, "Breakpoints are not stored")
-        return sorted([p["line"], p["condition"], p["enabled"]] for p in response.json())
+        return sorted([p["line"], p["condition"], p["enabled"]] for p in response.json()["points"])
 
     def insert_above(self, page, count=2):
         page.evaluate("jumpLine(1)")

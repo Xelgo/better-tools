@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
+from time import time
 from uuid import uuid4
 
 from debug_http import DebugHTTP, decode, values
@@ -74,6 +75,9 @@ class DebugSession:
         self.recording = False
         self.rows = {}
         self.version = 0
+        self.started = time()
+        self.quiet = set()  # The targets that an agent steps through.
+        self.kept = None  # The last value that an agent reads in parts.
 
     def start(self, server, settings, password):
         try:
@@ -224,7 +228,8 @@ class DebugSession:
                 # The error of this stop belongs to its line, not to the whole session.
                 if self.error == self.stops[uid]["error"]:
                     self.error = ""
-                if newly_stopped and self.on_stop:
+                self.calculated.notify_all()
+                if newly_stopped and self.on_stop and uid not in self.quiet:
                     self.on_stop()
         elif command in ("rteProcessing", "rteOnBPConditionProcessing"):
             message = event.findtext(".//descr") or event.findtext(".//message", "Ошибка 1С")
@@ -307,6 +312,14 @@ class DebugSession:
             return values(result, expression, path, view, offset)
         finally:
             self.pending.pop(ticket)
+
+    def wait_stop(self, known, seconds):
+        """Wait for a stop with another ID or for the end of the session. The lock is free meanwhile."""
+        with self.lock:
+            self.calculated.wait_for(
+                lambda: self.done.is_set() or any(stop["id"] not in known for stop in self.stops.values()),
+                timeout=max(0, seconds),
+            )
 
     def command(self, body):
         with self.lock:
@@ -392,7 +405,7 @@ class DebugSession:
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
-            if self.error_view:
+            if self.error_view and not body.get("agent"):
                 # Given out once: a reload of the page must not open the module again.
                 result["errorView"], self.error_view = self.error_view, None
             if body.get("version") != self.version or body.get("session") != self.http.uid:
