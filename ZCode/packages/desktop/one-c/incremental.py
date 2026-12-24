@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from form_resources import picture_paths, safe_file, valid_form
-from incoming import SINGLE_XML
+from incoming import EMPTY_MODULES, SINGLE_XML
 from merge_support import RULES, edited_delivery
 from metadata import xml
 from module_slots import ROOT_MODULES, SLOTS
@@ -28,7 +28,8 @@ EMBEDDED = {"Attribute", "TabularSection", "Dimension", "Resource", "EnumValue",
 COMPANIONS = {"Help", "Picture", "Template"}
 RESOURCES = SINGLE_XML | COMPANIONS | {"CommandModule", "Package", "HomePageWorkArea", "MainSectionCommandInterface",
                                        "ClientApplicationInterface"}
-COMPANION = re.compile(r"(.+/Ext/(?:" + "|".join(sorted(COMPANIONS)) + r"))(?:\.\w+|(/).+)")
+SUFFIXES = {"CommandModule": ".bsl", "Package": ".bin"}
+COMPANION = re.compile(r"(.+/Ext/(?:" + "|".join(sorted(COMPANIONS)) + r"))(?:\.xml|(?<=Template)\.(?:bin|txt)|(/).+)")
 
 
 def read_xml(root, rel):
@@ -52,6 +53,16 @@ class PartialPlan:
     new_modules: set[str] = field(default_factory=set)
     dependencies: set[str] = field(default_factory=set)
     new_resources: set[str] = field(default_factory=set)
+    # 1С не хранит ресурс без содержимого, поэтому записи загруженного ресурса после загрузки может не быть.
+    optional: set[str] = field(default_factory=set)
+
+    def verify_added(self, result):
+        for uid, name in self.added.items():
+            if result.rows.get(uid, (None,))[0] != name:
+                raise ValueError("Платформа не подтвердила добавление объекта · " + name)
+        names = {name for name, _ in result.rows.values()} if self.new_resources else set()
+        for name in sorted(self.new_resources - self.optional - names):
+            raise ValueError("Платформа не подтвердила загрузку · " + name)
 
 
 def module_descriptor(rel):
@@ -214,6 +225,7 @@ class VersionIndex:
         if name.split(".")[-2:] != [obj.tag, obj.findtext("Properties/Name", "")]:
             return False
         children = {}
+        nested = []
         pending = [(obj, name)]
         while pending:
             parent, prefix = pending.pop()
@@ -225,6 +237,8 @@ class VersionIndex:
                     linked = f"{rel[:-4]}/{object_path(child.tag, child.text.strip())}"
                     if not checked(root / linked).is_file():
                         return False
+                    if child.tag == "Subsystem":
+                        nested.append(prefix + ".Subsystem." + child.text.strip())
                     if plan is not None and "Configuration.xml" in plan.files:
                         self.add_linked(root, linked, plan)
                     continue
@@ -235,6 +249,11 @@ class VersionIndex:
                 full = prefix + "." + child.tag + "." + child_name
                 children[child_id] = full
                 pending.append((child, full))
+        if obj.tag == "Subsystem":
+            # Файл может лежать в проекте без регистрации, поэтому состав сверяется с базой.
+            known = [self.rows[key][0] for key in self.subsystems.values()] + list(plan.added.values() if plan else ())
+            if sorted(nested) != sorted(item for item in known if item.rpartition(".Subsystem.")[0] == name):
+                return False
         previous = self.children.get(uid, {})
         if children == previous:
             return True
@@ -286,8 +305,9 @@ class VersionIndex:
             registered[path] = child.tag + "." + name
         if (self.descriptors.keys() & previous.keys()) - registered.keys():
             return None
-        new = registered.keys() - previous.keys()
-        if not new <= added or new & self.descriptors.keys():
+        # Файл объекта мог лежать в проекте без регистрации, поэтому новое определяется по базе.
+        new = registered.keys() - self.descriptors.keys()
+        if not new <= added:
             return None
         for rel in new:
             if not self.register_new(root, rel, registered[rel], plan):
@@ -318,7 +338,8 @@ class VersionIndex:
             if resource not in RESOURCES or rel in self.modules:
                 continue
             match = COMPANION.fullmatch(rel)
-            if resource in COMPANIONS and not match:
+            # Рядом бывают файлы других программ, например Predefined.xml.orig.
+            if not (match if resource in COMPANIONS else rel.endswith("Ext/" + resource + SUFFIXES.get(resource, ".xml"))):
                 continue
             parts = owner.split(".")
             command = parts.pop() if len(parts) == 4 and parts[2] == "Command" else ""
@@ -327,6 +348,7 @@ class VersionIndex:
                 continue
             if name in by_name:
                 plan.existing.add(by_name[name])
+                plan.optional.add(name)
             else:
                 # 1С не выгружает пустые ресурсы, поэтому у первого содержимого ещё нет своей версии.
                 path = object_path(*parts[:2])
@@ -336,6 +358,8 @@ class VersionIndex:
                 if command and command not in [item.findtext("Properties/Name") for item in commands]:
                     continue
                 plan.new_resources.add(name)
+                if current[rel] in EMPTY_MODULES or rel.endswith(".xml") and not len(read_xml(root, rel)):
+                    plan.optional.add(name)
             plan.existing.add(uid)
             selected.add(rel)
             if match:
@@ -528,12 +552,7 @@ class VersionIndex:
             if not uid or uid in self.rows:
                 raise ValueError("Платформа не подтвердила добавление модуля · " + rel)
             new_ids.add(uid)
-        for uid, name in plan.added.items():
-            if result.rows.get(uid, (None,))[0] != name:
-                raise ValueError("Платформа не подтвердила добавление объекта · " + name)
-        names = {name for name, _ in result.rows.values()} if plan.new_resources else set()
-        for name in sorted(plan.new_resources - names):
-            raise ValueError("Платформа не подтвердила загрузку · " + name)
+        plan.verify_added(result)
         added = set(plan.added.values())
         linked = {record_name(rel, "") for rel in plan.dependencies} if "Configuration.xml" in plan.files else set()
         for key in self.differences(result) - new_ids:
@@ -549,6 +568,8 @@ class VersionIndex:
                                              or name.rpartition(".")[0] in added
                                              or ".".join(name.split(".")[:2]) in added):
                     continue
+            elif self.rows.get(key, (None,))[0] in plan.optional:
+                continue
             raise ValueError("Во время частичной загрузки в базе изменились другие объекты. Повторите сравнение.")
 
 

@@ -662,6 +662,7 @@ class Platform:
         from process_log import PlatformFailure
 
         completed = []
+        flags = []
         archives = None
         scope = ExitStack()
         try:
@@ -750,6 +751,8 @@ class Platform:
             except reader_processes.OperationStopped:
                 self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
                 return
+            if isinstance(exc, PlatformFailure) and message == str(exc) and {"-partial", "--partial"} & set(flags):
+                message += "\nЕсли ошибка повторится, выберите \"Полное обновление из проекта\"."
             if activity.merged_projects:
                 completed.insert(0, "Выбранные изменения уже записаны в проект.")
             result = {
