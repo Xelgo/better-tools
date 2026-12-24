@@ -266,7 +266,7 @@ function createTreeHints(update, shortcut, members, ranks) {
     const search = metadataQuery(query, types);
     if (!explicit && !search.kind) return;
     const ticket = generation;
-    if (explicit && !search.path) queued = [];
+    if (explicit) queued = [];
     const matches = await (search.path ? members(search) : objectChoices(types, search));
     if (ticket !== generation || document.activeElement !== filter) return;
     const keys = queued || [];
@@ -297,7 +297,7 @@ function createTreeHints(update, shortcut, members, ranks) {
     filter.value = (prefix || type.name + ".") + (node ? memberName(node) : "") + (group ? "." : "");
     // 只用节点 ID 定位要打开的实例，不能按所选项目过滤同名的配置和扩展对象。
     update(open && !!node && !group, node?.searchId);
-    if (!node || group) void show(false);
+    if (!node || group) void show(true);
   }
 
   filter.onfocus = () => { shortcut.textContent = "Ctrl Space"; };
