@@ -278,7 +278,7 @@ class QueryCore(Browser):
 
             def open_query():
                 page.evaluate("editor.setPosition({lineNumber: 2, column: 16}); editor.focus()")
-                page.keyboard.press("Control+Alt+q")
+                page.keyboard.press("ControlOrMeta+Alt+q")  # Monaco takes Cmd instead of Ctrl on macOS.
                 expect(page.locator("#queryDialog")).to_be_visible()
                 # The fields of the previous opening stay on the page until the tables are read.
                 expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
