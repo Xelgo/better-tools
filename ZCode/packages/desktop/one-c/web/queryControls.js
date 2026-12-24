@@ -281,7 +281,7 @@ window.createQueryControls = (ctx) => {
             }),
           );
         const simple =
-          /^([\p{L}_][\p{L}\d_.]*)\s*(<>|>=|<=|=|>|<|В ИЕРАРХИИ|ПОДОБНО|ССЫЛКА|В)\s+(.+)$/iu;
+          /^([\p{L}_][\p{L}\d_.]*)\s*(<>|>=|<=|=|>|<|В ИЕРАРХИИ|ПОДОБНО|ССЫЛКА|В)(?:\s+|(?=\())(.+)$/iu;
         const match = simple.exec(item.text);
         const custom = item.custom ?? !match;
         const toggle = check("ƒ", custom, (v) => {

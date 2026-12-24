@@ -1,5 +1,5 @@
 window.queryEditor = (() => {
-  const { types, ident, decode, encode, sources, split } = window.queryModel;
+  const { types, ident, read, encode, sources, split } = window.queryModel;
   const { capture, quote } = window.bslLiteral;
 
   function withProcessing(target, text) {
@@ -222,7 +222,7 @@ window.queryEditor = (() => {
       for (const q of s) problem ||= validate(q);
     }
     $("queryText").value = encode(batch);
-    message(problem);
+    message(problem || batch.find((s) => s.notice)?.notice.replace(/[«»]/g, '"') || "");
     $("queryApply").disabled = !!problem;
     original = false;
   }
@@ -241,17 +241,12 @@ window.queryEditor = (() => {
     loadQuery(text, opening, serial).catch(err => {
       if (serial === loading && dialog.open) {
         textMode(true);
-        message(err.message);
+        message("Исходный текст не изменён. " + err.message.replace(/[«»]/g, '"'));
       }
     });
   }
   async function loadQuery(text, opening, serial) {
-    const parsed = decode(text, inventory);
-    if (!parsed) {
-      textMode(true);
-      message("Сложный запрос оставлен в текстовом режиме. Исходный текст сохранён.");
-      return;
-    }
+    const parsed = read(text, inventory);
     $("queryApply").disabled = true;
     $("queryWorkspace").inert = $("queryTabs").inert = $("queryBranches").inert = true;
     try {
