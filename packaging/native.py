@@ -1,12 +1,11 @@
 """Package the Rust starter for the host OS without an Electron distribution."""
-import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
 import subprocess
-import sys
 
+import macos
 from packages import ARCH, SYSTEM, executable, product
 
 BASE = Path(__file__).resolve().parents[1]
@@ -47,7 +46,9 @@ def build_native(root, version):
         name = product("starter")
         info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
                     CFBundleIdentifier="com.bettertools.starter", CFBundleShortVersionString=version,
-                    CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True)
+                    CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True,
+                    CFBundleIconFile=macos.ICON)
         (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))
-        subprocess.run(["codesign", "--force", "--sign", "-", exe.parents[2]], check=True)
+        macos.write_icon(exe.parents[2])
+        macos.sign(exe.parents[2])
     print(f"Starter executable: {exe.stat().st_size:,} bytes")

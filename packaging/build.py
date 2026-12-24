@@ -2,9 +2,11 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,9 @@ import zipfile
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "starter"))
-from packages import VERSION, SYSTEM, TARGET, executable, resources
+import electron
+import macos
+from packages import VERSION, SYSTEM, TARGET, executable, product, resources
 from native import build_native
 
 ZCODE = BASE / "ZCode"
@@ -68,15 +72,25 @@ def build_app(app, kind, version):
                                                       main=main, type="module")), encoding="utf8")
 
 
+def pack(package, file, name):
+    if file.is_symlink():
+        link = zipfile.ZipInfo(name.as_posix())
+        link.create_system = 3  # Unix: the upper half of external_attr is the file mode.
+        link.external_attr = (stat.S_IFLNK | 0o755) << 16
+        package.writestr(link, os.readlink(file))
+    elif file.is_file():
+        package.write(file, name)
+
+
 def build(kind, version, output):
     if not re.fullmatch(VERSION, version):
         raise ValueError("Используйте номер версии X.Y.Z")
     output.mkdir(exist_ok=True, parents=True)
-    if kind == "ide" and SYSTEM != "win":
-        raise RuntimeError("Сценарий упаковки IDE пока рассчитан на Windows.")
     target = output / f"better-tools-{kind}-{version}-{TARGET}.zip"
     with tempfile.TemporaryDirectory(dir=output) as folder:
         root = Path(folder)
+        if kind == "ide" and SYSTEM != "win":
+            electron.install(root, version)
         build_app(root / resources(kind), kind, version)
         if kind == "starter":
             build_native(root, version)
@@ -84,7 +98,10 @@ def build(kind, version, output):
             with tempfile.TemporaryDirectory(dir=output.resolve()) as build_workspace:
                 subprocess.run([sys.executable, "-B", BASE / "ide-core/build.py", build_workspace,
                                 "--install", (root / resources(kind) / "one-c/native").resolve()], check=True)
-            subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", "--prepare"], check=True)
+            if SYSTEM == "win":
+                subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", "--prepare"], check=True)
+            elif SYSTEM == "mac":
+                macos.sign(root / f"{product(kind)}.app")
         shutil.copytree(BASE / "licenses", root / "licenses")
         notices = root / "licenses/ZCode"
         notices.mkdir()
@@ -93,9 +110,9 @@ def build(kind, version, output):
         archive = root / target.name
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9 if kind == "starter" else 1) as package:
             for file in sorted(root.rglob("*")):
-                if file.is_file() and file != archive:
-                    package.write(file, file.relative_to(root))
-            for file in (sorted(RUNTIME.rglob("*")) if kind == "ide" else []):
+                if file != archive:
+                    pack(package, file, file.relative_to(root))
+            for file in (sorted(RUNTIME.rglob("*")) if kind == "ide" and SYSTEM == "win" else []):
                 rel = file.relative_to(RUNTIME)
                 if not file.is_file() or rel.as_posix() in ("resources/default_app.asar", "electron.exe"):
                     continue

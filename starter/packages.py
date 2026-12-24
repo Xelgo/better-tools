@@ -1,4 +1,5 @@
 """Platform-specific release storage. Only the main process supplies the source directory."""
+import errno
 import hashlib
 from http.client import HTTPException
 import json
@@ -104,29 +105,64 @@ def catalog(folder):
     return items
 
 
-def unpack(archive, dest, kind, version):
+FORBIDDEN = re.compile(r'[\\:<>"|?*\x00-\x1f]')
+
+
+def link_target(entry, package):
+    """Frameworks in a macOS application need links. Accept only a plain relative path down the tree."""
+    target = package.read(entry).decode("utf8") if entry.file_size <= 1024 else ""
+    if not all(ordinary(p) for p in target.split("/")) or FORBIDDEN.search(target):
+        raise ValueError("Недопустимое содержимое пакета.")
+    return target
+
+
+def ordinary(part):
+    return (part and not part.endswith((".", " "))
+            and not re.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", part))
+
+
+def extract(archive, dest, skip=()):
     files = []
+    links = {}
     total = 0
     with zipfile.ZipFile(archive) as package:
         for entry in package.infolist():
             name = entry.filename
             parts = name.rstrip("/").split("/")
             total += entry.file_size
-            if (any(not p or p.endswith((".", " ")) or
-                    re.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", p) for p in parts)
-                    or re.search(r'[\\:<>"|?*\x00-\x1f]', name)
-                    or stat.S_ISLNK(entry.external_attr >> 16)
+            link = stat.S_ISLNK(entry.external_attr >> 16)
+            if (not all(ordinary(p) for p in parts) or FORBIDDEN.search(name)
+                    or link and os.name == "nt" or dest.joinpath(*parts) in links
                     or total > 2 * 1024**3 or len(files) > 20000):
                 raise ValueError("Недопустимое содержимое пакета.")
-            if entry.is_dir():
+            if entry.is_dir() or name in skip:
                 continue
             target = dest.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
+            files.append(name)
+            if link:
+                links[target] = link_target(entry, package)
+                continue
             with package.open(entry) as src, target.open("xb") as out:
                 shutil.copyfileobj(src, out)
-            if os.name != "nt" and (name == executable(kind) or (entry.external_attr >> 16) & 0o111):
+            if os.name != "nt" and (entry.external_attr >> 16) & 0o111:
                 target.chmod(0o755)
-            files.append(name)
+    # Links come last: no file can be written through them.
+    try:
+        for file, target in links.items():
+            file.symlink_to(target)
+        for file in links:
+            if not file.resolve(strict=True).is_relative_to(dest.resolve()):
+                raise ValueError("Недопустимое содержимое пакета.")
+    except (OSError, RuntimeError):
+        raise ValueError("Недопустимое содержимое пакета.") from None
+    return files
+
+
+def unpack(archive, dest, kind, version):
+    files = extract(archive, dest)
+    if os.name != "nt" and executable(kind) in files:
+        (dest / executable(kind)).chmod(0o755)
     app = resources(kind)
     metadata = json.loads((dest / app / "package.json").read_bytes())
     entry = "out/main/ide.js" if kind == "ide" else "starter/main.cjs"
@@ -245,17 +281,20 @@ class Store:
                 folders.add(str(rel))
             if cache and item.suffix == ".pyc" and reader + "/" + item.name.split(".")[0] + ".py" in allowed:
                 allowed.add(rel.as_posix())
+            folder = item.is_dir() and not item.is_symlink()
             if (getattr(item.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                    or (str(rel) not in folders if item.is_dir() else rel.as_posix() not in allowed)):
+                    or (str(rel) not in folders if folder else rel.as_posix() not in allowed)):
                 raise ValueError(f"В папке IDE есть посторонние файлы. Перенесите их перед удалением.\n{item}")
         with tempfile.TemporaryDirectory(dir=parent, prefix=".remove-") as temp:
             stage = Path(temp) / "app"
             try:
-                # A mapped Windows image cannot be opened for writing.
+                # A mapped Windows image cannot be opened for writing, a running Linux one is a busy text file.
                 with (root / executable("ide")).open("r+b"):
                     pass
                 root.rename(stage)
-            except PermissionError:
+            except OSError as error:
+                if not isinstance(error, PermissionError) and error.errno != errno.ETXTBSY:
+                    raise
                 raise ValueError("Закройте запущенную версию IDE и повторите удаление.") from None
             try:
                 del self.state["ide"][version]
