@@ -2,7 +2,7 @@
 /* The colours of the IDE: web/ide.css. Fields have a darker edge so that it is visible by itself. */
 :root {
   color-scheme: light;
-  font: 14px "Segoe UI", system-ui, sans-serif;
+  font: 14px "Segoe UI", -apple-system, sans-serif;
   --bg: #fff;
   --sidebg: #f6f8fa;
   --line: #dfe4ea;
@@ -112,13 +112,14 @@ button:active { background: var(--active); }
 button:disabled { opacity: .45; pointer-events: none; }
 :is(button, input, select):focus-visible, .search:focus-within {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
+.primary:focus-visible, #confirm:focus-visible { outline-offset: 2px; }
 .primary { background: #1768b7; color: white; border-color: transparent; padding: 0 18px; font-weight: 600; }
 .primary svg { color: inherit; fill: currentColor; width: 13px; }
 .primary:hover { background: #125594; border-color: transparent; }
 .primary:active { background: #0e4478; }
-#confirm { background: #b42318; }
+#confirm { background: #b42318; color: white; border-color: transparent; }
 #confirm:hover { background: #931b12; }
 footer button:not(.primary) { border-color: transparent; background: transparent; padding: 0 9px; }
 footer button:not(.primary):hover { background: var(--hover); }

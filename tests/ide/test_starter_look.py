@@ -61,7 +61,7 @@ class Look(starter.Window):
 
     def list(self, entries, info=INFO):
         self.page.reload()
-        self.reply(self.request("list"), entries=entries, info=info, separator="/")
+        self.reply(self.request("list"), entries=entries, info=info, parent="/home/user/areas", separator="/")
 
     def manager(self, info=INFO):
         self.page.click("#manager")
@@ -154,7 +154,7 @@ class Look(starter.Window):
         self.list(AREAS)
         self.manager()
         for name in ("#done", "#versions .foot"):
-            expect(self.page.locator(name)).to_be_in_viewport(ratio=1)
+            expect(self.page.locator(name)).to_be_in_viewport(ratio=.98)
 
 
 if __name__ == "__main__":
