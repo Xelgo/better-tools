@@ -1,12 +1,15 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod apps;
+mod areas;
 mod catalog;
 mod curl;
 mod github;
 mod package;
 mod proxy;
 mod python;
+#[cfg(windows)]
+mod winhttp;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -108,7 +111,7 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
     Ok([window, command])
 }
 
-/// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py, no window.
+/// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py and workspace.py, no window.
 /// Only `python` and `launch` do not exist there.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;
@@ -132,6 +135,16 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
             apps::install(&home, &source, &[kind, version, digest])
         }),
         ["remove", version] => apps::remove(&home, version),
+        ["create", folder, ref options @ ..] => {
+            areas::create(&home, Path::new(folder), &areas::Options::parse(options)?)
+        }
+        ["settings", folder, "--forget"] => {
+            areas::forget(&home, &areas::key(&areas::resolve(Path::new(folder))?)?)
+        }
+        ["settings", folder, ref options @ ..] => {
+            areas::settings(&home, Path::new(folder), &areas::Options::parse(options)?)
+        }
+        ["config", folder] => app::App::new(home)?.config(Path::new(folder)),
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),
         ["proxyTest"] => app::download(&args, &form, || proxy::test(&home, &form, session)),

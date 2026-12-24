@@ -8,7 +8,8 @@ from storage import checked, write_json
 
 CLIENTS = ("thin", "managed", "ordinary", "attach")
 AUTH = ("application", "prompt", "named")
-SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]|Insert|Delete|Enter|ArrowUp|ArrowDown)")
+SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]"
+                      r"|Insert|Delete|Enter|ArrowUp|ArrowDown|Minus|Equal|NumpadSubtract|NumpadAdd)")
 
 
 def validate_profile(profile):
@@ -51,7 +52,7 @@ def validate(data):
             raise ValueError("Проверьте команду и сочетание клавиш")
         if key:
             tree = command.startswith("tree")
-            scope = "tree" if tree else "editor" if command in ("point", "watch") else "global"
+            scope = "tree" if tree else "editor" if command in ("point", "watch", "foldAll", "unfoldAll") else "global"
             scopes = assigned.setdefault(key, set())
             named = key.split("+")[-1] in ("Insert", "Delete", "Enter", "ArrowUp", "ArrowDown")
             if (not SHORTCUT.fullmatch(key) or (named and not tree)
