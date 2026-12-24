@@ -80,7 +80,7 @@ const shell = (el) =>
     attributesOf(el.source)
       .filter(([name]) => !/^xmlns(:|$)/.test(name))
       .map(([name, value]) => [expand(name, el.scope), expand(value, el.scope)])
-      .sort(),
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
     el.comments,
   ]));
 /** Equal elements have equal numbers. */

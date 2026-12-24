@@ -650,46 +650,49 @@ class McpDcs(unittest.TestCase):
         self.refused("рядом", dict(op="set", id="field:Продажи:Сумма", prop="role", value=dict(required=True)))
         self.refused("рядом", dict(op="set", id="variant:0/s|appearance:0", prop="presentation", value="Красный"))
 
-    def test_link(self):
-        """1C takes a missing "required" for true, writes the link in its own order and drops a list without a parameter."""
-        self.serve()
+    def link(self, *rows):
+        """The schema whose link has these elements at the end."""
         last = "<destinationExpression>Товар</destinationExpression>"
-
-        def link(*rows):
-            return TEXT.replace(last, "\n\t\t".join([last, *rows]))
-
-        def change(prop, value):
-            return dict(op="set", id="link:0", prop=prop, value=value)
-
-        def required():
-            answer = self.read(id="link:0")
-            row = next(row for row in self.read()["items"] if row["id"] == "link:0")
-            self.assertEqual(answer["item"]["required"], answer["props"]["required"])
-            self.assertEqual(row["required"], answer["props"]["required"])
-            return row["required"]
-
         self.assertEqual(TEXT.count(last), 1)
-        self.assertIs(required(), True)
-        self.assertFalse(self.edit(change("required", True))["changed"])
-        self.refused("Сначала задайте parameter", change("parameterListAllowed", True))
-        self.edit(change("required", False))
-        optional = "<required>false</required>"
-        self.assertEqual(self.file.read_bytes(), packed(link(optional)))
-        self.assertIs(required(), False)
-        self.edit(change("startExpression", '"А"'), change("linkConditionExpression", "1 < 2"),
-                  change("parameter", "Период"), change("parameterListAllowed", True))
-        rest = ["<linkConditionExpression>1 &lt; 2</linkConditionExpression>", '<startExpression>"А"</startExpression>', optional]
-        parameter, many = "<parameter>Период</parameter>", "<parameterListAllowed>true</parameterListAllowed>"
-        self.assertEqual(self.file.read_bytes(), packed(link(parameter, many, *rest)))
-        self.edit(change("parameterListAllowed", False))
-        self.assertEqual(self.file.read_bytes(), packed(link(parameter, many.replace("true", "false"), *rest)))
-        answer = self.edit(change("parameter", ""), change("required", True))
+        return packed(TEXT.replace(last, "\n\t\t".join([last, *rows])))
+
+    def test_link_required_read(self):
+        """1C takes a link without "required" for a required one."""
+        self.serve()
+        for rows, value in ([], True), (["<required>true</required>"], True), (["<required>false</required>"], False):
+            with self.subTest(rows):
+                self.file.write_bytes(self.link(*rows))
+                answer, whole = self.ask(dict(id="link:0"), {})
+                row = next(row for row in whole["items"] if row["id"] == "link:0")
+                self.assertEqual([part.get("required") for part in (answer["props"], answer["item"], row)], [value] * 3)
+
+    def test_link_required_write(self):
+        self.serve()
+        change = dict(op="set", id="link:0", prop="required")
+        for before, value, after in [([], False, "false"), (["<required>true</required>"], False, "false"),
+                                     (["<required>false</required>"], True, None), ([], True, None)]:
+            with self.subTest(before=before, value=value):
+                self.file.write_bytes(self.link(*before))
+                self.edit(change | dict(value=value))
+                self.assertEqual(self.file.read_bytes(), self.link(*([f"<required>{after}</required>"] if after else [])))
+
+    def test_link_order(self):
+        self.serve()
+        values = dict(startExpression='"А"', linkConditionExpression="1 < 2", parameter="Период", parameterListAllowed=True)
+        self.edit(*(dict(op="set", id="link:0", prop=prop, value=value) for prop, value in values.items()))
+        self.assertEqual(self.file.read_bytes(), self.link(
+            "<parameter>Период</parameter>", "<parameterListAllowed>true</parameterListAllowed>",
+            "<linkConditionExpression>1 &lt; 2</linkConditionExpression>", '<startExpression>"А"</startExpression>'))
+
+    def test_link_parameter(self):
+        """1C drops a list of parameters without a parameter."""
+        self.serve()
+        many = dict(op="set", id="link:0", prop="parameterListAllowed", value=True)
+        self.refused("Сначала задайте parameter", many)
+        self.edit(dict(op="set", id="link:0", prop="parameter", value="Период"), many)
+        answer = self.edit(dict(op="set", id="link:0", prop="parameter", value=""))
         self.assertEqual(answer["also"], [dict(operation=1, elements=["parameterListAllowed"])])
-        self.assertEqual(self.file.read_bytes(), packed(link(*rest[:2])))
-        self.file.write_bytes(packed(link("<required>true</required>")))
-        self.assertIs(required(), True)
-        self.edit(change("required", False))
-        self.assertEqual(self.file.read_bytes(), packed(link(optional)))
+        self.assertEqual(self.file.read_bytes(), self.link())
 
     def test_view_mode(self):
         """Without the element 1C takes a filter item for QuickAccess, not for Auto."""
