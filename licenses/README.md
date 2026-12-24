@@ -30,4 +30,5 @@ Better Tools подключает локальный анализатор чер
 | [BslEdit](https://github.com/alonehobo/BslEdit) | Модули предпросмотра в составе CDT 41 | [MIT](https://github.com/Xelgo/better-tools/blob/main/ZCode/packages/desktop/one-c/web/dcs/LICENSE-preview-core.txt) |
 | [BSLEdit](https://github.com/alonehobo/BslEdit), коммит `8e1558cf` | Часть правил проверки объекта и формы в `object_check.py` | [MIT](BSLEdit/LICENSE) |
 | [cc-1c-skills](https://github.com/Nikolay-Shirokov/cc-1c-skills), form-validate 1.19 в составе BSLEdit | Часть правил проверки формы в `object_check.py` | [MIT](cc-1c-skills/LICENSE) |
+| [zip](https://github.com/zip-rs/zip2/tree/v9.9.0) 9.9.0 с [flate2](https://github.com/rust-lang/flate2-rs) и [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | Распаковка IDE в стартере | [MIT](https://github.com/zip-rs/zip2/blob/v9.9.0/LICENSE), [MIT или Apache 2.0](https://github.com/rust-lang/flate2-rs/blob/main/LICENSE-MIT), [Zlib](https://github.com/trifectatechfoundation/zlib-rs/blob/main/LICENSE) |
 | [Lucide](https://github.com/lucide-icons/lucide) | Значки | [ISC и MIT](https://github.com/lucide-icons/lucide/blob/main/LICENSE) |
