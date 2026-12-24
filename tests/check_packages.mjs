@@ -1,5 +1,5 @@
 // node tests/check_packages.mjs PACKAGES REPORT
-// Installs the built Linux or macOS packages like a user, opens them on a synthetic project and saves screenshots.
+// Installs the built packages like a user, opens them on a synthetic project and saves screenshots.
 // PACKAGES holds one starter ZIP and one IDE ZIP with checksums. Linux needs DISPLAY and unzip, tests/check_linux.sh
 // prepares a clean container. BT_SCREEN is the picture file of Xvfb (-fbdir) for screenshots in the XWD format.
 // BT_SUDO=1 lets the script run the sandbox command that the starter prints. Set it only on a disposable machine.
@@ -17,12 +17,15 @@ import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
 const [packages, report] = process.argv.slice(2).map((path) => resolve(path));
 const tests = dirname(fileURLToPath(import.meta.url));
 const mac = process.platform === "darwin";
-const base = realpathSync(mkdtempSync(join(tmpdir(), "bt-packages-")));
+const win = process.platform === "win32";
+// The native function also expands a short Windows name like RUNNER~1.
+const base = (win ? realpathSync.native : realpathSync)(mkdtempSync(join(tmpdir(), "bt-packages-")));
 const starterFolder = join(base, "Стартер");
 const profile = join(base, "profile");
 const project = join(base, "Проект");
 // The PATH of a program opened from Finder, or of a plain Linux session.
-const PATH = mac ? "/usr/bin:/bin:/usr/sbin:/sbin" : "/usr/local/bin:/usr/bin:/bin";
+const PATH = win ? `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`
+  : mac ? "/usr/bin:/bin:/usr/sbin:/sbin" : "/usr/local/bin:/usr/bin:/bin";
 const env = { ...process.env, PATH, ZCODE_DATA_BASE_DIR: profile };
 for (const name of ["ZCODE_1C_ROOT", "ONEC_PYTHON", "ONEC_NODE", "CI"]) delete env[name];
 if (mac) for (const name of ["LANG", "LC_ALL"]) delete env[name];
@@ -67,9 +70,21 @@ async function stop(child) {
   if (await Promise.race([child.done, delay(5000, "late", { ref: false })]) === "late") child.kill("SIGKILL");
 }
 
+// Text for Windows goes through the environment: a name with Cyrillic letters needs no quotes and no code page.
+const powershell = (command, variables) => run(
+  join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+  ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" + command],
+  { env: { ...env, ...variables } });
+const PROCESSES = 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }';
+const PICTURE = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$size = [Windows.Forms.SystemInformation]::VirtualScreen.Size
+$picture = New-Object Drawing.Bitmap $size.Width, $size.Height
+[Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size)
+$picture.Save($env:BT_PICTURE)`;
+
 function processes(text) {
-  return run("ps", ["-axww", "-o", "pid=,args="], { env: { ...env, LC_ALL: mac ? "en_US.UTF-8" : "C.UTF-8" } }).split("\n").filter((line) => line.includes(text))
-    .map((line) => Number(line.trim().split(" ")[0]));
+  const list = win ? powershell(PROCESSES) : run("ps", ["-axww", "-o", "pid=,args="], { env: { ...env, LC_ALL: mac ? "en_US.UTF-8" : "C.UTF-8" } });
+  return list.split("\n").filter((line) => line.includes(text)).map((line) => Number(line.trim().split(" ")[0]));
 }
 
 const SWIFT = `import CoreGraphics
@@ -100,14 +115,26 @@ def visit(window):
             print(c.string_at(data.value).decode())
         visit(child)
 visit(x.XDefaultRootWindow(d))`;
+const USER32 = `import ctypes as c
+u = c.windll.user32
+@c.WINFUNCTYPE(c.c_int, c.c_void_p, c.c_void_p)
+def visit(window, _):
+    box, title = (c.c_long * 4)(), c.create_unicode_buffer(256)
+    u.GetWindowRect(c.c_void_p(window), box)
+    u.GetWindowTextW(c.c_void_p(window), title, 256)
+    if u.IsWindowVisible(c.c_void_p(window)) and box[3] - box[1] > 300:
+        print(title.value)
+    return 1
+u.EnumWindows(visit, None)`;
 function windows(kind) {
-  if (!mac) return run(python, ["-I", "-X", "utf8", "-c", X11]).includes("better tools");
+  if (!mac) return run(python, ["-I", "-X", "utf8", "-c", win ? USER32 : X11]).includes("better tools");
   const script = join(base, "windows.swift");
   writeFileSync(script, SWIFT);
   return run("swift", [script]).split("\n").includes(kind === "ide" ? "Better Tools IDE" : "Better Tools Starter");
 }
 function screen(name) {
   if (mac) run("screencapture", ["-x", join(report, name)]);
+  else if (win) powershell(PICTURE, { BT_PICTURE: join(report, name) });
   else if (process.env.BT_SCREEN) copyFileSync(process.env.BT_SCREEN, join(report, name.replace(".png", ".xwd")));
 }
 
@@ -133,7 +160,8 @@ async function page(port) {
 // The starter works with packages itself, there is no Python in this PATH.
 const manage = (...args) =>
   JSON.parse(run(starter, ["--cli", ...args], { env: { ...env, PATH: join(base, "empty") } }));
-const starter = join(starterFolder, mac ? "Better Tools Starter.app/Contents/MacOS/Better Tools Starter" : "better-tools-starter");
+const starter = join(starterFolder, mac ? "Better Tools Starter.app/Contents/MacOS/Better Tools Starter"
+  : win ? "Better Tools Starter.exe" : "better-tools-starter");
 const signature = (path) => mac && run("codesign", ["--verify", "--deep", "--strict", path.split("/Contents/")[0]]);
 
 async function openIde(exe) {
@@ -162,6 +190,7 @@ async function main() {
   const zip = files.find((name) => /^better-tools-starter-.*\.zip$/.test(name));
   assert(zip, "No starter package");
   if (mac) run("ditto", ["-x", "-k", join(packages, zip), starterFolder]);
+  else if (win) run("tar", ["-xf", join(packages, zip)], { cwd: starterFolder });
   else run("unzip", ["-q", join(packages, zip), "-d", starterFolder]);
   signature(starter);
 
@@ -179,7 +208,7 @@ async function main() {
   signature(exe);
   console.log(`Installed IDE ${version}. It will work with ${run(python, ["--version"]).trim()} (${python})`);
 
-  const native = join(dirname(exe), mac ? "../Resources/app" : "resources/app", "one-c/native/bt_reader.so");
+  const native = join(dirname(exe), mac ? "../Resources/app" : "resources/app", `one-c/native/bt_reader.${win ? "pyd" : "so"}`);
   const load = "import sys,importlib.util as u; s=u.spec_from_file_location('bt_reader',sys.argv[1]);" +
     "m=u.module_from_spec(s); s.loader.exec_module(m); print('Rust reader', m.API_VERSION)";
   console.log(run(python, ["-I", "-c", load, native]).trim());
@@ -188,7 +217,7 @@ async function main() {
     "sys.path.insert(0, sys.argv[1]); sys.modules['check_metadata_scenarios'] = MagicMock();" +
     "from clean_dump import dump; dump(Path(sys.argv[2]))", tests, project]);
 
-  if (!mac) {
+  if (!mac && !win) {
     // The search for Python comes first here, the sandbox is checked below.
     for (const [name, file] of [["starter", starter], ["IDE", exe]]) {
       const child = start(file, ["--no-sandbox"], { PATH: join(base, "empty"), ZCODE_1C_ROOT: project });
@@ -241,21 +270,24 @@ async function main() {
   // Half a minute is the limit of the starter. A longer wait means that it has not noticed the open page.
   assert(seconds < 25, `The starter waited ${seconds} s`);
   console.log(`The starter closed after ${seconds} s`);
+  // In Windows the folder also cannot be removed while the reader or the watcher works in it.
+  const program = win ? dirname(exe) : exe;
   let pids = [];
   try {
     pids = await until("IDE process", () => {
-      const found = processes(exe);
+      const found = processes(program);
       return found.length && found;
     });
     await until("IDE window", () => windows("ide"));
     await until("reader", () => processes(`--electron-bsl ${project}`).length);
+    if (win) await until("source watcher", () => processes("bt_source_watch.exe").length);
     await delay(6000);
     screen("ide-from-starter.png");
     if (!mac) assert.throws(() => manage("remove", version), /Закройте/);
   } finally {
     for (const pid of pids) try { process.kill(pid); } catch { /* A child has already stopped with its parent. */ }
   }
-  await until("IDE stopped", () => !processes(exe).length, 20);
+  await until("IDE stopped", () => !processes(program).length, 20);
   console.log("The starter opened the IDE");
 
   // Finder leaves such a file in a folder that the user has opened.
