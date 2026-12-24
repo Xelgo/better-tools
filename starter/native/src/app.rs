@@ -451,8 +451,17 @@ impl App {
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {
-                        let (port, threads) = (text(&d["port"]), text(&d["hashThreads"]));
-                        let options = areas::Options::new(port, d["enabled"] == true, threads)?;
+                        let options = areas::Options::parse(&[
+                            "--port",
+                            text(&d["port"]),
+                            if d["enabled"] == true {
+                                "--enable"
+                            } else {
+                                "--disable"
+                            },
+                            "--hash-threads",
+                            text(&d["hashThreads"]),
+                        ])?;
                         areas::settings(&self.cat.home, path, &options)?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);

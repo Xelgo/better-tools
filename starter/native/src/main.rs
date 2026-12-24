@@ -168,9 +168,7 @@ fn show_python(folder: Result<PathBuf>, window: EventLoopProxy<Ui>) {
     thread::spawn(move || {
         let status = match folder {
             Ok(folder) => python::status(&folder),
-            Err(e) => {
-                json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")})
-            }
+            Err(e) => json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")}),
         };
         // A slow answer must not replace the one for a window opened later.
         if LAST.load(SeqCst) == number {

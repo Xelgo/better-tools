@@ -24,13 +24,6 @@ pub struct Options {
     threads: Option<i64>,
 }
 impl Options {
-    pub fn new(port: &str, enabled: bool, threads: &str) -> Result<Self> {
-        Ok(Self {
-            port: Some(port.trim().parse().ok().context(WRONG_PORT)?),
-            enabled: Some(enabled),
-            threads: Some(threads.trim().parse().ok().context(WRONG_THREADS)?),
-        })
-    }
     /// The arguments of workspace.py.
     pub fn parse(args: &[&str]) -> Result<Self> {
         let mut result = Self::default();
@@ -53,6 +46,16 @@ impl Options {
     }
 }
 
+/// Python ends the root of a share with a separator, but no other path.
+#[cfg(windows)]
+fn tidy(path: &Path) -> PathBuf {
+    let mut path: PathBuf = path.components().collect();
+    if path.components().count() == 1 {
+        path.push(r"\");
+    }
+    path
+}
+
 /// `Path.resolve()` of Python. A path with the prefix `\\?\` keeps it, any other path gets none.
 #[cfg(windows)]
 pub fn resolve(path: &Path) -> Result<PathBuf> {
@@ -73,22 +76,18 @@ pub fn resolve(path: &Path) -> Result<PathBuf> {
             })
             .unwrap_or_else(|| path.clone()),
     };
-    let mut full: PathBuf = full.components().collect();
-    // Python ends the root of a share with a separator.
-    if full.components().count() == 1 {
-        full.push(r"\");
-    }
+    let full = tidy(&full);
     let short = crate::apps::short(&full);
     // Without the prefix a name like "NUL" or "a." means something else.
     let same = match fs::canonicalize(&short) {
-        Ok(other) => other.components().eq(full.components()),
+        Ok(other) => tidy(&other) == full,
         Err(_) => found.is_err(),
     };
     let prefixed = path.to_string_lossy().starts_with(r"\\?\");
     Ok(if prefixed || !same {
         full
     } else {
-        short.components().collect()
+        tidy(&short)
     })
 }
 
