@@ -139,6 +139,7 @@ class Check:
         self.dump = dump
         self.findings, self.seen = [], set()
         self.trees, self.broken, self.files, self.uuids, self.texts = {}, {}, set(), {}, {}
+        self.shared = set()
         self.objects, self.extension, self.base = None, False, None
         if not dump.external:
             tree = self.load("Configuration.xml")
@@ -271,15 +272,18 @@ class Check:
             self.predefined(predefined, label)
         self.methods(rel, obj, label)
 
-    def unique(self, value, rel, node, label, what="UUID"):
+    def unique(self, value, rel, node, label, what="UUID", owner=None):
         if not GUID.fullmatch(value):
             self.add("error", "uuid", rel, node, label, f'{what} "{short(value)}" не задан или записан неверно.')
         elif (other := self.uuids.setdefault(value.lower(), (label, rel)))[0] != label or other[1] != rel:
-            self.add("error", "duplicate-uuid", rel, node, label, f"{what} {value} уже занят: {other[0]}.")
+            # 1C loads one attribute with the UUID of its owner. The next one repeats the UUID of that attribute.
+            severity = "warning" if other == owner and value.lower() not in self.shared else "error"
+            self.shared.add(value.lower())
+            self.add(severity, "duplicate-uuid", rel, node, label, f"{what} {value} уже занят: {other[0]}.")
 
-    def members(self, rel, obj, label, base):
+    def members(self, rel, obj, label, base, owner=None):
         """An object or its member described in the same file, then everything inside it."""
-        self.unique(obj.get("uuid", ""), rel, obj, label)
+        self.unique(obj.get("uuid", ""), rel, obj, label, owner=owner)
         for number, node in enumerate(obj.findall("InternalInfo/GeneratedType/*")):
             # The type of a list may have the identifier of the object itself, 1C accepts it.
             if node.tag in ("TypeId", "ValueId") and text(node).lower() != obj.get("uuid", "").lower():
@@ -303,7 +307,7 @@ class Check:
             if child.tag in FIELDS and name.casefold() in reserved:
                 self.add("error", "reserved-name", rel, child, place, "Имя совпадает с именем стандартного реквизита.")
             if child.find("Properties") is not None:
-                self.members(rel, child, place, base)
+                self.members(rel, child, place, base, (label, rel) if child.tag == "Attribute" else None)
             elif child.tag in FILED:
                 path = base + "/" + object_path(child.tag, name)
                 if not self.exists(path):
@@ -494,7 +498,7 @@ class Check:
             known = source_types()
             if event and sources and known.keys() >= sources and not any(
                     e["alias"] == event for s in sources for e in known[s]["events"]):
-                self.add("warning", "event", rel, obj.find("Properties/Event"), label,
+                self.add("error", "event", rel, obj.find("Properties/Event"), label,
                          f'У источника подписки нет события "{short(event)}".')
         if found is not None:
             self.handler(parts[2], found, None, rel, field, label, "общем модуле " + name, export=True)
@@ -585,6 +589,8 @@ class FormCheck:
     def identify(self, nodes, named=None, numbered=True, inside=""):
         """Unique names and ids. Companions share the ids with the items they belong to."""
         names, companions, ids = {}, {}, {}
+        # 1C loads a form with repeated names or identifiers of items, /CheckConfig is silent.
+        repeated = "error" if named is None else "warning"
         for node in nodes:
             name, uid, label = node.get("name", ""), node.get("id"), self.name(node) + inside
             if not IDENTIFIER.fullmatch(name):
@@ -595,7 +601,7 @@ class FormCheck:
                 companions.setdefault(name.casefold(), node)
             elif name.casefold() in names:
                 # The platform itself repeats names in dumps of borrowed forms.
-                self.add("warning" if self.borrowed else "error", "duplicate-name", node, label,
+                self.add("warning" if self.borrowed else repeated, "duplicate-name", node, label,
                          f"Имя уже занято: {self.name(names[name.casefold()])}.")
             else:
                 names[name.casefold()] = node
@@ -604,7 +610,7 @@ class FormCheck:
             if not re.fullmatch(r"-?[0-9]+", uid or ""):
                 self.add("error", "id", node, label, f'Идентификатор id="{short(uid or "")}" не задан или не число.')
             elif uid != "-1" and uid in ids:
-                self.add("error", "duplicate-id", node, label, f"id={uid} уже занят: {self.name(ids[uid])}.")
+                self.add(repeated, "duplicate-id", node, label, f"id={uid} уже занят: {self.name(ids[uid])}.")
             else:
                 ids[uid] = node
         return {**companions, **names}
@@ -675,14 +681,18 @@ class FormCheck:
         elif len(parts) > 1:
             if attr not in fields:
                 fields[attr] = self.fields(attr)
-            if fields[attr] and (lost := self.lost(attr, parts[1:], *fields[attr])):
-                self.add("warning", "data-path", node, label, f'"{short(content)}": не найдено поле "{short(lost)}".')
+            if fields[attr]:
+                severity, *known = fields[attr]
+                if lost := self.lost(attr, parts[1:], *known):
+                    self.add(severity, "data-path", node, label, f'"{short(content)}": не найдено поле "{short(lost)}".')
 
     def fields(self, attr):
-        """Names inside an attribute, columns of its tables and whether it may have properties of the platform."""
+        """The severity of a missing field, names inside an attribute, columns of its tables and whether it may
+        have properties of the platform. 1C refuses a form with a wrong path, so it is an error where all fields
+        of an object are known."""
         types = [text(t) for t in attr.findall("Type/*")]
         if len(types) == 1 and types[0].endswith((":ValueTable", ":ValueTree")):
-            return {c.get("name", "").casefold() for c in attr.findall("Columns/Column")}, {}, False
+            return "warning", {c.get("name", "").casefold() for c in attr.findall("Columns/Column")}, {}, False
         source = attribute_source(attr)
         if not source or self.check.objects is None and source[0] not in EXTERNAL_FORMATS:
             return None
@@ -696,19 +706,33 @@ class FormCheck:
         if tree is None or not len(tree.root):
             return None
         members = tree.root[0].findall("ChildObjects/*")
-        tables = {member_name(m).casefold(): {member_name(c).casefold() for c in m.findall("ChildObjects/Attribute")}
-                  for m in members if m.tag == "TabularSection"}
-        return ({member_name(m).casefold() for m in members if m.tag in FIELDS}, tables,
-                kind in ("Report", "DataProcessor", *EXTERNAL_FORMATS))
+        complete = True
+        if self.check.extension:
+            # An extension describes only what it has borrowed, the rest is in the main configuration.
+            base = self.check.base
+            names = base and base.objects.get((kind, name.casefold()))
+            original = base.load(object_path(kind, names[0])) if names else None
+            if original and len(original.root):
+                members += original.root[0].findall("ChildObjects/*")
+            else:
+                adopted = tree.root[0].findtext("Properties/ObjectBelonging") == "Adopted"
+                complete = base is not None and not adopted
+        tables = defaultdict(set)
+        for member in members:
+            if member.tag == "TabularSection":
+                tables[member_name(member).casefold()].update(
+                    member_name(c).casefold() for c in member.findall("ChildObjects/Attribute"))
+        return ("error" if complete else "warning", {member_name(m).casefold() for m in members if m.tag in FIELDS},
+                tables, kind in ("Report", "DataProcessor", *EXTERNAL_FORMATS))
 
     def lost(self, attr, path, names, tables, own):
-        common = self.check.objects or {}
+        common = [c.objects for c in (self.check, self.check.base) if c and c.objects is not None]
 
         def known(name, group):
             # The footer of a table shows TotalСумма.
             keys = {name.casefold(), name.casefold().removeprefix("total")}
-            return bool(keys & group or keys & STANDARD or any(("CommonAttribute", key) in common for key in keys)
-                        or own and name.isascii())
+            return bool(keys & group or keys & STANDARD or own and name.isascii()
+                        or any(("CommonAttribute", key) in objects for objects in common for key in keys))
 
         if not known(path[0], names):
             return path[0]

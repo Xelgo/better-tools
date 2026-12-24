@@ -397,6 +397,10 @@ input:focus {
   white-space: nowrap;
 }
 #status.error {
+  /* The bar has room for two lines, the whole text is in the tooltip and in the journal. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-weight: 600;
   color: var(--dirty);
   white-space: normal;

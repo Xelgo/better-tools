@@ -5,6 +5,7 @@ import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { randomUUID } from "node:crypto";
 import { checkModule, checkObject } from "./mcpCheck.mjs";
+import { editDcs, readDcs } from "./mcpDcs.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import "./web/formCommon.js";
@@ -585,6 +586,45 @@ tool(
     return { ...doc.layout, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
       revision: doc.revision, ...doc.bindingInfo };
   },
+);
+const schemaAddress = { projectName: z.string(), fqn };
+tool(
+  "read_dcs",
+  "Схема компоновки данных (СКД): Report.Имя.Template.Макет или CommonTemplate.Имя. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
+  {
+    ...schemaAddress,
+    id: z.string().optional(),
+    prop: z.string().optional(),
+    offset: page.offset,
+    limit: z.int().min(1).max(100000).optional(),
+  },
+  (args) => readDcs(api, args),
+  false,
+);
+tool(
+  "edit_dcs",
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: what, id родителя, value: filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
+  {
+    ...schemaAddress,
+    revision: z.string().min(1),
+    operations: z
+      .array(
+        z.strictObject({
+          op: z.enum(["set", "add", "remove", "move", "copy", "autofill"]),
+          id: z.string().optional(),
+          prop: z.string().optional(),
+          what: z
+            .enum(["set", "field", "calc", "total", "param", "link", "variant", "group", "groupFields", "selection",
+              "selectionFolder", "filter", "filterGroup", "order", "appearance", "userField"])
+            .optional(),
+          value: z.unknown().optional(),
+        }),
+      )
+      .min(1)
+      .max(100),
+  },
+  (args) => editDcs(api, args),
+  false,
 );
 tool("list_subsystems", "Подсистемы проекта.", {}, async () => ({
   subsystems: (await api("subsystems")).map(({ name, paths }) => ({ name, paths })),
