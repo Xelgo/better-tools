@@ -73,7 +73,11 @@ pub fn resolve(path: &Path) -> Result<PathBuf> {
             })
             .unwrap_or_else(|| path.clone()),
     };
-    let full: PathBuf = full.components().collect();
+    let mut full: PathBuf = full.components().collect();
+    // Python ends the root of a share with a separator.
+    if full.components().count() == 1 {
+        full.push(r"\");
+    }
     let short = crate::apps::short(&full);
     // Without the prefix a name like "NUL" or "a." means something else.
     let same = match fs::canonicalize(&short) {
@@ -256,8 +260,8 @@ pub fn forget(home: &Path, key: &str) -> Result<Value> {
 }
 
 fn free_port(db: &Transaction, port: Option<i64>) -> Result<i64> {
-    let wanted = u16::try_from(port.unwrap_or(0)).context(WRONG_PORT)?;
-    ensure!(port != Some(0), WRONG_PORT);
+    let valid = |port| u16::try_from(port).ok().filter(|port| *port > 0);
+    let wanted = port.map_or(Some(0), valid).context(WRONG_PORT)?;
     for _ in 0..100 {
         // Outside Windows the library also allows a port with closed connections, like the server of the IDE.
         let Ok(socket) = TcpListener::bind(("127.0.0.1", wanted)) else {

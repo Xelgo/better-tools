@@ -63,6 +63,7 @@ class StarterAreas(contract.Native):
         """Whoever saves the record, the other side finds it."""
         with self.subTest(root=str(root)):
             key = root_key(Path(root).resolve())
+            self.db.unlink(missing_ok=True)
             for first, second in (SIDES, reversed(SIDES)):
                 saved = self.call(first, "settings", root)
                 self.assertEqual(self.rows(), {key: saved["port"]}, first)
@@ -100,9 +101,10 @@ class StarterAreas(contract.Native):
         drive, path = os.path.splitdrive(self.area)
         share = f"\\\\localhost\\{drive[0]}$"
         for root in (self.area.as_posix(), f"//localhost/{drive[0]}$" + path, share + path, share, share + "\\",
-                     f"\\\\?\\{self.area}", f"\\\\?\\UNC\\{share[2:]}{path}", f"\\\\?\\UNC\\{share[2:]}\\"):
+                     f"\\\\?\\{self.area}", f"\\\\?\\UNC\\{share[2:]}{path}", f"\\\\?\\UNC\\{share[2:]}",
+                     f"\\\\?\\UNC\\{share[2:]}\\"):
             self.assert_key(root)
-        link(self.root / "share", share + path)
+        os.symlink(share + path, self.root / "share", target_is_directory=True)
         self.assert_key(self.root / "share")
         for letter, add, remove in (("T:", ["subst", "T:", self.parent], ["subst", "T:", "/D"]),
                                     ("U:", ["net", "use", "U:", share], ["net", "use", "U:", "/delete", "/y"])):
