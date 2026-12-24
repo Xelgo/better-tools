@@ -6,6 +6,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unicodedata import normalize
 from unittest.mock import patch
 from uuid import NAMESPACE_OID, uuid5
 
@@ -157,10 +158,13 @@ OBJECTS = {
     "bad name": ("Document.Заказ", DOCUMENT, "<Name>Комментарий<", "<Name>1 текст<", "error", "name", "Attribute.1 текст"),
     "repeated name": ("Document.Заказ", DOCUMENT, "<Name>Комментарий<", "<Name>строки<", "error", "duplicate-name", "TabularSection.Строки"),
     "standard name": ("Document.Заказ", DOCUMENT, "<Name>Комментарий<", "<Name>Дата<", "error", "reserved-name", "Attribute.Дата"),
+    "standard name in a table": ("Document.Заказ", DOCUMENT, "</ChildObjects></TabularSection>", item("Attribute", "НомерСтроки") + "</ChildObjects></TabularSection>", "error", "reserved-name", "Attribute.НомерСтроки"),
+    "reference as a name in a table": ("Document.Заказ", DOCUMENT, "</ChildObjects></TabularSection>", item("Attribute", "Ссылка") + "</ChildObjects></TabularSection>", "error", "reserved-name", "Attribute.Ссылка"),
     "bad UUID": ("Document.Заказ", DOCUMENT, uid("AttributeКомментарий"), "1", "error", "uuid", "Attribute.Комментарий"),
     "repeated UUID": ("Document.Заказ", DOCUMENT, uid("AttributeКомментарий"), uid("DocumentЗаказ"), "error", "duplicate-uuid", "Attribute.Комментарий"),
     "repeated type identifier": ("Catalog.Товары", CATALOG, uid("value"), uid("type"), "error", "duplicate-uuid", "ValueId"),
     "UUID of another object": ("Catalog.Товары", "Catalogs/Склады.xml", uid("CatalogСклады"), uid("CatalogТовары"), "error", "duplicate-uuid", "Catalog.Товары"),
+    "type identifier of another object": ("Catalog.Товары", "Catalogs/Склады.xml", uid("CatalogСклады"), uid("type"), "error", "duplicate-uuid", "TypeId"),
     "no form file": ("Document.Заказ", "Documents/Заказ/Forms/Карточка.xml", None, None, "error", "missing-file", "Form.Карточка"),
     "no form content": ("Document.Заказ", FORM, None, None, "warning", "missing-file", "Form.Карточка"),
     "form outside the object": ("Document.Заказ", DOCUMENT, None, None, "warning", "unregistered", "Form.Лишняя"),
@@ -171,6 +175,7 @@ OBJECTS = {
     "type without a prefix": ("Document.Заказ", DOCUMENT, "cfg:CatalogRef", "CatalogRef", "error", "type", "Attribute.Товар"),
     "undeclared prefix": ("Document.Заказ", DOCUMENT, CFG, "", "error", "type", "Attribute.Товар"),
     "type of a missing object": ("Document.Заказ", DOCUMENT, "CatalogRef.Товары", "CatalogRef.Нет", "error", "reference", "Attribute.Товар"),
+    "member of a missing nested file": ("Document.Заказ", DOCUMENT, "Document.Заказ.Form.Карточка<", "Document.Заказ.Form.Карточка.Form.Нет<", "error", "reference", "DefaultObjectForm"),
     "missing object": ("Document.Заказ", DOCUMENT, "Catalog.Склады", "Catalog.Нет", "error", "reference", "BasedOn"),
     "missing member": ("Document.Заказ", DOCUMENT, "Document.Заказ.Form.Карточка", "Document.Заказ.Form.Нет", "error", "reference", "DefaultObjectForm"),
     "missing attribute": ("Catalog.Товары", CATALOG, "Catalog.Товары.Attribute.Артикул", "Catalog.Товары.Attribute.Нет", "error", "reference", "InputByString"),
@@ -187,7 +192,6 @@ OBJECTS = {
     "address of a method": ("ScheduledJob.Загрузка", JOB, "CommonModule.Обмен", "Обмен", "error", "handler", "ScheduledJob.Загрузка"),
     "method without export": ("ScheduledJob.Загрузка", COMMON, "Загрузить() Экспорт", "Загрузить()", "error", "handler", "ScheduledJob.Загрузка"),
     "unknown event": ("EventSubscription.Запись", SUBSCRIPTION, "BeforeWrite", "BeforeWriting", "warning", "event", "EventSubscription.Запись"),
-    "parameters of a subscription": ("EventSubscription.Запись", COMMON, "(Источник, Отказ)", "(Источник)", "warning", "handler-parameters", "EventSubscription.Запись"),
     "handler of a service": ("HTTPService.Сервис", SERVICE, ">ПолучитьЗаказы<", ">Нет<", "error", "handler", "Method.Получить"),
 }
 FORMS = {
@@ -220,6 +224,8 @@ FORMS = {
     "unknown type behind another prefix": (FORM, "d5p1:DynamicList", "d5p1:DynamicLists", "error", "type", 'Attribute "Список"'),
     "main table": (FORM, "<MainTable>Catalog.Товары", "<MainTable>Catalog.Нет", "error", "reference", 'Attribute "Список"'),
     "picture": (FORM, "CommonPicture.Значок", "CommonPicture.Нет", "error", "reference", 'Button "Подбор"'),
+    "functional option": (FORM, "xs:boolean</v8:Type></Type>", "xs:boolean</v8:Type></Type><FunctionalOptions><Item>FunctionalOption.Нет</Item></FunctionalOptions>",
+                          "error", "reference", 'Attribute "Флаг"'),
     "source of an addition": (FORM, "<Item>Строки<", "<Item>Нет<", "error", "reference", "SearchStringAddition"),
     "missing command": (FORM, "Form.Command.Подобрать", "Form.Command.Нет", "error", "command", 'Button "Подбор"'),
     "command of a missing item": (FORM, "Form.Item.Строки", "Form.Item.Нет", "error", "command", 'Button "Добавить"'),
@@ -231,10 +237,22 @@ FORMS = {
     "missing handler of a command": (MODULE, "Процедура Подобрать(", "Процедура Подбор(", "error", "handler", 'Command "Подобрать"'),
     "directive": (MODULE, "&НаСервере", "&НаКлиенте", "warning", "handler-context", "событие OnCreateAtServer"),
     "no directive": (MODULE, "&НаКлиенте\nПроцедура ПриОткрытии", "Процедура ПриОткрытии", "warning", "handler-context", "событие OnOpen"),
-    "parameters": (MODULE, "ПриОткрытии(Отказ)", "ПриОткрытии()", "warning", "handler-parameters", "событие OnOpen"),
-    "function": (MODULE, "Процедура Подобрать(Команда)\nКонецПроцедуры", "Функция Подобрать(Команда)\nКонецФункции",
-                 "warning", "handler", 'Command "Подобрать"'),
     "broken module": (MODULE, "Подобрать(Команда)\nКонецПроцедуры", "Подобрать(Команда)", "warning", "module", ""),
+}
+
+
+# The standard configurations of 1C are full of this, so there must be no findings.
+ACCEPTED = {
+    "long name": (DOCUMENT, "<Name>Комментарий<", f"<Name>{'Д' * 84}<"),
+    "text that looks like a reference": (DOCUMENT, "<BasedOn>", '<Comment2 xsi:type="xs:string">Catalog.Нет</Comment2><BasedOn>'),
+    "fewer parameters": (MODULE, "ПриСозданииНаСервере(Отказ, СтандартнаяОбработка)", "ПриСозданииНаСервере()"),
+    "more parameters": (MODULE, "НомерПриИзменении(Элемент)", "НомерПриИзменении(Элемент, Отказ, Режим = 1)"),
+    "function": (MODULE, "Процедура Подобрать(Команда)\nКонецПроцедуры", "Функция Подобрать(Команда)\nКонецФункции"),
+    "additions with the same names": (FORM, "</SearchStringAddition>", "</SearchStringAddition>" + "".join(
+        f'<{kind}Addition name="Addition" id="{number}"><ContextMenu name="ContextMenu" id="{number + 1}"/>'
+        f'<ExtendedTooltip name="ExtendedTooltip" id="{number + 2}"/></{kind}Addition>'
+        for number, kind in ((50, "ViewStatus"), (60, "SearchControl")))),
+    "command without a button": (FORM, "</Commands>", '<Command name="Лишняя" id="2"/></Commands>'),
 }
 
 
@@ -301,6 +319,70 @@ class ObjectCheck(unittest.TestCase):
         for name, case in FORMS.items():
             with self.subTest(name):
                 self.single("Document.Заказ.Form.Карточка", *case)
+
+    def test_accepted_by_1c(self):
+        for name, (path, old, new) in ACCEPTED.items():
+            with self.subTest(name):
+                self.assertIn(old, self.files[path])
+                write(self.root, path, self.files[path].replace(old, new))
+                self.assertEqual(self.check("Document.Заказ")["findings"], [])
+                write(self.root, path, self.files[path])
+
+    def test_command_of_a_button(self):
+        """A hidden button and a command that the module may set up are not reported."""
+        path, old = FORMS["command without a handler"][:2]
+        broken = self.files[path].replace(old, "")
+        button = "<CommandName>Form.Command.Подобрать</CommandName>"
+        renamed = self.files[MODULE].replace("Подобрать", "Другая")
+        for form, module, codes in ((broken, renamed, ["handler"]), (broken.replace(button, button + "<Visible>false</Visible>"), renamed, []),
+                                    (broken, renamed + "Команды.Подобрать.Действие = Имя;", [])):
+            write(self.root, path, form)
+            write(self.root, MODULE, module)
+            self.assertEqual([f["code"] for f in self.check("Document.Заказ")["findings"]], codes)
+
+    def test_subscription_parameters(self):
+        for signature in ("()", "(Источник)", "(Источник, Отказ, Замещение, Режим)"):
+            write(self.root, COMMON, self.files[COMMON].replace("(Источник, Отказ)", signature))
+            self.assertEqual(self.check("EventSubscription.Запись")["findings"], [], signature)
+
+    def test_type_with_the_identifier_of_its_object(self):
+        write(self.root, CATALOG, self.files[CATALOG].replace(uid("type"), uid("CatalogТовары").upper()))
+        self.assertEqual(self.check("Catalog.Товары")["findings"], [])
+
+    def test_rights(self):
+        for name, right in (("BusinessProcess.Согласование", "UpdateDataHistory"), ("CalculationRegister.Удержания", "Update"),
+                            ("Configuration.Пример", "ExclusiveModeTerminationAtSessionStart")):
+            write(self.root, RIGHTS, self.files[RIGHTS].replace("Catalog.Товары", name).replace("<name>Read<", f"<name>{right}<"))
+            self.assertNotIn("right", [f["code"] for f in self.check("Role.Менеджер")["findings"]], name)
+
+    def test_decomposed_file_names(self):
+        """macOS may return "й" as two characters. Elsewhere such a name is a second file, so the test writes both."""
+        name = "Новый"
+        self.assertNotEqual(normalize("NFD", name), name)
+        write(self.root, "Configuration.xml", self.files["Configuration.xml"].replace(
+            "<Catalog>Склады", f"<Catalog>{name}</Catalog><Catalog>Склады"))
+        for form in (name, normalize("NFD", name)):
+            write(self.root, f"Catalogs/{form}.xml", described("Catalog", name, children=f"<Form>{name}</Form>"))
+            write(self.root, f"Catalogs/{name}/Forms/{form}.xml", described("Form", name))
+        write(self.root, f"Catalogs/{name}/Forms/{name}/Ext/Form.xml",
+              '<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" version="2.20"/>')
+        self.assertEqual(self.check("Catalog." + name)["findings"], [])
+
+    def test_busy_file(self):
+        """A file that another program holds is not a missing one."""
+        def denied(original, busy):
+            def call(file, *args, **values):
+                if file.as_posix().endswith(busy):
+                    raise PermissionError(13, "Доступ запрещён")
+                return original(file, *args, **values)
+            return call
+
+        for busy in (DOCUMENT, "Forms/Карточка.xml", FORM):
+            with (self.subTest(busy), patch.object(Path, "read_bytes", denied(Path.read_bytes, busy)),
+                  patch.object(Path, "stat", denied(Path.stat, busy))):
+                rows = self.check("Document.Заказ")["findings"]
+                self.assertEqual([(f["severity"], f["code"]) for f in rows], [("warning", "unread")])
+                self.assertIn("Доступ запрещён", rows[0]["message"])
 
     def test_place_of_a_finding(self):
         finding = self.single("Document.Заказ", *FORMS["missing handler"])
@@ -384,6 +466,33 @@ class ObjectCheck(unittest.TestCase):
         self.assertEqual({(f["severity"], f["code"], f["element"].rsplit(": ")[-1]) for f in result["findings"]},
                          {("warning", "reference", "BasedOn"), ("warning", "reference", 'Parameter "Склад"'),
                           ("error", "handler", 'InputField "Номер", событие OnChange')})
+
+    def test_extension_with_its_configuration(self):
+        """With the main configuration at hand, what is missing in both is an error."""
+        base = self.root.parent / "base"
+        for path, content in self.files.items():
+            write(base, path, content)
+        purpose = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
+        write(self.root, "Configuration.xml", self.files["Configuration.xml"].replace(
+            "<Name>Пример</Name>", "<Name>Пример</Name>" + purpose).replace("<Catalog>Склады</Catalog>", ""))
+        write(self.root, COMMON, "")
+        dump = app.Dump(self.root)
+        dump.base_dump = app.Dump(base)
+        based, form, method = "Catalog.Склады", "Document.Заказ.Form.Карточка<", "Обмен.Загрузить"
+        cases = (("Subsystem.Продажи", "Subsystems/Продажи.xml", "Document.Заказ", based, "warning"),
+                 ("Subsystem.Продажи", "Subsystems/Продажи.xml", "Document.Заказ", "Catalog.Нет", "error"),
+                 ("Subsystem.Продажи", "Subsystems/Продажи.xml", "Document.Заказ", "Document.Заказ.Form.Нет", "error"),
+                 ("ScheduledJob.Загрузка", JOB, method, method, None),
+                 ("ScheduledJob.Загрузка", JOB, method, "Обмен.Нет", "error"))
+        for fqn, path, old, new, severity in cases:
+            with self.subTest(new):
+                write(self.root, path, self.files[path].replace(old, new))
+                rows = self.check(fqn, dump)["findings"]
+                self.assertEqual([f["severity"] for f in rows], [severity] if severity else [])
+        # The form is described only in the main configuration.
+        write(self.root, "Subsystems/Продажи.xml", self.files["Subsystems/Продажи.xml"].replace(">Document.Заказ<", ">" + form))
+        write(self.root, DOCUMENT, self.files[DOCUMENT].replace("<Form>Карточка</Form>", ""))
+        self.assertEqual([f["severity"] for f in self.check("Subsystem.Продажи", dump)["findings"]], ["warning"])
 
     def test_external_object(self):
         folder = self.root.parent / "external"

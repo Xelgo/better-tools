@@ -7,13 +7,15 @@ form-validate 1.19). Both are under MIT: licenses/BSLEdit/LICENSE, licenses/cc-1
 from collections import defaultdict
 from difflib import get_close_matches
 import re
+from stat import S_ISREG
+from unicodedata import normalize
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
 from creation import GENERATED
 from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, attribute_source
 from form_events import CATALOG, definitions, form_types, table_source
-from metadata import EXTERNAL_FORMATS, NAME
+from metadata import EXTERNAL_FORMATS
 from module_methods import ENDINGS, Module
 from object_kinds import KINDS, LABELS, object_path, plural
 from properties import _STANDARD_NAMES
@@ -25,7 +27,8 @@ from xml_schema import SECTIONS
 TEXT_LIMIT = 160
 PAGE = 1000
 GUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-UUIDS = re.compile(rb"""\buuid=["']([0-9a-fA-F-]{36})["']""")
+HEAD = 8192
+HEAD_UUIDS = re.compile(rb"""(?:\buuid=["']|<(?:\w+:)?(?:Type|Value)Id>)([0-9a-fA-F-]{36})""")
 IDENTIFIER = re.compile(r"[^\W\d]\w*")
 REFERENCE = re.compile(r"\w+(?:\.\w+)+")
 XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
@@ -110,10 +113,6 @@ def labelled(node, label):
         yield from labelled(child, label)
 
 
-def arguments(signature):
-    return len(signature.split(",")) if signature.strip() else 0
-
-
 def methods(source):
     """Headers by name. A conditional compilation block may declare a method twice."""
     module, result = Module(source), defaultdict(list)
@@ -123,29 +122,23 @@ def methods(source):
         i = places[method.start]
         while tokens[i].word not in ENDINGS:
             i += 1
-        procedure = tokens[i].word in ("процедура", "procedure")
-        start = i = i + 2
-        depth, commas = 0, 0
-        while True:
-            word = tokens[i].word
-            depth += (word == "(") - (word == ")")
-            commas += word == "," and depth == 1
-            i += 1
-            if not depth:
-                break
+        i = module.closing(i + 2, ")")
         contexts = {a.strip("& \t").casefold() for a in method.annotations} & DIRECTIVES or {""}
-        result[method.name.casefold()].append(dict(
-            procedure=procedure, contexts=contexts, count=commas + 1 if i - start > 2 else 0,
-            export=i < len(tokens) and tokens[i].word in ("экспорт", "export")))
+        result[method.name.casefold()].append(dict(contexts=contexts, export=module.word(i) in ("экспорт", "export")))
     return result
+
+
+def folded(name):
+    """macOS may keep a file name with a separate breve or diaeresis: "й" and "ё" take two characters there."""
+    return normalize("NFC", name).casefold()
 
 
 class Check:
     def __init__(self, dump):
         self.dump = dump
         self.findings, self.seen = [], set()
-        self.trees, self.broken, self.files, self.uuids = {}, {}, set(), {}
-        self.objects, self.extension = None, False
+        self.trees, self.broken, self.files, self.uuids, self.texts = {}, {}, set(), {}, {}
+        self.objects, self.extension, self.base = None, False, None
         if not dump.external:
             tree = self.load("Configuration.xml")
             if tree is None or not len(tree.root):
@@ -154,6 +147,11 @@ class Check:
             for entry in tree.root[0].findall("ChildObjects/*"):
                 self.objects[entry.tag, text(entry).casefold()].append(text(entry))
             self.extension = tree.root[0].find("Properties/ConfigurationExtensionPurpose") is not None
+        if self.extension and (base := getattr(dump, "base_dump", None)) is not None:
+            try:
+                self.base = Check(base)
+            except ValueError:
+                pass
         # An extension may name what it has not borrowed. Only the platform knows if that is allowed there.
         self.missing = "warning" if self.extension else "error"
 
@@ -175,21 +173,27 @@ class Check:
                 self.trees[rel] = Tree(self.dump.path(rel).read_bytes())
             except expat.ExpatError as error:
                 reason = expat.errors.messages.get(error.code, error)
-                self.broken[rel] = "xml", f"Файл не читается как XML: {reason}.", error.lineno
-            except (OSError, ValueError):
-                self.broken[rel] = "missing-file", "Файл не найден или недоступен.", None
+                self.broken[rel] = "error", "xml", f"Файл не читается как XML: {reason}.", error.lineno
+            except FileNotFoundError:
+                self.broken[rel] = "error", "missing-file", "Файл не найден.", None
+            except (OSError, ValueError) as error:
+                self.broken[rel] = ("warning", "unread",
+                                    f"Файл не проверен, его не удалось прочитать: {short(getattr(error, "strerror", None) or error)}.", None)
         if label is not None:
             self.files.add(rel)
             if rel in self.broken:
-                code, message, line = self.broken[rel]
-                self.add("error", code, rel, None, label, message, line)
+                severity, code, message, line = self.broken[rel]
+                self.add(severity, code, rel, None, label, message, line)
         return self.trees[rel]
 
     def exists(self, rel):
         try:
-            return self.dump.path(rel).is_file()
-        except (OSError, ValueError):
+            return S_ISREG(self.dump.path(rel).stat().st_mode)
+        except (FileNotFoundError, NotADirectoryError, ValueError):
             return False
+        except OSError:
+            # The file is there, but it is busy or closed for reading. load() reports that.
+            return True
 
     # Names, identifiers and files of a metadata object
 
@@ -226,7 +230,7 @@ class Check:
         for tag, item in zip(parts[2::2], parts[3::2]):
             tree = self.load(rel)
             if tree is None:
-                raise ValueError(f"{rel}: {self.broken[rel][1]}")
+                raise ValueError(f"{rel}: {self.broken[rel][2]}")
             owner = tree.root[0] if len(tree.root) else None
             found = self.member(owner, tag, item) if owner is not None else None
             if tag not in FILED or found is None:
@@ -276,7 +280,8 @@ class Check:
         """An object or its member described in the same file, then everything inside it."""
         self.unique(obj.get("uuid", ""), rel, obj, label)
         for number, node in enumerate(obj.findall("InternalInfo/GeneratedType/*")):
-            if node.tag in ("TypeId", "ValueId"):
+            # The type of a list may have the identifier of the object itself, 1C accepts it.
+            if node.tag in ("TypeId", "ValueId") and text(node).lower() != obj.get("uuid", "").lower():
                 self.unique(text(node), rel, node, f"{label} ({node.tag} {number // 2 + 1})", node.tag)
         for prop in obj.find("Properties"):
             for node in prop.iter():
@@ -286,9 +291,9 @@ class Check:
         for child in obj.findall("ChildObjects/*"):
             name = member_name(child)
             place = f"{label}.{child.tag}.{name}"
-            if not NAME.fullmatch(name):
+            if not IDENTIFIER.fullmatch(name):
                 self.add("error", "name", rel, child, place,
-                         "Имя должно начинаться с буквы или _ и содержать до 80 букв, цифр или _.")
+                         "Имя должно начинаться с буквы или _ и состоять из букв, цифр и _.")
                 continue
             key = "field" if child.tag in FIELDS else child.tag, name.casefold()
             if key in names:
@@ -308,7 +313,7 @@ class Check:
         if obj.tag != "Subsystem" and obj is self.trees[rel].root[0]:
             for kind in ("Form", "Template"):
                 for file in sorted((self.dump.root / base / plural(kind)).glob("*.xml")):
-                    if (kind, file.stem.casefold()) not in names:
+                    if (kind, folded(file.stem)) not in names:
                         self.add("warning", "unregistered", rel, obj, f"{label}.{kind}.{file.stem}",
                                  "Файл описания есть, но в составе объекта он не указан: 1С его не загрузит.")
 
@@ -320,16 +325,18 @@ class Check:
                 if not length or obj.findtext("Properties/" + length) != "0"}
 
     def siblings(self, rel, kind):
-        """A copied object usually keeps the UUIDs of its source, an object of the same kind."""
+        """A copied object keeps the UUIDs of its source, an object of the same kind. Those of the object and
+        its types stand at the start of the file. The rest is not read: documents alone may take 90 MB."""
         own = self.dump.path(rel)
         for file in sorted((self.dump.root / plural(kind)).glob("*.xml")):
-            if file.name.casefold() == own.name.casefold():
+            if folded(file.name) == folded(own.name):
                 continue
             try:
-                raw = file.read_bytes()
+                with file.open("rb") as stream:
+                    raw = stream.read(HEAD)
             except OSError:
                 continue
-            for uid in dict.fromkeys(m.decode().lower() for m in UUIDS.findall(raw)):
+            for uid in dict.fromkeys(m.decode().lower() for m in HEAD_UUIDS.findall(raw)):
                 if uid in self.uuids:
                     label, path = self.uuids[uid]
                     self.add("error", "duplicate-uuid", path, None, label, f"UUID {uid} уже занят: {kind}.{file.stem}.")
@@ -366,8 +373,12 @@ class Check:
     def registered(self, kind, name, content, rel, node, label):
         found = self.objects.get((kind, name.casefold()))
         if not found:
-            where = "расширении (возможно, объект не заимствован)" if self.extension else "конфигурации"
-            self.add(self.missing, "reference", rel, node, label, f'"{short(content)}": в {where} нет {kind}.{name}.')
+            severity, where = self.missing, "расширении (возможно, объект не заимствован)" if self.extension else "конфигурации"
+            if self.base:
+                known = self.base.objects.get((kind, name.casefold()))
+                severity = "warning" if known else "error"
+                where = "расширении (в основной конфигурации есть)" if known else "расширении и в основной конфигурации"
+            self.add(severity, "reference", rel, node, label, f'"{short(content)}": в {where} нет {kind}.{name}.')
         return found and found[0]
 
     def reference(self, content, rel, node, label):
@@ -375,27 +386,34 @@ class Check:
         if self.objects is None or not REFERENCE.fullmatch(content):
             return
         kind, name, *rest = content.split(".")
-        if kind not in KINDS:
+        if kind not in KINDS or not self.registered(kind, name, content, rel, node, label):
             return
-        found = self.registered(kind, name, content, rel, node, label)
-        path = found and object_path(kind, found)
-        owner = None
+        if lost := self.lost(kind, name, rest):
+            severity, where = self.missing, ""
+            if self.base:
+                known = self.base.objects.get((kind, name.casefold())) and not self.base.lost(kind, name, rest)
+                severity = "warning" if known else "error"
+                where = "в расширении " if known else "в расширении и в основной конфигурации "
+            self.add(severity, "reference", rel, node, label, f'"{short(content)}": {where}нет {lost[0]} "{short(lost[1])}".')
+
+    def lost(self, kind, name, rest):
+        """The first member of a registered object that is not described."""
+        path, owner = object_path(kind, self.objects[kind, name.casefold()][0]), None
         for tag, item in zip(rest[::2], rest[1::2]):
-            if not path or tag not in LABELS:
-                return
+            if tag not in LABELS:
+                return None
             if owner is None:
                 tree = self.load(path)
                 if tree is None or not len(tree.root):
-                    return
+                    return None
                 owner = tree.root[0]
             child = self.member(owner, tag, item)
             if child is None:
-                if tag != "Attribute" or ("CommonAttribute", item.casefold()) not in self.objects:
-                    self.add(self.missing, "reference", rel, node, label, f'"{short(content)}": нет {tag} "{short(item)}".')
-                return
+                return None if tag == "Attribute" and ("CommonAttribute", item.casefold()) in self.objects else (tag, item)
             owner = child
             if child.find("Properties") is None:
                 path, owner = path[:-4] + "/" + object_path(tag, member_name(child)), None
+        return None
 
     def rights(self, rel, label):
         if not self.exists(rel):
@@ -436,7 +454,8 @@ class Check:
         if not self.exists(rel):
             return None if (self.dump.root / rel).with_suffix(".bin").is_file() else {}
         try:
-            return methods(self.dump.path(rel).read_text(encoding="utf-8-sig"))
+            self.texts[rel] = self.dump.path(rel).read_text(encoding="utf-8-sig")
+            return methods(self.texts[rel])
         except (OSError, ValueError) as error:
             self.add("warning", "module", owner, None, label,
                      f"Обработчики не проверены, модуль {rel} не разобран: {short(error)}")
@@ -464,42 +483,33 @@ class Check:
             return
         name = self.registered("CommonModule", parts[1], content, rel, field, label)
         found = self.module(f"CommonModules/{name}/Ext/Module.bsl", rel, label) if name else None
-        expected = None
+        if self.base and found is not None and ("CommonModule", name.casefold()) in self.base.objects:
+            # A borrowed module has only the changed methods.
+            original = self.base.module(f"CommonModules/{name}/Ext/Module.bsl", rel, label)
+            found = None if original is None else {**original, **found}
         if obj.tag == "EventSubscription":
             event = (obj.findtext("Properties/Event") or "").strip()
             sources = {text(n).partition(":")[2].partition(".")[0] for n in obj.findall("Properties/Source/*")}
             known = source_types()
-            if event and sources and known.keys() >= sources:
-                # The source comes first. Sources of several kinds may pass different parameters.
-                counts = {1 + arguments(e["args"]) for s in sources for e in known[s]["events"] if e["alias"] == event}
-                if len(counts) == 1:
-                    expected = "", counts.pop()
-                elif not counts:
-                    self.add("warning", "event", rel, obj.find("Properties/Event"), label,
-                             f'У источника подписки нет события "{short(event)}".')
+            if event and sources and known.keys() >= sources and not any(
+                    e["alias"] == event for s in sources for e in known[s]["events"]):
+                self.add("warning", "event", rel, obj.find("Properties/Event"), label,
+                         f'У источника подписки нет события "{short(event)}".')
         if found is not None:
-            self.handler(parts[2], found, expected, rel, field, label, "общем модуле " + name, export=True)
+            self.handler(parts[2], found, None, rel, field, label, "общем модуле " + name, export=True)
 
-    def handler(self, name, found, expected, rel, node, label, where, export=False):
-        """expected is the execution context and the number of parameters."""
+    def handler(self, name, found, context, rel, node, label, where, export=False):
+        """The number of parameters is free: 1C drops the values that have no parameter and fills extra ones with Undefined."""
         rows = found.get(name.casefold())
         if not rows:
-            self.add(self.missing if export else "error", "handler", rel, node, label,
-                     f'Обработчика "{short(name)}" нет в {where}.')
+            severity = self.missing if export and not self.base else "error"
+            self.add(severity, "handler", rel, node, label, f'Обработчика "{short(name)}" нет в {where}.')
             return
         if export and not any(row["export"] for row in rows):
             self.add("error", "handler", rel, node, label, f'У метода "{name}" в {where} нет слова Экспорт.')
-        if expected is None:
-            return
-        context, count = expected
-        if not any(row["procedure"] for row in rows):
-            self.add("warning", "handler", rel, node, label, f'Обработчик "{name}" - функция, ожидается процедура.')
         if context and not any(row["contexts"] & CONTEXTS[context] for row in rows):
             self.add("warning", "handler-context", rel, node, label,
                      f'Обработчик "{name}" должен выполняться с директивой &{context}.')
-        if all(row["count"] != count for row in rows):
-            self.add("warning", "handler-parameters", rel, node, label,
-                     f'У обработчика "{name}" параметров: {rows[0]["count"]}, ожидается: {count}.')
 
     # Managed form
 
@@ -572,13 +582,16 @@ class FormCheck:
         return f'{node.tag} "{node.get("name", "")}"'
 
     def identify(self, nodes, named=None, numbered=True, inside=""):
-        """Unique names and ids. Companions share both with the items they belong to."""
-        names, ids = {}, {}
+        """Unique names and ids. Companions share the ids with the items they belong to."""
+        names, companions, ids = {}, {}, {}
         for node in nodes:
             name, uid, label = node.get("name", ""), node.get("id"), self.name(node) + inside
             if not IDENTIFIER.fullmatch(name):
                 if name or named is None or node in named:
                     self.add("error", "name", node, label, "Имя не задано или содержит недопустимые символы.")
+            elif named is not None and node not in named:
+                # 1C itself gives all additions of tables and their companions the names Addition and ContextMenu.
+                companions.setdefault(name.casefold(), node)
             elif name.casefold() in names:
                 # The platform itself repeats names in dumps of borrowed forms.
                 self.add("warning" if self.borrowed else "error", "duplicate-name", node, label,
@@ -593,7 +606,7 @@ class FormCheck:
                 self.add("error", "duplicate-id", node, label, f"id={uid} уже занят: {self.name(ids[uid])}.")
             else:
                 ids[uid] = node
-        return names
+        return {**companions, **names}
 
     def references(self):
         for section in self.root:
@@ -707,7 +720,9 @@ class FormCheck:
         return None if known(path[1], columns | extra) else path[1]
 
     def handlers(self, nodes, commands):
-        found = self.check.module(self.rel[:-4] + "/Module.bsl", self.rel, self.label)
+        module = self.rel[:-4] + "/Module.bsl"
+        found = self.check.module(module, self.rel, self.label)
+        source = self.check.texts.get(module, "").casefold()
         owner, types, paths = form_types(self.root, None)
         events = {}
         for node in [self.root, *nodes]:
@@ -718,29 +733,34 @@ class FormCheck:
                     continue
                 key = event.get("name", "")
                 kind = owner if node is self.root else table_source(node, types, paths)
-                expected = None
+                context = None
                 if node.tag in CATALOG:
                     if (node.tag, kind) not in events:
                         events[node.tag, kind] = {d["event"]: d for d in definitions(self.root, node.tag, kind)}
                     known = events[node.tag, kind].get(key)
                     if known:
-                        expected = known["context"], arguments(known["args"])
+                        context = known["context"]
                     elif key not in CATALOG[node.tag] or node is not self.root or kind in EVENT_OWNERS:
                         self.add("warning", "event", event, label, f'Событие "{short(key)}" здесь неизвестно.')
-                self.bound(event, found, expected, f"{label}, событие {key}")
+                self.bound(event, found, context, f"{label}, событие {key}")
+        shown = {node.findtext("CommandName", "").strip().casefold() for node in nodes
+                 if node.tag == "Button" and node.findtext("Visible", "").strip() != "false"}
         for command in commands:
             actions = [a for a in command.findall("Action") if a.get("callType") or not self.borrowed]
             if not self.borrowed and not any(text(a) for a in actions):
-                self.add("warning", "handler", command, self.name(command), "У команды не задан обработчик.")
+                # Without a visible button the command is a leftover. A module that names it may set the action.
+                name = command.get("name", "").casefold()
+                if "form.command." + name in shown and name not in source:
+                    self.add("warning", "handler", command, self.name(command), "Команда есть на кнопке, но обработчик не задан.")
                 continue
             for action in actions:
-                self.bound(action, found, ("НаКлиенте", 1), self.name(command))
+                self.bound(action, found, "НаКлиенте", self.name(command))
 
-    def bound(self, node, found, expected, label):
+    def bound(self, node, found, context, label):
         if not text(node):
             self.add("error", "handler", node, label, "Не задано имя обработчика.")
         elif found is not None:
-            self.check.handler(text(node), found, expected, self.rel, node, f"{self.label}: {label}", "модуле формы")
+            self.check.handler(text(node), found, context, self.rel, node, f"{self.label}: {label}", "модуле формы")
 
 
 def check(dump, body):

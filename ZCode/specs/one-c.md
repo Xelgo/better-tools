@@ -606,7 +606,7 @@ The local reader accepts versioned publishDiagnostics from BSL Analyzer by defau
 
 MCP `check_module` asks the same analyzer about the saved file (`checkFile` with `saved`). An open tab with the same text is checked in place, a tab with another text is a draft: refuse and leave it alone. Any state other than `checked` means the module was not checked.
 
-MCP `check_object` reads the saved XML of one object with its forms, or of one form (`object_check.py`), and never starts 1C or writes files. A rule that may give a false alarm is a warning. In an extension a missing object is a warning too, because it may be not borrowed. Every new rule needs a broken file in `tests/ide/test_object_check.py` and must stay silent on objects created by the IDE.
+MCP `check_object` reads the saved XML of one object with its forms, or of one form (`object_check.py`), and never starts 1C or writes files. A rule that may give a false alarm is a warning. What the standard configurations of 1C do regularly is not reported, for example another number of handler parameters. In an extension a missing object is a warning if the main configuration has it or is unknown, otherwise an error. Every new rule needs a broken file in `tests/ide/test_object_check.py` and must stay silent on objects created by the IDE.
 
     Monaco revision → reader → didOpen/didChange → versioned publishDiagnostics or negotiated pull
     matching response → Problems and markers → click → module and location
