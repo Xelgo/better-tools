@@ -68,7 +68,43 @@ QUERIES = {
 ГДЕ (К.А = 1 ИЛИ К.Б = 2) И К.Имя ПОДОБНО "%а" СПЕЦСИМВОЛ "~" И К.Полка В ИЕРАРХИИ (&Полки) И К.Вид ССЫЛКА Справочник.Полки
 УПОРЯДОЧИТЬ ПО Имя ИЕРАРХИЯ УБЫВ АВТОУПОРЯДОЧИВАНИЕ ДЛЯ ИЗМЕНЕНИЯ Справочник.Книги""",
     "implicit": "ВЫБРАТЬ * ИЗ Справочник.Книги",
+    "lines": """ВЫБРАТЬ В.Имя + "а
+;
+
+    б // не комментарий" КАК Имя
+ИЗ (ВЫБРАТЬ "Первая\r\n  вторая" КАК Имя) КАК В
+ГДЕ В.Имя В (ВЫБРАТЬ П.Имя ИЗ Справочник.Полки КАК П ГДЕ П.Имя = "x
+Y")""",
+    "lock": """ВЫБРАТЬ Д.Код КАК Код ИЗ Документ.Выдача КАК Д ДЛЯ ИЗМЕНЕНИЯ Документ.Выдача
+ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 1 ДЛЯ ИЗМЕНЕНИЯ УПОРЯДОЧИТЬ ПО Код""",
+    "order": "ВЫБРАТЬ К.Дата КАК Дата, К.Код ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО К.Дата, Код ВОЗР",
+    "blanks": "ВЫБРАТЬ\u00a0.5 КАК\u00a0Половина",
 }
+# Text, edit of the first query, expected lines and expected notice.
+EDITS = [
+    ('ВЫБРАТЬ К.Код // код\n+ "а\nб" КАК Т ИЗ Справочник.Книги КАК К', "q.fields.push({expr: '1', alias: 'Нов'})",
+     'К.Код // код\n    + "а\nб" КАК Т,\n    1 КАК Нов', ""),
+    ("ВЫБРАТЬ К.А КАК А // сумма\nИЗ Справочник.Книги КАК К ГДЕ К.Имя = &Имя // отбор", "q.fields.push({expr: 'К.Н', alias: 'Нов'})",
+     "К.А КАК А, // сумма\n    К.Н КАК Нов\n", ""),
+    ("ВЫБРАТЬ К.Б КАК Б ИЗ Справочник.Книги КАК К // книги", "q.where = 'К.Б = 1 // мой'",
+     "КАК К // книги\nГДЕ\n    К.Б = 1 // мой", ""),
+    ("ВЫБРАТЬ К.Б КАК Б ИЗ Справочник.Книги КАК К", "q.fields[0].expr = 'К.В // мой'", "К.В // мой\n    КАК Б\n", ""),
+    ("ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К ГДЕ К.Д <= &Кон // по дату\n//И К.Х = 1\nУПОРЯДОЧИТЬ ПО А",
+     "q.where = 'К.Д < &Кон2'", "К.Д < &Кон2 // по дату\n\n//И К.Х = 1\nУПОРЯДОЧИТЬ ПО", ""),
+    ("ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К ГДЕ К.Д = &Кон // дата", "q.where = 'К.Д = НАЧАЛОПЕРИОДА(&К, ДЕНЬ)'",
+     "НАЧАЛОПЕРИОДА(&К, ДЕНЬ) // дата", "// дата"),
+    ("ВЫБРАТЬ К.А КАК А, // первое\nК.Б КАК Б // второе\nИЗ Справочник.Книги КАК К", "q.fields.shift()",
+     "// первое\nВЫБРАТЬ\n    К.Б КАК Б // второе\n", "// первое"),
+    ("ВЫБРАТЬ NULL, // первое\nNULL // второе", "q.fields.shift()", "NULL", "// первое; // второе"),
+    ("ВЫБРАТЬ К.А КАК А, // первое\nК.Б КАК Б // второе\nИЗ Справочник.Книги КАК К", "q.fields.reverse()", "К.Б КАК Б", "// "),
+    ("ВЫБРАТЬ К.Дата ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО Дата", "q.fields[0].alias = 'День'", "УПОРЯДОЧИТЬ ПО\n    День", ""),
+    ("ВЫБРАТЬ К.Дата КАК Дата ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО К.Дата", "q.fields[0].alias = 'День'",
+     "УПОРЯДОЧИТЬ ПО\n    К.Дата", ""),
+    ("ВЫБРАТЬ К.А КАК А ИЗ Справочник.Книги КАК К УПОРЯДОЧИТЬ ПО А ДЛЯ ИЗМЕНЕНИЯ", "q.distinct = true",
+     "КАК К\nДЛЯ ИЗМЕНЕНИЯ\n\nУПОРЯДОЧИТЬ ПО\n    А", ""),
+    ("ВЫБРАТЬ К.А КАК А ПОМЕСТИТЬ Т ИЗ Справочник.Книги КАК К ИНДЕКСИРОВАТЬ ПО А УПОРЯДОЧИТЬ ПО А", "q.distinct = true",
+     "УПОРЯДОЧИТЬ ПО\n    А\n\nИНДЕКСИРОВАТЬ ПО\n    А", ""),
+]
 # A text the builder cannot show and a part of the reason.
 TEXT_ONLY = {
     "ВЫБРАТЬ К.Код\nИЗ Справочник.Книги КАК К\nГДЕ (К.Код = 1": "строка 3, колонка 5",
@@ -81,15 +117,40 @@ TEXT_ONLY = {
     "ВЫБРАТЬ К.Код ИЗ Справочник.Книги КАК К ЛЕВОЕ СОЕДИНЕНИЕ Справочник.Полки КАК П "
     "ЛЕВОЕ СОЕДИНЕНИЕ Документ.Выдача КАК Д ПО П.А = Д.А ПО К.А = П.А": "Соединения внутри соединений",
     "// только комментарий": "нет запроса",
+    "ВЫБРАТЬ К.Код КАК Код ИЗ Справочник.Книги КАК К {ГДЕ К.Код // код\n}": "Комментарий внутри {…}",
+    "ВЫБРАТЬ 1 КАК А ДЛЯ ИЗМЕНЕНИЯ УПОРЯДОЧИТЬ ПО А ДЛЯ ИЗМЕНЕНИЯ": "Синтаксическая ошибка",
 }
+EDIT = """([text, edit]) => { const batch = queryModel.read(text, inventory); new Function('q', edit)(batch[0][0]);
+    return [queryModel.encode(batch), batch[0].notice]; }"""
+# Both forms of a comment in every gap between the words of a query.
+GAPS = """text => {
+  const words = BslQueryBuilderCore.tokenizeSdbl(text), result = [];
+  for (const at of [...words.map(t => t.offset), text.length]) for (const comment of [' // один\\n', '\\n// один\\n// два\\n']) {
+    const source = text.slice(0, at) + comment + text.slice(at), batch = queryModel.read(source, inventory);
+    for (const s of batch) s.initial = null;
+    result.push([source, queryModel.encode(batch), batch.map(s => s.notice).join('')]);
+  }
+  return result;
+}"""
 OPEN = "text => { window.batch = queryModel.read(text, inventory); return queryModel.encode(batch); }"
-REWRITE = "() => { for (const s of batch) s.source = ''; return [queryModel.encode(batch), batch.map(s => s.notice).join('')]; }"
+REWRITE = "() => { for (const s of batch) s.initial = null; return [queryModel.encode(batch), batch.map(s => s.notice).join('')]; }"
 MEANING = """text => queryModel.read(text, inventory).map(s =>
   JSON.stringify(BslQueryBuilderCore.semanticAst(s.opened.queries)).replace(/\\\\n|\\s/g, '').replace(/"direction":"Asc",/g, ''))"""
 
 
 def comments(text):
-    return re.findall(r"//.*", re.sub(r'"[^"\n]*"', "", text))
+    return re.findall(r"//.*", re.sub(r'"[^"]*"', "", text))
+
+
+def literals(text):
+    return re.findall(r'"[^"]*"', text)
+
+
+def neighbours(text):
+    """The words around the comments, without commas and brackets."""
+    before, after = re.split(r"//.*(?:\s*//.*)?", re.sub(r'"[^"]*"', '""', text))
+    word = r'""|[\w.&]+|[^\w\s,()]'
+    return re.findall(word, before)[-1:], re.findall(word, after)[:1]
 
 
 class QueryCore(Browser):
@@ -110,8 +171,34 @@ class QueryCore(Browser):
                 self.assertEqual(notice, "")
                 self.assertEqual(page.evaluate(MEANING, written), page.evaluate(MEANING, text), written)
                 self.assertEqual(comments(written), comments(text), written)
+                self.assertEqual(literals(written), literals(text), written)
                 page.evaluate(OPEN, written)
                 self.assertEqual(page.evaluate(REWRITE)[0], written)
+
+    def test_comment_in_any_place(self):
+        page = self.model()
+        for name in ("nested", "union", "virtual", "joins", "lines", "lock", "order"):
+            text = re.sub(r"^// .*\n| // (?!не).*", "", QUERIES[name], flags=re.M)
+            meaning = page.evaluate(MEANING, text)
+            for source, written, notice in page.evaluate(GAPS, text):
+                with self.subTest(name, source=source):
+                    self.assertEqual(notice, "")
+                    self.assertEqual(comments(written), comments(source), written)
+                    self.assertEqual(literals(written), literals(text), written)
+                    self.assertEqual(neighbours(written), neighbours(source), written)
+                    self.assertEqual(page.evaluate(MEANING, written), meaning, written)
+
+    def test_edits(self):
+        page = self.model()
+        for text, edit, expected, reason in EDITS:
+            with self.subTest(text, edit=edit):
+                written, notice = page.evaluate(EDIT, [text, edit])
+                self.assertIn(expected, written)
+                self.assertEqual(literals(written), literals(text))
+                self.assertLessEqual(set(comments(text)), set(comments(written)), written)
+                self.assertEqual(len(comments(written)), len(comments(text)) + edit.count("//"))
+                self.assertIn(reason, notice)
+                self.assertEqual(bool(notice), bool(reason), notice)
 
     def test_joins_and_new_clauses_are_written_as_read(self):
         page = self.model()

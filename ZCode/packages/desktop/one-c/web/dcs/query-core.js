@@ -27,7 +27,6 @@ var BslQueryBuilderCore = (() => {
     formatExpression: () => formatExpression,
     formatSdbl: () => formatSdbl,
     parseSdbl: () => parseSdbl,
-    restoreComments: () => restoreComments,
     semanticAst: () => semanticAst,
     tokenizeSdbl: () => tokenizeSdbl
   });
@@ -185,7 +184,7 @@ var BslQueryBuilderCore = (() => {
       return char;
     }
     function isWhitespace(ch) {
-      return ch === " " || ch === "	" || ch === "\r" || ch === "\n";
+      return /\s/.test(ch);
     }
     function isDigit(ch) {
       return ch >= "0" && ch <= "9";
@@ -289,7 +288,7 @@ var BslQueryBuilderCore = (() => {
         });
         continue;
       }
-      if (isDigit(ch)) {
+      if (isDigit(ch) || ch === "." && isDigit(peek(1))) {
         while (offset < len && isDigit(peek())) {
           advance();
         }
@@ -1009,6 +1008,18 @@ var BslQueryBuilderCore = (() => {
         having = this.parseExpression();
       }
       extras("afterHaving");
+      if (this.matchKeyword("FOR UPDATE" /* ForUpdate */)) {
+        forUpdate = true;
+        if (this.isTableIdentifierStart()) {
+          const tableNames = [];
+          do {
+            tableNames.push(this.parseCompoundName());
+          } while (this.matchSymbol(","));
+          if (tableNames.length > 0) {
+            forUpdateTables = tableNames;
+          }
+        }
+      }
       if (!indexBy && !indexSets && this.matchKeyword("INDEX" /* Index */)) {
         if (!this.matchOnOrBy()) this.fail("После ИНДЕКСИРОВАТЬ ожидается ПО");
         {
@@ -1070,7 +1081,7 @@ var BslQueryBuilderCore = (() => {
         autoOrder = true;
       }
       extras("afterTotals");
-      if (this.matchKeyword("FOR UPDATE" /* ForUpdate */)) {
+      if (!forUpdate && this.matchKeyword("FOR UPDATE" /* ForUpdate */)) {
         forUpdate = true;
         if (this.isTableIdentifierStart()) {
           const tableNames = [];
@@ -2318,14 +2329,11 @@ var BslQueryBuilderCore = (() => {
       }
     }
     extras("afterHaving");
-    if (stmt.indexSets?.length) {
-      lines.push("", "ИНДЕКСИРОВАТЬ ПО НАБОРАМ");
-      lines.push("(" + stmt.indexSets.map((set) => "(" + set.join(", ") + ")").join(", ") + ")");
-    } else if (stmt.indexBy && stmt.indexBy.length > 0) {
-      lines.push("", "ИНДЕКСИРОВАТЬ ПО");
-      for (let i = 0; i < stmt.indexBy.length; i++) {
-        const comma = i < stmt.indexBy.length - 1 ? "," : "";
-        lines.push(`${indent}${stmt.indexBy[i]}${comma}`);
+    if (stmt.forUpdate) {
+      if (stmt.forUpdateTables && stmt.forUpdateTables.length > 0) {
+        lines.push(`ДЛЯ ИЗМЕНЕНИЯ ${stmt.forUpdateTables.join(", ")}`);
+      } else {
+        lines.push("ДЛЯ ИЗМЕНЕНИЯ");
       }
     }
     extras("afterIndex");
@@ -2365,11 +2373,14 @@ var BslQueryBuilderCore = (() => {
       lines.push(...formatTotals(stmt.totals, indent, newline));
     }
     extras("afterTotals");
-    if (stmt.forUpdate) {
-      if (stmt.forUpdateTables && stmt.forUpdateTables.length > 0) {
-        lines.push(`ДЛЯ ИЗМЕНЕНИЯ ${stmt.forUpdateTables.join(", ")}`);
-      } else {
-        lines.push("ДЛЯ ИЗМЕНЕНИЯ");
+    if (stmt.indexSets?.length) {
+      lines.push("", "ИНДЕКСИРОВАТЬ ПО НАБОРАМ");
+      lines.push("(" + stmt.indexSets.map((set) => "(" + set.join(", ") + ")").join(", ") + ")");
+    } else if (stmt.indexBy && stmt.indexBy.length > 0) {
+      lines.push("", "ИНДЕКСИРОВАТЬ ПО");
+      for (let i = 0; i < stmt.indexBy.length; i++) {
+        const comma = i < stmt.indexBy.length - 1 ? "," : "";
+        lines.push(`${indent}${stmt.indexBy[i]}${comma}`);
       }
     }
     extras("end");

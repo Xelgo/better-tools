@@ -14,10 +14,34 @@ const sources = {
   "sdblTokenizer.ts": "374a07d8c0fd22b0397318fa46cd0d5a68c33d31783db6b83db6d1808c189204",
   "sdblTokens.ts": "b6c6dc2d6e18538b43e785f6d195d724077bd7be0bd7f5394b2f7ce39cbe60fd",
 };
-// The core turns right joins into left ones and reorders tables. The builder shows the joins as written.
+const only = (text, part) => {
+  if (text.split(part).length !== 2) throw Error("Cannot change the source, expected once: " + part);
+  return text.indexOf(part);
+};
+const swap = (text, from, to) => text.slice(0, only(text, from)) + to + text.slice(only(text, from) + from.length);
+const cut = (text, from, to) => text.slice(only(text, from), only(text, to));
 const changes = {
-  "sdblParser.ts": ["return normalizeFromClauses(list);", "return list;"],
-  "sdblFormatter.ts": ["stmt.from ? normalizeFromClauses(stmt.from) : undefined", "stmt.from"],
+  // The core turns right joins into left ones and reorders tables. The builder shows the joins as written.
+  // ДЛЯ ИЗМЕНЕНИЯ is also read where the 1C developer guide puts it: before ИНДЕКСИРОВАТЬ and ОБЪЕДИНИТЬ.
+  "sdblParser.ts": (text) => {
+    const lock = "if (this.matchKeyword(SdblKeyword.ForUpdate)) {";
+    const place = "    // INDEX BY / ИНДЕКСИРОВАТЬ ПО (canonical";
+    const block = cut(text, "    // Trailing FOR UPDATE", "    // Trailing AUTOORDER (if after FOR UPDATE)");
+    text = swap(text, lock, lock.replace("(this", "(!forUpdate && this"));
+    return swap(swap(text, place, block + place), "return normalizeFromClauses(list);", "return list;");
+  },
+  // The same guide: ДЛЯ ИЗМЕНЕНИЯ ends the description of a query, ИНДЕКСИРОВАТЬ ends the whole query.
+  "sdblFormatter.ts": (text) => {
+    const index = cut(text, "  // INDEX BY / ИНДЕКСИРОВАТЬ ПО (after", "  extras('afterIndex');");
+    const lock = cut(text, "  // 12. FOR UPDATE", "  extras('end');");
+    text = swap(swap(text, lock, index), index + "  extras('afterIndex');", lock + "  extras('afterIndex');");
+    return swap(text, "stmt.from ? normalizeFromClauses(stmt.from) : undefined", "stmt.from");
+  },
+  // Any blank character separates words, and a number may start with a point.
+  "sdblTokenizer.ts": (text) => swap(
+    swap(text, "return ch === ' ' || ch === '\\t' || ch === '\\r' || ch === '\\n';", "return /\\s/.test(ch);"),
+    "    if (isDigit(ch)) {", "    if (isDigit(ch) || (ch === '.' && isDigit(peek(1)))) {",
+  ),
 };
 const checked = {
   name: "checked-sources",
@@ -26,10 +50,7 @@ const checked = {
       const name = basename(path), data = readFileSync(path);
       if (createHash("sha256").update(data).digest("hex") !== sources[name]) throw Error("Unexpected source " + name);
       let contents = data.toString("utf8");
-      if (changes[name]) {
-        if (contents.split(changes[name][0]).length !== 2) throw Error("Cannot change " + name);
-        contents = contents.replace(...changes[name]);
-      }
+      if (changes[name]) contents = changes[name](contents);
       return { contents, loader: "ts" };
     });
   },
@@ -38,7 +59,6 @@ build({
   stdin: {
     contents: `export { parseSdbl } from "./sdblParser.ts";
       export { formatSdbl, formatExpression } from "./sdblFormatter.ts";
-      export { restoreComments } from "./sdblComments.ts";
       export { semanticAst } from "./sdblAstEquivalence.ts";
       export { tokenizeSdbl } from "./sdblTokenizer.ts";`,
     resolveDir: resolve(process.argv[2]),

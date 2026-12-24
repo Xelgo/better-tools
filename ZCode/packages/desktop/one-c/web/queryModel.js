@@ -46,9 +46,14 @@ window.queryModel = (() => {
     unionAll: true,
   });
   const ident = /^[\p{L}_][\p{L}\d_]*$/u;
-  const expr = (f) => (f.fn ? f.fn + "(" + f.expr + ")" : f.expr);
+  // A comment typed at the end of an expression must not hide the text after it.
+  const closed = (text) => (/\/\/[^\n]*$/.test(text.replace(/"[^"]*"/g, "")) ? text + "\n" : text);
+  const expr = (f) => (f.fn ? f.fn + "(" + closed(f.expr) + ")" : closed(f.expr));
   const ref = (f) => f.alias || expr(f);
   const output = (f) => f.alias || f.expr.split(".").at(-1);
+  const names = (f) => [expr(f), ref(f), output(f)].map((name) => name.toLowerCase());
+  // The order keeps the name from the text while the field has it.
+  const sorted = (s) => (s.text && names(s.field).includes(s.text.toLowerCase()) ? s.text : ref(s.field));
   const shortName = (name) => name.split(".").at(-1).replace(/^&/, "");
   const temporary = (q) => q.mode === "ПОМЕСТИТЬ" || q.mode === "ДОБАВИТЬ";
   // The clauses of the model as plain text. The core parses it and writes the final layout.
@@ -72,12 +77,12 @@ window.queryModel = (() => {
     if (temporary(q)) lines.push(q.mode + " " + q.temp);
     if (q.tables.length) lines.push("ИЗ");
     q.tables.forEach((t, i) => {
-      const name = t.name + (t.params != null ? "(" + t.params + ")" : "");
+      const name = t.name + (t.params != null ? "(" + closed(t.params) + ")" : "");
       if (i && !t.join) lines[lines.length - 1] += ",";
       const join = i && t.join;
       const implicit = t.implicit === t.name && t.alias === shortName(t.name);
       let line = (join ? t.join + " " : "") + name + (implicit ? "" : " КАК " + t.alias);
-      if (join) line += "\n        ПО " + t.on;
+      if (join) line += "\n        ПО " + closed(t.on);
       lines.push("    " + (t.optional ? "{" + line + "}" : line));
     });
     if (q.where.trim()) lines.push("ГДЕ", "    " + q.where.trim());
@@ -91,6 +96,8 @@ window.queryModel = (() => {
       );
     else if (grouped.length) lines.push("СГРУППИРОВАТЬ ПО", "    " + grouped.join(",\n    "));
     if (q.having.trim()) lines.push("ИМЕЮЩИЕ", "    " + q.having.trim());
+    // The sections follow the 1C developer guide: 8.4.7 describes one query, 8.4.6 the whole text.
+    if (q.lock) lines.push("ДЛЯ ИЗМЕНЕНИЯ" + (q.locks.length ? " " + q.locks.join(", ") : ""));
     branches.forEach((branch, i) => {
       const previous = i ? branches[i - 1] : q;
       lines.push("", previous.unionAll ? "ОБЪЕДИНИТЬ ВСЕ" : "ОБЪЕДИНИТЬ", "", format(branch));
@@ -98,13 +105,12 @@ window.queryModel = (() => {
     if (q.sort.length)
       lines.push(
         "УПОРЯДОЧИТЬ ПО",
-        "    " + q.sort.map((s) => ref(s.field) + (s.hierarchy ? " ИЕРАРХИЯ" : "") + (s.desc ? " УБЫВ" : "")).join(",\n    "),
+        "    " + q.sort.map((s) => sorted(s) + (s.hierarchy ? " ИЕРАРХИЯ" : "") + (s.desc ? " УБЫВ" : s.asc ? " ВОЗР" : "")).join(",\n    "),
       );
     if (extension("УПОРЯДОЧИТЬ ПО")) lines.push(extension("УПОРЯДОЧИТЬ ПО"));
+    if (q.auto) lines.push("АВТОУПОРЯДОЧИВАНИЕ");
     if (q.totals) lines.push("ИТОГИ " + q.totals);
     if (extension("ИТОГИ ПО")) lines.push(extension("ИТОГИ ПО"));
-    if (q.auto) lines.push("АВТОУПОРЯДОЧИВАНИЕ");
-    if (q.lock) lines.push("ДЛЯ ИЗМЕНЕНИЯ" + (q.locks.length ? " " + q.locks.join(", ") : ""));
     if (q.mode === "ПОМЕСТИТЬ") {
       const indexes = q.indexes.filter((idx) => idx.fields.length);
       if (indexes.length)
@@ -214,6 +220,10 @@ window.queryModel = (() => {
     }
     const restore = (node) => {
       if (!node || typeof node !== "object") return;
+      // The core keeps {…} as text, a comment there has no place in the tree.
+      for (const text of [node.raw, node.annotation])
+        if (text?.includes("//") && core.tokenizeSdbl(text).some((t) => t.type === "Comment"))
+          throw Error("Комментарий внутри {…} можно править только в тексте.");
       if (node.type === "FunctionCall" && node.name === setsName.replace(" ", "_")) {
         node.name = setsName;
         node.args = node.args.map((x) =>
@@ -224,18 +234,40 @@ window.queryModel = (() => {
     restore(tree.queries);
     return tree;
   }
+  // Case does not matter, except in a literal: it is compared character by character.
+  const key = (t) => t.type + ":" + (t.type === "StringLiteral" ? t.raw : t.value.toUpperCase());
+  const exact = (text) => (/^[\p{L}\d_.]*$/u.test(text) ? text.toUpperCase() : code(text).map(key).join(" "));
   // Compare meaning only: the order of groups, ВОЗР and the layout of builder clauses do not matter.
   function meaning(tree) {
-    const queries = core.semanticAst(tree.queries);
+    // The value of a literal in the core has other line ends than the text.
+    const source = JSON.parse(JSON.stringify(tree.queries), (_, x) =>
+      x?.type === "Literal" && ["string", "date"].includes(x.valueType) ? { ...x, value: x.raw } : x);
+    const queries = core.semanticAst(source);
     for (const q of queries.flatMap(branches)) {
       const groups = q.groupBy?.map((x) => JSON.stringify(x));
-      if (groups) q.groupBy = groups.sort((a, b) => a.localeCompare(b));
+      if (groups) q.groupBy = groups.sort((a, b) => a.localeCompare(b)).map((x) => JSON.parse(x));
       for (const item of q.orderBy || []) if (item.direction === "Asc") delete item.direction;
     }
-    return JSON.stringify(queries).replace(/\\[nrt]|\s/g, "").toUpperCase();
+    return JSON.stringify(queries, (_, x) => (typeof x === "string" ? exact(x) : x));
   }
-  const write = (e) => core.formatExpression(e, style.indent);
-  const writeQuery = (q) => core.formatSdbl({ queries: [q] }, style);
+  // The core indents every line it writes. Text of several lines is hidden from it and returned as it was.
+  function lay(tree, writer) {
+    const kept = [];
+    const hide = (node) => {
+      if (!node || typeof node !== "object") return;
+      for (const name of ["raw", "annotation"])
+        if (/[\r\n]/.test(node[name])) node[name] = `"\uE000${kept.push([node, name, node[name]]) - 1}\uE000"`;
+      Object.values(node).forEach(hide);
+    };
+    hide(tree);
+    try {
+      return writer(tree).replace(/"\uE000(\d+)\uE000"/g, (_, i) => kept[i][2]);
+    } finally {
+      for (const [node, name, text] of kept) node[name] = text;
+    }
+  }
+  const write = (e) => lay(e, (x) => core.formatExpression(x, style.indent));
+  const writeQuery = (q) => lay(q, (x) => core.formatSdbl({ queries: [x] }, style));
   const clause = (part) =>
     writeQuery({ type: "Select", fields: [], ...part }).replace(/^ВЫБРАТЬ\s+\*\s+\S+\s+/, "");
   const fieldName = (f) => f.alias || write(f.expression).split(".").at(-1);
@@ -288,7 +320,7 @@ window.queryModel = (() => {
       result = first || q;
     const find = (owner, expression, place) => {
       const name = write(expression).toLowerCase();
-      const field = owner.fields.find((f) => [expr(f), ref(f), output(f)].some((e) => e.toLowerCase() === name));
+      const field = owner.fields.find((f) => names(f).includes(name));
       if (!field) throw Error("Поля " + place + " нет среди выбранных: " + write(expression) + ".");
       return field;
     };
@@ -325,12 +357,12 @@ window.queryModel = (() => {
       q.sets = groups[0].args.map((set) => (set.items || []).map((e) => find(q, e, "группировки")));
     for (const f of q.sets.length ? q.sets.flat() : groups.map((e) => find(q, e, "группировки"))) f.group = true;
     for (const item of select.orderBy || [])
-      result.sort.push({ field: find(result, item.expression, "порядка"), desc: item.direction === "Desc", hierarchy: item.hierarchy });
+      result.sort.push({ field: find(result, item.expression, "порядка"), text: write(item.expression), desc: item.direction === "Desc", asc: item.direction === "Asc", hierarchy: item.hierarchy });
     if (select.autoOrder) result.auto = true;
     if (select.totals) result.totals = clause({ totals: select.totals });
     if (select.forUpdate) {
-      result.lock = true;
-      result.locks = select.forUpdateTables || [];
+      q.lock = true;
+      q.locks = select.forUpdateTables || [];
     }
     if (select.indexBy || select.indexSets) indexes(select, result);
     return q;
@@ -396,8 +428,8 @@ window.queryModel = (() => {
       // Blank text before the query keeps the line and column of an error.
       const tree = parse(text.slice(0, start).replace(/[^\r\n]/g, " ") + part.source);
       const stmt = convert(tree, sources(batch, null, inventory));
-      // tree follows the edits, opened keeps the comments of the source.
-      batch.push(Object.assign(stmt, part, { head: !batch.length, tree, opened: tree, initial: format(stmt[0], stmt.slice(1)) }));
+      // tree follows the edits, opened and origin stay as read.
+      batch.push(Object.assign(stmt, part, { head: !batch.length, origin: part.source, tree, opened: tree, initial: format(stmt[0], stmt.slice(1)) }));
     }
     batch.rest = rest;
     return batch;
@@ -409,38 +441,170 @@ window.queryModel = (() => {
       return null;
     }
   }
+  const sign = (t) => (t?.type === "Keyword" ? t.value : t?.raw);
+  // A comment belongs to the code before it on the same line, otherwise to the code after it.
+  // Commas and brackets come and go with an edit, so the owner is a word or a value next to them.
+  function comments(text) {
+    const words = code(text), list = [];
+    let at = 0;
+    for (const t of core.tokenizeSdbl(text)) {
+      if (t.type !== "Comment") {
+        at++;
+        continue;
+      }
+      const same = at > 0 && !/[\r\n]/.test(text.slice(words[at - 1].offset + words[at - 1].raw.length, t.offset));
+      const owner = (after) => {
+        const step = after ? -1 : 1, skip = after ? [",", ")", "ASC", "DESC"] : [",", "("], stop = after ? "(" : ")";
+        let i = after ? at - 1 : at, passed = 0;
+        for (; skip.includes(sign(words[i])); i += step) if (words[i].raw !== ",") passed++;
+        return words[i] && words[i].raw !== stop && { i, after, passed };
+      };
+      list.push({ text: t.raw, same, ...(owner(same) || owner(!same) || { i: same ? at - 1 : at, after: same, passed: 0 }) });
+    }
+    return list;
+  }
+  // The shortest edit of a into b (Myers): for every item of a its place in b or -1.
+  function align(a, b) {
+    const map = new Array(a.length).fill(-1), steps = [], best = { 1: 0 };
+    const limit = Math.min(a.length + b.length, 2000);
+    let k, d = 0;
+    search: for (; d <= limit; d++) {
+      steps.push({});
+      for (k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && best[k - 1] < best[k + 1]) ? best[k + 1] : best[k - 1] + 1;
+        while (x < a.length && x - k < b.length && a[x] === b[x - k]) x++;
+        best[k] = steps[d][k] = x;
+        if (x >= a.length && x - k >= b.length) break search;
+      }
+    }
+    // Texts with too little in common are not compared.
+    if (d > limit) return map;
+    for (let x = a.length; d >= 0; d--) {
+      const last = steps[d - 1] || {};
+      const down = k === -d || (k !== d && last[k - 1] < last[k + 1]);
+      const from = d ? (down ? last[k + 1] : last[k - 1] + 1) : 0;
+      while (x > from) map[--x] = x - k;
+      k += down ? 1 : -1;
+      x = last[k];
+    }
+    return map;
+  }
+  // Where each word of the old text is now. sure is false when equal words leave a choice.
+  function follow(from, to) {
+    const a = from.map(key), b = to.map(key);
+    const first = align(a, b);
+    const last = align([...a].reverse(), [...b].reverse()).reverse().map((i) => (i < 0 ? i : b.length - 1 - i));
+    // Between two places the one with more of the same words on both sides is right.
+    const run = (i, j, step) => {
+      let n = 0;
+      while (n < 64 && a[i += step] !== undefined && a[i] === b[j += step]) n++;
+      return n;
+    };
+    const better = (i, x, y) => x >= 0 && y >= 0 && [-1, 1].every((step) => run(i, x, step) >= run(i, y, step));
+    const places = a.map((_, i) => {
+      const x = first[i], y = last[i];
+      if (x === y) return { at: x, sure: true };
+      return better(i, y, x) ? { at: y, sure: !better(i, x, y) } : { at: x, sure: better(i, x, y) };
+    });
+    const kept = new Set(first.filter((i) => i >= 0)), count = new Map();
+    for (const word of a) count.set(word, (count.get(word) || 0) + 1);
+    for (const word of b) count.set(word, (count.get(word) || 0) - 1);
+    for (let i = 0; i < a.length; i++) {
+      if (first[i] >= 0) continue;
+      let end = i;
+      while (end < a.length && first[end] < 0) end++;
+      const start = i ? first[i - 1] + 1 : 0, stop = end < a.length ? first[end] : b.length;
+      for (let j = i; j < end; j++) {
+        // As many words as before are the same place with other words in it. It is a rename when the code
+        // before it is the same and the old word is gone, otherwise it can be another field.
+        if (stop - start === end - i)
+          places[j] = { at: start + j - i, sure: count.get(a[j]) > 0 && run(i, start, -1) >= Math.min(i, 3) };
+        else places[j] = { at: -1, sure: false, start, stop };
+      }
+      i = end;
+    }
+    return { places, kept };
+  }
+  // Put comments of the old texts into the new one. moved lists those that need a look.
+  function place(text, sources) {
+    const words = code(text), gaps = words.map(() => [[], []]), top = [], moved = [];
+    gaps.push([[], []]);
+    for (const source of sources) {
+      const list = comments(source);
+      if (!list.length) continue;
+      const { places, kept } = follow(code(source), words);
+      for (const c of list) {
+        let { at, sure, start, stop } = places[c.i];
+        if (!sure) moved.push(c.text);
+        if (at < 0) {
+          const rest = words.slice(start, stop);
+          if (rest.every((t) => /^[(),]$/.test(t.raw))) {
+            top.push(c.text);
+            continue;
+          }
+          at = c.after ? stop - 1 : start;
+        }
+        const pass = (i, ...signs) => signs.includes(sign(words[i])) && (!kept.has(i) || c.passed-- > 0);
+        if (c.after) {
+          at++;
+          while (pass(at, ")", "ASC", "DESC")) at++;
+          if (words[at]?.raw === ",") at++;
+        } else while (pass(at - 1, "(")) at--;
+        gaps[at][c.after ? 0 : 1].push(c);
+      }
+    }
+    let result = "", end = 0;
+    gaps.forEach(([after, before], i) => {
+      const next = words[i]?.offset ?? text.length;
+      let blank = text.slice(end, next);
+      if (after.length || before.length) {
+        const indent = /[\r\n]/.test(blank) ? /[^\r\n]*$/.exec(blank)[0] : /[^\n]*$/.exec(result)[0].match(/^\s*/)[0];
+        const line = "\n" + (words[i] ? indent : "");
+        const tail = after.map((c, n) => (n || !c.same ? line : " ") + c.text).join("");
+        if (i && words[i] && !/[\r\n]/.test(blank)) blank = line;
+        blank = tail + blank + before.map((c) => c.text + line).join("");
+      }
+      end = words[i] ? next + words[i].raw.length : next;
+      result += blank + text.slice(next, end);
+    });
+    result = top.map((c) => c + "\n").join("") + result;
+    const same = (x, y) => x.length === y.length && x.every((item, i) => item === y[i]);
+    const all = (texts) => texts.flatMap((x) => comments(x).map((c) => c.text)).sort((x, y) => x.localeCompare(y));
+    if (!same(code(result).map(key), words.map(key)) || !same(all([result]), all(sources)))
+      throw Error("Не удалось сохранить комментарии запроса.");
+    return { result, moved };
+  }
   // Write a changed query. stmt.notice explains what the user should check.
   function rewrite(stmt, sql) {
-    const comments = stmt.opened?._comments || [];
-    let tree, sense;
+    const origin = stmt.origin || "";
+    // The place of an error is counted from this query, not from the shown text.
+    const explain = (err) => (stmt.notice ||= err.message.replace(/, строка \d+, колонка \d+/, ""));
+    let text = sql;
     try {
-      tree = parse(sql);
-      sense = meaning(tree);
+      // The text of the model without its comments is kept when the core cannot lay it out exactly.
+      const typed = core.tokenizeSdbl(sql).filter((t) => t.type === "Comment");
+      for (const t of typed.reverse()) text = text.slice(0, t.offset).trimEnd() + text.slice(t.offset + t.raw.length);
+      const tree = parse(sql), sense = meaning(tree);
       stmt.tree = tree;
-    } catch (err) {
-      // The place is counted from this query, not from the shown text.
-      stmt.notice = err.message.replace(/, строка \d+, колонка \d+/, "");
-    }
-    // The core adds missing columns to a union, so such a query keeps the plain text.
-    if (tree && stmt.some((q) => q.fields.length !== stmt[0].fields.length)) tree = null;
-    const compose = (list) => {
-      const text = tree && core.formatSdbl({ ...tree, _comments: list }, style);
-      return text && meaning(parse(text)) === sense ? text : core.restoreComments(sql, { _comments: list });
-    };
-    try {
-      return compose(comments);
-    } catch {
-      const placed = [], lost = [];
-      for (const comment of comments) {
-        try {
-          compose([...placed, comment]);
-          placed.push(comment);
-        } catch {
-          lost.push(comment.text + "\n");
-        }
+      // The core adds missing columns to a union, so such a query keeps the plain text.
+      if (stmt.every((q) => q.fields.length === stmt[0].fields.length)) {
+        const laid = writeQuery(tree.queries[0]);
+        if (meaning(parse(laid)) === sense) text = laid;
       }
-      stmt.notice ||= "Место комментария изменилось, он перенесён в начало запроса.";
-      return lost.join("") + compose(placed);
+    } catch (err) {
+      explain(err);
+    }
+    try {
+      const { result, moved } = place(text, [origin, sql]);
+      if (moved.length) {
+        const more = moved.length > 3 ? " и ещё " + (moved.length - 3) : "";
+        stmt.notice ||= "Проверьте место комментариев: " + moved.slice(0, 3).join("; ") + more;
+      }
+      return result;
+    } catch (err) {
+      explain(err);
+      // An unfinished expression has no words to follow yet.
+      return comments(origin).map((c) => c.text + "\n").join("") + sql;
     }
   }
   function encode(batch) {
@@ -456,7 +620,7 @@ window.queryModel = (() => {
       const text = changed ? rewrite(stmt, sql).trimEnd() : stmt.source;
       // A new query and the former first one had no separator before them.
       if (i) add(";" + (stmt.lead === undefined || stmt.head ? "\n\n" : ""));
-      result += (i && !stmt.head ? lead : lead.trimStart()) + text + tail;
+      result += (!i === !!stmt.head ? lead : lead.trimStart()) + text + tail;
     });
     add(batch.rest || "");
     return result;
