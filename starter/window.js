@@ -179,6 +179,70 @@ $("#done").onclick = () => manager.close();
 for (const action of ["online", "local", "directory"]) $("#" + action).onclick = () => manage(action);
 $("#manager").onclick = $("#editVersions").onclick = () => command("manager");
 
+const proxy = $("#proxy");
+const proxyFields = ["Mode", "Type", "Host", "Port", "Login", "Password"].map(name => $("#proxy" + name));
+let savedProxy;
+
+function updateProxy() {
+  const [mode, type, host, port, login, password] = proxyFields;
+  const manual = mode.value === "manual";
+  $("#proxyFields").hidden = !manual;
+  $("#proxySystem").hidden = mode.value !== "system";
+  // Hidden fields must not stop the form.
+  for (const field of proxyFields.slice(1)) field.disabled = !manual;
+  // A saved password belongs to one address and one login.
+  const same = savedProxy.login && [[type, "type"], [host, "host"], [port, "port"], [login, "login"]]
+    .every(([field, name]) => field.value.trim() === savedProxy[name]);
+  password.placeholder = same && (savedProxy.secret || savedProxy.session) ? "Сохранён" : "";
+  $("#proxyNote").textContent = same && savedProxy.session
+    ? "В системе нет защищённого хранилища. Пароль не записан на диск и действует до закрытия стартера." : "";
+}
+
+async function proxyCommand(action) {
+  if (pending) return;
+  pending = true;
+  const error = (action === "proxy" ? manager : proxy).querySelector(".error");
+  const note = $("#proxyNote");
+  const buttons = proxy.querySelectorAll("button");
+  error.textContent = "";
+  note.textContent = action === "proxyTest" ? "Проверяем доступ к GitHub…" : "";
+  for (const button of buttons) button.disabled = true;
+  try {
+    const [mode, type, host, port, login, password] = proxyFields.map(field => field.value);
+    const data = action === "proxy" ? {} : { mode, type, host, port, login, password };
+    const result = await window.starter.command(action, data);
+    if (result.error) throw Error(result.error);
+    if (action === "proxyTest") {
+      note.textContent = "GitHub доступен.";
+      return;
+    }
+    savedProxy = result.proxy;
+    const { mode: savedMode, type: savedType = "http", host: savedHost = "", port: savedPort = "", login: savedLogin = "" } = savedProxy;
+    [savedMode, savedType, savedHost, savedPort, savedLogin, ""].forEach((value, i) => { proxyFields[i].value = value; });
+    updateProxy();
+    if (action === "proxy") {
+      proxy.querySelector(".error").textContent = "";
+      proxy.showModal();
+    } else if (!savedProxy.session) proxy.close();
+  } catch (err) {
+    note.textContent = "";
+    error.textContent = err.message;
+  } finally {
+    pending = false;
+    for (const button of buttons) button.disabled = false;
+    readAnalyzer();
+  }
+}
+
+$("#proxyOpen").onclick = () => proxyCommand("proxy");
+$("#proxyTest").onclick = () => { if (proxy.querySelector("form").reportValidity()) void proxyCommand("proxyTest"); };
+proxy.querySelector("form").onsubmit = event => {
+  event.preventDefault();
+  void proxyCommand("proxySave");
+};
+for (const field of proxyFields) field.oninput = updateProxy;
+proxy.oncancel = event => { if (pending) event.preventDefault(); };
+
 function lastLaunch(timestamp) {
   if (!timestamp) return "";
   const date = new Date(timestamp);

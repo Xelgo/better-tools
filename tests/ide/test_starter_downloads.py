@@ -31,7 +31,10 @@ class StarterDownloads(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.store = packages.Store(self.root / "profile")
-        self.open = self.enterContext(patch.object(packages, "build_opener")).return_value.open
+        # The computer of a developer may have a proxy of its own.
+        self.enterContext(patch.object(packages.proxy, "getproxies", return_value={}))
+        self.enterContext(patch.dict("os.environ", ZCODE_DATA_BASE_DIR=str(self.root / "profile")))
+        self.open = self.enterContext(patch.object(packages.proxy, "build_opener")).return_value.open
 
     def test_anonymous_install(self):
         for kind in ("ide", "starter"):
@@ -88,6 +91,6 @@ class StarterDownloads(unittest.TestCase):
 
     def test_redirect_must_keep_https(self):
         req = Request("https://api.github.com/example")
-        handler = packages.ReleaseRedirect()
+        handler = packages.proxy.HttpsRedirect()
         with self.assertRaisesRegex(ValueError, "небезопасную"):
             handler.redirect_request(req, None, 302, "", {}, "http://example.org/archive")

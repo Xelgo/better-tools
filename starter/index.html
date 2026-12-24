@@ -108,6 +108,10 @@
       <button id="directory" aria-label="Изменить папку"><svg><use href="#i-folder"/></svg></button>
     </div>
     <div class="versionHeading">
+      <strong>Прокси</strong>
+      <button id="proxyOpen">Настроить…</button>
+    </div>
+    <div class="versionHeading">
       <strong>Версии IDE</strong>
       <button id="local" title="Установить из папки с ZIP и SHA-256">Из папки…</button>
       <button id="online">Проверить обновления</button>
@@ -122,6 +126,34 @@
     <progress id="percent" max="100" aria-label="Скачивание BSL Analyzer" hidden></progress>
     <div class="error" role="alert"></div>
     <div class="actions"><button id="done" class="primary">Готово</button></div>
+  </dialog>
+  <dialog id="proxy" aria-labelledby="proxyTitle">
+    <form>
+      <h2 id="proxyTitle">Прокси</h2>
+      <label>Подключение к GitHub
+        <select id="proxyMode">
+          <option value="system">Системные настройки</option>
+          <option value="none">Без прокси</option>
+          <option value="manual">Свой прокси</option>
+        </select>
+      </label>
+      <p id="proxySystem">Скрипт автонастройки (PAC) не поддерживается. Если он нужен в вашей сети, выберите "Свой прокси" и укажите адрес.</p>
+      <div id="proxyFields">
+        <label>Тип<select id="proxyType"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select></label>
+        <label>Порт<input id="proxyPort" type="number" min="1" max="65535" step="1" required></label>
+        <label class="wide">Адрес<input id="proxyHost" required autocomplete="off" spellcheck="false" placeholder="proxy.example.org"></label>
+        <label>Логин<input id="proxyLogin" autocomplete="off" spellcheck="false" aria-describedby="proxyHint"></label>
+        <label>Пароль<input id="proxyPassword" type="password" autocomplete="off"></label>
+        <p id="proxyHint" class="wide">Оставьте логин пустым, если прокси не требует входа или принимает вашу учётную запись Windows или билет Kerberos.</p>
+      </div>
+      <p id="proxyNote" role="status"></p>
+      <div class="error" role="alert"></div>
+      <div class="actions">
+        <button id="proxyTest" type="button">Проверить</button>
+        <button class="cancel" type="button">Отмена</button>
+        <button id="proxySave" class="primary">Сохранить</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>

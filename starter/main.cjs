@@ -20,13 +20,25 @@ const direct = process.env.ZCODE_1C_ROOT || (packaged && process.argv[1] && !pro
   ? path.resolve(process.argv[1]) : "");
 const starterVersion = packaged ? app.getVersion() : "0.0.0";
 let applications, pendingRoot, source = "", releases = [];
+// The proxy password when the system has no protected storage for it.
+let password = "";
+
+function python(script, args, input) {
+  const running = execFile(process.platform === "win32" ? "py" : "python3",
+    ["-I", "-B", "-X", "utf8", path.join(__dirname, script), ...args, ...(input ? ["--stdin"] : [])],
+    { windowsHide: true, cwd: __dirname, env: { ...process.env, ZCODE_DATA_BASE_DIR: profile } });
+  // If the command has already stopped, its own error says more.
+  running.child.stdin.on("error", () => {});
+  // Other programs can see the arguments of a process, so passwords go through stdin.
+  running.child.stdin.end(input ? JSON.stringify(input) : "");
+  return running;
+}
 
 async function packages(action, ...args) {
+  const form = typeof args.at(-1) === "object" ? args.pop() : {};
+  const input = /^(catalog|install|proxy.*)$/.test(action) && { ...form, session: password };
   try {
-    const { stdout } = await execFile(process.platform === "win32" ? "py" : "python3",
-      ["-I", "-B", "-X", "utf8", path.join(__dirname, "packages.py"), action, ...args],
-      { windowsHide: true, cwd: __dirname, env: { ...process.env, ZCODE_DATA_BASE_DIR: profile } });
-    return JSON.parse(stdout);
+    return JSON.parse((await python("packages.py", [action, ...args], input)).stdout);
   } catch (error) {
     throw new Error(error.stderr?.trim() || error.message);
   }
@@ -69,11 +81,7 @@ let busy = false;
 async function workspaceCommand(action, root, ...args) {
   const isProgress = line => line.startsWith('{"progress"');
   try {
-    const running = execFile(
-      process.platform === "win32" ? "py" : "python3",
-      ["-I", "-B", "-X", "utf8", path.join(__dirname, "workspace.py"), action, root, ...args],
-      { windowsHide: true, env: { ...process.env, ZCODE_DATA_BASE_DIR: profile } },
-    );
+    const running = python("workspace.py", [action, root, ...args], args.includes("--install") && { session: password });
     createInterface({ input: running.child.stdout }).on("line", line => {
       if (isProgress(line) && win && !win.isDestroyed()) win.webContents.send("progress", JSON.parse(line).progress);
     });
@@ -280,6 +288,12 @@ async function run(action, data) {
     app.relaunch({ execPath: applications.starterPath, args: [] });
     app.quit();
     return {};
+  }
+  if (action === "proxy") return { proxy: await packages(action) };
+  if (action === "proxySave" || action === "proxyTest") {
+    const proxy = await packages(action, data);
+    if (action === "proxySave") password = proxy.session ? data.password || password : "";
+    return { proxy };
   }
   if (action === "choose" || action === "add") {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
+import proxy
 from workspace_mcp import client_config, reader_lock, settings
 
 
@@ -168,6 +169,7 @@ def main():
 
 if __name__ == "__main__":
     try:
+        proxy.receive(sys.argv)
         result = main()
         if result is not None:
             print(json.dumps(result, ensure_ascii=True, indent=2))

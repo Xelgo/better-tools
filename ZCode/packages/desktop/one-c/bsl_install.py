@@ -8,12 +8,11 @@ from pathlib import Path
 import platform
 import sys
 import threading
-from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, is_zipfile
 from zlib import error as CompressionError
 
 from process_log import ProcessLog
-
+from proxy import urlopen
 from storage import checked, exclusive_lock, known_runtimes, profile, publish_copy, publish_new, temporary_directory
 
 VERSION = "0.4.10"

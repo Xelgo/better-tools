@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
     env,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -207,7 +207,8 @@ fn failure(errors: &str, status: &str, helper: &Path) -> String {
     format!("{reason}\n\n{last}").trim_end().to_owned()
 }
 
-fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> {
+/// `input` goes through stdin: other programs can see the arguments of a process.
+fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) -> Result<Value> {
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
     let base = if cfg!(target_os = "macos") {
@@ -225,12 +226,21 @@ fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> 
         .args(["-I", "-B", "-X", "utf8"])
         .arg(base.join(script))
         .args(args)
+        .args((!input.is_null()).then_some("--stdin"))
         .current_dir(&base)
-        .stdin(Stdio::null())
+        .stdin(if input.is_null() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .context("Проверьте установку Python 3.11 или новее")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // If the command has already stopped, its own error below says more.
+        let _ = stdin.write_all(input.to_string().as_bytes());
+    }
     let stdout = child.stdout.take().context("Нет вывода команды")?;
     let mut stderr = child.stderr.take().context("Нет вывода ошибок команды")?;
     // Read both pipes at once: a full one would stop the command.
@@ -250,10 +260,10 @@ fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> 
     Ok(serde_json::from_str(&result?)?)
 }
 fn packages(args: &[&str]) -> Result<Value> {
-    helper("starter/packages.py", args, &|_| ())
+    helper("starter/packages.py", args, &Value::Null, &|_| ())
 }
 fn workspace(args: &[&str]) -> Result<Value> {
-    helper("starter/workspace.py", args, &|_| ())
+    helper("starter/workspace.py", args, &Value::Null, &|_| ())
 }
 
 pub struct App {
@@ -264,6 +274,8 @@ pub struct App {
     pub pending: Option<PathBuf>,
     pub exit: bool,
     clipboard: Option<arboard::Clipboard>,
+    /// The proxy password when the system has no protected storage for it.
+    password: String,
 }
 impl App {
     pub fn new(home: PathBuf) -> Result<Self> {
@@ -275,6 +287,7 @@ impl App {
             pending: None,
             exit: false,
             clipboard: None,
+            password: String::new(),
         })
     }
     pub fn update(&self) -> Option<&str> {
@@ -357,6 +370,11 @@ impl App {
         self.exit = true;
         Ok(json!({}))
     }
+    /// A command that may need the proxy password.
+    fn download(&self, args: &[&str]) -> Result<Value> {
+        let input = json!({"session":self.password});
+        helper("starter/packages.py", args, &input, &|_| ())
+    }
     pub fn run(&mut self, action: &str, d: &Value, report: &dyn Fn(Value)) -> Result<Value> {
         let path = Path::new(text(&d["path"]));
         let root = text(&d["path"]);
@@ -389,7 +407,7 @@ impl App {
                 } else {
                     text(&d["picked"])
                 };
-                let feed = packages(&["catalog", source])?;
+                let feed = self.download(&["catalog", source])?;
                 self.releases = feed
                     .as_array()
                     .context("Некорректный каталог")?
@@ -412,7 +430,7 @@ impl App {
                     .iter()
                     .find(|r| r["kind"] == d["kind"] && r["version"] == d["version"])
                     .context("Обновите список версий.")?;
-                self.apps = packages(&[
+                self.apps = self.download(&[
                     "install",
                     &self.source,
                     text(&r["kind"]),
@@ -433,6 +451,20 @@ impl App {
                 drop(child);
                 self.exit = true;
                 return Ok(json!({}));
+            }
+            "proxy" => return Ok(json!({"proxy":self.download(&["proxy"])?})),
+            "proxySave" | "proxyTest" => {
+                let mut input = d.clone();
+                input["session"] = json!(self.password);
+                let proxy = helper("starter/packages.py", &[action], &input, &|_| ())?;
+                if action == "proxySave" {
+                    if proxy["session"] != true {
+                        self.password.clear();
+                    } else if !text(&d["password"]).is_empty() {
+                        self.password = text(&d["password"]).into();
+                    }
+                }
+                return Ok(json!({"proxy":proxy}));
             }
             "choose" => return Ok(json!({"parent":d["picked"]})),
             "add" => {
@@ -476,7 +508,8 @@ impl App {
                     "analyzer" => return Ok(json!({"analyzer":workspace(&["analyzer",root])?})),
                     "analyzerInstall" => {
                         let args = ["analyzer", root, "--install"];
-                        let status = helper("starter/workspace.py", &args, report)?;
+                        let input = json!({"session":self.password});
+                        let status = helper("starter/workspace.py", &args, &input, report)?;
                         return Ok(json!({"analyzer":status}));
                     }
                     "settings" => {

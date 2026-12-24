@@ -197,9 +197,9 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
   gap: 8px;
 }
 .versionField, .versionHeading { margin-top: 15px; }
-.versionField select {
-  flex: 1;
-  min-width: 0;
+.versionField select { flex: 1; min-width: 0; }
+#proxy select { display: block; width: 100%; margin-top: 6px; }
+.versionField select, #proxy select {
   font: inherit;
   height: 35px;
   padding: 0 6px;
@@ -220,6 +220,10 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 }
 .selected .ideBadge { background: #d8e9ff; }
 .workspace .ideBadge.missing { color: var(--muted); background: #eff1f4; }
+#proxyFields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 15px; }
+#proxyFields[hidden], #proxyNote:empty { display: none; }
+#proxyFields .wide { grid-column: 1 / -1; margin: 0; }
+#proxyNote { color: #135ca7; }
 #versions { width: min(540px, 95vw); padding: 18px; }
 .versionHeading strong, .package strong { margin-right: auto; }
 #source:empty, #progress:empty, #analyzer:empty, #analyzerNote:empty, .ideBadge:empty { display: none; }

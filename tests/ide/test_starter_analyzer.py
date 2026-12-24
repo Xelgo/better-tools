@@ -324,6 +324,58 @@ class Dialog(unittest.TestCase):
         expect(row.get_by_role("button", name="Скачать")).to_be_enabled()
         expect(self.page.locator("#versions .error")).to_be_empty()
 
+    def open_proxy(self, **saved):
+        self.open([])
+        self.page.click("#proxyOpen")
+        self.reply(self.request("proxy"), proxy=saved)
+        expect(self.page.locator("#proxy")).to_be_visible()
+
+    def test_proxy_form(self):
+        self.open_proxy(mode="system")
+        page, error = self.page, self.page.locator("#proxy .error")
+        expect(page.locator("#proxyFields")).to_be_hidden()
+        expect(page.locator("#proxySystem")).to_contain_text("PAC")
+        page.select_option("#proxyMode", "manual")
+        page.click("#proxySave")
+        self.assertEqual(page.evaluate("sent"), [])
+        for name, value in dict(Host="proxy.test", Port="3128", Login="user", Password="secret").items():
+            page.fill("#proxy" + name, value)
+        if folder := os.environ.get("STARTER_SCREENSHOTS"):
+            page.screenshot(path=Path(folder) / "proxy.png")
+        page.click("#proxyTest")
+        page.wait_for_function("sent.length")
+        self.assertEqual(page.evaluate("sent[0].data"), dict(mode="manual", type="http", host="proxy.test", port="3128",
+                                                             login="user", password="secret"))
+        expect(page.locator("#proxySave")).to_be_disabled()
+        self.reply(self.request("proxyTest"), error="Прокси требует вход.")
+        expect(error).to_have_text("Прокси требует вход.")
+        page.click("#proxyTest")
+        self.reply(self.request("proxyTest"), proxy=dict(ok=True))
+        expect(page.locator("#proxyNote")).to_have_text("GitHub доступен.")
+        expect(error).to_be_empty()
+        page.click("#proxySave")
+        self.reply(self.request("proxySave"), proxy=dict(mode="system"))
+        expect(page.locator("#proxy")).to_be_hidden()
+        expect(page.locator("#versions")).to_be_visible()
+
+    def test_proxy_password_is_not_shown(self):
+        saved = dict(mode="manual", type="socks5", host="proxy.test", port="1080", login="user", secret=False, session=True)
+        self.open_proxy(**dict(saved, secret=True, session=False))
+        page, password = self.page, self.page.locator("#proxyPassword")
+        expect(password).to_have_value("")
+        expect(password).to_have_attribute("placeholder", "Сохранён")
+        page.fill("#proxyHost", "other.test")
+        expect(password).to_have_attribute("placeholder", "")
+        page.fill("#proxyHost", "proxy.test")
+        page.fill("#proxyPassword", "secret")
+        page.click("#proxySave")
+        self.reply(self.request("proxySave"), proxy=saved)
+        # Without a protected storage the window stays open and explains it.
+        expect(page.locator("#proxyNote")).to_contain_text("не записан на диск")
+        expect(password).to_have_value("")
+        page.click("#proxy .cancel")
+        expect(page.locator("#proxy")).to_be_hidden()
+
     def test_no_workspace(self):
         self.open([])
         expect(self.page.locator("#analyzerNote")).to_contain_text("выберите рабочую область")
