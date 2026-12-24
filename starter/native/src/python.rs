@@ -148,7 +148,9 @@ fn check(program: PathBuf, folder: &Path) -> Result<Python> {
     let output = String::from_utf8_lossy(&bytes);
     let (version, path) = output
         .split_once('\n')
-        .filter(|(version, _)| status.success() && parse(version).is_some())
+        .filter(|(version, path)| {
+            status.success() && parse(version).is_some() && !path.is_empty()
+        })
         .with_context(broken)?;
     if parse(version) < Some([3, 11, 0]) {
         bail!(
