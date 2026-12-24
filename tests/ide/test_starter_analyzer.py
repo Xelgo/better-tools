@@ -387,7 +387,8 @@ class Dialog(Window):
             page.clock.run_for(250)
             self.reply(0, progress=dict(step=step, done=(second * 2 + second % 2) << 19, total=size))
         page.clock.run_for(250)
-        self.assert_numbers("40 %", "40,0 МБ из 100,0 МБ", "4,0 МБ/с", "осталось 15 с")
+        # The numbers wait for their half of a second, the bar does not.
+        self.assert_numbers("39 %", "39,5 МБ из 100,0 МБ", "4,0 МБ/с", "осталось 20 с")
         expect(page.locator("#percent")).to_have_js_property("value", 40)
         page.clock.run_for(6000)
         self.assert_numbers("40 %", "40,0 МБ из 100,0 МБ", "сервер не отвечает")
