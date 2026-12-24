@@ -139,6 +139,7 @@ window.dcsEditor = (() => {
         }
       }, true);
       frame.contentDocument.addEventListener("keyup", ideSettings.released, true);
+      codeHistory.listen(frame.contentDocument);
       draw(t);
     };
     // Содержимое макета передаётся парсеру как строка и никогда не вставляется в HTML.

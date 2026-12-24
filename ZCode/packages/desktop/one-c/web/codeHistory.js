@@ -5,6 +5,8 @@ window.codeHistory = (() => {
   const lists = new Map(), watched = new WeakSet();
   let landing, // The place where a tab has just opened. The jump to a line that follows replaces it.
     travel, // The place that "back" or "forward" is opening.
+    typed = 0, // Counts the input in all fields.
+    turn = 0, // A new number drops the presses that still wait in the queue.
     queue = Promise.resolve();
 
   function listOf(path) {
@@ -26,17 +28,27 @@ window.codeHistory = (() => {
       range: new monaco.Range(line, column, line, column),
       options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges },
     }]);
-    Object.assign(place, { model, id, line, column });
+    Object.assign(place, { model, id, line, column, text: model.getLineContent(line) });
+  }
+  /** Another text came without edits: a line that has moved is found when no other line is the same. */
+  function restore(places, model) {
+    if (!places.length) return;
+    const lines = model.getLinesContent();
+    for (const place of places) {
+      const { text, column } = place, found = lines.indexOf(text);
+      const moved = text.trim() && lines[place.line - 1] !== text && found >= 0 && found === lines.lastIndexOf(text);
+      put(place, model, moved ? found + 1 : place.line, column);
+    }
   }
   function watch(list, model) {
     if (watched.has(model)) return;
     watched.add(model);
     model.onDidChangeContent(e => {
-      for (const place of list.items) {
-        if (place.model !== model) continue;
-        const range = !e.isFlush && model.getDecorationRange(place.id);
-        if (range) Object.assign(place, { line: range.startLineNumber, column: range.startColumn });
-        else put(place, model, place.line, place.column); // The whole text was replaced.
+      const places = list.items.filter(place => place.model === model);
+      if (e.isFlush) return restore(places, model);
+      for (const place of places) {
+        const { startLineNumber: line, startColumn: column } = model.getDecorationRange(place.id);
+        Object.assign(place, { line, column, text: model.getLineContent(line) });
       }
     });
   }
@@ -53,8 +65,7 @@ window.codeHistory = (() => {
   /** A tab with a text has opened in the editor. */
   function opened(t) {
     const list = listOf(t.path);
-    for (const place of list.items)
-      if (belongs(place, t) && place.model !== t.model) put(place, t.model, place.line, place.column);
+    restore(list.items.filter(place => belongs(place, t) && place.model !== t.model), t.model);
     watch(list, t.model);
     landing = undefined;
     if (belongs(travel, t)) return;
@@ -76,19 +87,39 @@ window.codeHistory = (() => {
     landing = undefined;
   }
 
+  const covered = () => !!document.querySelector("dialog[open], .tabPopup:not([hidden])");
+  /** Returns a check that the user is still where he was and has done nothing. */
+  function watchUser() {
+    const state = () => [treeRequest, typed, $("gitDiff").hidden, editor.getModel()?.id,
+      editor.getModel()?.getVersionId(), editor.getSelection()].join();
+    const before = state();
+    return () => state() === before && !covered();
+  }
+
   /** Returns true when the place is shown, false when its module is deleted, nothing when the user stays or leaves. */
   async function visit(place) {
+    travel = undefined;
+    const waiting = watchUser(), before = typed;
     let tab = tabs.find(t => belongs(place, t));
     if (!tab) {
       // The tree can still have a module whose file is already deleted.
       const data = await api(place.mode === "xml" ? "text" : "document", place.path).catch(() => null);
+      if (!waiting()) return;
       if (data === null || data.missing) return false;
-      tab = await show(await resolveFileNode(place.path) || place.n, place.mode);
-    } else if (tab !== active || !$("gitDiff").hidden) await activate(tab);
+      const node = await resolveFileNode(place.path) || place.n;
+      if (!waiting()) return;
+      travel = place;
+      tab = await show(node, place.mode);
+    } else {
+      travel = place;
+      if (tab !== active || !$("gitDiff").hidden) await activate(tab);
+    }
     if (!tab || active !== tab) return;
     if (!tab.ready) return false;
-    const { line, column } = place;
+    const { line, column } = place, focused = document.activeElement;
     jumpLine(Math.min(line, tab.model.getLineCount()), column);
+    // The module is already on the screen, but the user has gone on to another field.
+    if (typed !== before || covered() || !$("gitDiff").hidden) focused.focus();
     put(place, tab.model, line, column);
     return true;
   }
@@ -99,22 +130,29 @@ window.codeHistory = (() => {
     // From a card or a form "back" returns to the last place in the code.
     const inCode = belongs(items[index], active) && $("gitDiff").hidden;
     for (let i = delta < 0 && !inCode ? index : index + delta; items[i]; i += delta) {
-      travel = items[i];
-      const shown = await visit(travel);
+      const shown = await visit(items[i]);
       if (shown) list.index = i;
+      if (shown === undefined) ++turn;
       if (shown !== false) return;
     }
   }
   function go(delta) {
-    queue = queue.then(() => step(delta)).catch(e => status(e.message, true)).finally(() => { travel = undefined; });
+    tabBar.dismiss();
+    const current = turn;
+    queue = queue.then(() => current === turn && step(delta)).catch(e => status(e.message, true)).finally(() => { travel = undefined; });
   }
 
-  // The side buttons of the mouse. The browser would leave the page.
-  window.addEventListener("mouseup", e => {
-    if (e.button !== 3 && e.button !== 4) return;
-    e.preventDefault();
-    if (!document.querySelector("dialog[open]")) go(e.button === 3 ? -1 : 1);
-  }, true);
+  /** The window and the documents of the frames in it. */
+  function listen(target) {
+    target.addEventListener("input", () => { ++typed; }, true);
+    // The side buttons of the mouse. The browser would leave the page.
+    target.addEventListener("mouseup", e => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (!document.querySelector("dialog[open]")) go(e.button === 3 ? -1 : 1);
+    }, true);
+  }
+  listen(window);
 
-  return { opened, moved, go };
+  return { opened, moved, go, listen };
 })();

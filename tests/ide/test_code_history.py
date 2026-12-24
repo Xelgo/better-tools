@@ -11,6 +11,7 @@ MAC = sys.platform == "darwin"
 BACK, FORWARD = ("Control+Minus", "Control+Shift+Minus") if MAC else ("Alt+ArrowLeft", "Alt+ArrowRight")
 DEFAULTS = ("Ctrl+Minus", "Ctrl+Shift+Minus") if MAC else ("Alt+ArrowLeft", "Alt+ArrowRight")
 CALL = 402
+READING = "**/api/document?*"
 
 
 def method(name, body="    Сообщить(1);\n"):
@@ -50,6 +51,30 @@ class CodeHistory(Browser):
     def definition(self, page, line, column):
         page.evaluate("([line, column]) => { editor.setPosition({lineNumber: line, column}); editor.focus(); }", [line, column])
         page.keyboard.press("F12")
+
+    def close(self, page, path):
+        page.evaluate("path => closeOwners(tabs.filter(t => t.path === path))", path)
+
+    def hold(self, page):
+        """Modules are read only when the test lets them."""
+        held = []
+        page.route(READING, lambda route: held.append(route))
+        return held
+
+    def held(self, page, held):
+        for _ in range(100):
+            if held:
+                return held.pop()
+            page.wait_for_timeout(50)
+        self.fail("Nothing is read")
+
+    def settings(self, page, bindings):
+        url = page.url.rstrip("/")
+        answer = page.request.post(url + "/api/ide-settings", headers={"Origin": url, "X-1C-Editor": "1"},
+                                   data={"settings": {"bindings": bindings, "profiles": [], "selected": 0}})
+        self.assertEqual(answer.status, 200, answer.text())
+        page.reload()
+        page.wait_for_function("() => typeof active === 'object' && active?.ready")
 
     def test_definition_in_another_module(self):
         with self.session() as page:
@@ -145,6 +170,219 @@ class CodeHistory(Browser):
             self.assertFalse(page.evaluate("path => tabs.some(t => t.path === path)", FILLING))
             self.forward(page, MANAGER, 1)
 
+    def test_module_that_cannot_be_read_is_skipped(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            open_module(page, FILLING)
+            open_module(page, MANAGER)
+            self.close(page, FILLING)
+            page.route(READING, lambda route: route.fulfill(status=500, json={"error": "Нет доступа"}))
+            self.back(page, COMMON, 101)
+            self.assertFalse(page.evaluate("path => tabs.some(t => t.path === path)", FILLING))
+
+    def test_slow_reading_leaves_the_user_in_place(self):
+        def comparison(page):
+            page.click("#gitDiffTab")
+            expect(page.locator("#gitDiff")).to_be_visible()
+
+        def other(page):
+            # The module of an object is shown in the tab of the object.
+            page.evaluate("""path => [...document.querySelectorAll("#tabs .tab")]
+                .find(el => (el.doc.lastView || el.doc).path === path).click()""", MANAGER)
+
+        def dialog(page):
+            page.click("#ideSettings")
+            expect(page.locator("#wsDialog")).to_be_visible()
+
+        # What the user does while the closed module is read, and the place where he has to stay.
+        actions = {
+            "typing": (lambda page: page.keyboard.type("абвгд"), FILLING, 1),
+            "cursor": (lambda page: page.keyboard.press("ArrowDown"), FILLING, 2),
+            "jump": (lambda page: page.evaluate("jumpLine(301)"), FILLING, 301),
+            "tab": (other, MANAGER, 1),
+            "tab list": (lambda page: page.click("#tabListButton"), FILLING, 1),
+            "tree": (lambda page: page.fill("#filter", "Валюты"), FILLING, 1),
+            "comparison": (comparison, FILLING, 1),
+            "dialog": (dialog, FILLING, 1),
+        }
+        for name, (act, path, line) in actions.items():
+            with self.subTest(name), self.session() as page:
+                if name == "comparison":
+                    page.click("#perspective button[value=git]")
+                open_module(page, MANAGER)
+                open_module(page, COMMON)
+                self.jump(page, 101)
+                open_module(page, FILLING)
+                page.evaluate("editor.focus()")
+                self.close(page, COMMON)
+                held = self.hold(page)
+                # The second press waits for the first one and is dropped with it.
+                page.keyboard.press(BACK)
+                page.keyboard.press(BACK)
+                reading = self.held(page, held)
+                act(page)
+                reading.continue_()
+                page.unroute(READING)
+                page.wait_for_timeout(500)
+                self.at(page, path, line)
+                self.assertFalse(page.evaluate("path => tabs.some(t => t.path === path)", COMMON))
+                if name == "typing":
+                    self.assertEqual(page.evaluate("editor.getModel().getLineContent(1).slice(0, 5)"), "абвгд")
+                if name == "comparison":
+                    expect(page.locator("#gitDiff")).to_be_visible()
+                if name == "jump":
+                    # The jump made during the reading is remembered.
+                    self.back(page, FILLING, 1)
+                    self.back(page, COMMON, 101)
+
+    def test_opening_module_does_not_take_the_focus(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            open_module(page, FILLING)
+            self.close(page, COMMON)
+            held = self.hold(page)
+            page.keyboard.press(BACK)
+            self.held(page, held).continue_()
+            # The tab is on the screen already and reads its text.
+            reading = self.held(page, held)
+            page.wait_for_function("path => active.path === path", arg=COMMON)
+            page.fill("#filter", "Валюты")
+            reading.continue_()
+            self.at(page, COMMON, 101)
+            page.wait_for_timeout(100)
+            self.assertEqual(page.evaluate("document.activeElement.id"), "filter")
+
+    def test_discarded_edits_do_not_move_the_places(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            self.jump(page, 201)
+            page.evaluate("""() => editor.executeEdits("test", [{range: new monaco.Range(1, 1, 1, 1), text: "//\\n".repeat(60)}])""")
+            open_module(page, FILLING)
+            self.close(page, COMMON)
+            self.back(page, COMMON, 201)
+            self.back(page, COMMON, 101)
+
+    def test_change_outside_the_editor_moves_the_places(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            page.keyboard.press("ArrowDown")
+            self.jump(page, 301)
+            self.jump(page, 401)
+            page.evaluate("active.model.setValue('//\\n'.repeat(41) + active.model.getValue())")
+            self.back(page, COMMON, 342)
+            # The line 102 is the same in every method, so the number stays.
+            self.back(page, COMMON, 102)
+
+    def test_return_to_the_same_tab_is_not_a_new_place(self):
+        with self.session() as page:
+            page.click("#perspective button[value=git]")
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            self.jump(page, 301)
+            page.locator("#tabs .tab.active").click()
+            self.at(page, COMMON, 301)
+            self.back(page, COMMON, 101)
+            self.forward(page, COMMON, 301)
+            # From the comparison "back" returns to the code that it covers.
+            page.click("#gitDiffTab")
+            expect(page.locator("#gitDiff")).to_be_visible()
+            page.keyboard.press(BACK)
+            expect(page.locator("#gitDiff")).to_be_hidden()
+            self.at(page, COMMON, 301)
+            self.back(page, COMMON, 101)
+
+    def test_held_key_makes_one_step(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            for line in (101, 201, 301, 401):
+                self.jump(page, line)
+            modifier, key = BACK.split("+")
+            page.keyboard.down(modifier)
+            for _ in range(3):
+                page.keyboard.down(key)
+            page.keyboard.up(key)
+            page.keyboard.up(modifier)
+            page.wait_for_timeout(300)
+            self.at(page, COMMON, 301)
+
+    def test_list_of_tabs_is_closed(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            self.jump(page, 301)
+            page.click("#tabListButton")
+            expect(page.locator("#tabList")).to_be_visible()
+            self.back(page, COMMON, 101)
+            expect(page.locator("#tabList")).to_be_hidden()
+
+    def test_works_inside_the_editor_of_a_schema(self):
+        configuration = self.root / "Configuration.xml"
+        configuration.write_text(configuration.read_text("utf-8").replace(
+            "</ChildObjects>", "<CommonTemplate>Схема</CommonTemplate></ChildObjects>"), "utf-8")
+        write(self.root, "CommonTemplates/Схема.xml", descriptor(
+            "CommonTemplate", "Схема", "", "<TemplateType>DataCompositionSchema</TemplateType>"))
+        write(self.root, "CommonTemplates/Схема/Ext/Template.xml",
+              '<DataCompositionSchema xmlns="http://v8.1c.ru/8.1/data-composition-system/schema"/>')
+        press = """el => {
+            const event = new MouseEvent("mouseup", {button: 3, bubbles: true, cancelable: true});
+            el.dispatchEvent(event);
+            return event.defaultPrevented;
+        }"""
+
+        def schema(page):
+            page.evaluate("path => window.openReference(path)", "CommonTemplates/Схема.xml")
+            page.wait_for_function("active?.mode === 'dcs' && active.ready && active.dcsFrame.contentDocument.body?.innerText")
+            return page.frame_locator("#dcs iframe").locator("body")
+
+        with self.session() as page:
+            self.settings(page, {"dbgStep": "Alt+F8"})
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            body = schema(page)
+            # A released Alt does not open the menu of the window.
+            body.evaluate("""el => {
+                el.tabIndex = 0;
+                el.focus();
+                el.ownerDocument.defaultView.addEventListener("keyup", e => {
+                    if (e.key === "Alt") el.dataset.prevented = e.defaultPrevented;
+                });
+            }""")
+            page.keyboard.press("Alt+F8")
+            expect(body).to_have_attribute("data-prevented", "true")
+            self.assertTrue(body.evaluate(press))
+            self.at(page, COMMON, 101)
+            # Typing in the schema is also a reason to stay.
+            body = schema(page)
+            self.close(page, COMMON)
+            held = self.hold(page)
+            body.evaluate(press)
+            reading = self.held(page, held)
+            body.evaluate("el => el.dispatchEvent(new Event('input', {bubbles: true}))")
+            reading.continue_()
+            page.unroute(READING)
+            page.wait_for_timeout(500)
+            self.assertEqual(page.evaluate("active.mode"), "dcs")
+
+    def test_chosen_key_wins_over_the_default(self):
+        """The settings come from another system, where this combination was free."""
+        keys = "[ideSettings.key('dbgStep'), ideSettings.key('codeBack'), ideSettings.key('codeForward')]"
+        with self.session() as page:
+            self.settings(page, {"dbgStep": DEFAULTS[0]})
+            self.assertEqual(page.evaluate(keys), [DEFAULTS[0], "", DEFAULTS[1]])
+            # Saving does not take the default key away from the other system.
+            page.click("#ideSettings")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            saved = page.request.get(page.url.rstrip("/") + "/api/ide-settings").json()["bindings"]
+            self.assertEqual(saved["dbgStep"], DEFAULTS[0])
+            self.assertNotIn("codeBack", saved)
+            self.settings(page, {})
+            self.assertEqual(page.evaluate(keys)[1:], list(DEFAULTS))
+
     def test_returns_from_a_card(self):
         with self.session() as page:
             open_module(page, COMMON)
@@ -191,6 +429,8 @@ class CodeHistory(Browser):
             self.at(page, COMMON, 380)
             # The dropped places leave no marks in the text.
             self.assertLessEqual(page.evaluate(count), before + 50)
+            self.jump(page, 101)
+            self.assertLessEqual(page.evaluate(count), before + 2)
 
     def test_each_project_has_its_own_history(self):
         def add(page, kind, folder, owner=""):

@@ -162,9 +162,8 @@ window.ideSettings = (() => {
     window.editorReady.then(() => editor.updateOptions({ minimap: { enabled: !!saved.minimap } }), () => {});
     bindings = { ...defaults, ...saved.bindings };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
-    for (const [id] of treeCommands) {
-      if (!(id in saved.bindings) && commands.some(([other]) => !inTree(other) && !editorOnly(other) &&
-          bindings[id] && bindings[id] === bindings[other])) bindings[id] = "";
+    for (const [id] of commands) {
+      if (!(id in saved.bindings) && conflict(id, bindings[id], saved.bindings)) bindings[id] = "";
     }
     for (const [id, title, , button] of commands) {
       if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
@@ -479,7 +478,9 @@ window.ideSettings = (() => {
       ([id, name, glyph]) => `<button type="button" data-section="${id}">${icon(glyph)}${name}</button>`
     ).join("")}</nav><div id="ideSection"></div></div>`, "Сохранить", async () => {
       // The default ones are not written: older versions can read the file and each system has its own.
-      const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] || !recentKey.test(key));
+      // Neither is a default key given up for a chosen one: another system may have it free.
+      const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
+        : !recentKey.test(key));
       apply(await projects.post({ settings: { ...draft, bindings: Object.fromEntries(own) } }, "ide-settings"));
     });
     const nav = document.querySelector(".idePreferences nav");

@@ -490,5 +490,5 @@ window.createTabBar = function createTabBar(closeOwners) {
       if (!reopening) persist();
     } else draw();
   }
-  return { draw, restorePins, forgetProject };
+  return { draw, dismiss, restorePins, forgetProject };
 };
