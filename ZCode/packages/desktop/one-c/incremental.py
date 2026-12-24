@@ -1,6 +1,7 @@
 """Per-component version index and immutable ZIP input for one 1C update."""
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -443,9 +444,11 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
         apply = ["config", "apply", *opts, "--force"]
     else:
         opts = ["-Extension", name] if name else []
-        # 1С 将 -Archive 解释为目录名，必须在其前面传入空的目录参数。
+        # 1С 将 -Archive 解释为目录名，必须在其前面传入目录参数。
+        # Linux 版 1С 会丢弃空参数并把归档路径当作命令行开关，因此传入归档所在目录。
+        source = "" if os.name == "nt" else path.parent
         load = (["/LoadConfigFromFiles", staging, *opts] if agent
-                else ["/LoadConfigFromFiles", "", "-Archive", path, *opts])
+                else ["/LoadConfigFromFiles", source, "-Archive", path, *opts])
         if partial:
             listing = path.with_suffix(".txt")
             listing.write_text("\n".join(files), encoding="utf-8-sig")

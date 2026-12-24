@@ -1,5 +1,6 @@
 """Portable checks for index matching and the archives handed to 1C."""
 
+import os
 import sys
 import threading
 import unittest
@@ -183,7 +184,9 @@ class Incremental(unittest.TestCase):
         self.assertEqual(self.prepare("auto", "designer")[1], [])
         _, full = self.prepare("full", "designer")
         self.assertIn("выбрано полное обновление", self.activity.current["title"])
-        self.assertIn("-Archive", full[0][1])
+        # Without a folder before the key, 1C on Linux reads the path of the archive as its own switches.
+        source = "" if os.name == "nt" else self.folder
+        self.assertEqual(full[0][1], ["/LoadConfigFromFiles", source, "-Archive", archive])
         self.assertNotIn("-partial", full[0][1])
         archive.unlink()
         (self.root / MODULE).write_bytes(b"// second")
