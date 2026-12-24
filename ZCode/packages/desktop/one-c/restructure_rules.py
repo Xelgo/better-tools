@@ -8,6 +8,7 @@ After a check on a real base correct the lists below, no code depends on a parti
 from object_kinds import LABELS
 
 YES, NO, UNKNOWN = "restructure", "none", "unknown"
+SUPPORT_CHANGED = "изменены настройки поддержки"
 
 
 def words(text):
@@ -113,7 +114,7 @@ FILES = (
     (r"[^/]+/[^/]+/Ext/Predefined\.xml", UNKNOWN, "изменены предопределённые данные"),
     (r"BusinessProcesses/[^/]+/Ext/Flowchart\.xml", UNKNOWN, "изменена карта маршрута"),
     (r"ScheduledJobs/[^/]+/Ext/Schedule\.xml", UNKNOWN, "изменено расписание"),
-    (r"Ext/ParentConfigurations(\.bin|/.*)", UNKNOWN, "изменены настройки поддержки"),
+    (r"Ext/ParentConfigurations(\.bin|/.*)", UNKNOWN, SUPPORT_CHANGED),
     # Командный интерфейс, начальная страница, заставка и другие файлы корня конфигурации.
     (r"Ext/.*", NO, ""),
 )
