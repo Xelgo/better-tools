@@ -660,9 +660,9 @@ class Update:
                     else:
                         # 提交前只有代次。若提交后读不到代次，用新索引确认根和所有独立模块。
                         current = indexes[name]
-                        if (not current.configuration or current.configuration[0].lower() != self.source_uuids[name]
-                                or any(rel not in current.modules for rel in self.partial[name].files)):
+                        if not current.configuration or current.configuration[0].lower() != self.source_uuids[name]:
                             raise ValueError("Платформа не подтвердила загрузку модулей. Повторите сравнение.")
+                        self.partial[name].verify_added(current)
                 if name not in self.inputs:
                     previous = self.indexes[name]
                     expected = previous.version if previous is not None else self.baselines[name]["version"]
