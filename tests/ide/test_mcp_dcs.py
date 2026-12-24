@@ -695,7 +695,7 @@ class McpDcs(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), self.link())
 
     def test_view_mode(self):
-        """Without the element 1C takes a filter item for QuickAccess, not for Auto."""
+        """1C takes every setting without the element for QuickAccess, not for Auto."""
         self.serve()
         node = "variant:0/s"
         self.edit(dict(op="add", what="filter", id=node + "|filter", value=dict(field="Сумма", value=1)))
@@ -703,12 +703,26 @@ class McpDcs(unittest.TestCase):
         right = '<dcsset:right xsi:type="xs:decimal">1</dcsset:right>'
         auto = "\n\t\t\t\t\t<dcsset:viewMode>Auto</dcsset:viewMode>"
         change = dict(op="set", id=node + "|filter:0", prop="userSetting")
-        self.assertEqual(self.read(id=node + "|filter:0")["props"]["userSetting"]["viewMode"], "QuickAccess")
-        self.assertNotIn("viewMode", self.read(id=node + "|selection")["props"]["userSetting"])
-        self.assertFalse(self.edit(change | dict(value=dict(viewMode="QuickAccess")))["changed"])
+        for part in ("|filter:0", "|filter", "|selection", "|order", "|appearance", ".0"):
+            with self.subTest(part):
+                self.assertEqual(self.read(id=node + part)["props"]["userSetting"]["viewMode"], "QuickAccess")
+                one = change | dict(id=node + part)
+                self.assertFalse(self.edit(one | dict(value=dict(viewMode="QuickAccess")))["changed"])
+                self.edit(one | dict(value=dict(viewMode="Auto")))
+                self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count("viewMode>Auto<"), 1)
+                self.edit(one | dict(value=dict(viewMode="QuickAccess")))
+                self.assertEqual(self.file.read_bytes(), packed(text))
+        self.edit(*(change | dict(id=node + part, value=dict(presentation="Сумма")) for part in ("|filter:0", "|selection")))
+        named = self.file.read_bytes().decode("utf-8-sig")
+        self.assertEqual((named.count("<dcsset:userSettingPresentation"), named.count("viewMode")), (2, 0))
+        self.file.write_bytes(packed(text))
         self.check(text, right, right + auto, change | dict(value=dict(viewMode="Auto")))
         self.edit(change | dict(value=dict(presentation="Сумма")))
         self.assertIn(auto.strip(), self.file.read_bytes().decode("utf-8-sig"))
+        quick = auto.replace("Auto", "QuickAccess")
+        self.file.write_bytes(packed(text.replace(right, right + quick)))
+        self.edit(change | dict(value=dict(presentation="Сумма")))
+        self.assertIn(quick.strip(), self.file.read_bytes().decode("utf-8-sig"))
         self.edit(change | dict(value=dict(viewMode="Normal")), change | dict(value=dict(viewMode="Auto")),
                   dict(op="set", id=node + "|selection", prop="userSetting", value=dict(viewMode="Auto")))
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count(auto.strip()), 2)
