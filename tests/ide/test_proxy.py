@@ -291,7 +291,7 @@ class Proxies(unittest.TestCase):
             proxy.urlopen(API + "http", 20)
         with self.assertRaises(proxy.ProxyError), proxy.urlopen(API + "broken", 20) as response:
             response.read()
-        with patch.object(proxy, "HTTPError", side_effect=HTTPError) as created, self.assertRaises(HTTPError) as error:
+        with patch.object(proxy, "HTTPError", wraps=HTTPError) as created, self.assertRaises(HTTPError) as error:
             proxy.urlopen(API + "limit", 20)
         # Python 3.11.0rc1 from Ubuntu 22.04 cannot close an error without a body.
         self.assertIsNotNone(created.call_args.args[4])
