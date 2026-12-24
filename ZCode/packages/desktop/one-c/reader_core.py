@@ -36,3 +36,4 @@ def load():
 
 core = load()
 SEARCH_WASM = installation() / "tree_search.wasm"
+SOURCE_WATCH = installation() / "bt_source_watch.exe"

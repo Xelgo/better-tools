@@ -10,7 +10,7 @@ BASE = Path(__file__).resolve().parents[1]
 os.environ["BT_DISABLE_RUST"] = "1"  # Do not lock the installed library during a rebuild.
 sys.path[:0] = [str(BASE / "packaging"), str(BASE / "starter"), str(BASE / "ZCode/packages/desktop/one-c")]
 from native import toolchain
-from reader_core import development_install
+from reader_core import SOURCE_WATCH, development_install
 from storage import runtime, checked, atomic_write
 
 
@@ -28,7 +28,11 @@ def build(workspace, install):
             raise RuntimeError(f"Для сборки нужны Rust и Cargo ({tool})")
         subprocess.run([exe, *args], env=env, cwd=BASE / "ide-core", check=True)
 
-    run("cargo", "build", "--release", "--locked")
+    run("cargo", "build", "--release", "--locked", "--lib")
+    if sys.platform == "win32":
+        # Python brings VCRUNTIME140.dll for the library. The separate program has to include it.
+        run("cargo", "rustc", "--release", "--locked", "--bin", SOURCE_WATCH.stem,
+            "--", "-Ctarget-feature=+crt-static")
     wasm = work / "tree_search.wasm"
     sysroot = env.get("BT_WASM_SYSROOT")
     run("rustc", *(["--sysroot", sysroot] if sysroot else []),
@@ -39,6 +43,8 @@ def build(workspace, install):
     module = install / ("bt_reader.pyd" if os.name == "nt" else "bt_reader.so")
     atomic_write(module, (target / "release" / source).read_bytes())
     atomic_write(install / wasm.name, wasm.read_bytes())
+    if sys.platform == "win32":
+        atomic_write(install / SOURCE_WATCH.name, (target / "release" / SOURCE_WATCH.name).read_bytes())
     print(install)
 
 
