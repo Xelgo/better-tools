@@ -660,13 +660,14 @@ window.debugTools = (() => {
         send(action).catch(() => {});
       };
     $("dbgDisconnect").onclick = () => send("disconnect").catch(() => {});
-    $("dbgTerminate").onclick = () => {
-      if (
-        confirm(
-          "Завершить отладку и принудительно закрыть запущенный клиент 1С? Несохранённые данные будут потеряны.",
-        )
-      )
-        send("terminate").catch(() => {});
+    $("dbgTerminate").onclick = async () => {
+      const { session } = state;
+      const accepted = await ask(
+        "Завершить отладку и принудительно закрыть запущенный клиент 1С? Несохранённые данные будут потеряны.",
+        { title: "Завершение отладки", yes: "Завершить", danger: true },
+      );
+      // Polling went on: the answer is only for the session that was asked about.
+      if (accepted && state.session === session && state.canTerminate) send("terminate").catch(() => {});
     };
     $("dbgMeasure").onclick = () =>
       send("measure", { enabled: !state.recording })

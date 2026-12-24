@@ -1,6 +1,46 @@
 * {
   box-sizing: border-box;
 }
+dialog.question {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 10px 36px #10233e33;
+  padding: 0;
+  width: min(94vw, 470px);
+  max-height: 92vh;
+}
+dialog.question[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.question::backdrop {
+  background: #081e3544;
+}
+.question > div {
+  flex: none;
+  flex-wrap: wrap;
+}
+.question p {
+  margin: 0;
+  padding: 14px 18px;
+  overflow: auto;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.question .yes {
+  background: #1768b7;
+  color: white;
+}
+.question .yes.danger {
+  background: #b42318;
+}
+.question button:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 :root {
   font:
     14px "Segoe UI",

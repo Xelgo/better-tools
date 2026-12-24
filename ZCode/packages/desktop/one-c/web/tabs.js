@@ -156,7 +156,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     persist();
     buttonAt(t)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-  function close(group, preferred) {
+  async function close(group, preferred) {
     if (!group.length || group.some((t) => !tabs.includes(t))) return;
     if (group.some(saving)) {
       status("Дождитесь завершения сохранения", true);
@@ -171,7 +171,13 @@ window.createTabBar = function createTabBar(closeOwners) {
           .map((t) => "«" + t.title + "»")
           .join("\n") +
         (pending.length > 5 ? "\nЕщё вкладок: " + (pending.length - 5) : "");
-      if (!confirm(question)) return;
+      if (!await ask(question, { title: "Несохранённые изменения", yes: "Закрыть без сохранения", danger: true }))
+        return;
+      // Tabs may have changed while the question was open: close only what it named.
+      if (group.some((t) => !tabs.includes(t) || saving(t) || (dirty(t) && !pending.includes(t)))) {
+        status("Вкладки изменились. Повторите закрытие.", true);
+        return;
+      }
     }
     const docs = documents(),
       index = docs.indexOf(current());

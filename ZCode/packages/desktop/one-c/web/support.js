@@ -283,10 +283,13 @@ window.supportEditor = (() => {
     search.value="";
     refresh(true);
   };
-  batch.onchange=()=>{
+  batch.onchange=async()=>{
     if (!batch.value) return;
-    if (confirm("Применить «"+label(+batch.value)+"» ко всем найденным объектам ("+count(matching.length)+"), включая другие страницы?"))
-      change(matching,+batch.value);
+    const found=matching, mode=+batch.value;
+    const accepted=await ask("Применить «"+label(mode)+"» ко всем найденным объектам ("+count(found.length)+"), включая другие страницы?",
+      {title:"Правила поддержки",yes:"Применить"});
+    // The window may have been closed or the list rebuilt while the question was open.
+    if (accepted && dialog.open && matching===found) change(found,mode);
     batch.value="";
   };
   search.oninput=()=>{
@@ -297,11 +300,22 @@ window.supportEditor = (() => {
   filter.onchange=()=>refresh(true);
   $("supportPrev").onclick=()=>{page--;paintPage(true);};
   $("supportNext").onclick=()=>{page++;paintPage(true);};
-  function cancel() {
-    if (!saving && (!dirty() || confirm("Сбросить несохранённые правила поддержки?"))) dialog.close();
+  async function cancel() {
+    if (saving) return;
+    if (dirty()) {
+      const opened=rows;
+      const accepted=await ask("Сбросить несохранённые правила поддержки?",
+        {title:"Поддержка конфигурации",yes:"Сбросить",danger:true});
+      if (!accepted || saving || rows!==opened) return;
+    }
+    dialog.close();
   }
   $("supportClose").onclick=$("supportCancel").onclick=cancel;
   dialog.oncancel=e=>{e.preventDefault();cancel();};
+  // Left to the browser, an Escape after a refused question may close the window past oncancel and lose the rules.
+  dialog.onkeydown=e=>{
+    if (e.key==="Escape" && dirty() && !(e.target.type==="search" && e.target.value)) { e.preventDefault(); cancel(); }
+  };
   dialog.onclose=()=>{
     clearTimeout(timer);
     target=rows=groups=shown=matching=history=pending=null;
@@ -368,9 +382,11 @@ window.supportEditor = (() => {
   $("supportEnable").onclick=()=>submit(true);
   async function submit(enable) {
     if (saving || !rows || (enable ? !delivery.locked : delivery.locked || !dirty())) return;
-    const project=target;
-    if (project.cfg!==configuration || projects.forPath(project.cfg.path)!==project)
-      return note("Проект изменился. Откройте правила поддержки заново.");
+    const project=target, opened=rows, revision=delivery.revision;
+    const moved=()=>project.cfg!==configuration || projects.forPath(project.cfg.path)!==project;
+    const changed="Проект изменился. Откройте правила поддержки заново.";
+    if (moved()) return note(changed);
+    const unsupported=enable ? 0 : rows.filter(r=>r.original!==2 && r.mode===2).length;
     const self=delivery.storeMode==="Self";
     const question=enable ?
       "Включить возможность изменения «"+delivery.name+"» с сохранением поддержки?\n\n"+
@@ -379,8 +395,12 @@ window.supportEditor = (() => {
       "\nРедактировать можно будет только корень конфигурации и его модули. Остальные объекты поставки останутся под замком."+
       "\nРабочая база останется без изменений. Для большой конфигурации потребуется время и свободное место на диске." :
       "Записать правила в Ext/ParentConfigurations.bin? Изменено объектов — "+count(pending.size)+
-      ". Без поддержки станут — "+count(rows.filter(r=>r.original!==2 && r.mode===2).length)+". Режим и источник поставки сохранятся.";
-    if (!confirm(question+"\n\nКопия правил сохранится в архиве поддержки рабочей области. Дерево обновится автоматически. Черновики останутся во вкладках.")) return;
+      ". Без поддержки станут — "+count(unsupported)+". Режим и источник поставки сохранятся.";
+    const accepted=await ask(question+"\n\nКопия правил сохранится в архиве поддержки рабочей области. Дерево обновится автоматически. Черновики останутся во вкладках.",
+      {title:"Поддержка конфигурации",yes:enable ? "Включить изменения" : "Записать правила",danger:unsupported>0});
+    // Polling went on while the question was open: write only what it described.
+    if (!accepted || saving || rows!==opened) return;
+    if (moved() || delivery.revision!==revision) return note(changed);
     clearTimeout(timer);
     saving=true;
     dialog.inert=true;
@@ -399,7 +419,6 @@ window.supportEditor = (() => {
     let result;
     try {
       // 等待本项目已发出的文档请求，避免旧响应覆盖刚更新的权限。
-      const revision=delivery.revision;
       await Promise.allSettled(tabs.filter(t=>t.n.workspaceId===project.workspaceId)
         .flatMap(t=>[t.loading,t.previewing,t.saving]));
       const response=await fetch("/api/support",{method:"POST",
