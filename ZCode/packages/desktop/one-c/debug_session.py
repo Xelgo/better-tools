@@ -40,6 +40,7 @@ class DebugSession:
         self.connected = set()
         self.excluded = set()
         self.stops = {}
+        self.failures = {}
         self.error = ""
         self.monitor_error = ""
         self.listener_error = ""
@@ -131,6 +132,7 @@ class DebugSession:
                     if self.done.is_set():
                         return
                     self.listener_error = ""
+                    self.failures.clear()
                     for event in reply.findall("result"):
                         self.event(event)
                 if not len(reply):
@@ -186,11 +188,16 @@ class DebugSession:
                 # The wire stack starts at the caller. Evaluation levels count from the callee.
                 frames.reverse()
                 newly_stopped = uid not in self.stops
-                self.stops[uid] = {"id": str(uuid4()), "frames": frames, "error": ""}
+                self.stops[uid] = {"id": str(uuid4()), "frames": frames, "error": self.failures.pop(uid, "")}
+                # The error of this stop belongs to its line, not to the whole session.
+                if self.error == self.stops[uid]["error"]:
+                    self.error = ""
                 if newly_stopped and self.on_stop:
                     self.on_stop()
-        elif command in ("rteProcessing", "rteBPConditionProcessing"):
+        elif command in ("rteProcessing", "rteOnBPConditionProcessing"):
             message = event.findtext(".//descr") or event.findtext(".//message", "Ошибка 1С")
+            # 1C sends the stack and its error as two events of one reply, in any order.
+            self.failures[uid] = message
             if uid in self.stops:
                 self.stops[uid]["error"] = message
             else:

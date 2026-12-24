@@ -293,6 +293,7 @@ class Incremental(unittest.TestCase):
             export.assert_not_called()
             delta.assert_not_called()
             self.assertEqual(prepare.called, resume and not stale)
+            self.assertEqual(result.get("updated"), ["main"] if resume and result["state"] == "done" else None)
             self.assertEqual(result["process"].get("mergedProjects", []), [] if stale else ["main"])
             self.assertEqual((self.root / MODULE).read_bytes(), b"// changed" if stale else b"// incoming")
             self.assertFalse(platform.updating)

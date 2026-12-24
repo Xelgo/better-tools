@@ -94,17 +94,17 @@ def launch_scenario(page, owner, headers, url, src, agent_directory=None, *, des
     expect(page.locator("#wsApply")).to_have_text("Обновить и запустить")
     page.click("#wsCancel")
 
-    def add_breakpoint():
+    def open_module():
         page.evaluate("""async (owner) => {
             await editorReady
             const path=(owner === 'main' ? '' : '@' + owner + '/') + 'Ext/ManagedApplicationModule.bsl'
             await show({path, kind:'bsl',workspaceId:owner, label:path}, 'bsl')
         }""", owner)
         page.evaluate(f"jumpLine({STEP_LINE})")
-        page.keyboard.press("F9")
-        expect(page.locator(".dbgPlain").first).to_be_visible()
 
-    add_breakpoint()
+    open_module()
+    page.keyboard.press("F9")
+    expect(page.locator(".dbgPlain").first).to_be_visible()
 
     def command(name):
         page.click("#dbgMenuButton")
@@ -162,7 +162,9 @@ def launch_scenario(page, owner, headers, url, src, agent_directory=None, *, des
     page.click("#wsApply")
     expect(page.locator("#wsError")).to_have_text("Проверка ошибки запуска")
     page.click("#wsCancel")
-    add_breakpoint()
+    # The breakpoint is restored after the reload.
+    open_module()
+    expect(page.locator(".dbgPlain").first).to_be_visible()
     page.keyboard.press("Control+F6")
     with page.expect_request(lambda r: r.url.endswith("/api/workspace") and
                              r.post_data_json.get("command") == "debug") as repeat:

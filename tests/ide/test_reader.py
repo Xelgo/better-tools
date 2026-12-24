@@ -158,6 +158,29 @@ class Reader(unittest.TestCase):
                 app.write_pins(self.workspace, bad)
         self.assertEqual(app.read_pins(self.workspace), [self.pin])
 
+    def test_breakpoints_round_trip(self):
+        module = self.root / "Ext/SessionModule.bsl"
+        module.parent.mkdir()
+        module.write_text("А = 1;", encoding="utf-8-sig")
+        point = dict(path="Ext/SessionModule.bsl", line=1, condition="", enabled=False, code="А = 1;", base=2)
+        self.api("breakpoints", dict(points=[point]))
+        self.assertEqual(self.api("breakpoints"), [point])
+        for bad in (dict(point, line=0), dict(point, path="../x.bsl"), dict(point, enabled=1), dict(point, code=None),
+                    dict(point, base=-1), None):
+            self.api("breakpoints", dict(points=[bad]), 400)
+        self.assertEqual(self.api("breakpoints"), [point])
+        # The branch without the module and the disconnected project come back with their points.
+        module.unlink()
+        rows = [point, dict(point, path="@offline/Ext/SessionModule.bsl")]
+        self.api("breakpoints", dict(points=rows))
+        self.assertEqual(self.api("breakpoints"), rows)
+        # An unreadable file is an error: an empty list would overwrite it.
+        file = self.workspace.file.with_name("breakpoints.json")
+        file.unlink()
+        self.assertEqual(self.api("breakpoints"), [])
+        file.mkdir()
+        self.api("breakpoints", expected=400)
+
     def test_layout_round_trip_and_duplicate_rejection(self):
         docks = dict(
             left=[dict(tabs=["tree", "query"], active="tree", weight=1)],

@@ -418,7 +418,7 @@
 .monaco-editor .dbgConditional {
   background: radial-gradient(circle, #267bf3 39%, transparent 43%) center no-repeat;
 }
-.monaco-editor .dbgOff {
+.dbgOff {
   opacity: 0.38;
 }
 .monaco-editor .dbgCurrent {

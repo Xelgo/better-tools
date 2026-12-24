@@ -732,7 +732,7 @@ class Platform:
                 update.after(folder, base, activity)
             result = dict(state="done", message=base["name"] + " · Готово\n" + "\n".join(completed))
             if update:
-                result["synchronized"] = True
+                result.update(synchronized=True, updated=[p["id"] for p in update.projects.values()])
             if attach:
                 activity.step("Подключение к Workspace")
                 result["workspaceRevision"] = attach()
@@ -816,7 +816,7 @@ class Platform:
                     summary = dict(state=reports[0]["state"], build=reports[0] is not previous,
                                    process=process, message="\n".join(r["message"] for r in reports), **published)
                     if previous:
-                        for key in ("debugReason", "synchronized"):
+                        for key in ("debugReason", "synchronized", "updated"):
                             if key in previous:
                                 summary[key] = previous[key]
                     if previous and previous.get("review"):
