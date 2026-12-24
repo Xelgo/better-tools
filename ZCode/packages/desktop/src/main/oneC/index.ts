@@ -16,6 +16,27 @@ export function isOneCWindow(win: BrowserWindow) {
   return current === win;
 }
 
+// The page owns the list of panels. A reason is set while the panel cannot be opened.
+let quickPanels: { id: string; title: string; reason: string }[] = [];
+
+export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
+  const show = (id: string) => () => current?.webContents.send("one-c:show-panel", id);
+  return {
+    label: "Показать панель",
+    enabled: quickPanels.length > 0,
+    submenu: [
+      ...quickPanels.map(({ id, title, reason }) => ({
+        label: title,
+        enabled: !reason,
+        toolTip: reason,
+        click: show(id),
+      })),
+      { type: "separator" },
+      { label: "Другие…", click: show("others") },
+    ],
+  };
+}
+
 type DebugMenuState = {
   connected: boolean;
   paused: boolean;
@@ -96,6 +117,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   current = win;
   win.on("focus", () => win.flashFrame(false));
   if (refreshMenu) {
+    win.webContents.ipc.on("one-c:panels", (event, panels: typeof quickPanels) => {
+      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+      quickPanels = panels;
+      refreshMenu();
+    });
     win.webContents.ipc.on("one-c:debug-state", (event, state: DebugMenuState) => {
       if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
       debugMenuState = state;
@@ -162,6 +188,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   };
   win.once("closed", () => {
     current = undefined;
+    quickPanels = [];
     debugMenuState = undefined;
     analyzers.close();
     reader.stdin.end();

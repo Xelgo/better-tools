@@ -2,7 +2,7 @@ import { app, BrowserWindow, Menu, dialog } from "electron";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
 import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
-import { oneCDebugMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
+import { oneCDebugMenu, oneCPanelsMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);
@@ -33,6 +33,7 @@ function rebuildMenu() {
     ] },
     oneCDebugMenu(),
     { label: "Окно", submenu: [
+      oneCPanelsMenu(), { type: "separator" },
       { label: "Свернуть", role: "minimize" }, { label: "Развернуть", role: "zoom" },
     ] },
     { label: "Справка", submenu: [{ label: "О программе", role: "about" }] },
