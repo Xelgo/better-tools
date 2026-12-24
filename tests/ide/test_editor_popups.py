@@ -1,0 +1,117 @@
+"""Editor popups stay whole at the right and bottom edges of the editor."""
+
+import unittest
+
+from test_module_panel import Browser, expect, open_module, write
+from clean_dump import OBJECT_MODULE
+
+LONG = "ПолучитьОченьДлинноеОписаниеПредставленияПредметаСтрокой"
+# The analyzer is off in CI, so the hover and the parameters come from the test.
+PROVIDERS = """name => {
+  const label = name + "(Предмет, ДополнительныеПараметры = Неопределено, ВыводитьПредупреждение = Ложь)";
+  monaco.languages.registerHoverProvider("bsl", {provideHover: () => ({contents: [{value: label}, {value: label}]})});
+  monaco.languages.registerSignatureHelpProvider("bsl", {
+    signatureHelpTriggerCharacters: ["("],
+    provideSignatureHelp: () => ({dispose() {}, value: {activeSignature: 0, activeParameter: 0,
+      signatures: [{label, parameters: [{label: "Предмет"}]}]}}),
+  });
+}"""
+# Put the end of the code into the corner of the visible text, two lines above its bottom.
+CORNER = """([host, code]) => {
+  const editor = window.corner = monaco.editor.getEditors().find(e => e.getDomNode()?.closest(host));
+  const {contentWidth, height} = editor.getLayoutInfo();
+  const width = editor.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth;
+  const line = 60, before = "А = 1;", size = Math.floor((contentWidth - 60) / width) - code.length - 1;
+  const lines = Array(120).fill("");
+  lines[line - 1] = before.padEnd(size) + code;
+  editor.setValue(lines.join("\\n"));
+  editor.setPosition({lineNumber: line, column: lines[line - 1].length + 1});
+  editor.setScrollPosition({scrollLeft: 0, scrollTop: editor.getTopForLineNumber(line + 3) - height});
+  editor.focus();
+}"""
+# Points along the border of the popup that belong to something else, and the borders of the popup and its editor.
+COVER = """popup => {
+  const box = popup.getBoundingClientRect(), host = corner.getDomNode().getBoundingClientRect(), foreign = [];
+  const top = (x, y) => {
+    let node = document.elementFromPoint(x, y);
+    for (let inner; node?.shadowRoot && (inner = node.shadowRoot.elementFromPoint(x, y)) && inner !== node;) node = inner;
+    return node;
+  };
+  for (const x of [0.02, 0.25, 0.5, 0.75, 0.98]) for (const y of [0.06, 0.5, 0.94]) {
+    const node = top(box.left + box.width * x, box.top + box.height * y);
+    if (!popup.contains(node)) foreign.push([x, y, node?.id || node?.className || "outside the window"]);
+  }
+  return {foreign, right: box.right - host.right, bottom: box.bottom - host.bottom};
+}"""
+
+
+class EditorPopups(Browser):
+    def setUp(self):
+        super().setUp()
+        write(self.root, "CommonModules/ОбщегоНазначения/Ext/Module.bsl",
+              "".join(f"Функция {LONG}{n}() Экспорт\nКонецФункции\n" for n in range(12)))
+
+    def whole(self, page, selector):
+        """The popup is on top of everything at each point. Returns how far it goes beyond the editor."""
+        popup = page.locator(selector).first
+        expect(popup).to_be_visible()
+        for _ in range(40):
+            state = popup.evaluate(COVER)
+            if not state["foreign"]:
+                break
+            page.wait_for_timeout(50)
+        self.assertEqual(state["foreign"], [], selector)
+        return state
+
+    def popups(self, page, host):
+        page.evaluate(CORNER, [host, LONG])
+        page.evaluate("corner.trigger('test', 'editor.action.showHover', {focus: 'noAutoFocus'})")
+        self.assertGreater(self.whole(page, f"{host} .monaco-hover:visible")["right"], 0)
+
+        page.evaluate(CORNER, [host, LONG])
+        page.keyboard.type("(")
+        self.assertGreater(self.whole(page, f"{host} .parameter-hints-widget.visible")["right"], 0)
+
+        page.evaluate(CORNER, [host, LONG])
+        caret = page.locator(f"{host} .cursor").first.bounding_box()
+        page.mouse.click(caret["x"] - 5, caret["y"] + 8, button="right")
+        self.whole(page, ".monaco-menu")
+        page.keyboard.press("Escape")
+        expect(page.locator(".monaco-menu")).to_have_count(0)
+
+    def test_main_editor(self):
+        for dark in (False, True):
+            with self.subTest(dark=dark), self.session(1200) as page:
+                open_module(page, OBJECT_MODULE)
+                if dark:
+                    page.click("#theme")
+                page.click("#toggleProblems")
+                expect(page.locator("#problems")).to_be_visible()
+                expect(page.locator("#inspector")).to_be_visible()
+                page.evaluate(PROVIDERS, LONG)
+
+                page.evaluate(CORNER, ["#editor", "ОбщегоНазначения"])
+                page.keyboard.type(".")
+                rows = page.locator("#editor .suggest-widget.visible .monaco-list-row")
+                expect(rows.filter(has_text=LONG).first).to_be_visible()
+                state = self.whole(page, "#editor .suggest-widget.visible")
+                self.assertGreater(state["right"], 0)
+                self.assertGreater(state["bottom"], 0)
+                self.popups(page, "#editor")
+
+    def test_merge_result(self):
+        with self.session() as page:
+            open_module(page, OBJECT_MODULE)
+            page.evaluate(PROVIDERS, LONG)
+            page.evaluate("""() => window.openModuleMerge({pair: {left: "А = 1;", right: "А = 2;"}, source: "Источник",
+                row: {path: ["Модуль"], kind: "change"}, mode: "manual", accept() {}})""")
+            expect(page.locator("#moduleMerge .monaco-editor")).to_have_count(3)
+            page.evaluate(CORNER, ["#moduleResult", "Справ"])
+            page.evaluate("corner.trigger('test', 'editor.action.triggerSuggest', {})")
+            state = self.whole(page, "#moduleResult .suggest-widget.visible")
+            self.assertGreater(state["right"], 0)
+            self.popups(page, "#moduleResult")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -128,6 +128,7 @@
         readOnly: i !== 1 || !writable,
         ariaLabel: $(id).parentElement.firstElementChild.textContent,
         automaticLayout: true,
+        fixedOverflowWidgets: true,
         minimap: { enabled: false },
         folding: false,
         lineNumbersMinChars: 3,
