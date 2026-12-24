@@ -304,6 +304,41 @@
 .qcodebar {
   border-top: 1px solid var(--line);
 }
+#queryFindings {
+  flex: 0 0 auto;
+  max-height: 30%;
+  overflow: auto;
+  padding: 6px 15px;
+  border-top: 1px solid var(--line);
+}
+.qfinding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 3px 0;
+}
+.qfinding button {
+  color: var(--accent);
+}
+.qfinding button:first-child {
+  color: var(--fg);
+  flex-basis: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+.qfinding :is(del, ins) {
+  font: 0.9rem/1.4 Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.qfinding del {
+  color: light-dark(#ac3427, #ff9788);
+}
+.qfinding ins {
+  color: var(--green);
+  text-decoration: none;
+}
 #queryMessage {
   margin-left: 12px;
 }
