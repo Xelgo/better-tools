@@ -726,7 +726,7 @@ class NativeProxies(Proxies):
                     ("/file", (200, {"X-Stuck": 1}, data * 9), lambda event: "Скачиваем" in event["step"])):
                 GitHub.answers.update({list_url: releases, "/file": (200, {}, data), path: answer})
                 events, code, error, seconds = self.watch(digest, ready)
-                self.assertEqual((code, error.strip()), (1, "Скачивание отменено."), (kind, path, events))
+                self.assertEqual((code, error.strip()), (1, "Установка отменена."), (kind, path, events))
                 self.assertLess(seconds, 5)
                 files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
                 self.assertEqual(files, ["proxy.json"])

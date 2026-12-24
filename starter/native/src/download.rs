@@ -19,7 +19,7 @@ pub static CANCELLED: AtomicBool = AtomicBool::new(false);
 pub struct Cancelled;
 impl fmt::Display for Cancelled {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Скачивание отменено.")
+        f.write_str("Установка отменена.")
     }
 }
 impl std::error::Error for Cancelled {}

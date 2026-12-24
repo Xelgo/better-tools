@@ -129,7 +129,7 @@ class Look(starter.Window):
         self.page.click("#cancel")
         self.shot("cancelling")
         self.request("cancel")
-        self.reply(number, error="Скачивание отменено.", cancelled=True)
+        self.reply(number, error="Установка отменена.", cancelled=True)
         self.shot("cancelled")
         self.reply(0, python=starter.Dialog.OFFER)
         self.page.click("#python .install")
