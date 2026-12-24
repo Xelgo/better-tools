@@ -1572,6 +1572,20 @@ class Incremental(unittest.TestCase):
         for name, rows in known.items():
             before = {DESCRIPTOR: "old", MODULE: "old", **dict.fromkeys(cases[name][2], "file")}
             self.assertIsInstance(self.index_with(*rows).plan(self.root, before, {**before, DESCRIPTOR: "new"}), FullPlan, name)
+        # One name twice, and an owner that is not edited itself but names a form the base does not have.
+        self.put(DESCRIPTOR, XML.replace("</ChildObjects>", "<Form>Старая</Form><Form>Старая</Form></ChildObjects>"))
+        before = {DESCRIPTOR: "old", MODULE: "old", **dict.fromkeys(form, "file")}
+        self.assertIsInstance(self.index_with(*known["form"]).plan(self.root, before, {**before, DESCRIPTOR: "new"}), FullPlan)
+        self.put(DESCRIPTOR, cases["form"][1])
+        manager = {**before, "Catalogs/Тест/Ext/ManagerModule.bsl": "new"}
+        self.assertIsInstance(index.plan(self.root, before, manager), FullPlan)
+        plan = self.index_with(*known["form"]).plan(self.root, before, manager)
+        self.assertEqual(plan.files, ["Catalogs/Тест/Ext/ManagerModule.bsl"])
+        with self.assertRaises(ValueError):
+            # The record of another module has got the name of the new one.
+            self.index_with(*known["form"]).verify_partial(plan, VersionIndex(
+                self.index_with(*known["form"]).text.replace("Тест.ObjectModule", "Тест.ManagerModule")))
+        self.put(DESCRIPTOR, XML)
         child = '<Metadata name="Catalog.Тест.Command.Печать" id="command"/>'
         with_command = VersionIndex(INDEX.replace("</Metadata>", child + "</Metadata>"))
         before = {DESCRIPTOR: "old", MODULE: "old"}
