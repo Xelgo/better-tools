@@ -282,6 +282,9 @@ class Store:
             if cache and item.suffix == ".pyc" and reader + "/" + item.name.split(".")[0] + ".py" in allowed:
                 allowed.add(rel.as_posix())
             folder = item.is_dir() and not item.is_symlink()
+            # Finder leaves this file in every folder it has shown.
+            if SYSTEM == "mac" and item.name == ".DS_Store" and item.is_file() and not item.is_symlink():
+                continue
             if (getattr(item.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     or (str(rel) not in folders if folder else rel.as_posix() not in allowed)):
                 raise ValueError(f"В папке IDE есть посторонние файлы. Перенесите их перед удалением.\n{item}")

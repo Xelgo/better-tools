@@ -138,6 +138,31 @@ class Links(Folder):
         self.assertFalse(app.exists())
         self.assertEqual(store.snapshot()["ide"], {})
 
+    @POSIX
+    def test_finder_files(self):
+        for system in ("mac", "linux"):
+            with self.subTest(system), patch.object(packages, "SYSTEM", system):
+                root = self.root / system
+                root.mkdir()
+                digest = ide(root)
+                store = packages.Store(root / "profile")
+                store.install(root, "ide", "1.2.3", digest)
+                app = packages.location(store.state["directory"], "ide", "1.2.3")
+                for folder in (app, app / "Versions/A"):
+                    (folder / ".DS_Store").write_bytes(b"Finder")
+                if system == "mac":
+                    foreign = app / "Versions/.DS_Store.txt"
+                    foreign.write_bytes(b"mine")
+                    with self.assertRaisesRegex(ValueError, "посторонние"):
+                        store.remove("1.2.3")
+                    foreign.rename(root / "mine")
+                    store.remove("1.2.3")
+                    self.assertFalse(app.exists())
+                else:
+                    with self.assertRaisesRegex(ValueError, "посторонние"):
+                        store.remove("1.2.3")
+                    self.assertTrue(app.exists())
+
 
 class Archive(Folder):
     @POSIX
