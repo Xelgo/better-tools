@@ -277,6 +277,19 @@ class CodeHistory(Browser):
             # The line 102 is the same in every method, so the number stays.
             self.back(page, COMMON, 102)
 
+    def test_quick_return_to_a_tab_is_not_an_error(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.jump(page, 101)
+            page.wait_for_function("editor.saveViewState().contributionsState['editor.contrib.wordHighlighter']")
+            # The restored cursor starts the highlighting of the word, and the restored highlighting cancels it.
+            page.evaluate("""() => {
+                const view = editor.saveViewState();
+                editor.setPosition({lineNumber: 1, column: 1});
+                editor.restoreViewState(view);
+            }""")
+            page.wait_for_timeout(500)  # The session checks the errors of the page.
+
     def test_return_to_the_same_tab_is_not_a_new_place(self):
         with self.session() as page:
             page.click("#perspective button[value=git]")
