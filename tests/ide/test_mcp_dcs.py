@@ -182,7 +182,7 @@ class McpDcs(unittest.TestCase):
         own = descriptor("Template", "Схема", properties="<TemplateType>DataCompositionSchema</TemplateType>")
         write(folder, "Продажи/Templates/Схема.xml", re.sub(' uuid="[^"]*"', f' uuid="{OBJ}"', own, count=1))
         file = folder / "Продажи/Templates/Схема/Ext/Template.xml"
-        file.parent.mkdir()
+        file.parent.mkdir(parents=True)
         file.write_bytes(packed(TEXT))
         return file
 
