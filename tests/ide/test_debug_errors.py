@@ -167,7 +167,7 @@ class ErrorPage(test_module_panel.Browser):
     def test_page_opens_the_module(self):
         reply = dict(session="s1", address="", application="Проба", targets=[], stops={}, error="",
                      recording=False, canTerminate=False, version=0)
-        settings = dict(types=["Server"], users=[], errors=False, texts=[], points=[])
+        settings = dict(types=["Server"], users=[], errors=False, filters=[], points=[])
         state = {"running": True, "views": []}
 
         def debug(route):

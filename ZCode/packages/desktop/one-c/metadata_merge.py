@@ -15,8 +15,8 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from form_resources import picture_paths, safe_file, valid_form
-from metadata import EXTRAS, GENERAL, LABELS, MODULES, Dump, object_path, plural, xml
-from merge_support import DatabaseRules, RULES, link_choices
+from metadata import EXTRAS, GENERAL, LABELS, MODULES, object_path, plural, xml
+from merge_support import ComparedDump, DatabaseRules, RULES, link_choices
 from properties import _LABELS, _spans
 from reader_core import core
 from sources import METADATA_DIRS, configuration_descriptor, inventory
@@ -30,10 +30,16 @@ DESCRIPTION = "configuration-description"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+def foreign(rel):
+    """Files of the file manager. Inventories already skip names with a leading dot."""
+    return rel.rpartition("/")[2].lower() in {"thumbs.db", "desktop.ini"}
+
+
 def accepted(rel):
     parts = rel.split("/")
     return rel == CONFIG or (
         len(parts) > 1
+        and not foreign(rel)
         and parts[0].lower() in METADATA_DIRS
         and not any(
             not p
@@ -354,8 +360,8 @@ def descriptor_path(rel):
     base = rel.rpartition("/Ext/")[0]
     if not base:
         return CONFIG if rel.startswith("Ext/") else rel
-    path = Path(base)
-    return (path.parent.parent if path.parent.name == "Commands" else path).as_posix() + ".xml"
+    parts = base.rsplit("/", 2)
+    return (parts[0] if len(parts) == 3 and parts[1] == "Commands" else base) + ".xml"
 
 
 def other_owner(dump, source, rel):
@@ -369,11 +375,14 @@ def other_owner(dump, source, rel):
 
 def writable(dump, source, rel, left, right, rules):
     """Files of an object or a command that the project does not have yet follow the incoming descriptor."""
-    if left is None and (base := rel.rpartition("/Ext/")[0]):
-        command = Path(base).parent.name == "Commands"
+    if left is None and not rel.startswith("Ext/"):
         owner = descriptor_path(rel)
+        if owner == rel:
+            uid = source.learn(rel, right)
+            return bool(uid and rules.mode(uid))
+        command = not rel.startswith(owner[:-4] + "/Ext/")
         # A new command also needs a writable object in the project.
-        if not dump.path(owner).exists() or (
+        if not dump.has(owner) or (
                 command and not dump.owner_id(rel) and dump.permission(owner, support=rules)[0]):
             uid = source.owner_id(rel)
             return bool(uid and rules.mode(uid))
@@ -473,8 +482,7 @@ class Comparison:
             ref, other_ext = configuration_descriptor(other)
         if ext != other_ext or ext != (project["kind"] == "extension"):
             raise ValueError("Вид исходников не совпадает с видом проекта")
-        dump = Dump(root)
-        source = Dump(other)
+        dump, source = ComparedDump(root), ComparedDump(other)
         rules = dump.support
         replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
                             and not (other / RULES).exists()
@@ -494,13 +502,13 @@ class Comparison:
             self.title = "Типовая · " + f"{name} {version} {vendor}".strip()
         key = project["id"]
         support = None
-        foreign = False
+        replaced = False
         if database and not supplier and not ext and _cfg.get("uuid"):
             if (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower():
-                support = DatabaseRules(dump, other, only, baseline)
+                support = DatabaseRules(dump, source, only, baseline)
                 self.database_rules[key] = support
             else:
-                foreign = True
+                replaced = True
                 self.show_other(_cfg, ref)
         if progress:
             progress(0, 0)
@@ -518,6 +526,8 @@ class Comparison:
         groups = defaultdict(list)
         members, entries = defaultdict(list), set()
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
+            if foreign(rel):
+                continue
             if ext and right and rel.endswith("/Ext/Form.xml") and valid_form(rel):
                 # Partial database exports can place Items beside the selected XML without separate version IDs.
                 try:
@@ -557,7 +567,7 @@ class Comparison:
                           if support else "Настройки поставки нельзя перенести из этого источника.")
             elif not (is_xml or is_bsl or resource):
                 reason = "Файл лежит вне папки Ext, IDE не знает, к чему он относится."
-            elif foreign and is_xml and kind != "edit" and other_owner(dump, source, rel):
+            elif replaced and is_xml and kind != "edit" and other_owner(dump, source, rel):
                 reason = "Добавить или удалить объект нельзя: его владелец из другой конфигурации."
             elif rules.error:
                 reason = "Не удалось прочитать правила поддержки проекта."

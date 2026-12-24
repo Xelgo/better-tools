@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
-from metadata import Dump, GENERAL, LABELS, Support
+from metadata import Dump, GENERAL, LABELS, Support, xml
 from storage import checked, project_data
 
 RULES = "Ext/ParentConfigurations.bin"
@@ -67,11 +67,44 @@ class FileSupport:
     exact: bool
 
 
+class ComparedDump(Dump):
+    """One side of a comparison: an object's description is read once for all files of the object."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.owners = {}
+        self.found = {}
+
+    def has(self, descriptor):
+        if descriptor not in self.found:
+            self.found[descriptor] = self.path(descriptor).exists()
+        return self.found[descriptor]
+
+    def learn(self, rel, raw):
+        """The compared description itself names the owners of the files that follow it."""
+        try:
+            obj = xml(raw)[0]
+        except (ET.ParseError, IndexError):
+            return ""
+        uid = self.owners[rel[:-4]] = obj.get("uuid", "").lower()
+        for command in obj.findall("ChildObjects/Command"):
+            self.owners[f"{rel[:-4]}/Commands/{command.findtext('Properties/Name', '')}"] = command.get("uuid", "").lower()
+        return uid
+
+    def owner_id(self, rel, raw=None):
+        folder, inside, _ = rel.rpartition("/Ext/")
+        if not inside:
+            return super().owner_id(rel, raw)
+        if folder not in self.owners:
+            self.owners[folder] = super().owner_id(rel)
+        return self.owners[folder]
+
+
 class DatabaseRules:
-    def __init__(self, dump, other, only, baseline):
+    def __init__(self, dump, source, only, baseline):
         self.dump = dump
         self.local = dump.support
-        self.source = Dump(other)
+        self.source = source
         self.inherited = only is not None and RULES not in only
         if self.inherited and (self.local.error or not matches_snapshot(self.local.raw, baseline)):
             raise ValueError("Правила поддержки изменились. Повторите полное сравнение с базой.")

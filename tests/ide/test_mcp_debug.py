@@ -174,7 +174,7 @@ class Debugger(test_module_panel.Browser):
         session = DebugSession("x", dict(owner="main", base=dict(name="База")), self.ws.state["projects"],
                                on_stop=lambda: self.shown.append(True))
         session.start(nullcontext(f"http://127.0.0.1:{fake.server_port}"),
-                      dict(types=["Server"], users=[], errors=False, texts=[], points=[]), "")
+                      dict(types=["Server"], users=[], errors=False, filters=[], points=[]), "")
         self.addCleanup(session.close)
         self.session1c = self.ws.platform.debug_session = session
 
@@ -624,8 +624,8 @@ class Window(Debugger):
         return page
 
     def rows(self, page):
-        return sorted(map(tuple, page.evaluate("""() => [...document.querySelectorAll('#dbgPoints tbody tr')].map(tr => [
-            Number(tr.cells[2].textContent), tr.querySelector('[data-condition]').value,
+        return sorted(map(tuple, page.evaluate("""() => [...document.querySelectorAll('#dbgPoints [data-point]')].map(tr => [
+            Number(tr.dataset.point), tr.querySelector('[data-condition]').value,
             tr.querySelector('[data-enable]').checked])""")))
 
     def both(self, page, *expected):
@@ -652,8 +652,7 @@ class Window(Debugger):
             page.wait_for_timeout(800)
 
     def field(self, page, line, name="condition"):
-        return page.locator("#dbgPoints tbody tr").filter(
-            has=page.locator(f"td:nth-child(3)[title='{line}']")).locator(f"[data-{name}]")
+        return page.locator(f"#dbgPoints [data-point='{line}'] [data-{name}]")
 
     def test_the_agent_edits_the_module_and_sets_a_point(self):
         self.ws.start_guard()
@@ -896,8 +895,8 @@ class Window(Debugger):
         page.set_default_timeout(8000)
 
         def rows(*expected):
-            page.wait_for_function("""expected => JSON.stringify([...document.querySelectorAll('#dbgPoints tbody tr')]
-                .map(tr => [Number(tr.cells[2].textContent), tr.querySelector('[data-condition]').value])
+            page.wait_for_function("""expected => JSON.stringify([...document.querySelectorAll('#dbgPoints [data-point]')]
+                .map(tr => [Number(tr.dataset.point), tr.querySelector('[data-condition]').value])
                 .sort((a, b) => a[0] - b[0])) === expected""",
                 arg=json.dumps([list(row) for row in expected], ensure_ascii=False, separators=(",", ":")))
 

@@ -870,18 +870,24 @@ class Incremental(unittest.TestCase):
                             self.assertEqual((self.root / rel).read_bytes(), expected)
                             self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
 
-    def emptied_module_review(self, engine, agent, returned, module_text=b"// code"):
+    def emptied_module_review(self, engine, agent, returned, module_text=b"// code", edit=None):
         """The base has the same form with an empty module, so the platform exports only the returned files."""
+        return self.partial_review(engine, agent, {"Catalog.Тест.Form.Выбор": "form", "Catalog.Тест.Form.Выбор.Form": "form.0"},
+                                   {**FORM_FILES, FORM_MODULE: module_text}, returned, edit)
+
+    def partial_review(self, engine, agent, records, project, returned, edit=None):
+        """These {name: id} changed in the base, and the platform exports only the returned files."""
         self.configure_source()
-        entries = ('<Metadata name="Catalog.Тест.Form.Выбор" id="form" configVersion="old"/>'
-                   '<Metadata name="Catalog.Тест.Form.Выбор.Form" id="form.0" configVersion="old"/>')
+        entries = "".join(f'<Metadata name="{name}" id="{uid}" configVersion="old"/>' for name, uid in records.items())
         previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entries + "</ConfigVersions>"))
-        for rel, data in {**FORM_FILES, FORM_MODULE: module_text}.items():
+        for rel, data in project.items():
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.root / rel).write_bytes(data)
         update = Update(self.workspace, self.app, self.projects, dict(command="update", engine=engine))
         update.generations[""] = "a" * 40
         update.record("", previous)
+        if edit:
+            edit()
 
         def delta(folder, base, output, name, baseline, callback):
             for rel, data in returned.items():
@@ -891,7 +897,7 @@ class Incremental(unittest.TestCase):
 
         for target, value in {"platform_execution.active_session": dict(return_value=agent),
                               "infobase_sync.generation_id": dict(return_value="b" * 40),
-                              "infobase_sync.configuration_changes": dict(return_value="Modified: Catalog.Тест.Form.Выбор"),
+                              "infobase_sync.configuration_changes": dict(return_value="Modified: " + next(iter(records))),
                               "infobase_sync.export_delta": dict(side_effect=delta),
                               "infobase_sync.export_objects": dict(side_effect=AssertionError("extra export")),
                               "infobase_sync.export": dict(side_effect=AssertionError("full export"))}.items():
@@ -912,7 +918,7 @@ class Incremental(unittest.TestCase):
                         self.assertEqual((row["kind"], row["origin"], row["locked"]), ("remove", "База", False))
                         # Без переноса код проекта считается правкой и вернётся в базу, как и предупреждает окно сравнения.
                         update.accept_review()
-                        update.prepare([("", self.root)], Path(self.enterContext(TemporaryDirectory())), self.activity)
+                        update.prepare([("", self.root)], Path(self.enterContext(TemporaryDirectory())).resolve(), self.activity)
                         self.assertIn(FORM_MODULE, update.partial[""].files)
                         review.apply([row["id"] for row in review.rows])
                     self.assertFalse((self.root / FORM_MODULE).exists())
@@ -930,6 +936,63 @@ class Incremental(unittest.TestCase):
                     review.apply([row["id"] for row in review.rows])
                 self.assertEqual((self.root / FORM_MODULE).read_bytes(), b"// code")
                 self.assertIn(FORM_MODULE, update.review_files[""])
+        # Разметку изменили, сохранили, вернули и снова сохранили: она равна снимку, но модуль не очищен.
+        same = {FORM_LAYOUT: FORM_FILES[FORM_LAYOUT]}
+        for returned in (same, {**same, FORM_DESCRIPTOR: FORM_FILES[FORM_DESCRIPTOR] + b" "}):
+            with self.subTest(returned=returned):
+                update, review = self.emptied_module_review("designer", None, returned)
+                if review:
+                    with closing(review):
+                        self.assertNotIn(FORM_MODULE, {row["file"] for row in review.rows})
+                self.assertEqual(update.review_files[""][FORM_MODULE], sha256(b"// code").hexdigest())
+
+    def test_module_removed_on_both_sides_beside_a_local_edit(self):
+        def edit():
+            (self.root / FORM_MODULE).unlink()
+            (self.root / MODULE).write_bytes(b"// local edit")
+
+        update, review = self.emptied_module_review("designer", None, FORM_FILES, edit=edit)
+        self.assertIsNone(review)
+        update.prepare([("", self.root)], self.folder, self.activity)
+        self.assertEqual(update.partial[""].files, [MODULE])
+
+    def test_missing_picture_is_removed_by_a_whole_object(self):
+        def descriptor(kind, name):
+            return f'<MetaDataObject><{kind} uuid="p"><Properties><Name>{name}</Name></Properties></{kind}></MetaDataObject>'.encode()
+
+        picture, page = "CommonPictures/Logo", "CommonTemplates/Page"
+        cases = [
+            ({"CommonPicture.Logo": "p", "CommonPicture.Logo.Picture": "p.0"}, picture + ".xml", picture + "/Ext/Picture/Thumbs.db",
+             {picture + ".xml": descriptor("CommonPicture", "Logo"), picture + "/Ext/Picture.xml": b"<P>png</P>"},
+             {picture + "/Ext/Picture/Picture.png": b"png"},
+             {picture + "/Ext/Picture.xml": b"<P>svg</P>", picture + "/Ext/Picture/Picture.svg": b"svg"}),
+            ({"CommonTemplate.Page": "p", "CommonTemplate.Page.Template": "p.0"}, page + ".xml", page + "/Ext/Template/Thumbs.db",
+             {page + ".xml": descriptor("CommonTemplate", "Page"), page + "/Ext/Template.xml": b"<P/>",
+              page + "/Ext/Template/ru.html": b"1", page + "/Ext/Template/ru_files/b.png": b"b"},
+             {page + "/Ext/Template/ru_files/a.png": b"a"}, {page + "/Ext/Template/ru.html": b"2"}),
+        ]
+        agent = SimpleNamespace(autonomous=False, label="Designer")
+        for records, owner, foreign, kept, gone, changed in cases:
+            for engine in (None, agent):
+                for proof in (kept[owner], kept[owner] + b" "):
+                    with self.subTest(owner=owner, engine=engine, proof=proof):
+                        for rel in changed:
+                            (self.root / rel).unlink(missing_ok=True)
+                        returned = kept | changed | {owner: proof}
+                        update, review = self.partial_review(
+                            "designer", engine, records, kept | gone | {foreign: b"windows"}, returned)
+                        whole = proof == kept[owner]
+                        with closing(review):
+                            rows = {row["file"]: row for row in review.rows}
+                            self.assertEqual(rows.keys(), changed.keys() | (gone.keys() if whole else set()))
+                            for rel in gone if whole else ():
+                                self.assertEqual((rows[rel]["kind"], rows[rel]["locked"]), ("remove", False))
+                            update.accept_review()
+                            review.apply([row["id"] for row in review.rows])
+                        for rel in gone:
+                            self.assertEqual((self.root / rel).exists(), not whole)
+                        if whole:
+                            self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
 
     def test_module_empty_on_both_sides_is_not_a_change(self):
         for empty in (b"", b"\xef\xbb\xbf"):

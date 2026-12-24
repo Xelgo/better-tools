@@ -151,7 +151,7 @@ class DebugMenu(unittest.TestCase):
             expect(page.locator("#dbgStep")).to_contain_text("Шаг через")
             icons = page.locator("#dbgMenu button").evaluate_all(
                 "all => all.map(b => b.querySelector('[data-icon]')?.dataset.icon)")
-            self.assertEqual(len(icons), 18)
+            self.assertEqual(len(icons), 19)
             self.assertNotIn(None, icons)
             self.assertEqual(len(set(icons)), len(icons))
             sprite = page.request.get(page.url + "vendor/lucide-static/sprite.svg").text()
@@ -161,7 +161,7 @@ class DebugMenu(unittest.TestCase):
                 with self.subTest(theme):
                     page.evaluate("dark => document.body.classList.toggle('dark', dark)", theme == "dark")
                     ratios = page.evaluate(CONTRAST)
-                    self.assertEqual(len(ratios), 18)
+                    self.assertEqual(len(ratios), 19)
                     self.assertGreaterEqual(min(ratios), 4.5)
 
     def test_reassigned_key_reaches_menu_and_keyboard(self):
