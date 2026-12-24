@@ -278,7 +278,7 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #versions .picker button { height: 34px; }
 #versions[aria-busy=true] { cursor: progress; }
 .versionHeading strong, .package strong { margin-right: auto; }
-#source:empty, #progress:empty, #analyzer:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
+#source:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzer:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
 #packages {
   max-height: 30vh;
   min-height: 43px;
@@ -300,8 +300,8 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #python[data-state="error"] span { color: var(--error); }
 #pythonNote, #analyzerNote { margin: 0 0 8px; }
 #analyzerNote { white-space: pre-line; }
-#progress { color: var(--fg); }
-#percent { width: 100%; margin-top: 6px; accent-color: var(--accent); }
+#progress, #pythonStep { color: var(--fg); }
+.foot progress { display: block; width: 100%; margin-top: 8px; accent-color: var(--accent); }
 
 #proxy fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 #proxyFields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }

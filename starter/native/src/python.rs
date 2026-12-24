@@ -1,9 +1,9 @@
 //! Python for the IDE and for the helper scripts. The same choice as in one-c/python.mjs.
 use crate::app::parse;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Context, Error, Result};
 use serde_json::{json, Value};
 use std::{
-    env,
+    env, fmt,
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -23,9 +23,18 @@ const NAMES: &[&str] = if cfg!(windows) {
         "python3.11",
     ]
 };
+/// The IDE cannot work without them, but the user or a distribution can leave them out.
+/// Tkinter shows the dialogs for files in Windows.
+const MODULES: &str = if cfg!(windows) {
+    "_ctypes _sqlite3 _tkinter"
+} else {
+    "_ctypes _sqlite3"
+};
 // Bytes, because the encoding of the output depends on the system.
-const CODE: &str = "import sys; sys.stdout.buffer.write(('%d.%d.%d\\n%s' % \
-                    (*sys.version_info[:3], sys.executable)).encode('utf8', 'replace'))";
+const CODE: &str = "import sys; from importlib.util import find_spec; \
+                    lost = ' '.join(n[1:] for n in 'MODULES'.split() if not find_spec(n)); \
+                    sys.stdout.buffer.write(('%d.%d.%d\\n%s\\n%s' % \
+                    (*sys.version_info[:3], lost, sys.executable)).encode('utf8', 'replace'))";
 /// `py` has found no Python: RC_NO_PYTHON and RC_NO_PYTHON_AT_ALL of the launcher,
 /// ERROR_NO_MATCHING_INSTALL, ERROR_NO_INSTALLS and ERROR_AUTO_INSTALL_DISABLED of the install manager.
 const NO_PYTHON: [u32; 5] = [103, 112, 0xA000_0004, 0xA000_0005, 0xA000_0006];
@@ -36,17 +45,39 @@ pub struct Python {
     version: String,
 }
 
+/// Python that the starter can install next to the present ones would help.
+#[derive(Debug)]
+pub struct Missing(String);
+impl fmt::Display for Missing {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Missing {}
+
 /// macOS gives programs opened from Finder a short PATH without Homebrew and python.org.
-#[cfg(target_os = "macos")]
+/// In Windows a running program does not see the folder that the installer of Python has added.
+#[cfg(not(target_os = "linux"))]
 pub fn extend_path() {
-    let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
-    for extra in [
+    #[cfg(windows)]
+    let extra = {
+        let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default());
+        let folders = [local.join(r"Programs\Python\Launcher")];
+        folders
+            .into_iter()
+            .filter(|folder| folder.join("py.exe").is_file())
+    };
+    #[cfg(target_os = "macos")]
+    let extra = [
         "/opt/homebrew/bin",
         "/usr/local/bin",
         "/Library/Frameworks/Python.framework/Versions/Current/bin",
-    ] {
-        if !folders.iter().any(|p| p == Path::new(extra)) {
-            folders.push(extra.into());
+    ]
+    .map(PathBuf::from);
+    let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    for folder in extra {
+        if !folders.contains(&folder) {
+            folders.push(folder);
         }
     }
     if let Ok(path) = env::join_paths(folders) {
@@ -123,11 +154,16 @@ fn candidates() -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(windows)]
+pub fn has_launcher() -> bool {
+    !candidates().is_empty()
+}
+
 /// Err holds what is wrong on the first line and what to do on the second one.
 fn check(program: PathBuf, folder: &Path) -> Result<Python> {
     let broken = || format!("Найденный Python не запускается.\n{}", repair(&program));
     let mut child = command(&program)
-        .args(["-I", "-c", CODE])
+        .args(["-I", "-c", &CODE.replace("MODULES", MODULES)])
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -143,8 +179,12 @@ fn check(program: PathBuf, folder: &Path) -> Result<Python> {
             repair(&program)
         );
     };
-    if cfg!(windows) && status.code().is_some_and(|c| NO_PYTHON.contains(&(c as u32))) {
-        bail!("Команда py есть, но Python для неё не найден.\n{}", other());
+    if cfg!(windows)
+        && status
+            .code()
+            .is_some_and(|c| NO_PYTHON.contains(&(c as u32)))
+    {
+        return Err(missing("Команда py есть, но Python для неё не найден."));
     }
     let mut bytes = vec![];
     child
@@ -153,17 +193,22 @@ fn check(program: PathBuf, folder: &Path) -> Result<Python> {
         .with_context(broken)?
         .read_to_end(&mut bytes)?;
     let output = String::from_utf8_lossy(&bytes);
-    let (version, path) = output
-        .split_once('\n')
-        .filter(|(version, path)| {
-            status.success() && parse(version).is_some() && !path.is_empty()
-        })
-        .with_context(broken)?;
+    let mut lines = output.splitn(3, '\n');
+    let [version, lost, path] = [(); 3].map(|()| lines.next().unwrap_or(""));
+    if !status.success() || parse(version).is_none() || path.is_empty() {
+        bail!(broken());
+    }
     if parse(version) < Some([3, 11, 0]) {
-        bail!(
-            "Найден Python {version}, нужен 3.11 или новее.\n{}",
-            other()
-        );
+        let text = format!("Найден Python {version}, нужен 3.11 или новее.");
+        return Err(missing(&text));
+    }
+    if !lost.is_empty() {
+        let text = format!("В Python {version} не хватает модулей: {lost}.");
+        #[cfg(windows)]
+        if !crate::setup::newer(version) {
+            bail!("{text}\nПереустановите этот Python со всеми компонентами: {path}");
+        }
+        return Err(missing(&text));
     }
     Ok(Python {
         path: if cfg!(windows) {
@@ -176,6 +221,13 @@ fn check(program: PathBuf, folder: &Path) -> Result<Python> {
     })
 }
 
+fn missing(text: &str) -> Error {
+    let text = format!("{text}\n{}", other());
+    if variable().is_some() {
+        return Error::msg(text);
+    }
+    Missing(text).into()
+}
 fn install() -> &'static str {
     if cfg!(windows) {
         "Установите Python с https://www.python.org/downloads/windows/ и перезапустите стартер."
@@ -185,7 +237,12 @@ fn install() -> &'static str {
         "Выполните в терминале: sudo apt install python3 (в Ubuntu 22.04: sudo apt install python3.11)"
     }
 }
-/// A new Python does not help while a setting chooses another one.
+/// A new Python does not help while this setting of `py` chooses another one.
+fn variable() -> Option<&'static str> {
+    ["PY_PYTHON", "PY_PYTHON3", "PYTHON_MANAGER_DEFAULT"]
+        .into_iter()
+        .find(|name| cfg!(windows) && env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
 fn other() -> String {
     if chosen().is_some() {
         return "Укажите другой Python в переменной ONEC_PYTHON.".into();
@@ -193,19 +250,27 @@ fn other() -> String {
     if cfg!(not(windows)) {
         return install().into();
     }
-    match ["PY_PYTHON", "PY_PYTHON3", "PYTHON_MANAGER_DEFAULT"]
-        .into_iter()
-        .find(|name| env::var_os(name).is_some_and(|v| !v.is_empty()))
-    {
+    match variable() {
         Some(name) => format!("Версию задаёт переменная {name}: измените или удалите её."),
-        None => format!(
-            "{} Если он уже установлен, проверьте файл py.ini.",
-            install()
-        ),
+        None => obstacle().unwrap_or_else(|| {
+            format!(
+                "{} Если он уже установлен, проверьте файл py.ini.",
+                install()
+            )
+        }),
     }
 }
+fn obstacle() -> Option<String> {
+    #[cfg(windows)]
+    return crate::setup::obstacle();
+    #[cfg(not(windows))]
+    None
+}
 fn repair(program: &Path) -> String {
-    format!("Переустановите его или проверьте файл {}", program.display())
+    format!(
+        "Переустановите его или проверьте файл {}",
+        program.display()
+    )
 }
 
 /// `folder` is the one where Python will work: pyenv chooses a version by the files in it.
@@ -218,8 +283,12 @@ pub fn find(folder: &Path) -> Result<Python> {
         }
     }
     match problem {
-        Some(e) => bail!("{e}"),
-        None => bail!("Не найден Python 3.11 или новее.\n{}", install()),
+        Some(e) => Err(e),
+        None => {
+            let advice = obstacle().unwrap_or_else(|| install().into());
+            let text = format!("Не найден Python 3.11 или новее.\n{advice}");
+            Err(Missing(text).into())
+        }
     }
 }
 
@@ -227,10 +296,19 @@ pub fn find(folder: &Path) -> Result<Python> {
 pub fn status(folder: &Path) -> Value {
     match find(folder) {
         Ok(python) => json!({"state":"installed","status":python.version,"note":python.path}),
-        Err(e) => {
-            let text = e.to_string();
-            let (status, note) = text.split_once('\n').unwrap_or((&text, ""));
-            json!({"state":"error","status":status,"note":note})
-        }
+        Err(e) => problem(&e),
     }
+}
+
+/// `install` is there when the starter can install a suitable Python after the consent of the user.
+pub fn problem(error: &Error) -> Value {
+    let text = error.to_string();
+    let (status, note) = text.split_once('\n').unwrap_or((&text, ""));
+    #[allow(unused_mut)]
+    let mut result = json!({"state":"error","status":status,"note":note});
+    #[cfg(windows)]
+    if let Some(offer) = crate::setup::offer(error) {
+        result["install"] = offer;
+    }
+    result
 }

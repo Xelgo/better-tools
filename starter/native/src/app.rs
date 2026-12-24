@@ -183,7 +183,8 @@ pub struct App {
     apps: Value,
     source: String,
     releases: Vec<Value>,
-    pub pending: Option<PathBuf>,
+    /// The first content of the window when the starter was opened with a path.
+    pub first: Value,
     pub exit: bool,
     clipboard: Option<arboard::Clipboard>,
     /// The proxy password when the system has no protected storage for it.
@@ -196,7 +197,7 @@ impl App {
             cat: Catalog::load(home)?,
             source: String::new(),
             releases: vec![],
-            pending: None,
+            first: Value::Null,
             exit: false,
             clipboard: None,
             password: String::new(),
@@ -279,7 +280,6 @@ impl App {
         };
         let Some(exe) = self.ide(&item) else {
             self.cat.add(&root, "")?;
-            self.pending = Some(root.clone());
             let mut result = self.list(Some(&root));
             result["manage"] = json!(true);
             return Ok(result);
@@ -307,6 +307,22 @@ impl App {
         self.exit = true;
         Ok(json!({}))
     }
+    /// For the window: without Python it offers to install it and to launch the IDE after that.
+    pub fn open(&mut self, p: &Path) -> Result<Value> {
+        let result = self.launch(p);
+        #[cfg(windows)]
+        if let Err(e) = &result {
+            let offer = python::problem(e);
+            if !offer["install"].is_null() {
+                let root = directory(p)?;
+                self.cat.add(&root, "")?;
+                let mut result = self.list(Some(&root));
+                result["offer"] = offer;
+                return Ok(result);
+            }
+        }
+        result
+    }
     pub fn run(&mut self, action: &str, d: &Value, report: &dyn Fn(Value)) -> Result<Value> {
         let path = Path::new(text(&d["path"]));
         let root = text(&d["path"]);
@@ -325,9 +341,10 @@ impl App {
         }
         match action {
             "list" => {
-                let mut result = self.list(self.pending.as_deref());
-                result["manage"] = json!(self.pending.take().is_some());
-                return Ok(result);
+                return Ok(match self.first.take() {
+                    Value::Null => self.list(None),
+                    first => first,
+                });
             }
             "manager" => {
                 self.apps = apps::list(&self.cat.home)?;
@@ -389,6 +406,12 @@ impl App {
                 self.exit = true;
                 return Ok(json!({}));
             }
+            #[cfg(windows)]
+            "pythonInstall" => {
+                let folder = self.python_folder()?;
+                crate::setup::run(&self.cat.home, &self.password, &folder, report)?;
+                return Ok(json!({"python":python::status(&folder)}));
+            }
             "proxy" => return Ok(json!({"proxy":proxy::show(&self.cat.home, &self.password)})),
             "proxySave" => {
                 let proxy = proxy::save(&self.cat.home, d, &self.password)?;
@@ -441,7 +464,7 @@ impl App {
             _ => {
                 let index = self.cat.index(path).context("Выберите рабочую область.")?;
                 match action {
-                    "launch" => return self.launch(path),
+                    "launch" => return self.open(path),
                     "readSettings" => {
                         let options = areas::Options::default();
                         let settings = areas::settings(&self.cat.home, path, &options)?;

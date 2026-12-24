@@ -223,7 +223,9 @@ class PythonForIde(Native):
     def run_starter(self, *args, path=None, **env):
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PY", "ONEC_"))}
         return subprocess.run([EXE, "--cli", *args], capture_output=True, encoding="utf8", timeout=60, env={
-            **clean, "ZCODE_DATA_BASE_DIR": str(self.home.parent), "PATH": str(path or self.folder), **env})
+            **clean, "ZCODE_DATA_BASE_DIR": str(self.home.parent), "PATH": str(path or self.folder),
+            # The starter would not install a line of Python that this computer has.
+            "BT_TEST_PYTHON": "9.9.9 1 -", **env})
 
     def python(self, **options):
         result = self.run_starter("python", self.parent, **options)
@@ -273,6 +275,17 @@ class PythonForIde(Native):
             file = fake_python(self.folder / "python3.12", (3, 12, 1))
             self.assertEqual(self.python()["note"], str(file))
             self.assert_ide(file)
+
+    def test_module_is_missing(self):
+        code = "import importlib.util, sys\nreal = importlib.util.find_spec\n" \
+               "importlib.util.find_spec = lambda name: None if name == '_sqlite3' else real(name)\n" \
+               "sys.version_info = {}\nexec(sys.argv[sys.argv.index('-c') + 1])"
+        program(self.file, code.format((3, 12, 1)))
+        self.assert_error("В Python 3.12.1 не хватает модулей: sqlite3.", "py.ini" if os.name == "nt" else "install")
+        if os.name == "nt":  # Another Python of the same line would replace this one.
+            program(self.file, code.format((9, 9, 1)))
+            self.assert_error("sqlite3", "со всеми компонентами")
+            self.assertNotIn("install", self.python())
 
     def test_hanging(self):
         program(self.file, "import time\ntime.sleep(50)")

@@ -75,10 +75,11 @@ function displayPackages() {
   $("#starterUpdate").replaceChildren(...row.childNodes);
 }
 
-function displayPython({ state = "", status = "Проверяем…", note = "" } = {}) {
+function displayPython({ state = "", status = "Проверяем…", note = "", install } = {}) {
   const row = $("#python");
   row.dataset.state = state;
-  row.replaceChildren(...packageRow("Python для IDE", status).childNodes);
+  row.replaceChildren(...packageRow("Python для IDE", status, install && "install", "Установить…").childNodes);
+  if (install) row.querySelector("button").onclick = () => askPython({ status, install });
   $("#pythonNote").textContent = note;
 }
 
@@ -174,14 +175,77 @@ async function manage(action, data) {
   }
 }
 
-window.starter.onProgress(({ step, percent }) => {
-  const text = "BSL Analyzer · " + step;
+window.starter.onProgress(({ step, done, total, percent = total ? Math.floor(done / total * 100) : null }) => {
+  const python = pythonSetup.open;
+  const text = python ? step : "BSL Analyzer · " + step;
+  const note = $(python ? "#pythonStep" : "#progress");
   // The status is a live region: announce the steps, not every percent.
-  if ($("#progress").textContent !== text) $("#progress").textContent = text;
-  const bar = $("#percent");
+  if (note.textContent !== text) note.textContent = text;
+  const bar = $(python ? "#pythonPercent" : "#percent");
   bar.hidden = percent === null;
   bar.value = percent ?? 0;
+  // The installer has its own button.
+  if (python && percent === null) $("#pythonCancel").disabled = true;
 });
+
+const pythonSetup = $("#pythonSetup");
+let pythonArea;
+
+// With an area the IDE opens right after the installation.
+function askPython({ status, install }, area) {
+  if (pending && !area) return;
+  pythonArea = area;
+  $("#pythonTitle").textContent = "Установить Python " + install.version + "?";
+  $("#pythonReason").textContent = status;
+  $("#pythonSize").textContent = Math.round(install.size / 1048576);
+  $("#pythonNext").hidden = !area;
+  pythonSetup.querySelector(".error").textContent = "";
+  if (!pythonSetup.open) pythonSetup.showModal();
+}
+
+function offerPython(result) {
+  info = result.info;
+  entries = result.entries;
+  search.value = "";
+  render(result.selected);
+  askPython(result.offer, result.selected);
+}
+
+async function installPython() {
+  if (pending) return;
+  pending = true;
+  const [button, cancel, error] = ["#pythonInstall", "#pythonCancel", ".error"].map(s => pythonSetup.querySelector(s));
+  let ready = false;
+  error.textContent = "";
+  $("#pythonStep").textContent = "Соединяемся с python.org…";
+  button.disabled = true;
+  try {
+    const result = await window.starter.command("pythonInstall");
+    if (result.error) throw Error(result.error);
+    displayPython(result.python);
+    ready = true;
+  } catch (err) {
+    error.textContent = err.message;
+  } finally {
+    pending = false;
+    $("#pythonStep").textContent = "";
+    $("#pythonPercent").hidden = true;
+    button.disabled = cancel.disabled = false;
+    button.focus();
+  }
+  if (ready) pythonSetup.close();
+  if (ready && pythonArea) void command("launch", { path: pythonArea });
+  else readAnalyzer();
+}
+
+$("#pythonInstall").onclick = installPython;
+$("#pythonCancel").onclick = () => {
+  if (!pending) return pythonSetup.close();
+  $("#pythonCancel").disabled = true;
+  void window.starter.command("cancel");
+};
+pythonSetup.oncancel = event => { if (pending) event.preventDefault(); };
+window.starter.onOffer?.(offerPython);
 window.starter.onPython?.(displayPython);
 window.starter.onManage(showManager);
 manager.oncancel = event => { if (pending) event.preventDefault(); };
@@ -366,6 +430,7 @@ async function command(action, values = {}) {
     if (result.separator) pathSeparator = result.separator;
     if (result.info) info = result.info;
     if (result.manage) return showManager(result);
+    if (result.offer) return offerPython(result);
     if (action === "readSettings") {
       if (selected !== path) return;
       savedSettings = result.settings;
