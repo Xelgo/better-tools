@@ -50,7 +50,7 @@ window.queryEditor = (() => {
     );
   }
 
-  let draft, catalog, target, dialog, page, manual, original, loading, batch, stmt, inventory;
+  let draft, catalog, target, dialog, page, manual, original, loading, batch, stmt, inventory, metadata;
   function joinCandidates(a, b) {
     if (a.node && a.node === b.node && a.name !== b.name)
       return [a.alias + ".Ссылка = " + b.alias + ".Ссылка"];
@@ -213,8 +213,80 @@ window.queryEditor = (() => {
       next.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
+  function clearFindings() {
+    $("queryFindings").hidden = $("queryRevert").hidden = true;
+  }
+  // The field scrolls to the selection when it gets the focus.
+  function reveal(start, end = start) {
+    const field = $("queryText");
+    field.blur();
+    field.setSelectionRange(start, end);
+    field.focus();
+  }
+  // Change the text as if it was typed, so Ctrl+Z returns it.
+  function type({ start, end, text }) {
+    const field = $("queryText"), silent = (e) => e.stopPropagation();
+    field.focus();
+    field.setSelectionRange(start, end);
+    // The suggestions open only for what the user types.
+    field.addEventListener("input", silent);
+    document.execCommand(text ? "insertText" : "delete", false, text);
+    field.removeEventListener("input", silent);
+    $("queryRevert").hidden = false;
+  }
+  function formatText() {
+    const field = $("queryText"), text = field.value;
+    if (!text.trim()) return message("В тексте нет запроса.");
+    let next;
+    try {
+      next = window.queryCheck.layout(text);
+    } catch (err) {
+      return message("Текст не изменён. " + err.message);
+    }
+    if (next === text) return message("Отступы уже расставлены.");
+    // The cursor stays at the same word.
+    const passed = text.slice(0, field.selectionStart).replace(/\s/g, "").length;
+    let caret = 0;
+    for (let n = 0; n < passed; caret++) if (/\S/.test(next[caret])) n++;
+    type({ start: 0, end: text.length, text: next });
+    reveal(caret);
+    message("Изменены только пробелы и переносы строк.");
+  }
+  function finding(text, { at, length, message: reason, fix }) {
+    const row = el("div", "qfinding");
+    const line = text.slice(0, at).split("\n").length;
+    row.append(button("Строка " + line + ". " + reason, () => reveal(at, at + length), "", "Показать место в тексте"));
+    if (!fix) return row;
+    const from = text.lastIndexOf("\n", fix.start - 1) + 1, next = window.queryCheck.edit(text, fix);
+    const to = (value, end) => value.slice(from, (value + "\n").indexOf("\n", end)).trim();
+    row.append(
+      el("del", "", to(text, fix.end)),
+      el("ins", "", to(next, fix.start + fix.text.length)),
+      button("Исправить", () => {
+        type(fix);
+        verify();
+      }),
+    );
+    return row;
+  }
+  function verify() {
+    findErrors().catch((err) => message(err.message));
+  }
+  async function findErrors() {
+    const text = $("queryText").value, serial = loading;
+    if (!text.trim()) return message("В тексте нет запроса.");
+    const { findings, partial } = await window.queryCheck.check(text, { inventory, ...metadata });
+    if (serial !== loading || !dialog.open || $("queryText").value !== text) return;
+    $("queryFindings").replaceChildren(...findings.map((item) => finding(text, item)));
+    $("queryFindings").hidden = !findings.length;
+    let result = findings.length ? "Найдено ошибок: " + findings.length + "." : "Ошибок не найдено.";
+    if (partial) result += " Часть текста не проверена: в нём есть подстановки или запрос не удалось разобрать.";
+    if (!metadata.complete) result += " Таблицы и поля не сверены: в проекте не вся конфигурация.";
+    message(result);
+  }
   function preview() {
     if (manual) return;
+    clearFindings();
     let problem = "";
     for (const s of batch) {
       if (s.some((q) => q.fields.length !== s[0].fields.length))
@@ -309,6 +381,13 @@ window.queryEditor = (() => {
       bslContext.group(kind, source).map((node) => ({ node, name: prefix + "." + node.label,
         tip: extra.has(node.workspaceId) ? "Из расширения «" + extra.get(node.workspaceId) + "» · наличие в ИБ не проверено" : "" })),
     );
+    // An extension holds only a part of the metadata, and a visible extension can add fields to any table.
+    const project = projects.forPath(source.path)?.project;
+    metadata = {
+      complete: !!inventory.length && !extra.size && (project?.kind === "configuration" || (project?.kind === "external" && !!project.owner)),
+      common: bslContext.group("CommonAttribute", source).map((node) => node.label),
+    };
+    clearFindings();
     $("queryHeading").textContent = target.project ? "Консоль запросов" : "Конструктор запроса";
     const origin = $("querySourceFile");
     origin.textContent = title + (extra.size ? " · Контекст IDE · наличие таблиц в ИБ не проверено" : "");
@@ -428,6 +507,9 @@ window.queryEditor = (() => {
         empty(
           "В выражении или тексте запроса нажмите Ctrl+Пробел. После точки появятся поля. Стрелки выбирают вариант, Enter или Tab вставляет его, Esc закрывает список.",
         ),
+        empty(
+          'Кнопка "Форматировать" меняет только отступы и переносы строк. Кнопка "Проверить" находит ошибки. Нажмите на ошибку, чтобы увидеть её место. Исправление показано до того, как вы его примете.',
+        ),
         empty("Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». " +
           (target.project ? "Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. " :
             "Ctrl+Enter применяет изменения в черновике. ") +
@@ -471,7 +553,14 @@ window.queryEditor = (() => {
     $("queryText").oninput = () => {
       loading++;
       original = false;
+      clearFindings();
       textMode(true);
+    };
+    $("queryFormat").onclick = formatText;
+    $("queryVerify").onclick = verify;
+    $("queryRevert").onclick = () => {
+      $("queryText").focus();
+      document.execCommand("undo");
     };
     $("queryParse").onclick = () => load($("queryText").value, false);
     $("queryExpand").onclick = () => {

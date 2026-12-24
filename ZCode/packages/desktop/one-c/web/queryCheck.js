@@ -1,0 +1,502 @@
+// Layout and checks of the query text. The layout moves only blanks and line breaks.
+window.queryCheck = (() => {
+  const { types, parse, chunks, appends } = window.queryModel;
+  const core = window.BslQueryBuilderCore;
+  const low = (text) => text.toLowerCase();
+  const plain = (text) => text.replace(/[«»]/g, '"').replace(/,? строка \d+, колонка \d+/, "");
+
+  // --- Layout ---
+  const word = (t) => !/^[-,.;(){}+*/=<>!]/.test(t.raw) && t.type !== "StringLiteral";
+  // Names made of substitutions, like Товары%1, stay together: a blank would change them.
+  const glued = (text, p, t) => word(p) && word(t) && p.offset + p.raw.length === t.offset;
+  const raw = (t) => (t.value === "FOR UPDATE" ? t.raw.replace(/\s+/g, " ") : t.raw);
+  function stream(text) {
+    let previous;
+    return core.tokenizeSdbl(text).map((t) => {
+      const joined = previous && t.type !== "Comment" && previous.type !== "Comment" && glued(text, previous, t);
+      previous = t;
+      return t.type + (joined ? "+" : ":") + raw(t);
+    }).join("\u0000");
+  }
+  const joinWords = new Set(["LEFT", "RIGHT", "FULL", "INNER"]);
+  // The blank line before a clause is the same as the builder writes.
+  const clauses = {
+    FROM: 0, WHERE: 0, GROUP: 1, HAVING: 1, ORDER: 1, TOTALS: 0, INDEX: 1, INTO: 0, DROP: 0, UNION: 1, AUTOORDER: 0, "FOR UPDATE": 0,
+  };
+  const lists = new Set(["SELECT", "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "TOTALS", "INDEX"]);
+  const calls = new Set(["SUM", "COUNT", "MAX", "MIN", "AVG", "CAST", "LEFT", "RIGHT"]);
+  const operands = new Set(["NULL", "TRUE", "FALSE", "UNDEFINED", "END"]);
+  const query = (base, more) => ({ kind: "query", base, clause: "", open: false, ...more });
+
+  function print(text) {
+    const words = [], notes = [[]];
+    for (const t of core.tokenizeSdbl(text)) {
+      const last = words.at(-1), list = notes.at(-1);
+      if (t.type === "Comment") {
+        const same = last && !list.length && !/[\r\n]/.test(text.slice(last.offset + last.raw.length, t.offset));
+        list.push({ raw: t.raw, same });
+        continue;
+      }
+      words.push(t);
+      notes.push([]);
+    }
+    let out = "", line = 0, stack = [query(0)];
+    // A keyword after a point or КАК is a name.
+    const signs = words.map((t, i) => {
+      const p = words[i - 1];
+      if (t.type !== "Keyword") return appends(words, i) ? "INTO" : t.raw;
+      if (p && (p.raw === "." || p.value === "AS")) return "";
+      return joinWords.has(t.value) && words[i + 1]?.raw === "(" ? "" : t.value;
+    });
+    const operand = (i) => words[i] && (words[i].type === "Keyword" ? !signs[i] || operands.has(signs[i])
+      : word(words[i]) || words[i].type === "StringLiteral" || [")", "}"].includes(words[i].raw) || star(i));
+    const star = (i) => words[i].raw === "*" && !operand(i - 1);
+    const unary = (i) => ["+", "-"].includes(words[i]?.raw) && !operand(i - 1);
+    function space(i) {
+      const p = words[i - 1]?.raw, t = words[i].raw;
+      if (i === 0 || [",", ")", ".", ";", "}"].includes(t)) return p === "," ? " " : "";
+      if ([".", "(", "{"].includes(p) || unary(i - 1)) return "";
+      if (t !== "(") return " ";
+      return words[i - 1].type === "Identifier" || (words[i - 1].type === "Keyword" && (!signs[i - 1] || calls.has(signs[i - 1]))) ? "" : " ";
+    }
+    // The start of a clause in the query: the level of its line, or undefined.
+    function clause(top, i) {
+      const sign = signs[i], p = signs[i - 1];
+      if (sign === "SELECT" || Object.hasOwn(clauses, sign)) {
+        const blank = sign === "SELECT" ? top.clause === "UNION" : clauses[sign] === 1;
+        const next = p === "{" || (p === "(" && sign === "SELECT") ? "" : { level: top.base, blank: blank || top.next };
+        Object.assign(top, { clause: sign, open: lists.has(sign), chain: undefined, next: false });
+        return next;
+      }
+      if (sign === "ON" || sign === "BY") {
+        if (["GROUP", "ORDER", "INDEX", "TOTALS"].includes(p)) return " ";
+        if (top.clause === "TOTALS") {
+          top.open = true;
+          return { level: top.base };
+        }
+        return { level: top.base + 2 };
+      }
+      if (top.clause === "FROM" && (joinWords.has(sign) || (sign === "JOIN" && !joinWords.has(p) && p !== "OUTER")))
+        return p === "{" ? "" : { level: top.base + 2 };
+      if (!top.open) return undefined;
+      if (top.clause === "SELECT" && (["DISTINCT", "ALLOWED", "TOP"].includes(sign) || p === "TOP")) return " ";
+      top.open = false;
+      return { level: top.base + 1 };
+    }
+    function logical(top, sign) {
+      if (sign === "BETWEEN") top.between = (top.between || 0) + 1;
+      if (sign !== "AND" && sign !== "OR") return undefined;
+      if (sign === "AND" && top.between) {
+        top.between--;
+        return undefined;
+      }
+      if (top.kind === "query" && ["WHERE", "HAVING", "FROM"].includes(top.clause))
+        return { level: top.base + (top.clause === "FROM" ? 3 : 1) };
+      top.chain ??= (top.kind === "query" ? line : top.line) + 2;
+      return { level: top.chain };
+    }
+    function cases(top, sign) {
+      const level = { WHEN: 1, THEN: 2, ELSE: 1, END: 0 }[sign];
+      if (top.kind !== "case" || level === undefined) return undefined;
+      Object.assign(top, { line: top.base + level, chain: undefined });
+      if (sign === "END") stack.pop();
+      return { level: top.base + level };
+    }
+    const section = (i) => signs[i] === "{" && (["SELECT", "JOIN", "ХАРАКТЕРИСТИКИ"].includes((signs[i + 1] || "").toUpperCase()) ||
+      joinWords.has(signs[i + 1]) || Object.hasOwn(clauses, signs[i + 1] || ""));
+    function before(i) {
+      const sign = signs[i], top = stack.at(-1);
+      if (sign === ")" || sign === "}") {
+        const opened = stack.findLastIndex((f) => f.close === sign);
+        if (opened > 0) stack = stack.slice(0, opened);
+        return "";
+      }
+      if (sign === ";") {
+        stack = [query(0, { next: true })];
+        return { level: 0 };
+      }
+      if (sign === "(" && signs[i + 1] === "SELECT" && ["IN", "HIERARCHY"].includes(signs[i - 1])) return { level: line + 2 };
+      if (section(i) && top.kind === "query") {
+        const join = signs[i + 1] === "JOIN" || joinWords.has(signs[i + 1]);
+        return { level: top.base + (join ? 2 : 0) };
+      }
+      return (top.kind === "query" ? clause(top, i) : undefined) ?? cases(top, sign) ?? logical(top, sign);
+    }
+    function after(i) {
+      const sign = signs[i], top = stack.at(-1);
+      if (sign === "," && top.kind === "query" && lists.has(top.clause)) Object.assign(top, { open: true, chain: undefined });
+      if (sign === ",") top.chain = undefined;
+      if (sign === "(") stack.push(signs[i + 1] === "SELECT" ? query(line, { close: ")" }) : { kind: "(", close: ")", line });
+      if (sign === "{") stack.push(section(i) && top.kind === "query" ? query(top.base, { close: "}", clause: "FROM" }) : { kind: "{", close: "}", line });
+      if (sign === "CASE") stack.push({ kind: "case", base: line, line });
+    }
+    for (let i = 0; i <= words.length; i++) {
+      const list = notes[i], next = words[i];
+      let gap = next ? before(i) ?? space(i) : { level: 0 };
+      if (next && i && glued(text, words[i - 1], next)) gap = "";
+      if (list.length || typeof gap === "object") {
+        const { level = line, blank } = typeof gap === "object" ? gap : {};
+        line = level;
+        const start = () => (out ? "\n" : "") + "    ".repeat(level);
+        if (list[0]?.same) out += " " + list.shift().raw;
+        if (blank && out) out += "\n";
+        for (const { raw: note } of list) out += start() + note;
+        gap = next ? start() : "";
+      }
+      if (!next) break;
+      out += gap + raw(next);
+      after(i);
+    }
+    return out;
+  }
+  // Returns the laid out text or throws an error with the reason.
+  function layout(text) {
+    const broken = syntax(text).find((x) => x.error);
+    if (broken) throw Error("Сначала исправьте ошибку. " + broken.error.message);
+    const result = print(text);
+    if (stream(result) !== stream(text)) throw Error("Не удалось расставить отступы, не изменив запрос.");
+    return result;
+  }
+
+  // --- Syntax ---
+  const place = (text, err) =>
+    text.split(/\r\n|\r|\n/, err.sdblLine - 1).reduce((at, line) => at + line.length + (text.startsWith("\r\n", at + line.length) ? 2 : 1), 0) +
+    err.sdblColumn - 1;
+  // Errors in a text with substitutions say nothing: the code replaces them before the query runs.
+  const substituted = (tokens) => tokens.some((t) => /^[%#@?[\]]$/.test(t.raw) || (t.raw === "{" && /^\{[\p{L}\d_]+\}/u.test(t.around)));
+  // The platform reads numbers and expressions in ИНДЕКСИРОВАТЬ ПО and one more spelling of a join, the core does not.
+  const unsure = (tokens, at) => {
+    const i = tokens.findIndex((t) => t.offset === at), stop = tokens[i];
+    return substituted(tokens) || (stop && (stop.type === "Parameter" || low(stop.raw) === "внутренее" ||
+      tokens.slice(0, i).findLast((t) => t.type === "Keyword" && Object.hasOwn(clauses, t.value))?.value === "INDEX"));
+  };
+  function attempt(text) {
+    try {
+      return { tree: parse(text) };
+    } catch (err) {
+      return err.sdblParse ? { error: { at: err.sdblLine ? place(text, err) : text.length, length: err.sdblLength || 0, message: plain(err.message) } } : { refused: true };
+    }
+  }
+  function syntax(text) {
+    let list;
+    try {
+      ({ list } = chunks(text));
+    } catch {
+      return [{ start: 0, text, ...attempt(text) }];
+    }
+    return list.map(({ start, source }) => {
+      // Blank text before the query keeps the places.
+      const part = text.slice(0, start).replace(/[^\r\n]/g, " ") + source;
+      const tokens = core.tokenizeSdbl(part, { includeComments: false }).map((t) => ({ ...t, around: t.raw === "{" ? part.slice(t.offset) : "" }));
+      const result = attempt(part), { error } = result;
+      const template = result.refused || (error && unsure(tokens, error.at));
+      return { start, text: part, tokens, ...(template ? { template: true } : result) };
+    });
+  }
+  const edit = (text, fix) => text.slice(0, fix.start) + fix.text + text.slice(fix.end);
+  // Letters that look the same in both alphabets are the most common mistake in a name.
+  const alike = Object.fromEntries([..."aceopxykmtbh"].map((c, i) => [c, "асеорхукмтвн"[i]]));
+  const letters = (name) => low(name).replace(/[a-zё]/g, (c) => (c === "ё" ? "е" : alike[c] || c));
+  function distance(a, b) {
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++)
+        next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+      row = next;
+    }
+    return row[b.length];
+  }
+  // The only name that differs by a letter.
+  function nearest(name, names) {
+    const own = letters(name);
+    let best = [], least = own.length < 4 ? 0 : 1;
+    for (const candidate of new Set(names)) {
+      const other = letters(candidate);
+      if (Math.abs(own.length - other.length) > least) continue;
+      const d = distance(own, other);
+      if (d < least) best = [];
+      if (d <= least) {
+        least = d;
+        best.push(candidate);
+      }
+    }
+    return best.length === 1 ? best[0] : undefined;
+  }
+  const keywords = ("ВЫБРАТЬ РАЗРЕШЕННЫЕ РАЗЛИЧНЫЕ ПЕРВЫЕ ПОМЕСТИТЬ ДОБАВИТЬ ЛЕВОЕ ПРАВОЕ ПОЛНОЕ ВНУТРЕННЕЕ ВНЕШНЕЕ СОЕДИНЕНИЕ " +
+    "СГРУППИРОВАТЬ ИМЕЮЩИЕ УПОРЯДОЧИТЬ ИТОГИ ОБЪЕДИНИТЬ ИНДЕКСИРОВАТЬ УНИЧТОЖИТЬ АВТОУПОРЯДОЧИВАНИЕ ИЕРАРХИИ ИЕРАРХИЯ " +
+    "ВЫБОР КОГДА ТОГДА ИНАЧЕ КОНЕЦ МЕЖДУ ПОДОБНО ССЫЛКА ЕСТЬ ВЫРАЗИТЬ ИЗ ГДЕ КАК ПО И ИЛИ НЕ").split(" ");
+  // The correction that lets the parser go further than any other one.
+  function correction({ text, tokens = [], error }) {
+    const at = tokens.findIndex((t) => t.offset === error.at), t = tokens[at], p = tokens[at - 1];
+    if (!t) return undefined;
+    const end = t.offset + t.raw.length, fixes = [];
+    const remove = (x) => fixes.push({ start: x.offset, end: x.offset + x.raw.length, text: "" });
+    if (t.raw === "=" && p?.raw === "=") remove(t);
+    if (p?.raw === "," && (t.type === "Keyword" || t.raw === ")")) remove(p);
+    if (t.raw === "," || t.raw === ")") remove(t);
+    if (["SELECT", "DROP"].includes(t.value) && t.type === "Keyword" && p) {
+      const last = p.offset + p.raw.length;
+      fixes.push({ start: last, end: last, text: ";" });
+    }
+    for (const x of [t, p, tokens[at - 2]]) {
+      const name = x?.type === "Identifier" && nearest(x.raw, keywords);
+      if (name) fixes.push({ start: x.offset, end: x.offset + x.raw.length, text: name });
+    }
+    let best, far = end;
+    for (const fix of fixes) {
+      const next = attempt(edit(text, fix));
+      const reach = next.error ? next.error.at - fix.text.length + fix.end - fix.start : next.tree ? Infinity : 0;
+      if (reach > far) [best, far] = [fix, reach];
+    }
+    return best;
+  }
+
+  // --- Names ---
+  // Standard fields and tables are from query-check.mjs of BSLEdit, commit 8e1558cf, MIT. See licenses/README.md.
+  const objectFields = ("Ссылка ПометкаУдаления Предопределенный ИмяПредопределенныхДанных ВерсияДанных Представление Код Наименование " +
+    "Родитель Владелец ЭтоГруппа Номер Дата Проведен МоментВремени Стартован Завершен ВедущаяЗадача Выполнена БизнесПроцесс " +
+    "ТочкаМаршрута ЭтотУзел НомерОтправленного НомерПринятого Вид ЗапретитьИспользованиеВНовыхЗаписях Порядок ТипЗначения " +
+    "ПериодДействияБазовый ВидСубконто Забалансовый ВидыСубконто БазовыеВидыРасчета ВедущиеВидыРасчета ВытесняющиеВидыРасчета " +
+    "ТочкиМаршрута").split(" ");
+  const registerFields = "Период Регистратор НомерСтроки Активность ВидДвижения МоментВремени Представление".split(" ");
+  const englishFields = ("Ref DeletionMark Predefined PredefinedDataName DataVersion Presentation Code Description Parent Owner IsFolder " +
+    "Number Date Posted PointInTime Started Completed HeadTask Executed BusinessProcess RoutePoint ThisNode SentNo ReceivedNo Order " +
+    "ValueType ActionPeriodIsBasic ExtDimensionType OffBalance Kind ExtDimensionTypes BaseCalculationTypes LeadingCalculationTypes " +
+    "DisplacingCalculationTypes RoutePoints LineNumber Period Recorder Active RecordType Type Account Value Name").split(" ");
+  const objectTables = new Set(("изменения представления видысубконто базовыевидырасчета ведущиевидырасчета вытесняющиевидырасчета " +
+    "состав точкимаршрута задачипоисполнителю").split(" "));
+  const periods = "Секунда Минута Час День Неделя Декада Месяц Квартал Полугодие Год".split(" ");
+  const suffixes = ["Остаток", "НачальныйОстаток", "КонечныйОстаток", "Приход", "Расход", "Оборот"];
+  const periodWords = new Set([...periods.map(low), ..."second minute hour day week tendays month quarter halfyear year".split(" ")]);
+  const objects = new Set(["Catalog", "Document", "ChartOfCharacteristicTypes", "ChartOfAccounts", "ChartOfCalculationTypes", "ExchangePlan", "BusinessProcess", "Task"]);
+  const virtual = { InformationRegister: ["срезпоследних", "срезпервых"], AccumulationRegister: ["остатки", "обороты", "остаткииобороты"] };
+  const kinds = new Map(Object.entries(types).flatMap(([kind, name]) => [[low(name), name], [low(kind), name]]));
+  const index = (names) => new Map(names.map((name) => [low(name), name]));
+
+  // The table of a query: its fields when all of them are known, or the part of the name that is missing.
+  async function describe(name, { inventory, complete, common }) {
+    const [kind, object, part, more] = name.split(".");
+    // The first word is always a kind of a table, so a kind with a wrong letter is a mistake in any project.
+    if (object && !kinds.has(low(kind)) && nearest(kind, Object.values(types))) return { missing: 0, names: Object.values(types) };
+    if (!complete || !object || more || !kinds.has(low(kind)) || /^[a-z]/i.test(kind)) return {};
+    const same = low(kind + "." + object), own = low(kind) + ".";
+    const node = inventory.find((t) => low(t.name) === same)?.node;
+    if (!node) return { missing: 1, names: inventory.filter((t) => low(t.name).startsWith(own)).map((t) => t.name.slice(own.length)) };
+    let groups;
+    try {
+      groups = await bslContext.expandMetadata(node);
+    } catch {
+      return {};
+    }
+    const labels = (list) => (list || []).filter((g) => !["Form", "Command", "Template"].includes(g.type)).flatMap((g) => g.children || []);
+    const members = labels(groups), sections = members.filter((n) => n.kind === "TabularSection");
+    const known = (...names) => ({ fields: index([...englishFields, ...common, ...names.flat()]) });
+    const fields = members.map((n) => n.label);
+    if (node.kind === "Enum" && !part) return { values: index(fields) };
+    if (objects.has(node.kind)) {
+      if (!part) return known(objectFields, fields);
+      const section = sections.find((n) => low(n.label) === low(part));
+      if (section) return known(["Ссылка", "НомерСтроки", "Представление"], labels(section.children).map((n) => n.label));
+      return objectTables.has(low(part)) || /^[a-z]/i.test(part) ? {} : { missing: 2, names: sections.map((n) => n.label) };
+    }
+    if (!virtual[node.kind] || (part && !virtual[node.kind].includes(low(part)))) return {};
+    const resources = part && node.kind === "AccumulationRegister" ? members.filter((n) => n.kind === "Resource").map((n) => n.label) : [];
+    return known(registerFields, fields, periods.map((p) => "Период" + p), resources.flatMap((r) => suffixes.map((s) => r + s)));
+  }
+
+  // The parser keeps no places, so every word carries its own one after this sign.
+  const sign = "\uE000";
+  const bare = new Set(["_", "ОБЩИЕ", "OVERALL", "ПЕРИОДАМИ", "PERIODS", "TABLE"]);
+  const read = (text) => {
+    const [name, at] = String(text).split(sign);
+    return { name, at: at && +at };
+  };
+  const clean = (text) => text.replace(/\uE000\d+/g, "");
+  function mark(text) {
+    const tokens = core.tokenizeSdbl(text, { includeComments: false, includeEof: true });
+    tokens.forEach((t, i) => {
+      if (t.type === "Parameter") t.value += sign + t.offset;
+      else if (t.type.endsWith("Literal") || (["Identifier", "Keyword"].includes(t.type) && tokens[i + 1].raw !== "(" && !bare.has(t.raw.toUpperCase())))
+        t.raw += sign + t.offset;
+    });
+    return tokens;
+  }
+  function visit(node, action) {
+    if (!node || typeof node !== "object") return;
+    if (node.type) action(node);
+    for (const value of Object.values(node)) visit(value, action);
+  }
+  // Every source known by its metadata, by the full name.
+  async function load(trees, context) {
+    const names = new Set(), tables = new Map();
+    visit(trees, (node) => {
+      if (node.type === "Table") names.add(low(clean(node.name)));
+      if (node.type === "CompoundIdentifier" && kinds.has(low(read(node.parts[0]).name))) names.add(low(clean(node.parts.slice(0, 2).join("."))));
+    });
+    await Promise.all([...names].map(async (name) => tables.set(name, await describe(name, context))));
+    return tables;
+  }
+
+  function names({ text, tokens, tree }, tables, temps, report) {
+    const swap = ({ name, at }, value) => value && { start: at, end: at + name.length, text: value };
+    const unknown = (what, item, list) =>
+      item.at !== undefined && report(item.at, item.name.length, what + ' "' + item.name + '"', swap(item, nearest(item.name, list)));
+    const first = (node) => Math.min(...JSON.stringify(node).split(sign).slice(1).map((x) => parseInt(x, 10)));
+    const start = (select) => {
+      const at = first(select.fields);
+      return (at < Infinity && tokens.findLast((t) => t.value === "SELECT" && t.offset < at)) || tokens[0];
+    };
+    const stars = (f) => f.expression.name === "*" || f.expression.parts?.includes("*");
+
+    function object(parts) {
+      if (!kinds.has(low(parts[0].name)) || !parts[1]) return {};
+      const info = tables.get(low(parts[0].name + "." + parts[1].name)) || {};
+      if (info.missing) unknown("Нет в метаданных:", parts[1], info.names);
+      return info;
+    }
+    function field(node, scope) {
+      const [root, part] = (node.parts || [node.name]).map(read), key = low(root.name);
+      if (root.at === undefined || root.name === "*" || kinds.has(key) || (!part && periodWords.has(key)) || key === "пустаятаблица") return;
+      const aliases = [], fields = [];
+      for (let s = scope; s; s = s.outer) {
+        const source = part && s.sources.get(key), list = [...s.sources.values()];
+        if (source) {
+          const clash = list.some((x) => x !== source && x.fields?.has(key));
+          if (source.fields && part.name !== "*" && !clash && !source.fields.has(low(part.name))) unknown("Поле не найдено:", part, source.fields.values());
+          return;
+        }
+        if (s.open || s.outputs?.has(key) || list.some((x) => !x.fields || x.fields.has(key))) return;
+        aliases.push(...s.names);
+        fields.push(...list.flatMap((x) => [...x.fields.values()]));
+      }
+      if (part) unknown("Нет таблицы с псевдонимом", root, aliases);
+      else unknown("Поле не найдено:", root, fields);
+    }
+    function walk(node, scope) {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item, scope);
+        return;
+      }
+      const target = (x) => (x?.type === "CompoundIdentifier" ? object(x.parts.map(read)) : {});
+      if (node.type === "Select") select(node, scope);
+      else if (node.type === "Identifier" || node.type === "CompoundIdentifier") field(node, scope);
+      else if (node.type === "TableProjection") walk(node.expression, scope);
+      else if (node.type === "BinaryOp" && node.operator === "REFS") {
+        walk(node.left, scope);
+        target(node.right);
+      } else if (node.type === "FunctionCall" && /^(значение|value|тип|type)$/i.test(node.name)) {
+        const { values } = target(node.args[0]), value = read(node.args[0]?.parts?.[2] || "");
+        if (values && value.name && !values.has(low(value.name)) && !/^(пустаяссылка|emptyref)$/i.test(value.name))
+          unknown("Нет в метаданных:", value, values.values());
+      } else if (node.type === "FunctionCall" && /^(выразить|cast)$/i.test(node.name)) {
+        walk(node.args[0], scope);
+        target(node.args[1]);
+      } else for (const value of Object.values(node)) walk(value, scope);
+    }
+    function twice(list, what) {
+      const seen = new Set();
+      for (const { name, at } of list) {
+        if (seen.has(low(name)) && at !== undefined) report(at, name.length, what + ' "' + name + '" повторяется');
+        seen.add(low(name));
+      }
+    }
+    function source({ source: from, alias }, scope, conditions) {
+      const known = alias && read(alias);
+      if (from.type === "JoinedTable") {
+        for (const item of from.clauses) sources(item, scope, conditions);
+        return;
+      }
+      if (known) scope.aliases.push(known);
+      let info = {};
+      if (from.type === "Subquery") {
+        info = { fields: select(from.query, scope.outer) };
+        if (!known) {
+          const open = start(from.query);
+          let depth = 1;
+          const close = tokens.slice(tokens.indexOf(open)).find((t) => (depth += t.raw === "(" ? 1 : t.raw === ")" ? -1 : 0) === 0);
+          const end = close.offset + 1;
+          report(open.offset, open.raw.length, "У вложенного запроса нет псевдонима", { start: end, end, text: " КАК ВложенныйЗапрос" });
+        }
+      } else {
+        const parts = from.name.split(".").map(read);
+        // Names in the parameters belong to the virtual table, only whole queries in them are checked.
+        walk(from.params, { sources: new Map(), names: [], open: true });
+        if (parts.length === 1) {
+          info = { fields: temps.get(low(parts[0].name)) };
+          if (!known) scope.sources.set(low(parts[0].name), info);
+        } else {
+          info = tables.get(low(clean(from.name))) || {};
+          if (info.missing !== undefined) unknown("Таблица не найдена:", parts[info.missing], info.names);
+        }
+      }
+      if (known) {
+        scope.sources.set(low(known.name), info);
+        scope.names.push(known.name);
+      } else scope.open = true;
+    }
+    function sources(item, scope, conditions) {
+      source(item, scope, conditions);
+      for (const join of item.joins || []) {
+        source(join, scope, conditions);
+        conditions.push(join.on);
+      }
+    }
+    // Returns the columns when the names of all of them are known.
+    function select(node, outer, head) {
+      const scope = { sources: new Map(), aliases: [], names: [], outer, open: !node.from }, conditions = [];
+      for (const item of node.from || []) sources(item, scope, conditions);
+      twice(scope.aliases, "Псевдоним таблицы");
+      walk([node.fields.map((f) => f.expression), conditions, node.where], scope);
+      twice(node.fields.filter((f) => f.alias).map((f) => read(f.alias)), "Псевдоним поля");
+      const outputs = node.fields.map(({ expression: e, alias }) =>
+        alias ? read(alias).name : read(e.name && e.type === "Identifier" ? e.name : e.parts?.length === 2 ? e.parts[1] : "").name);
+      const known = node.fields.some(stars) || outputs.includes("") || new Set(outputs.map(low)).size < outputs.length ? undefined : index(outputs);
+      scope.outputs = new Set([...outputs.map(low), ...(head || [])]);
+      // Other names of the result: a member of an expression, a column of a tabular section, fields the code adds.
+      for (const { expression: e, alias } of node.fields) {
+        const inner = e.fields?.map((f) => f.alias || f.expression.name || f.expression.parts?.at(-1)) || [];
+        for (const name of [e.member, e.parts?.at(-1), ...inner]) if (name) scope.outputs.add(low(read(name).name));
+        if (!alias && e.type === "Parameter") scope.open = true;
+      }
+      walk([node.groupBy, node.having, node.orderBy, node.totals], scope);
+      const count = node.fields.length;
+      for (const { statement } of node.unions || []) {
+        select(statement, outer, scope.outputs);
+        if (statement.fields.length === count || [...node.fields, ...statement.fields].some(stars)) continue;
+        const word = start(statement);
+        report(word.offset, word.raw.length, "Разное количество полей в объединении: в первом запросе " + count + ", в этом " + statement.fields.length);
+      }
+      return known;
+    }
+    for (const node of tree.queries) {
+      if (node.type === "DropTable") temps.delete(low(read(node.tableName).name));
+      else {
+        const columns = select(node);
+        if (node.into) temps.set(low(read(node.into).name), columns);
+      }
+    }
+  }
+
+  // context: inventory of tables, complete is false when the project does not hold all metadata, common attributes.
+  async function check(text, context) {
+    const found = new Map();
+    const report = (at, length, message, fix) => found.has(at) || found.set(at, { at, length, message, fix });
+    const parts = syntax(text);
+    for (const part of parts) {
+      for (const t of part.tokens || [])
+        if (t.raw === "!=") report(t.offset, 2, 'Вместо "!=" в запросе пишут "<>"', { start: t.offset, end: t.offset + 2, text: "<>" });
+      if (part.error) report(part.error.at, part.error.length, part.error.message, correction(part));
+      else if (!part.template) part.tree = parse(part.text, mark);
+    }
+    const tables = await load(parts.map((part) => part.tree), context), temps = new Map();
+    for (const part of parts) {
+      if (part.tree) names(part, tables, temps, report);
+      // A query that is not read can change any temporary table.
+      else temps.clear();
+    }
+    return { findings: [...found.values()].sort((a, b) => a.at - b.at), partial: parts.some((part) => part.template) };
+  }
+  return { layout, check, edit };
+})();

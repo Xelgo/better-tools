@@ -1132,10 +1132,14 @@
         <div class="qpage qsingle" data-section="batch" id="queryBatch" hidden></div>
       </div></div>
       <div class="qbar qcodebar"><b>Текст запроса</b><span id="queryMessage" role="status"></span><div class="fill"></div>
+        <button id="queryRevert" hidden title="Отменить последнее изменение текста (Ctrl+Z)">Вернуть прежний текст</button>
+        <button id="queryFormat" title="Расставить отступы и переносы строк">Форматировать</button>
+        <button id="queryVerify" title="Найти ошибки в тексте запроса">Проверить</button>
         <button id="queryParse" hidden>Разобрать текст</button>
         <button id="queryExpand" data-icon="maximize-2" title="Развернуть или свернуть текст запроса"></button>
       </div>
       <textarea id="queryText" spellcheck="false" aria-label="Текст запроса"></textarea>
+      <div id="queryFindings" aria-label="Найденные ошибки" role="group" hidden></div>
       <div class="qbar qbottom"><button id="queryPreview">Запрос</button><span id="queryHint"></span><div class="fill"></div>
         <label id="queryProcessingOption" hidden><input id="queryProcessing" type="checkbox"> С обработкой результата</label>
         <button id="queryBack">‹ Назад</button><button id="queryNext">Далее ›</button>
@@ -1201,6 +1205,7 @@
     <script src="formatEditor.js"></script>
     <script src="dcs/query-core.js"></script>
     <script src="queryModel.js"></script>
+    <script src="queryCheck.js"></script>
     <script src="querySyntax.js"></script>
     <script src="queryCompletion.js"></script>
     <script src="queryHints.js"></script>
