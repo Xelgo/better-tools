@@ -59,7 +59,7 @@ fn location(parent: &Path, kind: &str, version: &str) -> Result<PathBuf> {
 
 /// Python writes a network folder as `\\server\share`, Rust as `\\?\UNC\server\share`.
 /// `dunce` would keep the prefix of a long path.
-fn short(path: &Path) -> PathBuf {
+pub fn short(path: &Path) -> PathBuf {
     let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) else {
         return path.into();
     };

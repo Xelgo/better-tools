@@ -1,0 +1,365 @@
+//! Settings of workspaces: the same file, keys and answers as in workspace_mcp.py, which the IDE runs.
+use crate::apps::at;
+use anyhow::{bail, ensure, Context, Result};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs, io,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const FILE: &str = "workspace-mcp.sqlite3";
+const THREADS: i64 = 16;
+const WRONG_PORT: &str = "Укажите порт MCP от 1 до 65535.";
+const WRONG_THREADS: &str = "Укажите целое число потоков SHA-256 от 1 до 32";
+
+/// `None` keeps the saved value.
+#[derive(Default)]
+pub struct Options {
+    port: Option<i64>,
+    enabled: Option<bool>,
+    threads: Option<i64>,
+}
+impl Options {
+    pub fn new(port: &str, enabled: bool, threads: &str) -> Result<Self> {
+        Ok(Self {
+            port: Some(port.trim().parse().ok().context(WRONG_PORT)?),
+            enabled: Some(enabled),
+            threads: Some(threads.trim().parse().ok().context(WRONG_THREADS)?),
+        })
+    }
+    /// The arguments of workspace.py.
+    pub fn parse(args: &[&str]) -> Result<Self> {
+        let mut result = Self::default();
+        let mut args = args.iter();
+        while let Some(name) = args.next() {
+            let mut number = |error| {
+                args.next()
+                    .and_then(|s| s.trim().parse().ok())
+                    .context(error)
+            };
+            match *name {
+                "--port" => result.port = Some(number(WRONG_PORT)?),
+                "--hash-threads" => result.threads = Some(number(WRONG_THREADS)?),
+                "--enable" => result.enabled = Some(true),
+                "--disable" => result.enabled = Some(false),
+                _ => bail!("Неизвестный параметр: {name}"),
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// `Path.resolve()` of Python. A path with the prefix `\\?\` keeps it, any other path gets none.
+#[cfg(windows)]
+pub fn resolve(path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let found = fs::canonicalize(&path);
+    let full = match &found {
+        Ok(full) => full.clone(),
+        // The end of the path does not exist, or its drive cannot tell the final name.
+        Err(_) => path
+            .ancestors()
+            .skip(1)
+            .find_map(|dir| {
+                Some(
+                    fs::canonicalize(dir)
+                        .ok()?
+                        .join(path.strip_prefix(dir).ok()?),
+                )
+            })
+            .unwrap_or_else(|| path.clone()),
+    };
+    let full: PathBuf = full.components().collect();
+    let short = crate::apps::short(&full);
+    // Without the prefix a name like "NUL" or "a." means something else.
+    let same = match fs::canonicalize(&short) {
+        Ok(other) => other.components().eq(full.components()),
+        Err(_) => found.is_err(),
+    };
+    let prefixed = path.to_string_lossy().starts_with(r"\\?\");
+    Ok(if prefixed || !same {
+        full
+    } else {
+        short.components().collect()
+    })
+}
+
+/// `Path.resolve()` of Python. The system call would change the letter case in macOS.
+#[cfg(not(windows))]
+pub fn resolve(path: &Path) -> Result<PathBuf> {
+    use std::path::Component;
+    let parts = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|c| c.as_os_str().into()).collect()
+    };
+    let mut rest = parts(&std::path::absolute(path)?);
+    let (mut done, mut links) = (PathBuf::new(), 0);
+    while let Some(part) = rest.pop() {
+        if part.components().next() == Some(Component::ParentDir) {
+            done.pop();
+            continue;
+        }
+        let next = done.join(part);
+        match fs::read_link(&next) {
+            Ok(target) => {
+                links += 1;
+                ensure!(links < 100, at("Слишком много ссылок в пути", path));
+                rest.extend(parts(&target));
+            }
+            Err(_) => done = next,
+        }
+    }
+    Ok(done)
+}
+
+/// `os.path.normcase`: the system changes each letter alone, `to_lowercase` looks at its neighbours.
+#[cfg(windows)]
+fn normcase(path: &Path) -> Result<Vec<u8>> {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+        ptr::null,
+    };
+    use windows_sys::Win32::Globalization::{
+        LCMapStringEx, LCMAP_LOWERCASE, LOCALE_NAME_INVARIANT,
+    };
+    let text: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut lower = vec![0; text.len()];
+    let size = i32::try_from(text.len())?;
+    let done = unsafe {
+        LCMapStringEx(
+            LOCALE_NAME_INVARIANT,
+            LCMAP_LOWERCASE,
+            text.as_ptr(),
+            size,
+            lower.as_mut_ptr(),
+            size,
+            null(),
+            null(),
+            0,
+        )
+    };
+    ensure!(done == size, io::Error::last_os_error());
+    Ok(OsString::from_wide(&lower).into_encoded_bytes())
+}
+#[cfg(not(windows))]
+fn normcase(path: &Path) -> Result<Vec<u8>> {
+    Ok(path.as_os_str().as_encoded_bytes().into())
+}
+
+/// `root_key` in storage.py for a resolved path. Another key would give the workspace a second port.
+pub fn key(root: &Path) -> Result<String> {
+    Ok(format!("{:x}", Sha256::digest(normcase(root)?)))
+}
+
+/// The old value lives in the registry of the IDE, see `load_registry` in storage.py.
+fn legacy_threads(home: &Path, key: &str) -> Result<i64> {
+    let read = |file: &Path| -> Result<Value> {
+        let bytes = fs::read(file).with_context(|| at("Не удалось прочитать", file))?;
+        serde_json::from_slice(&bytes).with_context(|| at("Повреждён файл", file))
+    };
+    let index = home.join("workspaces").join(format!("{key}.json"));
+    if !index.is_file() {
+        return Ok(THREADS);
+    }
+    let mut state = read(&index)?;
+    if let Some(id) = state.get("storageId") {
+        let id = id
+            .as_str()
+            .filter(|s| s.len() == 32 && s.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9')));
+        let id = id.context("Неверный идентификатор хранилища рабочей области")?;
+        let root = state["workspacePath"].as_str();
+        let root = Path::new(root.with_context(|| at("Повреждён файл", &index))?);
+        for folder in [root.join(".BetterTools"), root.join(".build/BetterTools")] {
+            let file: PathBuf = folder
+                .join(id)
+                .join("workspace.json")
+                .components()
+                .collect();
+            ensure!(
+                normcase(&resolve(&file)?)? == normcase(&file)?,
+                "Служебный путь не должен содержать ссылок: {}",
+                file.display()
+            );
+            if file.try_exists()? {
+                let saved = read(&file)?;
+                ensure!(
+                    saved["workspacePath"] == state["workspacePath"],
+                    "Корень рабочей области изменён"
+                );
+                state = saved;
+                break;
+            }
+        }
+    }
+    let projects = state["projects"].as_array();
+    let projects = projects.with_context(|| at("Повреждён файл", &index))?;
+    let count = |kind| {
+        projects.iter().find_map(|p| {
+            let same = p.get("kind").map_or("configuration" == kind, |k| k == kind);
+            let count = p["hashThreads"].as_i64()?;
+            (same && count != THREADS && (1..=32).contains(&count)).then_some(count)
+        })
+    };
+    Ok(count("configuration")
+        .or_else(|| count("extension"))
+        .unwrap_or(THREADS))
+}
+
+/// One write transaction. The IDE, workspace.py and another starter wait for its end.
+fn change<T>(home: &Path, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+    let file = home.join(FILE);
+    let run = || -> Result<T> {
+        let mut db = Connection::open(&file)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        let db = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for table in [
+            "hash_settings (workspace TEXT PRIMARY KEY, threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))",
+            "persistent_connections (workspace TEXT PRIMARY KEY)",
+            "settings (workspace TEXT PRIMARY KEY, port INTEGER UNIQUE NOT NULL, enabled INTEGER NOT NULL)",
+        ] {
+            db.execute(&format!("CREATE TABLE IF NOT EXISTS {table}"), [])?;
+        }
+        let result = work(&db)?;
+        db.commit()?;
+        Ok(result)
+    };
+    run().map_err(|e| {
+        let text = match e.downcast_ref::<rusqlite::Error>() {
+            None => return e,
+            Some(cause) if cause.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
+                "Настройки рабочих областей заняты другой программой. Повторите через несколько секунд"
+                    .into()
+            }
+            Some(_) => at("Не удалось открыть настройки рабочих областей", &file),
+        };
+        e.context(text)
+    })
+}
+
+/// Fails if the settings cannot be written now.
+pub fn check(home: &Path) -> Result<()> {
+    change(home, |_| Ok(()))
+}
+
+pub fn forget(home: &Path, key: &str) -> Result<Value> {
+    change(home, |db| {
+        for table in ["settings", "hash_settings", "persistent_connections"] {
+            db.execute(&format!("DELETE FROM {table} WHERE workspace = ?"), [key])?;
+        }
+        Ok(json!({}))
+    })
+}
+
+fn free_port(db: &Transaction, port: Option<i64>) -> Result<i64> {
+    let wanted = u16::try_from(port.unwrap_or(0)).context(WRONG_PORT)?;
+    ensure!(port != Some(0), WRONG_PORT);
+    for _ in 0..100 {
+        // Outside Windows the library also allows a port with closed connections, like the server of the IDE.
+        let Ok(socket) = TcpListener::bind(("127.0.0.1", wanted)) else {
+            bail!("Порт MCP {wanted} занят или недоступен. Укажите другой порт.");
+        };
+        let found = i64::from(socket.local_addr()?.port());
+        let owner = db
+            .query_row("SELECT 1 FROM settings WHERE port = ?", [found], |_| Ok(()))
+            .optional()?;
+        if owner.is_none() {
+            return Ok(found);
+        }
+        ensure!(
+            port.is_none(),
+            "Порт MCP {wanted} закреплён за другой рабочей областью."
+        );
+    }
+    bail!("Не удалось подобрать свободный порт MCP. Укажите порт вручную.")
+}
+
+fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
+    let key = key(root)?;
+    change(home, |db| {
+        let saved: Option<i64> = db
+            .query_row(
+                "SELECT threads FROM hash_settings WHERE workspace = ?",
+                [&key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let threads = match options.threads.or(saved) {
+            Some(count) => count,
+            None => legacy_threads(home, &key)?,
+        };
+        ensure!((1..=32).contains(&threads), WRONG_THREADS);
+        if saved != Some(threads) {
+            db.execute(
+                "INSERT INTO hash_settings VALUES (?, ?) ON CONFLICT(workspace) DO UPDATE \
+                 SET threads=excluded.threads",
+                (&key, threads),
+            )?;
+        }
+        let saved: Option<(i64, bool)> = db
+            .query_row(
+                "SELECT port, enabled FROM settings WHERE workspace = ?",
+                [&key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        // The saved port may be busy: the workspace itself is open.
+        let port = match saved {
+            Some((port, _)) if options.port.is_none_or(|wanted| wanted == port) => port,
+            _ => free_port(db, options.port)?,
+        };
+        let enabled = options.enabled.unwrap_or(saved.is_none_or(|(_, on)| on));
+        if saved != Some((port, enabled)) {
+            db.execute(
+                "INSERT INTO settings VALUES (?, ?, ?) ON CONFLICT(workspace) DO UPDATE \
+                 SET port=excluded.port, enabled=excluded.enabled",
+                (&key, port, enabled),
+            )?;
+        }
+        Ok(
+            json!({"workspacePath":root.to_string_lossy(),"port":port,"enabled":enabled,
+            "hashThreads":threads}),
+        )
+    })
+}
+
+pub fn settings(home: &Path, root: &Path, options: &Options) -> Result<Value> {
+    let root = resolve(root)?;
+    ensure!(
+        root.is_dir(),
+        "Нет папки рабочей области: {}",
+        root.display()
+    );
+    save(home, &root, options)
+}
+
+pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
+    let root = resolve(root)?;
+    let failed = || at("Не удалось создать папку", &root);
+    fs::create_dir_all(root.parent().unwrap_or(&root)).with_context(failed)?;
+    match fs::create_dir(&root) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            bail!("Такая папка уже есть. Используйте \"Добавить\" или измените название.")
+        }
+        result => result.with_context(failed)?,
+    }
+    save(home, &root, options).inspect_err(|_| {
+        let _ = fs::remove_dir(&root);
+    })
+}
+
+/// JSON for an MCP client. `script` belongs to the IDE that opens this workspace.
+pub fn config(home: &Path, root: &Path, script: &Path) -> Result<Value> {
+    let options = settings(home, root, &Options::default())?;
+    ensure!(
+        options["enabled"] == true,
+        "MCP отключён. Включите его в настройках рабочей области."
+    );
+    let address = format!("http://127.0.0.1:{}", options["port"]);
+    let args = json!([script.to_string_lossy(), address, key(&resolve(root)?)?]);
+    Ok(json!({"mcpServers":{"better-tools":{"command":"node","args":args}}}))
+}

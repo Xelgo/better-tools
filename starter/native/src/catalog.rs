@@ -103,7 +103,8 @@ impl Catalog {
     }
 }
 
-pub fn delete(root: &Path, home: &Path, apps: &Value) -> Result<()> {
+/// `area` names the file where the IDE keeps the list of projects.
+pub fn delete(root: &Path, area: &str, home: &Path, apps: &Value) -> Result<()> {
     let real = directory(root)?;
     ensure!(
         real.parent().is_some() && key(&real) == key(root) && !root.is_symlink(),
@@ -129,7 +130,7 @@ pub fn delete(root: &Path, home: &Path, apps: &Value) -> Result<()> {
     {
         bail!("Эту папку можно удалить только из списка.");
     }
-    let index = home.join("workspaces").join(format!("{}.json", hash(root)));
+    let index = home.join("workspaces").join(format!("{area}.json"));
     if index.try_exists()? {
         ensure!(
             index.is_file() && key(&dunce::canonicalize(&index)?) == key(&index),
