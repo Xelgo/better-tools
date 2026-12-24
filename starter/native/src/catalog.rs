@@ -1,8 +1,9 @@
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -103,20 +104,14 @@ impl Catalog {
     }
 }
 
-/// `area` names the file where the IDE keeps the list of projects.
-pub fn delete(root: &Path, area: &str, home: &Path, apps: &Value) -> Result<()> {
-    let real = directory(root)?;
-    ensure!(
-        real.parent().is_some() && key(&real) == key(root) && !root.is_symlink(),
-        "Эту папку можно удалить только из списка."
-    );
-    let mut protected = vec![home.to_owned(), std::env::current_exe()?];
-    protected.extend(
+fn protected(home: &Path, apps: &Value) -> Result<Vec<PathBuf>> {
+    let mut found = vec![home.to_owned(), std::env::current_exe()?];
+    found.extend(
         [dirs::desktop_dir(), dirs::document_dir(), dirs::home_dir()]
             .into_iter()
             .flatten(),
     );
-    protected.extend(
+    found.extend(
         apps["ide"]
             .as_object()
             .into_iter()
@@ -124,12 +119,39 @@ pub fn delete(root: &Path, area: &str, home: &Path, apps: &Value) -> Result<()> 
             .chain([&apps["starterPath"]])
             .filter_map(|v| v.as_str().map(PathBuf::from)),
     );
-    if protected
-        .iter()
-        .any(|p| Path::new(&key(p)).starts_with(key(&real)))
-    {
-        bail!("Эту папку можно удалить только из списка.");
-    }
+    Ok(found)
+}
+
+/// The real path of a folder that can be deleted. This function itself deletes nothing.
+fn deletable(root: &Path, protected: &[PathBuf]) -> Result<PathBuf> {
+    let real = directory(root)?;
+    ensure!(
+        real.parent().is_some()
+            && key(&real) == key(root)
+            && !root.is_symlink()
+            && !protected
+                .iter()
+                .any(|p| Path::new(&key(p)).starts_with(key(&real))),
+        "Эту папку можно удалить только из списка."
+    );
+    Ok(real)
+}
+
+/// The folder was deleted. A disk that is not connected has no parent folder either.
+fn gone(root: &Path) -> bool {
+    root.symlink_metadata()
+        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        && root.parent().is_some_and(Path::is_dir)
+}
+
+/// `area` names the file where the IDE keeps the list of projects.
+/// If the settings of a deleted folder were busy, the next call finishes the work.
+pub fn delete(root: &Path, area: &str, home: &Path, apps: &Value) -> Result<()> {
+    let real = if gone(root) {
+        None
+    } else {
+        Some(deletable(root, &protected(home, apps)?)?)
+    };
     let index = home.join("workspaces").join(format!("{area}.json"));
     if index.try_exists()? {
         ensure!(
@@ -137,9 +159,81 @@ pub fn delete(root: &Path, area: &str, home: &Path, apps: &Value) -> Result<()> 
             "Недопустимый путь к индексу."
         );
     }
-    fs::remove_dir_all(&real)?;
+    if let Some(real) = real {
+        fs::remove_dir_all(real)?;
+    }
     if index.try_exists()? {
         fs::remove_file(index)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(path: &Path, target: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, path).unwrap();
+        #[cfg(windows)]
+        {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/c", "mklink", "/J"]).args([path, target]);
+            assert!(command.output().unwrap().status.success());
+        }
+    }
+
+    /// Only this test names folders outside its own one, so it must not call `delete`.
+    #[test]
+    fn folders_that_stay() {
+        let temp = tempfile::tempdir().unwrap();
+        let temp = dunce::canonicalize(temp.path()).unwrap();
+        let [area, project, other] =
+            ["Область", "Область/Проект", "Область 2"].map(|n| temp.join(n));
+        fs::create_dir(&area).unwrap();
+        link(&temp.join("area"), &area);
+        link(&temp.join("parent"), &temp);
+        let disk = temp.ancestors().last().unwrap();
+        for root in [disk, &temp.join("area"), &temp.join("parent/Область")] {
+            let error = deletable(root, &[]).unwrap_err().to_string();
+            assert!(error.contains("только из списка"), "{error}");
+        }
+        let mut inside = vec![area.clone(), project];
+        if cfg!(windows) {
+            inside.push(area.to_str().unwrap().to_uppercase().into());
+        }
+        for path in inside {
+            let error = deletable(&area, &[other.clone(), path]).unwrap_err();
+            assert!(error.to_string().contains("только из списка"), "{error}");
+        }
+        assert_eq!(deletable(&area, &[other, temp.clone()]).unwrap(), area);
+
+        let apps = json!({"ide":{"1.0.0":"ide1","2.0.0":"ide2"},"starterPath":"starter"});
+        let found = protected(Path::new("profile"), &apps).unwrap();
+        let mut want = ["profile", "ide1", "ide2", "starter"]
+            .map(PathBuf::from)
+            .to_vec();
+        want.extend([std::env::current_exe().unwrap(), dirs::home_dir().unwrap()]);
+        want.extend(dirs::desktop_dir().into_iter().chain(dirs::document_dir()));
+        for path in want {
+            assert!(found.contains(&path), "{}", path.display());
+        }
+    }
+
+    /// Without the checks this would delete only temporary folders.
+    #[test]
+    fn nothing_is_deleted_after_a_refusal() {
+        let temp = tempfile::tempdir().unwrap();
+        let temp = dunce::canonicalize(temp.path()).unwrap();
+        let [area, profile] = ["Область", "Область/Профиль"].map(|n| temp.join(n));
+        let index = profile.join("workspaces/key.json");
+        fs::create_dir_all(index.parent().unwrap()).unwrap();
+        fs::write(&index, "{}").unwrap();
+        link(&temp.join("parent"), &temp);
+        let missing = temp.join("Нет/Область");
+        for root in [&area, &temp.join("parent/Область/Профиль"), &missing] {
+            delete(root, "key", &profile, &Value::Null).unwrap_err();
+            assert!(index.is_file(), "{}", root.display());
+        }
+    }
 }

@@ -102,9 +102,14 @@ pub fn resolve(path: &Path) -> Result<PathBuf> {
     let mut rest = parts(&std::path::absolute(path)?);
     let (mut done, mut links) = (PathBuf::new(), 0);
     while let Some(part) = rest.pop() {
-        if part.components().next() == Some(Component::ParentDir) {
-            done.pop();
-            continue;
+        match part.components().next() {
+            // Only the target of a link can begin with it.
+            Some(Component::CurDir) => continue,
+            Some(Component::ParentDir) => {
+                done.pop();
+                continue;
+            }
+            _ => (),
         }
         let next = done.join(part);
         match fs::read_link(&next) {

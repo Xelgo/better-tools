@@ -419,7 +419,13 @@ impl App {
                         && !name.ends_with('.'),
                     "Укажите допустимое имя новой папки."
                 );
-                let dir = directory(Path::new(text(&d["parent"]).trim()))?.join(name);
+                let parent = directory(Path::new(text(&d["parent"]).trim()))?;
+                let dir = parent.join(name);
+                // `directory` would give the IDE such a path with the prefix `\\?\` and so another key.
+                ensure!(
+                    dunce::simplified(&parent.canonicalize()?.join(name)) == dir,
+                    "Имя зарезервировано в Windows, или путь к папке длиннее 256 знаков. Измените название или место."
+                );
                 let mut args = vec!["--hash-threads", text(&d["hashThreads"])];
                 if !text(&d["port"]).is_empty() {
                     args.extend(["--port", text(&d["port"])]);
@@ -612,6 +618,65 @@ mod tests {
             let count: i64 = db.query_row(&count, [], |row| row.get(0)).unwrap();
             assert_eq!(count, 0);
         }
+    }
+    #[test]
+    fn removal_continues_after_a_failure() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let disk = home.join("Диск");
+        let root = disk.join("Область");
+        std::fs::create_dir(&disk).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        let mut run = |action, data| app.run(action, &data, &|_| ());
+        let form = json!({"name":"Область","parent":disk,"hashThreads":"4","port":""});
+        run("create", form).unwrap();
+        let db = rusqlite::Connection::open(home.join("workspace-mcp.sqlite3")).unwrap();
+        let rows = || -> i64 {
+            let count =
+                "SELECT (SELECT count(*) FROM settings) + (SELECT count(*) FROM hash_settings)";
+            db.query_row(count, [], |row| row.get(0)).unwrap()
+        };
+        db.execute_batch(
+            "CREATE TRIGGER busy BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'busy'); END",
+        )
+        .unwrap();
+        let removal = json!({"path":root,"deleteFolder":true});
+        run("remove", removal.clone()).unwrap_err();
+        assert!(!root.exists() && rows() == 2);
+        db.execute_batch("DROP TRIGGER busy").unwrap();
+        // The disk is not connected: the folder may still be there.
+        std::fs::rename(&disk, home.join("Другой")).unwrap();
+        let error = run("remove", removal.clone()).unwrap_err().to_string();
+        assert!(error.contains("Папка недоступна") && rows() == 2, "{error}");
+        std::fs::rename(home.join("Другой"), &disk).unwrap();
+        run("remove", removal).unwrap();
+        assert_eq!(rows(), 0);
+        assert!(App::new(home).unwrap().cat.entries.is_empty());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn every_new_folder_has_one_path() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let size = home.to_str().unwrap().chars().count();
+        // The path of this folder has 200 characters.
+        let parent = home.join("a".repeat(199 - size));
+        std::fs::create_dir(&parent).unwrap();
+        let mut app = App::new(home).unwrap();
+        let mut create = |name: &str| {
+            let form = json!({"name":name,"parent":parent,"hashThreads":"4","port":""});
+            app.run("create", &form, &|_| ())
+        };
+        for name in ["CON", "aux.1", &"я".repeat(56)] {
+            let error = create(name).unwrap_err().to_string();
+            assert!(error.contains("длиннее 256 знаков"), "{error}");
+        }
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 0);
+        let name = "я".repeat(55);
+        create(&name).unwrap();
+        let root = parent.join(name);
+        assert_eq!(root.to_str().unwrap().chars().count(), 256);
+        assert_eq!(directory(&root).unwrap(), root);
     }
     #[test]
     fn progress_and_result() {

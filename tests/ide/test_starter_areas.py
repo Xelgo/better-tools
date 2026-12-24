@@ -84,17 +84,21 @@ class StarterAreas(contract.Native):
         long = self.root.joinpath(*["д" * 60] * 5)
         prefix = "\\\\?\\" if os.name == "nt" else ""
         os.makedirs(prefix + str(long))
+        self.addCleanup(os.removedirs, prefix + str(long))
+        # With the default settings of Windows Python opens such a path only with the prefix.
+        paths = [long] if os.path.isdir(long) else []
         for root in (f"{self.area}{os.sep}", f"{self.area}{os.sep * 2}", f"{self.area}/../{self.area.name}/.", ".",
                      self.root / "link" / self.area.name, self.root / "link", self.root.anchor, tempfile.gettempdir(),
-                     long, prefix + str(long)):
+                     *paths, prefix + str(long)):
             self.assert_key(root)
         if sys.platform != "linux":
             self.assert_key(str(self.area).upper())
         if sys.platform == "darwin":
             self.assert_key(unicodedata.normalize("NFD", str(self.area)))
         if os.name != "nt":
-            (self.root / "relative").symlink_to("link/../Йога")
-            self.assert_key(self.root / "relative" / self.area.name)
+            for number, target in enumerate(("link/../Йога", "./Йога", ".//./link")):
+                os.symlink(target, self.root / f"relative{number}")
+                self.assert_key(self.root / f"relative{number}" / self.area.name)
 
     @unittest.skipUnless(os.name == "nt", "Drives and shares")
     def test_key_of_windows_paths(self):
@@ -106,6 +110,13 @@ class StarterAreas(contract.Native):
             self.assert_key(root)
         os.symlink(share + path, self.root / "share", target_is_directory=True)
         self.assert_key(self.root / "share")
+        (self.root / "a").mkdir()
+        for name in ("a.", "b."):  # Without the prefix they mean "a" and nothing.
+            folder = f"\\\\?\\{self.root}\\{name}"
+            os.mkdir(folder)
+            self.addCleanup(os.rmdir, folder)
+            os.symlink(folder, self.root / f"link {name}x", target_is_directory=True)
+            self.assert_key(self.root / f"link {name}x")
         for letter, add, remove in (("T:", ["subst", "T:", self.parent], ["subst", "T:", "/D"]),
                                     ("U:", ["net", "use", "U:", share], ["net", "use", "U:", "/delete", "/y"])):
             subprocess.run(add, check=True, capture_output=True, timeout=60)
@@ -260,9 +271,12 @@ class StarterAreas(contract.Native):
             check(number, stored)
         file.write_text(json.dumps(dict(state, workspacePath=str(self.root))), "utf8")
         check(None, stored)
+        file.write_text(json.dumps(state), "utf8")
+        check(6, stored)
         (self.area / ".BetterTools").rename(self.root / "moved")
         link(self.area / ".BetterTools", self.root / "moved")
-        check(None, stored)
+        for error in self.both("settings", self.area, code=1):
+            self.assertIn("не должен содержать ссылок", error)
 
     def test_json_for_clients(self):
         self.assertIn("Сначала установите IDE", self.call("rust", "config", self.area, code=1))
