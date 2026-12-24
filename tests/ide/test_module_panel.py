@@ -138,6 +138,8 @@ class ModulePanel(Browser):
                     break
                 page.wait_for_timeout(50)
             self.assertIs(old["inspector"], False)
+            # From now on only the test writes the layout, not the page.
+            page.route("**/api/layout", lambda route: route.fulfill(json={"saved": True}))
             self.assertEqual(self.layout(page, **{**old, "inspector": 1}).status, 400)
             for item in (old, *old["perspectives"].values()):
                 del item["inspector"]
