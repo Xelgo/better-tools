@@ -14,6 +14,7 @@ import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"))
 import proxy
@@ -127,7 +128,8 @@ def extract(archive, dest, skip=()):
             parts = name.rstrip("/").split("/")
             total += entry.file_size
             link = stat.S_ISLNK(entry.external_attr >> 16)
-            if (not all(ordinary(p) for p in parts) or FORBIDDEN.search(name)
+            # ZipInfo cuts the name at a zero byte, in Windows it also replaces a backslash.
+            if (not all(ordinary(p) for p in parts) or FORBIDDEN.search(name + entry.orig_filename)
                     or link and os.name == "nt" or dest.joinpath(*parts) in links
                     or total > 2 * 1024**3 or len(files) > 20000):
                 raise ValueError("Недопустимое содержимое пакета.")
@@ -324,5 +326,5 @@ if __name__ == "__main__":
     try:
         form = proxy.receive(sys.argv)
         print(json.dumps(main(*sys.argv[1:], form=form)))
-    except (ValueError, OSError, zipfile.BadZipFile, KeyError, RuntimeError) as error:
-        sys.exit(str(error))
+    except (ValueError, OSError, EOFError, zipfile.BadZipFile, zlib.error, KeyError, RuntimeError) as error:
+        sys.exit(str(error) or "Недопустимое содержимое пакета.")
