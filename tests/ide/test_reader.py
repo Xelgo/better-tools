@@ -164,20 +164,20 @@ class Reader(unittest.TestCase):
         module.write_text("А = 1;", encoding="utf-8-sig")
         point = dict(path="Ext/SessionModule.bsl", line=1, condition="", enabled=False, code="А = 1;", base=2)
         self.api("breakpoints", dict(points=[point]))
-        self.assertEqual(self.api("breakpoints"), [point])
+        self.assertEqual(self.api("breakpoints")["points"], [point])
         for bad in (dict(point, line=0), dict(point, path="../x.bsl"), dict(point, enabled=1), dict(point, code=None),
                     dict(point, base=-1), None):
             self.api("breakpoints", dict(points=[bad]), 400)
-        self.assertEqual(self.api("breakpoints"), [point])
+        self.assertEqual(self.api("breakpoints")["points"], [point])
         # The branch without the module and the disconnected project come back with their points.
         module.unlink()
         rows = [point, dict(point, path="@offline/Ext/SessionModule.bsl")]
         self.api("breakpoints", dict(points=rows))
-        self.assertEqual(self.api("breakpoints"), rows)
+        self.assertEqual(self.api("breakpoints")["points"], rows)
         # An unreadable file is an error: an empty list would overwrite it.
         file = self.workspace.file.with_name("breakpoints.json")
         file.unlink()
-        self.assertEqual(self.api("breakpoints"), [])
+        self.assertEqual(self.api("breakpoints")["points"], [])
         file.mkdir()
         self.api("breakpoints", expected=400)
 
