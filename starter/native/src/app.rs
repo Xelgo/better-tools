@@ -10,6 +10,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(not(windows))]
+use std::{
+    ffi::OsStr,
+    fs::File,
+    process::{Child, ExitStatus},
+    time::{Duration, Instant},
+};
+
 const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -53,6 +61,152 @@ fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
     Ok(result)
 }
 
+/// macOS gives programs opened from Finder a short PATH without Homebrew and python.org.
+#[cfg(target_os = "macos")]
+pub fn extend_path() {
+    let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    for extra in [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Library/Frameworks/Python.framework/Versions/Current/bin",
+    ] {
+        if !folders.iter().any(|p| p == Path::new(extra)) {
+            folders.push(extra.into());
+        }
+    }
+    if let Ok(path) = env::join_paths(folders) {
+        env::set_var("PATH", path);
+    }
+}
+
+#[cfg(windows)]
+fn python(_: &Path) -> Result<PathBuf> {
+    Ok("py".into())
+}
+
+/// Waits for the end of the process, but not after `ready` and not longer than `limit`.
+/// None means that the process is still running.
+#[cfg(not(windows))]
+fn wait(
+    child: &mut Child,
+    limit: Duration,
+    ready: impl Fn() -> bool,
+) -> Result<Option<ExitStatus>> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if ready() || start.elapsed() > limit {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `base` is the folder where Python will work: pyenv chooses a version by the files in it.
+#[cfg(not(windows))]
+fn suitable(file: &Path, base: &Path) -> Result<bool> {
+    let mut child = Command::new(file)
+        .args([
+            "-I",
+            "-c",
+            "import sys; sys.exit(sys.version_info < (3, 11))",
+        ])
+        .current_dir(base)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let status = wait(&mut child, Duration::from_secs(15), || false)?;
+    if status.is_none() {
+        child.kill()?;
+        child.wait()?;
+    }
+    Ok(status.is_some_and(|s| s.success()))
+}
+
+/// The same search as in one-c/python.mjs.
+#[cfg(not(windows))]
+fn find_python(path: &OsStr, base: &Path) -> Option<PathBuf> {
+    // Older distributions keep a separate python3.11 or later next to an outdated python3.
+    for name in [
+        "python3",
+        "python3.14",
+        "python3.13",
+        "python3.12",
+        "python3.11",
+    ] {
+        for folder in env::split_paths(path) {
+            let file = folder.join(name);
+            // The Apple file is Python 3.9, or only an offer to install the developer tools.
+            if !file.is_file()
+                || (cfg!(target_os = "macos") && file == Path::new("/usr/bin/python3"))
+            {
+                continue;
+            }
+            if suitable(&file, base).unwrap_or(false) {
+                return Some(file);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn python(base: &Path) -> Result<PathBuf> {
+    static FOUND: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(file) = FOUND.get() {
+        return Ok(file.clone());
+    }
+    let file = find_python(&env::var_os("PATH").unwrap_or_default(), base).context(
+        "Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова.",
+    )?;
+    Ok(FOUND.get_or_init(|| file).clone())
+}
+
+/// packaging/ide.mjs prints this line when the page has loaded.
+#[cfg(not(windows))]
+const STARTED: &str = "Better Tools IDE: started";
+
+/// Without a library or a permission the IDE stops before its first window and nobody sees why.
+/// `log` keeps the errors: a pipe would break when the starter closes.
+#[cfg(not(windows))]
+fn start_ide(command: &mut Command, helper: &Path, log: &File) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    let errors = || {
+        // The IDE shares the position in this file, so read without moving it.
+        let mut bytes = vec![0; log.metadata().map_or(0, |m| m.len()) as usize];
+        let _ = log.read_exact_at(&mut bytes, 0);
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let mut child = command.stderr(log.try_clone()?).spawn()?;
+    // A cold start from a slow disk is long. After the limit a live IDE counts as started.
+    match wait(&mut child, Duration::from_secs(30), || {
+        errors().contains(STARTED)
+    })? {
+        // Success also means that an open window of this workspace got the focus.
+        Some(status) if !status.success() => bail!(failure(&errors(), &status.to_string(), helper)),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(windows))]
+fn failure(errors: &str, status: &str, helper: &Path) -> String {
+    let lines: Vec<_> = errors.lines().filter(|s| !s.trim().is_empty()).collect();
+    let last = lines[lines.len().saturating_sub(8)..].join("\n");
+    let reason = if errors.contains("No usable sandbox") || errors.contains("SUID sandbox") {
+        let file = helper.to_string_lossy().replace('\'', r"'\''");
+        format!(
+            "Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале \
+             и запустите IDE снова:\nsudo chown root:root '{file}' && sudo chmod 4755 '{file}'"
+        )
+    } else {
+        format!("IDE завершила работу при запуске ({status}).")
+    };
+    format!("{reason}\n\n{last}").trim_end().to_owned()
+}
+
 fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> {
     let bin = env::current_exe()?;
     let dir = bin.parent().context("Нет каталога приложения")?;
@@ -61,7 +215,7 @@ fn helper(script: &str, args: &[&str], report: &dyn Fn(Value)) -> Result<Value> 
     } else {
         dir.join("resources/app")
     };
-    let mut cmd = Command::new(if cfg!(windows) { "py" } else { "python3" });
+    let mut cmd = Command::new(python(&base)?);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -184,14 +338,19 @@ impl App {
         };
         let dir = exe.parent().context("Не найден каталог IDE")?;
         let id = catalog::hash(&root);
-        Command::new(&exe)
-            .current_dir(dir)
-            .env("ZCODE_1C_ROOT", &root)
-            .env(
-                "ZCODE_DESKTOP_USER_DATA_DIR",
-                self.cat.home.join("windows").join(&id[..24]),
-            )
-            .spawn()?;
+        let mut command = Command::new(&exe);
+        command.current_dir(dir).env("ZCODE_1C_ROOT", &root).env(
+            "ZCODE_DESKTOP_USER_DATA_DIR",
+            self.cat.home.join("windows").join(&id[..24]),
+        );
+        #[cfg(not(windows))]
+        start_ide(
+            &mut command,
+            &dir.join("chrome-sandbox"),
+            &tempfile::tempfile_in(&self.cat.home)?,
+        )?;
+        #[cfg(windows)]
+        command.spawn()?;
         item["lastUsed"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
         next.insert(0, item);
         self.cat.save(next, || Ok(()))?;
@@ -416,5 +575,90 @@ mod tests {
         assert_eq!(result, "{  \"port\": 3}");
         assert_eq!(seen.borrow().len(), 2);
         assert_eq!(seen.borrow()[1]["progress"]["percent"], 2);
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::super::*;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        fn program(folder: &Path, name: &str, code: &str) -> PathBuf {
+            let file = folder.join(name);
+            fs::write(&file, format!("#!/bin/sh\n{code}\n")).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            file
+        }
+        fn start(code: &str) -> (Result<()>, Duration) {
+            let begin = Instant::now();
+            let log = tempfile::tempfile().unwrap();
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", code]);
+            let result = start_ide(&mut command, Path::new("/IDE/chrome-sandbox"), &log);
+            (result, begin.elapsed())
+        }
+
+        #[test]
+        fn python_is_checked_in_its_working_folder() {
+            let folder = tempfile::tempdir().unwrap();
+            let base = tempfile::tempdir().unwrap();
+            let path = folder.path().as_os_str();
+            // Like pyenv: the version depends on the current folder.
+            let file = program(folder.path(), "python3", "test -f .python-version");
+            assert_eq!(find_python(path, base.path()), None);
+            fs::write(base.path().join(".python-version"), "3.12").unwrap();
+            assert_eq!(find_python(path, base.path()), Some(file));
+        }
+        #[test]
+        fn waiting_has_a_limit() {
+            let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+            let limit = Duration::from_millis(100);
+            assert!(wait(&mut child, limit, || false).unwrap().is_none());
+            child.kill().unwrap();
+            let status = wait(&mut child, Duration::from_secs(60), || false).unwrap();
+            assert!(!status.unwrap().success());
+        }
+        #[test]
+        fn started_ide() {
+            let (result, time) = start(&format!("sleep 3; echo '{STARTED}' >&2; exec sleep 9"));
+            result.unwrap();
+            assert!(time > Duration::from_secs(2) && time < Duration::from_secs(8));
+            // The second copy gives its place to the open window and stops.
+            start("exit 0").0.unwrap();
+        }
+        #[test]
+        fn stopped_ide() {
+            // Later than the former limit of two seconds.
+            let code = "seq 20 >&2; sleep 3; echo 'libnss3.so: cannot open' >&2; exit 127";
+            let error = start(code).0.unwrap_err().to_string();
+            assert!(error.contains("127") && error.ends_with("\n20\nlibnss3.so: cannot open"));
+            assert!(
+                !error.contains("sudo") && !error.contains("\n13\n"),
+                "{error}"
+            );
+            // Another text with this word is not about the permission.
+            let root = "Running as root without --no-sandbox is not supported.";
+            assert!(!failure(root, "1", Path::new("/IDE")).contains("sudo"));
+        }
+        #[test]
+        fn sandbox_command_for_any_path() {
+            let folder = tempfile::tempdir().unwrap();
+            let file = folder.path().join("it's $HOME \"IDE\"");
+            fs::write(&file, "").unwrap();
+            let text = failure("The SUID sandbox helper binary was found", "5", &file);
+            let command = text.lines().find(|s| s.starts_with("sudo")).unwrap();
+            // The shell must give the same path back.
+            let output = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    &format!("sudo() {{ printf '%s\\n' \"$3\"; }}; {command}"),
+                ])
+                .output()
+                .unwrap();
+            let path = file.to_str().unwrap();
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("{path}\n{path}\n")
+            );
+        }
     }
 }

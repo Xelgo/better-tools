@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
 import { request } from "node:http";
+import { findPython } from "./python.mjs";
 
 const target = process.argv[2];
 let workspaceKey = process.argv[3];
@@ -11,7 +12,7 @@ async function connect() {
   let address = target;
   if (target && isAbsolute(target)) {
     reader = spawn(
-      process.platform === "win32" ? "py" : "python3",
+      findPython(),
       [
         "-I",
         "-B",
