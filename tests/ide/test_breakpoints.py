@@ -12,11 +12,11 @@ class Breakpoints(test_module_panel.Browser):
     def point(self, page, line, condition="", enabled=True):
         page.evaluate("line => jumpLine(line)", line)
         page.keyboard.press("F9")
-        page.wait_for_function("line => [...document.querySelectorAll('#dbgPoints tbody tr')]"
-                               ".some(tr => tr.cells[2].textContent === String(line))", arg=line)
+        page.wait_for_function("line => [...document.querySelectorAll('#dbgPoints [data-point]')]"
+                               ".some(tr => tr.dataset.point === String(line))", arg=line)
         page.evaluate("""([line, condition, enabled]) => {
-            const field = name => [...document.querySelectorAll('#dbgPoints tbody tr')]
-                .find(tr => tr.cells[2].textContent === String(line)).querySelector(`[data-${name}]`);
+            const field = name => [...document.querySelectorAll('#dbgPoints [data-point]')]
+                .find(tr => tr.dataset.point === String(line)).querySelector(`[data-${name}]`);
             const change = (input, key, value) => {
                 if (input[key] === value) return;
                 input[key] = value;
@@ -27,8 +27,8 @@ class Breakpoints(test_module_panel.Browser):
         }""", [line, condition, enabled])
 
     def rows(self, page):
-        return sorted(page.evaluate("""() => [...document.querySelectorAll('#dbgPoints tbody tr')].map(tr => [
-            Number(tr.cells[2].textContent), tr.querySelector('[data-condition]').value,
+        return sorted(page.evaluate("""() => [...document.querySelectorAll('#dbgPoints [data-point]')].map(tr => [
+            Number(tr.dataset.point), tr.querySelector('[data-condition]').value,
             tr.querySelector('[data-enable]').checked])"""))
 
     def glyphs(self, page):
@@ -51,7 +51,7 @@ class Breakpoints(test_module_panel.Browser):
     def stored(self, page):
         response = page.request.get(page.url + "api/breakpoints")
         self.assertTrue(response.ok, "Breakpoints are not stored")
-        return sorted([p["line"], p["condition"], p["enabled"]] for p in response.json())
+        return sorted([p["line"], p["condition"], p["enabled"]] for p in response.json()["points"])
 
     def insert_above(self, page, count=2):
         page.evaluate("jumpLine(1)")
@@ -221,7 +221,12 @@ class Breakpoints(test_module_panel.Browser):
         with self.session() as page:
             open_module(page, COMMON)
             self.point(page, 3)
-            self.shown(page, both[0])
+            # The point of the absent module stays in the list with its known place.
+            self.wait(page, lambda: self.rows(page), both)
+            self.assertEqual(self.glyphs(page), [3])
+            lost = page.locator("#dbgPoints [data-point='6']")
+            expect(lost).to_contain_text("Модуль менеджера [строка 6] · Исходник недоступен")
+            expect(lost.locator("[data-go]")).to_have_count(0)
             self.wait(page, lambda: self.stored(page), both)
             # Nothing is saved over the points that are not loaded.
             page.route("**/api/breakpoints**", lambda route: route.fulfill(status=500, json={"error": "Проба"}))
@@ -240,7 +245,7 @@ class Breakpoints(test_module_panel.Browser):
     def test_lines_of_the_base_during_a_session(self):
         reply = dict(session="s1", address="", application="Проба", targets=[], stops={}, error="",
                      recording=False, canTerminate=False, version=0)
-        settings = dict(types=["Server"], users=[], errors=False, texts=[], points=[])
+        settings = dict(types=["Server"], users=[], errors=False, filters=[], points=[])
         state, calls = {"running": True, "stops": {}}, []
 
         def debug(route):

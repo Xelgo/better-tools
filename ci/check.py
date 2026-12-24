@@ -60,9 +60,6 @@ def main():
             "node",
             "../ci/node_modules/oxlint/bin/oxlint",
             "--quiet",
-            # Over the limit of lines until #46 takes the form tools out. Then remove this exception.
-            "--ignore-pattern",
-            "**/one-c/mcp.mjs",
             IDE.relative_to("ZCode"),
         ],
         cwd="ZCode",

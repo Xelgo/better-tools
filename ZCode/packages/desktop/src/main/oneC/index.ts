@@ -96,6 +96,7 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
       { type: "separator" },
       command("dbgShowTargets", "Предметы отладки"),
       command("dbgShowPoints", "Точки останова"),
+      command("dbgShowErrors", "Остановка по ошибке…"),
       command("dbgShowStack", "Стек вызовов"),
       command("dbgShowLocals", "Локальные переменные"),
       command("dbgShowWatch", "Табло"),

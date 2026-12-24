@@ -3,10 +3,12 @@
 from contextlib import ExitStack
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
+from time import time
 from uuid import uuid4
 
 from debug_http import DebugHTTP, decode, values
 from debug_modules import Modules
+from stop_rules import validate, wire
 
 
 def target_info(node):
@@ -74,6 +76,10 @@ class DebugSession:
         self.recording = False
         self.rows = {}
         self.version = 0
+        self.started = time()
+        self.settings = {}
+        self.quiet = set()  # The targets that an agent steps through.
+        self.kept = None  # The last value that an agent reads in parts.
 
     def start(self, server, settings, password):
         try:
@@ -94,16 +100,20 @@ class DebugSession:
             self.close()
             raise
 
-    def configure(self, settings):
+    def configure(self, changes):
+        """Rules for errors come without the other settings, which stay as they are."""
+        settings = {**self.settings, **changes}
         types = settings["types"]
         if not types or not all(isinstance(t, str) and t.isalnum() for t in types):
             raise ValueError("Выберите типы предметов отладки")
         users = {u.strip().casefold() for u in settings["users"] if u.strip()}
-        points = self.modules.points(settings["points"])
-        self.http.breakpoints(points)
-        self.http.errors(bool(settings["errors"]), settings["texts"])
+        validate(settings)
+        if "points" in changes:
+            self.http.breakpoints(self.modules.points(settings["points"]))
         # A type-only subscription must never attach another user's session.
         self.http.auto([] if users else types)
+        # The last one: after a refusal 1C has the old rules, as the window shows.
+        self.http.errors(*wire(settings))
         self.types, self.users = types, users
         self.settings = settings
         excluded = [
@@ -224,7 +234,8 @@ class DebugSession:
                 # The error of this stop belongs to its line, not to the whole session.
                 if self.error == self.stops[uid]["error"]:
                     self.error = ""
-                if newly_stopped and self.on_stop:
+                self.calculated.notify_all()
+                if newly_stopped and self.on_stop and uid not in self.quiet:
                     self.on_stop()
         elif command in ("rteProcessing", "rteOnBPConditionProcessing"):
             message = event.findtext(".//descr") or event.findtext(".//message", "Ошибка 1С")
@@ -308,6 +319,14 @@ class DebugSession:
         finally:
             self.pending.pop(ticket)
 
+    def wait_stop(self, known, seconds):
+        """Wait for a stop with another ID or for the end of the session. The lock is free meanwhile."""
+        with self.lock:
+            self.calculated.wait_for(
+                lambda: self.done.is_set() or any(stop["id"] not in known for stop in self.stops.values()),
+                timeout=max(0, seconds),
+            )
+
     def command(self, body):
         with self.lock:
             op = body["op"]
@@ -324,7 +343,8 @@ class DebugSession:
                 return {}
             if op == "configure":
                 self.configure(body["settings"])
-                self.discover()
+                if "types" in body["settings"]:
+                    self.discover()
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
@@ -392,7 +412,7 @@ class DebugSession:
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
-            if self.error_view:
+            if self.error_view and not body.get("agent"):
                 # Given out once: a reload of the page must not open the module again.
                 result["errorView"], self.error_view = self.error_view, None
             if body.get("version") != self.version or body.get("session") != self.http.uid:

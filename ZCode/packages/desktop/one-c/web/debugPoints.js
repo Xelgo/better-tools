@@ -1,20 +1,27 @@
 // Breakpoints follow their code. The editor owns "line", the line in the current text.
 // "base" is the line in the module of the base: 1C keeps it until the base is updated.
 // A "lost" point keeps the line and the code it had until a replaced text has this code again.
+// "ahead" is the place of a point in a saved text that this page has not read yet.
 window.createDebugPoints = ({ changed, save }) => {
   const key = "debugBaseTexts",
     points = [],
     modules = new Map(),
-    texts = new Map(), // The saved texts of the modules. Without one a point is stored, but neither shown nor sent.
-    dropped = new WeakSet();
+    texts = new Map(), // The saved texts of the modules. Without one a point is stored, but not sent.
+    missing = new Set(), // The modules that could not be read.
+    closed = new Map(), // The saved texts in the form that the parser of methods reads.
+    dropped = new WeakSet(),
+    synced = new Map(), // The points of the server by ID. The difference from them goes to the server.
+    fields = ["line", "condition", "enabled", "code", "base"];
   let base, // The texts of the modules in the base during a session.
-    session,
-    lastSaved;
+    session;
 
   const split = (text) => text.split(/\r\n|\r|\n/);
   const live = (path) => points.filter((p) => p.path === path && !p.lost);
   const version = (m) => m.model.getAlternativeVersionId();
   const available = (p) => texts.has(p.path);
+  const idOf = (p) => (p.id ??= crypto.randomUUID());
+  const differs = (a, b, name) => (a?.[name] ?? null) !== (b?.[name] ?? null);
+  const free = (p, line) => !live(p.path).some((other) => other !== p && other.line === line);
 
   function nearest(lines, line, code, from = 0, to = lines.length, common = () => 0) {
     let best = 0,
@@ -94,7 +101,11 @@ window.createDebugPoints = ({ changed, save }) => {
       report(m.path, old);
       return persist();
     }
-    if (!before.length && !m.history.size) return;
+    if (!before.length && !m.history.size) {
+      if (!revive(m)) return;
+      track(m);
+      return changed();
+    }
     const rows = event.isUndoing || event.isRedoing ? m.history.get(version(m)) || [] : [];
     const next = new Map(rows.filter(([p]) => !dropped.has(p)));
     before
@@ -109,8 +120,19 @@ window.createDebugPoints = ({ changed, save }) => {
       taken.add(line);
     }
     apply(m.path, next);
+    revive(m);
     track(m);
     report(m.path, old);
+  }
+
+  /** The draft had deleted the line of a point that came later. Now the draft is undone. */
+  function revive(m) {
+    if (version(m) !== m.savedId) return false;
+    const { model } = m;
+    const back = points.filter((p) => p.path === m.path && p.lost && !p.ahead && p.code && p.line <= model.getLineCount() &&
+      model.getLineContent(p.line).trim() === p.code && free(p, p.line));
+    for (const p of back) p.lost = false;
+    return back.length > 0;
   }
 
   function apply(path, next) {
@@ -132,8 +154,11 @@ window.createDebugPoints = ({ changed, save }) => {
       old = texts.has(path) && split(texts.get(path)),
       taken = new Set();
     for (const p of [...live(path), ...points.filter((p) => p.path === path && p.lost)]) {
-      const same = !old && lines[p.line - 1]?.trim() === p.code;
-      const line = same ? p.line : old && !p.lost ? locate(old, lines, p.line) : nearest(lines, p.line, p.code);
+      const { ahead } = p;
+      if (ahead) Object.assign(p, ahead);
+      delete p.ahead;
+      const same = (!old || ahead) && lines[p.line - 1]?.trim() === p.code;
+      const line = same ? p.line : old && !p.lost && !ahead ? locate(old, lines, p.line) : nearest(lines, p.line, p.code);
       p.lost = !line || taken.has(line);
       if (!p.lost) p.line = line;
       taken.add(line);
@@ -143,6 +168,7 @@ window.createDebugPoints = ({ changed, save }) => {
 
   function known(path, text) {
     texts.set(path, text);
+    missing.delete(path);
     if (base && !base.has(path)) base.set(path, text);
     remember();
   }
@@ -154,7 +180,10 @@ window.createDebugPoints = ({ changed, save }) => {
     for (const p of live(m.path)) {
       if (rows.has(p)) continue;
       const line = locate(m.model.getLinesContent(), split(texts.get(m.path)), p.line);
+      // An unsaved edit does not remove a point that the server has.
+      const last = p.ahead || synced.get(p.id);
       if (line && ![...rows.values()].includes(line)) rows.set(p, line);
+      else if (last) rows.set(p, last.line);
     }
     return [...rows];
   }
@@ -164,21 +193,68 @@ window.createDebugPoints = ({ changed, save }) => {
     ...[...modules.values()].flatMap(stored),
   ];
 
-  function persist() {
+  function rows() {
     const saved = new Map([...modules.keys()].map((path) => [path, split(texts.get(path))]));
-    const rows = storedAll().map(([p, line]) => ({ path: p.path, line, condition: p.condition, enabled: p.enabled,
-      code: p.lost ? p.code : saved.get(p.path)?.[line - 1].trim() ?? p.code, base: p.base }));
-    const text = JSON.stringify(rows);
-    if (text === lastSaved) return;
-    lastSaved = text;
-    save(rows);
+    return new Map(storedAll().map(([p, line]) => [idOf(p), { id: p.id, path: p.path, line: p.ahead?.line ?? line,
+      condition: p.condition, enabled: p.enabled, base: p.base,
+      code: p.ahead?.code ?? (p.lost ? p.code : saved.get(p.path)?.[line - 1]?.trim() ?? p.code) }]));
+  }
+
+  /** What the server does not have yet: new points, changed fields and removed points. */
+  function changes() {
+    const next = rows(), result = [];
+    for (const id of synced.keys()) if (!next.has(id)) result.push({ id, remove: true });
+    for (const [id, row] of next) {
+      const old = synced.get(id);
+      const own = fields.filter((name) => differs(row, old, name));
+      if (!own.length) continue;
+      const change = old ? { id, ...Object.fromEntries(own.map((name) => [name, row[name] ?? null])) } : row;
+      // By the number of lines another page sees that it has an older text.
+      if (own.includes("line") && texts.has(row.path)) change.size = split(texts.get(row.path)).length;
+      result.push(change);
+    }
+    return result;
+  }
+
+  /** The name of the method around the point, or "" for the code of the module. */
+  function method({ path, line }) {
+    let source = modules.get(path)?.model;
+    if (!source) {
+      const text = texts.get(path);
+      source = closed.get(path);
+      if (source?.text !== text) {
+        const lines = split(text);
+        source = { text, getVersionId: () => 1, getLineCount: () => lines.length, getLineContent: (n) => lines[n - 1] };
+        closed.set(path, source);
+      }
+    }
+    const { routines, methods } = bslOutline(source);
+    const start = routines.findLast((r) => r.line <= line && line <= r.end)?.line;
+    return start ? methods.find((m) => m.line === start && m.kind !== "Область").name + "()" : "";
+  }
+
+  /** The user types in the header of a method: its points stay, but their list shows the name. */
+  function renamed(m) {
+    if (modules.get(m.path) !== m) return;
+    const names = live(m.path).map(method).join();
+    if (names === m.names) return;
+    m.names = names;
+    changed();
+  }
+
+  function persist() {
+    if (changes().length) save();
   }
 
   function attach({ path, model }) {
     const m = { path, model, savedId: model.getAlternativeVersionId(), ids: [], history: new Map() };
     settle(path, model.getValue());
     modules.set(path, m);
-    model.onDidChangeContent((event) => edited(m, event));
+    model.onDidChangeContent((event) => {
+      edited(m, event);
+      clearTimeout(m.timer);
+      m.timer = setTimeout(renamed, 300, m);
+    });
     model.onWillDispose(() => detach(m));
     track(m);
     if (!m.marked.length) return;
@@ -189,10 +265,11 @@ window.createDebugPoints = ({ changed, save }) => {
   function detach(m) {
     if (modules.get(m.path) !== m) return;
     const old = new Map(live(m.path).map((p) => [p, p.line]));
+    for (const p of live(m.path)) if (p.ahead) Object.assign(p, p.ahead, { lost: true });
     if (version(m) !== m.savedId) {
       const lines = split(texts.get(m.path));
       apply(m.path, new Map(stored(m)));
-      for (const p of live(m.path)) p.code = lines[p.line - 1].trim();
+      for (const p of live(m.path)) p.code = lines[p.line - 1]?.trim() ?? p.code;
     }
     modules.delete(m.path);
     if (!base && !points.some((p) => p.path === m.path)) texts.delete(m.path);
@@ -204,6 +281,7 @@ window.createDebugPoints = ({ changed, save }) => {
     const m = modules.get(t.path);
     if (m?.model !== t.model) return;
     m.savedId = version(m);
+    for (const p of points) if (p.path === m.path) delete p.ahead;
     known(m.path, text);
     persist();
   }
@@ -215,9 +293,20 @@ window.createDebugPoints = ({ changed, save }) => {
     persist();
   }
 
-  function remove(i) {
-    dropped.add(points[i]);
-    points.splice(i, 1);
+  function remove(p) {
+    dropped.add(p);
+    if (points.includes(p)) points.splice(points.indexOf(p), 1);
+  }
+
+  /** The user has changed a point that an agent has removed meanwhile. */
+  function restore(p) {
+    if (points.includes(p)) return;
+    dropped.delete(p);
+    const lines = modules.get(p.path)?.model.getLinesContent() || split(texts.get(p.path) ?? "");
+    const line = nearest(lines, p.line, p.code);
+    p.lost = !line || !free(p, line);
+    if (!p.lost) p.line = line;
+    points.push(p);
   }
 
   /** Files changed outside the editor. Open modules are reloaded by their tabs. */
@@ -228,15 +317,73 @@ window.createDebugPoints = ({ changed, save }) => {
       const doc = await api("document", path).catch(() => undefined);
       if (modules.has(path)) return;
       if (doc && !doc.missing) settle(path, doc.text);
-      else texts.delete(path); // The module is deleted or its project is offline.
+      else {
+        texts.delete(path); // The module is deleted or its project is offline.
+        missing.add(path);
+      }
     }));
     changed();
     persist();
   }
 
+  /** Put a point of the saved text on its line in the editor. The page may still have the text before the last save. */
+  function place(p, { line, code }, size) {
+    const text = texts.get(p.path);
+    Object.assign(p, { line, code, lost: false, ahead: { line, code } });
+    if (text === undefined) return;
+    const lines = split(text), model = modules.get(p.path)?.model;
+    const same = lines[line - 1]?.trim() === code && (size ?? lines.length) === lines.length;
+    if (same) delete p.ahead;
+    if (same && base?.has(p.path)) p.base ??= locate(lines, split(base.get(p.path)), line);
+    let at = same ? line : nearest(lines, line, code);
+    if (at && model) at = locate(lines, model.getLinesContent(), at);
+    p.lost = !at || !free(p, at);
+    if (!p.lost) p.line = at;
+  }
+
+  /** Replay the changes of all windows and agents in the order of the server.
+   * A field that this page has changed meanwhile stays: it goes to the server next and wins. */
+  function merge(edits, page) {
+    const own = rows(), found = new Map(storedAll().map(([p]) => [p.id, p])), unread = new Set();
+    for (const { id, by, point, size } of edits) {
+      const old = synced.get(id), row = own.get(id), p = found.get(id);
+      const kept = (name) => differs(row, old, name);
+      if (point) synced.set(id, point);
+      else synced.delete(id);
+      if (by === page) continue;
+      if (!p) {
+        if (!point || old) continue;
+        const added = { ...point };
+        place(added, point, size);
+        points.push(added);
+        found.set(id, added);
+        own.set(id, { ...point });
+        unread.add(point.path);
+      } else if (!point) {
+        if (kept("condition") || kept("enabled")) continue;
+        remove(p);
+        found.delete(id);
+        own.delete(id);
+      } else if (old) {
+        for (const name of ["condition", "enabled", "base"]) if (!kept(name)) p[name] = row[name] = point[name];
+        if (kept("line") || kept("code") || (row.line === point.line && row.code === point.code)) continue;
+        Object.assign(row, { line: point.line, code: point.code });
+        if (points.includes(p)) place(p, point, size);
+        unread.add(point.path);
+      }
+    }
+    if (edits.every(({ by }) => by === page)) {
+      persist(); // The user may have changed the points back while the answer was on its way.
+      return Promise.resolve();
+    }
+    update();
+    changed();
+    return sourcesChanged((path) => unread.has(path));
+  }
+
   function load(rows) {
     points.push(...rows);
-    lastSaved = JSON.stringify(rows);
+    for (const row of rows) synced.set(row.id, { ...row });
     return sourcesChanged(() => true);
   }
 
@@ -294,7 +441,7 @@ window.createDebugPoints = ({ changed, save }) => {
 
   /** What 1C receives. */
   const wire = () => points.filter((p) => available(p) && baseLine(p))
-    .map(({ path, base: line, condition, enabled }) => ({ path, line, condition, enabled }));
+    .map((p) => ({ id: idOf(p), path: p.path, line: p.base, condition: p.condition, enabled: p.enabled }));
 
   /** The editor line for a line reported by 1C. */
   function shown({ path, line }) {
@@ -304,6 +451,6 @@ window.createDebugPoints = ({ changed, save }) => {
     return locate(split(text), model.getLinesContent(), line) || Math.min(line, model.getLineCount());
   }
 
-  return { points, available, attach, saved, update, remove, sourcesChanged, load, begin, resume, end, baseLine, wire,
+  return { points, available, missing: (p) => missing.has(p.path), method, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
     shown, texts: () => new Map(texts) };
 };
