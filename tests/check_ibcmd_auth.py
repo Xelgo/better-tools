@@ -188,11 +188,11 @@ def server_login(ws, root):
         time.sleep(0.02)
     assert not any(path.exists() for path in paths)
     assert secret not in client_auth.redact(restored, "Ошибка " + secret)
-    with patch("client_auth.ctypes.windll.advapi32.EncryptFileW", return_value=0), patch("subprocess.Popen") as spawn:
+    with patch("client_auth.encryption_error", return_value="[WinError 6002]"), patch("subprocess.Popen") as spawn:
         try:
             project_setup.export(root, restored, root / "export")
         except ValueError as exc:
-            assert "EFS" in str(exc) and secret not in str(exc)
+            assert "EFS" in str(exc) and "6002" in str(exc) and secret not in str(exc)
         else:
             raise AssertionError("Launch without EFS")
         spawn.assert_not_called()
