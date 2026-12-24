@@ -1,4 +1,4 @@
-"""Packages for Linux and macOS: links, runtime, application bundle and the search for Python. No Electron is started."""
+"""Packages: links, runtime, application bundle, program information, search for Python. No Electron is started."""
 from hashlib import sha256
 from io import BytesIO
 import errno
@@ -22,7 +22,9 @@ sys.path[:0] = [str(BASE / "packaging"), str(BASE / "starter")]
 import build
 import electron
 import macos
+import native
 import packages
+import windows
 
 POSIX = unittest.skipIf(os.name == "nt", "Windows packages have no links")
 IDE = BASE / "ZCode/packages/desktop/one-c"
@@ -264,6 +266,34 @@ class Bundle(Folder):
             offset += length
         self.assertEqual(sizes, {b"ic11": 32, b"ic12": 64, b"ic07": 128, b"ic08": 256, b"ic13": 256,
                                  b"ic09": 512, b"ic14": 512})
+
+
+class Programs(Folder):
+    def test_no_local_folders(self):
+        target = self.root / "Цель сборки"
+        cargo = self.root / "cargo home"
+        cases = {
+            "own": ({}, []),
+            "plain": ({"RUSTFLAGS": "-Cdebuginfo=0  -Copt-level=1"}, ["-Cdebuginfo=0", "-Copt-level=1"]),
+            "encoded": ({"RUSTFLAGS": "-Cunused", "CARGO_ENCODED_RUSTFLAGS": "-Ca=b c"}, ["-Ca=b c"]),
+        }
+        for name, (given, first) in cases.items():
+            with self.subTest(name):
+                env = dict(given, CARGO_HOME=str(cargo))
+                native.set_flags(env, target, "-Clast")
+                self.assertEqual(env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f"), [
+                    *first, f"--remap-path-prefix={cargo}=cargo", f"--remap-path-prefix={BASE}=better-tools",
+                    f"--remap-path-prefix={target}=target", "-Clast"])
+
+    def test_windows_information(self):
+        file = self.root / "Папка/Better Tools IDE.exe"
+        with patch.object(windows.subprocess, "run") as run:
+            windows.describe(file, "1.2.3")
+        (_, name, *options), = run.call_args.args
+        self.assertEqual((name, run.call_args.kwargs), (file.name, dict(cwd=file.parent, check=True)))
+        for text in ("CompanyName Better Tools", f"OriginalFilename {file.name}", "--set-file-version 1.2.3",
+                     "--set-product-version 1.2.3"):
+            self.assertIn(text, " ".join(options))
 
 
 class Releases(Folder):

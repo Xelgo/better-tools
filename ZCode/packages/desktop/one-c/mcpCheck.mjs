@@ -14,7 +14,7 @@ const MESSAGES = {
     "Модуль открыт в редакторе с другим текстом: есть несохранённые правки или вкладка ещё не обновилась. Модуль не проверен. Повторите вызов через несколько секунд или попросите сохранить правки.",
 };
 
-async function findProject(api, projectName) {
+export async function findProject(api, projectName) {
   const { projects } = await api("workspace");
   const named = projects.filter((p) => p.label === projectName);
   const owner = named.find((p) => p.id === "main") ?? named[0];

@@ -161,7 +161,9 @@ OBJECTS = {
     "standard name in a table": ("Document.Заказ", DOCUMENT, "</ChildObjects></TabularSection>", item("Attribute", "НомерСтроки") + "</ChildObjects></TabularSection>", "error", "reserved-name", "Attribute.НомерСтроки"),
     "reference as a name in a table": ("Document.Заказ", DOCUMENT, "</ChildObjects></TabularSection>", item("Attribute", "Ссылка") + "</ChildObjects></TabularSection>", "error", "reserved-name", "Attribute.Ссылка"),
     "bad UUID": ("Document.Заказ", DOCUMENT, uid("AttributeКомментарий"), "1", "error", "uuid", "Attribute.Комментарий"),
-    "repeated UUID": ("Document.Заказ", DOCUMENT, uid("AttributeКомментарий"), uid("DocumentЗаказ"), "error", "duplicate-uuid", "Attribute.Комментарий"),
+    "UUID of the owner": ("Document.Заказ", DOCUMENT, uid("AttributeКомментарий"), uid("DocumentЗаказ"), "warning", "duplicate-uuid", "Attribute.Комментарий"),
+    "repeated UUID": ("Document.Заказ", DOCUMENT, uid("AttributeКомментарий"), uid("TabularSectionСтроки"), "error", "duplicate-uuid", "TabularSection.Строки"),
+    "UUID of the owner of another kind": ("Document.Заказ", DOCUMENT, uid("TabularSectionСтроки"), uid("DocumentЗаказ"), "error", "duplicate-uuid", "TabularSection.Строки"),
     "repeated type identifier": ("Catalog.Товары", CATALOG, uid("value"), uid("type"), "error", "duplicate-uuid", "ValueId"),
     "UUID of another object": ("Catalog.Товары", "Catalogs/Склады.xml", uid("CatalogСклады"), uid("CatalogТовары"), "error", "duplicate-uuid", "Catalog.Товары"),
     "type identifier of another object": ("Catalog.Товары", "Catalogs/Склады.xml", "<Properties>",
@@ -192,18 +194,18 @@ OBJECTS = {
     "job without a module": ("ScheduledJob.Загрузка", JOB, "Обмен.Загрузить", "Нет.Загрузить", "error", "reference", "ScheduledJob.Загрузка"),
     "address of a method": ("ScheduledJob.Загрузка", JOB, "CommonModule.Обмен", "Обмен", "error", "handler", "ScheduledJob.Загрузка"),
     "method without export": ("ScheduledJob.Загрузка", COMMON, "Загрузить() Экспорт", "Загрузить()", "error", "handler", "ScheduledJob.Загрузка"),
-    "unknown event": ("EventSubscription.Запись", SUBSCRIPTION, "BeforeWrite", "BeforeWriting", "warning", "event", "EventSubscription.Запись"),
+    "unknown event": ("EventSubscription.Запись", SUBSCRIPTION, "BeforeWrite", "BeforeWriting", "error", "event", "EventSubscription.Запись"),
     "handler of a service": ("HTTPService.Сервис", SERVICE, ">ПолучитьЗаказы<", ">Нет<", "error", "handler", "Method.Получить"),
 }
 FORMS = {
     "broken XML": (FORM, "</Attributes>", "", "error", "xml", ""),
     "other root": (FORM, "Form", "Table", "error", "structure", ""),
     "version": (FORM, ' version="2.20"', "", "error", "structure", "Form"),
-    "repeated item id": (FORM, 'name="Организация" id="6"', 'name="Организация" id="3"', "error", "duplicate-id", 'InputField "Организация"'),
-    "id of a companion": (FORM, 'name="Текущий" id="15"', 'name="Текущий" id="4"', "error", "duplicate-id", 'InputField "Текущий"'),
+    "repeated item id": (FORM, 'name="Организация" id="6"', 'name="Организация" id="3"', "warning", "duplicate-id", 'InputField "Организация"'),
+    "id of a companion": (FORM, 'name="Текущий" id="15"', 'name="Текущий" id="4"', "warning", "duplicate-id", 'InputField "Текущий"'),
     "no id": (FORM, 'name="Текущий" id="15"', 'name="Текущий"', "error", "id", 'InputField "Текущий"'),
     "id is not a number": (FORM, 'name="Текущий" id="15"', 'name="Текущий" id="x"', "error", "id", 'InputField "Текущий"'),
-    "repeated item name": (FORM, 'name="Текущий"', 'name="номер"', "error", "duplicate-name", 'InputField "номер"'),
+    "repeated item name": (FORM, 'name="Текущий"', 'name="номер"', "warning", "duplicate-name", 'InputField "номер"'),
     "bad item name": (FORM, 'name="Текущий"', 'name="1 поле"', "error", "name", 'InputField "1 поле"'),
     "no item name": (FORM, 'name="Текущий" ', "", "error", "name", "InputField"),
     "repeated attribute name": (FORM, 'name="Флаг"', 'name="Итоги"', "error", "duplicate-name", 'Attribute "Итоги"'),
@@ -214,11 +216,11 @@ FORMS = {
                             "error", "main-attribute", 'Attribute "Флаг"'),
     "path to a missing attribute": (FORM, ">Объект.Number<", ">Документ.Number<", "error", "data-path", 'InputField "Номер"'),
     "path to a missing table": (FORM, "Items.Строки.CurrentData", "Items.Нет.CurrentData", "error", "data-path", 'InputField "Текущий"'),
-    "path through a table": (FORM, "CurrentData.Товар", "CurrentData.Нет", "warning", "data-path", 'InputField "Текущий"'),
+    "path through a table": (FORM, "CurrentData.Товар", "CurrentData.Нет", "error", "data-path", 'InputField "Текущий"'),
     "unusual path through a table": (FORM, "CurrentData.Товар", "Selected.Товар", "warning", "data-path", 'InputField "Текущий"'),
-    "path to a missing field": (FORM, ">Объект.Number<", ">Объект.Нет<", "warning", "data-path", 'InputField "Номер"'),
-    "path to a missing table column": (FORM, ">Объект.Строки.Товар<", ">Объект.Строки.Нет<", "warning", "data-path", 'InputField "СтрокиТовар"'),
-    "path to a missing total": (FORM, "TotalКоличество", "TotalНет", "warning", "data-path", "FooterDataPath"),
+    "path to a missing field": (FORM, ">Объект.Number<", ">Объект.Нет<", "error", "data-path", 'InputField "Номер"'),
+    "path to a missing table column": (FORM, ">Объект.Строки.Товар<", ">Объект.Строки.Нет<", "error", "data-path", 'InputField "СтрокиТовар"'),
+    "path to a missing total": (FORM, "TotalКоличество", "TotalНет", "error", "data-path", "FooterDataPath"),
     "path to a missing value table column": (FORM, ">Итоги.Сумма<", ">Итоги.Нет<", "warning", "data-path", 'InputField "ИтогиСумма"'),
     "path to a deleted attribute": (FORM, ">Объект.Number<", ">1/-3<", "warning", "data-path", 'InputField "Номер"'),
     "type of a missing object": (FORM, "CatalogRef.Склады", "CatalogRef.Нет", "error", "reference", 'Parameter "Склад"'),
@@ -344,6 +346,48 @@ class ObjectCheck(unittest.TestCase):
         for signature in ("()", "(Источник)", "(Источник, Отказ, Замещение, Режим)"):
             write(self.root, COMMON, self.files[COMMON].replace("(Источник, Отказ)", signature))
             self.assertEqual(self.check("EventSubscription.Запись")["findings"], [], signature)
+
+    def test_two_attributes_with_the_uuid_of_their_owner(self):
+        content = self.files[DOCUMENT]
+        for name in ("Товар", "Количество"):
+            content = content.replace(uid("Attribute" + name), uid("TabularSectionСтроки"))
+        write(self.root, DOCUMENT, content)
+        self.assertEqual([(f["severity"], f["element"].rsplit(".")[-1]) for f in self.check("Document.Заказ")["findings"]],
+                         [("error", "Количество"), ("warning", "Товар")])
+
+    def paths(self, fqn="Document.Заказ.Form.Карточка", dump=None):
+        return [(f["severity"], f["message"].split('"')[1]) for f in self.check(fqn, dump)["findings"]
+                if f["code"] == "data-path"]
+
+    def test_fields_that_are_not_all_known(self):
+        """A dynamic list, an external source and a type that is not resolved say nothing about their fields."""
+        for kind in ("cfg:DynamicList", "cfg:ExternalDataSourceTableObject.Склад.Товары", "cfg:DefinedType.Владелец",
+                     "cfg:AccumulationRegisterRecordSet.Учет"):
+            with self.subTest(kind):
+                write(self.root, FORM, self.files[FORM].replace("cfg:DocumentObject.Заказ", kind))
+                self.assertEqual(self.paths(), [])
+
+    def test_fields_in_an_extension(self):
+        """Without the main configuration a missing field is a warning, with it the fields of both are known."""
+        base = self.root.parent / "base"
+        for path, content in self.files.items():
+            write(base, path, content)
+        purpose = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
+        write(self.root, "Configuration.xml", self.files["Configuration.xml"].replace(
+            "<Name>Пример</Name>", "<Name>Пример</Name>" + purpose))
+        write(self.root, DOCUMENT, described("Document", "Заказ", "<ObjectBelonging>Adopted</ObjectBelonging>",
+                                             "<Form>Карточка</Form>"))
+        # Fields of the main configuration are used by the form as they are. "Нет" is in neither.
+        write(self.root, FORM, self.files[FORM].replace(">Объект.Number<", ">Объект.Комментарий<")
+              .replace(">Объект.Организация<", ">Объект.Нет<"))
+        self.assertIn(("warning", "Объект.Нет"), self.paths())
+        self.assertNotIn("error", [severity for severity, _ in self.paths()])
+        dump = app.Dump(self.root)
+        dump.base_dump = app.Dump(base)
+        self.assertEqual(self.paths(dump=dump), [("error", "Объект.Нет")])
+        # The object is borrowed, but the main configuration does not have it.
+        write(base, "Configuration.xml", self.files["Configuration.xml"].replace("<Document>Заказ</Document>", ""))
+        self.assertNotIn("error", [severity for severity, _ in self.paths(dump=dump)])
 
     def test_type_with_the_identifier_of_its_object(self):
         write(self.root, CATALOG, self.files[CATALOG].replace(uid("type"), uid("CatalogТовары").upper()))
@@ -507,8 +551,8 @@ class ObjectCheck(unittest.TestCase):
         dump = app.Dump(folder, external="Заказ.xml")
         result = self.check("ExternalDataProcessor.Заказ", dump)
         # There are no common attributes without a configuration, and its objects are unknown.
-        self.assertEqual([(f["code"], f["element"].rsplit(": ")[-1]) for f in result["findings"]],
-                         [("data-path", 'InputField "Организация", DataPath')])
+        self.assertEqual([(f["severity"], f["code"], f["element"].rsplit(": ")[-1]) for f in result["findings"]],
+                         [("error", "data-path", 'InputField "Организация", DataPath')])
         self.assertEqual(result["project"], "external")
         with self.assertRaisesRegex(ValueError, "ExternalDataProcessor.Заказ"):
             self.check("ExternalReport.Заказ", dump)

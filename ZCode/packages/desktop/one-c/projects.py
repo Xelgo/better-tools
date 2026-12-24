@@ -770,8 +770,9 @@ class Workspace:
         return self.progress(self.platform)
 
     def publish_import(self, state, activity, imported, base, generations):
-        # 同步快照按源库地址和扩展名存储，单独导入扩展时不能使用所属项目的默认库。
-        targets = dict(base=base, updates=[p["id"] for p in imported])
+        # 单独导入扩展时不能使用所属项目的默认库。
+        # Снимок относится к новому проекту и ещё не принадлежит приложению: привязки может и не быть.
+        targets = dict(id="", base=base, updates=[p["id"] for p in imported])
         snapshot = Update(self, targets, imported, {"command": "update"})
         for name, project in snapshot.projects.items():
             activity.done += 1
