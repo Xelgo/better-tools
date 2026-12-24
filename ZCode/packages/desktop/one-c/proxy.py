@@ -193,6 +193,16 @@ class HttpsRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def find_curl():
+    # Another curl earlier in PATH may not know the certificates that a company adds to Windows.
+    return shutil.which(os.path.expandvars(r"%SystemRoot%\System32\curl.exe")) or shutil.which("curl")
+
+
+def has_ntlm(program):
+    """curl 8.20 and newer, also the one of Windows, comes without NTLM."""
+    return b"NTLM" in subprocess.run([program, "--version"], capture_output=True, creationflags=HIDDEN).stdout
+
+
 def offered(address, host, timeout):
     """The ways to sign in that an HTTP proxy names. The question goes without a login."""
     parts = urlsplit(address)
@@ -223,8 +233,7 @@ def urlopen(request, timeout, form=None):
         address = f"{TYPES[settings['type']]}://{settings['host']}:{settings['port']}"
         if settings["login"]:
             credentials = f"{settings['login']}:{saved_password(settings) if password is None else password}"
-    # Another curl earlier in PATH may not know the certificates that a company adds to Windows.
-    program = shutil.which(os.path.expandvars(r"%SystemRoot%\System32\curl.exe")) or shutil.which("curl")
+    program = find_curl()
     if not address or not program and settings["mode"] == "system":
         # Even when this address needs no proxy, a redirect may lead to one that does.
         handler = ProxyHandler({} if settings["mode"] == "none" else None)
@@ -243,9 +252,13 @@ def urlopen(request, timeout, form=None):
                     return Curl(program, request, timeout, address, direct, credentials, "proxy-" + way)
                 except ProxyError:
                     pass
-        if login and not login.isascii() and "ntlm" in ways and not ways & {"digest", "basic"}:
-            raise SignInError("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские буквы, "
-                              "цифры и знаки.") from None
+        if "ntlm" in ways and not ways & {"digest", "basic"}:
+            if not has_ntlm(program):
+                raise SignInError("Прокси не принял вход. Способ NTLM программа curl на этом компьютере "
+                                  "не поддерживает.") from None
+            if login and not login.isascii():
+                raise SignInError("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские "
+                                  "буквы, цифры и знаки.") from None
         raise
 
 

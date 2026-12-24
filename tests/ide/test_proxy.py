@@ -241,17 +241,25 @@ class Proxies(unittest.TestCase):
 
     def test_ntlm(self):
         server = self.proxy(auth="ntlm")
+        with patch.object(proxy, "has_ntlm", return_value=False), self.assertRaisesRegex(proxy.SignInError, "не поддерживает"):
+            proxy.test(self.form(server, login="юзер", password=PASSWORD))
+        server.users.clear()
+        if not proxy.has_ntlm(proxy.find_curl()):
+            with self.assertRaisesRegex(proxy.SignInError, "не поддерживает"):
+                proxy.test(self.form(server, login=LOGIN, password=PASSWORD))
+            return
         proxy.test(self.form(server, login=LOGIN, password=PASSWORD))
         self.assertEqual(server.users, ["user"])
         if os.name == "nt":
             proxy.test(self.form(server))
             self.assertEqual(server.users[-1].lower(), os.environ["USERNAME"].lower())
-            self.assertRegex(self.processes[-1][0][0], r"(?i)\\system32\\curl\.exe$")
         with self.assertRaisesRegex(proxy.SignInError, "латинские"):
             proxy.test(self.form(server, login="юзер", password=PASSWORD))
 
     def test_negotiate_is_not_the_only_way(self):
         for way, login in (("ntlm", (LOGIN, PASSWORD)), ("digest", ("user", "secret")), ("basic", (LOGIN, PASSWORD))):
+            if way == "ntlm" and not proxy.has_ntlm(proxy.find_curl()):
+                continue
             with self.subTest(way):
                 server = self.proxy(auth="negotiate " + way)
                 proxy.test(self.form(server, login=login[0], password=login[1]))
@@ -362,6 +370,8 @@ class Proxies(unittest.TestCase):
 
     def test_system_address(self):
         windows = os.name == "nt"
+        if windows:
+            self.assertRegex(proxy.find_curl(), r"(?i)\\system32\\curl\.exe$")
         socks = "socks4a://proxy:1" if windows else "socks5h://proxy:1"
         for name, value, expected in (
                 ("https_proxy", "http://a:b@proxy:1", "http://a:b@proxy:1"), ("https_proxy", "proxy:1", "http://proxy:1"),
