@@ -83,6 +83,7 @@ window.queryBatch = (() => {
         let table = live.get(key);
         if (!table && gone.has(key)) {
           block.notes.push("Таблица " + name + " уже уничтожена в запросе " + (gone.get(key) + 1) + ".");
+          order.push([gone.get(key), index]);
           return null;
         }
         // Only the code of the module knows what a name with a substitution means.
@@ -361,7 +362,7 @@ window.queryBatch = (() => {
       main.append(
         el("small", "", index + 1 + " · " + kinds[kind]),
         el("b", "", name || "Запрос " + (index + 1)),
-        el("span", "", tables.filter((t) => !temporary(t)).join(", ")),
+        el("span", "", tables.join(", ")),
       );
       const facts = [notes.length && "Ошибка", !tree && "Только текст", unions && "объединение: " + (unions + 1), nested && "вложенных: " + nested];
       foot.append(el("small", "", facts.filter(Boolean).join(" · ")));

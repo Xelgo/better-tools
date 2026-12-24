@@ -54,7 +54,7 @@ PLAN = """text => {
   const at = key => spots.get(key), far = lines.filter(l => at(l.to).row !== at(l.from).row + 1);
   const crossings = lines.filter((a, i) => lines.some((b, j) => j < i && at(a.from).row === at(b.from).row
     && (at(a.from).x - at(b.from).x) * (at(a.to).x - at(b.to).x) < 0));
-  return {time, overlaps: overlaps.length, far: far.length, crossings: crossings.length, blocks: all.filter(([key]) => !key.includes(':')).length};
+  return {time, overlaps: overlaps.length, far: far.length, crossings: crossings.length, blocks: all.filter(([key]) => !key.includes(':')).length, rows: all.filter(([key]) => !key.includes(':')).sort(([a], [b]) => a - b).map(([, p]) => p.row)};
 }"""
 
 
@@ -99,6 +99,10 @@ class QueryBatch(Browser):
                 self.assertLess(plan["time"], 2000)
                 if crossings is not None:
                     self.assertEqual(plan["crossings"], crossings)
+
+    def test_rows_follow_the_life_of_a_table(self):
+        # The query after the destroyed table and the next table of the same name stand below it.
+        self.assertEqual(self.model().evaluate(PLAN, ";".join([A, READ, DROP, READ, A]))["rows"], [0, 1, 2, 3, 3])
 
     def test_field_sources(self):
         text = """ВЫБРАТЬ В.Имя КАК Название, К.Полка.Код, 1 + К.Год КАК Год, "нет" ИЗ Справочник.Книги КАК К
