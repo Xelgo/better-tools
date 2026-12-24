@@ -203,8 +203,10 @@ class IncomingSupport(unittest.TestCase):
                 self.assertLessEqual(paths, {row["file"] for row in self.compare(database).rows})
             owners = [(call.args[0].root, call.args[1].rpartition("/Ext/")[0])
                       for call in calls.call_args_list if "/Ext/" in call.args[1]]
-            self.assertIn((self.remote, "Catalogs/NewCatalog"), owners)
+            self.assertIn((self.local, "Catalogs/Items"), owners)
             self.assertEqual(len(owners), len(set(owners)))
+            # A new description is already in memory when its files are compared.
+            self.assertFalse([folder for _, folder in owners if "NewCatalog" in folder])
 
     def test_unreadable_rules_close_everything(self):
         paths = self.add_object("Catalog", "Catalogs", ["ObjectModule"], "66666666-6666-6666-6666-666666666666")

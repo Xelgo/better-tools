@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
-from metadata import Dump, GENERAL, LABELS, Support
+from metadata import Dump, GENERAL, LABELS, Support, xml
 from storage import checked, project_data
 
 RULES = "Ext/ParentConfigurations.bin"
@@ -73,6 +73,23 @@ class ComparedDump(Dump):
     def __init__(self, root):
         super().__init__(root)
         self.owners = {}
+        self.found = {}
+
+    def has(self, descriptor):
+        if descriptor not in self.found:
+            self.found[descriptor] = self.path(descriptor).exists()
+        return self.found[descriptor]
+
+    def learn(self, rel, raw):
+        """The compared description itself names the owners of the files that follow it."""
+        try:
+            obj = xml(raw)[0]
+        except (ET.ParseError, IndexError):
+            return ""
+        uid = self.owners[rel[:-4]] = obj.get("uuid", "").lower()
+        for command in obj.findall("ChildObjects/Command"):
+            self.owners[f"{rel[:-4]}/Commands/{command.findtext('Properties/Name', '')}"] = command.get("uuid", "").lower()
+        return uid
 
     def owner_id(self, rel, raw=None):
         folder, inside, _ = rel.rpartition("/Ext/")
