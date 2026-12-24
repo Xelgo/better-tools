@@ -14,6 +14,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -24,6 +25,7 @@ from starter import packages
 from test_starter_downloads import archive
 import bsl_install
 import proxy
+from storage import prepare_private_dir, runtime, workspace_scope
 
 LOGIN, PASSWORD = "TEST\\user", 'p"a\\s s#п:1'
 API = "https://api.github.com/"
@@ -259,6 +261,7 @@ class Proxies(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             proxy.urlopen(API + "limit", 20)
         self.assertEqual((error.exception.code, error.exception.headers["X-RateLimit-Remaining"]), (403, "0"))
+        error.exception.close()
         with self.assertRaisesRegex(ValueError, "лимит"):
             packages.github("limit")
 
@@ -288,7 +291,10 @@ class Proxies(unittest.TestCase):
         proxy.session = PASSWORD
         with patch.object(bsl_install, "current_asset", return_value=asset), \
                 patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", LOCALAPPDATA=str(self.root / "empty")):
-            installer = bsl_install.AnalyzerInstall(self.root / "runtime")
+            folder = runtime(self.root)
+            prepare_private_dir(folder)
+            self.enterContext(workspace_scope(SimpleNamespace(runtime=folder)))
+            installer = bsl_install.AnalyzerInstall(folder)
             for body, message in ((data[:-1] + b"?", "SHA-256"), (data + b"?", "превышает"), (data[:-1], "не полностью")):
                 GitHub.answers[path] = (200, {}, body)
                 with self.subTest(message), self.assertRaisesRegex(ValueError, message):

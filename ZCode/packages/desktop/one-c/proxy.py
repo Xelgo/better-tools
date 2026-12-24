@@ -266,10 +266,12 @@ class Curl:
 
 def failure(code, errors):
     """The text of curl may contain an address, so show only the code."""
-    socks = "SOCKS" in errors or code == 97
-    if re.search("(response|code) 407", errors) or code in (7, 97) and re.search("rejected|authentication", errors, re.I):
+    refused = re.search("(?:response|code) ([0-9]{3})", errors)
+    # Some versions of curl also use code 7 when the proxy has answered.
+    answered = refused or "SOCKS" in errors
+    if refused and refused[1] == "407" or code in (7, 97) and re.search("rejected|authentication", errors, re.I):
         return SignInError("Прокси требует вход. Проверьте логин и пароль в настройках прокси.")
-    if code == 5 or code == 7 and not socks:
+    if code == 5 or code == 7 and not answered:
         return ProxyError("Прокси недоступен. Проверьте адрес и порт.")
     if code == 28:
         return ProxyError("Прокси не ответил вовремя. Проверьте адрес и порт или повторите попытку.")
