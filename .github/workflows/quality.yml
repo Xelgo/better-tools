@@ -76,8 +76,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-15 }
-          - { name: Windows, os: windows-2025 }
+          # One system runs the oldest Python that users may have.
+          - { name: macOS, os: macos-15, python: "3.14" }
+          - { name: Windows, os: windows-2025, python: "3.11" }
     # A branch with a pull request would otherwise wait for two scarce macOS machines.
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
@@ -96,7 +97,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.14.0"
