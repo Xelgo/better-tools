@@ -349,13 +349,21 @@ def added_object_files(names, local, incoming):
     return owners
 
 
+def descriptor_path(rel):
+    """The descriptor that an Ext file belongs to. A command is described inside its object."""
+    base = rel.rpartition("/Ext/")[0]
+    if not base:
+        return CONFIG if rel.startswith("Ext/") else rel
+    path = Path(base)
+    return (path.parent.parent if path.parent.name == "Commands" else path).as_posix() + ".xml"
+
+
 def writable(dump, source, rel, left, right, rules):
     """Files of an object or a command that the project does not have yet follow the incoming descriptor."""
     if left is None and (base := rel.rpartition("/Ext/")[0]):
-        path = Path(base)
-        command = path.parent.name == "Commands"
-        owner = (path.parent.parent if command else path).as_posix() + ".xml"
-        # A command is described inside its object, so a new one also needs a writable object in the project.
+        command = Path(base).parent.name == "Commands"
+        owner = descriptor_path(rel)
+        # A new command also needs a writable object in the project.
         if not dump.path(owner).exists() or (
                 command and not dump.owner_id(rel) and dump.permission(owner, support=rules)[0]):
             uid = source.owner_id(rel)
@@ -513,23 +521,29 @@ class Comparison:
                 if support.modes and support.rewrite(support.modes) == right:
                     continue
                 path = [project["label"], "Настройки поставки"]
-            locked = rules.locked or bool(rules.error) or rel.lower() == RULES.lower()
             is_xml = rel.lower().endswith(".xml")
             is_bsl = rel.lower().endswith(".bsl")
-            if not (is_xml or is_bsl):
-                locked = True
-            owner = owners.get(rel)
-            invalid_owner = owner == rel and not valid_added_owner(rel, right)
-            if invalid_owner:
-                locked = True
-            if rules.rules and (is_xml or is_bsl):
-                # 新对象的描述文件尚未写入本地，已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
-                locked |= not writable(dump, source, rel, left, right, rules)
-                if is_xml and (left is None or right is None):
-                    locked |= has_lock(ET.fromstring(left or right), rules)
+            # Pictures, help, templates and packages are opaque: any file inside Ext is taken byte for byte.
+            resource = not (is_xml or is_bsl) and rel.lower() != RULES.lower() and "Ext" in rel.split("/")[:-1]
             kind = "add" if left is None else "remove" if right is None else "edit"
-            resource = (rel.lower() != RULES.lower() and "Ext" in rel.split("/") and accepted(rel)
-                        and rel.lower().endswith((".bin", ".mxl", ".png", ".jpg", ".gif", ".bmp", ".html")))
+            invalid_owner = owners.get(rel) == rel and not valid_added_owner(rel, right)
+            reason = ""
+            if rel.lower() == RULES.lower():
+                reason = ("Смена поставки или общих настроек требует отдельной проверки. "
+                          "Правила других объектов останутся без изменений."
+                          if support else "Настройки поставки нельзя перенести из этого источника.")
+            elif not (is_xml or is_bsl or resource):
+                reason = "Файл лежит вне папки Ext, IDE не знает, к чему он относится."
+            elif rules.error:
+                reason = "Не удалось прочитать правила поддержки проекта."
+            elif rules.locked:
+                reason = "Изменение конфигурации запрещено правилами поддержки."
+            elif invalid_owner:
+                reason = "В описании нового объекта неверный вид, имя или идентификатор."
+            # 新对象的描述文件尚未写入本地，已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
+            elif rules.rules and (not writable(dump, source, rel, left, right, rules)
+                                  or is_xml and kind != "edit" and has_lock(ET.fromstring(left or right), rules)):
+                reason = "Объект закрыт правилами поддержки или его описание не найдено."
             modes = support.file(rel, left, right) if support and (is_xml or is_bsl or resource) else None
             exact = bool(modes and (modes.exact or resource) and not invalid_owner)
             if is_xml and kind == "edit" and not exact:
@@ -542,7 +556,7 @@ class Comparison:
                     exact = any(item[-1] for item in items) and has_lock(ET.fromstring(left), rules)
             if exact or not is_xml or kind != "edit":
                 if exact:
-                    locked = False
+                    reason = ""
 
                 def value(raw):
                     return "—" if raw is None else f"{len(raw):,} Б".replace(",", " ")
@@ -560,7 +574,7 @@ class Comparison:
             for trail, pos, a, b, protected in items:
                 if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
                     trail = ["Описание"]
-                change = Change(key, rel, pos, *hashes, bool(locked or protected), exact=exact)
+                change = Change(key, rel, pos, *hashes, bool(reason or protected), exact=exact)
                 full = path + trail
                 index = len(self.changes)
                 if isinstance(pos, tuple):
@@ -572,8 +586,19 @@ class Comparison:
                     target = pos[1] if rel == CONFIG else rel[:-4] + "/" + pos[1]
                     if target in owners:
                         groups[target].append(index)
-                elif owner:
-                    groups[owner].append(index)
+                elif kind != "edit":
+                    # An object that is new or removed as a whole never moves without some of its files.
+                    descriptor = descriptor_path(rel)
+                    if descriptor in (incoming if left is None else local) and descriptor not in (
+                            local if left is None else incoming):
+                        groups[descriptor].append(index)
+                if "Ext" in rel.split("/"):
+                    # Picture.xml names the file in Picture/, Help.xml the pages in Help/, Form.xml its pictures.
+                    folder = re.match(r"(?:.*/)?Ext/[^/]+(?=/)", rel) if resource and kind != "edit" else None
+                    if folder:
+                        groups[folder[0] + ".xml"].append(index)
+                    elif is_xml:
+                        groups[rel].append(index)
                 if rel == CONFIG and replace_identity and trail == ["Состав и порядок"]:
                     before, after = (set(references(xml(raw)[0].find("ChildObjects"))) for raw in (left, right))
                     for member in before ^ after:
@@ -599,9 +624,8 @@ class Comparison:
                         origin=origin,
                         modes=modes.labels if modes else None,
                         exact=exact,
-                        reason=("Смена поставки или общих настроек требует отдельной проверки. "
-                                "Правила других объектов останутся без изменений."
-                                if support and rel == RULES else ""),
+                        reason=reason or ("Изменение закрыто правилами поддержки или описание принадлежит "
+                                          "другому объекту." if protected else ""),
                     )
                 )
                 self.changes.append(change)
@@ -679,7 +703,7 @@ class Comparison:
         for i in selected:
             c = self.changes[i]
             if c.locked:
-                raise ValueError("Изменение недоступно · " + c.rel)
+                raise ValueError(f"Изменение недоступно · {c.rel} · {self.rows[i]['reason']}")
             if not selected.issuperset(self.rows[i].get("linked", ())):
                 raise ValueError("Выберите все связанные изменения · " + c.rel)
             groups[c.project, c.rel].append(c)
@@ -708,12 +732,14 @@ class Comparison:
                 raise ValueError(pictures)
             for item in sorted(required):
                 target = safe_file(dump.root, item)
+                if target in writes:
+                    continue
                 if item not in pictures:
                     if not target.is_file():
                         raise ValueError(STALE)
                     continue
                 expected = pictures[item]
-                if target.exists() or target in writes:
+                if target.exists():
                     raise ValueError(STALE)
                 safe_file(other, item)
                 payload = read(other, item)
@@ -890,8 +916,9 @@ def validate_structure(root, writes):
                 owners[parent] = refs(parent, owner)
             if (path in owners[parent]) != (new is not None):
                 raise ValueError("Выберите также изменение состава · " + parent.name)
-            if new is None and any(exists(p) for p in path.with_suffix("").rglob("*") if p.is_file()):
-                raise ValueError("Остались файлы объекта · " + path.name)
+            rest = path.with_suffix("").rglob("*") if new is None else ()
+            if left := next((p for p in rest if p.is_file() and exists(p)), None):
+                raise ValueError(f"Остались файлы объекта · {path.name} · {left.relative_to(root).as_posix()}")
 
 
 def commit(writes, token, activity=None, update_identities=None, identities=None):

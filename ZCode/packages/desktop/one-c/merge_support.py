@@ -146,7 +146,10 @@ def link_choices(changes, rows, groups):
             members.add(i)
             pending.update(neighbors.pop(i) - members)
         linked = sorted(members)
-        locked = any(changes[i].locked for i in linked)
+        cause = next((rows[i] for i in linked if changes[i].locked), None)
+        locked = cause is not None
         for i in linked:
+            if locked and not changes[i].locked:
+                rows[i]["reason"] = f"Переносится только вместе с закрытым файлом {cause['file']}. {cause['reason']}"
             changes[i].locked = locked
             rows[i].update(locked=locked, linked=linked)
