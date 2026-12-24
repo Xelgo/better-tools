@@ -147,7 +147,7 @@ class Scenario:
         root, other = self.folder / "Ссылка", self.folder / "other"
         other.mkdir()
         _winapi.CreateJunction(str(self.root), str(root))
-        self.addCleanup(lambda: root.is_junction() and root.rmdir())
+        self.addCleanup(lambda: os.path.lexists(root) and root.rmdir())
         watcher = self.start(describe(root))
         self.check_files(watcher, root)
         root.rmdir()

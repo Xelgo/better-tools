@@ -130,9 +130,9 @@ async function page(port) {
   return { call, evaluate, close: () => socket.close() };
 }
 
-const manage = (...args) => JSON.parse(run(python, ["-I", "-B", "-X", "utf8", script("packages.py"), ...args]));
-const resources = mac ? "Better Tools Starter.app/Contents/Resources/app" : "resources/app";
-const script = (name) => join(starterFolder, resources, "starter", name);
+// The starter works with packages itself, there is no Python in this PATH.
+const manage = (...args) =>
+  JSON.parse(run(starter, ["--cli", ...args], { env: { ...env, PATH: join(base, "empty") } }));
 const starter = join(starterFolder, mac ? "Better Tools Starter.app/Contents/MacOS/Better Tools Starter" : "better-tools-starter");
 const signature = (path) => mac && run("codesign", ["--verify", "--deep", "--strict", path.split("/Contents/")[0]]);
 
@@ -177,7 +177,7 @@ async function main() {
   const { version, digest } = manage("catalog", packages).find((item) => item.kind === "ide");
   const exe = manage("install", packages, "ide", version, digest).ide[version];
   signature(exe);
-  console.log(`Installed IDE ${version} with ${run(python, ["--version"]).trim()} (${python})`);
+  console.log(`Installed IDE ${version}. It will work with ${run(python, ["--version"]).trim()} (${python})`);
 
   const native = join(dirname(exe), mac ? "../Resources/app" : "resources/app", "one-c/native/bt_reader.so");
   const load = "import sys,importlib.util as u; s=u.spec_from_file_location('bt_reader',sys.argv[1]);" +
