@@ -62,9 +62,18 @@ def plain_directory(path):
     return bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY and not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def identity(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
 def observe(key, root, external):
     directory = root.parent if external else root
     queue = requests[key]
+    watched = identity(directory)
     # FILE_LIST_DIRECTORY, share read/write/delete, OPEN_EXISTING, BACKUP_SEMANTICS | OVERLAPPED
     handle = kernel.CreateFileW(str(directory), 1, 7, None, 3, 0x42000000, None)
     if handle == wt.HANDLE(-1).value:
@@ -75,6 +84,9 @@ def observe(key, root, external):
 
     def flush():
         nonlocal deadline, overflow
+        # The handle follows a renamed folder. The Rust program opens the new one, here the reader starts polling.
+        if identity(directory) not in (None, watched):
+            raise OSError("The project folder was replaced")
         if overflow:
             send(key, paths=None)
         elif pending:
@@ -86,6 +98,7 @@ def observe(key, root, external):
     buffer = ct.create_string_buffer(65536)
     count = wt.DWORD()
     ready = False
+    check = time.monotonic() + 1  # A replaced folder sends no notification.
     try:
         while True:
             request = Overlapped()
@@ -95,8 +108,10 @@ def observe(key, root, external):
                 send(key, ready=True)
                 ready = True
             while True:
-                if deadline is not None and deadline <= time.monotonic():
+                now = time.monotonic()
+                if check <= now or deadline is not None and deadline <= now:
                     flush()
+                    check = now + 1
                 # Acknowledge a snapshot only after draining pending directory notifications.
                 wait = 50 if deadline is None else min(50, max(1, math.ceil((deadline - time.monotonic()) * 1000)))
                 if kernel.GetOverlappedResultEx(handle, ct.byref(request), ct.byref(count), wait, False):

@@ -1,4 +1,4 @@
-// Diagnostics of a saved module for MCP. It stays free of the SDK, so tests run it with Node.js alone.
+// Checks of saved modules, objects and forms for MCP. It stays free of the SDK, so tests run it with Node.js alone.
 import { setTimeout as delay } from "node:timers/promises";
 
 const SEVERITIES = ["error", "warning", "info", "hint"];
@@ -14,12 +14,22 @@ const MESSAGES = {
     "Модуль открыт в редакторе с другим текстом: есть несохранённые правки или вкладка ещё не обновилась. Модуль не проверен. Повторите вызов через несколько секунд или попросите сохранить правки.",
 };
 
-export async function checkModule(api, { projectName, modulePath, includeAll, offset, limit, waitSeconds }) {
+async function findProject(api, projectName) {
   const { projects } = await api("workspace");
   const named = projects.filter((p) => p.label === projectName);
   const owner = named.find((p) => p.id === "main") ?? named[0];
   if (!owner || (owner.id !== "main" && named.length > 1))
     throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
+  return owner;
+}
+
+export async function checkObject(api, { projectName, ...args }) {
+  const { prefix } = await findProject(api, projectName);
+  return api("check-object", prefix + "Configuration.xml", args);
+}
+
+export async function checkModule(api, { projectName, modulePath, includeAll, offset, limit, waitSeconds }) {
+  const owner = await findProject(api, projectName);
   const path = owner.prefix + modulePath;
   // Without a result there is no total: an agent must not read it as a module without errors.
   const refuse = (state) => ({ modulePath, project: owner.kind, state, message: MESSAGES[state] ?? MESSAGES.failed });

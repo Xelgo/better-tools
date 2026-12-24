@@ -3,7 +3,7 @@ use serde_json::{json, value::RawValue, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs::{symlink_metadata, OpenOptions};
+use std::fs::{symlink_metadata, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -26,6 +26,8 @@ const NOTIFY: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
     | FILE_NOTIFY_CHANGE_SECURITY;
 // The limit for network folders.
 const BUFFER: usize = 64 * 1024;
+// A replaced folder sends no notification.
+const CHECK: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Batch {
@@ -89,6 +91,35 @@ fn plain_directory(path: &Path) -> bool {
     })
 }
 
+fn open(directory: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
+        .open(directory)
+}
+
+/// The creation time helps where a file system has no permanent file IDs. Uses its own handle:
+/// a query on the watched one breaks the wait for changes in a network folder.
+fn identity(directory: &Path) -> Option<[u32; 5]> {
+    let folder = open(directory).ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open and the structure is writable.
+    let known = unsafe { GetFileInformationByHandle(folder.as_raw_handle(), &mut info) } != 0;
+    known.then_some([
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        info.ftCreationTime.dwHighDateTime,
+        info.ftCreationTime.dwLowDateTime,
+    ])
+}
+
+/// The handle follows a renamed folder. Tells whether the path already belongs to another one.
+fn replaced(directory: &Path, watched: Option<[u32; 5]>) -> bool {
+    identity(directory).is_some_and(|current| watched != Some(current))
+}
+
 fn observe(
     id: &str,
     root: &Path,
@@ -102,82 +133,113 @@ fn observe(
     };
     let descriptor = root.file_name().unwrap_or_default().to_string_lossy();
     let nested = root.file_stem().unwrap_or_default().to_string_lossy() + "/";
-    let folder = OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
-        .open(directory)?;
-    let handle = folder.as_raw_handle();
+    // Before opening: a replacement in between is then noticed by the first check.
+    let mut watched = identity(directory);
+    let mut folder = open(directory)?;
     // Notifications are aligned to 4 bytes.
     let mut storage = vec![0_u32; BUFFER / 4];
     let buffer = storage.as_mut_ptr();
     let mut batch = Batch::default();
     let mut held = None;
     let mut ready = false;
+    let mut check = Instant::now() + CHECK;
     loop {
+        let handle = folder.as_raw_handle();
         let mut overlapped = OVERLAPPED::default();
         let request = ptr::addr_of_mut!(overlapped);
-        // SAFETY: the function returns only after the request has completed or failed,
-        // so the buffer and the request outlive every write of the system.
-        if unsafe {
-            ReadDirectoryChangesW(
-                handle,
-                buffer.cast(),
-                BUFFER as u32,
-                1,
-                NOTIFY,
-                ptr::null_mut(),
-                request,
-                None,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error().into());
-        }
-        if !ready {
-            send(json!({"id": id, "ready": true}));
-            ready = true;
-        }
-        let wait = |timeout: u32| {
-            let mut count = 0;
-            // SAFETY: the handle and the request are valid, see above.
-            if unsafe { GetOverlappedResultEx(handle, request, &mut count, timeout, 0) } != 0 {
-                return Ok(Some(count as usize));
+        let mut next = || -> io::Result<Option<usize>> {
+            // SAFETY: the closure returns only after the request has completed or failed,
+            // so the buffer and the request outlive every write of the system.
+            if unsafe {
+                ReadDirectoryChangesW(
+                    handle,
+                    buffer.cast(),
+                    BUFFER as u32,
+                    1,
+                    NOTIFY,
+                    ptr::null_mut(),
+                    request,
+                    None,
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
             }
-            let error = io::Error::last_os_error();
-            match error.raw_os_error().map(|code| code as u32) {
-                Some(WAIT_TIMEOUT) => Ok(None),
-                // The changes did not fit, the same as no data.
-                Some(ERROR_NOTIFY_ENUM_DIR) => Ok(Some(0)),
-                _ => {
-                    // SAFETY: as above. If only the wait failed, the request is still pending.
-                    unsafe {
-                        CancelIoEx(handle, request);
-                        GetOverlappedResult(handle, request, &mut count, 1);
+            if !ready {
+                send(json!({"id": id, "ready": true}));
+                ready = true;
+            }
+            let cancel = || {
+                let mut count = 0;
+                // SAFETY: the handle and the request are valid, see above.
+                unsafe {
+                    CancelIoEx(handle, request);
+                    GetOverlappedResult(handle, request, &mut count, 1);
+                }
+            };
+            let wait = |timeout: u32| {
+                let mut count = 0;
+                // SAFETY: as above.
+                if unsafe { GetOverlappedResultEx(handle, request, &mut count, timeout, 0) } != 0 {
+                    return Ok(Some(count as usize));
+                }
+                let error = io::Error::last_os_error();
+                match error.raw_os_error().map(|code| code as u32) {
+                    Some(WAIT_TIMEOUT) => Ok(None),
+                    // The changes did not fit, the same as no data.
+                    Some(ERROR_NOTIFY_ENUM_DIR) => Ok(Some(0)),
+                    _ => {
+                        // If only the wait failed, the request is still pending.
+                        cancel();
+                        Err(error)
                     }
-                    Err(error)
+                }
+            };
+            loop {
+                let now = Instant::now();
+                let due = batch.deadline.is_some_and(|deadline| deadline <= now);
+                if due || check <= now {
+                    if replaced(directory, watched) {
+                        cancel();
+                        return Ok(None);
+                    }
+                    check = now + CHECK;
+                }
+                if due {
+                    batch.flush(id);
+                }
+                let timeout = batch.deadline.map_or(50, |deadline| {
+                    (deadline - now).as_millis().min(49) as u32 + 1
+                });
+                if let Some(count) = wait(timeout)? {
+                    return Ok(Some(count));
+                }
+                // Acknowledge a snapshot only after draining pending directory notifications.
+                while let Some(token) = held.take().or_else(|| barriers.try_recv().ok()) {
+                    if let Some(count) = wait(1)? {
+                        held = Some(token);
+                        return Ok(Some(count));
+                    }
+                    if replaced(directory, watched) {
+                        held = Some(token);
+                        cancel();
+                        return Ok(None);
+                    }
+                    batch.flush(id);
+                    send(json!({"id": id, "barrier": token}));
                 }
             }
         };
-        let count = 'wait: loop {
-            let now = Instant::now();
-            if batch.deadline.is_some_and(|deadline| deadline <= now) {
-                batch.flush(id);
-            }
-            let timeout = batch.deadline.map_or(50, |deadline| {
-                (deadline - now).as_millis().min(49) as u32 + 1
-            });
-            if let Some(count) = wait(timeout)? {
-                break count;
-            }
-            // Acknowledge a snapshot only after draining pending directory notifications.
-            while let Some(token) = held.take().or_else(|| barriers.try_recv().ok()) {
-                if let Some(count) = wait(1)? {
-                    held = Some(token);
-                    break 'wait count;
-                }
-                batch.flush(id);
-                send(json!({"id": id, "barrier": token}));
+        let count = match next() {
+            Ok(Some(count)) => count,
+            Err(error) if !replaced(directory, watched) => return Err(error.into()),
+            // The reader scans the new folder after its first request is queued.
+            _ => {
+                watched = identity(directory);
+                folder = open(directory)?;
+                batch.overflow = true;
+                batch.deadline = Some(Instant::now());
+                continue;
             }
         };
         // The system completes the request with no data when its own buffer was full.

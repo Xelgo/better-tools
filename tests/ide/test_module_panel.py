@@ -131,8 +131,12 @@ class ModulePanel(Browser):
         with self.session() as page:
             self.shown(page, COMMON)
             page.keyboard.press("F4")
-            self.saved(page, False)
-            old = self.layout(page)
+            # The layout saved at the start has no panel either, wait for the choice itself.
+            for _ in range(80):
+                old = self.layout(page)
+                if old["inspector"] is False:
+                    break
+                page.wait_for_timeout(50)
             self.assertIs(old["inspector"], False)
             self.assertEqual(self.layout(page, **{**old, "inspector": 1}).status, 400)
             for item in (old, *old["perspectives"].values()):

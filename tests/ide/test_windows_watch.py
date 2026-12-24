@@ -138,7 +138,45 @@ class Scenario:
         root = Path(f"//localhost/{self.root.drive[0]}$", *self.root.parts[1:])
         if not os.path.isdir(root):
             self.skipTest("No access to the administrative share")
-        self.check_files(self.start(describe(root)), root)
+        watcher = self.start(describe(root))
+        self.check_files(watcher, root)
+        self.check_replaced(watcher, root)
+
+    def test_junction(self):
+        import _winapi
+        root, other = self.folder / "Ссылка", self.folder / "other"
+        other.mkdir()
+        _winapi.CreateJunction(str(self.root), str(root))
+        self.addCleanup(lambda: root.is_junction() and root.rmdir())
+        watcher = self.start(describe(root))
+        self.check_files(watcher, root)
+        root.rmdir()
+        self.assertEqual(watcher.changes(), set())
+        _winapi.CreateJunction(str(other), str(root))
+        self.check_new_folder(watcher, root)
+
+    def check_replaced(self, watcher, root):
+        root.rename(root.with_name("previous"))
+        root.mkdir()
+        self.check_new_folder(watcher, root)
+
+    def check_new_folder(self, watcher, root):
+        self.assertIsNone(watcher.changes())
+        (root / "Module.bsl").touch()
+        self.assertEqual(watcher.changes(), {"Module.bsl"})
+
+    def test_replaced_folder(self):
+        self.check_replaced(self.start(), self.root)
+
+    def test_replaced_folder_is_noticed_without_a_barrier(self):
+        for kind, name in (("configuration", ""), ("external", "Обработка.xml")):
+            with self.subTest(kind=kind):
+                root = self.folder / kind
+                root.mkdir()
+                watcher = self.start(describe(root / name, kind=kind))
+                root.rename(self.folder / (kind + " previous"))
+                root.mkdir()
+                self.assertEqual(watcher.next(), self.replaced)
 
     def test_long_path(self):
         watcher = self.start()
@@ -223,6 +261,11 @@ class Scenario:
 @unittest.skipUnless(sys.platform == "win32", "Windows notifications")
 class PythonWatchTest(Scenario, unittest.TestCase):
     command = [sys.executable, "-I", "-S", "-X", "utf8", str(PYTHON_WATCH)]
+    replaced = dict(id="main", failed=True)
+
+    def check_new_folder(self, watcher, root):
+        """The reader checks the files itself after this message."""
+        self.assertEqual(watcher.next(), self.replaced)
 
 
 # In CI a missing program is an error, not a reason to skip.
@@ -230,6 +273,7 @@ class PythonWatchTest(Scenario, unittest.TestCase):
                      "Needs ide-core/build.py on Windows")
 class RustWatchTest(Scenario, unittest.TestCase):
     command = [str(SOURCE_WATCH)]
+    replaced = dict(id="main", paths=None)
 
     def test_needs_no_visual_c_runtime(self):
         self.assertNotIn(b"VCRUNTIME", SOURCE_WATCH.read_bytes().upper())

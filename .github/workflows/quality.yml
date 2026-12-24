@@ -70,14 +70,23 @@ jobs:
             reports/form-failure.png
             reports/dashboard/
 
-  macos:
-    name: Reader and IDE tests on macOS
+  systems:
+    name: Reader and IDE tests on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-15 }
+          - { name: Windows, os: windows-2025 }
     # A branch with a pull request would otherwise wait for two scarce macOS machines.
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
       contents: read
+    defaults:
+      run:
+        shell: bash
     env:
       PYTHONUTF8: "1"
       ONEC_NO_LSP: "1"

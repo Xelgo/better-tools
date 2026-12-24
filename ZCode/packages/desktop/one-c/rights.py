@@ -17,20 +17,20 @@ PREDEFINED = "InteractiveDeletePredefinedData InteractiveSetDeletionMarkPredefin
 HISTORY = "ReadDataHistory UpdateDataHistory UpdateDataHistorySettings UpdateDataHistoryVersionComment ViewDataHistory EditDataHistoryVersionComment SwitchToDataHistoryVersion"
 MISSING = "ReadDataHistoryOfMissingData UpdateDataHistoryOfMissingData"
 TYPES = {
-    "Configuration": "Administration DataAdministration UpdateDataBaseConfiguration ConfigurationExtensionsAdministration ActiveUsers EventLog ExclusiveMode ThinClient ThickClient WebClient MobileClient ExternalConnection Automation Output SaveUserData TechnicalSpecialistMode InteractiveOpenExtDataProcessors InteractiveOpenExtReports AnalyticsSystemClient CollaborationSystemInfoBaseRegistration MainWindowModeNormal MainWindowModeWorkplace MainWindowModeEmbeddedWorkplace MainWindowModeFullscreenWorkplace MainWindowModeKiosk",
+    "Configuration": "Administration DataAdministration UpdateDataBaseConfiguration ConfigurationExtensionsAdministration ActiveUsers EventLog ExclusiveMode ThinClient ThickClient WebClient MobileClient ExternalConnection Automation Output SaveUserData TechnicalSpecialistMode InteractiveOpenExtDataProcessors InteractiveOpenExtReports AnalyticsSystemClient CollaborationSystemInfoBaseRegistration MainWindowModeNormal MainWindowModeWorkplace MainWindowModeEmbeddedWorkplace MainWindowModeFullscreenWorkplace MainWindowModeKiosk ExclusiveModeTerminationAtSessionStart",
     "Document": f"{CRUD} InteractiveDeleteMarked Posting UndoPosting InteractivePosting InteractivePostingRegular InteractiveUndoPosting InteractiveChangeOfPosted {HISTORY} {MISSING}",
     "Catalog": f"{CRUD} InteractiveDeleteMarked {PREDEFINED} {HISTORY} {MISSING}",
     "ExchangePlan": f"{CRUD} InteractiveDeleteMarked {HISTORY} {MISSING}",
     "ChartOfAccounts": f"{CRUD} {PREDEFINED} {HISTORY} {MISSING}",
     "ChartOfCharacteristicTypes": f"{CRUD} InteractiveDeleteMarked {PREDEFINED} {HISTORY} {MISSING}",
     "ChartOfCalculationTypes": f"{CRUD} {PREDEFINED}",
-    "BusinessProcess": f"{CRUD} Start InteractiveStart InteractiveActivate",
+    "BusinessProcess": f"{CRUD} Start InteractiveStart InteractiveActivate {HISTORY} {MISSING}",
     "Task": f"{CRUD} Execute InteractiveExecute InteractiveActivate",
     "Constant": f"Read Update View Edit {HISTORY}",
     "InformationRegister": f"Read Update View Edit TotalsControl {HISTORY} {MISSING}",
     "AccumulationRegister": "Read Update View Edit TotalsControl",
     "AccountingRegister": "Read Update View Edit TotalsControl",
-    "CalculationRegister": "Read View",
+    "CalculationRegister": "Read Update View",
     "DocumentJournal": "Read View",
     "Sequence": "Read Update",
     "Report": "Use View",
