@@ -62,8 +62,10 @@ pub fn extend_path() {
     #[cfg(windows)]
     let extra = {
         let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default());
-        let folder = local.join(r"Programs\Python\Launcher");
-        folder.join("py.exe").is_file().then_some(folder)
+        let folders = [local.join(r"Programs\Python\Launcher")];
+        folders
+            .into_iter()
+            .filter(|folder| folder.join("py.exe").is_file())
     };
     #[cfg(target_os = "macos")]
     let extra = [
@@ -177,7 +179,11 @@ fn check(program: PathBuf, folder: &Path) -> Result<Python> {
             repair(&program)
         );
     };
-    if cfg!(windows) && status.code().is_some_and(|c| NO_PYTHON.contains(&(c as u32))) {
+    if cfg!(windows)
+        && status
+            .code()
+            .is_some_and(|c| NO_PYTHON.contains(&(c as u32)))
+    {
         return Err(missing("Команда py есть, но Python для неё не найден."));
     }
     let mut bytes = vec![];
@@ -261,7 +267,10 @@ fn obstacle() -> Option<String> {
     None
 }
 fn repair(program: &Path) -> String {
-    format!("Переустановите его или проверьте файл {}", program.display())
+    format!(
+        "Переустановите его или проверьте файл {}",
+        program.display()
+    )
 }
 
 /// `folder` is the one where Python will work: pyenv chooses a version by the files in it.

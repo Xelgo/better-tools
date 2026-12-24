@@ -125,7 +125,10 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let session = form["session"].as_str().unwrap_or("");
     let home = profile()?.join("one-c");
     let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
-    let changes = matches!(args.first(), Some(&("install" | "remove" | "directory" | "pythonInstall")));
+    let changes = matches!(
+        args.first(),
+        Some(&("install" | "remove" | "directory" | "pythonInstall"))
+    );
     let _locks = changes.then(|| lock_command(&home)).transpose()?;
     match args[..] {
         ["list"] => apps::list(&home),
@@ -178,7 +181,9 @@ fn show_python(folder: Result<PathBuf>, window: EventLoopProxy<Ui>) {
     thread::spawn(move || {
         let status = match folder {
             Ok(folder) => python::status(&folder),
-            Err(e) => json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")}),
+            Err(e) => {
+                json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")})
+            }
         };
         // A slow answer must not replace the one for a window opened later.
         if LAST.load(SeqCst) == number {

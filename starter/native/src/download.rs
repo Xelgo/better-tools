@@ -56,7 +56,14 @@ mod tests {
         let seen = RefCell::new(vec![]);
         let report = |v: Value| seen.borrow_mut().push(v["progress"].clone());
         let mut target = vec![];
-        receive(&[7; 100_000][..], Error::from, &mut target, ("Шаг", 100_000), &report).unwrap();
+        receive(
+            &[7; 100_000][..],
+            Error::from,
+            &mut target,
+            ("Шаг", 100_000),
+            &report,
+        )
+        .unwrap();
         assert_eq!(target, [7; 100_000]);
         let first = json!({"step":"Шаг","done":0,"total":100_000});
         let last = json!({"step":"Шаг","done":100_000,"total":100_000});

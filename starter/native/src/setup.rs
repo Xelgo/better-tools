@@ -23,7 +23,8 @@ use windows_sys::Win32::{Storage::FileSystem::FILE_SHARE_READ, System::Registry:
 
 const FORBIDDEN: &str = "Политика Windows запрещает устанавливать программы без администратора. \
                          Попросите его установить Python 3.11 или новее с командой py для всех пользователей.";
-const MANUALLY: &str = "Python можно установить и вручную с https://www.python.org/downloads/windows/";
+const MANUALLY: &str =
+    "Python можно установить и вручную с https://www.python.org/downloads/windows/";
 /// PATH gets only the folder of `py`, which the IDE needs.
 const OPTIONS: [&str; 7] = [
     "/passive",
@@ -91,7 +92,17 @@ fn registry<T>(root: HKEY, key: &str, name: &str, kind: u32, data: &mut [T]) -> 
     let (key, name) = (wide(key), wide(name));
     let start = data.as_mut_ptr().cast();
     // The system writes no more than `size` bytes.
-    unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), kind, null_mut(), start, &mut size) == 0 }
+    unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            name.as_ptr(),
+            kind,
+            null_mut(),
+            start,
+            &mut size,
+        ) == 0
+    }
 }
 
 /// Windows Installer refuses programs for one user. An administrator sets it, often on a terminal server.
@@ -150,17 +161,23 @@ pub fn offer(problem: &Error) -> Option<Value> {
 
 /// The network texts are about GitHub.
 fn explain(error: Error) -> Error {
-    let text = format!("{error:#}").replace("GitHub", "python.org").replace(
-        ", укажите прокси или выберите \"Из папки…\"",
-        " или укажите прокси: \"Версии\" → \"Прокси\"",
-    );
+    let text = format!("{error:#}")
+        .replace("GitHub", "python.org")
+        .replace(
+            ", укажите прокси или выберите \"Из папки…\"",
+            " или укажите прокси: \"Версии\" → \"Прокси\"",
+        );
     anyhow!("{text}\n{MANUALLY}")
 }
 
 /// What the installer or Windows says. None is a success, maybe after a restart.
 fn failure(code: u32, log: &Path) -> Option<String> {
     // The installer writes some codes as HRESULT.
-    let code = if code >> 16 == 0x8007 { code & 0xFFFF } else { code };
+    let code = if code >> 16 == 0x8007 {
+        code & 0xFFFF
+    } else {
+        code
+    };
     Some(match code {
         0 | 1641 | 3010 => return None,
         1223 | 1602 => "Установка Python отменена.".into(),
@@ -201,7 +218,11 @@ pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) ->
     let log = place.join("install.log");
     let result = install(&place, &log, &proxy::saved_route(home, session)?, report);
     // The journal stays only after a failure of the installer.
-    if result.as_ref().is_ok_and(|code| failure(*code, &log).is_none()) || !log.is_file() {
+    if result
+        .as_ref()
+        .is_ok_and(|code| failure(*code, &log).is_none())
+        || !log.is_file()
+    {
         let _ = fs::remove_dir_all(&place);
     }
     let code = result?;
@@ -216,7 +237,10 @@ pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) ->
 fn install(place: &Path, log: &Path, route: &proxy::Route, report: &dyn Fn(Value)) -> Result<u32> {
     let installer = installer();
     let name = format!("python-{}-amd64.exe", installer.version);
-    let url = format!("https://www.python.org/ftp/python/{}/{name}", installer.version);
+    let url = format!(
+        "https://www.python.org/ftp/python/{}/{name}",
+        installer.version
+    );
     let file = place.join(name);
     let reply = curl::open(&url, "*/*", "30", route).map_err(explain)?;
     ensure!(
@@ -235,7 +259,11 @@ fn install(place: &Path, log: &Path, route: &proxy::Route, report: &dyn Fn(Value
     )?;
     let checked = installer.check(&file)?;
     ensure!(!CANCELLED.load(SeqCst), "Установка Python отменена.");
-    report(progress("Устанавливаем Python. Отменить можно в окне установщика.", 0, 0));
+    report(progress(
+        "Устанавливаем Python. Отменить можно в окне установщика.",
+        0,
+        0,
+    ));
     // The present `py` also starts a new Python, so it stays as it is.
     let launcher = format!("Include_launcher={}", u8::from(!python::has_launcher()));
     let mut command = Command::new(&file);
@@ -285,7 +313,10 @@ mod tests {
         for direct in [true, false] {
             for code in [1, 5, 6, 7, 28, 60] {
                 let text = explain(curl::failure(code, "", direct)).to_string();
-                assert!(!text.contains("GitHub") && !text.contains("Из папки"), "{text}");
+                assert!(
+                    !text.contains("GitHub") && !text.contains("Из папки"),
+                    "{text}"
+                );
                 assert!(text.ends_with(MANUALLY), "{text}");
             }
         }
