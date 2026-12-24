@@ -19,7 +19,8 @@ window.createDebugPoints = ({ changed, save }) => {
   function nearest(lines, line, code, from = 0, to = lines.length, common = () => 0) {
     let best = 0,
       rank = -Infinity;
-    for (let i = from; code && i < to; i++) {
+    if (!code) return best;
+    for (let i = from; i < to; i++) {
       if (lines[i].trim() !== code) continue;
       const value = common(i) * lines.length - Math.abs(i + 1 - line);
       if (value > rank) [best, rank] = [i + 1, value];
