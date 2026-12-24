@@ -102,7 +102,7 @@ def dump(root):
 Процедура ПриОткрытии(Отказ)
 КонецПроцедуры
 """)
-    write(root, f"{base}/Forms/{FORM}/Ext/Form.xml", f"""<Form version="2.20" xmlns:v8="v8">
+    write(root, f"{base}/Forms/{FORM}/Ext/Form.xml", f"""<Form version="2.20" xmlns:v8="v8" xmlns:cfg="cfg">
         <ChildItems><InputField name="Комментарий" id="1"><DataPath>Объект.Комментарий</DataPath></InputField></ChildItems>
         <Attributes><Attribute name="Объект" id="1"><Type><v8:Type>cfg:DocumentObject.{DOCUMENT}</v8:Type></Type>
         <MainAttribute>true</MainAttribute></Attribute></Attributes></Form>""")

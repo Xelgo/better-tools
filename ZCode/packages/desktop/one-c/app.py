@@ -40,6 +40,7 @@ from extension_borrow import form_stamp
 import attribute_removal
 import object_removal
 import module_methods
+import object_check
 import module_slots
 import usages
 import tree_edits
@@ -706,7 +707,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -789,6 +790,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
+                return
+            if self.path == '/api/check-object':
+                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
+                self.reply(object_check.check(dump, body))
                 return
             if self.path == '/api/syntax-help':
                 self.reply(syntax_help.request(workspace.platform, body))

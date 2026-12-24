@@ -62,6 +62,7 @@ window.roleEditor = (() => {
     MainWindowModeEmbeddedWorkplace: "Встроенное рабочее место",
     MainWindowModeFullscreenWorkplace: "Полноэкранное рабочее место",
     MainWindowModeKiosk: "Киоск",
+    ExclusiveModeTerminationAtSessionStart: "Завершение монопольного режима при начале сеанса",
     setForNewObjects: "Устанавливать права для новых объектов",
     setForAttributesByDefault: "Устанавливать права для реквизитов и табличных частей по умолчанию",
     independentRightsOfChildObjects: "Независимые права подчинённых объектов",
