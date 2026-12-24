@@ -101,14 +101,19 @@ def current():
 
 
 def saved_password(settings):
+    temporary = settings.get("session")
+    if temporary and session:
+        return session  # In Linux the starter cannot replace an older secret, it only keeps it for the IDE.
     if settings.get("secret"):
         try:
             return unprotect(settings["secret"])
         except (OSError, ValueError):
-            raise ProxyError("Не удалось прочитать пароль прокси. Введите его заново в стартере.") from None
-    if settings.get("session") and not session:
-        raise ProxyError('Введите пароль прокси в стартере: "Версии" → "Прокси".')
-    return session if settings.get("session") else ""
+            if not temporary:
+                raise ProxyError("Не удалось прочитать пароль прокси. Введите его заново в стартере.") from None
+    if temporary:
+        raise ProxyError('Введите пароль прокси в стартере ("Версии" → "Прокси") и скачайте BSL Analyzer там же: '
+                         "IDE этот пароль не знает.")
+    return ""
 
 
 def prepare(data):
@@ -143,6 +148,7 @@ def show():
 
 def save(data):
     settings, password = prepare(data)
+    forget = sys.platform == "darwin" and not password and current().get("secret")
     if password:
         try:
             settings["secret"] = protect(password)
@@ -151,13 +157,13 @@ def save(data):
         except (OSError, ValueError):
             settings.pop("secret", None)
             settings["session"] = True
-    elif sys.platform == "darwin" and current().get("secret"):
-        security("delete-generic-password", "-a", root_key(profile()), "-s", KEYCHAIN)
     file = checked(profile() / "proxy.json")
     file.parent.mkdir(parents=True, exist_ok=True)
     temp = file.with_suffix(".tmp")
     temp.write_text(json.dumps(settings, indent=2), "utf8")
     os.replace(temp, file)
+    if forget:
+        security("delete-generic-password", "-a", root_key(profile()), "-s", KEYCHAIN)
     return {**show(), "session": settings.get("session", False)}
 
 
@@ -259,6 +265,9 @@ def urlopen(request, timeout, form=None):
             if login and not login.isascii():
                 raise SignInError("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские "
                                   "буквы, цифры и знаки.") from None
+        if settings.get("session") and not session:
+            raise SignInError("Прокси не принял сохранённый пароль. Если пароль изменился, скачайте BSL Analyzer "
+                              "из стартера: IDE новый пароль не знает.") from None
         raise
 
 

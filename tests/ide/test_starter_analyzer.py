@@ -381,6 +381,15 @@ class Dialog(unittest.TestCase):
         page.click("#proxy .cancel")
         expect(page.locator("#proxy")).to_be_hidden()
 
+    def test_proxy_password_is_lost(self):
+        self.open_proxy(mode="manual", type="http", host="proxy.test", port="1", login="user", secret=False,
+                        session=False, reenter=True)
+        note, password = self.page.locator("#proxyNote"), self.page.locator("#proxyPassword")
+        expect(note).to_contain_text("Введите его снова")
+        expect(password).to_have_attribute("placeholder", "")
+        password.fill("secret")
+        expect(note).to_be_empty()
+
     def test_python(self):
         self.open([])
         row, note = self.page.locator("#python"), self.page.locator("#pythonNote")

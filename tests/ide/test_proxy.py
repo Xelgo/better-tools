@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 import ssl
@@ -16,6 +17,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -24,6 +26,7 @@ from urllib.error import HTTPError
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE), str(BASE / "tests/ide")]
 from starter import packages
+import test_starter_contract as contract
 from test_starter_downloads import archive
 import bsl_install
 import proxy
@@ -53,13 +56,17 @@ def relay(first, second):
 
 class GitHub(BaseHTTPRequestHandler):
     answers = {}
+    requests = []
 
     def do_GET(self):
+        self.requests.append((self.path, self.headers))
         status, headers, body = self.answers.get(self.path, (404, {}, b""))
         self.send_response(status)
         for name, value in {**headers, "Content-Length": len(body)}.items():
             self.send_header(name, value)
         self.end_headers()
+        if "X-Silent" in headers:
+            time.sleep(45)
         self.wfile.write(body[:-1] if "X-Broken" in headers else body)
         self.close_connection = True
 
@@ -155,6 +162,19 @@ class SocksProxy(StreamRequestHandler):
 
 
 class Proxies(unittest.TestCase):
+    # NativeProxies replaces these with the commands of the starter.
+    side = "python"
+    show, save = staticmethod(proxy.show), staticmethod(proxy.save)
+
+    @staticmethod
+    def check(form, timeout=None):
+        return proxy.test(form) if timeout is None else proxy.urlopen(API, timeout, proxy.prepare(form))
+
+    def install(self, digest):
+        store = packages.Store(self.root / "one-c")
+        store.install("", "ide", "1.2.3", digest)
+        return store.snapshot()
+
     @classmethod
     def setUpClass(cls):
         folder = Path(cls.enterClassContext(TemporaryDirectory())).resolve()
@@ -200,6 +220,7 @@ class Proxies(unittest.TestCase):
             return popen(args, **options)
         self.enterContext(patch.object(subprocess, "Popen", side_effect=record))
         GitHub.answers = {"/rate_limit": (200, {}, b"{}")}
+        GitHub.requests = []
         # The macOS keychain outlives the folder of the test.
         self.addCleanup(proxy.save, {"mode": "none"})
 
@@ -230,31 +251,37 @@ class Proxies(unittest.TestCase):
             with self.subTest(kind=kind, auth=auth):
                 server = self.proxy(handler, auth)
                 login = (LOGIN, PASSWORD) if auth else ()
-                self.assertEqual(proxy.test(self.form(server, kind, *login)), {"ok": True})
+                self.assertEqual(self.check(self.form(server, kind, *login)), {"ok": True})
                 self.assertIn(server.seen[-1][0], ("api.github.com", "api.github.com:443"))
 
     def test_sign_in_is_refused(self):
         for handler, kind, auth in ((HttpProxy, "http", "basic"), (SocksProxy, "socks5", "password")):
             for login in ((), (LOGIN, "wrong")):
                 with self.subTest(kind=kind, login=login), self.assertRaisesRegex(proxy.SignInError, "требует вход"):
-                    proxy.test(self.form(self.proxy(handler, auth), kind, *login))
+                    self.check(self.form(self.proxy(handler, auth), kind, *login))
 
     def test_ntlm(self):
         server = self.proxy(auth="ntlm")
-        with patch.object(proxy, "has_ntlm", return_value=False), self.assertRaisesRegex(proxy.SignInError, "не поддерживает"):
-            proxy.test(self.form(server, login="юзер", password=PASSWORD))
-        server.users.clear()
         if not proxy.has_ntlm(proxy.find_curl()):
             with self.assertRaisesRegex(proxy.SignInError, "не поддерживает"):
-                proxy.test(self.form(server, login=LOGIN, password=PASSWORD))
+                self.check(self.form(server, login=LOGIN, password=PASSWORD))
             return
-        proxy.test(self.form(server, login=LOGIN, password=PASSWORD))
+        self.check(self.form(server, login=LOGIN, password=PASSWORD))
         self.assertEqual(server.users, ["user"])
         if os.name == "nt":
-            proxy.test(self.form(server))
+            self.check(self.form(server))
             self.assertEqual(server.users[-1].lower(), os.environ["USERNAME"].lower())
         with self.assertRaisesRegex(proxy.SignInError, "латинские"):
-            proxy.test(self.form(server, login="юзер", password=PASSWORD))
+            self.check(self.form(server, login="юзер", password=PASSWORD))
+        # The same letters in the address of the system.
+        address = "http://%D1%8E:secret@127.0.0.1:" + str(server.server_address[1])
+        with patch.dict(os.environ, https_proxy=address), self.assertRaisesRegex(proxy.SignInError, "латинские"):
+            self.check({"mode": "system"})
+
+    def test_curl_without_ntlm(self):
+        form = self.form(self.proxy(auth="ntlm"), login="юзер", password=PASSWORD)
+        with patch.object(proxy, "has_ntlm", return_value=False), self.assertRaisesRegex(proxy.SignInError, "не поддерживает"):
+            proxy.test(form)
 
     def test_negotiate_is_not_the_only_way(self):
         for way, login in (("ntlm", (LOGIN, PASSWORD)), ("digest", ("user", "secret")), ("basic", (LOGIN, PASSWORD))):
@@ -262,12 +289,12 @@ class Proxies(unittest.TestCase):
                 continue
             with self.subTest(way):
                 server = self.proxy(auth="negotiate " + way)
-                proxy.test(self.form(server, login=login[0], password=login[1]))
+                self.check(self.form(server, login=login[0], password=login[1]))
                 self.assertEqual(server.seen[-1][1].lower(), way)
         # Basic shows the password to the network, so only a proxy that asks for it gets it.
         server = self.proxy(auth="negotiate digest")
         with self.assertRaises(proxy.SignInError):
-            proxy.test(self.form(server, login="user", password="wrong"))
+            self.check(self.form(server, login="user", password="wrong"))
         self.assertNotIn("Basic", [kind for _, kind in server.seen])
 
     def test_unreachable(self):
@@ -276,13 +303,12 @@ class Proxies(unittest.TestCase):
             port = free.getsockname()[1]
         for kind in ("http", "socks5"):
             with self.subTest(kind), self.assertRaisesRegex(proxy.ProxyError, "Прокси недоступен"):
-                proxy.test(self.form(port, kind, LOGIN, PASSWORD))
+                self.check(self.form(port, kind, LOGIN, PASSWORD))
         with self.assertRaisesRegex(proxy.ProxyError, "GitHub недоступен через прокси"):
-            proxy.test(self.form(self.proxy(auth="refuse")))
+            self.check(self.form(self.proxy(auth="refuse")))
         silent = self.enterContext(socket.create_server(("127.0.0.1", 0)))
-        form = proxy.prepare(self.form(silent.getsockname()[1]))
         with self.assertRaisesRegex(proxy.ProxyError, "вовремя"):
-            proxy.urlopen(API, 2, form)
+            self.check(self.form(silent.getsockname()[1]), 2)
 
     def test_answers_of_github(self):
         GitHub.answers.update({
@@ -308,23 +334,40 @@ class Proxies(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "лимит"):
             packages.github("limit")
 
-    def test_install_through_proxy(self):
+    @staticmethod
+    def publish():
+        """Only the second page has a finished release."""
         data = archive("ide")
         digest = sha256(data).hexdigest()
         asset = dict(id=42, name=f"better-tools-ide-1.2.3-{packages.TARGET}.zip", digest="sha256:" + digest)
-        GitHub.answers.update({
-            f"/{packages.RELEASES}?per_page=100&page=1": (200, {}, json.dumps(
-                [dict(draft=False, prerelease=False, assets=[asset])]).encode()),
-            f"/{packages.RELEASES}/assets/42": (302, {"Location": "https://github.com/file"}, b""),
-            "/file": (200, {}, data),
-        })
+        release = dict(draft=False, prerelease=False, assets=[asset])
+        for page, releases in ((1, [dict(release, draft=True), dict(release, prerelease=True)] * 50), (2, [release])):
+            GitHub.answers[f"/{packages.RELEASES}?per_page=100&page={page}"] = (200, {}, json.dumps(releases).encode())
+        GitHub.answers[f"/{packages.RELEASES}/assets/42"] = (302, {"Location": "https://github.com/file"}, b"")
+        GitHub.answers["/file"] = (200, {}, data)
+        return data, digest
+
+    def test_install_through_proxy(self):
+        data, digest = self.publish()
         server = self.proxy(auth="basic")
         proxy.save(self.form(server, login=LOGIN, password=PASSWORD))
         proxy.session = PASSWORD
-        store = packages.Store(self.root / "one-c")
-        store.install("", "ide", "1.2.3", digest)
-        self.assertIn("1.2.3", store.snapshot()["ide"])
+        with self.assertRaisesRegex(ValueError, "изменился"):
+            self.install("0" * 64)
+        for headers, body, error in (({"X-Broken": 1}, data, "через прокси"), ({}, data[:-1] + b"?", "Контрольная сумма")):
+            GitHub.answers["/file"] = (200, headers, body)
+            with self.assertRaisesRegex((proxy.ProxyError, ValueError), error):
+                self.install(digest)
+            files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
+            self.assertEqual(files, ["proxy.json"])
+        GitHub.answers["/file"] = (200, {}, data)
+        self.assertIn("1.2.3", self.install(digest)["ide"])
         self.assertIn(("github.com:443", "Basic"), server.seen)
+        paths = [path for path, _ in GitHub.requests]
+        self.assertEqual(paths[-4:], [*(path for path in GitHub.answers if path != "/rate_limit")])
+        self.assertEqual(GitHub.requests[-2][1]["Accept"], "application/octet-stream")
+        for _, headers in GitHub.requests:
+            self.assertFalse({"authorization", "proxy-authorization", "cookie"} & {name.lower() for name in headers})
 
     def test_analyzer_through_proxy(self):
         data = b"analyzer" * 400_000
@@ -397,10 +440,13 @@ class Proxies(unittest.TestCase):
                 proxy.urlopen("https://github.com/go", 20) as response:
             self.assertEqual(response.read(), b"data")
         self.assertEqual(server.seen, [("github.com:443", "")])
+
+    def test_own_proxy_has_no_exceptions(self):
         # The user has entered this proxy for GitHub, so the exceptions of the system do not matter.
+        server = self.proxy()
         with patch.dict(os.environ, no_proxy="*"):
-            proxy.test(self.form(server))
-        self.assertEqual(server.seen[1:], [("api.github.com:443", "")])
+            self.check(self.form(server))
+        self.assertEqual(server.seen, [("api.github.com:443", "")])
 
     def test_damaged_settings(self):
         file = proxy.profile() / "proxy.json"
@@ -409,10 +455,35 @@ class Proxies(unittest.TestCase):
             with self.subTest(text):
                 file.write_text(text, "utf8")
                 with self.assertRaisesRegex(proxy.ProxyError, "повреждены"):
-                    proxy.urlopen(API, 5)
-                self.assertEqual(proxy.show()["mode"], "system")
-        proxy.save(self.form(3128))
+                    self.install("")
+                self.assertEqual(self.show()["mode"], "system")
+        self.save(self.form(3128))
         self.assertEqual(proxy.load()["port"], "3128")
+
+    def test_older_secret_in_the_ide(self):
+        server = self.proxy(auth="basic")
+        saved = {**self.form(server, login=LOGIN), "secret": "QlQx", "session": True}
+        proxy.save(saved)  # Creates the folder.
+        (proxy.profile() / "proxy.json").write_text(json.dumps(saved), "utf8")
+        with patch.object(proxy, "unprotect", return_value=PASSWORD):
+            proxy.urlopen(API + "rate_limit", 20).close()
+        with patch.object(proxy, "unprotect", return_value="old"):
+            with self.assertRaisesRegex(proxy.SignInError, "Analyzer из стартера"):
+                proxy.urlopen(API, 20)
+            with patch.object(proxy, "session", PASSWORD):  # The starter knows the new password.
+                proxy.urlopen(API + "rate_limit", 20).close()
+        with patch.object(proxy, "unprotect", side_effect=ValueError), \
+                self.assertRaisesRegex(proxy.ProxyError, "скачайте BSL Analyzer"):
+            proxy.urlopen(API, 20)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Only the keychain is apart from the file")
+    def test_failed_save_keeps_the_password(self):
+        self.save(self.form(3128, login=LOGIN, password=PASSWORD))
+        proxy.profile().chmod(0o500)
+        self.addCleanup(proxy.profile().chmod, 0o700)
+        with self.assertRaises((OSError, ValueError)):
+            self.save({"mode": "none"})
+        self.assertEqual(proxy.saved_password(proxy.load()), PASSWORD)
 
     def test_errors_have_a_text(self):
         with patch.object(proxy, "build_opener") as opener:
@@ -429,12 +500,12 @@ class Proxies(unittest.TestCase):
                             ("port", "0"), ("port", "65536"), ("port", ""), ("login", "a:b"), ("login", ""),
                             ("password", "a\nurl = x")):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
-                proxy.prepare({**good, name: value})
+                self.save({**good, name: value})
         for host in ("::1", "[::1]"):
-            self.assertEqual(proxy.prepare({**good, "host": host})[0]["host"], "[::1]")
+            self.assertEqual(self.save({**good, "host": host})["host"], "[::1]")
 
     def command(self, *args, **data):
-        result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/packages.py", *args, "--stdin"],
+        result = subprocess.run([*contract.SIDES[self.side], *args, "--stdin"],
                                 input=json.dumps(data), capture_output=True, encoding="utf8")
         self.assert_hidden(result.stdout + result.stderr)
         return result
@@ -456,16 +527,203 @@ class Proxies(unittest.TestCase):
         self.assertEqual(proxy.prepare({**form, "password": ""})[1], PASSWORD)
         self.assertEqual(proxy.prepare({**form, "password": "", "host": "other.test"})[1], "")
         self.assertEqual(json.loads(self.command("proxy", session=proxy.session).stdout), saved)
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            dead = self.form(free.getsockname()[1], "http", LOGIN, PASSWORD)
-        result = self.command("proxyTest", **dead)
-        self.assertRegex(result.stderr, "^Прокси недоступен")
         proxy.save({"mode": "none"})
         self.assertEqual(proxy.load(), {"mode": "none"})
         if sys.platform == "darwin":
             with self.assertRaises(ValueError):
                 proxy.unprotect("keychain")
+
+    def test_command_fails(self):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            dead = self.form(free.getsockname()[1], "http", LOGIN, PASSWORD)
+        result = self.command("proxyTest", **dead)
+        self.assertRegex(result.stderr, "^Прокси недоступен")
+
+
+class StarterError(proxy.SignInError, ValueError):
+    """The starter gives only a text."""
+
+
+class NativeProxies(Proxies):
+    """The same settings and proxies for the native starter."""
+    side = "rust"
+    # These tests are about the code in Python.
+    test_analyzer_through_proxy = test_system_address = test_errors_have_a_text = test_curl_without_ntlm = None
+    test_older_secret_in_the_ide = None
+
+    @classmethod
+    def setUpClass(cls):
+        contract.Native.setUpClass()
+        super().setUpClass()
+        if os.name == "nt":  # There curl trusts only the certificates of the system.
+            if not os.environ.get("CI"):
+                raise unittest.SkipTest("The test does not change the certificates of a developer")
+            subprocess.run(["certutil", "-addstore", "Root", cls.certificate], check=True, capture_output=True)
+            cls.addClassCleanup(subprocess.run, ["certutil", "-delstore", "Root", "api.github.com"], capture_output=True)
+
+    def setUp(self):
+        super().setUp()
+        if os.name != "nt":
+            # Record what other programs could see. CONNECT leads a direct connection to the server of the test.
+            self.log, file = self.root / "curl.txt", self.root / "bin/curl"
+            file.parent.mkdir()
+            file.write_text(f'#!/bin/sh\n{{ printf "%s\\n" "$@"; env; }} >>"{self.log}"\n'
+                            f'exec "{shutil.which("curl")}" "$@" $CONNECT\n')
+            file.chmod(0o755)
+            self.enterContext(patch.dict(os.environ, CURL_CA_BUNDLE=str(self.certificate),
+                                         PATH=f"{file.parent}{os.pathsep}{os.environ['PATH']}"))
+
+    def starter(self, *args, **data):
+        result = self.command(*args, **data)
+        if result.returncode:
+            raise StarterError(result.stderr.strip())
+        return json.loads(result.stdout)
+
+    def show(self):
+        return self.starter("proxy")
+
+    def save(self, form):
+        return self.starter("proxySave", **form)
+
+    def check(self, form, timeout=None):
+        return self.starter("proxyTest", **form)
+
+    def install(self, digest):
+        return self.starter("install", "", "ide", "1.2.3", digest, session=PASSWORD)
+
+    def test_answers_of_github(self):
+        self.save(self.form(self.proxy()))
+        for status, headers, body, message in (
+                (302, {"Location": "http://api.github.com/file"}, b"", "небезопасную"),
+                (403, {"X-RateLimit-Remaining": "0"}, b"{}", "лимит"), (429, {}, b"", "лимит"),
+                (403, {}, b"", "HTTP 403"), (404, {}, b"", "HTTP 404"), (200, {}, b"{}", "неверный список"),
+                (200, {"X-Broken": 1}, b"[]", "через прокси")):
+            GitHub.answers[f"/{packages.RELEASES}?per_page=100&page=1"] = (status, headers, body)
+            with self.subTest(message), self.assertRaisesRegex(StarterError, message):
+                self.starter("catalog", "")
+        GitHub.answers["/rate_limit"] = (500, {}, b"")
+        with self.assertRaisesRegex(StarterError, "HTTP 500"):
+            self.check(self.form(self.proxy()))
+
+    def test_github_stops_answering(self):
+        GitHub.answers["/rate_limit"] = (200, {"X-Silent": 1}, b"{}")
+        with self.assertRaisesRegex(StarterError, "вовремя"):
+            self.check(self.form(self.proxy()))
+
+    def test_system_settings(self):
+        server = self.proxy()
+        address = "127.0.0.1:%d" % server.server_address[1]
+        for name, value in (("https_proxy", "http://" + address), ("HTTPS_PROXY", address), ("all_proxy", "https://" + address)):
+            with self.subTest(name), patch.dict(os.environ, {name: value}):
+                server.seen.clear()
+                self.check({"mode": "system"})
+                self.assertEqual(server.seen, [("api.github.com:443", "")])
+
+    @unittest.skipUnless(os.name == "nt", "The settings of Windows")
+    def test_windows_settings(self):
+        import winreg
+        server = self.proxy()
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+        self.addCleanup(winreg.SetValueEx, key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
+        winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "http=x.test:1;https=127.0.0.1:%d" % server.server_address[1])
+        winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, "*.test;<local>;github.com")
+        winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1)
+        self.check({"mode": "system"})
+        self.assertEqual(server.seen, [("api.github.com:443", "")])
+
+    @unittest.skipIf(os.name == "nt", "Windows always takes its own curl")
+    def test_direct(self):
+        address = "127.0.0.1:%d" % self.github.server_address[1]
+        with patch.dict(os.environ, CONNECT=f"--connect-to ::{address}", ALL_PROXY="http://127.0.0.1:1"):
+            self.check({"mode": "none"})
+            self.save({"mode": "none"})
+            self.assertIn("1.2.3", self.install(self.publish()[1])["ide"])
+        self.assertEqual(self.log.read_text().splitlines()[:3], ["--disable", "--config", "-"])
+        with patch.dict(os.environ, CONNECT="--connect-to ::127.0.0.1:1"), self.assertRaisesRegex(StarterError, "Проверьте сеть"):
+            self.starter("catalog", "")
+        # An exception for everything means that there is no proxy to blame.
+        with patch.dict(os.environ, CONNECT="--connect-to ::127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1", NO_PROXY="*"), \
+                self.assertRaisesRegex(StarterError, "Проверьте сеть"):
+            self.check({"mode": "system"})
+        with patch.dict(os.environ, PATH=str(self.root), ONEC_PYTHON=str(self.root / "missing")), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):
+            self.starter("catalog", "")
+
+    @unittest.skipIf(os.name == "nt", "Windows always takes its own curl")
+    def test_exceptions_for_redirects(self):
+        digest = self.publish()[1]
+        # The second proxy refuses only after the redirect, and there curl stops at Negotiate.
+        for auth, login, way in ((None, "", ""), ("negotiate digest", "user:secret@", "Digest")):
+            server = self.proxy(auth=auth)
+            address = f"http://{login}127.0.0.1:{server.server_address[1]}"
+            with self.subTest(auth), patch.dict(
+                    os.environ, no_proxy="api.github.com", https_proxy=address,
+                    CONNECT="--connect-to api.github.com:443:127.0.0.1:%d" % self.github.server_address[1]):
+                self.assertIn("1.2.3", self.install(digest)["ide"])
+                self.assertEqual(server.seen[-1], ("github.com:443", way))
+                self.assertNotIn(("api.github.com:443", way), server.seen)
+                self.starter("remove", "1.2.3")
+
+    @unittest.skipIf(os.name == "nt", "Windows always has its own curl")
+    def test_python_replaces_curl(self):
+        # The starter takes its scripts from its own package.
+        mac = sys.platform == "darwin"
+        exe = self.root / ("App/MacOS/starter" if mac else "App/starter")
+        scripts = self.root / ("App/Resources/app" if mac else "App/resources/app")
+        exe.parent.mkdir(parents=True)
+        shutil.copy2(contract.EXE, exe)
+        scripts.parent.mkdir()
+        scripts.symlink_to(BASE)
+        server, digest = self.proxy(), self.publish()[1]
+        with patch.dict(contract.SIDES, rust=[str(exe), "--cli"]), patch.dict(
+                os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, SSL_CERT_FILE=str(self.certificate),
+                https_proxy="http://127.0.0.1:%d" % server.server_address[1]):
+            self.assertEqual(self.starter("catalog", "")[0]["version"], "1.2.3")
+            self.assertIn("1.2.3", self.install(digest)["ide"])
+            self.check({"mode": "system"})
+            self.assertIn(("github.com:443", ""), server.seen)
+            with self.assertRaisesRegex(StarterError, "нужна программа curl"):
+                self.check(self.form(server))
+
+    def test_password_of_python(self):
+        form = self.form(3128, "http", LOGIN, PASSWORD)
+        temporary = proxy.save(form)["session"]
+        shown = self.starter("proxy", session=PASSWORD)
+        self.assertEqual((shown["secret"], shown["session"]), (not temporary, temporary))
+        # An empty password keeps the saved one, so the starter has to read it.
+        self.starter("proxySave", **{**form, "password": "", "session": PASSWORD if temporary else ""})
+        proxy.session = PASSWORD if temporary else ""
+        self.assertEqual(proxy.saved_password(proxy.load()), PASSWORD)
+
+    def test_password_is_lost(self):
+        form = self.form(3128, "http", LOGIN)
+        (proxy.profile()).mkdir(parents=True)
+        # In Linux only Python reads the Secret Service. Elsewhere this secret is damaged.
+        saved = {name: form[name] for name in ("mode", *proxy.FIELDS)}
+        states = [dict(session=True)] + ([dict(secret="QlQx")] if sys.platform == "linux" else [])
+        for state in states:
+            with self.subTest(state):
+                (proxy.profile() / "proxy.json").write_text(json.dumps({**saved, **state}), "utf8")
+                self.assertEqual(self.show(), {**saved, "secret": False, "session": False, "reenter": True})
+                with self.assertRaisesRegex(StarterError, "Введите"):
+                    self.save(form)
+                self.assertNotIn("reenter", self.save({**form, "password": PASSWORD}))
+
+    @unittest.skipUnless(sys.platform == "linux", "Only there the starter cannot read the secret of the IDE")
+    def test_secret_of_the_ide_stays(self):
+        form = self.form(3128, "http", LOGIN)
+        file = proxy.profile() / "proxy.json"
+        file.parent.mkdir(parents=True)
+        for known, change, kept in (("", {}, True), (PASSWORD, {}, True), (PASSWORD, {"password": ""}, True),
+                                    (PASSWORD, {"password": "new"}, False), ("", {"login": "other"}, False),
+                                    ("", {"host": "other.test"}, False)):
+            with self.subTest(known=bool(known), change=[*change]):
+                file.write_text(json.dumps({**form, "secret": "QlQx", "session": bool(known)}), "utf8")
+                shown = self.starter("proxySave", **{**form, "password": PASSWORD, **change, "session": known})
+                self.assertEqual((shown["secret"], shown["session"], "reenter" in shown), (False, True, False))
+                self.assertEqual((proxy.load().get("secret"), proxy.load()["session"]), ("QlQx" if kept else None, True))
+        # After a restart the starter asks for the password although the IDE may read its own one.
+        self.assertTrue(self.show()["reenter"])
 
 
 if __name__ == "__main__":

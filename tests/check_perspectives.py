@@ -77,8 +77,8 @@ def check(root, pw):
         assert git("diff", "--cached", "--name-only", "-z").rstrip("\0") == file.name
         page.fill("#gitMessage", "second")
         page.locator("#gitChanges").screenshot(path=".tools/git-push-panel.png")
-        page.once("dialog", lambda dialog: dialog.accept())
         page.click("#gitCommit")
+        page.click("dialog.question .yes")
         expect(page.locator("#gitHistory")).to_contain_text("second", timeout=12000)
         assert git("log", "-1", "--format=%s") == "second"
 

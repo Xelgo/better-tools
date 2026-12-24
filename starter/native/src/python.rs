@@ -73,14 +73,21 @@ pub fn wait(
     }
 }
 
-/// Opens no console and never lets `py` download Python without consent.
-pub fn command(program: &Path) -> Command {
+/// Opens no console.
+pub fn hidden(program: &Path) -> Command {
+    #[allow(unused_mut)]
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    command
+}
+
+/// Never lets `py` download Python without consent.
+pub fn command(program: &Path) -> Command {
+    let mut command = hidden(program);
     command
         .env("PYTHON_MANAGER_AUTOMATIC_INSTALL", "false")
         .env_remove("PYLAUNCHER_ALLOW_INSTALL")
