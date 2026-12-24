@@ -38,7 +38,11 @@ window.ideSettings = (() => {
   // Minus and plus are stored as KeyboardEvent.code: the main row and the numeric pad are different keys.
   const signs = { Minus: ["-", "-"], Equal: ["+", "="], NumpadSubtract: ["Num -", "numsub"], NumpadAdd: ["Num +", "numadd"] };
   const signKey = /(Minus|Equal|NumpadSubtract|NumpadAdd)$/;
-  const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down)$/, "$1")
+  // Older versions reject these keys in the saved settings.
+  const recentKey = /(Minus|Equal|NumpadSubtract|NumpadAdd|ArrowLeft|ArrowRight)$/;
+  // Option with the arrows moves the cursor by words on macOS.
+  const mac = /Mac/.test(navigator.platform);
+  const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down|Left|Right)$/, "$1")
     .replace(signKey, name => signs[name][0]);
   const commands = [
     ["debug", "Запустить или продолжить отладку", "F5", "wsDebug"],
@@ -58,6 +62,8 @@ window.ideSettings = (() => {
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
     ["locate", "Показать в дереве", "Ctrl+Alt+T", "locate"],
+    ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
+    ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
     ["searchTree", "Поиск по метаданным", "Ctrl+P"],
     ["sidebar", "Панель метаданных", "Ctrl+B", "sidebar"],
     ["ideSettings", "Настройки IDE", "", "ideSettings"],
@@ -80,7 +86,7 @@ window.ideSettings = (() => {
       (e.ctrlKey || e.altKey || e.metaKey) && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) ? e.key :
       /^F([1-9]|1\d|2[0-4])$/.test(e.key) ? e.key :
       (e.ctrlKey || e.altKey || e.metaKey) && /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) :
-      (e.ctrlKey || e.altKey || e.metaKey) && e.code in signs ? e.code : "";
+      (e.ctrlKey || e.altKey || e.metaKey) && (e.code in signs || e.altKey && /^Arrow(Left|Right)$/.test(e.code)) ? e.code : "";
     if (!key) return "";
     return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key]
       .filter(Boolean).join("+");
@@ -88,12 +94,13 @@ window.ideSettings = (() => {
 
   // The recorder and the import accept the same combinations.
   function allowed(id, key) {
-    if (!/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(F([1-9]|1\d|2[0-4])|[A-Z\d]|Insert|Delete|Enter|Arrow(Up|Down)|Minus|Equal|Numpad(Subtract|Add))$/.test(key) ||
+    if (!/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(F([1-9]|1\d|2[0-4])|[A-Z\d]|Insert|Delete|Enter|Arrow(Up|Down)|Minus|Equal|Numpad(Subtract|Add))$/.test(key) &&
+        !/^(Ctrl\+)?Alt\+(Shift\+)?Arrow(Left|Right)$/.test(key) ||
         // On macOS these change the size of the window.
         key.includes("Meta+") && !/Ctrl|Alt/.test(key) && signKey.test(key) ||
         /^(Ctrl|Meta)\+([ACNOVWRXYZ0]|F[14]|Shift\+T)$/.test(key) || ["Alt+F4", "Ctrl+Alt+1"].includes(key)) return false;
     const last = key.split("+").at(-1);
-    if (!inTree(id) && (/^(Insert|Delete|Enter|Arrow)/.test(last) || key === "Alt+Shift+F2")) return false;
+    if (!inTree(id) && (/^(Insert|Delete|Enter|Arrow(Up|Down))/.test(last) || key === "Alt+Shift+F2")) return false;
     return /^(F\d+|Insert|Delete)$/.test(last) || /Ctrl|Alt|Meta/.test(key);
   }
 
@@ -101,7 +108,17 @@ window.ideSettings = (() => {
     return key && commands.find(([other]) => other !== id && overlaps(id, other) && keys[other] === key);
   }
 
+  // On Windows and Linux a released Alt moves the focus to the menu of the window, unless another key came in between.
+  // The window does not see the keys handled here, so the page also handles this release.
+  let altUsed = false;
+  function released(e) {
+    if (e.key !== "Alt") return;
+    if (altUsed) e.preventDefault();
+    altUsed = false;
+  }
+
   function dispatch(e) {
+    if (e.key === "Alt" && !e.repeat) altUsed = false;
     if (e.isComposing || e.defaultPrevented) return;
     // F5 must never reload the workspace, even after removing a binding.
     if (e.key === "F5") e.preventDefault();
@@ -115,6 +132,7 @@ window.ideSettings = (() => {
     if (!command) return;
     const [id, , , button] = command;
     if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
+    altUsed = e.altKey;
     if (inTree(id)) {
       if (!e.repeat) window.runTreeCommand(id);
       e.preventDefault();
@@ -126,6 +144,7 @@ window.ideSettings = (() => {
     if (e.repeat) return;
     if (id === "debug") debugTools.startOrContinue();
     else if (id === "update") projects.updateDefault();
+    else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
     else if (id === "searchTree") {
       $("navigator").hidden = false;
       panelDock.refresh?.("navigator");
@@ -143,9 +162,8 @@ window.ideSettings = (() => {
     window.editorReady.then(() => editor.updateOptions({ minimap: { enabled: !!saved.minimap } }), () => {});
     bindings = { ...defaults, ...saved.bindings };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
-    for (const [id] of treeCommands) {
-      if (!(id in saved.bindings) && commands.some(([other]) => !inTree(other) && !editorOnly(other) &&
-          bindings[id] && bindings[id] === bindings[other])) bindings[id] = "";
+    for (const [id] of commands) {
+      if (!(id in saved.bindings) && conflict(id, bindings[id], saved.bindings)) bindings[id] = "";
     }
     for (const [id, title, , button] of commands) {
       if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
@@ -156,7 +174,7 @@ window.ideSettings = (() => {
       const id = ["dbgStart", "dbgContinue"].includes(button.id) ? "debug" : button.id;
       button.querySelector("kbd")?.remove();
       if (!bindings[id]) continue;
-      keys[button.id] = bindings[id].replace(signKey, name => signs[name][1]);
+      keys[button.id] = bindings[id].replace(signKey, name => signs[name][1]).replace("Arrow", "");
       const kbd = document.createElement("kbd");
       kbd.textContent = displayKey(bindings[id]);
       button.append(kbd);
@@ -212,12 +230,13 @@ window.ideSettings = (() => {
         if (button.getAttribute("aria-pressed") !== "true" || e.key === "Tab") return;
         e.preventDefault();
         e.stopPropagation();
+        altUsed = e.altKey;
         if (e.key === "Escape") return finish();
         if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
         if (e.key === "Backspace" || (!inTree(id) && e.key === "Delete")) return assign("");
         const key = keyName(e, inTree(id));
         if (!allowed(id, key)) {
-          error.textContent = "Используйте свободную F-клавишу или букву, цифру, минус либо плюс с Ctrl, Alt или Meta.";
+          error.textContent = "Используйте свободную F-клавишу или букву, цифру, минус либо плюс с Ctrl, Alt или Meta. Стрелки влево и вправо доступны с Alt.";
           return;
         }
         assign(key);
@@ -248,7 +267,9 @@ window.ideSettings = (() => {
   function exported(draft) {
     return JSON.stringify({
       format: fileFormat, version: fileVersion,
-      bindings: Object.fromEntries(commands.map(([id]) => [id, draft.bindings[id]])),
+      // The default keys of these two commands depend on the system, the file must not carry them to another one.
+      bindings: Object.fromEntries(commands.map(([id]) => [id, draft.bindings[id]])
+        .filter(([id, key]) => !["codeBack", "codeForward"].includes(id) || key !== defaults[id])),
       density: draft.density || "compact", minimap: !!draft.minimap,
     }, null, 2) + "\n";
   }
@@ -456,8 +477,10 @@ window.ideSettings = (() => {
     projects.modal("Настройки IDE", `<div class="idePreferences"><nav aria-label="Разделы настроек">${sections.map(
       ([id, name, glyph]) => `<button type="button" data-section="${id}">${icon(glyph)}${name}</button>`
     ).join("")}</nav><div id="ideSection"></div></div>`, "Сохранить", async () => {
-      // Versions without the keys of minus and plus reject them, so the default ones are not written.
-      const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] || !signKey.test(key));
+      // The default ones are not written: older versions can read the file and each system has its own.
+      // Neither is a default key given up for a chosen one: another system may have it free.
+      const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
+        : !recentKey.test(key));
       apply(await projects.post({ settings: { ...draft, bindings: Object.fromEntries(own) } }, "ide-settings"));
     });
     const nav = document.querySelector(".idePreferences nav");
@@ -484,10 +507,11 @@ window.ideSettings = (() => {
     }
     $("ideSettings").onclick = () => open();
     window.addEventListener("keydown", dispatch, true);
+    window.addEventListener("keyup", released, true);
   }
 
   return {
-    init, open, dispatch, key: id => bindings[id], hint: id => displayKey(bindings[id]),
+    init, open, dispatch, released, key: id => bindings[id], hint: id => displayKey(bindings[id]),
     matches: (event, id) => !!bindings[id] && bindings[id] === keyName(event, inTree(id)),
     saveHint: () => displayKey(bindings.save) || "Сохранить",
     profile, profilePicker, profileSummary,
