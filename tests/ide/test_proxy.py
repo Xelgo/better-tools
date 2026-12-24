@@ -332,6 +332,14 @@ class Proxies(unittest.TestCase):
                 server = self.proxy(auth="negotiate " + way)
                 self.check(self.form(server, login=login[0], password=login[1]))
                 self.assertEqual(server.seen[-1][1].lower(), way)
+        # The proxy knows this login only for Basic. Digest does not even take its letters.
+        for auth in ("negotiate digest basic", "digest basic"):
+            if auth.startswith("digest") and not (self.side == "rust" and os.name == "nt"):
+                continue  # curl takes only the strongest way.
+            with self.subTest(auth):
+                server = self.proxy(auth=auth)
+                self.check(self.form(server, login=LOGIN, password=PASSWORD))
+                self.assertEqual([kind for _, kind in server.seen].count("Basic"), 1)
         # Basic shows the password to the network, so only a proxy that asks for it gets it.
         server = self.proxy(auth="negotiate digest")
         with self.assertRaises(proxy.SignInError):
@@ -637,7 +645,10 @@ class NativeProxies(Proxies):
 
     def test_answers_of_github(self):
         self.save(self.form(self.proxy()))
+        # curl has its own answers to a bad address.
+        bad = [{}, {"Location": API + "a" * 9000}] if os.name == "nt" else []
         for status, headers, body, message in (
+                *((302, headers, b"", "неверную ссылку") for headers in bad),
                 (302, {"Location": "http://api.github.com/file"}, b"", "небезопасную"),
                 (403, {"X-RateLimit-Remaining": "0"}, b"{}", "лимит"), (429, {}, b"", "лимит"),
                 (403, {}, b"", "HTTP 403"), (404, {}, b"", "HTTP 404"), (200, {}, b"{}", "неверный список"),
@@ -664,7 +675,7 @@ class NativeProxies(Proxies):
                 self.assertEqual(server.seen, [("api.github.com:443", "")])
 
     @contextmanager
-    def settings(self, proxy=None, script=None):
+    def settings(self, proxy=None, script=None, detect=False):
         """The settings of Windows for this user, through the same function as in its own window."""
         class Value(ctypes.Union):
             _fields_ = [("number", ctypes.c_ulong), ("text", ctypes.c_wchar_p)]
@@ -681,7 +692,7 @@ class NativeProxies(Proxies):
             data = List(ctypes.sizeof(List), None, 4, 0, options)
             self.assertTrue(ctypes.WinDLL("wininet").InternetSetOptionW(None, 75, ctypes.byref(data), data.size))
         # 1 is a direct connection, 2 a proxy, 4 a script and 8 a search in the network, as in a new Windows.
-        save(1 | 2 * bool(proxy) | 4 * bool(script), proxy, "*.test;<local>;github.com" if proxy else None, script)
+        save(1 | 2 * bool(proxy) | 4 * bool(script) | 8 * detect, proxy, "*.test;<local>;github.com" if proxy else None, script)
         try:
             yield
         finally:
@@ -689,37 +700,65 @@ class NativeProxies(Proxies):
 
     @unittest.skipUnless(os.name == "nt", "The settings of Windows")
     def test_windows_settings(self):
-        server = self.proxy()
-        address = "127.0.0.1:%d" % server.server_address[1]
-        with self.settings(proxy=f"http=x.test:1;https={address}"):
-            self.check({"mode": "system"})
-        self.assertEqual(server.seen, [("api.github.com:443", "")])
+        self.save({"mode": "system"})
+        # The search in the network finds nothing here, but then Windows itself chooses the proxy.
+        for detect in (False, True):
+            server, digest = self.proxy(auth="ntlm", windows=True), self.publish()[1]
+            address = "127.0.0.1:%d" % server.server_address[1]
+            with self.subTest(detect=detect), self.direct("github.com"), \
+                    self.settings(proxy=f"http=x.test:1;https={address}", detect=detect):
+                self.assertIn("1.2.3", self.install(digest)["ide"])
+                # Not for curl: the sign-in with NTLM and an exception for one name without the names below it.
+                self.assertEqual({host for host, _ in server.seen}, {"api.github.com:443"})
+                self.assertEqual({*server.users}, {f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"})
+                self.starter("remove", "1.2.3")
         # This setting means SOCKS4, and the proxy of the test does not know it. Only curl tries.
         address = "127.0.0.1:%d" % self.proxy(SocksProxy).server_address[1]
         with self.settings(proxy=f"socks={address}"), self.assertRaisesRegex(StarterError, r"\(curl 97\)"):
             self.check({"mode": "system"})
 
-    @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
-    def test_script(self):
-        script = b""
+    @contextmanager
+    def script(self, result):
+        """Windows takes the proxy from a script. `result` is an expression in JavaScript."""
+        text = f"function FindProxyForURL(url, host) {{ return {result}; }}".encode()
 
         class Script(BaseHTTPRequestHandler):
             def do_GET(self):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-ns-proxy-autoconfig")
-                self.send_header("Content-Length", str(len(script)))
+                self.send_header("Content-Length", str(len(text)))
                 self.end_headers()
-                self.wfile.write(script)
+                self.wfile.write(text)
             log_message = GitHub.log_message
+        with self.serve(ThreadingHTTPServer, Script) as server, \
+                self.settings(script="http://127.0.0.1:%d/proxy.pac" % server.server_address[1]):
+            yield
+
+    @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
+    def test_script(self):
         first, second = self.proxy(), self.proxy(auth="ntlm", windows=True)
-        script = ("function FindProxyForURL(url, host) { return host == 'github.com' ? 'PROXY 127.0.0.1:%d' : 'PROXY 127.0.0.1:%d'; }"
-                  % (second.server_address[1], first.server_address[1])).encode()
-        server = self.enterContext(self.serve(ThreadingHTTPServer, Script))
-        with self.settings(script="http://127.0.0.1:%d/proxy.pac" % server.server_address[1]):
+        with self.script("host == 'github.com' ? 'PROXY 127.0.0.1:%d' : 'PROXY 127.0.0.1:%d'"
+                         % (second.server_address[1], first.server_address[1])):
             self.assertIn("1.2.3", self.install(self.publish()[1])["ide"])
         self.assertEqual({host for host, _ in first.seen}, {"api.github.com:443"})
         self.assertEqual({host for host, _ in second.seen}, {"github.com:443"})
         self.assertEqual(second.users, [f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"])
+
+    @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
+    def test_script_without_http_proxy(self):
+        port = self.proxy().server_address[1]
+        # Windows would connect without a proxy, so a living server shows that the starter does not.
+        with self.direct("api.github.com"):
+            for result in ("SOCKS 127.0.0.1:1", "SOCKS5 127.0.0.1:1", f"SOCKS 127.0.0.1:1; PROXY 127.0.0.1:{port}"):
+                with self.subTest(result), self.script(f"'{result}'"), self.assertRaisesRegex(StarterError, "Скрипт .* SOCKS"):
+                    self.check({"mode": "system"})
+            self.assertEqual(GitHub.requests, [])
+            with self.script("'SOCKS5 127.0.0.1:1; DIRECT'"):
+                self.check({"mode": "system"})
+        with self.direct("api.github.com", alive=False):
+            for result, message in (("DIRECT", "Проверьте сеть"), ("PROXY 127.0.0.1:1", "Прокси недоступен")):
+                with self.subTest(result), self.script(f"'{result}'"), self.assertRaisesRegex(StarterError, message):
+                    self.check({"mode": "system"})
 
     @unittest.skipUnless(os.name == "nt", "The accounts of Windows")
     def test_accounts_of_windows(self):
@@ -736,7 +775,9 @@ class NativeProxies(Proxies):
                 ("negotiate ntlm digest basic", USER, 2, ["Negotiate", "NTLM"]),
                 ("negotiate ntlm digest basic", "user", 2, ["Negotiate", "NTLM", "Digest"]),
                 ("negotiate ntlm basic", USER, 2, ["Negotiate", "NTLM"]),
-                ("negotiate basic", USER, 1, ["Negotiate", "Basic"])):
+                ("negotiate basic", USER, 1, ["Negotiate", "Basic"]),
+                ("digest basic", "user", 0, ["Digest", "Basic"]),
+                ("negotiate digest basic", "user", 1, ["Negotiate", "Digest", "Basic"])):
             server = self.proxy(auth=auth, windows=True)
             with self.subTest(auth, login=login):
                 with self.assertRaisesRegex(StarterError, "требует вход"):
@@ -746,7 +787,7 @@ class NativeProxies(Proxies):
                 messages = [kind for kind in kinds for _ in range(2 if kind in ("Negotiate", "NTLM") else 1)]
                 self.assertEqual([kind for _, kind in server.seen if kind], messages)
         # Without a login there is nothing for Basic, also when the proxy refuses the account of Windows.
-        for auth in ("basic", "negotiate basic"):
+        for auth in ("basic", "negotiate basic", "digest basic", "negotiate digest basic"):
             server = self.proxy(auth=auth)
             with self.subTest(auth):
                 with self.assertRaisesRegex(StarterError, "требует вход"):
@@ -762,7 +803,19 @@ class NativeProxies(Proxies):
                     self.check(self.form(self.proxy(auth="ntlm", windows=True)))
                 with self.direct("api.github.com"), self.assertRaisesRegex(StarterError, "HTTP 401"):
                     self.check({"mode": "none"})
-        self.assertEqual(len(GitHub.requests), 4)
+                server = self.proxy(auth="ntlm", windows=True)
+                address = "127.0.0.1:%d" % server.server_address[1]
+                for name, settings in (("proxy", self.settings(proxy=address)), ("search", self.settings(proxy=address, detect=True)),
+                                       ("script", self.script(f"'PROXY {address}; DIRECT'")), ("no proxy", self.settings(detect=True)),
+                                       ("direct script", self.script("'DIRECT'"))):
+                    server.users.clear()
+                    through = name in ("proxy", "search", "script")
+                    with self.subTest(name), nullcontext() if through else self.direct("api.github.com"), settings:
+                        with self.assertRaisesRegex(StarterError, "HTTP 401"):
+                            self.check({"mode": "system"})
+                        # The proxy has got the account, so the starter was ready to give it.
+                        self.assertEqual(len(server.users), through)
+        self.assertEqual(len(GitHub.requests), 14)
         self.assertFalse([headers for _, headers in GitHub.requests if "Authorization" in headers])
 
     def test_ntlm(self):

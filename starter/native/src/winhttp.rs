@@ -1,15 +1,19 @@
 //! Downloads through the HTTP library of Windows. It signs in to a proxy with NTLM or Kerberos and runs PAC scripts.
 use crate::{
     curl::{failure, Reply, SignIn},
-    proxy::{configured, Route},
+    proxy::{exceptions, from_windows, windows_settings, Route},
 };
-use anyhow::{bail, Context, Error, Result};
+use anyhow::{bail, ensure, Context, Error, Result};
 use std::{
     ffi::c_void,
     io::{self, Read},
     ptr::{null, null_mut},
+    slice,
+    sync::mpsc::{sync_channel, SyncSender},
+    time::Duration,
 };
 use windows_sys::Win32::{
+    Foundation::ERROR_IO_PENDING,
     Globalization::{MultiByteToWideChar, CP_ACP},
     Networking::WinHttp::*,
 };
@@ -94,17 +98,120 @@ fn excepted(host: &str, list: &str) -> bool {
     names.any(|n| n == "*" || !n.is_empty() && host.ends_with(&format!(".{}", n.to_lowercase())))
 }
 
-/// The next way after `failed` ones. Basic shows the password to the network, so it is only for a proxy that knows
-/// nothing else except Negotiate, which needs a domain. A wrong password costs a domain account two refusals at most.
+/// The next way after `failed` ones. Basic shows the password to the network, so it is the last one and only for
+/// a login that the user has entered. A domain counts the refusals of Negotiate, NTLM and usually Basic. There is no
+/// Basic beside NTLM, so a wrong password costs two of them at most. Digest has its own hashes of passwords.
 fn choose(offered: u32, failed: u32, login: bool) -> Option<u32> {
     let mut ways = WAYS.into_iter().filter(|way| offered & !failed & way != 0);
     ways.find(|way| match *way {
-        WINHTTP_AUTH_SCHEME_BASIC => {
-            login && (offered | failed) & !(way | WINHTTP_AUTH_SCHEME_NEGOTIATE) == 0
-        }
+        WINHTTP_AUTH_SCHEME_BASIC => login && (offered | failed) & WINHTTP_AUTH_SCHEME_NTLM == 0,
         WINHTTP_AUTH_SCHEME_DIGEST => login,
         _ => true,
     })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Access {
+    Direct,
+    /// Windows itself finds the proxy, also after a failure of the first one.
+    Automatic,
+    /// Proxies and exceptions as Windows writes them.
+    Named(String, String),
+}
+
+/// `found` is what a script says: the kinds of its proxies, 0 is a direct connection. It is an error of Windows if there
+/// is no answer and None if there is no script to ask. `fixed` is the proxy that is entered in Windows.
+fn system_access(found: Option<Result<Vec<i32>, u32>>, fixed: Option<Access>) -> Result<Access> {
+    match found {
+        // The service for scripts may be off. Then the automatic way ignores all proxies and reports no error.
+        None | Some(Err(ERROR_WINHTTP_AUTO_PROXY_SERVICE_ERROR)) => {
+            Ok(fixed.unwrap_or(Access::Automatic))
+        }
+        Some(Ok(kinds)) => {
+            // Windows leaves out words that it does not know, SOCKS5 too, and would connect without a proxy.
+            ensure!(
+                !matches!(kinds.first(), None | Some(&WINHTTP_INTERNET_SCHEME_SOCKS)),
+                "Скрипт настройки прокси в Windows выбрал SOCKS или неизвестный способ. Выберите \"Свой прокси\" и введите адрес."
+            );
+            Ok(Access::Automatic)
+        }
+        Some(Err(_)) => Ok(Access::Automatic),
+    }
+}
+
+unsafe extern "system" fn answered(
+    _: *mut c_void,
+    sender: usize,
+    status: u32,
+    info: *mut c_void,
+    _: u32,
+) {
+    let error = match status {
+        WINHTTP_CALLBACK_STATUS_GETPROXYFORURL_COMPLETE => 0,
+        _ => (*info.cast::<WINHTTP_ASYNC_RESULT>()).dwError,
+    };
+    let _ = (*(sender as *const SyncSender<u32>)).try_send(error);
+}
+
+/// Asks the script at this address or, with `detect`, the one that the network names.
+fn run_script(url: &str, script: &str, detect: bool, timeout: i32) -> Result<Vec<i32>, u32> {
+    let code = |error: io::Error| error.raw_os_error().unwrap_or(0) as u32;
+    let good = |error: u32| if error == 0 { Ok(()) } else { Err(error) };
+    let (agent, url, script) = (wide("Better-Tools-Starter"), wide(url), wide(script));
+    let mut options = WINHTTP_AUTOPROXY_OPTIONS::default();
+    if script.len() > 1 {
+        options.dwFlags = WINHTTP_AUTOPROXY_CONFIG_URL;
+        options.lpszAutoConfigUrl = script.as_ptr();
+    }
+    if detect {
+        options.dwFlags |= WINHTTP_AUTOPROXY_AUTO_DETECT;
+        options.dwAutoDetectFlags = WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A;
+    }
+    let (sender, receiver) = sync_channel::<u32>(1);
+    // Never freed: after a timeout Windows may still use it.
+    let sender: *const SyncSender<u32> = Box::leak(Box::new(sender));
+    unsafe {
+        let access = WINHTTP_ACCESS_TYPE_NO_PROXY;
+        let session = WinHttpOpen(agent.as_ptr(), access, null(), null(), WINHTTP_FLAG_ASYNC);
+        let session = Handle::new(session).map_err(code)?;
+        let events =
+            WINHTTP_CALLBACK_FLAG_REQUEST_ERROR | WINHTTP_CALLBACK_FLAG_GETPROXYFORURL_COMPLETE;
+        WinHttpSetStatusCallback(session.0, Some(answered), events, 0);
+        let mut resolver = null_mut();
+        good(WinHttpCreateProxyResolver(session.0, &mut resolver))?;
+        let resolver = Handle(resolver);
+        match WinHttpGetProxyForUrlEx(resolver.0, url.as_ptr(), &options, sender as usize) {
+            ERROR_IO_PENDING => {}
+            error => return Err(error),
+        }
+        let wait = Duration::from_millis(timeout as u64);
+        good(receiver.recv_timeout(wait).unwrap_or(ERROR_WINHTTP_TIMEOUT))?;
+        let mut result = WINHTTP_PROXY_RESULT::default();
+        good(WinHttpGetProxyResult(resolver.0, &mut result))?;
+        let mut kinds = vec![];
+        if result.cEntries > 0 {
+            let entries = slice::from_raw_parts(result.pEntries, result.cEntries as usize);
+            kinds.extend(entries.iter().map(|entry| match entry.fProxy {
+                0 => 0,
+                _ => entry.ProxyScheme,
+            }));
+        }
+        WinHttpFreeProxyResult(&mut result);
+        Ok(kinds)
+    }
+}
+
+/// The settings of Windows for this address. The second value means that there is no proxy to blame for a failure.
+fn system(url: &str, host: &str, timeout: i32) -> Result<(Access, bool)> {
+    let (detect, [script, list, except]) = windows_settings();
+    let found = (detect || !script.is_empty()).then(|| run_script(url, &script, detect, timeout));
+    let fixed = !from_windows(&list)[0].is_empty();
+    let direct = match &found {
+        Some(Ok(kinds)) => kinds.first() == Some(&0),
+        _ => !fixed || excepted(host, &exceptions(&except)),
+    };
+    let access = system_access(found, fixed.then_some(Access::Named(list, except)))?;
+    Ok((access, direct))
 }
 
 /// One address without redirects. The fields close from the first to the last.
@@ -123,21 +230,32 @@ impl Request {
         host: &str,
         path: &str,
         timeout: i32,
-        proxy: Option<&str>,
+        access: &Access,
         direct: bool,
     ) -> io::Result<Self> {
-        let name = wide(proxy.unwrap_or(""));
-        let (access, name) = match proxy {
-            None => (WINHTTP_ACCESS_TYPE_NO_PROXY, null()),
-            Some("") => (WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null()),
-            Some(_) => (WINHTTP_ACCESS_TYPE_NAMED_PROXY, name.as_ptr()),
+        let texts = match access {
+            Access::Named(name, except) => [wide(name), wide(except)],
+            _ => [vec![], vec![]],
+        };
+        // An empty text is not an empty list.
+        let [name, except] = texts.each_ref().map(|text| {
+            if text.len() > 1 {
+                text.as_ptr()
+            } else {
+                null()
+            }
+        });
+        let access = match access {
+            Access::Direct => WINHTTP_ACCESS_TYPE_NO_PROXY,
+            Access::Automatic => WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            Access::Named(..) => WINHTTP_ACCESS_TYPE_NAMED_PROXY,
         };
         let (host, port) = host.split_once(':').unwrap_or((host, "443"));
         let port = port.parse().map_err(io::Error::other)?;
         let (agent, host, path) = (wide("Better-Tools-Starter"), wide(host), wide(path));
         // The library copies all strings.
         unsafe {
-            let session = Handle::new(WinHttpOpen(agent.as_ptr(), access, name, null(), 0))?;
+            let session = Handle::new(WinHttpOpen(agent.as_ptr(), access, name, except, 0))?;
             done(WinHttpSetTimeouts(
                 session.0, timeout, timeout, timeout, timeout,
             ))?;
@@ -197,8 +315,9 @@ impl Request {
     fn ask(&self, headers: &[u16], way: Option<u32>, login: &Option<[Vec<u16>; 2]>) -> Result<u32> {
         let mut again = true;
         loop {
-            if let Some(way) = way {
-                self.sign_in(way, login).or(Err(SignIn))?;
+            // Digest does not take some letters. That is a refusal too, the next way may take them.
+            if way.is_some_and(|way| self.sign_in(way, login).is_err()) {
+                return Ok(407);
             }
             match self.send(headers) {
                 // The system needs a new connection for the same sign-in.
@@ -296,11 +415,16 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
         let address = address.ok_or_else(|| failure(1, "", true))?;
         let (host, path) = address.split_at(address.find('/').unwrap_or(address.len()));
         let direct = route.address.is_empty() || excepted(host, &route.except);
-        // Without a proxy in the settings a failure is not about a proxy.
-        let blameless = direct || proxy.is_empty() && !configured();
+        let (access, blameless) = if direct {
+            (Access::Direct, true)
+        } else if proxy.is_empty() {
+            system(&url, host, timeout)?
+        } else {
+            (Access::Named(proxy.into(), String::new()), false)
+        };
         let (mut request, status) = loop {
             // After a failed way Windows Server 2025 does not accept another one in the same request.
-            let request = Request::new(host, path, timeout, (!direct).then_some(proxy), blameless);
+            let request = Request::new(host, path, timeout, &access, blameless);
             let request = request.map_err(|e| explain(e, blameless))?;
             let mut status = request.ask(&headers, None, &login)?;
             let mut way = 0;
@@ -323,7 +447,9 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
             let spent = spent.is_some_and(|value| value.trim() == "0");
             return Ok(Reply::new(Box::new(request), status, spent));
         }
-        let next = request.header("Location").context("Location")?;
+        // No address or a longer one than any real address.
+        let next = request.header("Location");
+        let next = next.context("GitHub вернул неверную ссылку для скачивания.")?;
         url = if next.starts_with('/') {
             format!("https://{host}{next}")
         } else {
@@ -387,8 +513,43 @@ mod tests {
         let (negotiate, basic) = (WINHTTP_AUTH_SCHEME_NEGOTIATE, WINHTTP_AUTH_SCHEME_BASIC);
         assert_eq!(order(negotiate | basic, true), [negotiate, basic]);
         assert_eq!(order(negotiate | basic, false), [negotiate]);
+        let digest = WINHTTP_AUTH_SCHEME_DIGEST;
+        assert_eq!(order(digest | basic, true), [digest, basic]);
+        assert!(order(digest | basic, false).is_empty());
+        let all = negotiate | digest | basic;
+        assert_eq!(order(all, true), [negotiate, digest, basic]);
+        assert_eq!(order(all, false), [negotiate]);
         // The proxy cannot ask for Basic after NTLM.
         let after = choose(WINHTTP_AUTH_SCHEME_BASIC, WINHTTP_AUTH_SCHEME_NTLM, true);
         assert_eq!(after, None);
+    }
+    #[test]
+    fn settings_of_windows() {
+        let fixed = Access::Named("https=p:1".into(), "*.test".into());
+        let access = |found: Option<Result<Vec<i32>, u32>>| {
+            let (with, without) = (Some(fixed.clone()), None);
+            [with, without].map(|fixed| system_access(found.clone(), fixed).ok())
+        };
+        let (http, socks) = (WINHTTP_INTERNET_SCHEME_HTTP, WINHTTP_INTERNET_SCHEME_SOCKS);
+        let automatic = [Some(Access::Automatic), Some(Access::Automatic)];
+        // The service is off, the proxy that is entered in Windows still works.
+        let service = Some(Err(ERROR_WINHTTP_AUTO_PROXY_SERVICE_ERROR));
+        for found in [None, service] {
+            assert_eq!(
+                access(found),
+                [Some(fixed.clone()), Some(Access::Automatic)]
+            );
+        }
+        for found in [
+            Err(ERROR_WINHTTP_AUTODETECTION_FAILED),
+            Err(ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT),
+            Ok(vec![0]),
+            Ok(vec![http, socks]),
+        ] {
+            assert_eq!(access(Some(found)), automatic);
+        }
+        for found in [vec![], vec![socks], vec![socks, http]] {
+            assert_eq!(access(Some(Ok(found))), [None, None]);
+        }
     }
 }

@@ -307,7 +307,7 @@ pub fn save(home: &Path, data: &Value, session: &str) -> Result<Value> {
     Ok(show(home, &password))
 }
 
-/// An HTTP proxy without a name: WinHTTP itself reads the settings of Windows, also a PAC script.
+/// An HTTP proxy without a name: winhttp.rs reads the settings of Windows, also a PAC script.
 #[cfg(windows)]
 pub const AUTOMATIC: &str = "http://";
 
@@ -394,7 +394,7 @@ fn system() -> (String, String) {
 
 /// The list of Windows or macOS for curl, which knows only the ends of names. In these systems a name without `*`
 /// is one computer, so leave out a name that would take the hosts of GitHub below it too.
-fn exceptions(list: &str) -> String {
+pub fn exceptions(list: &str) -> String {
     let above = |name: &str| {
         let end = format!(".{}", name.to_lowercase());
         ["api.github.com", ".githubusercontent.com"]
@@ -469,24 +469,17 @@ fn from_scutil(output: &str) -> [String; 3] {
 
 #[cfg(windows)]
 fn settings() -> [String; 3] {
-    let [_, list, except] = windows_settings();
+    let (_, [script, list, except]) = windows_settings();
     let [https, socks] = from_windows(&list);
-    if !socks.is_empty() && !configured() {
+    if !socks.is_empty() && script.is_empty() && https.is_empty() {
         return [https, socks, except];
     }
     [AUTOMATIC.into(), String::new(), String::new()]
 }
 
-/// Windows has a PAC script or an HTTP proxy. A search in the network does not count.
+/// Whether to search for a script in the network, the address of the PAC script, the proxies and the exceptions.
 #[cfg(windows)]
-pub fn configured() -> bool {
-    let [script, list, _] = windows_settings();
-    !script.is_empty() || !from_windows(&list)[0].is_empty()
-}
-
-/// The address of the PAC script, the proxies and the exceptions.
-#[cfg(windows)]
-fn windows_settings() -> [String; 3] {
+pub fn windows_settings() -> (bool, [String; 3]) {
     use windows_sys::Win32::{
         Foundation::GlobalFree,
         Networking::WinHttp::{
@@ -497,7 +490,7 @@ fn windows_settings() -> [String; 3] {
     // The system allocates the three strings, each one ends with zero or is missing.
     unsafe {
         WinHttpGetIEProxyConfigForCurrentUser(&mut config);
-        [
+        let texts = [
             config.lpszAutoConfigUrl,
             config.lpszProxy,
             config.lpszProxyBypass,
@@ -510,13 +503,14 @@ fn windows_settings() -> [String; 3] {
             let text = String::from_utf16_lossy(std::slice::from_raw_parts(start, size));
             GlobalFree(start.cast());
             text
-        })
+        });
+        (config.fAutoDetect != 0, texts)
     }
 }
 
 /// One address for everything or `http=a:1;https=b:2;socks=c:3`.
 #[cfg(any(windows, test))]
-fn from_windows(list: &str) -> [String; 2] {
+pub fn from_windows(list: &str) -> [String; 2] {
     if !list.contains('=') {
         return [list.trim().into(), String::new()];
     }
