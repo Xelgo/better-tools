@@ -159,6 +159,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       .map((item) => render(item, inMenu, inline))
       .filter(Boolean);
   }
+  const standardPicture = (x) => x.picture?.startsWith("StdPicture.") ? x.picture.slice(11) : "";
   function picture(x, fallback) {
     const source = root.pictures?.[x.picture];
     if (source) {
@@ -167,11 +168,14 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       img.src = source;
       return img;
     }
-    const glyph = x.picture?.startsWith("StdPicture.") && Object.hasOwn(knownPictures, x.picture.split(".").pop())
-      ? knownPictures[x.picture.split(".").pop()]
-      : fallback;
+    const standard = standardPicture(x);
+    // The platform's own picture is not available here. A command icon would look like the real one.
+    const known = standard && Object.hasOwn(knownPictures, standard);
+    const glyph = known ? knownPictures[standard] : standard ? "image" : fallback;
     if (!glyph) return;
     const glyphBox = make("glyph");
+    if (standard) glyphBox.title = standard;
+    if (standard && !known) glyphBox.classList.add("unknownPicture");
     if (glyph === "arrow-up" || glyph === "arrow-down") {
       glyphBox.classList.add("moveArrow", glyph);
       glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8 8 2.5 13 8H10V13.5H6V8Z" fill="#43b5ed" stroke="#307bb4" stroke-linejoin="round"/><path d="M5 7.5 8 4.2 11 7.5M7 8V13" fill="none" stroke="#88d6fb"/></svg>';
@@ -700,6 +704,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       el = make("picture", x.NonselectedPictureText);
       paintColors(el, x);
       if (x.picture || (kind === "PictureDecoration" && state.newPictures?.has(x.name))) el.append(picture(x, "image"));
+      if (el.querySelector(".unknownPicture")) el.append(make("pictureName", standardPicture(x)));
       if (Number(x.Width)) el.style.width = Number(x.Width) * 10 + "px";
       if (Number(x.Height)) el.style.height = Number(x.Height) * 25 + "px";
       if (x.NonselectedPictureText) el.classList.add("photo");

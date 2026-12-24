@@ -824,6 +824,9 @@ footer:has(.error) {
 .paper .cmd {box-shadow:0 1px 1px #0002}
 .paper .preview-options .cmd {box-shadow:none}
 .paper .glyph {display:grid;place-items:center;color:#406d91}
+.paper .picture:has(.unknownPicture) {display:flex;align-items:center;gap:4px;max-width:100%}
+.paper .unknownPicture {flex:none;color:#8a8a8a}
+.paper .pictureName {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#666;font-size:12px}
 .paper .cmd :is(svg,img),.paper .glyph svg,.paper .pagebar img {width:16px;height:16px;object-fit:contain}
 .paper .cmd.primary {
   font-size:14px;
