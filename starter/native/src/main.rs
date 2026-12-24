@@ -131,7 +131,10 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     }
     if events {
         thread::spawn(|| {
-            if io::stdin().read_line(&mut String::new()).is_ok_and(|n| n > 0) {
+            if io::stdin()
+                .read_line(&mut String::new())
+                .is_ok_and(|n| n > 0)
+            {
                 download::CANCELLED.store(true, SeqCst);
             }
         });
@@ -358,9 +361,9 @@ fn run() -> Result<()> {
                 let _ = proxy.send_event(Ui::Exit);
                 break;
             }
-            let reply = result.unwrap_or_else(|e| {
-                json!({"error":format!("{e:#}"),"cancelled":e.is::<download::Cancelled>()})
-            });
+            let reply = result.unwrap_or_else(
+                |e| json!({"error":format!("{e:#}"),"cancelled":e.is::<download::Cancelled>()}),
+            );
             let manage = reply["manage"] == true;
             if proxy.send_event(Ui::Reply(id, reply)).is_err() {
                 break;

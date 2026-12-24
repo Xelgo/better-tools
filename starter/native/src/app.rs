@@ -57,15 +57,15 @@ fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
 /// Progress comes as separate JSON lines, the rest of the output is the result. Every stage gets its first and last event.
 fn read_result(output: impl BufRead, report: &dyn Fn(Value)) -> Result<String> {
     let mut result = String::new();
-    let mut step = Value::Null;
+    let mut step = None;
     let mut pace = Pace::new();
     for line in output.lines() {
         let line = line?;
         if line.starts_with("{\"progress\"") {
             let event: Value = serde_json::from_str(&line)?;
             let now = &event["progress"];
-            if pace.due() || step != now["step"] || now["percent"] == 100 {
-                step = now["step"].clone();
+            if pace.due() || step.as_ref() != Some(&now["step"]) || now["percent"] == 100 {
+                step = Some(now["step"].clone());
                 report(event);
             }
         } else {
@@ -203,7 +203,11 @@ fn helper(script: &str, args: &[&str], input: &Value, report: &dyn Fn(Value)) ->
 fn discard_analyzer(root: &str) {
     let folder = Path::new(root).join(".metadata/BetterTools/tmp");
     for item in fs::read_dir(folder).into_iter().flatten().flatten() {
-        if item.file_name().to_string_lossy().starts_with("bsl-install-") {
+        if item
+            .file_name()
+            .to_string_lossy()
+            .starts_with("bsl-install-")
+        {
             let _ = fs::remove_dir_all(item.path());
         }
     }
@@ -776,7 +780,11 @@ mod tests {
             .map(|(step, percent)| json!({"progress":{"step":step,"percent":percent}}).to_string());
         seen.borrow_mut().clear();
         read_result(output.join("\n").as_bytes(), &|v| seen.borrow_mut().push(v)).unwrap();
-        let percents = seen.borrow().iter().map(|v| v["progress"]["percent"].clone()).collect::<Vec<_>>();
+        let percents = seen
+            .borrow()
+            .iter()
+            .map(|v| v["progress"]["percent"].clone())
+            .collect::<Vec<_>>();
         assert_eq!(percents, [1, 3, 100]);
     }
 

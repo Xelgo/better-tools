@@ -421,7 +421,11 @@ pub fn install(
     let temp = temporary(&parent, ".install-")?;
     let stage = temp.join("app");
     let copy = temp.join(ARCHIVE);
-    let name = if kind == "ide" { "IDE" } else { "стартер" };
+    let name = if kind == "ide" {
+        "IDE"
+    } else {
+        "стартер"
+    };
     let archive = || match source {
         Source::Folder(_) => {
             let failed = |e: io::Error| Error::from(e).context(at("Не удалось прочитать", &file));

@@ -21,7 +21,7 @@ FAILURE = "Не удалось скачать пакет с GitHub: соедин
 
 # Texts of the open dialog or of the window with less than 4.5:1, fields with less than 3:1, and what is cut off.
 PROBLEMS = """() => {
-  const root = document.querySelector("#proxy[open]") || document.querySelector("dialog[open]") || document.body;
+  const root = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
   const parts = color => color.match(/[\\d.]+/g).map(Number);
   const light = color => parts(color).slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
     .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
@@ -45,7 +45,7 @@ PROBLEMS = """() => {
   if (root.scrollWidth > root.clientWidth) found.push("horizontal scroll");
   for (const button of root.querySelectorAll(root === document.body ? "nav button, footer button" : ".actions button")) {
     const { x, y, width, height } = button.getBoundingClientRect();
-    if (!button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button") !== button)
+    if (width && !button.disabled && document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button") !== button)
       found.push(button.id + ": covered");
   }
   return found;
