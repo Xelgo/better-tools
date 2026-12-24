@@ -113,6 +113,7 @@ def files():
 <InputField name="СтрокиКоличество" id="14"><DataPath>Объект.Строки.Количество</DataPath>
 <FooterDataPath>Объект.Строки.TotalКоличество</FooterDataPath></InputField></ChildItems></Table>
 <InputField name="Текущий" id="15"><DataPath>Items.Строки.CurrentData.Товар</DataPath></InputField>
+<InputField name="Остаток" id="18"><DataPath>Элементы.Строки.ТекущиеДанные.Количество</DataPath></InputField>
 <Table name="Итоги" id="16"><DataPath>Итоги</DataPath><ChildItems>
 <InputField name="ИтогиСумма" id="17"><DataPath>Итоги.Сумма</DataPath></InputField></ChildItems></Table>
 </ChildItems>

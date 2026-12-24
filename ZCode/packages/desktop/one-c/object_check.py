@@ -635,9 +635,10 @@ class FormCheck:
     def data_path(self, content, node, label, fields):
         parts = self.split(content)
         for _ in range(10):
-            if parts[0] != "Items":
+            # Some dumps keep the Russian names.
+            if parts[0] not in ("Items", "Элементы"):
                 break
-            if len(parts) < 3 or parts[2] != "CurrentData":
+            if len(parts) < 3 or parts[2] not in ("CurrentData", "ТекущиеДанные"):
                 self.add("warning", "data-path", node, label, f'"{short(content)}": ожидается Items.Таблица.CurrentData.')
                 return
             table = self.items.get(parts[1].casefold())
