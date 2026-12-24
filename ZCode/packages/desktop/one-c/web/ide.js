@@ -603,6 +603,7 @@ async function activate(t, jump = false) {
       showInspector(mode === "bsl" && panelDock.bslInspector());
       editor.layout();
       if (t.view) editor.restoreViewState(t.view);
+      codeHistory.opened(t);
       if (mode === "bsl") updateMethods(t);
       const p = editor.getPosition();
       $("position").textContent = "Стр " + p.lineNumber + "   Стлб " + p.column;

@@ -9,7 +9,8 @@ from storage import checked, write_json
 CLIENTS = ("thin", "managed", "ordinary", "attach")
 AUTH = ("application", "prompt", "named")
 SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]"
-                      r"|Insert|Delete|Enter|ArrowUp|ArrowDown|Minus|Equal|NumpadSubtract|NumpadAdd)")
+                      r"|Insert|Delete|Enter|ArrowUp|ArrowDown|Minus|Equal|NumpadSubtract|NumpadAdd)"
+                      r"|(?:Ctrl\+)?Alt\+(?:Shift\+)?Arrow(?:Left|Right)")
 
 
 def validate_profile(profile):
