@@ -113,6 +113,8 @@ window.ideSettings = (() => {
   function apply(settings) {
     saved = settings;
     document.body.dataset.density = saved.density || "compact";
+    // Only the main editor has the map. A failed start of the editor is reported by the opened tab.
+    window.editorReady.then(() => editor.updateOptions({ minimap: { enabled: !!saved.minimap } }), () => {});
     bindings = { ...defaults, ...saved.bindings };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
     for (const [id] of treeCommands) {
@@ -137,8 +139,16 @@ window.ideSettings = (() => {
     host.innerHTML = '<div class="ideSectionHead"><strong>Интерфейс</strong></div>' +
       controls.select("Размер интерфейса", "Density",
         [["compact", "Компактный"], ["medium", "Средний"], ["large", "Крупный"]], draft.density || "compact") +
-      '<p>Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.</p>';
+      '<p>Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.</p>' +
+      '<label class="wsCheck"><input type="checkbox" id="wsMinimap">Показывать карту кода</label>' +
+      '<p>Уменьшенный вид модуля с названиями областей справа от текста. Нажмите на карту, чтобы перейти к этому месту.</p>';
     $("wsDensity").onchange = e => { draft.density = e.target.value; };
+    $("wsMinimap").checked = !!draft.minimap;
+    $("wsMinimap").onchange = e => {
+      // Versions without the map reject unknown settings, so the default is not written.
+      if (e.target.checked) draft.minimap = true;
+      else delete draft.minimap;
+    };
   }
 
   function shortcuts(host, draft) {

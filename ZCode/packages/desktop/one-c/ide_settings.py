@@ -36,10 +36,12 @@ def validate_profile(profile):
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) - {"density", "lastLaunched"} != {"bindings", "profiles", "selected"}:
+    if not isinstance(data, dict) or set(data) - {"density", "lastLaunched", "minimap"} != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
+    if type(data.get("minimap", False)) is not bool:
+        raise ValueError("Проверьте настройку карты кода")
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
     if not isinstance(bindings, dict) or len(bindings) > 128:
         raise ValueError("Проверьте список команд")
