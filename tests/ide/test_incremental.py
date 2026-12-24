@@ -914,7 +914,7 @@ class Incremental(unittest.TestCase):
                         self.assertEqual((row["kind"], row["origin"], row["locked"]), ("remove", "База", False))
                         # Без переноса код проекта считается правкой и вернётся в базу, как и предупреждает окно сравнения.
                         update.accept_review()
-                        update.prepare([("", self.root)], Path(self.enterContext(TemporaryDirectory())), self.activity)
+                        update.prepare([("", self.root)], Path(self.enterContext(TemporaryDirectory())).resolve(), self.activity)
                         self.assertIn(FORM_MODULE, update.partial[""].files)
                         review.apply([row["id"] for row in review.rows])
                     self.assertFalse((self.root / FORM_MODULE).exists())
