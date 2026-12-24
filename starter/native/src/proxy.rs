@@ -10,7 +10,7 @@ use std::{env, fs, io, path::Path};
 const FIELDS: [&str; 4] = ["type", "host", "port", "login"];
 
 /// Without a protected storage the password lives until the starter closes. In Linux the starter has none:
-/// the Secret Service is only for the Python modules of the IDE.
+/// only the Python modules of the IDE can read `secret`, which an earlier starter has saved in the Secret Service.
 #[cfg(target_os = "linux")]
 mod storage {
     use super::*;
@@ -222,20 +222,27 @@ fn current(home: &Path) -> Value {
 }
 
 /// `session` is the password that the starter keeps when the system has no protected storage.
+/// It is newer than `secret`.
 fn saved_password(home: &Path, settings: &Value, session: &str) -> Result<String> {
+    let temporary = !settings["session"].is_null();
+    if temporary && !session.is_empty() {
+        return Ok(session.into());
+    }
     if !settings["secret"].is_null() {
         return unprotect(home, text(&settings["secret"]))
             .ok()
             .context("Не удалось прочитать пароль прокси. Введите его заново в стартере.");
     }
-    if settings["session"].is_null() {
-        return Ok(String::new());
-    }
     ensure!(
-        !session.is_empty(),
+        !temporary,
         "Введите пароль прокси в стартере: \"Версии\" → \"Прокси\"."
     );
-    Ok(session.into())
+    Ok(String::new())
+}
+
+/// The password belongs to this address and this login.
+fn same(old: &Value, new: &Value) -> bool {
+    FIELDS.iter().all(|name| old[name] == new[name])
 }
 
 /// An empty password means the saved one while the address and the login are the same.
@@ -253,7 +260,7 @@ fn prepare(home: &Path, data: &Value, session: &str) -> Result<(Value, String)> 
     let mut password = password.to_owned();
     if password.is_empty() && !login.is_empty() {
         let old = current(home);
-        if FIELDS.iter().all(|name| old[name] == settings[name]) {
+        if same(&old, &settings) {
             password = saved_password(home, &old, session)?;
         }
     }
@@ -264,10 +271,11 @@ fn prepare(home: &Path, data: &Value, session: &str) -> Result<(Value, String)> 
 pub fn show(home: &Path, session: &str) -> Value {
     let mut settings = current(home);
     let [secret, temporary] = ["secret", "session"].map(|name| !settings[name].is_null());
-    let readable = cfg!(not(target_os = "linux"));
-    settings["secret"] = json!(secret && readable);
-    settings["session"] = json!(temporary && !session.is_empty());
-    if secret && !readable || temporary && session.is_empty() {
+    let readable = secret && cfg!(not(target_os = "linux"));
+    let known = temporary && !session.is_empty();
+    settings["secret"] = json!(readable);
+    settings["session"] = json!(known);
+    if (secret || temporary) && !readable && !known {
         settings["reenter"] = json!(true);
     }
     settings
@@ -275,19 +283,27 @@ pub fn show(home: &Path, session: &str) -> Value {
 
 pub fn save(home: &Path, data: &Value, session: &str) -> Result<Value> {
     let (mut settings, password) = prepare(home, data, session)?;
+    let old = current(home);
     if !password.is_empty() {
         let secret = protect(home, &password).ok();
         match secret.filter(|s| unprotect(home, s).is_ok_and(|p| p == password)) {
             Some(secret) => settings["secret"] = json!(secret),
-            None => settings["session"] = json!(true),
-        }
-    } else {
-        #[cfg(target_os = "macos")]
-        if !current(home)["secret"].is_null() {
-            storage::forget(home)?;
+            None => {
+                settings["session"] = json!(true);
+                // The IDE still reads this secret. Remove it if the starter knows that the password is another one.
+                let changed = !session.is_empty() && session != password;
+                let kept = cfg!(target_os = "linux") && !changed && same(&old, &settings);
+                if kept && !old["secret"].is_null() {
+                    settings["secret"] = old["secret"].clone();
+                }
+            }
         }
     }
     write(&home.join("proxy.json"), &settings)?;
+    #[cfg(target_os = "macos")]
+    if password.is_empty() && !old["secret"].is_null() {
+        storage::forget(home)?;
+    }
     Ok(show(home, &password))
 }
 
@@ -319,20 +335,6 @@ impl Route {
             }
         }
         route
-    }
-    pub fn is_direct(&self, host: &str) -> bool {
-        let mut names = self
-            .except
-            .split(',')
-            .map(|n| n.trim().trim_start_matches('.').to_lowercase());
-        self.address.is_empty()
-            || self.except == "*"
-            || names.any(|n| {
-                !n.is_empty()
-                    && host
-                        .strip_suffix(&n)
-                        .is_some_and(|h| h.is_empty() || h.ends_with('.'))
-            })
     }
 }
 
@@ -369,30 +371,11 @@ fn system() -> (String, String) {
         [if https.is_empty() { all } else { https }, socks, no]
     } else {
         let [https, socks, except] = settings();
-        // curl knows only the ends of names.
-        let names = except
-            .split([';', ',', ' ', '\n'])
-            .filter(|n| !n.is_empty());
-        let names: Vec<_> = names
-            .map(|n| {
-                if n == "*" {
-                    n
-                } else {
-                    n.trim_start_matches('*')
-                }
-            })
-            .collect();
-        [
-            https,
-            socks,
-            if names.contains(&"*") {
-                "*".into()
-            } else {
-                names.join(",")
-            },
-        ]
+        [https, socks, exceptions(&except)]
     };
-    let address = if !https.is_empty() {
+    let address = if except == "*" {
+        String::new()
+    } else if !https.is_empty() {
         with_scheme(&https)
     } else if !socks.is_empty() {
         with_scheme(&format!(
@@ -403,6 +386,26 @@ fn system() -> (String, String) {
         String::new()
     };
     (address, except)
+}
+
+/// The list of Windows or macOS for curl, which knows only the ends of names. In these systems a name without `*`
+/// is one computer, so leave out a name that would take the hosts of GitHub below it too.
+fn exceptions(list: &str) -> String {
+    let above = |name: &str| {
+        let end = format!(".{}", name.to_lowercase());
+        ["api.github.com", ".githubusercontent.com"]
+            .iter()
+            .any(|host| host.ends_with(&end))
+    };
+    let names: Vec<_> = list
+        .split([';', ',', ' ', '\n'])
+        .filter(|name| !name.is_empty() && !above(name))
+        .collect();
+    if names.contains(&"*") {
+        return "*".into();
+    }
+    let ends: Vec<_> = names.iter().map(|n| n.trim_start_matches('*')).collect();
+    ends.join(",")
 }
 
 /// A proxy itself is reached without TLS, even if the variable says https://.
@@ -527,17 +530,15 @@ mod tests {
         }
     }
     #[test]
-    fn exceptions() {
-        let route = |except: &str| Route {
-            address: "http://proxy:1".into(),
-            except: except.into(),
-            login: String::new(),
-        };
-        for except in ["github.com", "x.test, .GitHub.com", "*"] {
-            assert!(route(except).is_direct("api.github.com"), "{except}");
-        }
-        for except in ["", ",", "hub.com", "x.api.github.com"] {
-            assert!(!route(except).is_direct("api.github.com"), "{except}");
+    fn system_exceptions() {
+        for (list, wanted) in [
+            ("*.test;<local>", ".test,<local>"),
+            ("x.test, *", "*"),
+            ("*.github.com *github.com", ".github.com,github.com"),
+            ("GitHub.com;com\ngithubusercontent.com;hub.com", "hub.com"),
+            ("api.github.com", "api.github.com"),
+        ] {
+            assert_eq!(exceptions(list), wanted, "{list}");
         }
     }
     #[test]

@@ -100,6 +100,7 @@ fn offered(host: &str, timeout: &str, address: &str) -> Vec<String> {
 pub struct Reply {
     child: Child,
     out: BufReader<ChildStdout>,
+    /// No proxy at all. With exceptions it is unknown which way has failed.
     direct: bool,
     pub status: u32,
     /// The limit of requests without a login.
@@ -153,10 +154,10 @@ fn host(url: &str) -> &str {
 
 impl Reply {
     fn start(url: &str, accept: &str, timeout: &str, route: &Route, way: &str) -> Result<Self> {
-        let direct = route.is_direct(host(url));
+        let direct = route.address.is_empty();
         let accept = format!("Accept: {accept}");
         let except = match route.except.as_str() {
-            _ if route.address.is_empty() => "*",
+            _ if direct => "*",
             // Without a list curl takes NO_PROXY. A comma is an empty list.
             "" => ",",
             names => names,
@@ -179,7 +180,7 @@ impl Reply {
             ("ssl-no-revoke", ""),
             ("noproxy", except),
         ];
-        if !route.address.is_empty() {
+        if !direct {
             options.extend([("proxy", route.address.as_str()), (way, "")]);
             if !route.login.is_empty() {
                 options.push(("proxy-user", &route.login));
