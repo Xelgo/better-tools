@@ -470,8 +470,15 @@ class SnapshotOwner(unittest.TestCase):
         self.assertLess(previous, self.snapshots(ws))
         # Пока приложение работало с другой базой, расширение из этой удалили. Без снимка IDE молча загрузила бы его.
         del self.db.trees[ADDON]
+
+        def generation(folder, base, name, *args, **options):
+            if name:
+                raise PlatformFailure("missing", "", reason="ExtensionNotFound")
+            return self.db.generation(folder, base, name)
+
         self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("db"), name="Первое"))
-        self.assertEqual(self.update(ws, key), ("review", []))
+        with patch("infobase_sync.generation_id", generation):
+            self.assertEqual(self.update(ws, key), ("review", []))
         self.assertEqual([alert.split(" · ")[1] for alert in ws.platform.review.alerts], ["расширение удалено"])
 
     def test_application_added_by_a_closed_window(self):
