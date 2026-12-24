@@ -107,6 +107,16 @@ class ModulePanel(Browser):
             self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 5)
             self.assertTrue(page.evaluate("editor.hasTextFocus()"))
 
+    def test_module_opened_before_the_layout_is_read(self):
+        with self.session() as page:
+            page.route("**/api/layout?*", lambda route: None)
+            page.reload()
+            page.wait_for_function("() => projects.nodes.length > 0")
+            page.evaluate("path => window.openReference(path)", COMMON)
+            page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model", arg=COMMON)
+            expect(page.locator("#methods")).to_be_visible()
+            expect(page.locator("#notice")).to_be_hidden()
+
     def test_closing_survives_restart_and_other_tabs(self):
         for close in (lambda page: page.keyboard.press("F4"), lambda page: page.click("#closePanel"),
                       lambda page: page.click("#panelToggle")):

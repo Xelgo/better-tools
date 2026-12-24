@@ -1,6 +1,8 @@
 // Placement is independent of visibility. A panel keeps its slot while closed.
 window.panelDock = {
   isActive: panel => !panel.hidden && !panel.classList.contains("dockInactive"),
+  // The tree works before the layout is read. The layout then shows the panel of the open module itself.
+  bslInspector: () => false,
   bindApplications(onOpen) {
     const apps = $("wsPanel"), bases = $("wsBasesPanel"), toggle = $("applications");
     function update(focus) {
