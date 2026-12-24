@@ -249,6 +249,7 @@ window.debugTools = (() => {
       }
       if (oldVersion !== state.version || op === "measure" || priorSession !== state.session)
         render("measure");
+      if (next.errorView) showError(next.errorView);
       toolbar();
     });
     pending = task.catch(fail);
@@ -288,6 +289,18 @@ window.debugTools = (() => {
       jumpLine(points.includes(row) ? row.line : tracker.shown(row));
       decorate();
     }
+  }
+
+  /** "Конфигуратор…" is pressed in the error window of 1C. */
+  function showError(error) {
+    const token = ++generation;
+    const place = error.path
+      ? "Строка " + error.line
+      : ["Место ошибки не найдено в проекте", error.module, error.line && "строка " + error.line].filter(Boolean).join(" · ");
+    const text = (message = place + " · " + error.text);
+    navigate(error, token)
+      .then(() => token === generation && status(text, true))
+      .catch((failure) => fail(Error(text + " · " + failure.message)));
   }
 
   function selectFrame(index) {
