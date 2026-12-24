@@ -138,6 +138,7 @@ class Look(starter.Window):
         self.reply(0, progress=dict(step="Скачиваем Python…", done=9 << 20, total=33_396_784))
         self.shot("python-load")
         self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="C:/Python"))
+        self.reply(self.request("analyzer"), analyzer=dict(starter.MISSING, state="installed"))
         self.page.click("#proxyOpen")
         self.reply(self.request("proxy"), proxy=dict(mode="manual", type="http", host="proxy.test", port="3128"))
         self.shot("proxy")
