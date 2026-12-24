@@ -63,18 +63,23 @@ class EditorPopups(Browser):
         self.assertEqual(state["foreign"], [], selector)
         return state
 
+    def corner(self, page, host, code=LONG):
+        page.evaluate(CORNER, [host, code])
+        if host == "#moduleResult":
+            # A new comparison scrolls the columns and would close the popup.
+            expect(page.locator("#moduleCounter")).to_contain_text("из")
+
     def popups(self, page, host):
-        page.evaluate(CORNER, [host, LONG])
+        self.corner(page, host)
         page.evaluate("corner.trigger('test', 'editor.action.showHover', {focus: 'noAutoFocus'})")
         self.assertGreater(self.whole(page, f"{host} .monaco-hover:visible")["right"], 0)
 
-        page.evaluate(CORNER, [host, LONG])
+        self.corner(page, host)
         page.keyboard.type("(")
         self.assertGreater(self.whole(page, f"{host} .parameter-hints-widget.visible")["right"], 0)
 
-        page.evaluate(CORNER, [host, LONG])
-        caret = page.locator(f"{host} .cursor").first.bounding_box()
-        page.mouse.click(caret["x"] - 5, caret["y"] + 8, button="right")
+        self.corner(page, host)
+        page.evaluate("corner.trigger('test', 'editor.action.showContextMenu', {})")
         self.whole(page, ".monaco-menu")
         page.keyboard.press("Escape")
         expect(page.locator(".monaco-menu")).to_have_count(0)
@@ -85,12 +90,13 @@ class EditorPopups(Browser):
                 open_module(page, OBJECT_MODULE)
                 if dark:
                     page.click("#theme")
-                page.click("#toggleProblems")
+                if page.locator("#problems").is_hidden():  # The second session keeps the panel open.
+                    page.click("#toggleProblems")
                 expect(page.locator("#problems")).to_be_visible()
                 expect(page.locator("#inspector")).to_be_visible()
                 page.evaluate(PROVIDERS, LONG)
 
-                page.evaluate(CORNER, ["#editor", "ОбщегоНазначения"])
+                self.corner(page, "#editor", "ОбщегоНазначения")
                 page.keyboard.type(".")
                 rows = page.locator("#editor .suggest-widget.visible .monaco-list-row")
                 expect(rows.filter(has_text=LONG).first).to_be_visible()
@@ -106,7 +112,8 @@ class EditorPopups(Browser):
             page.evaluate("""() => window.openModuleMerge({pair: {left: "А = 1;", right: "А = 2;"}, source: "Источник",
                 row: {path: ["Модуль"], kind: "change"}, mode: "manual", accept() {}})""")
             expect(page.locator("#moduleMerge .monaco-editor")).to_have_count(3)
-            page.evaluate(CORNER, ["#moduleResult", "Справ"])
+            expect(page.locator("#moduleCounter")).to_contain_text("из")
+            self.corner(page, "#moduleResult", "Справ")
             page.evaluate("corner.trigger('test', 'editor.action.triggerSuggest', {})")
             state = self.whole(page, "#moduleResult .suggest-widget.visible")
             self.assertGreater(state["right"], 0)
