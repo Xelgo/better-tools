@@ -652,7 +652,159 @@
   display: flex;
 }
 #queryBatch .qpanel {
-  width: 100%;
+  flex: 0 0 265px;
+}
+.qscheme {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.qmap {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  background: var(--sidebg);
+}
+.qmapCanvas {
+  position: relative;
+  box-sizing: content-box;
+  padding: 1rem;
+  margin: 0 auto;
+}
+.qmapCanvas > svg {
+  position: absolute;
+  overflow: visible;
+  stroke: color-mix(in srgb, var(--muted) 60%, var(--bg));
+  stroke-width: 0.1;
+}
+.qmapCanvas path.drop {
+  stroke-dasharray: 0.4 0.3;
+}
+.qmapCanvas path.near {
+  stroke: var(--accent);
+  stroke-width: 0.17;
+}
+.qblock {
+  position: absolute;
+  margin: 1rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--muted);
+  border-radius: 6px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.qblock:is([data-kind="into"], [data-kind="append"]) {
+  border-left-color: var(--accent);
+}
+.qblock[data-kind="select"] {
+  border-left-color: var(--green);
+}
+.qblock:is([data-kind="drop"], .outside) {
+  border-style: dashed;
+}
+.qblock.outside {
+  padding: 5px 8px;
+}
+.qblock.chosen {
+  outline: 2px solid var(--accent);
+}
+.qblock.wrong {
+  border-color: var(--deleted, light-dark(#ac3427, #ff9788));
+}
+#queryDialog .qblock > button {
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 5px 8px 0;
+  border-radius: 0;
+  color: var(--fg);
+  text-align: left;
+}
+.qblock :is(small, span) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--caption);
+  color: var(--muted);
+}
+.qblock b {
+  max-width: 100%;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.qblock > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.7rem;
+  padding: 0 4px 2px 8px;
+}
+.qblock > div button {
+  padding: 2px 6px;
+  color: var(--accent);
+}
+.qmapFields {
+  flex: 0 0 min(320px, 40%);
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+.qmapFields .qbar b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qmapField {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.qmapField > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.qmapField span {
+  color: var(--muted);
+}
+.qmapField code {
+  max-height: 8.4em;
+  overflow: auto;
+}
+.qmapField button {
+  padding: 2px 0;
+  color: var(--accent);
+  text-align: left;
+  white-space: normal;
+}
+#querySchemeDialog {
+  width: min(1500px, 94vw);
+  height: min(940px, 90vh);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+}
+#querySchemeDialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 #queryUnion table {
   width: 100%;
