@@ -703,8 +703,8 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get('op') == 'agent':
                     self.reply(debug_agent.request(workspace, body))
                     return
-                revision = len(workspace.point_edits)
-                if body.get('op') == 'points' and body.get('revision', revision) != revision:
+                latest = len(workspace.point_edits)
+                if body.get('op') == 'points' and body.get('revision', latest) != latest:
                     # The page sends its points again with the change of the agent it has not seen.
                     body['op'] = 'state'
                 session = workspace.platform.debug_session
