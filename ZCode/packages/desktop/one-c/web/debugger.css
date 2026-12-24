@@ -39,9 +39,22 @@
 }
 #dbgMenu button {
   display: flex;
-  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   color: inherit;
+}
+#dbgMenu [data-icon] {
+  display: flex;
+  color: var(--accent);
+}
+#dbgMenu :is(#dbgStart, #dbgContinue) [data-icon] {
+  color: var(--green);
+}
+#dbgMenu :is(#dbgTerminate, .recording) [data-icon] {
+  color: var(--tree-rose);
+}
+#dbgMenu kbd {
+  margin-left: auto;
 }
 #dbgMenu hr {
   border: 0;

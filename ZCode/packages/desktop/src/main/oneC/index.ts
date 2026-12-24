@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, shell } from "electron";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -23,13 +23,34 @@ type DebugMenuState = {
   canTerminate: boolean;
 };
 let debugMenuState: DebugMenuState | undefined;
+// Current key combinations and PNG data URLs by command, both owned by the page.
+type DebugMenuLook = { keys?: Record<string, string>; icons?: Record<string, string> };
+let debugMenuLook: DebugMenuLook = {};
+
+function debugMenuIcon(id: string) {
+  const data = debugMenuLook.icons?.[id];
+  if (!data) return undefined;
+  const image = nativeImage.createFromBuffer(Buffer.from(data.split(",")[1] ?? "", "base64"), {
+    scaleFactor: 2,
+  });
+  // macOS paints template images in the color of the menu text.
+  image.setTemplateImage(true);
+  return image;
+}
 
 export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
   const { connected, paused, recording, canTerminate } = debugMenuState ?? {};
   const command = (id: string, label: string, enabled = true) => ({
     label,
     enabled: !!debugMenuState && enabled,
-    click: () => current?.webContents.send("one-c:debug-command", id),
+    icon: debugMenuIcon(id),
+    // The menu only shows the combination. The page handles the keyboard itself.
+    accelerator: debugMenuLook.keys?.[id],
+    registerAccelerator: false,
+    click: (_item: unknown, _win: unknown, event?: Electron.KeyboardEvent) => {
+      // macOS runs the accelerators of a menu even when they are not registered.
+      if (!event?.triggeredByAccelerator) current?.webContents.send("one-c:debug-command", id);
+    },
   });
   return {
     label: "Отладка",
@@ -101,6 +122,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       debugMenuState = state;
       refreshMenu();
     });
+    win.webContents.ipc.on("one-c:debug-look", (event, look: DebugMenuLook) => {
+      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+      debugMenuLook = { ...debugMenuLook, ...look };
+      refreshMenu();
+    });
   }
   win.webContents.on("will-prevent-unload", (event) => {
     const choice = dialog.showMessageBoxSync(win, {
@@ -163,6 +189,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   win.once("closed", () => {
     current = undefined;
     debugMenuState = undefined;
+    debugMenuLook = {};
     analyzers.close();
     reader.stdin.end();
   });

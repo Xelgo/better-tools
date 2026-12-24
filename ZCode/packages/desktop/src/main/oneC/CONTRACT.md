@@ -60,6 +60,10 @@ Browser sessions and file pickers keep using POST /api/browse.
 
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.
+The preload exposes oneCDebugMenu.look({ keys, icons }) next to update(). The page sends the
+current combinations and PNG data URLs of the icons by command. The native menu only shows
+them and never registers accelerators, so the page stays the single keyboard handler.
+Settings files are read and checked by the renderer, see exported() and imported().
 Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only
 commands, but never global commands. Menu hints and keyboard dispatch share one command
 list. The reader validates named keys and the same conflict rules within each workspace.

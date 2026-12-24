@@ -10,5 +10,8 @@ if (process.argv.includes("--one-c-debug-menu")) {
     update(connected: boolean, paused: boolean, recording: boolean, canTerminate: boolean) {
       ipcRenderer.send("one-c:debug-state", { connected, paused, recording, canTerminate });
     },
+    look(look: { keys?: Record<string, string>; icons?: Record<string, string> }) {
+      ipcRenderer.send("one-c:debug-look", look);
+    },
   });
 }
