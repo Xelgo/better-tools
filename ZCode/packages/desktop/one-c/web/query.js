@@ -293,6 +293,7 @@ window.queryEditor = (() => {
         reveal(list[i].start, list[i].start + list[i].text.length);
       },
     });
+    area.querySelector(".qblock.chosen > button")?.focus();
   }
   function verify() {
     findErrors().catch((err) => message(err.message));

@@ -103,6 +103,9 @@ class QueryBatch(Browser):
     def test_rows_follow_the_life_of_a_table(self):
         # The query after the destroyed table and the next table of the same name stand below it.
         self.assertEqual(self.model().evaluate(PLAN, ";".join([A, READ, DROP, READ, A]))["rows"], [0, 1, 2, 3, 3])
+        # A table stands right above its first reader.
+        late = [A, "ВЫБРАТЬ 1 ПОМЕСТИТЬ Б", "ВЫБРАТЬ 1 ПОМЕСТИТЬ В ИЗ Б КАК Б", "ВЫБРАТЬ 1 ИЗ А КАК А, В КАК В"]
+        self.assertEqual(self.model().evaluate(PLAN, ";".join(late))["rows"], [1, 0, 1, 2])
 
     def test_field_sources(self):
         text = """ВЫБРАТЬ В.Имя КАК Название, К.Полка.Код, 1 + К.Год КАК Год, "нет" ИЗ Справочник.Книги КАК К
@@ -203,6 +206,7 @@ class QueryBatch(Browser):
 
             page.click("#queryScheme")
             expect(dialog.locator(".qblock.chosen b")).to_have_text("Запрос 4")
+            expect(main.nth(3)).to_be_focused()
             page.keyboard.press("Escape")
             expect(dialog).to_be_hidden()
             expect(page.locator("#queryDialog")).to_be_visible()
