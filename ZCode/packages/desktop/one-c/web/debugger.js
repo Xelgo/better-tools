@@ -46,8 +46,8 @@ window.debugTools = (() => {
   let settings = {
     types: ["ManagedClient", "ServerEmulation", "Server"],
     users: [],
-    errors: false,
-    texts: [],
+    errors: false, // Stop at every exception.
+    filters: [], // Or at the messages with one of these fragments.
   };
   let state = {},
     target = "",
@@ -95,10 +95,7 @@ window.debugTools = (() => {
       </div></fieldset>
       <label>Имена пользователей 1С через точку с запятой
         <input id="dbgUsers" placeholder="Все пользователи" value="${esc(settings.users.join("; "))}"></label>
-      <label><input type="checkbox" id="dbgErrors"${checked(settings.errors)}>Останавливаться по ошибке</label>
-      <label>Фрагменты сообщения через точку с запятой
-        <input id="dbgTexts" placeholder="Все ошибки" value="${esc(settings.texts.join("; "))}"></label>
-      </div>`;
+      <strong>Остановка по ошибке</strong>${debugErrors.fields()}</div>`;
   }
 
   function launchDialog(app, { details, field, modal, note, run }) {
@@ -119,7 +116,9 @@ window.debugTools = (() => {
     const selected = () => ideSettings.profile(Number($("wsDebugProfile").value));
     modal("Запуск с параметрами", content, "Начать", async () => {
       const profile = selected();
-      const debugSettings = { ...readSettings(), measure: $("dbgMeasureStart").checked };
+      const chosen = readSettings(readRules);
+      await debugErrors.change(() => ({ errors: chosen.errors, filters: chosen.filters }));
+      const debugSettings = { ...chosen, points: wirePoints(), measure: $("dbgMeasureStart").checked };
       const options = profile ? { profile } : {
         debugUrl: $("wsDebugUrl").value.trim(),
         debugAlias: $("wsDebugAlias").value.trim(),
@@ -128,6 +127,7 @@ window.debugTools = (() => {
       await run(app, "debug", { ...options, debugPassword: $("dbgPassword").value, debugSettings });
       await started(debugSettings);
     });
+    const readRules = debugErrors.bind();
     const picker = $("wsDebugProfile");
     const password = $("dbgPassword");
     $("wsDialog").addEventListener("close", () => { password.value = ""; }, { once: true });
@@ -148,7 +148,7 @@ window.debugTools = (() => {
     updateProfile();
   }
 
-  function readSettings() {
+  function readSettings(readRules) {
     const types = Array.from(
       document.querySelectorAll('#wsFields [name="debugType"]:checked'),
       (el) => el.value,
@@ -157,10 +157,16 @@ window.debugTools = (() => {
     return {
       types,
       users: list("dbgUsers"),
-      errors: $("dbgErrors").checked,
-      texts: list("dbgTexts"),
-      points: wirePoints(),
+      ...readRules(),
     };
+  }
+
+  /** The server applies the settings to the session and stores the rules for errors. */
+  async function configure(next) {
+    if (!loaded) throw Error("Правила остановки не загружены. Обновите окно.");
+    if (!await send("configure", { settings: next })) throw Error("Сеанс отладки изменился. Повторите действие.");
+    Object.assign(settings, next);
+    render("points");
   }
 
   function panel(name, visible = true) {
@@ -235,7 +241,8 @@ window.debugTools = (() => {
         panelDock.switchTo(state.session ? "debug" : "development");
       if (next.settings) {
         // The page owns the points. The session has their lines in the base.
-        settings = next.settings;
+        settings = { ...settings, ...next.settings };
+        render("points");
         tracker.resume(state.session);
         decorate();
         sent = JSON.stringify(settings.points);
@@ -254,6 +261,7 @@ window.debugTools = (() => {
         render("measure");
       if (next.errorView) showError(next.errorView);
       toolbar();
+      return true;
     });
     pending = task.catch(fail);
     return task;
@@ -466,6 +474,10 @@ window.debugTools = (() => {
   const remove = (i) =>
     `<button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button>`;
 
+  const places = window.createDebugPlaces(tracker);
+  const debugErrors = window.createDebugErrors({
+    settings: () => settings, configure, body: bodies.points, render: () => render("points"), fail,
+  });
   const debuggerValues = window.createDebugValues({ bodies, request, panel, debugContext, current, empty, table, cell, remove });
 
   function render(tab) {
@@ -497,21 +509,14 @@ window.debugTools = (() => {
     } else if (tab === "points") {
       if (typing) return;
       shownPoints = [...points];
-      body.innerHTML = !points.some(tracker.available)
-        ? empty("Щелчок слева от номера строки · Shift + щелчок для условия")
-        : table(
-            ["Вкл.", "Модуль", "Строка", "Условие срабатывания", ""],
-            points
-              .map(
-                (p, i) => tracker.available(p) &&
-                  `<tr><td><input type="checkbox" data-enable="${i}" aria-label="Включена"${checked(p.enabled)}></td>
-          <td><i class="dbgDot ${p.condition ? "blue" : ""} ${p.lost ? "dbgOff" : ""}"${p.lost ? ' title="Этого кода в модуле сейчас нет"' : ""}></i>${link(p, i)}</td>${cell(p.line)}
-          <td><input data-condition="${i}" aria-label="Условие срабатывания" value="${esc(p.condition.replace(/\r?\n/g, " "))}" placeholder="Без условия"></td>
-          <td>${remove(i)}</td></tr>`,
-              )
-              .filter(Boolean)
-              .join(""),
-          );
+      const visible = (p) => tracker.available(p) || tracker.missing(p);
+      const controls = () => [...body.querySelectorAll("button, [type=checkbox]")];
+      const focused = controls().indexOf(document.activeElement);
+      body.innerHTML = table(
+        ["Вкл.", "Место остановки", "Условие срабатывания", ""],
+        debugErrors.rows() + points.map((p, i) => (visible(p) ? places.row(p, i) : "")).join(""),
+      ) + (points.some(visible) ? "" : empty("Щелчок слева от номера строки · Shift + щелчок для условия"));
+      if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
     } else if (tab === "stack") {
       const name = state.targets?.find((t) => t.id === target);
       body.innerHTML = !stop()
@@ -664,6 +669,7 @@ window.debugTools = (() => {
   function init(saved) {
     loaded = !!saved;
     seen = saved?.revision;
+    if (loaded) Object.assign(settings, { errors: saved.errors, filters: saved.filters });
     void tracker.load(saved?.points || []).then(() => {
       ready = true;
       if (loaded) sendPoints();
@@ -691,12 +697,14 @@ window.debugTools = (() => {
     $("dbgStart").onclick = projects.debugDefault;
     $("dbgCustom").onclick = projects.customDebug;
     $("dbgProfiles").onclick = () => ideSettings.open("debug");
-    $("dbgSettings").onclick = () =>
-      projects.modal("Настройки отладки", fields(), "Применить", async () => {
-        const next = readSettings();
-        if (state.session) await send("configure", { settings: next });
-        settings = next;
+    $("dbgSettings").onclick = () => {
+      projects.modal("Настройки отладки", fields(), "Применить", () => {
+        const next = readSettings(readRules);
+        return debugErrors.change(() => next);
       });
+      const readRules = debugErrors.bind();
+    };
+    debugErrors.init();
     for (const [id, action] of Object.entries(steps))
       $(id).onclick = () => {
         ++generation;
