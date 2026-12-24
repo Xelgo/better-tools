@@ -233,6 +233,7 @@ class Questions(Browser):
                 expect(page.locator("#supportNote")).to_contain_text("можно выбрать при включении изменений")
                 page.click("#supportEnable")
                 found = self.question(page, "Поддержка конфигурации")
+                expect(found).to_contain_text('откроются и объекты с пометкой "Изменения не рекомендуются"')
                 choice = found.locator("select")
                 expect(choice).to_have_accessible_name(re.compile("^Остальные объекты поставки"))
                 # Nothing but the root is opened without an explicit choice.

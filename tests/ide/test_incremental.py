@@ -1327,7 +1327,7 @@ class Incremental(unittest.TestCase):
         supplier = "Ext/ParentConfigurations/Пример.cf"
         previous = {RULES: "old", DESCRIPTOR: "old"}
         attached = {**previous, supplier: "old"}
-        outside = FullPlan("изменены настройки поддержки вне Better Tools")
+        outside = FullPlan('изменены настройки поддержки не в окне "Поддержка"')
         for before, after in [
             (previous, {**previous, RULES: "new"}),
             (previous, {**previous, supplier: "new"}),

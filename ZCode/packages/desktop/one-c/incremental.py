@@ -472,7 +472,7 @@ class VersionIndex:
         added = current.keys() - previous.keys()
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
-            return FullPlan(SUPPORT_CHANGED + " вне Better Tools")
+            return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
         if removed:
             return FullPlan("удалён файл " + min(removed))
         plan = PartialPlan([], set(), {})
