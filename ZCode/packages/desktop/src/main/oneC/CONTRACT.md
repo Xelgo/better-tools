@@ -58,6 +58,11 @@ parents it to that window. Return the selected path or an empty string on cancel
 renderer only updates the field that initiated the request while its dialog remains open.
 Browser sessions and file pickers keep using POST /api/browse.
 
+panelList in showPanel.js is the only list of panels. The page sends the quick panels with
+oneCPanelsMenu.update([{ id, title, reason }]), a non-empty reason disables the item. The window
+menu returns the panel ID or "others" through onCommand. The page opens the panel with its existing
+command and ignores the menu while a dialog is open. Without the preload it shows its own menu.
+
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.
 Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only

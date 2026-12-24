@@ -47,6 +47,7 @@
       <button id="supportButton" disabled title="Настроить поддержку конфигурации"></button>
       <div class="fill"></div>
       <button id="dbgMenuButton" popovertarget="dbgMenu" hidden>Отладка</button>
+      <button id="panelChoiceButton" popovertarget="panelChoice" title="Показать панель" hidden>Панели</button>
       <div id="perspective" role="group" aria-label="Перспектива">
         <button value="development" title="Разработка" aria-label="Разработка" aria-pressed="true">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -78,6 +79,7 @@
       </button>
       <button
         id="panelToggle"
+        disabled
         title="Свойства или структура модуля (F4)"
         data-icon="panel-right"
       ></button>
@@ -626,8 +628,15 @@
       <hr>
       <button id="dbgSettings">Настройки отладки…</button>
     </div>
-    <div id="panelMenu" popover></div>
+    <div id="panelMenu" class="panelMenu" popover></div>
     <div id="panelPreview" hidden></div>
+    <div id="panelChoice" class="panelMenu" popover></div>
+    <dialog id="panelDialog" aria-labelledby="panelHeading">
+      <div class="bar"><strong id="panelHeading">Показать панель</strong>
+        <div class="fill"></div><button id="panelDismiss" title="Закрыть" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div id="panelGroups"></div>
+    </dialog>
     <dialog id="eventDialog" aria-labelledby="eventHeading">
       <form id="eventForm">
         <div class="eventHeading"><strong id="eventHeading">Сохранить журнал событий</strong>
@@ -1199,6 +1208,7 @@
     <script src="bslLiteral.js"></script>
     <script src="formatModel.js"></script>
     <script src="formatEditor.js"></script>
+    <script src="dcs/query-core.js"></script>
     <script src="queryModel.js"></script>
     <script src="querySyntax.js"></script>
     <script src="queryCompletion.js"></script>
@@ -1276,6 +1286,7 @@
     <script src="projects.js"></script>
     <script src="metadataWatch.js"></script>
     <script src="moduleMerge.js"></script>
+    <script src="showPanel.js"></script>
     <script src="panels.js"></script>
     <script src="eventLog.js"></script>
     <script src="thumbnails.js"></script>

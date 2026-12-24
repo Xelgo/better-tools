@@ -193,6 +193,7 @@ window.initPanels = function initPanels(saved) {
   }
 
   function renderDocks() {
+    $("applications").setAttribute("aria-expanded", String(!$("wsPanel").hidden || !$("wsBasesPanel").hidden));
     for (const edge of edges) {
       const host = dock(edge);
       host.querySelectorAll(".areaGrip").forEach(grip => grip.remove());
@@ -233,7 +234,6 @@ window.initPanels = function initPanels(saved) {
     // A comparison may cover the module, its panel cannot be closed then.
     const module = active?.ready && active.mode === "bsl" && !$("panelToggle").disabled;
     if (module) $("inspector").hidden = !layout.inspector;
-    $("applications").setAttribute("aria-expanded", String(!$("wsPanel").hidden || !$("wsBasesPanel").hidden));
     $("toggleProblems").setAttribute("aria-expanded", String(!$("problems").hidden));
     if (module && layout.inspector) paintPalette(active);
     $("panelToggle").classList.toggle("pressed", !$("inspector").hidden);
@@ -559,7 +559,7 @@ window.initPanels = function initPanels(saved) {
   for (const panel of panels) {
     const id = panel.id, bar = panel.firstElementChild;
     const heading = bar.firstElementChild;
-    const title = id === "inspector" ? "Свойства / Структура модуля" : heading.textContent;
+    const {title} = panelList.find(item => item.id === id);
     panel.classList.add("panel");
     const strip = document.createElement("div");
     strip.className = "dockTabs";
@@ -677,4 +677,5 @@ window.initPanels = function initPanels(saved) {
     paired(bar, toggle.textContent.trim(), () => "common",
       () => $(name === "standard" ? "commonArea" : "standardArea"));
   }
+  initPanelChoice();
 };
