@@ -1,11 +1,13 @@
-"""Downloads through real local proxies: HTTP, Basic, NTLM and SOCKS5. No request leaves this computer."""
+"""Downloads through real local proxies: HTTP, Basic, Digest, NTLM and SOCKS5. No request leaves this computer."""
 import base64
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import md5, sha256
+from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import socket
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 import ssl
@@ -79,6 +81,16 @@ def ntlm_user(message):
     return message[start:start + size].decode("utf-16le")
 
 
+def digest_accepted(value):
+    def code(text):
+        return md5(text.encode(), usedforsecurity=False).hexdigest()
+    fields = dict(re.findall(r'(\w+)="([^"]*)"', value))
+    return fields["response"] == code(f"{code('user:test:secret')}:1:{code('CONNECT:' + fields['uri'])}")
+
+
+OFFERS = {"negotiate": "Negotiate", "ntlm": "NTLM", "digest": 'Digest realm="test", nonce="1"', "basic": 'Basic realm="test"'}
+
+
 class HttpProxy(StreamRequestHandler):
     """CONNECT only: the starter asks nothing without HTTPS."""
     def handle(self):
@@ -90,20 +102,26 @@ class HttpProxy(StreamRequestHandler):
                 headers[name.lower()] = value
             kind, _, value = headers.get("proxy-authorization", "").partition(" ")
             server.seen.append((line.split()[1], kind))
-            offer = None
             if server.auth == "refuse":
                 self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 continue
-            if server.auth == "basic" and base64.b64decode(value).decode() != f"{LOGIN}:{PASSWORD}":
-                offer = 'Basic realm="test"'
-            if server.auth == "ntlm":
+            ways = (server.auth or "").split()
+            offers = [OFFERS[way] for way in ways]
+            way = kind.lower() if kind.lower() in ways else ""
+            if way == "ntlm":
                 message = base64.b64decode(value)
-                step = message[8] if message[:8] == b"NTLMSSP\0" else 0
-                offer = {0: "NTLM", 1: "NTLM " + ntlm_challenge()}.get(step)
-                if step == 3:
+                if message[8] == 1:
+                    offers = ["NTLM " + ntlm_challenge()]
+                else:
                     server.users.append(ntlm_user(message))
-            if offer:
-                self.wfile.write(f"HTTP/1.1 407 Sign in\r\nProxy-Authenticate: {offer}\r\nContent-Length: 0\r\n\r\n".encode())
+                    # The answer to the password is not checked, only the name shows a wrong encoding.
+                    offers = [] if server.users[-1].isascii() else offers
+            elif (way == "basic" and base64.b64decode(value).decode() == f"{LOGIN}:{PASSWORD}"
+                    or way == "digest" and digest_accepted(value)):
+                offers = []
+            if offers:
+                lines = "".join(f"Proxy-Authenticate: {offer}\r\n" for offer in offers)
+                self.wfile.write(f"HTTP/1.1 407 Sign in\r\n{lines}Content-Length: 0\r\n\r\n".encode())
                 continue
             with socket.create_connection(server.github) as target:
                 self.wfile.write(b"HTTP/1.1 200 Connected\r\n\r\n")
@@ -228,6 +246,21 @@ class Proxies(unittest.TestCase):
         if os.name == "nt":
             proxy.test(self.form(server))
             self.assertEqual(server.users[-1].lower(), os.environ["USERNAME"].lower())
+            self.assertRegex(self.processes[-1][0][0], r"(?i)\\system32\\curl\.exe$")
+        with self.assertRaisesRegex(proxy.SignInError, "латинские"):
+            proxy.test(self.form(server, login="юзер", password=PASSWORD))
+
+    def test_negotiate_is_not_the_only_way(self):
+        for way, login in (("ntlm", (LOGIN, PASSWORD)), ("digest", ("user", "secret")), ("basic", (LOGIN, PASSWORD))):
+            with self.subTest(way):
+                server = self.proxy(auth="negotiate " + way)
+                proxy.test(self.form(server, login=login[0], password=login[1]))
+                self.assertEqual(server.seen[-1][1].lower(), way)
+        # Basic shows the password to the network, so only a proxy that asks for it gets it.
+        server = self.proxy(auth="negotiate digest")
+        with self.assertRaises(proxy.SignInError):
+            proxy.test(self.form(server, login="user", password="wrong"))
+        self.assertNotIn("Basic", [kind for _, kind in server.seen])
 
     def test_unreachable(self):
         with socket.socket() as free:
@@ -258,8 +291,10 @@ class Proxies(unittest.TestCase):
             proxy.urlopen(API + "http", 20)
         with self.assertRaises(proxy.ProxyError), proxy.urlopen(API + "broken", 20) as response:
             response.read()
-        with self.assertRaises(HTTPError) as error:
+        with patch.object(proxy, "HTTPError", side_effect=HTTPError) as created, self.assertRaises(HTTPError) as error:
             proxy.urlopen(API + "limit", 20)
+        # Python 3.11.0rc1 from Ubuntu 22.04 cannot close an error without a body.
+        self.assertIsNotNone(created.call_args.args[4])
         self.assertEqual((error.exception.code, error.exception.headers["X-RateLimit-Remaining"]), (403, "0"))
         error.exception.close()
         with self.assertRaisesRegex(ValueError, "лимит"):
@@ -311,8 +346,10 @@ class Proxies(unittest.TestCase):
             proxy.test({"mode": "system"})
             self.assertEqual(server.seen, [("api.github.com:443", "")])
             # Without curl the present way with urllib stays.
-            for mode, curl, proxies in (("system", None, None), ("none", "curl", {})):
-                with patch.object(proxy.shutil, "which", return_value=curl), \
+            for mode, curl, proxies in (("system", None, None), ("none", "curl", {}), ("excluded", "curl", None)):
+                excluded = {"no_proxy": "api.github.com"} if mode == "excluded" else {}
+                mode = "system" if excluded else mode
+                with patch.object(proxy.shutil, "which", return_value=curl), patch.dict(os.environ, excluded), \
                         patch.object(proxy, "ProxyHandler") as handler, patch.object(proxy, "build_opener"):
                     proxy.urlopen(API, 5, ({"mode": mode}, ""))
                 handler.assert_called_once_with(proxies)
@@ -323,14 +360,68 @@ class Proxies(unittest.TestCase):
         with patch.object(proxy.shutil, "which", return_value=None), self.assertRaisesRegex(proxy.ProxyError, "curl"):
             proxy.test(self.form(server))
 
+    def test_system_address(self):
+        windows = os.name == "nt"
+        socks = "socks4a://proxy:1" if windows else "socks5h://proxy:1"
+        for name, value, expected in (
+                ("https_proxy", "http://a:b@proxy:1", "http://a:b@proxy:1"), ("https_proxy", "proxy:1", "http://proxy:1"),
+                # urllib never uses TLS with the proxy itself.
+                ("https_proxy", "https://proxy:1", "http://proxy:1"), ("http_proxy", "http://proxy:1", None),
+                ("all_proxy", "http://proxy:1", "http://proxy:1"), ("all_proxy", "socks5h://proxy:1", "socks5h://proxy:1"),
+                ("all_proxy", "socks://proxy:1", socks), ("socks_proxy", "http://proxy:1", socks),
+                # urllib gives this for the SOCKS setting of Windows.
+                ("https_proxy", "socks4://proxy:1", socks if windows else "socks4://proxy:1")):
+            with self.subTest(name=name, value=value), patch.dict(os.environ, {name: value}):
+                self.assertEqual(proxy.system_proxy("api.github.com"), expected)
+        for value, direct in (("github.com", True), ("x.test, .github.com", True), ("*", True), ("hub.com", False), ("", False)):
+            with self.subTest(no_proxy=value), patch.dict(os.environ, https_proxy="http://proxy:1", no_proxy=value):
+                self.assertEqual(proxy.system_proxy("api.github.com"), None if direct else "http://proxy:1")
+
+    def test_exceptions_for_redirects(self):
+        GitHub.answers.update({"/go": (302, {"Location": API + "file"}, b""), "/file": (200, {}, b"data")})
+        server, original = self.proxy(), proxy.config
+        address = "http://127.0.0.1:%d" % server.server_address[1]
+        target = "api.github.com:443:127.0.0.1:%d" % self.github.server_address[1]
+        with patch.object(proxy, "config", lambda options: original([*options, ("connect-to", target)])), \
+                patch.dict(os.environ, https_proxy=address, no_proxy="api.github.com"), \
+                proxy.urlopen("https://github.com/go", 20) as response:
+            self.assertEqual(response.read(), b"data")
+        self.assertEqual(server.seen, [("github.com:443", "")])
+        # The user has entered this proxy for GitHub, so the exceptions of the system do not matter.
+        with patch.dict(os.environ, no_proxy="*"):
+            proxy.test(self.form(server))
+        self.assertEqual(server.seen[1:], [("api.github.com:443", "")])
+
+    def test_damaged_settings(self):
+        file = proxy.profile() / "proxy.json"
+        file.parent.mkdir(parents=True)
+        for text in ("", "[]", "{}", '{"mode": "manual", "type": "http"}'):
+            with self.subTest(text):
+                file.write_text(text, "utf8")
+                with self.assertRaisesRegex(proxy.ProxyError, "повреждены"):
+                    proxy.urlopen(API, 5)
+                self.assertEqual(proxy.show()["mode"], "system")
+        proxy.save(self.form(3128))
+        self.assertEqual(proxy.load()["port"], "3128")
+
+    def test_errors_have_a_text(self):
+        with patch.object(proxy, "build_opener") as opener:
+            opener.return_value.open.side_effect = BadStatusLine("")
+            with self.assertRaisesRegex(proxy.ProxyError, "GitHub недоступен"):
+                proxy.test({"mode": "none"})
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("security", 60)), \
+                self.assertRaisesRegex(proxy.ProxyError, "Связка ключей"):
+            proxy.security("-i")
+
     def test_form(self):
         good = self.form(3128, "http", LOGIN, PASSWORD)
-        for name, value in (("mode", "other"), ("type", "ftp"), ("host", "http://proxy"), ("host", "a b"), ("host", ""),
+        for name, value in (("mode", "other"), ("type", "ftp"), ("host", "http://proxy"), ("host", "http://proxy:3128"), ("host", "a b"), ("host", ""),
                             ("port", "0"), ("port", "65536"), ("port", ""), ("login", "a:b"), ("login", ""),
                             ("password", "a\nurl = x")):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 proxy.prepare({**good, name: value})
-        proxy.prepare({**good, "host": "[::1]"})
+        for host in ("::1", "[::1]"):
+            self.assertEqual(proxy.prepare({**good, "host": host})[0]["host"], "[::1]")
 
     def command(self, *args, **data):
         result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/packages.py", *args, "--stdin"],

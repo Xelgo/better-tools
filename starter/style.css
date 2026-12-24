@@ -220,6 +220,7 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 }
 .selected .ideBadge { background: #d8e9ff; }
 .workspace .ideBadge.missing { color: var(--muted); background: #eff1f4; }
+#proxy fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 #proxyFields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 15px; }
 #proxyFields[hidden], #proxyNote:empty { display: none; }
 #proxyFields .wide { grid-column: 1 / -1; margin: 0; }

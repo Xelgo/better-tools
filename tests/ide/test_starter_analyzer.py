@@ -335,6 +335,7 @@ class Dialog(unittest.TestCase):
         page, error = self.page, self.page.locator("#proxy .error")
         expect(page.locator("#proxyFields")).to_be_hidden()
         expect(page.locator("#proxySystem")).to_contain_text("PAC")
+        expect(page.locator("#proxyMode")).to_be_focused()
         page.select_option("#proxyMode", "manual")
         page.click("#proxySave")
         self.assertEqual(page.evaluate("sent"), [])
@@ -346,9 +347,13 @@ class Dialog(unittest.TestCase):
         page.wait_for_function("sent.length")
         self.assertEqual(page.evaluate("sent[0].data"), dict(mode="manual", type="http", host="proxy.test", port="3128",
                                                              login="user", password="secret"))
-        expect(page.locator("#proxySave")).to_be_disabled()
+        # The answer is about these values, so they stay until it comes.
+        for name in ("Save", "Mode", "Host"):
+            expect(page.locator("#proxy" + name)).to_be_disabled()
         self.reply(self.request("proxyTest"), error="Прокси требует вход.")
         expect(error).to_have_text("Прокси требует вход.")
+        expect(page.locator("#proxyTest")).to_be_focused()
+        expect(page.locator("#proxyHost")).to_be_enabled()
         page.click("#proxyTest")
         self.reply(self.request("proxyTest"), proxy=dict(ok=True))
         expect(page.locator("#proxyNote")).to_have_text("GitHub доступен.")

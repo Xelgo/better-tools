@@ -203,10 +203,12 @@ async function proxyCommand(action) {
   pending = true;
   const error = (action === "proxy" ? manager : proxy).querySelector(".error");
   const note = $("#proxyNote");
-  const buttons = proxy.querySelectorAll("button");
+  const form = proxy.querySelector("fieldset");
+  const focused = document.activeElement;
   error.textContent = "";
   note.textContent = action === "proxyTest" ? "Проверяем доступ к GitHub…" : "";
-  for (const button of buttons) button.disabled = true;
+  // A closed form is about to open, and a disabled one cannot take the focus.
+  form.disabled = action !== "proxy";
   try {
     const [mode, type, host, port, login, password] = proxyFields.map(field => field.value);
     const data = action === "proxy" ? {} : { mode, type, host, port, login, password };
@@ -229,7 +231,9 @@ async function proxyCommand(action) {
     error.textContent = err.message;
   } finally {
     pending = false;
-    for (const button of buttons) button.disabled = false;
+    form.disabled = false;
+    // A disabled element loses the focus.
+    focused.focus();
     readAnalyzer();
   }
 }
