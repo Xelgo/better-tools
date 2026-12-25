@@ -984,11 +984,17 @@ class Dump:
         # В двойном режиме учитываем только явный выбор в дескрипторе формы.
         default = "light" if mode == "Version8_5EnableTaxi" else "taxi"
         descriptor = rel.removesuffix("/Ext/Form.xml") + ".xml"
-        try:
-            selected = xml(self.path(descriptor)).findtext("*/Properties/UseInInterfaceCompatibilityMode")
-        except (OSError, ValueError, ET.ParseError, LookupError):
-            return default
-        return {"Version8_5": "light", "Taxi": "taxi"}.get(selected, default)
+        selected = None
+        for dump in (self, base):
+            try:
+                form = xml(dump.path(descriptor))
+            except (OSError, ValueError, ET.ParseError, LookupError):
+                break
+            selected = form.findtext("*/Properties/UseInInterfaceCompatibilityMode")
+            # У заимствованной формы это свойство остаётся в основной конфигурации.
+            if selected or form.findtext("*/Properties/ObjectBelonging") != "Adopted":
+                break
+        return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
     def form(self, rel, raw=None, *, source=...):
         root=xml(self.path(rel) if raw is None else raw)

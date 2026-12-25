@@ -236,7 +236,7 @@ window.watchMetadata = () => {
         const project = projects.forPath(path);
         if (!project) continue;
         const form = n.mode === "form";
-        const base = form && project.project.kind === "extension" && n.doc.baseFormAttributes &&
+        const base = form && project.project.kind === "extension" &&
           projects.nodes.find(p => p.workspaceId === project.project.owner);
         const dependency = form && (forms.has(project) || changed.has(path.slice(0, -4) + "/Module.bsl") ||
           (base && (reset(base) || forms.has(base))));

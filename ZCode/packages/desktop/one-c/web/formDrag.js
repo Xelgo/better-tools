@@ -84,9 +84,7 @@ window.formDrag = (() => {
     let anchor = el || e.currentTarget;
     if (command && !node?.orderGroup) anchor = e.currentTarget;
     const horizontal = anchor.parentElement?.matches(".horizontal:not(.stackGroup),.pages:not(.sideTabs)>.pagebar");
-    // У верхней подписи своя середина. Линия вставки остаётся на границе всего поля.
-    const caption = !horizontal && e.target.closest(".stacked>.fieldLabel");
-    const rect = (caption || anchor).getBoundingClientRect();
+    const rect = anchor.getBoundingClientRect();
     const fraction = horizontal ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top) / rect.height;
     const after = fraction >= 0.5;
     let reparent = false;

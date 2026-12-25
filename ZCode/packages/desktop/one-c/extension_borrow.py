@@ -498,6 +498,8 @@ def form_stamp(dump, body):
     for project in (dump, getattr(dump, "base_dump", None)):
         if project is not None:
             state.extend(stat(project, path) for path in paths)
+    # Режим интерфейса основной конфигурации задаёт вид формы в предпросмотре.
+    state.append(stat(getattr(dump, "base_dump", None) or dump, "Configuration.xml"))
     return sha256(repr(state).encode()).hexdigest()
 
 

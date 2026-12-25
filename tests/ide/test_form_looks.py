@@ -10,6 +10,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
@@ -782,9 +783,15 @@ class Taxi(unittest.TestCase):
 
                 expect(element("Город")).to_be_visible()
                 page.select_option("#formLook", look)
-                # The lower half of a title: after its field.
                 title = element("Имя").locator(".fieldLabel")
-                element("Адрес").drag_to(title, target_position={"x": 5, "y": title.bounding_box()["height"] - 2})
+                bottom = {"x": 5, "y": title.bounding_box()["height"] - 2}
+                if look != "taxi":
+                    # The title on top is the upper half of the field: before it, also at the lower edge of the title.
+                    element("Адрес").drag_to(title, target_position=bottom)
+                    children("Левая", ["Адрес", "Имя"])
+                    title = element("Имя").locator(".input")
+                # The lower half of a field: after it.
+                element("Адрес").drag_to(title, target_position=bottom)
                 children("Левая", ["Имя", "Адрес"])
                 # The room to the right of the last column belongs to the row.
                 row = element("Ряд").bounding_box()
@@ -861,14 +868,35 @@ class Interface85(unittest.TestCase):
             self.assertEqual(look("Version8_5EnableTaxi"), "light")
             self.assertEqual(look("Version8_5EnableTaxi", "Taxi"), "taxi")
             self.assertEqual(look("TaxiEnableVersion8_5"), "taxi")
-            self.assertEqual(look("TaxiEnableVersion8_5", "Version8_5"), "light")
+            self.assertEqual(look("TaxiEnableVersion8_5", "Version85"), "light")
+            write(other, "CommonForms/Окно.xml", descriptor("CommonForm", "Окно", properties=(
+                "<ObjectBelonging>Adopted</ObjectBelonging>")))
+            self.assertEqual(extension.preview_interface(rel), "light")
+            write(other, "CommonForms/Окно.xml", descriptor("CommonForm", "Окно"))
+            self.assertEqual(extension.preview_interface(rel), "taxi")
             for mode in ("Taxi", "TaxiEnableVersion8_2", "Unknown", ""):
-                self.assertEqual(look(mode, "Version8_5"), "taxi")
+                self.assertEqual(look(mode, "Version85"), "taxi")
             for mode in ("Version8_2", "Version8_2EnableTaxi"):
                 self.assertEqual(look(mode), "legacy")
             self.assertEqual(look("Version8_5", dump=extension), "dark")
             self.assertEqual(Dump(root, external="Документ.xml").preview_interface(rel), "taxi")
             self.assertEqual(main.form(rel, b"<Form><ScaleVariant>Compact</ScaleVariant></Form>")["ScaleVariant"], "Compact")
+
+    def test_saved_choice(self):
+        sys.path.insert(0, str(WEB.parent))
+        import ide_settings
+
+        with TemporaryDirectory() as temp:
+            workspace = SimpleNamespace(file=Path(temp).resolve() / "workspace.json")
+            file = workspace.file.with_name("formLook.json")
+            ide_settings.save_form_look(workspace, "dark")
+            self.assertIn(b'data-form-look="dark"', ide_settings.page(workspace, b"<html >"))
+            for text in ("", "{", "[]", '{"formLook": ["dark"]}', '{"formLook": "light86"}'):
+                file.write_text(text, "utf-8")
+                self.assertNotIn(b"data-form-look", ide_settings.page(workspace, b"<html >"))
+                self.assertEqual(file.read_text("utf-8"), text)
+            with self.assertRaises(ValueError):
+                ide_settings.save_form_look(workspace, "light86")
 
     def test_preview(self):
         with sync_playwright() as tools:
@@ -937,6 +965,12 @@ class Interface85(unittest.TestCase):
         self.assertEqual(style(".usualButton", "backgroundColor"), "rgb(87, 87, 87)" if dark else "rgb(219, 219, 219)")
         self.assertLess(page.locator('[data-control="Ок"]').bounding_box()["width"],
                         page.locator(".primary").bounding_box()["width"])
+        show(page, "Справка", [field("Имя"), item("CalendarField", "Дни")], room=804, look=look,
+             CommandBarLocation="Auto", barRef="bar", autofill=False,
+             bar=[button("Помощь", Type="CommandBarButton", CommandName="Form.StandardCommand.Help", cmd="Help")])
+        self.assertEqual(style(".moreCommands+.cmd", "color"), text)
+        weekend = "rgb(255, 128, 128)" if dark else "rgb(196, 61, 38)"
+        self.assertEqual(style(".month>:nth-child(8)", "color"), weekend)
         draw("ПанельФормы")
         self.assertEqual(style(".formHead .primary", "backgroundColor"), surface)
         self.assertEqual(style(".formHead .buttonGroup", "gap"), "8px")
@@ -981,6 +1015,11 @@ class Interface85(unittest.TestCase):
                 choice = page.locator("#formLook")
                 expect(choice).to_be_visible()
                 expect(choice.locator("option").first).to_have_text("Авто: Такси")
+                for theme, line, back in (("dark", "rgb(52, 57, 64)", "rgb(25, 28, 34)"),
+                                          ("light", "rgb(223, 228, 234)", "rgb(255, 255, 255)")):
+                    page.evaluate("theme => ideTheme.set(theme)", theme)
+                    expect(choice).to_have_css("border-top-color", line)
+                    expect(choice).to_have_css("background-color", back)
                 page.locator(".paper .input").first.click()
                 selected = page.evaluate("active.ref")
                 choice.focus()
@@ -1031,10 +1070,58 @@ class Interface85(unittest.TestCase):
                 expect(toggle).to_have_attribute("aria-expanded", "false")
                 toggle.press("Space")
                 expect(page.locator('#preview [title="Улица"]')).to_be_visible()
+                for look in ("light", "taxi", "auto"):
+                    choice.select_option(look)
+                    expect(toggle).to_have_attribute("aria-expanded", "true")
+                toggle.press("Space")
+                for look in ("taxi", "auto"):
+                    choice.select_option(look)
+                    expect(toggle).to_have_attribute("aria-expanded", "false")
                 tabs = page.locator("#preview .sideTabs .pagebar button")
                 expect(tabs.first).to_have_attribute("title", "Первая")
                 tabs.last.drag_to(tabs.first, target_position={"x": 8, "y": 3})
                 expect(tabs.first).to_have_attribute("title", "Вторая")
                 self.assertFalse(list(other.rglob("formLook.json")))
                 self.assertFalse((other / ".build/BetterTools").exists())
+            browser.close()
+
+    def test_auto_follows_configuration(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root, target = (Path(temp).resolve() / key for key in ("Основная", "Расширение"))
+            data, own = project(root), project(target)
+            write(target, "Configuration.xml", descriptor("Configuration", "Расширение", f"<Document>{own['doc']}</Document>",
+                                                          "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+
+            def configuration(mode, theme="Auto"):
+                write(root, "Configuration.xml", descriptor("Configuration", "Основная", f"<Document>{data['doc']}</Document>", (
+                    "<CompatibilityMode>DontUse</CompatibilityMode>"
+                    f"<InterfaceCompatibilityMode>{mode}</InterfaceCompatibilityMode>"
+                    f"<ClientApplicationTheme>{theme}</ClientApplicationTheme>")))
+
+            configuration("Taxi")
+            browser = tools.chromium.launch()
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1200, "height": 900})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                connect = """async body => {
+                    await projects.post({op:"project", kind:"extension", label:"Расширение", ...body});
+                    $("wsRefresh").click();
+                }"""
+                page.evaluate(connect, dict(path=str(target), owner="main"))
+                extension = page.wait_for_function(
+                    'projects.nodes.find(n => n.label === "Расширение")?.project').json_value()
+                auto = page.locator("#formLook option").first
+                for prefix, form, looks in (("", data, ("Такси", "8.5 светлая")),
+                                            (extension["prefix"], own, ("8.5 светлая", "8.5 тёмная"))):
+                    page.evaluate("path => window.openReference(path)", prefix + form["path"] + ".xml")
+                    expect(auto).to_have_text("Авто: " + looks[0])
+                    page.locator(".paper .input").first.click()
+                    selected = page.evaluate("active.ref")
+                    configuration("Version8_5", "Dark" if looks[1].endswith("тёмная") else "Light")
+                    expect(auto).to_have_text("Авто: " + looks[1], timeout=15000)
+                    expect(page.locator(".controlSelected")).to_have_attribute("data-control", selected)
+                    self.assertFalse(page.evaluate("!!active.dirty"))
+                page.evaluate(connect, dict(id=extension["id"], path=str(target), owner=""))
+                expect(auto).to_have_text("Авто: Такси", timeout=15000)
             browser.close()
