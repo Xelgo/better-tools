@@ -580,11 +580,16 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       if (!loading) return;
       const { requestId } = loading;
       resetReading();
-      return post({ op: "cancelExtensionList", requestId }).catch((error) => {
+      return post({ op: "cancelExtensionList", requestId }, "workspace", true).catch((error) => {
         if (!loading && box.isConnected && $("wsDialog").open) $("wsError").textContent = error.message;
       });
     }
-    $("wsDialog").addEventListener("close", stopReading, { once: true });
+    // При перезагрузке страницы окно не получает close, а 1С продолжала бы работать без кнопки "Остановить".
+    window.addEventListener("pagehide", stopReading);
+    $("wsDialog").addEventListener("close", () => {
+      window.removeEventListener("pagehide", stopReading);
+      stopReading();
+    }, { once: true });
     function clear() {
       stopReading();
       rows = [];
@@ -651,7 +656,10 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       const current = () => box.isConnected && $("wsDialog").open && loading?.requestId === requestId;
       const started = Date.now();
       const progress = () => {
-        box.textContent = "Получение списка расширений… " + Math.floor((Date.now() - started) / 1000) + " с";
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        box.textContent = seconds < 60 ? "Получение списка расширений… " + seconds + " с"
+          : '1С ещё работает. Чтение большой базы может быть долгим. Подождите или нажмите "Остановить". Прошло ' +
+            seconds + " с";
       };
       if (!app) readByWindows = login.values().windowsAuth;
       loading = { requestId, timer: setInterval(progress, 1000) };

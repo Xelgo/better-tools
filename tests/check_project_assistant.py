@@ -56,10 +56,6 @@ def check_extension_list(page):
             expect(page.locator("#wsApply")).to_be_enabled()
     page.fill("#wsUser", "")
     with patch("project_setup.export", side_effect=AssertionError("Выгрузка при чтении списка")):
-        with patch("project_setup.EXTENSION_TIMEOUT", 0.01):
-            read.click()
-            expect(page.locator("#wsError")).to_contain_text("Запрос остановлен")
-            expect(page.locator("#wsApply")).to_be_enabled()
         read.click()
         expect(page.locator("#wsExtensions tbody label")).to_have_text(["Пример"], timeout=65000)
         expect(page.locator("#wsError")).to_be_empty()

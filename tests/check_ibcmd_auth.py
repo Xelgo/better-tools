@@ -95,7 +95,7 @@ def extension_list_auth():
             assert args[5].startswith("--data=")
             assert args[6:] == (["--user=Tester"] if binding.get("user") else [])
             assert run.call_args.kwargs["password"] == expected
-            assert run.call_args.kwargs["timeout"] == project_setup.EXTENSION_TIMEOUT
+            assert run.call_args.kwargs["timeout"] is None
 
         standalone.export(folder, saved, Path("out"), extension="Example")
         assert "--user=Tester" in run.call_args.args[0]

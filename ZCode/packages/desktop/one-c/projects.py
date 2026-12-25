@@ -106,6 +106,7 @@ class Workspace:
         self.guard = threading.RLock()
         self.writer = threading.Lock()
         self.extension_query = None
+        self.extension_reader = threading.Lock()
         self.compare_progress = None
         self.git_transfer = None
         self.dumps = {}
@@ -954,7 +955,9 @@ class Workspace:
             self.extension_query = request_id, control
         # 连接期间释放工作区锁，允许取消和读取状态。旧请求结束时不能清理新的请求。
         try:
-            return dict(extensions=control.run(list_extensions, self.platform, base))
+            # Остановленная 1С завершается не сразу. Вторую рядом с ней не запускать.
+            with self.extension_reader:
+                return dict(extensions=control.run(list_extensions, self.platform, base))
         except OperationStopped:
             return dict(extensions=[], stopped=True)
         finally:

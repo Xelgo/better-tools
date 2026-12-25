@@ -58,6 +58,7 @@
   min-height: 0;
 }
 #wsError {
+  white-space: pre-line;
   max-height: 20vh;
   overflow: auto;
 }

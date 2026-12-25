@@ -36,6 +36,14 @@ def destination(parent, name):
     return target
 
 
+# Все команды с базой, которые идут через run, только читают её. Загрузка идёт через DesignerBatch.
+CACHE_ERROR = re.compile("Ошибка формата потока|Нарушена целостность структуры конфигурации", re.I)
+CACHE_HINT = ('\nЭта команда только читает базу. Возможно, на этом компьютере повреждён локальный кеш базы. '
+              'Закройте все программы 1С, очистите кеш этой базы и откройте её в Конфигураторе. '
+              'Если ошибка повторится, проверяйте копию базы, а не саму базу. '
+              'Подробнее в руководстве, раздел "Ошибка формата потока".')
+
+
 # 大型配置导出可能持续数小时。默认等待平台完成或用户取消，短查询单独指定超时。
 def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
     session = current_execution(base).session if base else None
@@ -63,7 +71,8 @@ def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
         details = log.read_text("utf-8-sig", errors="replace") if log and log.is_file() else standalone.command_output(result)
         details = client_auth.redact(base, details)
         check_windows_login(args, details)
-        raise PlatformFailure("Ошибка 1С. " + details[-1400:], details)
+        hint = CACHE_HINT if base and CACHE_ERROR.search(details) else ""
+        raise PlatformFailure("Ошибка 1С. " + details[-1400:].rstrip() + hint, details)
 
 
 def run_local_ibcmd(exe, tmp, *args):
@@ -177,23 +186,18 @@ def export_delta(folder, base, output, name, previous, callback):
                  "/DumpConfigToFiles", output, "-update", *opts, "/Out", log], tmp, log, callback, base=base)
 
 
-EXTENSION_TIMEOUT = 60
-
-
 def list_extensions(platform, base):
+    # Первое чтение большой базы бывает долгим. Когда прекратить ожидание, решает пользователь.
     folder = platform.platform_folder(base)
     if base.get("useStandalone"):
-        try:
-            # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。
-            return standalone.run(folder, base, "config", "extension", "list", timeout=EXTENSION_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            raise ValueError(f"1С не вернула список расширений за {EXTENSION_TIMEOUT} с. Запрос остановлен.") from None
+        # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。
+        return standalone.run(folder, base, "config", "extension", "list")
     # Read extension names directly from Designer to avoid a separate connection per request.
     with temporary_directory(prefix="bt-ext-") as tmp:
         log = Path(tmp) / "designer.log"
         run([folder / program("1cv8"), "DESIGNER", *arguments(base), "/DisableStartupDialogs",
              "/DisableStartupMessages", "/DumpDBCfgList", "-AllExtensions", "/Out", log],
-            tmp, log, base=base, timeout=EXTENSION_TIMEOUT)
+            tmp, log, base=base)
         try:
             lines = log.read_text("utf-8-sig").splitlines()
         except (FileNotFoundError, UnicodeError):

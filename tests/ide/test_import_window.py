@@ -2,16 +2,23 @@
 
 import json
 import os
+import subprocess
+import sys
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 import test_base_connection as connection
 import test_snapshot_owner as snapshots
 import app
+import project_setup
+import reader_processes
 from check_forms import expect, sync_playwright
 from clean_dump import wait_for_ide
+from platform_execution import DesignerBatch
+from process_log import PlatformFailure
 from storage import root_key
 
 WAY, WORK = "Забрать из базы через", "Работать с базой через"
@@ -264,6 +271,125 @@ class ImportWindow(unittest.TestCase):
         self.page.get_by_role("menuitem", name="Выгрузить конфигурацию/расширение в XML…").click()
         expect(self.page.locator("#wsEngine")).to_be_visible()
         expect(self.page.locator("#wsBind, #wsWorkEngine, #wsKeepConnection, #wsWorkHint")).to_have_count(0)
+
+    def test_slow_list_of_extensions(self):
+        started, finished = [], []
+
+        def slow(platform, base):
+            started.append(base["name"])
+            try:
+                reader_processes.run_batch([sys.executable, "-I", "-c", "import time; time.sleep(60)"])
+            finally:
+                finished.append(base["name"])
+
+        read, rows = self.page.locator("#wsReadExtensions"), self.page.locator("#wsExtensions")
+        with patch("projects.list_extensions", slow):
+            self.window("Файловая")
+            read.click()
+            self.until(lambda: started)
+            expect(rows).to_contain_text("Получение списка расширений")
+            self.page.evaluate("() => { const now = Date.now; Date.now = () => now() + 61000; }")
+            expect(rows).to_contain_text("1С ещё работает")
+            expect(read).to_have_text("Остановить")
+            self.assertEqual(finished, [])
+            for number, (name, stop) in enumerate((
+                ("Файловая", read.click),
+                ("Файловая", lambda: self.choose("Вторая")),
+                ("Вторая", self.page.reload),
+            ), 1):
+                with self.subTest(number=number):
+                    if number > 1:
+                        read.click()
+                    self.until(lambda: len(started) == number)
+                    stop()
+                    self.until(lambda: len(finished) == number)
+                    self.assertEqual(finished[-1], name)
+
+    def test_one_reader_at_a_time(self):
+        started, release = [], threading.Event()
+        self.addCleanup(release.set)
+
+        def stubborn(platform, base):
+            """The first 1C is still running for a while after the stop."""
+            started.append(base["name"])
+            if len(started) == 1:
+                release.wait(10)
+            return []
+
+        def ask(number, name):
+            thread = threading.Thread(target=self.change, args=(self.ws,), kwargs=dict(
+                op="listExtensions", requestId=number, base=self.base(name, version="")))
+            thread.start()
+            self.addCleanup(thread.join)
+            return thread
+
+        with patch("projects.list_extensions", stubborn):
+            first = ask("1", "Файловая")
+            self.until(lambda: started)
+            self.change(self.ws, op="cancelExtensionList", requestId="1")
+            second = ask("2", "Вторая")
+            second.join(0.5)
+            self.assertEqual(started, ["Файловая"])
+            release.set()
+            first.join(10)
+            second.join(10)
+            self.assertEqual(started, ["Файловая", "Вторая"])
+
+
+class ReadCommands(unittest.TestCase):
+    """Answers of 1C to commands that read the base."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.base = dict(kind="file", folder=str(self.folder), name="Тест")
+        self.platform = Mock(**{"platform_folder.return_value": self.folder})
+        self.code, self.answer = 1, ""
+        self.timeouts = []
+
+        def batch(args, timeout=None, **options):
+            self.timeouts.append(timeout)
+            if "/Out" in args:
+                Path(args[args.index("/Out") + 1]).write_text(self.answer, "utf-8-sig")
+                return subprocess.CompletedProcess(args, self.code, b"", b"")
+            return subprocess.CompletedProcess(args, self.code, self.answer.encode(), b"")
+
+        self.enterContext(patch("reader_processes.run_batch", batch))
+        self.enterContext(patch("standalone.available", return_value=True))
+
+    def failure(self, action, *args):
+        with self.assertRaises(PlatformFailure) as caught:
+            action(*args)
+        self.assertIn(self.answer, str(caught.exception))
+        return str(caught.exception)
+
+    def test_damaged_cache(self):
+        ways = ((project_setup.list_extensions, self.platform, self.base),
+                (project_setup.export, self.folder, self.base, self.folder / "out"))
+        for self.answer in ("Ошибка формата потока", "Нарушена целостность структуры конфигурации"):
+            for way in ways:
+                with self.subTest(answer=self.answer, way=way[0].__name__):
+                    message = self.failure(*way)
+                    for text in ("только читает базу", "Возможно", "очистите кеш", "копию базы"):
+                        self.assertIn(text, message)
+        self.answer = "Неправильное имя или пароль пользователя"
+        for way in ways:
+            self.assertNotIn("кеш", self.failure(*way))
+
+    def test_no_hint_for_writing_and_ibcmd(self):
+        self.answer = "Ошибка формата потока"
+        self.assertNotIn("только читает", self.failure(
+            DesignerBatch().run, self.folder, self.base, [], "Загрузка", ["/LoadConfigFromFiles", "src"], Mock(), Mock()))
+        # У ibcmd свой временный каталог данных, кеша базы на компьютере он не касается.
+        self.assertNotIn("кеш", self.failure(
+            project_setup.list_extensions, self.platform, dict(self.base, useStandalone=True)))
+
+    def test_no_time_limit(self):
+        self.code = 0
+        for standalone, self.answer in ((False, "Дополнение\n"), (True, 'name: "Дополнение"\n')):
+            with self.subTest(standalone=standalone):
+                names = project_setup.list_extensions(self.platform, dict(self.base, useStandalone=standalone))
+                self.assertEqual(names, ["Дополнение"])
+        self.assertEqual(self.timeouts, [None, None])
 
 
 if __name__ == "__main__":
