@@ -903,8 +903,10 @@ footer:has(.error) {
 /* 零基准会把自动列压到单个字符。保留标题、输入区和按钮，宽表格只在自身视口内滚动。 */
 .paper .horizontal>.stacked>.fieldLabel {max-width:100%}
 /* Leave space for the lookup code and all the buttons, even if the row has to scroll. */
-.paper:not(.modern) .horizontal>.stacked:has(.chooser) {min-width:min-content}
-.paper:not(.modern) .horizontal>.stacked>.input:has(.chooser) {min-width:min-content}
+.paper:not(.modern) .horizontal>.stacked.boundedField:has(.chooser) {min-width:min-content}
+.paper:not(.modern) .horizontal>.stacked.boundedField>.input:has(.chooser) {
+  width:auto;min-width:min-content;max-width:var(--input-limit);
+}
 /* 让浏览器用实际字体、内边距和按钮计算最小宽度，避免重复估算边框。 */
 .paper .horizontal>.stacked:not(.fixed-size)>.input:has(.chooser):not(:has(.inputHint,.zero))::after {
   content:"";
@@ -913,6 +915,7 @@ footer:has(.error) {
   flex:none;
 }
 .paper .horizontal>.stretchRow {flex:1 0 80px}
+.paper .horizontal>.stretchRow.growAcross {flex-shrink:0}
 .paper .horizontal>.legendRow {flex:none}
 .paper .horizontal>.commandbar {flex:none}
 .paper .horizontal>.commandbar:has(.compact) {gap:18px}

@@ -527,7 +527,7 @@ def check_parallel_fields(browser, root):
         tabs.first.click()
         assert [e.bounding_box() for e in inputs.all()] == boxes
         page.set_viewport_size({"width": 2200, "height": 1500})
-        assert inputs.nth(7).bounding_box()["width"] == 26 * 10 + 11
+        expect(inputs.nth(7)).to_have_css("width", f"{26 * 10 + 11}px")
         page.close()
         print("Parallel rows, authored caption breaks, TitleHeight and read-only references OK")
 

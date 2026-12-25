@@ -466,6 +466,8 @@ window.formSizing = (() => {
       for (const sheet of sheets) {
         sheet.style.minHeight = "";
         if (sheet.parentElement !== el) el.append(sheet);
+        // Let an auto-sized page recover its intrinsic width after a narrower layout.
+        if (frame.room) for (const child of sheet.querySelectorAll(".horizontal>*")) child.style.flexBasis = "";
       }
       opened.push(frame);
     }
