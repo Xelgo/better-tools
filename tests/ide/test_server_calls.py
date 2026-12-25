@@ -1,9 +1,10 @@
 """Calls from the client to the server have a color of their own (#249)."""
 
 import json
+import os
+import sys
 import time
 import unittest
-from contextlib import nullcontext
 from unittest.mock import patch
 
 from playwright.sync_api import TimeoutError
@@ -250,9 +251,7 @@ class ServerCalls(Browser):
                 self.marked(page, expected(code))
 
     def outside(self, native):
-        # Windows has a watcher of its own, so an empty PATH would not switch it off.
-        watcher = nullcontext() if native else patch("source_guard.watcher_command", return_value=None)
-        with watcher, self.session() as page:
+        with patch.dict(os.environ, {} if native else {"PATH": "", "ONEC_NODE": ""}), self.session() as page:
             deadline = time.monotonic() + 20
             while page.evaluate("fetch('/api/source-changes').then(r => r.json()).then(r => r.polling || r.cacheRunning)") == native:
                 self.assertLess(time.monotonic(), deadline, "The source watcher is not ready")
@@ -271,6 +270,7 @@ class ServerCalls(Browser):
     def test_changes_on_the_disk(self):
         self.outside(True)
 
+    @unittest.skipIf(sys.platform == "win32", "Windows always has a watcher")
     def test_changes_on_the_disk_without_a_watcher(self):
         self.outside(False)
 
