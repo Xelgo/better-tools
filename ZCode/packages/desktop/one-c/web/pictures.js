@@ -332,7 +332,8 @@ window.pictureEditor = (() => {
       }
     }
     group("Общие картинки", "CommonPicture", common);
-    group("Стандартные картинки", "StdPicture", Object.keys(knownPictures).sort().map(label => ({ label })));
+    const standard = Object.keys(knownPictures).sort((a, b) => a.localeCompare(b, "en"));
+    group("Стандартные картинки", "StdPicture", standard.map(label => ({ label })));
     const empty = objectNote(list, "Ничего не найдено");
     search.oninput = () => {
       const q = normalized(search.value);
