@@ -11,6 +11,19 @@ window.gitTools = (() => {
   const ref = () =>
     $("gitSource").value === "custom" ? $("gitRef").value.trim() : $("gitSource").value;
   const options = (items) => items.map((value) => "<option>" + esc(value) + "</option>").join("");
+  // The files for the path field: read once after a refresh and filtered here.
+  let files;
+  async function suggest() {
+    if (!snapshot) return;
+    const list = (files ??= request("files").then((result) => result.files, () => []));
+    const names = await list;
+    if (files !== list || !snapshot) return;
+    const term = path().toLowerCase();
+    const changed = [...snapshot.unstagedChanges, ...snapshot.stagedChanges].map((c) => c.workspaceRelativePath);
+    $("gitPaths").innerHTML = options(
+      [...new Set([...changed, ...names])].filter((name) => name.toLowerCase().includes(term)).slice(0, 100),
+    );
+  }
   // Git 比较占用中央编辑区，保留文档模型和未保存的修改。
   function showComparison(show = true) {
     const visible = show && !$("gitBar").hidden;
@@ -117,7 +130,13 @@ window.gitTools = (() => {
           c.hash.slice(0, 8) +
           "</code><span>" +
           esc(c.subject) +
-          "</span></button>",
+          "</span><small>" +
+          esc(
+            [c.authoredAtMs ? new Date(c.authoredAtMs).toLocaleDateString("ru") : "", c.authorName]
+              .filter(Boolean)
+              .join(" · "),
+          ) +
+          "</small></button>",
       )
       .join("");
   }
@@ -166,7 +185,8 @@ window.gitTools = (() => {
 
   async function refresh() {
     const token = ++sequence;
-    snapshot = null;
+    snapshot = files = null;
+    $("gitPaths").replaceChildren();
     $("gitPatch").textContent = "";
     render();
     if (!project) return message("Откройте проект 1С");
@@ -504,7 +524,12 @@ window.gitTools = (() => {
     $("gitRef").value = "";
     clearPreview();
   };
-  $("gitPath").oninput = $("gitRef").oninput = clearPreview;
+  $("gitRef").oninput = clearPreview;
+  $("gitPath").onfocus = () => void suggest();
+  $("gitPath").oninput = () => {
+    clearPreview();
+    void suggest();
+  };
   $("gitCompare").onclick = () => preview();
   $("gitRestore").onclick = () =>
     mutate(

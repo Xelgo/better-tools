@@ -363,13 +363,21 @@ class Panel(Rules):
                  f"<presentation>{encoded('Чужой')}</presentation></callStack></result>")
         self.fake.events.put(failure + stack.format(module_id(self.root, COMMON), 3))
         page.wait_for_function("path => active?.path === path && editor.getPosition()?.lineNumber === 3", arg=COMMON)
-        expect(page.locator("#dbgStatus")).to_have_text("Строка 3 · " + FIRST)
+        expect(page.locator("#dbgStatus")).to_have_text(FIRST + " · строка 3")
+        expect(page.locator("#dbgStatus")).to_have_attribute("title", "Строка 3 · " + FIRST)
         page.evaluate("document.querySelector('#dbgContinue').click()")
         self.wait(lambda: self.fake.steps, ["Continue"])
         # Without the source the message stays.
         self.fake.events.put(failure + stack.format("", 9))
-        expect(page.locator("#dbgStatus")).to_have_text("Строка 9 · " + FIRST)
+        expect(page.locator("#dbgStatus")).to_have_text(FIRST + " · строка 9")
         expect(page.locator("#dbgStack")).to_contain_text("Чужой")
+        # 1C writes the place before the error. The line shows the error first, the tooltip keeps the message.
+        place = "{ОбщийМодуль.ОбщегоНазначения.Модуль(5)}"
+        page.evaluate("document.querySelector('#dbgContinue').click()")
+        self.wait(lambda: self.fake.steps, ["Continue", "Continue"])
+        self.fake.events.put(failure.replace(FIRST, place + ": " + FIRST) + stack.format("", 5))
+        expect(page.locator("#dbgStatus")).to_have_text(FIRST + " · строка 5 · " + place)
+        expect(page.locator("#dbgStatus")).to_have_attribute("title", "Строка 5 · " + place + ": " + FIRST)
 
     def test_both_themes(self):
         self.configure(errors=False, filters=[rule(FIRST, False)])

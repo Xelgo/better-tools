@@ -186,7 +186,8 @@
           </div>
           <div id="gitDiff" class="gitBody" role="region" aria-label="Сравнение Git" hidden>
             <div class="gitRow">
-              <input id="gitPath" placeholder="Файл проекта" aria-label="Путь от корня проекта">
+              <input id="gitPath" list="gitPaths" placeholder="Файл проекта" aria-label="Путь от корня проекта">
+              <datalist id="gitPaths"></datalist>
               <select id="gitSource" aria-label="Версия для сравнения или замены">
                 <option value="HEAD">HEAD</option>
                 <option value=":index">Индекс</option>
