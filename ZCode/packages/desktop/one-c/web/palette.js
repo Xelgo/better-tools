@@ -96,6 +96,7 @@ window.prepareDocument = function prepareDocument(t, doc, restore = false) {
   t.multi = restore && t.multi ? formSelection.restore(t, doc) : null;
   t.anchor = null;
   t.formMember = null;
+  t.fieldSelection = null;
   t.structure = t.originalChildren = null;
   t.pictureDraft = null;
   t.scheduleDraft = null;
@@ -153,6 +154,7 @@ window.historyStep = function historyStep(redo) {
   (redo ? t.history : t.redo).push(h);
   t.ref = h.ref;
   t.formMember = null;
+  t.fieldSelection = null;
   if (h.page) t.objectPage = h.page;
   t.multi = h.selection || null;
   t.anchor = h.ref;
@@ -229,19 +231,23 @@ function highlightControl(t, focus) {
   const pane = $("preview").firstElementChild;
   if (!pane) return;
   pane.querySelectorAll(".controlSelected").forEach((el) => el.classList.remove("controlSelected"));
-  for (const id of t.multi || []) pane.querySelector('[data-control="' + id + '"]')?.classList.add("controlSelected");
+  if (t.multi) {
+    for (const el of pane.querySelectorAll("[data-control]"))
+      if (t.multi.has(el.dataset.control)) el.classList.add("controlSelected");
+  }
   const el = pane.revealControl?.(t.ref, focus) || pane.querySelector('[data-control="' + t.ref + '"]');
   if (el) {
     el.classList.add("controlSelected");
     if (focus) el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 }
-function selectItem(t, ref, focus = true, inspect = true, event, member = null) {
+function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
   t.ref = ref;
   if (t.mode === "form") {
     t.formMember = member;
+    t.fieldSelection = fieldSelection;
     let item = t.byId.get(ref);
     while (item.parent && item.parent !== "0") item = t.byId.get(item.parent);
     if (["Реквизиты","Команды","Параметры"].includes(item.group)) {

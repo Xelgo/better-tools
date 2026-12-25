@@ -27,9 +27,13 @@ window.formDrag = (() => {
   function start(e) {
     finish();
     if (active?.mode !== "form") return;
-    const path = e.target.closest("[data-form-path]")?.dataset.formPath;
+    const row = e.target.closest("#formData .dataRow[draggable=true]");
+    const selected = row?.classList.contains("picked") && formElementsDraft.selectedPaths(active);
+    const path = row?.dataset.formPath || selected?.dataPaths?.[0];
     if (path && active.support && !active.saving && !active.previewing) {
-      drag = { t: active, doc: active.doc, path, info: formElementsDraft.paths(active).get(path) };
+      const batch = selected || { dataPaths: [path], skipped: [] };
+      const table = formElementsDraft.paths(active).get(path)?.table;
+      drag = { t: active, doc: active.doc, path, batch, column: table && !batch.dataPaths.includes(table) };
       e.dataTransfer.effectAllowed = "copy";
       e.dataTransfer.setData("application/x-better-tools-path", path);
       return;
@@ -79,7 +83,7 @@ window.formDrag = (() => {
       (!node ||
         node.id === "0" ||
         ["UsualGroup", "Page"].includes(node.kind) ||
-        (node.kind === "Table" && drag.info?.table));
+        (node.kind === "Table" && drag.column));
     if (drag.path && node && !inside && (!node.orderGroup || !node.support)) return;
     let anchor = el || e.currentTarget;
     if (command && !node?.orderGroup) anchor = e.currentTarget;
@@ -122,7 +126,7 @@ window.formDrag = (() => {
     const { t, node, refs } = state;
     const { node: target, after, command } = where;
     if (state.path) {
-      formElementsDraft.drop(t, state.path, target, after, where.inside);
+      formElementsDraft.drop(t, state.batch, target, after, where.inside);
       return;
     }
     if (command) {

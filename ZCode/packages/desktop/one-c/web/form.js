@@ -98,6 +98,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     }
     el.title = [x.name, x.data].filter(Boolean).join(" · ");
     if (x.Enabled === "false") el.classList.add("disabled-control");
+    // In a borrowed form the command of a source button is stored in the main configuration.
+    if (x.kind === "Button" && x.CommandName === "0" && active?.byId?.get(x.ref)?.extensionOrigin !== "borrowed") {
+      el.classList.add("noCommand");
+      el.title += " · Нет команды, 1С не покажет эту кнопку";
+    }
     return el;
   }
   const make = (cls, text) => {
