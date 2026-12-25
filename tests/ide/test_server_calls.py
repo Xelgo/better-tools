@@ -221,6 +221,30 @@ class ServerCalls(Browser):
                 page.wait_for_timeout(500)
                 self.marked(page, expected(code) if calls else [])
 
+    def test_extension(self):
+        addon = self.folder / "addon"
+        write(addon, "Configuration.xml", descriptor(
+            "Configuration", "Дополнение", "<CommonModule>ДопКлиент</CommonModule><CommonModule>ДопВызовСервера</CommonModule>",
+            "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+        for name, flags in (("ДопКлиент", "<ClientManagedApplication>true</ClientManagedApplication>"),
+                            ("ДопВызовСервера", "<Server>true</Server><ServerCall>true</ServerCall>")):
+            write(addon, f"CommonModules/{name}.xml", descriptor("CommonModule", name, "", flags))
+        code = """Процедура Проба()
+    РаботаВызовСервера.Метод(); //! Метод
+    ДопВызовСервера.Метод(); //! Метод
+    РаботаКлиент.Метод();
+КонецПроцедуры
+"""
+        write(addon, "CommonModules/ДопКлиент/Ext/Module.bsl", code)
+        with self.session() as page:
+            page.evaluate("""async path => {
+                await projects.post({op: "project", path, kind: "extension", label: "Дополнение", owner: "main"});
+                $("wsRefresh").click();
+            }""", str(addon))
+            key = page.wait_for_function("projects.nodes.find(node => node.project.label === 'Дополнение')?.workspaceId")
+            open_module(page, f"@{key.json_value()}/CommonModules/ДопКлиент/Ext/Module.bsl")
+            self.marked(page, expected(code))
+
     def outside(self, native):
         with patch.dict(os.environ, {} if native else {"PATH": "", "ONEC_NODE": ""}), self.session() as page:
             deadline = time.monotonic() + 20
@@ -350,10 +374,13 @@ class ServerCalls(Browser):
                 const result = {lines: editor.getModel().getLineCount()};
                 editor.setPosition({lineNumber: 10001, column: 1});
                 editor.revealLineInCenter(10001);
-                for (const mode of ["on", "off"]) {
-                    if (mode === "off") await serverCalls.save({off: true});
+                const pause = () => new Promise(ok => setTimeout(ok, 30));
+                // The first pass only warms the page up.
+                for (const mode of ["warm", "off", "on"]) {
+                    await serverCalls.save(mode === "off" ? {off: true} : {});
                     const typing = [], outline = [], paint = [];
                     for (let i = 0; i < 15; i++) {
+                        await pause();
                         typing.push(time(() => { editor.trigger("keyboard", "type", {text: " "}); editor.render(true); }));
                         outline.push(time(() => bslOutline(editor.getModel())));
                         paint.push(time(() => serverCalls.paint()));
