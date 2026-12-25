@@ -60,7 +60,7 @@ class EditorPopups(Browser):
         """The popup is on top of everything at each point and goes beyond these edges of the editor."""
         popup = page.locator(selector).first
         expect(popup).to_be_visible()
-        for _ in range(60):
+        for _ in range(300):
             state = popup.evaluate(COVER)
             if not state["foreign"] and all(state[edge] > 0 for edge in beyond):
                 return

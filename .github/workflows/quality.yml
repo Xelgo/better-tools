@@ -37,9 +37,25 @@ jobs:
           python -m pip install -r ci/requirements.txt
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
           python -m playwright install --with-deps --only-shell chromium
+          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies
         working-directory: ZCode/packages/desktop/one-c
         run: python vendor.py --download-grammar
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Start SonarQube
+        run: bash ci/sonar.sh start
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
+          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
+          path: |
+            ~/.cargo/registry
+            ${{ runner.temp }}/starter-target
+            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
       - name: Build the reader and compare Rust with Python and JS
         run: |
           rustup target add wasm32-unknown-unknown
@@ -50,12 +66,8 @@ jobs:
         run: bash ci/starter.sh
       - name: Static checks, integration, browser and coverage
         run: python ci/check.py
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "25"
       - name: SonarQube Quality Gate
-        run: bash ci/sonar.sh
+        run: bash ci/sonar.sh scan
       - name: Publish reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -105,9 +117,19 @@ jobs:
         run: |
           python -m pip install -r ci/requirements.txt
           python -m playwright install --only-shell chromium
+          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies
         working-directory: ZCode/packages/desktop/one-c
         run: python vendor.py --download-grammar
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
+          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
+          path: |
+            ~/.cargo/registry
+            ${{ runner.temp }}/starter-target
+            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
       - name: Build the reader and compare Rust with Python and JS
         run: |
           rustup target add wasm32-unknown-unknown
@@ -117,7 +139,7 @@ jobs:
       - name: Native starter
         run: bash ci/starter.sh
       - name: Integration and browser tests
-        run: python -m unittest discover -v -s tests/ide
+        run: python tests/run_ide.py
       - name: Storage checks
         run: python tests/check_storage.py
 

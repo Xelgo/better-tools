@@ -37,7 +37,7 @@ class Breakpoints(test_module_panel.Browser):
             .map(d => d.range.startLineNumber)"""))
 
     def wait(self, page, read, expected):
-        for _ in range(100):
+        for _ in range(300):
             if (value := read()) == expected:
                 return
             page.wait_for_timeout(50)

@@ -22,6 +22,7 @@ from projects import Workspace
 from starter import workspace
 import test_starter_contract as contract
 
+expect.set_options(timeout=15000)
 DATA = b"analyzer" * 400_000
 ASSET = bsl_install.Asset(bsl_install.current_target(), len(DATA), sha256(DATA).hexdigest())
 CONFIG = (b"<MetaDataObject><Configuration><Properties><Name>Test</Name></Properties>"

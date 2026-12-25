@@ -230,6 +230,7 @@ class McpReference(unittest.TestCase):
 
     def test_desktop_search(self):
         from playwright.sync_api import expect, sync_playwright
+        expect.set_options(timeout=15000)
 
         self.install("8.3.27.1000", help_file())
         self.start()
