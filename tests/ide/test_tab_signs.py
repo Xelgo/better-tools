@@ -15,6 +15,17 @@ def connect(page, path, kind, label):
 
 
 class TabSigns(Browser):
+    def test_project_reloaded_after_exchange(self):
+        with self.session() as page:
+            open_module(page, MANAGER)
+            tab = page.locator("#tabs .tab.active")
+            expect(tab.locator(".Catalog + .rule2")).to_be_visible()
+            supported(self.root)
+            page.evaluate("""projects.progress({state: "idle",
+                process: {started: 1, mergedProjects: ["main"]}})""")
+            expect(tab.locator(".Catalog + .rule1")).to_be_visible()
+            self.assertIn("Редактируется с сохранением поддержки", tab.get_attribute("title"))
+
     def test_live_support_and_pin(self):
         supported(self.root)
         with self.session() as page:
@@ -63,6 +74,12 @@ class TabSigns(Browser):
             tab = page.locator("#tabs .tab.active")
             expect(tab.locator(".CommonModule + .tabExtension use")).to_have_attribute(
                 "href", "vendor/lucide-static/sprite.svg#puzzle")
+            for theme in ("light", "dark"):
+                page.evaluate("theme => ideTheme.set(theme)", theme)
+                self.assertTrue(tab.locator(".tabExtension").evaluate("""el => {
+                    const style = getComputedStyle(el);
+                    return style.fill !== "none" && el.style.color === "var(--tree-purple)";
+                }"""))
             expect(tab.locator(".baseFormMark, .supportIcon")).to_have_count(0)
             self.assertIn("Свой объект расширения", tab.get_attribute("title"))
             self.assertIn("Основная конфигурация src", tab.get_attribute("aria-label"))
