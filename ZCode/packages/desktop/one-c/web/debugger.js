@@ -204,15 +204,20 @@ window.debugTools = (() => {
     $("dbgMeasure").children[1].textContent = state.recording ? "Завершить замер" : "Начать замер";
     $("wsDebug").disabled = connected || $("wsLaunch").disabled;
     $("dbgMeasure").classList.toggle("recording", !!state.recording);
+    const error = current() ? stop().error : "";
+    // 1C puts the place before the text of an error, and the narrow line would show only the place.
+    const [, place, cause] = /^(\{[^}]*\}): *([\s\S]*)/.exec(error) || ["", "", error];
     const line = current()
-      ? "Строка " + current().line + (stop().error ? " · " + stop().error : "")
+      ? [cause, (cause ? "строка " : "Строка ") + current().line, place].filter(Boolean).join(" · ")
       : "";
     const text =
       message ||
       state.error ||
       line ||
       (connected ? state.application + " · " + state.address : "Нет подключения");
-    $("dbgStatus").title = $("dbgStatus").textContent = text;
+    $("dbgStatus").textContent = text;
+    // The tooltip keeps the message as 1C wrote it.
+    $("dbgStatus").title = error && text === line ? "Строка " + current().line + " · " + error : text;
     $("toggleDebug").hidden = !connected && !message;
     $("dbgStatus").classList.toggle("warning", !!(message || state.error || stop()?.error));
     $("toggleDebug").classList.toggle("paused", !!stop());

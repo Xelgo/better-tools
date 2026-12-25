@@ -288,6 +288,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#gitCommits button {
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+#gitCommits button span {
+  flex: 1;
+  min-width: 0;
+}
+#gitCommits small {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
 #gitFiles small {
   margin-left: auto;
   color: var(--muted);

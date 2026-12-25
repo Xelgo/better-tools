@@ -15,7 +15,7 @@ from storage import is_service_path, process_env, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "fileDiff", "diff", "patch", "show", "compare"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare"}
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 
@@ -198,6 +198,9 @@ def execute(workspace, body):
         return connect(workspace, project, body, run)
     if op == "pushInfo":
         return push_info(git)
+    if op == "files":
+        names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT)
+        return dict(files=[name for name in names.split("\0") if name and not is_service_path(Path(name))])
     if op == "capabilities":
         branches = git("branch", "--format=%(HEAD)%(refname:short)").splitlines()
         return dict(remote=bool(git("remote")), stash=bool(git("stash", "list", "-1")),
@@ -235,6 +238,10 @@ def execute(workspace, body):
         return {}
     if op in ("stage", "unstage", "ignore", "restore", "compare", "fileDiff", "ours", "theirs") or body.get("path"):
         path = scoped_file(body.get("path"))
+    # Git answers with nothing both for a file without changes and for a wrong name.
+    if (op == "fileDiff" and not (root / path).is_file() and not git("ls-files", "--", path)
+            and not git("diff", "--cached", "--name-only", "--", path)):
+        raise ValueError("Файл не найден")
     if op in ("create", "switch"):
         git("check-ref-format", "--branch", name_arg(body["branch"]))
     if op == "deleteBranch":
@@ -287,6 +294,8 @@ def execute(workspace, body):
         return {"text": git("show", "--no-ext-diff", "--no-textconv", "--format=medium", revision(body["ref"]), "--", *scope)}
     if op == "compare":
         other = scoped_file(body["other"])
+        if not (root / path).is_file() or not (root / other).is_file():
+            raise ValueError("Файл не найден")
         return {"text": git("diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", other, path, diff=True)}
     if op in ("patch", "diff", "restore"):
         ref = body.get("ref", "HEAD")
@@ -301,7 +310,10 @@ def execute(workspace, body):
                 args.append("--binary")
             if commit:
                 args.append(commit)
-            return {"text": git(*args, "--", *([path] if body.get("path") else scope))}
+            text = git(*args, "--", *([path] if body.get("path") else scope))
+            if not text and body.get("path") and not (root / path).is_file():
+                raise ValueError("Файл не найден")
+            return {"text": text}
     elif op in ("ours", "theirs"):
         if not git("ls-files", "-u", "--", path):
             raise ValueError("В этом файле нет конфликта")
