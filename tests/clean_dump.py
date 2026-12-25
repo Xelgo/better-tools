@@ -131,6 +131,11 @@ def wait_for_ide(page):
     page.evaluate("() => editorReady.then(() => true)")
 
 
+def open_support(page):
+    page.locator("#tree .row:has(.Configuration)").first.click(button="right")
+    page.get_by_role("menuitem", name="Настроить поддержку…").click()
+
+
 def open_module(page, path=OBJECT_MODULE):
     """Open the requested module on both a fresh and a restored page."""
     wait_for_ide(page)

@@ -89,6 +89,8 @@ function renderTreeRows(force = false) {
     const group = n.kind === "group";
     const detail = treeSearch.detailHtml(n);
     const support = projects.isConfiguration(n) ? n.support : undefined;
+    const config = n.kind === "Configuration" ? n.parent.data : null;
+    const title = config && config.title !== n.label ? config.title : "";
     return (
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
@@ -102,7 +104,8 @@ function renderTreeRows(force = false) {
       '" style="--depth:' +
       depth +
       '" title="' +
-      esc([n.label, supportEditor.label(support), n.tip].filter(Boolean).join("\n")) +
+      esc([n.label, title, config?.version, config?.vendor, supportEditor.label(support),
+        config?.delivery.error, n.tip].filter(Boolean).join("\n")) +
       '"><span class="arrow">' +
       (branch(n) ? icon(open ? "chevron-down" : "chevron-right") : "") +
       "</span>" +
@@ -111,6 +114,7 @@ function renderTreeRows(force = false) {
       '<span class="label">' +
       treeSearch.labelHtml(n) +
       "</span>" +
+      (config?.version ? '<small class="configVersion">' + esc(config.version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + groupCount(n) + "</small>"
         : detail
@@ -792,7 +796,7 @@ async function init() {
   debugTools.init(breakpoints);
   window.watchMetadata();
   paint();
-  if (!projects.nodes.length) return;
+  if (!projects.nodes.length) return notice("");
   // 在恢复标签前异步启动语言服务，启动本身不能发起全项目诊断。
   const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
   if (first) void bslContext.ensureStarted(first.cfg.path);

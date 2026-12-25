@@ -16,7 +16,7 @@ if (process.argv.includes("--one-c-debug-menu")) {
     onCommand(handler: (id: string) => void) {
       ipcRenderer.on("one-c:show-panel", (_event, id: string) => handler(id));
     },
-    update(panels: { id: string; title: string; reason: string }[]) {
+    update(panels: { id: string; title: string; reason: string; icon?: string }[]) {
       ipcRenderer.send("one-c:panels", panels);
     },
   });

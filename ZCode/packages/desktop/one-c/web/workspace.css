@@ -33,9 +33,6 @@ button.pressed,
   font-size: var(--control);
   font-weight: 550;
 }
-#name {
-  min-width: 36px;
-}
 header {
   gap: 7px;
 }
@@ -561,7 +558,6 @@ footer:has(.error) {
     --panel: 275px;
     --side: 242px;
   }
-  #version,
   .outlineBar b {
     display: none;
   }

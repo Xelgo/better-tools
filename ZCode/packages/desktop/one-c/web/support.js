@@ -1,5 +1,5 @@
 window.supportEditor = (() => {
-  const dialog = $("supportDialog"), button = $("supportButton"), list = $("supportRows");
+  const dialog = $("supportDialog"), list = $("supportRows");
   const search = $("supportSearch"), filter = $("supportFilter"), batch = $("supportBatch");
   const labels = ["Не редактируется", "Редактируется с сохранением поддержки", "Без поддержки"];
   const padlock = `<g class="padlock">
@@ -28,12 +28,7 @@ window.supportEditor = (() => {
   const note = text => { $("supportNote").textContent = text; };
   function init(data) {
     delivery = data.delivery;
-    button.disabled = false;
-    button.innerHTML = (delivery.error ? icon("shield-alert") : badge(data.support)) +
-      (delivery.error ? "Ошибка поддержки" : delivery.present ? "Поддержка" : "Без поддержки");
-    button.title = delivery.error || "Правила поддержки · " + label(data.support);
     $("config").title = "Свойства конфигурации · " + label(data.support);
-    button.onclick = () => open();
   }
 
   function makeGroup(key, title, parent, row) {

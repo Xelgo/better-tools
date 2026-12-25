@@ -181,13 +181,6 @@ header {
   border-left: 1px solid var(--line);
   margin: 0 4px;
 }
-#name {
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#version,
 kbd {
   color: var(--muted);
   background: var(--sidebg);
@@ -358,6 +351,14 @@ section,
   color: var(--muted);
   margin-left: auto;
   font-weight: 400;
+}
+.row .configVersion {
+  flex: none;
+  max-width: 40%;
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .row .arrow {
   display: flex;

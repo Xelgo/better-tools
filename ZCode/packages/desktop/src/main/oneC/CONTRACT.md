@@ -59,7 +59,8 @@ renderer only updates the field that initiated the request while its dialog rema
 Browser sessions and file pickers keep using POST /api/browse.
 
 panelList in showPanel.js is the only list of panels. The page sends the quick panels with
-oneCPanelsMenu.update([{ id, title, reason }]), a non-empty reason disables the item. The window
+oneCPanelsMenu.update([{ id, title, reason, icon }]). A non-empty reason disables the item.
+The optional icon is a PNG data URL, rendered and decoded just like debug menu icons. The window
 menu returns the panel ID or "others" through onCommand. The page opens the panel with its existing
 command and ignores the menu while a dialog is open. Without the preload it shows its own menu.
 

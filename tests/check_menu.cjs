@@ -173,7 +173,10 @@ async function check(tmp) {
     }
     const panels = () => desktop.evaluate(({ Menu }) => Menu.getApplicationMenu().items
       .find(i => i.label === "Окно").submenu.items.find(i => i.label === "Показать панель")
-      .submenu.items.filter(i => i.label).map(i => [i.label, i.enabled]));
+      .submenu.items.filter(i => i.label).map(i => {
+        if (i.label !== "Другие…" && (!i.icon || i.icon.isEmpty())) throw Error("Missing icon " + i.label);
+        return [i.label, i.enabled];
+      }));
     const showPanel = label => desktop.evaluate(({ Menu }, { win, label }) => Menu.getApplicationMenu().items
       .find(i => i.label === "Окно").submenu.items.find(i => i.label === "Показать панель")
       .submenu.items.find(i => i.label === label).click({}, win, win.webContents), { win, label });
