@@ -11,6 +11,7 @@ from playwright.sync_api import TimeoutError
 from test_module_panel import CATALOG, DOCUMENT, FORM, Browser, descriptor, expect, open_module, write
 
 FORM_MODULE = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl"
+APPLICATION = "Ext/ManagedApplicationModule.bsl"
 OBJECT = f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl"
 COMMAND = f"Catalogs/{CATALOG}/Commands/Печать/Ext/CommandModule.bsl"
 # The properties of the common modules: where they run and whether the client may call them.
@@ -213,7 +214,7 @@ class ServerCalls(Browser):
         for path, code, calls in (
                 ("CommonModules/РаботаКлиент/Ext/Module.bsl", client, True),
                 ("CommonModules/РаботаКлиентСервер/Ext/Module.bsl", client, True),
-                (COMMAND, command, True),
+                (COMMAND, command, True), (APPLICATION, client, True),
                 ("CommonModules/РаботаСервер/Ext/Module.bsl", client, False), (OBJECT, FORM_CODE, False)):
             write(self.root, path, code)
             with self.subTest(path), self.session() as page:
@@ -235,15 +236,18 @@ class ServerCalls(Browser):
     РаботаКлиент.Метод();
 КонецПроцедуры
 """
-        write(addon, "CommonModules/ДопКлиент/Ext/Module.bsl", code)
+        modules = "CommonModules/ДопКлиент/Ext/Module.bsl", APPLICATION
+        for path in modules:
+            write(addon, path, code)
         with self.session() as page:
             page.evaluate("""async path => {
                 await projects.post({op: "project", path, kind: "extension", label: "Дополнение", owner: "main"});
                 $("wsRefresh").click();
             }""", str(addon))
             key = page.wait_for_function("projects.nodes.find(node => node.project.label === 'Дополнение')?.workspaceId")
-            open_module(page, f"@{key.json_value()}/CommonModules/ДопКлиент/Ext/Module.bsl")
-            self.marked(page, expected(code))
+            for path in modules:
+                open_module(page, f"@{key.json_value()}/{path}")
+                self.marked(page, expected(code))
 
     def outside(self, native):
         with patch.dict(os.environ, {} if native else {"PATH": "", "ONEC_NODE": ""}), self.session() as page:

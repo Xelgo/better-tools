@@ -51,9 +51,12 @@ window.serverCalls = (() => {
 
   function find({ path, model, n }) {
     const common = /^((?:@\w+\/)?CommonModules\/[^/]+)\/Ext\/Module\.bsl$/.exec(path);
-    if (common ? !properties(common[1] + ".xml")?.client : !/\/Ext\/(?:Form\/Module|CommandModule)\.bsl$/.test(path)) return [];
+    // The module of the application runs only on the client and has no directives either.
+    const whole = common || /^(?:@\w+\/)?Ext\/ManagedApplicationModule\.bsl$/.test(path);
+    if (common ? !properties(common[1] + ".xml")?.client :
+      !whole && !/\/Ext\/(?:Form\/Module|CommandModule)\.bsl$/.test(path)) return [];
     const { routines, moduleScope } = bslOutline(model);
-    const own = new Set(common ? [] : routines.filter(r => server.has(r.directive)).map(r => r.name.toLowerCase()));
+    const own = new Set(whole ? [] : routines.filter(r => server.has(r.directive)).map(r => r.name.toLowerCase()));
     const others = new Map(bslContext.group("CommonModule", n).map(item => [item.label.toLowerCase(), item.path]));
     const found = [], blocks = [];
     let here = everyClient, index = -1;
@@ -75,7 +78,7 @@ window.serverCalls = (() => {
       const routine = routines[index];
       if (!here || !routine || line > routine.end || !text.includes("(")) return;
       const onClient = client.has(routine.directive);
-      if (!common && !onClient && server.has(routine.directive)) return;
+      if (!whole && !onClient && server.has(routine.directive)) return;
       const code = bslCodeLine(text);
       for (const hit of code.matchAll(call)) {
         const owner = hit[1]?.toLowerCase(), name = hit[2];
