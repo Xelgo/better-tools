@@ -9,21 +9,33 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"))
 from check_metadata_scenarios import APP, MCP, reader, standalone
+from app import save
 from metadata import Dump, xml
 from platform_paths import installed
+from predefined import Predefined
 from projects import Workspace
 
 EXTENSION, MODULE, CATALOG = "Дополнение", "CommonModules/Расчёты/Ext/Module.bsl", "Catalogs/Товары.xml"
 OWN = "Catalogs/Расш_Склады.xml"
+FORM = "Catalogs/Товары/Forms/Карточка"
+FIELDS = ["Код", "Наименование", "Артикул", "Вид", "Статус", "Цены"]
 ORIGINAL = "Функция Цена(Сумма) Экспорт\n\tВозврат Сумма;\nКонецФункции\n"
 INTERCEPT = ('&Вместо("Цена")\nФункция Расш_Цена(Сумма)\n\tВозврат ПродолжитьВызов(Сумма) * 2;\nКонецФункции')
 
 
 def create(fqn, kind=None):
     return dict(action="create", fqn=fqn, properties=[dict(name="type", value=kind)] if kind else [])
+
+
+def predefine(dump):
+    """MCP has no tool for predefined items, so the editor of the IDE adds one."""
+    path = CATALOG[:-4] + "/Ext/Predefined.xml"
+    row = dict(id=str(uuid4()), name="Доставка", code="1", description="Доставка", folder=False, parent="")
+    save(dump, dict(path=path, revision=Predefined(dump, path).document()["revision"], changes=dict(rows=[row])))
 
 
 def attributes(root, path):
@@ -73,7 +85,12 @@ def exercise(root, version, folder):
 
             client.call("apply_metadata_changes", operations=[
                 create("Catalog.Виды"), create("Catalog.Товары"), create("Catalog.Товары.Attribute.Артикул", "String(20)"),
-                create("Catalog.Товары.Attribute.Вид", "CatalogRef.Виды"), create("CommonModule.Расчёты")])
+                create("Catalog.Товары.Attribute.Вид", "CatalogRef.Виды"), create("Enum.Статусы"),
+                create("Enum.Статусы.EnumValue.Новый"), create("Catalog.Товары.Attribute.Статус", "EnumRef.Статусы"),
+                create("Catalog.Товары.TabularSection.Цены"),
+                create("Catalog.Товары.TabularSection.Цены.Attribute.Цена", "Number(15,2)"), create("CommonModule.Расчёты")])
+            client.call("create_metadata", fqn="Catalog.Товары.Form.Карточка", formFields=FIELDS, setAsDefault=True)
+            predefine(Dump(src))
             revision = client.call("read_module_source", modulePath=MODULE)["revision"]
             client.call("write_module_source", modulePath=MODULE, revision=revision, source=ORIGINAL)
             assert update()
@@ -82,15 +99,17 @@ def exercise(root, version, folder):
             call("apply_metadata_changes", operations=[
                 create("Catalog.Склады"), create("Catalog.Склады.Attribute.Адрес", "String(100)"),
                 create("Catalog.Склады.Attribute.Площадь", "Number(10,2)")])
-            for fqn in ("Catalog.Товары", "Catalog.Товары.Attribute.Вид"):
-                assert call("borrow_metadata", fqn=fqn)["created"]
+            for member in ("", ".Attribute.Артикул", ".Attribute.Вид", ".Attribute.Статус", ".TabularSection.Цены",
+                           ".TabularSection.Цены.Attribute.Цена", ".Form.Карточка"):
+                assert call("borrow_metadata", fqn="Catalog.Товары" + member)["created"], member
             call("create_metadata", fqn="Catalog.Товары.Attribute.Расш_Склад",
                  properties=[dict(name="type", value="CatalogRef.Расш_Склады")])
             assert call("borrow_metadata", modulePath=MODULE)["created"]
             revision = call("read_module_source", modulePath=MODULE)["revision"]
             call("edit_module_method", modulePath=MODULE, revision=revision, action="add", name="Расш_Цена",
                  source=INTERCEPT)
-            for fqn in ("Catalog.Расш_Склады", "Catalog.Товары", "Catalog.Виды", "CommonModule.Расчёты"):
+            for fqn in ("Catalog.Расш_Склады", "Catalog.Товары", "Catalog.Виды", "Enum.Статусы",
+                        "CommonModule.Расчёты"):
                 report = call("check_object", fqn=fqn)
                 assert not report["total"], report
             assert not call("borrow_metadata", fqn="Catalog.Товары")["created"]
@@ -109,13 +128,16 @@ def exercise(root, version, folder):
     assert set(attributes(out, OWN)) == {"Адрес", "Площадь"}
     assert xml(out / OWN)[0].findtext("Properties/ObjectBelonging") != "Adopted"
     fields = attributes(out, CATALOG)
-    assert set(fields) == {"Вид", "Расш_Склад"}, set(fields)
+    assert set(fields) == {"Артикул", "Вид", "Статус", "Расш_Склад"}, set(fields)
     for own, original in ((xml(out / CATALOG)[0], xml(src / CATALOG)[0]),
                           (fields["Вид"], attributes(src, CATALOG)["Вид"])):
         assert own.findtext("Properties/ObjectBelonging") == "Adopted"
         assert own.findtext("Properties/ExtendedConfigurationObject") == original.get("uuid")
-    assert INTERCEPT in (out / MODULE).read_text("utf-8-sig")
-    assert set(attributes(main, CATALOG)) == {"Артикул", "Вид"}
+    table = xml(out / CATALOG)[0].find("ChildObjects/TabularSection")
+    assert table.findtext("ChildObjects/Attribute/Properties/Name") == "Цена"
+    assert xml(out / (FORM + "/Ext/Form.xml")).find("BaseForm") is not None
+    assert INTERCEPT.replace("\r\n", "\n") in (out / MODULE).read_text("utf-8-sig")
+    assert set(attributes(main, CATALOG)) == {"Артикул", "Вид", "Статус"}
     assert sources(src) == before
 
 

@@ -25,16 +25,14 @@ import {
 
 const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" });
 const guides = new Map();
-// scoped: true - only the main configuration, METADATA - also other configurations and extensions, false - the tool finds its project itself.
-const METADATA = "metadata";
-function tool(name, description, schema, fn, scoped = true) {
-  const inputSchema = z.strictObject(scoped ? { projectName: z.string(), ...schema } : schema);
+// findScope checks projectName: mainProject or metadataProject. With false the tool does it itself.
+function tool(name, description, schema, fn, findScope = mainProject) {
+  const inputSchema = z.strictObject(findScope ? { projectName: z.string(), ...schema } : schema);
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
   server.registerTool(name, { description, inputSchema }, async (args, context) => {
     try {
-      const project = scoped === METADATA && (await metadataProject(api, args.projectName));
-      if (scoped === true) await mainProject(api, args.projectName);
-      const { imageContent = [], ...data } = await fn(args, project || context);
+      const project = findScope && (await findScope(api, args.projectName));
+      const { imageContent = [], ...data } = await fn(args, project, context);
       return {
         content: [{ type: "text", text: JSON.stringify(data) }, ...imageContent],
         structuredContent: data,
@@ -275,7 +273,7 @@ tool(
     collect((await project.api("tree")).children);
     return slice(objects, args);
   },
-  METADATA,
+  metadataProject,
 );
 tool(
   "get_metadata_details",
@@ -308,7 +306,7 @@ tool(
     }
     return { objects };
   },
-  METADATA,
+  metadataProject,
 );
 const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
 const formOptions = {
@@ -336,7 +334,7 @@ tool(
   "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
-  METADATA,
+  metadataProject,
 );
 tool(
   "borrow_metadata",
@@ -350,7 +348,7 @@ tool(
   "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
   edit,
   (args, project) => change(args, false, project),
-  METADATA,
+  metadataProject,
 );
 tool(
   "apply_metadata_changes",
@@ -380,7 +378,7 @@ tool(
     }
     return { completed };
   },
-  METADATA,
+  metadataProject,
 );
 const review = (project, node, report) => ({
   ...report,
@@ -399,7 +397,7 @@ tool(
     if (report.fqn !== address) throw Error("Проверьте имя объекта");
     return review(project, node, report);
   },
-  METADATA,
+  metadataProject,
 );
 tool(
   "remove_metadata_object",
@@ -411,7 +409,7 @@ tool(
     const { path } = await resolve(await api("metadata"), address, project);
     return api("remove-object", path, { revision, reviewToken, confirmed });
   },
-  METADATA,
+  metadataProject,
 );
 async function objectAttribute(address, project) {
   const result = await resolve(await project.api("metadata"), address, project);
@@ -435,7 +433,7 @@ tool(
     if (report.fqn !== address) throw Error("Проверьте имя реквизита");
     return review(project, node, report);
   },
-  METADATA,
+  metadataProject,
 );
 tool(
   "remove_object_attribute",
@@ -450,7 +448,7 @@ tool(
     });
     return { fqn: address, revision: saved.revision };
   },
-  METADATA,
+  metadataProject,
 );
 registerFormTools(tool, { fqn, properties, fieldNames, resolve });
 const schemaAddress = { projectName: z.string(), fqn };
@@ -668,7 +666,7 @@ tool(
     searchId: z.uuid().optional(),
     ...page,
   },
-  async ({ searchId = randomUUID(), ...args }, { mcpReq }) => {
+  async ({ searchId = randomUUID(), ...args }, project, { mcpReq }) => {
     const stop = () => api("usages", undefined, { searchId, stop: true }).catch(() => {});
     mcpReq.signal.addEventListener("abort", stop, { once: true });
     try {

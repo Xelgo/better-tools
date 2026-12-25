@@ -4,8 +4,9 @@ import unittest
 
 from test_mcp_modules import McpArea, PURPOSE, method
 from check_forms import descriptor, write
+from check_mcp_extension import FIELDS, predefine
 from designer_xml import namespaces
-from metadata import xml
+from metadata import Dump, xml
 
 EXTENSION = "Дополнение"
 CATALOG = "Catalogs/Товары.xml"
@@ -15,7 +16,8 @@ OBJECTS = (
     ("Catalog.Виды", None), ("Catalog.Товары", None), ("Catalog.Товары.Attribute.Артикул", "String(20)"),
     ("Catalog.Товары.Attribute.Вид", "CatalogRef.Виды"), ("Catalog.Товары.TabularSection.Цены", None),
     ("Catalog.Товары.TabularSection.Цены.Attribute.Цена", "Number(15,2)"), ("Catalog.Товары.Command.Печать", None),
-    ("Catalog.Товары.Form.Карточка", None), ("CommonModule.Расчёты", None))
+    ("Enum.Статусы", None), ("Enum.Статусы.EnumValue.Новый", None), ("Catalog.Товары.Attribute.Статус", "EnumRef.Статусы"),
+    ("CommonModule.Расчёты", None))
 
 
 def created(fqn, kind=None):
@@ -44,6 +46,9 @@ class McpExtension(McpArea):
         # The answers about a configuration have no new fields.
         self.assertEqual(set(done["completed"][0]), {"fqn", "path", "ownerRevision", "uuid"})
         self.assertEqual(set(done["completed"][2]), {"fqn", "path", "revision"})
+        form = self.ask("create_metadata", "Учёт", fqn="Catalog.Товары.Form.Карточка", formFields=FIELDS, setAsDefault=True)
+        self.assertNotIn("error", form)
+        predefine(Dump(self.main))
         write(self.main, MODULE, method("Пересчитать"))
         configuration(self.extension, EXTENSION, PURPOSE + "<NamePrefix>Расш_</NamePrefix>")
         self.target = self.attach("extension", self.extension, owner="main")
@@ -134,6 +139,17 @@ class McpExtension(McpArea):
         self.original("Catalogs/Товары/Forms/Карточка.xml")
         self.assertIsNotNone(xml(self.extension / "Catalogs/Товары/Forms/Карточка/Ext/Form.xml").find("BaseForm"))
         self.silent("Catalog.Товары", "Catalog.Товары.Form.Карточка")
+
+    def test_catalog_with_references_form_and_predefined_item(self):
+        """An agent of a user broke such an extension when it copied the catalog by editing XML."""
+        for member in ("", ".Attribute.Артикул", ".Attribute.Вид", ".Attribute.Статус", ".TabularSection.Цены",
+                       ".TabularSection.Цены.Attribute.Цена", ".Form.Карточка"):
+            self.borrow(fqn="Catalog.Товары" + member)
+        borrowed = {"Catalog.Товары", "Catalog.Виды", "Enum.Статусы"}
+        self.assertEqual({row["fqn"] for row in self.ok("get_metadata_objects")["objects"]}, borrowed)
+        # The predefined items stay in the configuration.
+        self.assertFalse((self.extension / "Catalogs/Товары/Ext/Predefined.xml").exists())
+        self.silent(*sorted(borrowed), "Catalog.Товары.Form.Карточка")
 
     def test_intercept_method(self):
         reply = self.borrow(modulePath=MODULE)
