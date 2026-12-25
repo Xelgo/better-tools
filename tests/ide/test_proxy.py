@@ -951,8 +951,9 @@ class NativeProxies(Proxies):
         with self.script("host == 'github.com' ? 'PROXY 127.0.0.1:%d' : 'PROXY 127.0.0.1:%d'"
                          % (second.server_address[1], first.server_address[1])):
             self.assertIn("1.2.3", self.install(self.publish()[1])["ide"])
-        self.assertEqual({host for host, _ in first.seen}, {"api.github.com:443"})
-        self.assertEqual({host for host, _ in second.seen}, {"github.com:443"})
+        # Other programs of Windows, such as Edge, use the script of the system too.
+        for server, expected in ((first, "api.github.com:443"), (second, "github.com:443")):
+            self.assertEqual({host for host, _ in server.seen if "github" in host}, {expected})
         self.assertEqual(second.users, [f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"])
 
     @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
