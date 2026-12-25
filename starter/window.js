@@ -329,6 +329,24 @@ $("#done").onclick = () => manager.close();
 for (const action of ["online", "local", "directory"]) $("#" + action).onclick = () => manage(action);
 $("#manager").onclick = $("#editVersions").onclick = () => command("manager");
 
+const theme = $("#theme");
+let savedTheme;
+
+// The native starter opens the page already in the saved theme. The starter from the sources has no choice.
+function showTheme(name) {
+  theme.value = savedTheme = name;
+  theme.parentElement.hidden = false;
+  $("#dark").media = { light: "not all", dark: "all" }[name] || "(prefers-color-scheme: dark)";
+}
+
+// Works during a download too: the window answers by itself.
+theme.onchange = async () => {
+  const error = manager.querySelector(".error");
+  const result = await window.starter.command("theme", { theme: theme.value });
+  error.textContent = result.error || "";
+  showTheme(result.theme || savedTheme);
+};
+
 const proxy = $("#proxy");
 const proxyFields = ["Mode", "Type", "Host", "Port", "Login", "Password"].map(name => $("#proxy" + name));
 let savedProxy;
@@ -505,6 +523,7 @@ async function command(action, values = {}) {
     if (result.parent && action === "list") parentFolder = result.parent;
     if (result.separator) pathSeparator = result.separator;
     if (result.info) info = result.info;
+    if (result.theme) showTheme(result.theme);
     if (result.manage) return showManager(result);
     if (result.offer) return offerPython(result);
     if (action === "readSettings") {

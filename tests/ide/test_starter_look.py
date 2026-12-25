@@ -53,6 +53,8 @@ PROBLEMS = """() => {
 
 
 class Look(starter.Window):
+    theme = "system"
+
     def shot(self, name):
         if folder := os.environ.get("STARTER_SCREENSHOTS"):
             self.page.screenshot(path=Path(folder) / f"{self.name}-{name}.png")
@@ -61,7 +63,8 @@ class Look(starter.Window):
 
     def list(self, entries, info=INFO):
         self.page.reload()
-        self.reply(self.request("list"), entries=entries, info=info, parent="/home/user/areas", separator="/")
+        self.reply(self.request("list"), entries=entries, info=info, parent="/home/user/areas", separator="/",
+                   theme=self.theme)
 
     def manager(self, info=INFO):
         self.page.click("#manager")
@@ -162,6 +165,60 @@ class Look(starter.Window):
             self.page.emulate_media(color_scheme=theme)
             colors.append(self.page.evaluate("getComputedStyle(document.body).backgroundColor"))
         self.assertEqual(colors, ["rgb(255, 255, 255)", "rgb(25, 28, 34)"])
+
+    def check_colors(self, light, dark):
+        """The page and its native controls under a light and a dark system."""
+        for system, expected in (("light", light), ("dark", dark)):
+            self.page.emulate_media(color_scheme=system)
+            self.assertEqual(self.page.evaluate("""() => ["background-color", "color-scheme"].map(name =>
+              getComputedStyle(document.body).getPropertyValue(name))"""),
+                             [dict(light="rgb(255, 255, 255)", dark="rgb(25, 28, 34)")[expected], expected])
+
+    def test_chosen_theme(self):
+        self.list(AREAS)
+        self.manager()
+        choice = self.page.get_by_label("Тема")
+        expect(choice).to_have_value("system")
+        self.check_colors("light", "dark")
+        for name, theme in (("Тёмная", "dark"), ("Светлая", "light")):
+            choice.select_option(name)
+            self.reply(self.request("theme"), theme=theme)
+            self.check_colors(theme, theme)
+        choice.select_option("Тёмная")
+        self.reply(self.request("theme"), error="Не удалось сохранить.")
+        expect(self.page.locator("#versions .error")).to_have_text("Не удалось сохранить.")
+        expect(choice).to_have_value("light")
+        self.check_colors("light", "light")
+        choice.select_option("Системная")
+        self.reply(self.request("theme"), theme="system")
+        expect(self.page.locator("#versions .error")).to_be_empty()
+        self.check_colors("light", "dark")
+
+    def test_saved_theme(self):
+        for self.theme in ("dark", "light"):
+            self.list(AREAS)
+            self.check_colors(self.theme, self.theme)
+            self.manager()
+            expect(self.page.get_by_label("Тема")).to_have_value(self.theme)
+
+    def test_starter_without_a_choice(self):
+        self.theme = None
+        self.list(AREAS)
+        self.manager()
+        expect(self.page.get_by_label("Тема")).to_be_hidden()
+        self.check_colors("light", "dark")
+
+    def test_theme_during_a_download(self):
+        self.list(AREAS)
+        self.manager()
+        self.page.locator("#packages .install").click()
+        number = self.request("install")
+        self.page.get_by_label("Тема").select_option("Тёмная")
+        self.reply(self.request("theme"), theme="dark")
+        self.check_colors("dark", "dark")
+        expect(self.page.locator("#versions")).to_have_attribute("aria-busy", "true")
+        self.reply(number, info=INFO)
+        expect(self.page.locator("#versions")).to_have_attribute("aria-busy", "false")
 
     def test_focus_is_visible(self):
         self.list(AREAS)

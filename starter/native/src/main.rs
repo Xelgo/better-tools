@@ -12,11 +12,13 @@ mod proxy;
 mod python;
 #[cfg(windows)]
 mod setup;
+mod theme;
 #[cfg(windows)]
 mod winhttp;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     env,
     ffi::OsString,
     fs, io,
@@ -33,9 +35,9 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Theme, WindowBuilder},
+    window::{Theme, Window, WindowBuilder},
 };
-use wry::{http::Response, WebContext, WebViewBuilder};
+use wry::{http::Response, WebContext, WebView, WebViewBuilder};
 
 enum Ui {
     Request(Value),
@@ -223,6 +225,29 @@ fn cancels(request: &Value) -> bool {
     cancel
 }
 
+/// What is visible before the page is drawn and at the edges while the window grows.
+fn paint(win: &Window, web: Option<&WebView>, theme: Theme) {
+    let color = theme::background(theme);
+    #[cfg(windows)]
+    win.set_background_color(Some(color));
+    #[cfg(not(windows))]
+    let _ = win; // There the window itself takes the colour of its theme.
+    if let Some(web) = web {
+        let _ = web.set_background_color(color);
+    }
+}
+
+/// The tooltips and the menu of WebView2. An old WebView2 cannot change them.
+#[cfg(windows)]
+fn theme_controls(web: &WebView, choice: Option<Theme>) {
+    use wry::WebViewExtWindows;
+    let _ = web.set_theme(match choice {
+        None => wry::Theme::Auto,
+        Some(Theme::Dark) => wry::Theme::Dark,
+        Some(_) => wry::Theme::Light,
+    });
+}
+
 fn run() -> Result<()> {
     let profile = profile()?;
     env::set_var("ZCODE_DATA_BASE_DIR", &profile);
@@ -263,7 +288,9 @@ fn run() -> Result<()> {
         }
     }
     let events = EventLoopBuilder::<Ui>::with_user_event().build();
+    let mut choice = theme::load(&home);
     let win = WindowBuilder::new()
+        .with_theme(choice)
         .with_title("Рабочие области · better tools")
         .with_inner_size(LogicalSize::new(620., 600.))
         .with_min_inner_size(LogicalSize::new(510., 390.))
@@ -271,29 +298,28 @@ fn run() -> Result<()> {
     let notify = events.create_proxy();
     let mut context = WebContext::new(Some(home.join("starter-web")));
     // Without it the dark window starts with a white flash.
-    let background = match win.theme() {
-        Theme::Dark => (0x19, 0x1c, 0x22, 255),
-        _ => (255, 255, 255, 255),
-    };
+    paint(&win, None, win.theme());
+    let page = theme::page(choice);
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_background_color(background)
+        .with_background_color(theme::background(win.theme()))
         .with_devtools(false)
-        .with_custom_protocol("btstarter".into(), |_, request| {
-            let (mime, content): (&str, &'static [u8]) = match request.uri().path() {
-                "/" | "/index.html" => (
-                    "text/html; charset=utf-8",
-                    include_bytes!("../../index.html"),
-                ),
-                "/style.css" => ("text/css", include_bytes!("../../style.css")),
+        .with_custom_protocol("btstarter".into(), move |_, request| {
+            let (mime, content): (&str, Cow<'static, [u8]>) = match request.uri().path() {
+                "/" | "/index.html" => {
+                    ("text/html; charset=utf-8", page.clone().into_bytes().into())
+                }
+                "/style.css" => ("text/css", include_bytes!("../../style.css")[..].into()),
+                "/dark.css" => ("text/css", include_bytes!("../../dark.css")[..].into()),
                 "/window.js" => (
                     "text/javascript; charset=utf-8",
-                    include_bytes!("../../window.js"),
+                    include_bytes!("../../window.js")[..].into(),
                 ),
                 "/ZCode/packages/desktop/one-c/web/brand/better-tools.svg" => (
                     "image/svg+xml",
                     include_bytes!(
                         "../../../ZCode/packages/desktop/one-c/web/brand/better-tools.svg"
-                    ),
+                    )[..]
+                        .into(),
                 ),
                 _ => {
                     return Response::builder()
@@ -304,7 +330,7 @@ fn run() -> Result<()> {
             };
             Response::builder()
                 .header("Content-Type", mime)
-                .body(content.into())
+                .body(content)
                 .unwrap()
         })
         .with_url("btstarter://localhost/index.html")
@@ -333,6 +359,8 @@ fn run() -> Result<()> {
     let web = builder
         .build(&win)
         .context("Проверьте установку системного WebView")?;
+    #[cfg(windows)]
+    theme_controls(&web, choice);
     let proxy = events.create_proxy();
     let (send, recv) = mpsc::channel::<Value>();
     thread::spawn(move || {
@@ -390,6 +418,17 @@ fn run() -> Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } if !busy => *flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::ThemeChanged(theme),
+                ..
+            } => {
+                // In Linux tao gives the window a new theme of the system even after a choice.
+                if choice.is_some_and(|c| c != theme) {
+                    win.set_theme(choice);
+                } else {
+                    paint(&win, Some(&web), theme);
+                }
+            }
             Event::UserEvent(Ui::Exit) => *flow = ControlFlow::Exit,
             Event::UserEvent(Ui::Focus) => {
                 win.set_minimized(false);
@@ -399,6 +438,23 @@ fn run() -> Result<()> {
                 if id != 0 {
                     busy = false;
                 }
+                let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
+            }
+            // Not a command: it neither waits for a running one nor changes its cancellation.
+            Event::UserEvent(Ui::Request(req)) if req["action"] == "theme" => {
+                let value = req["data"]["theme"].as_str().unwrap_or("");
+                let result = match theme::save(&home, value) {
+                    Ok(theme) => {
+                        choice = theme;
+                        win.set_theme(choice);
+                        paint(&win, Some(&web), win.theme());
+                        #[cfg(windows)]
+                        theme_controls(&web, choice);
+                        json!({"theme":value})
+                    }
+                    Err(e) => json!({"error":format!("{e:#}")}),
+                };
+                let id = req["id"].as_u64().unwrap_or(0);
                 let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
             }
             Event::UserEvent(Ui::Request(req)) if cancels(&req) => {
