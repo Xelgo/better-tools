@@ -173,8 +173,9 @@ window.projects = (() => {
     const names = new Set(own.map((n) => n.label.toLowerCase()));
     return [...own, ...inherited.filter((n) => !names.has(n.label.toLowerCase()))];
   }
-  async function post(body, route = "workspace") {
+  async function post(body, route = "workspace", signal) {
     const r = await fetch("/api/" + route, {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify({ revision: data.revision, ...body }),

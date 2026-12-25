@@ -232,6 +232,7 @@
             <button id="find" title="Найти (Ctrl+F)" data-icon="search"></button>
           </div>
           <div id="work">
+            <div id="blame" hidden></div>
             <div id="editor"></div>
             <div id="rights" hidden></div>
             <div id="exchange" hidden></div>
@@ -773,6 +774,7 @@
         <i data-icon="logs"></i>Журнал
       </button>
       <span id="status" role="status">Локальная выгрузка</span>
+      <span id="blameStatus" hidden></span>
       <div class="fill"></div>
       <button id="bslStatus" aria-haspopup="dialog" hidden></button><span id="position"></span><span id="language"></span><span>UTF-8</span>
     </footer>
@@ -1252,6 +1254,7 @@
     <script src="subscriptions.js"></script>
     <script src="codeHistory.js"></script>
     <script src="folding.js"></script>
+    <script src="gitBlame.js"></script>
     <script src="editor.js"></script>
     <script src="serverCalls.js"></script>
     <script src="problemRules.js"></script>

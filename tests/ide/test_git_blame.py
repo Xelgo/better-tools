@@ -1,0 +1,181 @@
+"""Real Git history, editor drafts and cancellation of obsolete annotations."""
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from test_git_window import SNAPSHOT
+from test_module_panel import Browser, COMMON, MANAGER, ROOT, expect, open_module, write
+from clean_dump import dump
+
+sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+import git_workspace
+from metadata import Dump
+from projects import Workspace
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", root, "-c", "user.name=Автор & код",
+                                    "-c", "user.email=editor@invalid", *args]).decode().strip()
+
+
+def commit(root, subject):
+    git(root, "add", ".", ":(exclude).metadata", ":(exclude).BetterTools")
+    git(root, "commit", "-qm", subject)
+    return git(root, "rev-parse", "HEAD")
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        area = base / "workspace"
+        area.mkdir()
+        self.root = dump(base / "repo" / "src")
+        self.file = self.root / COMMON
+        self.file.write_bytes("// один\r\n// два\r\n// три\r\n".encode("utf-8-sig"))
+        self.workspace = Workspace(Dump(area), base / "profile/workspaces/test.json")
+        self.addCleanup(self.workspace.close)
+        self.workspace.change(dict(op="project", revision=0, path=str(self.root)))
+        git(self.root.parent, "init", "-q")
+        git(self.root, "config", "core.autocrlf", "false")
+        self.first = commit(self.root, "Начало")
+
+    def blame(self, path=COMMON, **options):
+        return git_workspace.execute(self.workspace, dict(op="blame", project="main", path=path, **options))
+
+    def test_nested_project_rename_draft_and_ignore(self):
+        path = "Переименован.bsl"
+        self.file.rename(self.root / path)
+        commit(self.root, "Переименование")
+        text = "// один\n// два!\n// три\n"
+        (self.root / path).write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
+        second = commit(self.root, "Правка")
+        rows = self.blame(path, text=text.replace("два!", "два!\n// новое"))["ranges"]
+        self.assertEqual(sorted(rows), [[1, 1, self.first], [2, 1, second], [3, 1, ""], [4, 1, self.first]])
+        (self.root.parent / ".git-blame-ignore-revs").write_text(second + "\n", encoding="ascii")
+        git(self.root, "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
+        self.assertEqual(set(self.blame(path, text=text)["commits"]), {self.first})
+        self.assertFalse((self.root / ".metadata").exists())
+
+    def test_cancel_running_command(self):
+        with patch("git_workspace.subprocess.Popen") as popen:
+            child = popen.return_value.__enter__.return_value
+            child.communicate.side_effect = subprocess.TimeoutExpired("git", 0.2)
+            child.poll.return_value = None
+            with self.assertRaises(InterruptedError):
+                git_workspace.run(self.root, ["blame"], cancelled=iter([False, True]).__next__)
+            child.kill.assert_called_once()
+
+    def test_unavailable(self):
+        write(self.root, "new.bsl", "// ещё нет")
+        for path in ("new.bsl", "../bad.bsl", ".BetterTools/data.bsl", "other.txt"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.blame(path, text="")
+        for raw in (b"\0", b"x" * (git_workspace.LIMIT + 1)):
+            self.file.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                self.blame(text="")
+        self.file.write_bytes(b"// ok")
+        with patch("git_workspace.subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(ValueError):
+            self.blame(text="")
+        (self.root.parent / ".git/shallow").write_text(self.first + "\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "истори"):
+            self.blame(text="// ok")
+
+
+class Annotations(Browser):
+    def setUp(self):
+        super().setUp()
+        git(self.root, "init", "-q")
+        self.first = commit(self.root, "Начало\n\nОписание <b>правки</b>")
+        self.text = (self.root / COMMON).read_text("utf-8-sig").replace("// Служебные методы примера.", "// Заголовок")
+        write(self.root, COMMON, self.text)
+        commit(self.root, "Заголовок")
+
+    def test_blocks_hover_and_panel(self):
+        with self.session() as page:
+            page.route("**/api/git", lambda route: route.fulfill(json=SNAPSHOT)
+                       if route.request.post_data_json["op"] == "status" else route.continue_())
+            open_module(page, COMMON)
+            page.locator("#editor .view-line").first.click(button="right")
+            page.get_by_text("Кто менял строки", exact=True).click()
+            gutter = page.locator("#blame")
+            row = gutter.locator('[data-line="2"]')
+            expect(row).to_contain_text("Автор & код")
+            expect(gutter.locator('[data-line="3"]')).to_have_text("")
+            expect(gutter).not_to_contain_text("@")
+            page.evaluate("jumpLine(3)")
+            expect(page.locator("#blameStatus")).to_contain_text("Начало")
+            for theme, width in (("light", 1500), ("dark", 850)):
+                page.emulate_media(color_scheme=theme)
+                page.set_viewport_size(dict(width=width, height=720))
+                page.wait_for_function("""() => $('blame').getBoundingClientRect().right <=
+                    $('editor').getBoundingClientRect().left + 1 && editor.getLayoutInfo().contentWidth > 0""")
+                row.hover()
+                tip = page.locator("#blameTip")
+                for part in (self.first, "editor@invalid", "Описание <b>правки</b>"):
+                    expect(tip).to_contain_text(part)
+                expect(tip.locator("b")).to_have_count(0)
+            page.evaluate("navigator.clipboard.writeText = async text => { window.copied = text; }")
+            tip.get_by_text("Скопировать хеш").click()
+            self.assertEqual(page.evaluate("window.copied"), self.first)
+            row.hover()
+            tip.get_by_text("Открыть коммит").click()
+            expect(page.locator("#gitPatch")).to_contain_text(self.first)
+            expect(gutter).to_be_hidden()
+
+    def test_draft_save_commit_checkout_and_switch(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate('editor.getAction("one-c.blame").run()')
+            status = page.locator("#blameStatus")
+            page.evaluate("jumpLine(1)")
+            expect(status).to_contain_text("Заголовок")
+            page.evaluate('editor.executeEdits("", [{range:new monaco.Range(2,1,2,1),text:"// вставка\\n"}])')
+            page.evaluate("jumpLine(2)")
+            expect(status).to_have_text("Не зафиксировано")
+            expect(page.locator('#blame [data-line="3"]')).to_contain_text("Автор")
+            with page.expect_request(lambda r: r.url.endswith("/api/git") and r.post_data_json["op"] == "blame"):
+                page.click("#save")
+            page.wait_for_function("!active.dirty")
+            commit(self.root, "Вставка")
+            expect(status).to_contain_text("Вставка", timeout=12000)
+            self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 2)
+            git(self.root, "checkout", "-q", self.first)
+            page.click("#reload")
+            page.wait_for_function("editor.getModel().getLineContent(1).startsWith('// Служебные')")
+            page.evaluate("jumpLine(1)")
+            expect(status).to_contain_text("Начало", timeout=12000)
+            open_module(page, MANAGER)
+            expect(page.locator("#blame")).to_be_hidden()
+            open_module(page, COMMON)
+            expect(status).to_contain_text("Начало")
+            page.evaluate('editor.getAction("one-c.blame").run()')
+            expect(page.locator("#blame")).to_be_hidden()
+            expect(status).to_be_hidden()
+
+    def test_cancel_when_leaving(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                const post = projects.post;
+                window.reads = [];
+                projects.post = (body, route, signal) => {
+                    if (body.op !== "blame") return post(body, route, signal);
+                    reads.push(signal);
+                    return new Promise((resolve, reject) => signal.onabort = () => reject(signal.reason));
+                };
+            }""")
+            open_module(page, COMMON)
+            self.assertEqual(page.evaluate("reads.length"), 0)
+            page.evaluate('void editor.getAction("one-c.blame").run()')
+            page.wait_for_function("reads.length === 1")
+            open_module(page, MANAGER)
+            self.assertTrue(page.evaluate("reads[0].aborted"))
+            open_module(page, COMMON)
+            page.wait_for_function("reads.length === 2")
+            page.evaluate('closeOwners([ownerTab(active)])')
+            self.assertTrue(page.evaluate("reads[1].aborted"))

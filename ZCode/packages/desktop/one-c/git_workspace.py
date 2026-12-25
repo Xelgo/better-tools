@@ -7,20 +7,45 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from time import monotonic
 
 from git_connection import RULES, connect, project_folder
 from git_publish import create_github, creation_offer
 from source_git import repository_address
+from sources import encode_text
 from storage import is_service_path, process_env, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare",
+        "blame", "blameHead"}
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
+def cancellable(args, data, cancelled, **options):
+    if cancelled():
+        raise InterruptedError
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          **options) as process:
+        deadline = monotonic() + 120
+        try:
+            while True:
+                try:
+                    out, err = process.communicate(data, timeout=0.2)
+                    return subprocess.CompletedProcess(args, process.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    data = None
+                    if cancelled():
+                        raise InterruptedError from None
+                    if monotonic() >= deadline:
+                        raise
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, cancelled=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
     index = int(env.get("GIT_CONFIG_COUNT", 0))
@@ -35,8 +60,13 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
     else:
         args = ["git", "--no-pager", "--literal-pathspecs", *args]
     try:
-        result = subprocess.run(args, cwd=root, input=data or b"", capture_output=True, timeout=120,
-                                env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        options = dict(cwd=root, env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if cancelled:
+            result = cancellable(args, data or b"", cancelled, **options)
+        else:
+            result = subprocess.run(args, input=data or b"", capture_output=True, timeout=120, **options)
+    except InterruptedError:
+        raise
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
     if result.returncode and not (diff and result.returncode == 1):
@@ -162,8 +192,58 @@ def push_head(git, body):
     return {}
 
 
+def blame(git, file, path, body, cancelled):
+    def read(*args, **options):
+        try:
+            return git("--no-optional-locks", *args, cancelled=cancelled, **options)
+        except ValueError:
+            raise ValueError("Не удалось прочитать историю файла в Git.") from None
+
+    if file.suffix.lower() not in (".bsl", ".xml") or not file.is_file():
+        raise ValueError("Нет истории файла в Git.")
+    stat = file.stat()
+    shallow, head = read("rev-parse", "--is-shallow-repository", "HEAD").splitlines()
+    if shallow != "false":
+        raise ValueError("Нужна полная история Git.")
+    stamp = f"{head}:{stat.st_mtime_ns}:{stat.st_size}"
+    if body["op"] == "blameHead":
+        return dict(stamp=stamp)
+
+    text = body.get("text")
+    if not isinstance(text, str) or len(text) > LIMIT or stat.st_size > LIMIT or text.count("\n") > 100000:
+        raise ValueError("Файл слишком большой для просмотра истории строк.")
+    with file.open("rb") as stream:
+        raw = stream.read(LIMIT + 1)
+    if b"\0" in raw or "\0" in text or len(raw) > LIMIT:
+        raise ValueError("История доступна только для текстовых файлов до 8 МБ.")
+    data = encode_text(raw, text)
+    if len(data) > LIMIT:
+        raise ValueError("Файл больше 8 МБ.")
+    read("cat-file", "-e", "HEAD:./" + path)
+    # Incremental output contains ranges in arbitrary order and no source text.
+    result = read("blame", "--incremental", "--no-textconv", "--contents", "-", "--", path, data=data)
+    ranges, commits = [], {}
+    for match in re.finditer(r"^([0-9a-f]{40,64}) \d+ (\d+) (\d+)$", result, re.M):
+        sha, start, count = match.groups()
+        if sha.strip("0"):
+            commits[sha] = None
+        else:
+            sha = ""
+        ranges.append([int(start), int(count), sha])
+    if commits:
+        # One batch, including the full body of each message, even for a long history.
+        details = read("log", "--no-walk=unsorted", "--no-show-signature", "--no-notes", "-z",
+                       "--format=%H%x00%aN%x00%aE%x00%at%x00%B", "--stdin",
+                       data="\n".join(commits).encode("ascii"))
+        fields = details.removesuffix("\0").split("\0")
+        for i in range(0, len(fields), 5):
+            sha, name, email, date, message = fields[i:i + 5]
+            commits[sha] = dict(name=name, email=email, time=int(date), message=message.rstrip())
+    return dict(stamp=stamp, ranges=ranges, commits=commits)
+
+
 @workspace_method
-def execute(workspace, body):
+def execute(workspace, body, *, cancelled=None):
     if body.get("revision", workspace.state["revision"]) != workspace.state["revision"]:
         raise ValueError("Состав проектов изменился. Обновите рабочую область.")
     project = workspace.require(workspace.state["projects"], body["project"])
@@ -194,6 +274,9 @@ def execute(workspace, body):
     def revision(ref):
         return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
 
+    if op in ("blame", "blameHead"):
+        path = scoped_file(body.get("path"), literal=True)
+        return blame(git, root / path, path, body, cancelled)
     if op == "connect":
         return connect(workspace, project, body, run)
     if op == "pushInfo":
