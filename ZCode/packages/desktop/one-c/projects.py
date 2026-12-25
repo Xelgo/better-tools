@@ -472,8 +472,11 @@ class Workspace:
                     except (OSError, ValueError, ET.ParseError):
                         # An offline dependency must not prevent analysis of the remaining roots.
                         continue
+                owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]), {})
                 self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies),
-                                                       install=self.analyzer, events=self.events)
+                                                       install=self.analyzer, events=self.events,
+                                                       configuration=project["kind"] == "configuration",
+                                                       platform_version=project.get("version") or owner.get("version", ""))
             return self.languages[dump]
 
     def release_indexer(self, dump):

@@ -7,6 +7,7 @@ Files with "on" in the control folder change the answers.
 """
 
 import json
+import os
 import sys
 import threading
 import time
@@ -103,7 +104,7 @@ while True:
     if method == "initialize":
         if enabled("crash"):
             break
-        log(method=method, root=params["rootUri"])
+        log(method=method, root=params["rootUri"], help=os.environ.get("BSL_PLATFORM_HELP_CACHE_DIR"))
         send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities={}))
     elif method == "initialized":
         threading.Thread(target=loaded, daemon=True).start()

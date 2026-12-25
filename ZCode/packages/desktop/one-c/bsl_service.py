@@ -4,11 +4,12 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import runtime, in_workspace, temporary_directory, process_env, workspace_service_dirs
+from storage import runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
 from reader_core import core
 import threading
 import tomllib
@@ -17,10 +18,22 @@ import weakref
 from contextlib import suppress
 
 EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
+# The files that the analyzer reads itself, the first one found wins.
+SETTINGS = ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.json")
+# Report undeclared names in projects without their own settings (#38).
+UNRESOLVED_NAME = False
+# What the pinned release knows without the help of an installed platform.
+BUILTIN_PLATFORM = "8.3.27.2214"
 
 
 def command(executable):
     return [str(executable), "lsp", "--mode", "stdio"]
+
+
+def help_cache():
+    # bslHost.ts gives the analyzer the same folder.
+    temp = temp_parent()
+    return temp and temp.with_name("platform-help")
 
 
 def analyzer_environment():
@@ -30,6 +43,8 @@ def analyzer_environment():
     env.setdefault('BSL_VFS_READERS', '2')
     env.setdefault('BSL_LSP_WORKERS', workers)
     env.setdefault('RAYON_NUM_THREADS', workers)
+    if cache := help_cache():
+        env['BSL_PLATFORM_HELP_CACHE_DIR'] = str(cache)
     return env
 
 
@@ -95,7 +110,8 @@ def search_code(dump, query, case_sensitive, limit):
 
 
 class LanguageServer:
-    def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None):
+    def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None,
+                 configuration=False, platform_version=""):
         self.install = install or AnalyzerInstall(runtime(dump.root), analyzer_host is not None)
         self.events = events
         self.reason = ""
@@ -105,6 +121,10 @@ class LanguageServer:
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
         self.base_dump = dependencies[0].base_dump if dependencies else getattr(dump, "base_dump", None)
+        self.configuration = configuration
+        # The analyzer would read a short version such as 8.3 as 8.3.0.
+        self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
+        self.platform = None
         self.external_root = None
         self.analysis_dir = None
         self.loaded = threading.Event()
@@ -177,6 +197,24 @@ class LanguageServer:
                 shutil.copyfile(source / rel, destination)
         return target
 
+    def _own_settings(self):
+        return next((f for name in SETTINGS if (f := self.dump.source_root / name).is_file()), None)
+
+    def _platform_data(self):
+        """Whose platform data the analyzer has read at its start, None if that is not known."""
+        own, cache = self._own_settings(), help_cache()
+        if (not cache or self.version != VERSION or os.environ.get("BSL_PLATFORM_HELP_CORPUS")
+                or own and re.search("platform_?help|extends", own.read_text("utf-8", "replace"), re.I)):
+            return None
+        # By default the analyzer uses this copy of the installed help or, without one, its own data.
+        slot = cache / "auto"
+        try:
+            package = slot / (slot / "current").read_text("utf-8").strip()
+            version = json.loads((package / "manifest.json").read_bytes()).get("platform_version")
+            return dict(version=version, source="installed")
+        except (OSError, ValueError):
+            return dict(version=BUILTIN_PLATFORM, source="builtin")
+
     def _analysis_root(self):
         folder = self.dump.source_root
         if not folder.is_dir() or folder.resolve() != folder:
@@ -192,7 +230,10 @@ class LanguageServer:
             if path.is_relative_to(base) or path.is_relative_to(folder)
             or any(path.is_relative_to(d.source_root) for d in self.dependencies)
         ]
-        if self.base_dump is None and not excluded:
+        # Without a main configuration the analyzer needs the folder itself as its root.
+        tuned = ((self.configuration or self.base_dump is not None) and not self._own_settings()
+                 and (UNRESOLVED_NAME or self.platform_version))
+        if self.base_dump is None and not excluded and not tuned:
             return folder
 
         self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
@@ -212,6 +253,12 @@ class LanguageServer:
 
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
+        if tuned:
+            if self.platform_version:
+                settings += f'min_platform_version = "{self.platform_version}"\n'
+            if self.base_dump is None and folder.drive.lower() == root.drive.lower():
+                # The analyzer skips these folders itself only in its own root.
+                excluded += [folder / name for name in (".git", "build", ".vscode")]
         settings += f"[source]\nroot = {quoted(base)}\n"
         if self.base_dump is not None:
             # Never import another project's own edges. Each process receives
@@ -243,6 +290,8 @@ class LanguageServer:
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
             settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
+        if tuned:
+            settings += f"[diagnostics.parameters]\nUnresolvedName = {str(UNRESOLVED_NAME).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
         return root
 
@@ -281,6 +330,7 @@ class LanguageServer:
                 workspaceFolders=[dict(uri=uri, name=folder.name)],
                 clientInfo=dict(name='better tools',version='1'), capabilities=capabilities), 180)
             self.version = (reply.get('serverInfo') or {}).get('version', '')
+            self.platform = self._platform_data()
             self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
             self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
             self._send(method='initialized',params={})
@@ -507,7 +557,8 @@ class LanguageServer:
             self.versions[uri] = version, None
         self._sync(uri, text)
         try:
-            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest())
+            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(),
+                        platform=self.platform)
         finally:
             if not version:
                 self._close_document(uri)
