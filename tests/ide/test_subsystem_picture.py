@@ -177,22 +177,27 @@ class SubsystemPicture(unittest.TestCase):
 
     def test_adopted_outside_workspace(self):
         ext = self.root.parent / "Расширение"
-        write(ext, "Configuration.xml", descriptor("Configuration", "Дополнение", "<Subsystem>Продажи</Subsystem>",
+        write(ext, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<Subsystem>Продажи</Subsystem><CommonPicture>Склад</CommonPicture>",
               "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
         base = (self.root / ROOT).read_bytes()
         link = xml(base)[0].get("uuid")
         write(ext, ROOT, descriptor("Subsystem", "Продажи", properties=(
               f"<ExtendedConfigurationObject>{link}</ExtendedConfigurationObject><Content/>")).replace(
               "<Name>", "<ObjectBelonging>Adopted</ObjectBelonging><Name>"))
+        write(ext, "CommonPictures/Склад.xml", descriptor("CommonPicture", "Склад").replace(
+              "<Name>", "<ObjectBelonging>Adopted</ObjectBelonging><Name>"))
         project = self.api("workspace", dict(op="project", kind="extension", owner="main", path=str(ext),
                                               revision=self.workspace.state["revision"]))["projects"][-1]
         page = self.open(project["prefix"] + ROOT)
         page.locator("#objectPage .pictureRef input").click()
-        page.locator('.picturePicker button[title="CommonPicture.Доставка"]').click()
+        # 1C replaces a reference to a picture that is not in the extension with 0.
+        expect(page.locator('.picturePicker button[title^="CommonPicture."]')).to_have_count(1)
+        page.locator('.picturePicker button[title="CommonPicture.Склад"]').click()
         page.click("#save")
         page.wait_for_function("!active.dirty && !active.saving")
         props = xml(ext / ROOT).find("Subsystem/Properties")
         self.assertEqual([p.tag for p in props][-2:], ["Picture", "Content"])
-        self.assertEqual(props.findtext("Picture/Ref"), PICTURE)
+        self.assertEqual(props.findtext("Picture/Ref"), "CommonPicture.Склад")
         self.assertEqual(props.findtext("Picture/LoadTransparent"), "false")
         self.assertEqual((self.root / ROOT).read_bytes(), base)

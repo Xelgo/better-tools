@@ -312,7 +312,9 @@ window.pictureEditor = (() => {
     dialog.showModal();
     search.focus();
 
-    const common = projects.group("CommonPicture", t.n);
+    // 1С теряет ссылку расширения на картинку основной конфигурации, которой нет в расширении.
+    const project = projects.forPath(t.n.path);
+    const common = projects.objects("CommonPicture", project);
     const options = [];
     function group(title, kind, items) {
       const section = objectGroup(list, title);
@@ -350,17 +352,15 @@ window.pictureEditor = (() => {
       } else if (e.key === "Enter") options.find(option => !option.hidden)?.click();
     };
     search.oninput();
-    for (const project of new Set(common.map(n => projects.forPath(n.path)))) {
-      api("picture-synonyms", project.cfg.path).then(data => {
-        if (!dialog.open) return;
-        common.forEach((n, i) => {
-          const title = data[options[i].title];
-          if (title && projects.forPath(n.path) === project)
-            options[i].insertAdjacentHTML("beforeend", "<small>" + esc(title) + "</small>");
-        });
-        if (search.value) search.oninput();
-      }).catch(() => { search.placeholder = "Поиск по имени"; });
-    }
+    if (!common.length) return;
+    api("picture-synonyms", project.cfg.path).then(data => {
+      if (!dialog.open) return;
+      common.forEach((n, i) => {
+        const title = data[options[i].title];
+        if (title) options[i].insertAdjacentHTML("beforeend", "<small>" + esc(title) + "</small>");
+      });
+      if (search.value) search.oninput();
+    }).catch(() => { search.placeholder = "Поиск по имени"; });
   }
 
   return { render, history, availability, reference };
