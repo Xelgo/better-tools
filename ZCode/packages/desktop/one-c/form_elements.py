@@ -270,6 +270,30 @@ def update_attribute(raw, spec, remove, support, mode):
     return raw, new_name
 
 
+def drop_lost_fields(raw, table, name, available):
+    """1C refuses a form whose lists keep fields of an earlier type, so they go with the change of the type."""
+    known = {p.casefold() for key, info in available.items() for p in (key, info.get("alias", key))}
+    prefix = (f"{table}.{name}." if table else name + ".").casefold()
+    root = xml(raw)
+    ids = {root: "0"}
+    for parent in root.iter():
+        ids.update((child, f"{ids[parent]}.{i}") for i, child in enumerate(parent))
+    cuts = set()
+    for attr in root.findall("Attributes/Attribute"):
+        if attr.get("name") != (table or name):
+            continue
+        for box in attr.findall("Save") + attr.findall("UseAlways"):
+            lost = [field for field in box.findall("Field")
+                    if (path := (field.text or "").strip().casefold()).startswith(prefix) and path not in known]
+            # A list without fields leaves no element, as the Designer writes it.
+            if lost:
+                cuts.update(ids[x] for x in ([box] if len(lost) == len(box) else lost))
+    if cuts:
+        for start, end in sorted(_spans(raw, cuts, whole=True).values(), reverse=True):
+            raw = raw[:len(raw[:start].rstrip())] + raw[end:]
+    return raw
+
+
 def attribute_step(raw, spec, cfg, editing, support, mode):
     if not isinstance(spec, dict) or not ("types" in spec or "type" in spec):
         raise ValueError("Выберите тип реквизита формы")
@@ -365,6 +389,8 @@ def project(dump, rel, raw, structure, draft, support, mode):
             editing = "attributeType" in step
             raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode)
             available = paths(dump, rel, raw, draft)
+            if editing:
+                raw = drop_lost_fields(raw, step["attributeType"].get("table"), name, available)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)

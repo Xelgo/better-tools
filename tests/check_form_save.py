@@ -105,7 +105,8 @@ def open_form(page, url, data):
 
 def outside_type(raw, name):
     """The file without the type of one attribute or column, whose layout the type dialog chooses."""
-    start = raw.index(b"<Type>", raw.index(f'name="{name}" id='.encode()))
+    # The new type may declare a namespace in its opening tag.
+    start = raw.index(b"<Type", raw.index(f'name="{name}" id='.encode()))
     return raw[:start] + raw[raw.index(b"</Type>", start):]
 
 
