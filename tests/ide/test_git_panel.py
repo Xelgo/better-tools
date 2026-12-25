@@ -5,7 +5,7 @@ import os
 import subprocess
 import unittest
 
-from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, expect, write
+from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, expect, open_module, write
 
 
 class GitPanel(Tree):
@@ -180,6 +180,71 @@ class GitPanel(Tree):
             self.item(page, "ОбщегоНазначения").click()
             expect(page.locator("#gitPairSides")).to_contain_text("рабочая копия")
             expect(page.locator("#gitPairEditor .editor").last).to_contain_text("Ещё не в коммите")
+
+    def test_restore_and_undo(self):
+        self.commit("Начало")
+        file = self.root / COMMON
+        first = file.read_bytes()
+        self.commit("Правка", COMMON, "// Правка")
+        changed = file.read_bytes()
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.click("#perspective button[value=git]")
+            self.choose(page, "Начало")
+            question = page.locator("#gitRestoreText")
+
+            def ask():
+                page.locator("#gitComposition .gitItem").filter(has_text="Общие модули").wait_for()
+                row = page.locator("#gitComposition .gitItem").filter(has_text="ОбщегоНазначения")
+                row.scroll_into_view_if_needed()
+                row.hover()
+                row.locator("[data-restore]").click()
+                expect(question).to_contain_text('Восстановить "Общий модуль ОбщегоНазначения"')
+                expect(question).to_contain_text("заменить 1")
+
+            ask()
+            expect(page.locator("#gitRestoreFile option")).to_have_text(["Заменить: модуль"])
+            sides = page.locator("#gitPairEditor .editor")
+            expect(sides.first).to_contain_text("Правка")
+            expect(sides.last).to_contain_text("Служебные методы")
+            page.click("#gitRestoreCancel")
+            self.assertEqual(file.read_bytes(), changed)
+            # The draft of an open tab is not lost under the restored file.
+            page.evaluate("""active.model.pushEditOperations([], [
+                { range: active.model.getFullModelRange(), text: "// Черновик" }], () => null)""")
+            page.wait_for_function("active.dirty")
+            ask()
+            page.click("#gitRestoreApply")
+            expect(page.locator("#status")).to_contain_text("Сначала сохраните")
+            self.assertEqual(file.read_bytes(), changed)
+            page.evaluate("active.model.undo()")
+            page.wait_for_function("!active.dirty")
+            page.click("#gitRestoreApply")
+            expect(question).to_contain_text("Восстановлено")
+            self.assertEqual(file.read_bytes(), first)
+            page.wait_for_function("active.model.getValue().includes('Служебные методы')")
+            page.click("#gitRestoreUndo")
+            expect(question).to_have_text("Прежние файлы возвращены.")
+            self.assertEqual(file.read_bytes(), changed)
+            expect(page.locator("#gitRestoreUndo")).to_be_hidden()
+
+    def test_deleted_object_from_its_history(self):
+        self.commit("Начало")
+        text = (self.root / "Configuration.xml").read_text("utf-8-sig")
+        (self.root / f"Catalogs/{CATALOG}.xml").unlink()
+        write(self.root, "Configuration.xml", text.replace(f"<Catalog>{CATALOG}</Catalog>", ""))
+        self.commit("Удаление")
+        with self.panel() as page:
+            page.evaluate("path => gitTools.showHistory('main', path)", f"Catalogs/{CATALOG}.xml")
+            expect(self.subjects(page)).to_have_text(["Удаление", "Начало"])
+            # The deleting commit has no object, the version comes from its parent.
+            self.choose(page, "Удаление")
+            page.click('#gitCommitInfo [data-restore="filter"]')
+            expect(page.locator("#gitRestoreFile option")).to_contain_text(["Добавить: описание", "строка в составе"])
+            page.click("#gitRestoreApply")
+            expect(page.locator("#gitRestoreText")).to_contain_text("Восстановлено")
+            self.assertIn(f"<Catalog>{CATALOG}</Catalog>", (self.root / "Configuration.xml").read_text("utf-8-sig"))
+            self.assertTrue((self.root / f"Catalogs/{CATALOG}.xml").is_file())
 
     def test_changes_made_outside(self):
         with self.panel() as page:

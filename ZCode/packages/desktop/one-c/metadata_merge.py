@@ -978,14 +978,14 @@ def validate_structure(root, writes):
                 raise ValueError(f"Остались файлы объекта · {path.name} · {left.relative_to(root).as_posix()}")
 
 
-def commit(writes, token, activity=None, update_identities=None, identities=None):
+def commit(writes, token, activity=None, update_identities=None, identities=None, source=None):
     completed = []
     try:
         for path, (old, new) in writes.items():
             if activity:
                 activity.control.check()
             if old is not None:
-                root = next(p for p in path.parents if (p / CONFIG).is_file())
+                root = source or next(p for p in path.parents if (p / CONFIG).is_file())
                 remember_source(root, path, old)
                 backup = project_data(root) / "merge" / token / path.relative_to(root)
                 atomic_write(backup, old)
