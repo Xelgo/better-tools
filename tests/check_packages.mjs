@@ -195,7 +195,7 @@ async function main() {
   signature(starter);
   assert.deepEqual(readdirSync(starterFolder, { recursive: true }).filter((name) => /\.pyw?$/.test(name)), []);
 
-  // Without an IDE the starter opens "Версии" by itself. The line about Python comes a little later.
+  // Without an IDE the starter opens its settings by itself. The line about Python comes a little later.
   const area = join(base, "Область");
   mkdirSync(area);
   const versions = start(starter, [area]);
