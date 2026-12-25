@@ -887,7 +887,7 @@ footer:has(.error) {
 .paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 1 0}
 .paper .horizontal>.vertical:has(>.calendar) {flex:none}
 .paper .horizontal>.field {flex:0 1 auto}
-.paper .horizontal:not(.stackGroup)>* {flex:0 0 var(--allocated-width,auto)!important}
+.paper .horizontal:not(.stackGroup)>* {flex:0 0 auto}
 .paper .horizontal .vertical>:is(.caption,.options):not(.growAcross) {align-self:flex-start}
 .paper .fixed-size>.input {min-width:21px}
 .paper .boundedField>.input {flex:0 1 auto;width:var(--input-limit)}

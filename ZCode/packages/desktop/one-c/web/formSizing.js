@@ -308,13 +308,17 @@ window.formSizing = (() => {
       return { el, fixed: el.firstElementChild.firstElementChild.offsetWidth };
     if (!el.matches(".vertical,.horizontal,.framed,.pages,.sheet"))
       return { el, fixed: el.getBoundingClientRect().width };
-    const style = getComputedStyle(el);
     const parts = [];
     for (const child of el.children)
       if (!child.matches(".legend,.pagebar,[hidden]")) parts.push(measureNode(child, sizes));
-    const frame = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
-      .reduce((sum, side) => sum + parseFloat(side), el.classList.contains("sideTabs") ? el.firstElementChild.offsetWidth : 0);
-    const gaps = Math.max(0, parts.length - 1) * (parseFloat(style.columnGap) || 0);
+    let frame = 0;
+    if (el.matches(".sheet,.tinted,.indentSection,.sideTabs") || el.parentElement.classList.contains("strongGroup")) {
+      const style = getComputedStyle(el);
+      frame = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+        .reduce((sum, side) => sum + parseFloat(side), el.classList.contains("sideTabs") ? el.firstElementChild.offsetWidth : 0);
+    }
+    const gap = el.style.columnGap ? parseFloat(el.style.columnGap) : sizes.horizontalGap;
+    const gaps = Math.max(0, parts.length - 1) * gap;
     const node = { el, frame, gaps, parts, row: el.classList.contains("horizontal") };
     // Decide from the inside out, against 3/4 of a 1920 px screen, independently of the preview.
     if (node.row && el.classList.contains("canWrap") && widthAt(node, 1) > 1440) node.row = false;
@@ -326,14 +330,18 @@ window.formSizing = (() => {
     const { el, parts, row, frame, gaps } = node;
     room = (node.width || room) - frame;
     if (!row) {
-      if (el.classList.contains("horizontal")) el.classList.add("stackGroup");
+      if (el.classList.contains("horizontal")) {
+        el.classList.add("stackGroup");
+        for (const part of parts) part.el.style.flexBasis = "";
+      }
       for (const part of parts) allocate(part, room);
       return;
     }
     const available = room - gaps;
     let low = 0, high = Math.max(1, available);
     const total = factor => parts.reduce((sum, part) => sum + widthAt(part, factor), 0);
-    if (total(high) <= available) low = high;
+    const fits = total(high) <= available;
+    if (fits) low = high;
     else {
       while (high - low > 0.00001) {
         const mid = (low + high) / 2;
@@ -345,7 +353,9 @@ window.formSizing = (() => {
     const extra = stretch.length ? Math.max(0, available - total(low)) / stretch.length : 0;
     for (const part of parts) {
       const size = widthAt(part, low) + (stretch.includes(part) ? extra : 0);
-      part.el.style.setProperty("--allocated-width", size + "px");
+      // The intrinsic width already includes the label and the field limit.
+      const basis = fits && !extra ? "" : size.toFixed(2) + "px";
+      if (part.el.style.flexBasis !== basis) part.el.style.flexBasis = basis;
       allocate(part, size);
     }
   }
