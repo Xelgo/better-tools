@@ -338,12 +338,12 @@ window.formSizing = (() => {
       return { el, fixed: 0, natural: width || sizes.unit * 40, least, limit: Infinity };
     }
     if (el.matches(".framed") && el.lastElementChild.hidden)
-      return { el, fixed: el.firstElementChild.firstElementChild.offsetWidth };
+      return { el, fixed: Math.ceil(el.firstElementChild.firstElementChild.getBoundingClientRect().width) };
     // A bar is as wide as its column, so count its commands.
     if (el.matches(":is(.vertical,.sheet)>.commandbar")) {
       const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
       const width = [...el.children].reduce((sum, child) => sum + child.getBoundingClientRect().width + gap, -gap);
-      return { el, fixed: Math.max(0, width) };
+      return { el, fixed: Math.max(0, Math.ceil(width)) };
     }
     if (!el.matches(".vertical,.horizontal,.framed,.pages,.sheet"))
       return { el, fixed: el.getBoundingClientRect().width };
@@ -352,14 +352,15 @@ window.formSizing = (() => {
       if (!child.matches(".legend,.pagebar,[hidden]")) parts.push(measureNode(child, sizes));
     if (el.matches(".framed")) {
       // The title can already be wrapped. Its widest measurement is the width of its text.
+      // Rounded up: without a part of a pixel the last word goes to the next line.
       const title = el.firstElementChild;
-      title.textWidth = Math.max(title.textWidth || 0, title.offsetWidth);
+      title.textWidth = Math.max(title.textWidth || 0, Math.ceil(title.getBoundingClientRect().width));
       parts.push({ el: title, fixed: title.textWidth });
     }
     const tabs = el.matches(".pages") && el.querySelector(":scope>.pagebar:not([hidden])");
     if (tabs && !el.matches(".sideTabs")) {
       const width = tabs.lastElementChild.getBoundingClientRect().right - tabs.firstElementChild.getBoundingClientRect().left;
-      parts.push({ el: tabs, fixed: width });
+      parts.push({ el: tabs, fixed: Math.ceil(width) });
     }
     let frame = 0;
     if (el.matches(".sheet,.tinted,.indentSection,.sideTabs") || el.parentElement.classList.contains("strongGroup")) {

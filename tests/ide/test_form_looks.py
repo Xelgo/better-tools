@@ -846,12 +846,15 @@ class Taxi(unittest.TestCase):
                 show(page, "Таблица", [across("Ряд", *(field(n, Width="20", HorizontalStretch="false", **bare) for n in "АБ"),
                                               table("Строки", field("В")))], room=467)
                 self.assertGreaterEqual(boxes(".grid")[0]["width"], 160)
-            title = "Основание для оплаты и условия договора"
+            titles = ("Основание для оплаты и условия договора", "Основание для оплаты и условия поставки",
+                      "Дополнительные сведения о покупателе", "Порядок расчётов с поставщиком товара",
+                      "Получатель груза и адрес его доставки", "Сведения о договоре и сроках оплаты")
             short = field("Дата", Width="8", HorizontalStretch="false", **bare)
             with self.subTest("Fields leave room for the title of a group"):
-                show(page, "Заголовок", [across("Ряд", group("А", short, title=title), group("Б", wide))], room=600)
-                fitted()
-                self.assertLess(boxes(".legend")[0]["height"], 25)
+                for title in titles:
+                    show(page, "Заголовок", [across("Ряд", group("А", short, title=title), group("Б", wide))], room=600)
+                    fitted()
+                    self.assertLess(boxes(".legend")[0]["height"], 25, title)
             with self.subTest("Fields leave room for the tabs"):
                 pages = [item("Page", n, short if n == "1" else group("Пусто" + n), title="Страница " + n) for n in "12345"]
                 show(page, "Закладки", [across("Ряд", item("Pages", "Страницы", *pages), wide)], room=600)
