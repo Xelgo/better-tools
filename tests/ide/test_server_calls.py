@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -269,6 +270,7 @@ class ServerCalls(Browser):
     def test_changes_on_the_disk(self):
         self.outside(True)
 
+    @unittest.skipIf(sys.platform == "win32", "Windows always has a watcher")
     def test_changes_on_the_disk_without_a_watcher(self):
         self.outside(False)
 
