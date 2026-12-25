@@ -58,6 +58,7 @@ class QueryParameterNotSet(unittest.TestCase):
                                            "Пока Выборка.Следующий() Цикл", "Сообщить(1);", "КонецЦикла;"),
             "region": method("#Область Чтение", CREATE, TEXT, SET, RUN, "#КонецОбласти"),
             "directive around the method": "#Если Сервер Тогда\n" + method(CREATE, TEXT, SET, RUN) + "\n#КонецЕсли",
+            "comment between the words": method("Запрос = Новый // запрос", "// по датам", "Запрос;", TEXT, SET, RUN),
             "property of the same name": method(CREATE, TEXT, SET, "Условие.Запрос = 1;", RUN),
         })
 
@@ -157,6 +158,23 @@ class QueryParameterNotSet(unittest.TestCase):
                 self.assertEqual(found, text.count("Новый Запрос"))
                 self.assertLess(seconds, 10)
 
+    def test_long_line(self):
+        """One line with 100 thousand parameters. Counting each column from its start takes minutes."""
+        text = method(f'Запрос = Новый Запрос("ВЫБРАТЬ {", ".join(f"&П{n}" for n in range(100000))}");', RUN)
+        started = time.monotonic()
+        items = module_rules.check(text)
+        seconds = time.monotonic() - started
+        print(f"one line: {len(text)} characters, {seconds:.2f} s")
+        self.assertEqual(len(items), 100000)
+        self.assertEqual(items[-1]["range"]["end"], dict(line=1, character=text.split("\n")[1].index('")')))
+        self.assertLess(seconds, 10)
+
+    def test_line_of_slashes(self):
+        """Such a comment must not be read in many ways."""
+        started = time.monotonic()
+        self.assertEqual(names(method("Новый " + "/" * 5000, "Структура;", *["Асинх " + "/" * 5000] * 10, "Ждать();")), [])
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_reads_only_methods_with_a_query(self):
         """A module of 40 thousand lines with one query in the middle."""
         plain = [method(*["А = Б + 1;"] * 18, name=f"Метод{n}") for n in range(2000)]
@@ -239,6 +257,7 @@ class AwaitOutsideAsync(unittest.TestCase):
         body = "Ждать Обещание;"
         for title, text in {
             "async": "Асинх " + method(body),
+            "comment after async": "Асинх // пауза\n// ещё\n" + method(body),
             "async function": f"&НаКлиенте\nАСИНХ Функция Ф()\n{body}\nКонецФункции",
             "English async": f"Async Procedure F()\n{body}\nEndProcedure",
             "body of the module": body,
