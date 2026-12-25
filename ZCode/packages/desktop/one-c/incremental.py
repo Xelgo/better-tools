@@ -64,6 +64,10 @@ def blank_xml(root, rel):
     return True
 
 
+def type_ids(item):
+    return [(node.text or "").strip().lower() for generated in item.iter("GeneratedType") for node in generated]
+
+
 @dataclass(frozen=True)
 class FullPlan:
     reason: str
@@ -83,6 +87,24 @@ class PartialPlan:
     unknown: set[str] = field(default_factory=set)
     # 1С не хранит ресурс без содержимого, поэтому у пустых загруженных файлов записи после загрузки может не быть.
     optional: set[str] = field(default_factory=set)
+    # UUID новых объектов и частей с полными именами, идентификаторы их типов и типов из всех прочитанных описаний.
+    identifiers: dict[str, str] = field(default_factory=dict)
+    new_types: dict[str, str] = field(default_factory=dict)
+    types: Counter = field(default_factory=Counter)
+    repeated: str = ""
+
+    def claim(self, item, name):
+        """Identifiers and types of a new object or part. A part copied by hand may keep those of the original."""
+        uid = item.get("uuid").lower()
+        tail = "." + ".".join(name.split(".")[1::2])
+        copied = uid in self.identifiers
+        self.identifiers[uid] = name
+        for generated in item.findall("InternalInfo/GeneratedType"):
+            copied |= not generated.get("name", tail).endswith(tail)
+            # У типа списка бывает идентификатор самого объекта, это не повтор.
+            self.new_types.update((value, name) for value in type_ids(generated) if value != uid)
+        if copied:
+            self.repeated = self.repeated or name
 
     def verify_added(self, result):
         for rel in sorted(self.new_modules - result.modules.keys()):
@@ -266,6 +288,7 @@ class VersionIndex:
         if name.split(".")[-2:] != [obj.tag, obj.findtext("Properties/Name", "")]:
             return False
         children = {}
+        parts = []
         nested = []
         pending = [(obj, name)]
         while pending:
@@ -287,6 +310,7 @@ class VersionIndex:
                     return False
                 full = prefix + "." + child.tag + "." + child_name
                 children[child_id] = full
+                parts.append((child, full))
                 pending.append((child, full))
         # Файл может лежать в проекте без регистрации, поэтому состав сверяется с базой.
         names, known = set(nested), self.linked.get(name, set())
@@ -297,6 +321,11 @@ class VersionIndex:
                 return False
             plan.unknown |= names - known
         previous = self.children.get(uid, {})
+        if plan is not None:
+            plan.types.update(type_ids(obj))
+            for item, full in parts:
+                if item.get("uuid").lower() not in previous:
+                    plan.claim(item, full)
         if children == previous:
             return True
         # 内嵌属性随所有者 XML 一起写入，无需单独上传或在成功后再次核对。
@@ -327,7 +356,25 @@ class VersionIndex:
         if obj.tag != kind or obj.findtext("Properties/Name") != expected:
             return False
         plan.added[uid] = name
+        plan.types.update(type_ids(obj))
+        pending = [(obj, name)]
+        while pending:
+            item, full = pending.pop()
+            plan.claim(item, full)
+            pending += [(child, f"{full}.{child.tag}.{child.findtext('Properties/Name', '')}")
+                        for child in item.findall("ChildObjects/*") if child.get("uuid")]
         return True
+
+    def repeated(self, plan):
+        """The new part whose identifier is taken. 1C refuses it in a full load, but lets it into the base in a partial one."""
+        if plan.repeated:
+            return plan.repeated
+        if copy := next((name for value, name in plan.new_types.items() if plan.types[value] > 1), None):
+            return copy
+        new = plan.identifiers.keys()
+        for known in (self.rows, *self.children.values()) if new else ():
+            if not known.keys().isdisjoint(new):
+                return plan.identifiers[min(known.keys() & new)]
 
     def new_objects(self, root, previous, added, plan, by_name):
         # 新对象需要同时提交配置中的注册项和对象文件，不能仅凭新增路径判定整库加载。
@@ -586,6 +633,8 @@ class VersionIndex:
                 return FullPlan("изменено имя, UUID или состав объекта " + rel)
             else:
                 return FullPlan("частичная загрузка не поддерживается для " + rel)
+        if copy := self.repeated(plan):
+            return FullPlan("повторяются идентификаторы · " + copy)
         if missing := plan.unknown - set(plan.added.values()):
             return FullPlan("файлы лежали в проекте до регистрации · " + min(missing))
         if early := self.unregistered(previous, plan):
