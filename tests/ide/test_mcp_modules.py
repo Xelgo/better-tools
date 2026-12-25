@@ -295,7 +295,7 @@ class McpModules(McpArea):
                 for name in ("Первый", "Второй"):
                     self.ask("write_module_source", project, modulePath=path, revision=self.revision(project, path),
                              source=method(name))
-                    page.wait_for_function("text => active.model.getValue() === text", arg=method(name), timeout=5000)
+                    page.wait_for_function("text => active.model.getValue(1) === text", arg=method(name), timeout=5000)
 
     def test_open_modules_follow_the_agent(self):
         self.follow()

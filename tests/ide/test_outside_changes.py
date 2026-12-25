@@ -69,7 +69,7 @@ class OutsideChanges(Browser):
     def setUp(self):
         super().setUp()
         documents(self.root)
-        write(self.root, COMMON, MODULE)
+        (self.root / COMMON).write_bytes(MODULE.encode("utf-8-sig"))
 
     @contextmanager
     def watched(self, native=True):
