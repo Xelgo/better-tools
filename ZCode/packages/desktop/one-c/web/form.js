@@ -548,15 +548,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       if (content) container.append(content);
     } else {
       formSizing.spacing(container, x, metrics);
-      alignChildren(container, x);
+      formSizing.alignChildren(container, x);
       container.append(...compose(x.children));
     }
-  }
-  function alignChildren(el, x) {
-    const align = x.ChildrenAlign || "Auto";
-    if (align === "None") el.classList.add("looseTitles");
-    if (align.startsWith("ItemsRight")) el.classList.add("fieldsRight");
-    if (align.endsWith("TitlesRight")) el.classList.add("titlesRight");
   }
   function group(x, kids) {
     if (x.Behavior === "PopUp") return popupGroup(x, kids);
@@ -569,7 +563,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     if (!items.length && !x.BackColor) return;
     const content = make(horizontal ? "horizontal" : "vertical");
     formSizing.spacing(content, x, metrics);
-    alignChildren(content, x);
+    formSizing.alignChildren(content, x);
     if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
     // 非联合组保留自己的选择和拖放节点，布局尺寸由父网格统一分配。
     if (x.United === "false" && !collapsible && !strong)
@@ -750,6 +744,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   }
   const alignFields = container => formSizing.alignFields(container, measure, metrics);
   const pane = make(modern ? "paper modern" : "paper");
+  pane.style.setProperty("--input-limit", metrics.fieldLimit + "px");
   if (modern) pane.dataset.look = look;
   if (metrics.compact) pane.classList.add("smallScale");
   paintColors(pane, root);

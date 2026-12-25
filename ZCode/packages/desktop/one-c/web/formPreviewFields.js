@@ -329,8 +329,7 @@ window.formPreviewFields = function formPreviewFields({
     if (open && !modern) buttons.push(make("chooser openRef", "⧉"));
     if (x.CreateButton === "true") buttons.push(make("chooser", "+"));
     if (!modern && x.SpinButton === "true") buttons.push(make("chooser spin", "▴\n▾"));
-    const buttonWidth = "calc(" + buttons.length + " * var(--chooser-width))";
-    el.style.setProperty("--buttons", buttonWidth);
+    if (buttons.length) el.style.setProperty("--buttons", "calc(" + buttons.length + " * var(--chooser-width))");
     const editor = modern && (open || x.SpinButton === "true") ? make("inputLine") : input;
     if (editor !== input) {
       editor.append(input);
@@ -370,7 +369,7 @@ window.formPreviewFields = function formPreviewFields({
       const least = Math.min(natural, sizes.leastField);
       el.fieldWidth = { natural, least, limit };
       el.classList.add(Number.isFinite(limit) ? "boundedField" : "wideField");
-      if (Number.isFinite(limit)) editor.style.setProperty("--input-limit", limit + "px");
+      if (Number.isFinite(limit) && limit !== sizes.fieldLimit) editor.style.setProperty("--input-limit", limit + "px");
       if (least !== sizes.leastField) el.style.setProperty("--input-min-width", least + "px");
     }
     const maxHeight = x.AutoMaxHeight === "false" && Number(x.MaxHeight);
@@ -401,7 +400,7 @@ window.formPreviewFields = function formPreviewFields({
       if (input.style.color) zero.style.color = "inherit";
       input.prepend(zero);
     }
-    input.append(...buttons);
+    if (buttons.length) input.append(...buttons);
     el.append(editor);
     return el;
   }

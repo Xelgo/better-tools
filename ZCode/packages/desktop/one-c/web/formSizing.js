@@ -159,6 +159,12 @@ window.formSizing = (() => {
       inheritTitles(x, modern, place);
     }
   }
+  function alignChildren(el, x) {
+    const align = x.ChildrenAlign || "Auto";
+    if (align === "None") el.classList.add("looseTitles");
+    if (align.startsWith("ItemsRight")) el.classList.add("fieldsRight");
+    if (align.endsWith("TitlesRight")) el.classList.add("titlesRight");
+  }
   function alignFields(container, measure, sizes) {
     equalButtons(container, measure, sizes);
     if (sizes.modern) {
@@ -235,6 +241,7 @@ window.formSizing = (() => {
     }
   }
   function alignRows(pane) {
+    if (!pane.querySelector(".sharedGrid,.throughAlign")) return;
     // A visible group heading occupies the first track of a shared grid.
     function collect(column, rows) {
       if (column.matches(".independentLabels,.alignBottom,.growDown")) return false;
@@ -538,5 +545,5 @@ window.formSizing = (() => {
       if (hidden.length) menu.prepend(...hidden);
     }
   }
-  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignFields, fitRows, alignRows, stretchHeight, fitHeight, openPages, fitTables, fitCommands };
+  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignChildren, alignFields, fitRows, alignRows, stretchHeight, fitHeight, openPages, fitTables, fitCommands };
 })();
