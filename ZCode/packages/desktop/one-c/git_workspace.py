@@ -18,8 +18,7 @@ from storage import is_service_path, process_env, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare",
-        "blame", "blameHead"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare", "blame"}
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 FOLDERS = {plural(kind): kind for kind in LABELS}
@@ -305,16 +304,10 @@ def blame(git, file, path, body, cancelled):
 
     if file.suffix.lower() not in (".bsl", ".xml") or not file.is_file():
         raise ValueError("Нет истории файла в Git.")
-    stat = file.stat()
-    shallow, head = read("rev-parse", "--is-shallow-repository", "HEAD").splitlines()
-    if shallow != "false":
+    if read("rev-parse", "--is-shallow-repository").strip() != "false":
         raise ValueError("Нужна полная история Git.")
-    stamp = f"{head}:{stat.st_mtime_ns}:{stat.st_size}"
-    if body["op"] == "blameHead":
-        return dict(stamp=stamp)
-
     text = body.get("text")
-    if not isinstance(text, str) or len(text) > LIMIT or stat.st_size > LIMIT or text.count("\n") > 100000:
+    if not isinstance(text, str) or len(text) > LIMIT or text.count("\n") > 100000:
         raise ValueError("Файл слишком большой для просмотра истории строк.")
     with file.open("rb") as stream:
         raw = stream.read(LIMIT + 1)
@@ -323,7 +316,11 @@ def blame(git, file, path, body, cancelled):
     data = encode_text(raw, text)
     if len(data) > LIMIT:
         raise ValueError("Файл больше 8 МБ.")
-    read("cat-file", "-e", "HEAD:./" + path)
+    # An unchanged file keeps its mixed line endings. Monaco also counts a lone CR as a line, Git does not.
+    if b"\r" not in raw.replace(b"\r\n", b"") and data == encode_text(raw, raw.decode("utf-8-sig")):
+        data = raw
+    if not read("ls-tree", "HEAD", "--", path):
+        raise ValueError("Файла ещё нет в последнем коммите Git.")
     # Incremental output contains ranges in arbitrary order and no source text.
     result = read("blame", "--incremental", "--no-textconv", "--contents", "-", "--", path, data=data)
     ranges, commits = [], {}
@@ -337,13 +334,13 @@ def blame(git, file, path, body, cancelled):
     if commits:
         # One batch, including the full body of each message, even for a long history.
         details = read("log", "--no-walk=unsorted", "--no-show-signature", "--no-notes", "-z",
-                       "--format=%H%x00%aN%x00%aE%x00%at%x00%B", "--stdin",
+                       "--encoding=UTF-8", "--format=%H%x00%aN%x00%aE%x00%at%x00%B", "--stdin",
                        data="\n".join(commits).encode("ascii"))
         fields = details.removesuffix("\0").split("\0")
         for i in range(0, len(fields), 5):
             sha, name, email, date, message = fields[i:i + 5]
             commits[sha] = dict(name=name, email=email, time=int(date), message=message.rstrip())
-    return dict(stamp=stamp, ranges=ranges, commits=commits)
+    return dict(ranges=ranges, commits=commits)
 
 
 @workspace_method
@@ -378,7 +375,7 @@ def execute(workspace, body, *, cancelled=None):
     def revision(ref):
         return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
 
-    if op in ("blame", "blameHead"):
+    if op == "blame":
         path = scoped_file(body.get("path"), literal=True)
         return blame(git, root / path, path, body, cancelled)
     if op == "connect":

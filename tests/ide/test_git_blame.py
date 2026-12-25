@@ -62,6 +62,28 @@ class History(unittest.TestCase):
         self.assertEqual(set(self.blame(path, text=text)["commits"]), {self.first})
         self.assertFalse((self.root / ".metadata").exists())
 
+    def test_line_endings(self):
+        text = "// один\n// два\n// три\n"
+        crlf, mixed = text.replace("\n", "\r\n"), "// один\r\n// два\n// три\r\n"
+        for name, blob, disk, convert in (("CRLF", crlf, crlf, "true"), ("LF in Git", text, crlf, "true"),
+                                          ("mixed", mixed, mixed, "false")):
+            with self.subTest(name):
+                git(self.root, "config", "core.autocrlf", "false")
+                self.file.write_bytes(blob.encode("utf-8-sig"))
+                # The first case is the state after setUp.
+                if blob != crlf:
+                    commit(self.root, name)
+                self.file.write_bytes(disk.encode("utf-8-sig"))
+                git(self.root, "config", "core.autocrlf", convert)
+                self.assertNotIn("", [sha for *_, sha in self.blame(text=text)["ranges"]])
+                rows = self.blame(text=text.replace("два", "два!"))["ranges"]
+                self.assertTrue(any(start <= 2 < start + count for start, count, sha in rows if not sha))
+
+    def test_messages_in_utf8(self):
+        git(self.root, "config", "i18n.logOutputEncoding", "windows-1251")
+        found = self.blame(text="// один\n// два\n// три\n")["commits"][self.first]
+        self.assertEqual((found["name"], found["message"]), ("Автор & код", "Начало"))
+
     def test_cancel_running_command(self):
         with patch("git_workspace.subprocess.Popen") as popen:
             child = popen.return_value.__enter__.return_value
@@ -76,6 +98,8 @@ class History(unittest.TestCase):
         for path in ("new.bsl", "../bad.bsl", ".BetterTools/data.bsl", "other.txt"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.blame(path, text="")
+        with self.assertRaisesRegex(ValueError, "последнем коммите"):
+            self.blame("new.bsl", text="")
         for raw in (b"\0", b"x" * (git_workspace.LIMIT + 1)):
             self.file.write_bytes(raw)
             with self.assertRaises(ValueError):
@@ -172,7 +196,19 @@ class Annotations(Browser):
 
     def test_draft_save_commit_checkout_and_switch(self):
         with self.session() as page:
+            operations = []
+            page.on("request", lambda r: r.url.endswith("/api/git") and operations.append(r.post_data_json["op"]))
             open_module(page, COMMON)
+            root = page.evaluate("""() => {
+                const { project } = projects.nodes[0], root = project.gitRoot;
+                project.gitRoot = "";
+                editor.getAction("one-c.blame").run();
+                project.gitRoot = root;
+                return root;
+            }""")
+            self.assertTrue(root)
+            expect(page.locator("#status")).to_contain_text("не подключён к Git")
+            expect(page.locator("#blame")).to_be_hidden()
             page.evaluate('editor.getAction("one-c.blame").run()')
             status = page.locator("#blameStatus")
             page.evaluate("jumpLine(1)")
@@ -181,12 +217,15 @@ class Annotations(Browser):
             page.evaluate("jumpLine(2)")
             expect(status).to_have_text("Не зафиксировано")
             expect(page.locator('#blame [data-line="3"]')).to_contain_text("Автор")
-            with page.expect_request(lambda r: r.url.endswith("/api/git") and r.post_data_json["op"] == "blame"):
-                page.click("#save")
+            page.click("#save")
             page.wait_for_function("!active.dirty")
+            expect(status).to_have_text("Не зафиксировано")
             commit(self.root, "Вставка")
             expect(status).to_contain_text("Вставка", timeout=12000)
             self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 2)
+            # The watcher of the navigator reports the commit. The column stays until the new answer.
+            self.assertEqual(set(operations), {"blame"})
+            self.assertTrue(page.evaluate("gitBlame.sync({}), $('blame').childElementCount > 0"))
             git(self.root, "checkout", "-q", self.first)
             page.click("#reload")
             page.wait_for_function("editor.getModel().getLineContent(1).startsWith('// Служебные')")

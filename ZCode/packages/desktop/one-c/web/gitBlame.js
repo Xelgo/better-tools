@@ -1,6 +1,6 @@
 // Only the active document owns a request. A background tab remembers just the switch.
 window.gitBlame = (() => {
-  let session;
+  let session, stamps = {};
   const draft = "Не зафиксировано";
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short" });
 
@@ -19,6 +19,8 @@ window.gitBlame = (() => {
       contextMenuGroupId: "navigation",
       precondition: "editorLangId == bsl || editorLangId == xml",
       run() {
+        const { project } = projects.forPath(active.path);
+        if (!project.gitRoot) return status('Проект "' + project.label + '" не подключён к Git.', true, false);
         active.blame = !active.blame;
         changed();
       },
@@ -26,16 +28,23 @@ window.gitBlame = (() => {
     instance.onDidChangeModel(changed);
   }
 
+  // A commit or a checkout need not touch the open file.
+  function sync(next) {
+    const root = session?.root, before = stamps[root];
+    stamps = next;
+    if (session && stamps[root] !== before) session.refresh();
+  }
+
   function annotate(tab) {
     const { model } = tab;
     const gutter = $("blame"), info = $("blameStatus");
-    const { id: project, prefix } = projects.forPath(tab.path).project;
+    const { id: project, prefix, gitRoot: root } = projects.forPath(tab.path).project;
     const path = tab.path.slice(prefix.length);
     const tip = document.createElement("div");
     tip.id = "blameTip";
     tip.hidden = true;
     document.body.append(tip);
-    let timer, request, stamp, lines, hoverTimer;
+    let timer, request, lines, hoverTimer;
 
     function current() {
       const line = lines?.[editor.getPosition()?.lineNumber];
@@ -102,7 +111,6 @@ window.gitBlame = (() => {
     }
 
     function show(result) {
-      stamp = result.stamp;
       lines = new Array(model.getLineCount() + 1);
       const uncommitted = { shade: "0%" };
       for (const [start, count, hash] of result.ranges) {
@@ -119,22 +127,14 @@ window.gitBlame = (() => {
       current();
     }
 
-    async function read(check = false) {
+    async function read() {
       request = new AbortController();
       const { signal } = request;
       try {
-        const body = { project, path, op: check ? "blameHead" : "blame" };
-        if (!check) {
-          if (model.getLineCount() > 100001 || model.getValueLength() > 8388608)
-            throw Error("Файл слишком большой для просмотра истории строк.");
-          body.text = model.getValue();
-        }
-        const result = await projects.post(body, "git", signal);
-        if (signal.aborted) return;
-        if (check && stamp !== result.stamp) return refresh();
-        if (!check) show(result);
-        // External commits need not touch the file or generate a source change event.
-        timer = setTimeout(() => read(true), 3000);
+        if (model.getLineCount() > 100001 || model.getValueLength() > 8388608)
+          throw Error("Файл слишком большой для просмотра истории строк.");
+        const result = await projects.post({ project, path, op: "blame", text: model.getValue() }, "git", signal);
+        if (!signal.aborted) show(result);
       } catch (error) {
         if (signal.aborted) return;
         tab.blame = false;
@@ -146,15 +146,19 @@ window.gitBlame = (() => {
     function refresh() {
       request?.abort();
       clearTimeout(timer);
+      timer = setTimeout(read, 350);
+    }
+
+    function edited() {
       lines = undefined;
       gutter.replaceChildren();
       tip.hidden = true;
       info.textContent = info.title = "Чтение истории…";
-      timer = setTimeout(() => read(), 350);
+      refresh();
     }
 
     const subscriptions = [
-      editor.onDidChangeModelContent(refresh),
+      editor.onDidChangeModelContent(edited),
       editor.onDidChangeCursorPosition(current),
       editor.onDidScrollChange(draw),
       editor.onDidLayoutChange(draw),
@@ -174,9 +178,9 @@ window.gitBlame = (() => {
     gutter.onwheel = e => editor.setScrollTop(editor.getScrollTop() + e.deltaY);
     gutter.hidden = info.hidden = false;
     info.textContent = info.title = "Чтение истории…";
-    timer = setTimeout(() => read(), 0);
+    timer = setTimeout(read, 0);
     return {
-      tab, refresh,
+      root, refresh,
       dispose() {
         request?.abort();
         clearTimeout(timer);
@@ -190,5 +194,5 @@ window.gitBlame = (() => {
     };
   }
 
-  return { install, changed, saved(tab) { if (session?.tab === tab) session.refresh(); } };
+  return { install, changed, sync };
 })();

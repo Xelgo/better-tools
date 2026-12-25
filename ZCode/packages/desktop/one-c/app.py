@@ -758,7 +758,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(git_workspace.navigator(workspace, body))
                 return
             if self.path == '/api/git':
-                if body.get("op") in ("blame", "blameHead"):
+                if body.get("op") == "blame":
                     # HTTP/1.0, the entire body is read. Readability here means the client disconnected.
                     def disconnected():
                         return bool(select.select([self.connection], [], [], 0)[0])

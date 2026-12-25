@@ -279,6 +279,7 @@ window.watchMetadata = () => {
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
     void gitTree.refresh(changes, manual);
+    gitBlame.sync(changes.git);
     debugTools.syncPoints(changes.points);
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
     await projects.updateBaseStatus(changes.baseStatus);
