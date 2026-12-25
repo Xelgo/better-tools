@@ -11,6 +11,7 @@ import test_base_connection as connection
 import test_snapshot_owner as snapshots
 import app
 from check_forms import expect, sync_playwright
+from clean_dump import wait_for_ide
 from storage import root_key
 
 WAY, WORK = "Забрать из базы через", "Работать с базой через"
@@ -71,6 +72,7 @@ class ImportWindow(unittest.TestCase):
 
     def window(self, name):
         self.page.goto(self.url)
+        wait_for_ide(self.page)
         for button in ("#addProject", "#wsAssistant", "#wsDatabaseImport"):
             self.page.click(button)
         self.choose(name)
@@ -257,6 +259,7 @@ class ImportWindow(unittest.TestCase):
     def test_export_window(self):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"], base=self.base("Файловая"))
         self.page.goto(self.url)
+        wait_for_ide(self.page)
         self.page.locator("#wsApps").get_by_text("Файловая", exact=True).click(button="right")
         self.page.get_by_role("menuitem", name="Выгрузить конфигурацию/расширение в XML…").click()
         expect(self.page.locator("#wsEngine")).to_be_visible()

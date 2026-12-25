@@ -3,16 +3,19 @@
 import json
 import re
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
 from test_module_panel import Browser, COMMON, MANAGER, descriptor, expect, open_module, wait_for_ide, write
 
 LINE = "|"
+# The keys of the editor itself differ on macOS.
+UNDO, REDO, HELP = ("⌘Z", "⇧⌘Z", "⌘F1") if sys.platform == "darwin" else ("Ctrl+Z", "Ctrl+Y", "Ctrl+F1")
 SETS = {
-    "development": ["Сохранить (Ctrl+S)", "Отменить (Ctrl+Z)", "Повторить (Ctrl+Y)", LINE, "Обновить базу (F7)",
+    "development": ["Сохранить (Ctrl+S)", f"Отменить ({UNDO})", f"Повторить ({REDO})", LINE, "Обновить базу (F7)",
                     "Запустить отладку (F5)", "Запустить без отладки", LINE, "Поиск по метаданным (Ctrl+P)",
-                    "Показать в дереве (Ctrl+Alt+T)", "Проблемы BSL (Ctrl+Shift+M)", "Синтакс-помощник (Ctrl+F1)"],
+                    "Показать в дереве (Ctrl+Alt+T)", "Проблемы BSL (Ctrl+Shift+M)", f"Синтакс-помощник ({HELP})"],
     "debug": ["Продолжить (F5)", "Шаг через (F10)", "Шаг в (F11)", "Шаг из (Shift+F11)", "Завершить", LINE,
               "Точка останова (F9)", "Остановка по ошибке", "Добавить в табло (Shift+F9)", "Замер", LINE,
               "Сохранить (Ctrl+S)", "Обновить базу (F7)"],
@@ -100,7 +103,7 @@ class Toolbar(Browser):
                 page.keyboard.press(key)
             page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
-            for name, key in (("save", "F8"), ("update", ""), ("launch", "Ctrl+F9"), ("undoDraft", "Ctrl+Z")):
+            for name, key in (("save", "F8"), ("update", ""), ("launch", "Ctrl+F9"), ("undoDraft", UNDO)):
                 expect(self.tool(page, name).locator("kbd")).to_have_text(key)
             expect(self.tool(page, "save")).to_have_attribute("aria-label", "Сохранить (F8)")
             expect(self.tool(page, "update")).to_have_attribute("aria-label", "Обновить базу")
