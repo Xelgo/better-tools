@@ -128,6 +128,11 @@ def known_runtimes():
                 continue
 
 
+def workspace_runtime():
+    """Capture the active workspace directory before handing work to a listener."""
+    return getattr(_workspace.get(), "runtime", None)
+
+
 def workspace_service_dirs():
     workspace = _workspace.get()
     if workspace is None:
