@@ -93,6 +93,13 @@ def text(value, line, odd=None):
     return value if odd is None else value.replace("</Name>" + line, "</Name>" + odd, 1)
 
 
+def transferred(value, line, incoming_line, odd=None):
+    """The breaks inside of a value are a part of it and stay as in the source."""
+    result = text(value, line, odd)
+    start, end = result.find("<Comment>"), result.find("</Comment>")
+    return result if start < 0 else result[:start] + result[start:end].replace(line, incoming_line) + result[end:]
+
+
 class MergeNewlines(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -144,8 +151,9 @@ class MergeNewlines(unittest.TestCase):
 
     def check(self, source, line, incoming_line, odd=None):
         result, theirs = self.merge(source, line, incoming_line, odd)
-        # Changed descriptions are those of the source in the endings of the project, BOM and end kept.
-        expected = {rel: BOM_UTF8 + (text(NEW[rel], line, odd) + line).encode() for rel in CHANGED}
+        # Changed descriptions are those of the source with the breaks between tags of the project, BOM and end kept.
+        expected = {rel: BOM_UTF8 + (transferred(NEW[rel], line, incoming_line, odd) + line).encode()
+                    for rel in CHANGED}
         # A file that is added as a whole stays byte for byte.
         expected.update({rel: raw for rel, raw in theirs.items() if rel not in CHANGED})
         expected[MODULE] = text("// Объединённый\n// модуль", line).encode()
@@ -184,7 +192,7 @@ class MergeNewlines(unittest.TestCase):
                 project = dict(id="main", label="Дополнение", path=str(root), kind="extension")
                 review.compare(project, other, database=True)
                 review.apply([row["id"] for row in review.rows])
-                self.assertEqual((root / CONFIG).read_bytes(), text(new, line).encode())
+                self.assertEqual((root / CONFIG).read_bytes(), transferred(new, line, incoming_line).encode())
                 self.assertEqual((root / "Catalogs/Новый.xml").read_bytes(), added)
 
 

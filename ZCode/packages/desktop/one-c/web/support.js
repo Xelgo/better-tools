@@ -367,6 +367,7 @@ window.supportEditor = (() => {
       }
     }
     paint();
+    tabBar.refreshSigns(project);
     if (active?.ready && active.n.workspaceId===project.workspaceId) refreshDocumentAccess(active);
   }
   $("supportSave").onclick=()=>submit(false);

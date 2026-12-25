@@ -148,12 +148,21 @@ def digest(raw):
 
 
 def line_endings(fragment, target):
-    """A transferred fragment takes the prevailing line ending of the project file. A parser of XML
-    reads CRLF as LF, so values that span several lines keep their meaning."""
+    """The text in the prevailing line ending of the project file."""
     fragment = fragment.replace(b"\r\n", b"\n")
     if target.count(b"\r\n") * 2 > target.count(b"\n"):
         fragment = fragment.replace(b"\n", b"\r\n")
     return fragment
+
+
+# An element with nothing but spaces inside comes first and stays: they can be its value.
+XML_GAPS = re.compile(rb"<([\w:.]+)(?:\s[^<>]*)?(?<!/)>\s*</\1>|(?:^|(?<=>))\s+(?=<|$)")
+
+
+def xml_endings(fragment, target):
+    """Only the line breaks between the tags. 1C keeps those inside of values as they are,
+    so another ending there would be a change of the value."""
+    return XML_GAPS.sub(lambda gap: gap[0] if gap[1] else line_endings(gap[0], target), fragment)
 
 
 def normalized(el):
@@ -837,11 +846,11 @@ class Comparison:
                 if refs:
                     contents = merge_references(a, b, pos, old, {rel for _, rel in refs})
                 elif any(c.position == pos for c in changes):
-                    contents = line_endings(b[start:end], a)
+                    contents = xml_endings(b[start:end], a)
                 else:
                     contents = a[slice(*old)]
                 # Everything around the composition is the transferred description.
-                updated = line_endings(b[:start], a) + contents + line_endings(b[end:], a)
+                updated = xml_endings(b[:start], a) + contents + xml_endings(b[end:], a)
                 identities[project] = xml(b)[0].get("uuid").lower()
             elif first.position:
                 wanted = {c.position for c in changes if isinstance(c.position, str)}
@@ -852,7 +861,7 @@ class Comparison:
                 updated = a
                 for pos in sorted(wanted, key=left.get, reverse=True):
                     start, end = left[pos]
-                    value = line_endings(b[slice(*right[pos])], a)
+                    value = xml_endings(b[slice(*right[pos])], a)
                     if refs and pos == refs[0][0]:
                         value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs})
                     updated = updated[:start] + value + updated[end:]
