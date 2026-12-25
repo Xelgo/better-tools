@@ -132,12 +132,13 @@ class Theme(Browser):
             file.write_text(json.dumps(dict(good, theme="blue")), "utf8")
             self.assertEqual(self.desktop(), "system")
             page.reload()
-            expect(page.locator("#status")).to_contain_text("Не удалось прочитать настройки IDE")
+            open_module(page, COMMON)
             expect(page.locator("body.dark")).to_have_count(1)
             # Neither does the button replace this file.
-            page.click("#theme")
+            with page.expect_response("**/api/ide-settings") as saved:
+                page.click("#theme")
+            self.assertEqual(saved.value.status, 400)
             self.mode(page, "Светлая")
-            expect(page.locator("#status")).to_contain_text("Не удалось сохранить тему")
             self.assertIn("blue", file.read_text("utf8"))
 
 
