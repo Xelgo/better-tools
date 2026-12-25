@@ -334,6 +334,58 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#dbgHistory:not([hidden]),
+#dbgDetail:not([hidden]) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+}
+#dbgMeasureList,
+#dbgResults {
+  overflow: auto;
+}
+#dbgDetail strong,
+#dbgMeasureNotice,
+#dbgResults th[aria-sort] button {
+  color: var(--fg);
+}
+#dbgFilter {
+  width: 14em;
+  flex-shrink: 0;
+  padding: var(--ui-pad) 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+}
+#dbgMeasureList td {
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 25em;
+}
+#dbgMeasureList tr[data-measure],
+#dbgResults tr[data-line] {
+  cursor: pointer;
+}
+#dbgResults th {
+  padding: 0;
+}
+#dbgResults th button {
+  width: 100%;
+  padding: var(--debug-cell);
+  text-align: inherit;
+  font-weight: 600;
+}
+#dbgResults :is(th, td):not(:first-child, :nth-child(3)),
+#dbgMeasureList :is(th, td):nth-last-child(-n+2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#dbgResults tr[data-line] td:first-child {
+  max-width: 22em;
+}
 .dbgBody .dbgLink {
   padding-inline: 0;
   text-align: left;

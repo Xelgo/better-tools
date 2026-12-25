@@ -40,6 +40,7 @@ from extension_borrow import form_stamp
 import attribute_removal
 import breakpoints
 import debug_agent
+import debug_measures
 import object_removal
 import module_methods
 import object_check
@@ -770,6 +771,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/debug':
+                if body.get('op') == 'measures':
+                    self.reply(debug_measures.command(workspace.runtime, body))
+                    return
                 if body.get('op') == 'agent':
                     self.reply(debug_agent.request(workspace, body))
                     return
