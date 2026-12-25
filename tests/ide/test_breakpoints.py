@@ -144,7 +144,8 @@ class Breakpoints(test_module_panel.Browser):
             for theme, width in (("light", ""), ("dark", "340px")):
                 page.evaluate("([theme, width]) => { ideTheme.set(theme); $('dbgPoints').style.maxWidth = width }",
                               [theme, width])
-                height = row.evaluate("el => getComputedStyle(el).height")
+                # In one step: a list that is painted again leaves the found row without a style.
+                height = page.evaluate("getComputedStyle(document.querySelector('#dbgPoints [data-point=\"8\"]')).height")
                 row.locator("[data-condition]").click()
                 expect(page.locator("#dbgPoints .monaco-editor")).to_have_count(1)
                 page.keyboard.press("Control+Space")
