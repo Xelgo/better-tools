@@ -93,6 +93,13 @@ def template(root, spec, available):
             raise ValueError("Выберите тип дополнения и таблицу формы")
     elif source or spec.get("additionType"):
         raise ValueError("Источник дополнения доступен только для дополнения формы")
+    command = spec.get("command", "")
+    if command:
+        validate_name(command)
+        if kind != "Button":
+            raise ValueError("Команда доступна только для кнопки")
+        command = next((c.get("name") for c in root.findall("Commands/Command")
+                        if c.get("name", "").casefold() == command.casefold()), command)
 
     # Deleted inherited elements may still occupy names and IDs in the base snapshot.
     base = root.find("BaseForm")
@@ -134,7 +141,7 @@ def template(root, spec, available):
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
         if kind == "Button":
             style = "CommandBarButton" if parent.tag in PANELS else "UsualButton"
-            parts.append(f"<Type>{style}</Type><CommandName>0</CommandName>")
+            parts.append(f"<Type>{style}</Type><CommandName>{'Form.Command.' + command if command else '0'}</CommandName>")
         if kind == "FormItemAddition" and source:
             parts.append(addition_source(source, addition))
         value = title or field.get("title") or (name if kind == "UsualGroup" else "")

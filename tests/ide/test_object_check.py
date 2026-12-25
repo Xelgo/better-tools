@@ -243,6 +243,7 @@ FORMS = {
     "missing command": (FORM, "Form.Command.Подобрать", "Form.Command.Нет", "error", "command", 'Button "Подбор"'),
     "command of a missing item": (FORM, "Form.Item.Строки", "Form.Item.Нет", "error", "command", 'Button "Добавить"'),
     "button without a command": (FORM, "<CommandName>Form.Command.Подобрать</CommandName>", "", "warning", "command", 'Button "Подбор"'),
+    "button with the empty command": (FORM, ">Form.Command.Подобрать<", ">0<", "warning", "command", 'Button "Подбор"'),
     "command without a handler": (FORM, "<Action>Подобрать</Action>", "", "warning", "handler", 'Command "Подобрать"'),
     "unknown event": (FORM, '"OnChange"', '"OnChanged"', "warning", "event", 'InputField "Номер"'),
     "event without a handler": (FORM, ">ПриОткрытии<", "><", "error", "handler", "событие OnOpen"),

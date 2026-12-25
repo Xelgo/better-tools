@@ -2,6 +2,7 @@
 
 import re
 from hashlib import sha256
+from xml.sax.saxutils import escape
 
 import creation
 import extension_forms
@@ -113,8 +114,10 @@ def insert(raw, root, parent, before, content, moving=(), section="ChildItems"):
         if before:
             raise ValueError("Нет элемента для вставки перед ним")
         items = parent
-        anchor = next((e for e in parent if e.tag in (
-            "Attributes", "Commands", "Parameters", "CommandInterface", "BaseForm")), None)
+        later = ("Attributes", "Commands", "Parameters", "CommandInterface", "BaseForm")
+        if section in later:
+            later = later[later.index(section) + 1:]
+        anchor = next((e for e in parent if e.tag in later), None)
     else:
         anchor = next((e for e in items if e.get("name") == before), None) if before else None
         if section == "Attributes" and not before:
@@ -352,12 +355,30 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
     return insert(raw, root, parent, "", content, section=section), name
 
 
+def add_command(raw, name, title):
+    """A new command of the form. 1C shows its button even before the handler is assigned."""
+    root = xml(raw)
+    commands = root.findall("Commands/Command") + root.findall("BaseForm/Commands/Command")
+    if any(c.get("name", "").casefold() == name.casefold() for c in commands):
+        return raw
+    # Own commands of a borrowed form are numbered like its own attributes.
+    first = 1000000 if root.find("BaseForm") is not None else 0
+    index = 1 + max((int(c.get("id")) for c in commands if c.get("id", "").isdigit()), default=0)
+    index = max(index, first + 1)
+    content = (f'<Command name="{name}" id="{index}"><Title xmlns:v8="http://v8.1c.ru/8.1/data/core"><v8:item><v8:lang>ru</v8:lang>'
+               f'<v8:content>{escape(title or name)}</v8:content></v8:item></Title></Command>')
+    return insert(raw, root, root, "", content, section="Commands")
+
+
 def place(raw, spec, available):
     root = xml(raw)
     if isinstance(spec, dict) and isinstance(spec.get("dataPath"), str):
         spec = dict(spec, dataPath=data_path(spec["dataPath"].strip(), available))
     parent, content, name = form_controls.template(root, spec, available)
-    return insert(raw, root, parent, spec.get("before", ""), content), name
+    raw = insert(raw, root, parent, spec.get("before", ""), content)
+    if spec.get("command"):
+        raw = add_command(raw, spec["command"], spec.get("title"))
+    return raw, name
 
 
 def project(dump, rel, raw, structure, draft, support, mode):
@@ -425,6 +446,13 @@ def project(dump, rel, raw, structure, draft, support, mode):
             name = None
         else:
             element = step["element"]
+            command = element.get("command") if isinstance(element, dict) else None
+            if command and b"<BaseForm" in raw:
+                source = extension_forms.original(dump, rel)
+                own, main = ({c.get("name", "").casefold() for c in xml(part).findall("Commands/Command")}
+                             for part in (raw, source[1] if source else raw))
+                if str(command).casefold() in main - own:
+                    raise ValueError(f'Команда "{command}" принадлежит основной форме. Укажите другое имя.')
             if support.rules and isinstance(element, dict) and element.get("parent"):
                 nodes = inspect_xml(raw)["nodes"]
                 support.annotate(nodes, mode)

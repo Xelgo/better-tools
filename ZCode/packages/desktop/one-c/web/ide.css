@@ -760,8 +760,12 @@ footer span {
   color: #1565a9;
   text-decoration: underline;
 }
-.paper .disabled-control {
+.paper .disabled-control,
+.paper .noCommand {
   opacity: 0.6;
+}
+.paper .noCommand {
+  outline: 1px dashed currentColor;
 }
 .paper .cells th {
   padding: 4px 7px;

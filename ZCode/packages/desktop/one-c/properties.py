@@ -1232,6 +1232,38 @@ def _apply_order(raw, nodes, orders):
     return bytes(result)
 
 
+# Properties that name another element of the form.
+_ITEM_REFERENCES = {"AdditionSource", "AssociatedTableElementId", "UserSettingsGroup", "CustomSettingsFolder", "GroupList"}
+
+
+def _release_items(raw, names):
+    """1C does not load a form with commands or data of a missing element, so the references go with the removed ones."""
+    root = xml(raw)
+    ids, resets, cuts = {root: "0"}, set(), set()
+    if root.find("BaseForm") is not None:
+        root.remove(root.find("BaseForm"))
+    for parent in root.iter():
+        for i, node in enumerate(parent):
+            ids[node] = f"{ids[parent]}.{i}"
+            value = (node.findtext("Item") if node.tag == "AdditionSource" else node.text or "") or ""
+            parts = value.strip().split(".")
+            if node.tag == "CommandName" and parts[:2] == ["Form", "Item"] and parts[2:3] and parts[2] in names:
+                resets.add(ids[node])
+            elif node.tag.endswith("DataPath") and parts[0] in ("Items", "Элементы") and parts[1:2] and parts[1] in names:
+                # A link of choice parameters or of a type has no sense without its path.
+                cuts.add(ids[parent if parent.tag in ("Link", "TypeLink") else node])
+            elif (node.tag == "CommandSource" and parts[0] == "Item" and parts[1:2] and parts[1] in names
+                  or node.tag in _ITEM_REFERENCES and value.strip() in names):
+                cuts.add(ids[node])
+    spans = _spans(raw, resets | cuts, whole=True) if resets or cuts else {}
+    for ref, (start, end) in sorted(spans.items(), key=lambda item: item[1], reverse=True):
+        if ref in resets:
+            raw = raw[:start] + b"<CommandName>0</CommandName>" + raw[end:]
+        else:
+            raw = raw[:start].rstrip() + raw[end:]
+    return raw
+
+
 def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None = None, remove_items=()) -> bytes:
     if not isinstance(changes, dict) or (orders is not None and not isinstance(orders, dict)):
         raise ValueError("Некорректный набор изменений")
@@ -1242,11 +1274,13 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
         if nodes[0]["kind"] != "Form" or not set(remove_items) <= controls:
             raise ValueError("Удалить можно только размещённые элементы формы")
         prefixes = tuple(ref + "." for ref in remove_items)
-        if any(ref.startswith(prefixes) for ref in controls):
-            raise ValueError("Сначала удалите вложенные элементы")
+        # A nested element leaves together with its container.
+        remove_items = [ref for ref in remove_items if not ref.startswith(prefixes)]
         changes = dict(changes)
+        gone = set()
         for node in nodes:
             if node["id"] in remove_items or node["id"].startswith(prefixes):
+                gone.add(node["name"])
                 for prop in node["props"]:
                     changes.pop(prop["id"], None)
     _validate_types(nodes, changes)
@@ -1258,5 +1292,7 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
         data = _apply_order(data, nodes, orders)
     if added or removed:
         data = _patch_sparse(data, added, removed, orders or {})
+    if remove_items:
+        data = _release_items(data, gone)
     ET.fromstring(data)
     return data
