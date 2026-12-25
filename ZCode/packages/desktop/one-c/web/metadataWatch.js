@@ -59,6 +59,25 @@ window.reloadModule = (t, doc) => {
   }
 };
 
+/** The identifiers of elements are their positions, so folded groups and chosen pages are found by names. */
+function keepView(t, previous) {
+  const key = (nodes, id) => {
+    const names = [];
+    for (let n = nodes.get(id); n; n = nodes.get(n.parent)) names.push(n.kind, n.name);
+    return names.join("/");
+  };
+  const found = new Map(t.doc.nodes.map(n => [key(t.byId, n.id), n.id]));
+  const move = id => previous.has(id) ? found.get(key(previous, id)) : id;
+  t.collapsed = new Set([...t.collapsed].map(value => {
+    const [id, ...group] = value.split(":");
+    return [move(id), ...group].join(":");
+  }));
+  // The preview keeps the chosen pages, the open menus and the folded groups of the form.
+  for (const part of ["pages", "openMenus", "sections"])
+    if (t.pages[part])
+      t.pages[part] = Object.fromEntries(Object.entries(t.pages[part]).map(([ref, value]) => [move(ref), move(value)]));
+}
+
 window.watchMetadata = () => {
   let running = false,
     requested = false;
@@ -84,7 +103,7 @@ window.watchMetadata = () => {
     }
     // Without a native watcher the stamps show the changes of the other documents too.
     for (const t of tabs)
-      if (watched(t) && /\.(bsl|xml)$/i.test(t.path) && !result.has(t.path)) result.set(t.path, t);
+      if (watched(t) && !result.has(t.path)) result.set(t.path, t);
     return result;
   }
 
@@ -106,8 +125,11 @@ window.watchMetadata = () => {
       n.pendingMetadata = false;
       const changed = doc.revision !== revision;
       let repaint = changed;
-      if (changed) window.prepareDocument(n, doc, true);
-      else {
+      const previous = n.byId;
+      if (changed) {
+        window.prepareDocument(n, doc, true);
+        keepView(n, previous);
+      } else {
         // 表单 XML 不变时，所属对象、模块和公共资源也会改变预览。保留选择和撤销栈。
         n.doc.stamp = doc.stamp;
         const keys = ["layout", "bindingInfo", "formPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
@@ -184,7 +206,9 @@ window.watchMetadata = () => {
     card.pendingMetadata = false;
     if (doc.revision === card.revision && !manual && doc.schedule?.revision === card.doc?.schedule?.revision
         && doc.schedule?.error === card.doc?.schedule?.error) return;
+    const previous = card.byId;
     window.prepareDocument(card, doc, true);
+    keepView(card, previous);
     if (active === card) paintDocument(card);
     else if (active?.mode === "bsl" && active.n.parent === n)
       window.renderObjectEditor(card, active.n);

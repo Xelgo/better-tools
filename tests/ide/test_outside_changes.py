@@ -119,8 +119,6 @@ class OutsideChanges(Browser):
     def follow(self, native):
         with self.watched(native) as page:
             for mode, path, selector, old, new in DOCUMENTS:
-                if not native and mode == "xdto":
-                    continue  # Its file has no stamp. The general check finds the change in 15 seconds.
                 with self.subTest(mode):
                     name = lambda value: value.rpartition(".")[2]
                     self.open(page, mode, path)
@@ -200,6 +198,8 @@ class OutsideChanges(Browser):
             page.evaluate("jumpLine(121, 7)")
             place = """() => [editor.getPosition().lineNumber, editor.getPosition().column,
                 editor.getVisibleRanges()[0].startLineNumber]"""
+            page.wait_for_function("editor.getVisibleRanges()[0].startLineNumber > 100")  # The text scrolls smoothly.
+            page.wait_for_timeout(300)
             line, column, top = page.evaluate(place)
             # Only the line endings change, then the BOM goes away.
             text = self.source(COMMON)
@@ -229,6 +229,32 @@ class OutsideChanges(Browser):
             page.wait_for_function("editor.getModel().getLineContent(1) === '// Агент'", timeout=8000)
             page.wait_for_timeout(700)
             self.assertEqual(page.evaluate("[editor.getPosition().lineNumber, editor.getPosition().column]"), [122, 7])
+
+    def test_selection_folding_and_page_of_a_form(self):
+        def group(name, i):
+            return (f'<UsualGroup name="{name}" id="{i}"><ChildItems><InputField name="Поле{name}" id="{i + 1}">'
+                    '<DataPath>Объект.Комментарий</DataPath></InputField></ChildItems></UsualGroup>')
+
+        pages = "".join(f'<Page name="{name}" id="{i}"><ChildItems/></Page>' for name, i in (("Общие", 21), ("Прочее", 22)))
+        write(self.root, FORM_XML, self.source(FORM_XML).replace("<ChildItems>", "<ChildItems>" + group("Первая", 10)
+              + group("Вторая", 12) + f'<Pages name="Страницы" id="20"><ChildItems>{pages}</ChildItems></Pages>', 1))
+        state = """() => {
+            const name = id => active.byId.get(id)?.name;
+            return [name(active.ref), [...active.collapsed].map(name), Object.entries(active.pages.pages).flat().map(name)];
+        }"""
+        with self.watched() as page:
+            self.form(page)
+            outline = page.locator("#outline")
+            page.locator("#preview .pagebar").get_by_text("Прочее", exact=True).click()
+            outline.get_by_text("ПолеПервая", exact=True).click()
+            page.evaluate("""() => $("outline").querySelector(
+                `[data-fold="${active.doc.nodes.find(n => n.name === "Вторая").id}"]`).click()""")
+            before = page.evaluate(state)
+            self.assertEqual(before, ["ПолеПервая", ["Вторая"], ["Страницы", "Прочее"]])
+            self.replace(FORM_XML, "<ChildItems>" + group("Первая", 10), "<ChildItems>" + group("Новая", 30) + group("Первая", 10))
+            expect(outline).to_contain_text("ПолеНовая", timeout=8000)
+            self.assertEqual(page.evaluate(state), before)
+            expect(outline).not_to_contain_text("ПолеВторая")
 
     def test_change_during_the_first_reading(self):
         with self.watched() as page:
