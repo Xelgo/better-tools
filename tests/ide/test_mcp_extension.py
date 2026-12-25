@@ -3,12 +3,12 @@
 import unittest
 from unittest.mock import patch
 
-import projects
 from test_mcp_modules import McpArea, PURPOSE, method
 from check_forms import descriptor, write
 from check_mcp_extension import FIELDS, predefine
 from designer_xml import namespaces
 from metadata import Dump, xml
+import projects
 
 EXTENSION = "Дополнение"
 CATALOG = "Catalogs/Товары.xml"
