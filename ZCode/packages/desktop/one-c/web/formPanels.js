@@ -478,7 +478,24 @@ $("dataFilter").oninput = () => {
   paintOutline(active);
 };
 // 打开属性面板会缩小预览区，浮层必须跟随可用空间调整。
-new ResizeObserver(() => $("preview").firstElementChild?.fitGroups?.()).observe($("preview"));
+let previewWidth = 0;
+new ResizeObserver(() => {
+  const pane = $("preview").firstElementChild;
+  const width = $("preview").clientWidth;
+  // The form is as wide as the preview, so its columns depend on the room.
+  if (width && width !== previewWidth && pane?.fitPages) {
+    // The selected command can move to the menu or back: keep it in sight.
+    const selected = pane.querySelector(".controlSelected")?.parentElement;
+    const menu = selected?.closest(".moreCommands");
+    const open = menu?.open;
+    if (menu) menu.open = false;
+    pane.fitPages();
+    const next = selected && pane.querySelector(".controlSelected").parentElement.closest(".moreCommands");
+    if (next) next.open = open ?? true;
+  }
+  previewWidth = width;
+  pane?.fitGroups?.();
+}).observe($("preview"));
 $("preview").onclick = (e) => {
   const c = e.target.closest("[data-control]");
   if (c && active?.byId?.has(c.dataset.control)) selectItem(active, c.dataset.control, false, true, e);

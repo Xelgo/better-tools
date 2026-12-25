@@ -380,6 +380,42 @@ class Questions(Browser):
             self.answer(asked(), "Закрыть")
             expect(merge).to_be_hidden()
 
+    def test_comparison_shown_again_before_a_frame(self):
+        other = self.folder / "other"
+        lines = [f"// строка {number}" for number in range(1, 201)]
+        write(self.root, COMMON, "\n".join(lines))
+        shutil.copytree(self.root, other)
+        lines[119] = "// из другой выгрузки"
+        write(other, COMMON, "\n".join(lines))
+        with self.session() as page:
+            page.evaluate("""() => {
+                window.ResizeObserver = class extends ResizeObserver {
+                    constructor(report) {
+                        super((...args) => { if (!window.lateFrame) report(...args); });
+                    }
+                };
+            }""")
+            page.locator(".projectRow").first.click(button="right")
+            page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            name, view = page.locator(".mergeRow.leaf .mergeLabel button"), page.locator("#mergeDiff")
+            columns = view.locator(".monaco-diff-editor.side-by-side")
+            name.click()
+            expect(columns).to_have_count(1)
+            page.click("#mergeHide")
+            # The hidden view has no width.
+            expect(columns).to_have_count(0)
+            page.evaluate("() => { window.lateFrame = true; }")
+            name.click()
+            expect(view.locator(".modified .line-insert").first).to_be_visible()
+            expect(columns).to_have_count(1)
+            expect(view.locator(".modified .line-delete")).to_have_count(0)
+            # The change is in the middle of the view, not at its top.
+            first = page.evaluate(
+                "() => monaco.editor.getDiffEditors()[0].getModifiedEditor().getVisibleRanges()[0].startLineNumber")
+            self.assertLess(first, 118)
+
     def test_git_commit(self):
         # Only the project has to be in a repository. The operations need the built Git module of the desktop.
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)

@@ -84,7 +84,8 @@ window.formDrag = (() => {
     let anchor = el || e.currentTarget;
     if (command && !node?.orderGroup) anchor = e.currentTarget;
     const rect = anchor.getBoundingClientRect();
-    const horizontal = anchor.parentElement?.classList.contains("horizontal");
+    // A row without enough room is stacked, its elements go one under another.
+    const horizontal = anchor.parentElement?.matches(".horizontal:not(.stackGroup)");
     const fraction = horizontal ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top) / rect.height;
     const after = fraction >= 0.5;
     let reparent = false;

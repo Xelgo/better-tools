@@ -1,35 +1,73 @@
+// 1C 的格式化字符串用 </> 逐层结束样式，不是 HTML。预览链接只参与控件选择。
+function renderFormattedTitle(caption, text, cssColor) {
+  caption.classList.add("formattedTitle");
+  let parent = caption;
+  let start = 0;
+  const tags =
+    /<(\/|b|i|u|font|fontsize|color|bgcolor|link|fontstyle|colorstyle|bgcolorstyle)(?:\s([^<>]*))?>/gi;
+  for (const match of text.matchAll(tags)) {
+    const tag = match[1].toLowerCase();
+    const value = match[2]?.trim() || "";
+    if (match.index > start) parent.append(text.slice(start, match.index));
+    start = match.index + match[0].length;
+    if (tag === "/") {
+      if (parent !== caption) parent = parent.parentElement;
+      continue;
+    }
+    // 命名样式引用也占一层，未解析时继承外层样式，避免 </> 提前关闭链接。
+    const span = document.createElement("span");
+    if (tag === "link") {
+      span.className = "form-link";
+      span.title = value;
+    } else if (tag === "font") span.style.fontFamily = value;
+    else if (tag === "fontsize" && Number(value) > 0) span.style.fontSize = Number(value) + "pt";
+    else if (tag === "color" || tag === "colorstyle")
+      span.style.color = cssColor(value) || (tag === "color" ? value : "");
+    else if (tag === "bgcolor" || tag === "bgcolorstyle")
+      span.style.backgroundColor = cssColor(value) || (tag === "bgcolor" ? value : "");
+    else if (tag === "b") span.style.fontWeight = "bold";
+    else if (tag === "i") span.style.fontStyle = "italic";
+    else if (tag === "u") span.style.textDecoration = "underline";
+    parent.append(span);
+    parent = span;
+  }
+  if (start < text.length) parent.append(text.slice(start));
+}
+
 // Preview controls share the current form's bindings, metadata and selection map.
 window.formPreviewFields = function formPreviewFields({
   root, main, attributes, documentForm, catalogForm, controls,
   make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox, textWidth,
 }) {
-  const rowHeight = 25;
+  const sizes = formSizing.taxi;
   function sizeTable(x, el, box, mainList, head) {
     // 表格行数不含表头。未指定行数时让主列表使用扣除工具栏和筛选区后的剩余高度。
     const byRows = x.HeightControlVariant === "UseHeightInTableRows" ||
       (!Number(x.Height) && x.HeightControlVariant !== "UseHeightInFormRows" && Number(x.HeightInTableRows) > 0);
     const rows = Number(byRows ? x.HeightInTableRows : x.Height);
-    // 表格行与表单行不是同一单位。折叠边框的表头多占一条边线，外框上下各一条。
-    const headerRows = head.hidden ? 0 : Math.max(head.rows.length, Number(x.HeaderHeight) || 1);
-    const tableRowHeight = 30;
-    box.style.setProperty("--table-row-height", tableRowHeight + "px");
-    const header = headerRows * tableRowHeight;
-    const rowViewport = count => header + count * tableRowHeight + 2 + Number(!head.hidden);
+    const extra = Math.max(0, (Number(x.HeaderHeight) || 1) - 1) * sizes.extraHeader;
+    const header = head.hidden ? 0 : head.rows.length * sizes.header + extra;
+    const footer = box.classList.contains("withFooter") ? sizes.footer : 0;
+    box.style.setProperty("--table-row-height", sizes.tableRow + "px");
+    box.style.setProperty("--table-header-height", sizes.header + "px");
+    box.style.setProperty("--table-footer-height", sizes.footer + "px");
+    if (extra) head.style.height = header + "px";
+    const rowViewport = count => header + count * sizes.tableRow + footer + sizes.tableFrame;
+    const formHeight = count => count * sizes.formRow + sizes.formOffset;
     const limit = Number(x.MaxRowsCount) > 0 ? rowViewport(Number(x.MaxRowsCount)) : Infinity;
-    const max = Math.min(limit, Number(x.MaxHeight) > 0 ? Number(x.MaxHeight) * rowHeight : Infinity);
+    const max = Math.min(limit, Number(x.MaxHeight) > 0 ? formHeight(Number(x.MaxHeight)) : Infinity);
     if (Number.isFinite(max)) box.style.maxHeight = max + "px";
     if (x.HeightControlVariant === "UseContentHeight") return;
     if (rows > 0) {
-      const height = byRows ? rowViewport(rows) : rows * (x.Header === "false" ? 13.5 : rowHeight);
+      const height = byRows ? rowViewport(rows) : formHeight(rows);
       box.style.height = height + "px";
     } else if (mainList && root.children.includes(x) && x.VerticalStretch !== "false") {
       // 主列表由预览区分配剩余高度，最小尺寸由实际表头、内容和导航栏决定。
       el.classList.add("stretchList");
     } else {
       // 自动高度估算整个视口，表头和滚动条占用视口内部空间。只有显式行数才单独计入表头。
-      const viewportRows = 8;
-      const dataRows = Math.max(1, viewportRows - headerRows);
-      box.style.height = (head.hidden ? 94 : rowViewport(dataRows)) + "px";
+      const defaultHeight = sizes.header + 7 * sizes.tableRow + sizes.tableFrame;
+      box.style.height = (head.hidden ? 94 : defaultHeight) + footer + "px";
     }
   }
   function table(x, kids) {
@@ -45,7 +83,9 @@ window.formPreviewFields = function formPreviewFields({
     const showSearch = x.SearchStringAddition?.Visible !== "false";
     if (showSearch && x.SearchStringLocation === "Top") el.append(bind(searchBox(), x.SearchStringAddition || {}));
     let status;
-    if (x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
+    // Do not insert an extra row of sample filters when the table has no status control.
+    const showStatus = dynamic || x.ViewStatusAddition || ["Top", "Bottom"].includes(x.ViewStatusLocation);
+    if (showStatus && x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
       status = bind(make("viewStatus"), x.ViewStatusAddition || {});
       for (const i of [1, 2])
         status.append(make("filterTag", "Поле" + i + ": Значение" + i));
@@ -59,15 +99,20 @@ window.formPreviewFields = function formPreviewFields({
     const tbl = document.createElement("table");
     const head = tbl.createTHead();
     const leaves = [];
+    const footers = [];
     const showColumn = (c) => visible(c) && !c.kind.endsWith("Addition") &&
       !(dynamic && (c.userHidden || (c.kind.endsWith("Field") && !c.data)));
     const cellWidth = (c, heading = "") => {
-      const date = attributes.get(c.data)?.dataType === "Дата";
-      // 数值列要同时容纳精度和列标题。显式宽度优先，隐藏表头不参与测量。
+      const attr = attributes.get(c.data);
+      const date = attr?.dataType === "Дата";
+      const digits = Number(attr?.digits);
       const precision = Number(root.columnWidths?.[c.data]);
-      const caption = section && precision && x.Header !== "false" ? textWidth(heading) / 10 : 0;
-      const width = Number(c.Width) || Math.max(precision || 0, caption) || (date ? 9 : 12);
-      return formSizing.constrain(width, c.MinWidth, c.MaxWidth) * 10 + 17;
+      const units = n => formSizing.constrain(n, c.MinWidth, c.MaxWidth) * sizes.unit;
+      if (Number(c.Width)) return units(c.Width) + sizes.columnPadding;
+      if (date || digits) return units(date ? 9 : digits) + sizes.typedPadding;
+      if (c.kind === "CheckBoxField" && heading) return textWidth(heading) + sizes.checkPadding;
+      const caption = section && precision && x.Header !== "false" ? textWidth(heading) / sizes.unit : 0;
+      return units(Math.max(precision || 0, caption) || 12) + sizes.columnPadding;
     };
     function columns(list, level) {
       const row = head.rows[level] || head.insertRow();
@@ -85,10 +130,12 @@ window.formPreviewFields = function formPreviewFields({
         cell.textContent = blank || c.TitleLocation === "None" ? "" : title(c);
         if (blank && !attributes.has(c.data) && !Number(c.Width)) {
           cell.style.minWidth = "0";
-          cell.style.width = "17px";
+          cell.style.width = sizes.columnPadding + "px";
+          cell.dataset.size = sizes.columnPadding;
           cell.scope = "col";
           row.append(cell);
           leaves.push(cell);
+          footers.push(c.FooterText);
           continue;
         }
         if (["Left", "Center", "Right"].includes(c.HeaderHorizontalAlign))
@@ -112,7 +159,7 @@ window.formPreviewFields = function formPreviewFields({
             continue;
           }
           // 行图标和状态标记占用首个可见列的空间，不属于字段本身的字符宽度。
-          const gutter = !leaves.length && x.RowPictureDataPath ? 2 * rowHeight : 0;
+          const gutter = !leaves.length && x.RowPictureDataPath ? 50 : 0;
           const size = (c.kind !== "ColumnGroup" || Number(c.Width) > 0
             ? cellWidth(c, cell.textContent)
             : members.reduce((sum, v) => sum + cellWidth(v), 0)) + gutter;
@@ -121,23 +168,25 @@ window.formPreviewFields = function formPreviewFields({
               !["Left", "Right"].includes(c.FixingInTable) && c.kind !== "LabelField");
           if (!flexible) {
             cell.style.minWidth = size + "px";
-            if (section && root.columnWidths?.[c.data] && !Number(c.Width)) cell.classList.add("numericColumn");
+            const attr = attributes.get(c.data);
+            if (!Number(c.Width) && ((section && root.columnWidths?.[c.data]) || attr?.digits ||
+                attr?.dataType === "Дата" || c.kind === "CheckBoxField"))
+              cell.style.width = size + "px";
           }
-          else if (Number(c.MinWidth) > 0) cell.style.minWidth = Number(c.MinWidth) * 10 + 17 + gutter + "px";
+          else if (Number(c.MinWidth) > 0) cell.style.minWidth = Number(c.MinWidth) * sizes.unit + sizes.columnPadding + gutter + "px";
           if (Number(c.Width) > 0 || c.kind === "ColumnGroup") cell.style.width = size + "px";
-          if (Number(c.MaxWidth) > 0) cell.style.maxWidth = Number(c.MaxWidth) * 10 + 17 + gutter + "px";
+          if (Number(c.MaxWidth) > 0) cell.style.maxWidth = Number(c.MaxWidth) * sizes.unit + sizes.columnPadding + gutter + "px";
+          if (cell.style.width) cell.dataset.size = size;
+          if (flexible) cell.dataset.stretch = "";
           if (c.kind === "ColumnGroup") for (const v of c.children) controls.set(v.ref, cell);
           cell.scope = "col";
           leaves.push(cell);
+          footers.push(members.map(v => v.FooterText).filter(Boolean).join(" "));
         }
       }
       return leaves.length - start;
     }
     columns(kids, 0);
-    // 数值列优先保持自然宽度，让未限定的列承担剩余空间。
-    const numeric = leaves.filter(cell => cell.classList.contains("numericColumn"));
-    if (numeric.length === leaves.length) numeric.pop();
-    for (const cell of numeric) cell.style.width = cell.style.minWidth;
     if (!leaves.length) head.rows[0].insertCell().textContent = title(x);
     for (const cell of leaves) cell.rowSpan = head.rows.length - cell.parentElement.rowIndex;
     if (x.Header === "false") head.hidden = true;
@@ -145,8 +194,15 @@ window.formPreviewFields = function formPreviewFields({
     const empty = body.insertRow().insertCell();
     empty.colSpan = leaves.length || 1;
     if (box.style.backgroundColor) empty.style.backgroundColor = box.style.backgroundColor;
+    if (x.Footer === "true" && leaves.length) {
+      // The empty row takes the height that is left, so the footer stays at the bottom of the table.
+      box.classList.add("withFooter");
+      const filler = body.insertRow().insertCell();
+      filler.colSpan = leaves.length;
+      const row = tbl.createTFoot().insertRow();
+      for (const text of footers) row.insertCell().textContent = text || "";
+    }
     sizeTable(x, el, box, mainList, head);
-    if (Number(x.HeaderHeight) > 0) head.style.height = "calc(" + Number(x.HeaderHeight) + " * var(--table-row-height))";
     if (x.HorizontalScrollBar === "UseAlways") box.style.overflowX = "scroll";
     if (x.HorizontalScrollBar === "DontUse") box.style.overflowX = "hidden";
     box.append(tbl);
@@ -172,17 +228,21 @@ window.formPreviewFields = function formPreviewFields({
     return el;
   }
 
+  // A title to the right or below has no colon.
+  function titleText(x, label) {
+    return ["Right", "Bottom"].includes(x.TitleLocation) ? label : label.replace(/:$/, "") + ":";
+  }
   function inputField(x, label) {
     const attribute = attributes.get(x.data);
     const multiline = x.MultiLine === "true" || (x.MultiLine !== "false" && attribute?.multiline);
     // 独立字符串属性的多行输入框在自动布局时将标题放在上方，显式标题位置优先。
     const stacked = ["Top", "Bottom"].includes(x.TitleLocation) ||
-      (multiline && !x.explicitTitleLocation &&
+      (multiline && Number(x.Height) !== 1 && (x.TitleLocation || "Auto") === "Auto" &&
         (x.MultiLine !== "true" || attribute?.dataType?.startsWith("Строка")));
     const el = make("field" + (stacked ? " stacked" : ""));
     if (["Right", "Bottom"].includes(x.TitleLocation)) el.classList.add("trailingLabel");
     if (x.TitleLocation !== "None" && x.ShowTitle !== "false") {
-      const caption = make("fieldLabel", label.replace(/:$/, "") + ":");
+      const caption = make("fieldLabel", titleText(x, label));
       paintTitle(caption, x);
       if (Number(x.TitleHeight) > 1) caption.dataset.lines = x.TitleHeight;
       if (caption.dataset.lines || /[\n\r]/.test(label)) el.classList.add("tallCaption");
@@ -202,25 +262,26 @@ window.formPreviewFields = function formPreviewFields({
     const reference =
       /^[А-Яа-яЁё]+Ссылка\./.test(type) || (catalogForm && x.data === main.name + ".Parent");
     const editable = x.ReadOnly !== "true";
+    const numeric = type.startsWith("Число") || root.numericTypes?.includes(type);
     const choices = x.DropListButton === "true" || (editable && x.DropListButton !== "false" &&
       (x.ListChoiceMode === "true" || (reference && x.ChoiceButton !== "false")));
     const open = reference && x.OpenButton !== "false" && !type.startsWith("Перечисление");
     const choice = x.ChoiceButton !== "false" && x.ChoiceButtonRepresentation !== "ShowInDropList" &&
-      (x.ChoiceButton === "true" || (editable && (date || reference)));
+      (x.ChoiceButton === "true" || (editable && (date || numeric || reference)));
     const separateChoice = x.ChoiceButtonRepresentation === "ShowInInputField" ||
       x.ChoiceButtonRepresentation === "ShowInDropListAndInInputField";
     const buttons = [];
     if (choices && !date) buttons.push(make("chooser", "▾"));
-    if (choice && (date || !choices || separateChoice))
-      buttons.push(date ? make("chooser calendarButton", "▦") : make("chooser", "…"));
+    if (choice && (date || numeric || !choices || separateChoice))
+      buttons.push(date ? make("chooser calendarButton", "▦") : make("chooser" + (numeric ? " calculator" : ""), numeric ? "▦" : "…"));
     if (x.ClearButton === "true") buttons.push(make("chooser", "×"));
     if (open) buttons.push(make("chooser openRef", "⧉"));
     if (x.CreateButton === "true") buttons.push(make("chooser", "+"));
     if (x.SpinButton === "true") buttons.push(make("chooser spin", "▴\n▾"));
     const buttonWidth = "calc(" + buttons.length + " * var(--chooser-width))";
     el.style.setProperty("--buttons", buttonWidth);
-    const fieldWidth = (units) => "calc(" + (units * 10 + 11) + "px + " + buttonWidth + ")";
-    const numeric = type.startsWith("Число") || root.numericTypes?.includes(type);
+    const characters = (units) => units * sizes.unit + sizes.fieldPadding + "px";
+    const fieldWidth = (units) => "calc(" + characters(units) + " + " + buttonWidth + ")";
     const fixedLength = Number(numeric ? attribute?.digits : attribute?.length);
     const autoNumber = documentForm && x.data === main.name + ".Number" && root.autoNumber;
     if (autoNumber) input.classList.add("autoNumber");
@@ -230,13 +291,8 @@ window.formPreviewFields = function formPreviewFields({
     const stretch = x.HorizontalStretch === "true" ||
       (x.HorizontalStretch !== "false" && string && Number(x.Width) > 0 && fixedLength > Number(x.Width));
     const preferred = reference ? referenceWidth : string && fixedLength ? Math.min(fixedLength, 40) : 0;
-    if (preferred) {
-      const units = formSizing.constrain(preferred, x.MinWidth, x.MaxWidth);
-      input.style.setProperty("--natural-width", fieldWidth(units));
-      if (string && !stretch && !stacked && !multiline && !Number(x.Width) && !Number(x.MaxWidth) &&
-          x.HorizontalStretch !== "false" && x.AutoMaxWidth !== "false")
-        input.dataset.autoLength = units;
-    }
+    if (preferred)
+      input.style.setProperty("--natural-width", fieldWidth(formSizing.constrain(preferred, x.MinWidth, x.MaxWidth)));
     const width =
       (Number(x.Width)>0 ? formSizing.constrain(x.Width,x.MinWidth,x.MaxWidth) : 0) ||
       (date
@@ -247,9 +303,9 @@ window.formPreviewFields = function formPreviewFields({
           ? reference
             ? Math.min(Number(x.presentationLength) || referenceWidth, referenceWidth)
             : Math.min(fixedLength || 40, 40)
-          : 0);
+          : string && fixedLength <= sizes.shortString ? fixedLength || 0 : 0);
     if (documentForm && !autoNumber && x.data === main.name + ".Number" && !Number(x.Width) && x.HorizontalStretch !== "true") {
-      input.style.width = Math.min(fixedLength || 11, 40) * 10 + 11 + "px";
+      input.style.width = characters(Math.min(fixedLength || 11, 40));
       input.style.flex = "none";
       el.classList.add("fixed-size");
     } else if (width > 0 && !stretch) {
@@ -268,26 +324,36 @@ window.formPreviewFields = function formPreviewFields({
     }
     if (stretch || Number(x.MinWidth) > 0) el.classList.add("sizedField");
     const height = formSizing.constrain(x.Height,0,x.MaxHeight);
-    if (multiline || height > 1) {
+    const inputHeight = rows => (rows * sizes.multilineRow + sizes.multilineOffset) + "px";
+    if ((multiline && height !== 1) || height > 1) {
       el.classList.add("multiLineField");
-      input.style.height = (height > 1 ? height * 26 + 3 : 3 * 26 + 6) + "px";
+      input.style.height = inputHeight(height || 2);
     }
-    if (Number(x.MaxHeight)>0) input.style.maxHeight=Number(x.MaxHeight)*26+3+"px";
+    if (Number(x.MaxHeight) > 0) input.style.maxHeight = inputHeight(Number(x.MaxHeight));
     if (Number(x.MinWidth) > 0)
       input.style.minWidth = fieldWidth(Number(x.MinWidth));
     else if (stacked && !width && Number(x.inputCodeLength) > 0) {
       const chars = Math.min(Number(x.inputCodeLength), Number(x.MaxWidth) || Infinity);
       input.style.setProperty("--input-code", chars + "ch");
     }
+    // Without a width of its own a field takes the limit. When a row has not enough room, all its fields shrink alike.
+    const bound = (limit) => {
+      el.classList.add("boundedField");
+      input.style.setProperty("--input-limit", limit);
+    };
     if (Number(x.MaxWidth) > 0 && !(reference && x.AutoMaxWidth === "true")) {
       // 日期的字符上限只约束编辑区，日历按钮另占宽度。
-      input.style.maxWidth = components === "D" ? fieldWidth(Number(x.MaxWidth)) : Number(x.MaxWidth) * 10 + 11 + "px";
-      if (!stacked && !width && x.HorizontalStretch !== "true") {
-        el.classList.add("boundedField");
-        el.style.setProperty("--input-limit", input.style.maxWidth);
+      const limit = components === "D" ? fieldWidth(Number(x.MaxWidth)) : characters(Number(x.MaxWidth));
+      input.style.maxWidth = limit;
+      if (!width && x.HorizontalStretch !== "true") bound(limit);
+    } else if (!el.classList.contains("fixed-size")) {
+      if (x.AutoMaxWidth === "false") el.classList.add("wideField");
+      else {
+        const limit = Math.max(sizes.fieldLimit, width * sizes.unit + sizes.fieldPadding) + "px";
+        if (width) input.style.maxWidth = limit;
+        else bound(limit);
       }
-    } else if (type.startsWith("Строка") && x.HorizontalStretch === "true" && !width && !x.InputHint)
-      input.style.maxWidth = "411px";
+    }
     if (
       (attribute?.required ||
         x.AutoMarkIncomplete === "true" ||
@@ -306,6 +372,38 @@ window.formPreviewFields = function formPreviewFields({
     }
     input.append(...buttons);
     el.append(input);
+    return el;
+  }
+  function checkBox(x, label) {
+    const place = x.TitleLocation || "Auto";
+    if (x.CheckBoxType === "Tumbler") return optionField(x, label, ["Да", "Нет"], true);
+    const el = make("check" + (x.CheckBoxType === "Switcher" ? " switcher" : ""));
+    if (place !== "None") el.textContent = titleText(x, label);
+    if (place === "Auto" || place === "Left") el.classList.add("leftTitle");
+    if (place === "Top" || place === "Bottom") el.classList.add("title" + place);
+    return el;
+  }
+  function radioButtons(x, label) {
+    const choices = x.choices?.filter(Boolean);
+    const tumbler = x.RadioButtonType === "Tumbler";
+    return choices?.length ? optionField(x, label, choices, tumbler) : options(x, [label], tumbler);
+  }
+  function options(x, choices, tumbler) {
+    const el = make("options" + (tumbler ? " tumbler" : ""));
+    for (const choice of choices) el.append(make("radio", choice));
+    if (Number(x.ColumnsCount) > 1)
+      el.style.gridTemplateColumns = "repeat(" + Number(x.ColumnsCount) + ",max-content)";
+    return el;
+  }
+  function optionField(x, label, choices, tumbler) {
+    const place = x.TitleLocation || "Auto";
+    if (place === "None") return options(x, choices, tumbler);
+    const stacked = place === "Top" || place === "Bottom" || (place === "Auto" && Number(x.ColumnsCount) === 1);
+    const el = make("field optionField" + (stacked ? " stacked" : ""));
+    if (place === "Right" || place === "Bottom") el.classList.add("trailingLabel");
+    const caption = make("fieldLabel", titleText(x, label));
+    paintTitle(caption, x);
+    el.append(caption, options(x, choices, tumbler));
     return el;
   }
   function calendar(x) {
@@ -348,5 +446,5 @@ window.formPreviewFields = function formPreviewFields({
     );
     return el;
   }
-  return { table, inputField, calendar };
+  return { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle };
 };

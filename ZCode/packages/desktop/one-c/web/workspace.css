@@ -755,24 +755,58 @@ footer:has(.error) {
 }
 
 /* The preview has a fixed design surface inside a scrollable workspace. */
-#work.withForm #preview {background:var(--bg);padding:3px 7px 12px}
+#work.withForm #preview {background:var(--bg);padding:3px 7px 12px;scrollbar-gutter:stable}
 #preview .paper {
-  width:var(--design-width,986px);
+  width:var(--design-width,max(100%,668px));
   border-radius:0;
   flex:none;
   border:1px solid #858c95;
   box-shadow:2px 2px 0 #717880;
-  padding:0 10px 11px;
-  gap:9px;
+  padding:0 20px 13px 13px;
+  --line:#a0a0a0;
+  --page-line:#b3b3b3;
+  --fg:#333;
+  --title:#4d4d4d;
+  --accent:#009646;
+  --link:#1c55ae;
+  --readonly-line:#d7d7d7;
+  --button-line:#b2b2b2;
+  --button-bottom:#9b9b9b;
+  --button-shadow:#d2d2d2;
+  --button-fill:linear-gradient(white 50%,#ececec);
+  --primary-fill:linear-gradient(#ffe83c,#ffe000 50%,#ecd000);
+  --primary-line:#aa9600;
+  --primary-text:#474747;
+  --tab-fill:#ebebeb;
+  --header-fill:#f2f2f2;
+  --header-line:#ccc;
+  --row-line:#e6e6e6;
+  --radius:3px;
+  --field-height:25px;
+  --button-height:26px;
+  --button-padding:13.5px;
+  --mark-size:15px;
+  --mark-gap:5px;
+  --switch-width:34px;
+  --switch-height:20px;
+  --legend-height:22px;
+  --plain-height:20px;
+  --toggle-height:24px;
+  --section-gap:8px;
+  --row-gap:9px;
+  --column-gap:10px;
+  --cell-padding:8px;
+  --text-font:13px/16px "Segoe UI",sans-serif;
+  --legend-font:16px/20px "Segoe UI",sans-serif;
+  gap:var(--row-gap);
   font:13px/17px "Segoe UI",sans-serif;
-  --line:#a5a5a5;
-  --fg:#173754;
   --label:84px;
+  --label-gap:3px;
   --chooser-width:21px;
   --tip-space:1em;
   --input-min-width:32px;
 }
-#preview .formHead {height:23px;margin:0 -10px calc(11px - var(--body-gap,9px));padding-left:2px;background:#99b5d1;font:600 12px Tahoma,sans-serif;color:#151515}
+#preview .formHead {height:23px;margin:0 -20px calc(11px - var(--body-gap,9px)) -13px;padding-left:2px;background:#99b5d1;font:600 12px Tahoma,sans-serif;color:#151515}
 #preview .formHead:has(+.commandbar) {margin-bottom:calc(3px - var(--body-gap,9px))}
 #preview .formHead+.commandbar {margin-bottom:calc(10px - var(--body-gap,9px))}
 #preview .formHead.controlSelected {background:#99b5d1;outline:none}
@@ -782,19 +816,31 @@ footer:has(.error) {
 .paper .compact {gap:0}
 .paper .compact>:not(:first-child) {margin-left:-1px}
 .paper .cmd {
-  font:13px/16px "Segoe UI",sans-serif;
+  font:var(--text-font);
   padding:4px 12px;
-  border-radius:2px;
-  min-height:26px;
-  color:#383838;
+  border-radius:var(--radius);
+  min-height:var(--button-height);
+  background:var(--button-fill);
+  border-color:var(--button-line);
+  border-bottom-color:var(--button-bottom);
+  color:var(--title);
+  box-shadow:0 1px var(--button-shadow);
   display:flex;
   gap:7px;
   align-items:center;
   justify-content:center;
 }
 .paper .cmd:has(img,.glyph) {padding:4px 6px}
-.paper .usualButton:not(.growAcross) {align-self:flex-start;width:max-content;line-height:1.25;padding-inline:1em}
-.paper .usualButton :is(img,.glyph) {width:1.5em;height:1.5em}
+.paper .usualButton:not(.growAcross) {
+  align-self:flex-start;
+  flex:none;
+  width:max-content;
+  max-width:100%;
+  padding-inline:var(--button-padding);
+  margin-bottom:1px;
+  gap:0;
+}
+.paper .usualButton .glyph {width:16px;height:16px}
 .paper .compact:has(.moveArrow) {flex:none}
 .paper .compact .cmd:has(.moveArrow) {width:30px;height:26px;flex:none}
 .paper .compact .cmd:first-child:has(.moveArrow) {border-radius:2px 0 0 2px}
@@ -815,15 +861,13 @@ footer:has(.error) {
 .paper .commandbar>.moreCommands+.cmd {width:30px;flex:none;color:black;font-size:14px}
 .paper .commandbar>.compact .cmd:has(.moveArrow):last-child {width:31px}
 .paper .moreCommands>summary {padding-inline:10px}
-.paper .cmd {box-shadow:0 1px 1px #0002}
 .paper .preview-options .cmd {box-shadow:none}
 .paper .glyph {display:grid;place-items:center;color:#406d91}
 .paper .cmd :is(svg,img),.paper .glyph svg,.paper .pagebar img {width:16px;height:16px;object-fit:contain}
 .paper .cmd.primary {
-  font-size:14px;
-  background:linear-gradient(#fff37d,#ffdf00 75%,#ffd600);
-  border-color:#b89a00;
-  color:#302700;
+  background:var(--primary-fill);
+  border-color:var(--primary-line);
+  color:var(--primary-text);
   font-weight:600;
 }
 .paper .preview-menu {position:relative;flex:none}
@@ -837,18 +881,25 @@ footer:has(.error) {
 .paper .search-placeholder {flex:0 1 260px;margin-left:auto;color:#bcc2cb}
 .paper .commandbar>.search-placeholder {flex:1 1 4em;max-width:260px}
 .paper .search-placeholder~.moreCommands {margin-left:0}
-.paper .vertical {gap:9px}
-.paper .horizontal {flex-wrap:nowrap;align-items:center;gap:9px 10px}
+.paper .vertical {gap:var(--row-gap)}
+.paper .horizontal {flex-wrap:nowrap;align-items:center;gap:var(--row-gap) var(--column-gap)}
 .paper .horizontal.canWrap {flex-wrap:wrap}
-.paper .horizontal>:is(.vertical,.horizontal,.framed,.grid,.pages) {flex:1 1 0;min-width:0}
+.paper .horizontal>:is(.vertical,.horizontal,.framed,.grid,.pages) {flex:0 1 auto;min-width:0}
+.paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 1 0}
 .paper .horizontal>.vertical:has(>.calendar) {flex:none}
-.paper .horizontal>.vertical:has(>.collapsible) {flex:1.3 1 0}
-.paper .horizontal>.field {flex:1 1 0}
-.paper>.horizontal:not(.equalColumns,.weightedColumns)>.field:not(.fixed-size,.stacked,.boundedField) {flex-basis:var(--buttons)}
+.paper .horizontal>.field {flex:0 1 auto}
+.paper .horizontal>:is(.wideField,.sizedField:not(.fixed-size,.boundedField)) {flex:1 1 0}
+.paper>.horizontal:not(.equalColumns,.weightedColumns)>:is(.wideField,.sizedField):not(.fixed-size,.stacked,.boundedField) {flex-basis:var(--buttons)}
+/* fitColumns gives the fields of a row that has not enough room one common width. */
+.paper .horizontal.columnRow {flex-wrap:nowrap}
+.paper .horizontal.columnRow>:not(.wideContent) {flex:none!important}
+.paper .horizontal.columnRow>.wideContent {min-width:min(100%,160px)}
+.paper .horizontal.columnRow>.wideContent.sizedField {min-width:min-content}
+.paper .columnRow .vertical>:is(.caption,.options):not(.growAcross) {align-self:flex-start}
 .paper .horizontal>.fixed-size {flex:0 1 auto}
-.paper .horizontal>.field.boundedField {flex:0 1 auto}
-.paper .boundedField>.input {flex:0 1 var(--input-limit);width:var(--input-limit)}
-.paper .horizontal>.boundedField>.fieldLabel {flex:none;white-space:pre}
+.paper .fixed-size>.input {min-width:21px}
+.paper .boundedField>.input {flex:0 1 auto;width:min(var(--input-limit),var(--level,9999px))}
+.paper .vertical>.sizedField:not(.fixed-size,.boundedField,.stacked)>.input {width:var(--natural-width,auto)}
 .paper .horizontal:is(.measureRow,.allocatedRow) {flex-wrap:nowrap}
 .paper .horizontal.measureRow>:is(.field,.check) {flex:none!important;width:max-content;max-width:none}
 .paper .horizontal.measureRow>.field>.fieldLabel {max-width:none}
@@ -857,20 +908,13 @@ footer:has(.error) {
 .paper .horizontal.stackGroup {display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:row;align-items:start}
 .paper .horizontal.stackGroup>.field.fixed-size {justify-self:start}
 .paper .horizontal.stackGroup>.check {justify-self:start}
-#preview .paper.boundedForm {width:max-content;max-width:var(--design-width,986px)}
-.paper.boundedForm>.grid {contain:inline-size}
-.paper.boundedForm>.horizontal>.vertical {flex:0 1 max-content}
-.paper.boundedForm>.stacked {align-items:stretch}
 .paper>.alignGroupRight {align-self:flex-end}
-.paper>.field.stacked.multiLineField {gap:4px}
-.paper>.field.stacked.multiLineField>.fieldLabel {margin-top:0}
-.paper>.field.stacked.multiLineField>.input {flex:none;width:100%}
+.paper .field.stacked {gap:4px}
+.paper .field.stacked>.fieldLabel {margin-top:0;line-height:16px}
+.paper .field.stacked.multiLineField>.input {flex:none}
 /* 零基准会把自动列压到单个字符。保留标题、输入区和按钮，宽表格只在自身视口内滚动。 */
-#preview .paper.fitFields {min-width:min-content}
-.paper.fitFields .cells {contain:inline-size}
-.paper.fitFields>.horizontal:not(.canWrap,.equalColumns)>.stacked,
 .paper .horizontal>.stacked:not(.fixed-size) {min-width:min-content}
-.paper .horizontal>.stacked:not(.fixed-size) {flex-basis:var(--field-basis,0)}
+.paper .horizontal>.stacked:not(.fixed-size,.boundedField) {flex-basis:var(--field-basis,0)}
 .paper .horizontal>.stacked>.fieldLabel {max-width:100%}
 .paper .horizontal>.stacked:not(.fixed-size)>.input {min-width:min-content}
 /* 让浏览器用实际字体、内边距和按钮计算最小宽度，避免重复估算边框。 */
@@ -892,6 +936,7 @@ footer:has(.error) {
 .paper .horizontal>.pages:has(>.sheet.tabless:empty) {display:none}
 .paper .horizontal>.pages:has(>.sheet.tabless>.fixed-size:only-child) {flex:0 0 auto}
 .paper .horizontal>.rightDock {margin-left:auto}
+.paper .commandbar.rightDock {justify-content:safe flex-end}
 .paper .vertical>.alignGroupRight {align-self:flex-end}
 .paper .horizontal>.alignGroupRight {flex:0 1 auto;margin-left:auto}
 .paper .alignGroupRight.horizontal>.vertical:not(:only-child) {flex:0 1 auto}
@@ -899,7 +944,7 @@ footer:has(.error) {
 .paper .alignGroupRight .field>.input.readonly {flex-shrink:0!important}
 .paper .horizontal.alignMiddle>:not(.growDown) {align-self:center}
 .paper .vertical.alignBottom {justify-content:flex-end}
-.paper .throughAlign>.alignGroupRight.horizontal {align-self:stretch;margin-left:calc(var(--label) + 6px)}
+.paper .throughAlign>.alignGroupRight.horizontal {align-self:stretch;margin-left:calc(var(--label) + var(--label-gap))}
 .paper .multiLineField>.fieldLabel {align-self:flex-start;margin-top:4px}
 /* 无标题的绑定值在设计时为空，仍需保留显示值的空间。 */
 .paper .horizontal>.valueOnly:not(.growAcross) {flex:none}
@@ -907,10 +952,25 @@ footer:has(.error) {
 /* 空装饰保留预留宽度，但同排的输入框优先使用有上限的空间。 */
 .paper .horizontal>.pages:has(>.sheet.tabless>.emptyDecoration:only-child) {max-width:max-content}
 .paper .tabless>.emptyDecoration {max-width:100%}
-.paper .check.aligned:not(.switcher) {width:calc(var(--label) + 21px)}
-.paper .check.aligned:not(.switcher)::before {order:1;margin-left:auto}
-.paper .check.aligned:not(.switcher)::after {content:":";margin-left:-6px}
+/* The title of a check mark stands in the column of titles, the mark on the line of the fields. */
+.paper .check.leftTitle {
+  flex:none;
+  justify-content:space-between;
+  gap:0;
+  width:calc(var(--label) + var(--label-gap) + 1px + var(--mark-size));
+  white-space:normal;
+}
+.paper .check.leftTitle.switcher {width:calc(var(--label) + var(--label-gap) + 2px + var(--switch-width))}
+.paper .check.leftTitle::before {order:1}
+.paper .check.leftTitle.withTip::after {order:2;margin-right:-1em}
+.paper .check:not(.leftTitle)::before {margin-left:1px}
+.paper .check:is(.titleTop,.titleBottom) {flex-direction:column;align-items:flex-start;gap:4px var(--mark-gap);min-height:37px;line-height:16px}
+.paper .check.titleTop {flex-direction:column-reverse;justify-content:flex-end}
+.paper .titlesRight>.check.leftTitle {justify-content:flex-end;gap:var(--mark-gap)}
+.paper .titlesRight>.field>.fieldLabel.aligned {text-align:right}
+.paper .fieldsRight>.field:not(.stacked)>.input {margin-left:auto}
 .paper .horizontal.equalColumns {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:start}
+.paper .horizontal.equalColumns:not(.wideContent) {width:fit-content;max-width:100%}
 .paper .horizontal.equalColumns.canWrap:has(>.pages .grid+.grid,>.pages .grid ~ .vertical,>.pages .weightedColumns) {grid-auto-flow:row;grid-template-columns:100%}
 .paper .horizontal.weightedColumns {flex-wrap:nowrap;align-items:flex-start}
 .paper .horizontal.weightedColumns>.vertical {flex-basis:max-content;min-width:0}
@@ -919,7 +979,7 @@ footer:has(.error) {
   width:var(--natural-width,13em);
   flex:1 1 auto;
 }
-.paper .horizontal.weightedColumns>:first-child {border-right:1px dashed #d6d6d6;padding-right:5px}
+.paper .weightedColumns.wideContent>:first-child {border-right:1px dashed #d6d6d6;padding-right:5px}
 .paper .horizontal.weightedColumns>.vertical:has(>.grid) {flex-basis:50%}
 .paper .horizontal:has(>.vertical>.calendar)>.pages {border-right:1px dashed #ddd;padding-right:5px}
 .paper .vertical:has(>.calendar) {--label:auto}
@@ -927,10 +987,11 @@ footer:has(.error) {
 .paper .horizontal:has(>.vertical>.calendar)>.pages>.sheet {flex:1}
 .paper .horizontal:has(>.vertical>.calendar)>.pages>.sheet>.grid {display:flex;flex-direction:column;flex:1}
 .paper .horizontal:has(>.vertical>.calendar)>.pages>.sheet>.grid>.cells {flex:1;min-height:200px}
-.paper .field {gap:6px}
-.paper .field:has(>.fieldLabel.aligned) {--label-gap:.5ch;gap:var(--label-gap)}
+.paper .field {gap:5px}
+.paper .field:has(>.fieldLabel.aligned) {gap:var(--label-gap)}
 .paper .trailingLabel>.fieldLabel {order:1}
-.paper .cmd.form-link {background:none;border:none;padding:0;color:#1565a9}
+.paper .form-link {color:var(--link)}
+.paper .cmd.form-link {align-self:flex-start;background:none;border:none;padding:0;box-shadow:none;min-height:18px;color:var(--link)}
 .paper .sideTabs {display:flex;align-items:stretch}
 .paper .sideTabs>.pagebar {flex-direction:column;align-items:stretch}
 .paper .sideTabs>.sheet {flex:1}
@@ -949,27 +1010,66 @@ footer:has(.error) {
 }
 .paper .horizontal>.field:not(:first-child)>.fieldLabel,
 .paper .horizontal>.check+.field>.fieldLabel {width:auto;min-width:0}
-.paper .fieldLabel.aligned {width:var(--label)!important;flex:none;overflow-wrap:normal}
 /* 同列标题已按实际文字测量，百分比上限会使较窄行的起点偏移。 */
-.paper .horizontal>.field>.fieldLabel.aligned {max-width:calc(100% - var(--label-gap) - var(--input-min-width))}
+.paper .fieldLabel.aligned {
+  width:var(--label)!important;
+  max-width:calc(100% - var(--label-gap) - var(--input-min-width))!important;
+  flex:none;
+  overflow-wrap:normal;
+}
 .paper .horizontal>.options:has(.aligned) {flex:0 0 var(--option-width,auto)}
-.paper .fieldLabel,.paper .caption {color:#16385d}
-.paper .fieldLabel {white-space:pre-wrap}
+.paper .fieldLabel {color:var(--title);white-space:pre-wrap}
+.paper .caption:not(.form-link) {color:var(--fg)}
 .paper .field.tallCaption>.fieldLabel {line-height:16px}
 .paper .field.tallCaption:not(.stacked) {align-items:flex-start}
 .paper .horizontal:has(>.tallCaption)>.field {align-self:flex-start}
-.paper .caption,.paper .check {min-height:17px}
+.paper .caption {min-height:18px;line-height:16px}
+.paper .caption:not(.growAcross,.formattedTitle) {max-width:400px}
+.paper .check {min-height:17px;white-space:nowrap}
 .paper .caption.formattedTitle {display:block;white-space:pre-wrap;line-height:normal;max-width:100%}
-.paper .check {gap:7px;white-space:nowrap}
-.paper .check:before,.paper .radio:before {content:"";display:inline-block;width:13px;height:13px;border:1px solid #a7a7a7;border-radius:2px;flex:none}
-.paper .switcher:before {border-radius:12px;width:31px;height:14px;background:radial-gradient(circle at 7px 50%, white 6px, #aaa 7px)}
-.paper .options {display:grid;gap:6px}
-.paper .radio {display:flex;align-items:center;gap:6px}
-.paper .radio:before {border-radius:50%;background:radial-gradient(#009653 2px,white 3px)}
+.paper .check,.paper .radio {gap:var(--mark-gap)}
+.paper .check:before,.paper .radio:before {
+  content:"";
+  display:inline-block;
+  box-sizing:border-box;
+  width:var(--mark-size);
+  height:var(--mark-size);
+  border:1px solid var(--line);
+  border-radius:1px;
+  color:var(--accent);
+  flex:none;
+}
+.paper .check:not(.switcher):before {
+  content:"✓";
+  font:bold 15px/13px sans-serif;
+  text-align:center;
+}
+.paper .switcher {min-height:21px}
+.paper .switcher:before {
+  border-radius:12px;
+  width:var(--switch-width);
+  height:var(--switch-height);
+  background:radial-gradient(circle at 9px 50%, white 7px, var(--line) 8px);
+}
+.paper .options {display:grid;gap:var(--row-gap) var(--column-gap)}
+.paper .radio {display:flex;align-items:center;min-height:17px}
+.paper .options:not(.tumbler) .radio {margin-left:1px}
+.paper .optionField:not(.stacked):has(>.options:not(.tumbler)) {align-items:flex-start}
+.paper .radio:before {border-radius:50%}
+.paper .radio:nth-child(1 of .radio):before {background:radial-gradient(var(--accent) 3px,white 4px)}
 .paper .tumbler {display:flex;gap:0}
 .paper .tumbler .radio {border:1px solid var(--line);padding:3px 8px}
 .paper .tumbler .radio:before {display:none}
-.paper .input {border-radius:2px;position:relative;white-space:pre;min-width:var(--input-min-width);max-width:100%}
+.paper .input {
+  border-radius:var(--radius);
+  height:var(--field-height);
+  min-height:var(--field-height);
+  position:relative;
+  white-space:pre;
+  min-width:var(--input-min-width);
+  max-width:100%;
+  color:var(--fg);
+}
 .paper .input.required:before {content:"";position:absolute;left:2px;right:calc(var(--buttons,0px) + 2px);bottom:2px;border-bottom:1px dotted #df3f3f}
 .paper .input .chooser {border-left:1px solid var(--line);display:grid;place-items:center;height:100%;min-width:var(--chooser-width);padding:0;color:#444}
 .paper .coloredInput .chooser {background:white}
@@ -979,41 +1079,56 @@ footer:has(.error) {
 .paper .input .openRef::before,.paper .input .openRef::after {content:"";position:absolute;width:4px;height:4px;border:1px solid #555}
 .paper .input .openRef::before {left:5px;top:10px}
 .paper .input .openRef::after {left:8px;top:7px;background:white}
-.paper .input .calendarButton {font-size:0;line-height:0;display:flex;align-items:center;justify-content:center}
+.paper .input :is(.calendarButton,.calculator) {font-size:0;line-height:0;display:flex;align-items:center;justify-content:center}
 .paper .input .calendarButton::before {content:"";width:7px;height:5px;border:1px solid #555;border-top-width:3px;background:repeating-linear-gradient(white 0 1px,transparent 1px 2px),repeating-linear-gradient(90deg,transparent 0 1px,#666 1px 2px)}
+.paper .input .calculator::before {content:"";width:8px;height:9px;border:1px solid #555;border-top-width:3px;background:radial-gradient(#555 30%,transparent 40%) 0 0/2px 2px}
 .paper .input .calendarButton::after {content:"";position:absolute;width:3px;height:2px;border-inline:1px solid #555;transform:translateY(-4px)}
-.paper .input.readonly,.paper .input.autoNumber {background:white;border-color:#ddd}
+.paper .input.readonly,.paper .input.autoNumber {background:white;border-color:var(--readonly-line)}
 .paper .tinted .input.readonly {background:transparent}
 .paper .inputHint {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#b8bfca}
 .paper .zero {margin-left:auto;padding-right:4px;color:#333}
-.paper .alignEnd {justify-content:flex-end}
+/* A row that does not fit starts at the left edge, otherwise its beginning cannot be scrolled to. */
+.paper .alignEnd {justify-content:safe flex-end}
+.paper .alignCenter {justify-content:safe center}
 .paper .tinted {padding:5px}
+/* The background ends with the content of the group. */
+.paper .tinted:not(.wideContent) {align-self:flex-start;max-width:100%}
 .paper .tinted .fieldLabel {width:auto}
 .paper .framed {border:none;min-width:0}
 .paper .framed:not(.tinted) {padding:0}
-.paper .strongGroup>.vertical {border-left:2px solid #009653;padding-left:8px}
+.paper .strongGroup>:is(.vertical,.horizontal) {border-left:2px solid var(--accent);padding-left:8px}
+.paper :is(.vertical,.sheet,.stackGroup)>*+.separated,
+.paper>:not(.formHead)+.separated {margin-top:var(--section-gap)}
 .paper .vertical>.horizontal:has(>.form-link:first-child+.cmd) {justify-content:space-between}
-.paper .legend {font-size:16px;font-weight:400;color:#009550;margin-bottom:5px}
-.paper .plainGroup>.legend {font:inherit;margin-bottom:4px}
-.paper .collapsible.plainGroup>.legend {margin-bottom:5px}
-.paper .plainGroup .sectionToggle:before {display:none}
+.paper .legend {font:var(--legend-font);color:var(--accent);min-height:var(--legend-height);margin:0}
+.paper .plainGroup>.legend {font:inherit;min-height:var(--plain-height)}
+.paper .collapsible>.legend {font:var(--legend-font);min-height:var(--toggle-height)}
+.paper .collapsible>.legend:has(.sectionToggle[aria-expanded=false]) {min-height:var(--plain-height)}
 .paper .tinted .legend {color:#215ab0;font-size:13px}
-.paper .sectionToggle {border:0;background:transparent;color:#008e4d;padding:0;font:13px/17px "Segoe UI",sans-serif;cursor:pointer}
-.paper .sectionToggle:before {display:inline-block;content:"›";font-size:20px;width:18px;line-height:14px;vertical-align:middle}
-.paper .sectionToggle[aria-expanded=true]:before {transform:rotate(90deg)}
+.paper .sectionToggle,.paper .popupTrigger.form-link {
+  border:0;
+  background:transparent;
+  color:var(--accent);
+  padding:0;
+  font:var(--legend-font);
+  vertical-align:top;
+  text-decoration:underline;
+  cursor:pointer;
+}
 .paper .indentSection {padding-left:10px}
 .paper .withTip:after {content:"?";color:#0073cb;font:14px "Segoe UI",sans-serif;margin-left:2px;flex:none}
 .paper .picture {display:grid;place-items:center;flex:none;padding:0;min-width:0;color:inherit}
 .paper .picture img {max-width:100%;max-height:100%}
 .paper .photo {border:1px solid var(--line)}
 .paper .pagebar {gap:0}
-.paper .pagebar button {padding:5px 10px;background:linear-gradient(#f6f6f6,#e9e9e9);border-radius:2px 2px 0 0;color:#353535;font:13px/16px "Segoe UI",sans-serif;white-space:nowrap}
+.paper .pagebar button {padding:5px 10px;border-color:var(--page-line);background:var(--tab-fill);border-radius:2px 2px 0 0;color:var(--fg);font:var(--text-font);white-space:nowrap}
 .paper .pagebar img {vertical-align:middle;margin-right:6px}
 .paper .pagebar button.current {background:white;border-bottom-color:white;box-shadow:none}
 .paper .pagebar button+button {margin-left:-1px}
 .paper .pages:not(.sideTabs)>.pagebar {margin-bottom:-1px;position:relative}
 .paper .grid,.paper .pages,.paper .sheet {min-width:0}
-.paper .sheet {padding:9px 10px;gap:9px}
+.paper .pages:not(.wideContent) {align-self:flex-start;max-width:100%}
+.paper .sheet {padding:8px 10px 9px;gap:var(--row-gap);border-color:var(--page-line)}
 .paper .sheet.tabless {padding:0;border:0}
 .paper .tableTitle {font-weight:400;margin-bottom:3px}
 .paper .popupGroup {position:relative;align-self:flex-start;max-width:100%}
@@ -1035,9 +1150,30 @@ footer:has(.error) {
 .paper .viewStatus {display:flex;gap:14px;flex-wrap:wrap}
 .paper .filterTag {display:flex;align-items:center;gap:5px;background:#fff4ca;border:1px solid #d6ceb3;border-radius:3px;padding:2px 5px;line-height:16px;color:#63543e}
 .paper .filterTag::after {content:"×";background:#afa789;color:white;border-radius:50%;font:12px/12px sans-serif;width:12px;text-align:center}
-.paper .cells th {height:var(--table-row-height);white-space:nowrap;border:1px solid #d6d6d6;background:#f2f2f2;color:#384453;overflow:hidden;text-overflow:ellipsis}
-.paper .cells td {background:white;border:none}
-.paper .cells.required tbody td {height:var(--table-row-height);border-bottom:1px dotted #e33}
+.paper .cells table {border-collapse:separate;border-spacing:0}
+.paper .cells th,.paper .cells tfoot td {
+  height:var(--table-header-height);
+  padding:4px var(--cell-padding);
+  min-width:0;
+  max-width:none;
+  white-space:nowrap;
+  border:0;
+  border-bottom:1px solid var(--header-line);
+  background:var(--header-fill);
+  color:var(--title);
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.paper .cells th[scope="colgroup"] {background:var(--header-fill);text-align:left}
+.paper .cells thead th {vertical-align:top;padding-top:7px}
+.paper .cells th:not(:last-child),.paper .cells tfoot td:not(:last-child) {border-right:1px solid var(--header-line)}
+.paper .cells tfoot td {height:var(--table-footer-height)}
+.paper .withFooter:not(.rowViewport) {display:flex;flex-direction:column}
+.paper .withFooter:not(.rowViewport)>table {flex:1 0 auto}
+.paper .rowViewport.withFooter>table {align-self:stretch}
+.paper .cells.withFooter tbody tr+tr td {height:auto;padding:0;border:0}
+.paper .cells tbody td {height:var(--table-row-height);background:white;border:none;border-bottom:1px solid var(--row-line)}
+.paper .cells.required tbody td {border-bottom:1px dotted #e33}
 .paper .cells.rowViewport {--scroll-strip:13px;display:flex}
 .paper .rowViewport>table {flex:none;align-self:flex-start;width:calc(100% - var(--scroll-strip))}
 .paper .rowScroll {
@@ -1051,7 +1187,7 @@ footer:has(.error) {
   content:"";position:absolute;inset:-5px 0 auto;border-top:1px dashed #d6d6d6;
 }
 .paper .cells.listViewport {display:flex;flex-direction:column}
-.paper .cells.listViewport table {flex:none}
+.paper .cells.listViewport:not(.withFooter) table {flex:none}
 .paper .listNavigation {position:sticky;left:0;margin-top:auto;display:flex;justify-content:flex-end}
 .paper .listNavigation .glyph {width:24px;height:20px;color:#aaa;border-left:1px solid var(--line);border-top:1px solid var(--line)}
 .paper .listNavigation .glyph svg {width:13px;height:13px}
