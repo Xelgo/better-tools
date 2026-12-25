@@ -8,6 +8,7 @@ from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from hashlib import sha256
+from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -126,6 +127,13 @@ def module_descriptor(rel):
     if any(kind in LABELS and plural(kind) == folder and filename[:-4] in slots
            for kind, slots in SLOTS.items()):
         return f"{folder}/{name}.xml"
+
+
+def nearest_descriptor(rel, files):
+    """The object the file belongs to. Objects above it have rules of their own and may stay locked."""
+    if "/Ext/" not in rel:
+        return rel
+    return next((path for folder in PurePosixPath(rel).parents if (path := f"{folder}.xml") in files), None)
 
 
 def record_name(rel, configuration):
@@ -584,7 +592,10 @@ class VersionIndex:
             plan.existing.update((self.configuration[0], rules[0]))
             plan.dependencies.add(delivery)
             changed.remove(RULES)
-            selected.add("Configuration.xml")
+            # 1C applies a new rule to a module or another part only together with the description of its object.
+            owners = {owner for rel in added | changed if self.described(owner := nearest_descriptor(rel, previous))}
+            changed |= owners - added
+            selected |= owners | {"Configuration.xml"}
         # 1С 部分加载根模块时也会更新配置本身的版本，不能误判为其他对象被修改。
         roots = (added | changed) & ROOT_MODULES.keys()
         if roots and self.configuration:
