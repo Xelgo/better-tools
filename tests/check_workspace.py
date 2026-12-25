@@ -293,7 +293,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.click("#wsApply")
         expect(addon).to_contain_text("Без конфигурации")
         expect(page.locator("#wsAdd")).to_be_disabled()
-        expect(page.locator("#wsBases button")).to_have_count(0)
+        expect(page.locator("#wsBases button")).to_have_count(2)
+        page.locator("#wsBases button").first.click(button="right")
+        expect(page.get_by_role("menuitem", name="Привязать к проекту")).to_be_disabled()
+        expect(page.get_by_role("menuitem", name="Обновить", exact=True)).to_be_disabled()
+        page.keyboard.press("Escape")
         assert not errors, errors
     finally:
         page.close()
