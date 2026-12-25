@@ -11,6 +11,9 @@ window.createReadOnlyDiff = (host) => {
     enableSplitViewResizing: true,
     contextmenu: false,
   });
+  // The view remembers the size of its hidden host until the next frame. A difference counted before it
+  // would be shown inline and scrolled for a view without height.
+  view.onDidChangeModel(() => view.layout());
   view.onDidUpdateDiff(() => {
     const change = view.getLineChanges()?.[0];
     if (change)
