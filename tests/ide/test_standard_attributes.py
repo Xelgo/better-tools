@@ -15,6 +15,7 @@ from form_elements import data_paths, place
 from managed_forms import place_fields
 from metadata import xml
 from properties import inspect_xml, patch_xml
+from tree_properties import fields
 
 TABLE = ('<TabularSection uuid="1"><Properties><Name>Товары</Name><LineNumberLength>5</LineNumberLength></Properties>'
          '<ChildObjects><Attribute uuid="2"><Properties><Name>Цена</Name></Properties></Attribute></ChildObjects>'
@@ -71,6 +72,13 @@ class StandardAttributes(unittest.TestCase):
                 self.assertEqual(shown(raw), names.split())
                 # The form tree and the object data follow the same rules.
                 self.assertEqual([n["dataName"] for n in standards(xml(raw)[0], "")], names.split())
+
+    def test_catalog_fields_in_tree_properties(self):
+        for hierarchy in ("HierarchyOfItems", "HierarchyFoldersAndItems"):
+            catalog = xml(described("Catalog", TREE.format(hierarchy)))[0]
+            names = fields(catalog)
+            self.assertIn("Parent", names)
+            self.assertEqual("IsFolder" in names, hierarchy == "HierarchyFoldersAndItems")
 
     def test_tabular_section(self):
         for length, names in (("5", ["LineNumber"]), ("0", [])):
