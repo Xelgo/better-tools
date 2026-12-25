@@ -74,7 +74,7 @@ class SubsystemPicture(unittest.TestCase):
         self.api("save", body, 409)
         self.assertEqual(picture(saved)["value"], PICTURE)
         self.assertIn(f"<xr:Ref>{PICTURE}</xr:Ref>".encode(), path.read_bytes())
-        self.assertIn(b"<xr:LoadTransparent>false</xr:LoadTransparent>", path.read_bytes())
+        self.assertIn(b"<xr:LoadTransparent>true</xr:LoadTransparent>", path.read_bytes())
         obj = xml(path)[0]
         uid = obj.get("uuid")
         index = VersionIndex('<ConfigDumpInfo><ConfigVersions><Metadata name="Subsystem.Продажи.Subsystem.Опт" '
@@ -199,5 +199,5 @@ class SubsystemPicture(unittest.TestCase):
         props = xml(ext / ROOT).find("Subsystem/Properties")
         self.assertEqual([p.tag for p in props][-2:], ["Picture", "Content"])
         self.assertEqual(props.findtext("Picture/Ref"), "CommonPicture.Склад")
-        self.assertEqual(props.findtext("Picture/LoadTransparent"), "false")
+        self.assertEqual(props.findtext("Picture/LoadTransparent"), "true")
         self.assertEqual((self.root / ROOT).read_bytes(), base)

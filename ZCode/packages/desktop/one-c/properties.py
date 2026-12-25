@@ -1109,8 +1109,9 @@ def _apply_values(raw, editable, changes, sparse):
                 raise ValueError("Выберите общую или стандартную картинку")
             owner = path + ".0" if key in sparse else path
             ns = "" if b"xmlns:xr=" in raw else ' xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"'
+            # Конфигуратор 8.5.1 при выборе картинки пишет true.
             content = _children_xml(raw, owner, [f"<xr:Ref>{value}</xr:Ref>",
-                                                 "<xr:LoadTransparent>false</xr:LoadTransparent>"])
+                                                 "<xr:LoadTransparent>true</xr:LoadTransparent>"])
             fragment = f"<Picture{ns}>{content}</Picture>".encode()
             if key in sparse:
                 added.setdefault(path, (schema, element, {}))[2][tag] = fragment
