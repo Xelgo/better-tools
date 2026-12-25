@@ -24,7 +24,8 @@ FAILURE = "Не удалось скачать пакет с GitHub: соедин
 
 # Texts of the open dialog or of the window with less than 4.5:1, fields with less than 3:1, and what is cut off.
 PROBLEMS = """() => {
-  const root = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  // The upper dialog holds the focus, but a disabled button loses it.
+  const root = document.activeElement.closest("dialog") || [...document.querySelectorAll("dialog[open]")].pop() || document.body;
   const parts = color => color.match(/[\\d.]+/g).map(Number);
   const light = color => parts(color).slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
     .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
@@ -182,7 +183,7 @@ class Look(starter.Window):
         self.reply(self.request("launch"), error="Выполните:", command=COMMAND, details=OUTPUT)
         strip = self.page.locator("#error")
         expect(strip.locator("code")).to_have_text(COMMAND)
-        expect(strip.get_by_text("FATAL")).to_be_hidden()
+        expect(strip.locator("details")).not_to_have_attribute("open", "")
         strip.get_by_role("button", name="Скопировать").click()
         self.page.wait_for_function("sent.length")
         [sent] = self.page.evaluate("sent.splice(0)")
@@ -191,7 +192,7 @@ class Look(starter.Window):
         expect(strip.get_by_role("button")).to_have_text("Скопировано")
         # Enter opens the details and does not launch the IDE.
         strip.locator("summary").press("Enter")
-        expect(strip.get_by_text("FATAL")).to_be_visible()
+        expect(strip.locator("details")).to_have_attribute("open", "")
         self.assertEqual(self.page.evaluate("sent"), [])
         # Without a command the output is the only hint. This error comes by itself, not as an answer.
         self.reply(0, error="IDE завершила работу", command="", details="libnss3.so: cannot open")
@@ -229,6 +230,7 @@ class Look(starter.Window):
         self.assertTrue(self.page.locator("#search").evaluate("""e => {
           const text = document.createElement("span");
           text.style.font = getComputedStyle(e).font;
+          text.style.position = "fixed";
           text.textContent = e.placeholder;
           document.body.append(text);
           const width = text.getBoundingClientRect().width;
