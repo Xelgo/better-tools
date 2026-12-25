@@ -183,6 +183,7 @@ window.ideSettings = (() => {
       editor.updateOptions({ minimap: { enabled: !!saved.minimap } });
       applyBslAppearance(saved.editor);
     }, () => {});
+    setAutosave(saved.autosave || 0);
     bindings = { ...defaults, ...saved.bindings };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
     for (const [id] of commands) {
@@ -236,6 +237,10 @@ window.ideSettings = (() => {
     const prefs = draft.editor || {};
     host.innerHTML = `<div class="ideSectionHead"><strong>Редактор</strong>
       <button type="button" id="resetEditorSettings">Восстановить по умолчанию</button></div>
+      <label class="wsField"><span>Автосохранение модулей, секунд</span><input type="number" id="wsAutosave"
+        min="0" max="3600" step="1"></label>
+      <p>IDE сама сохраняет изменённые модули с этим интервалом, формы и объекты только по команде.
+        При 0 автосохранение выключено.</p>
       <div class="wsField"><label for="wsEditorFont">Семейство шрифта</label><div class="ideFont">
         <input type="text" id="wsEditorFont" maxlength="80">
         <select id="wsEditorFonts" aria-label="Выбрать шрифт из списка">${bslFonts.map(name =>
@@ -258,6 +263,12 @@ window.ideSettings = (() => {
     list.selectedIndex = -1;
     family.placeholder = actingFont(bslFontOptions().fontFamily) || "Моноширинный шрифт системы";
     family.value = prefs.fontFamily || "";
+    $("wsAutosave").value = draft.autosave || 0;
+    $("wsAutosave").oninput = e => {
+      // Like the map, the default is not written for older versions.
+      if (Number(e.target.value)) draft.autosave = Number(e.target.value);
+      else delete draft.autosave;
+    };
     size.value = prefs.fontSize ?? "";
     const color = group => prefs.colors?.[theme.value]?.[group] || bslDefaultColor(group, theme.value);
     function paint() {
@@ -309,6 +320,7 @@ window.ideSettings = (() => {
     };
     $("resetEditorSettings").onclick = () => {
       delete draft.editor;
+      delete draft.autosave;
       editorSettings(host, draft);
     };
     paint();
@@ -402,7 +414,7 @@ window.ideSettings = (() => {
       // The default keys of these two commands depend on the system, the file must not carry them to another one.
       bindings: Object.fromEntries(commands.map(([id]) => [id, draft.bindings[id]])
         .filter(([id, key]) => !["codeBack", "codeForward"].includes(id) || key !== defaults[id])),
-      density: draft.density || "compact", minimap: !!draft.minimap,
+      density: draft.density || "compact", minimap: !!draft.minimap, autosave: draft.autosave || 0,
       editor: checkedEditor(draft.editor) || {}, toolbar: draft.toolbar || buttonBar.sets(),
     }, null, 2) + "\n";
   }
@@ -417,13 +429,15 @@ window.ideSettings = (() => {
     }
     if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
     const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap,
-      editor: editorLook = draft.editor, toolbar: buttons, ...rest } = data;
+      autosave = draft.autosave || 0, editor: editorLook = draft.editor, toolbar: buttons, ...rest } = data;
     if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
     if (version > fileVersion)
       throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
     if (!record(keys)) throw Error("В файле нет списка горячих клавиш.");
     if (!densities.some(([id]) => id === density)) throw Error("В файле неверно указан размер интерфейса.");
     if (typeof minimap !== "boolean") throw Error("В файле неверно указана настройка карты кода.");
+    if (!Number.isInteger(autosave) || autosave < 0 || autosave > 3600)
+      throw Error("В файле неверно указано время автосохранения.");
     if (buttons !== undefined && !buttonBar.valid(buttons)) throw Error("В файле неверно указаны кнопки панели.");
     const known = {}, ignored = Object.keys(rest), released = [];
     for (const [id, key] of Object.entries(keys)) {
@@ -445,7 +459,7 @@ window.ideSettings = (() => {
       next[id] = "";
       released.push(title);
     }
-    return { bindings: next, density, minimap, editorLook: checkedEditor(editorLook), buttons, ignored, released };
+    return { bindings: next, density, minimap, autosave, editorLook: checkedEditor(editorLook), buttons, ignored, released };
   }
 
   /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
@@ -502,11 +516,13 @@ window.ideSettings = (() => {
         const text = await file.text();
         // The dialog could have been closed or switched to another section.
         if (!result.isConnected) return;
-        const { bindings: keys, density, minimap, editorLook, buttons, ignored, released } = imported(text, draft);
+        const { bindings: keys, density, minimap, autosave, editorLook, buttons, ignored, released } = imported(text, draft);
         if (buttons) draft.toolbar = buttons;
         Object.assign(draft, { bindings: keys, density });
         if (minimap) draft.minimap = true;
         else delete draft.minimap;
+        if (autosave) draft.autosave = autosave;
+        else delete draft.autosave;
         if (editorLook) draft.editor = editorLook;
         else delete draft.editor;
         result.textContent = ['Настройки загружены. Чтобы применить их, нажмите "Сохранить".',

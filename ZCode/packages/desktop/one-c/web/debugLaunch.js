@@ -13,10 +13,7 @@ window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note,
     const { app, profile } = request;
     let params = {};
     if (command === "debug") params = debugTools.quickOptions(profile);
-    else if (command === "update") {
-      if (unsaved(app)) throw Error("Сначала сохраните изменения в обновляемых проектах.");
-      params = { syncMode: "auto", confirm: app.id };
-    }
+    else if (command === "update") params = { syncMode: "auto", confirm: app.id };
     pending = { request, command };
     try {
       const result = await post({ op: "run", id: app.id, command, ...params });
@@ -35,13 +32,17 @@ window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note,
     }
   }
 
-  const unsaved = (app) => tabs.some(t => (t.dirty || t.saving) && app.updates.includes(t.n.workspaceId));
+  const unsaved = (app) => unsavedTabs(app.updates).length > 0;
 
   function offer(request, reason) {
+    const ids = request.app.updates, list = unsavedTabs(ids);
     modal("Запуск отладки", note(request.app.base.name + " · " + reason) +
-      note("Обновить базу перед запуском отладки?") +
+      note("Обновить базу перед запуском отладки?") + unsavedList(list, ids) +
       '<button type="button" id="debugSkipUpdate">Запустить без обновления</button>',
-      "Обновить и запустить", () => submit(request, "update"));
+      list.length ? "Сохранить, обновить и запустить" : "Обновить и запустить", async () => {
+        await saveTabs(unsavedTabs(ids));
+        await submit(request, "update");
+      });
     $("debugSkipUpdate").onclick = async () => {
       const button = $("debugSkipUpdate");
       button.disabled = true;

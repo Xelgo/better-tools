@@ -60,13 +60,16 @@ def validate_editor(data):
 
 
 def validate(data):
-    optional = {"density", "lastLaunched", "minimap", "editor"}
+    optional = {"autosave", "density", "lastLaunched", "minimap", "editor"}
     if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
     if type(data.get("minimap", False)) is not bool:
         raise ValueError("Проверьте настройку карты кода")
+    seconds = data.get("autosave", 0)
+    if type(seconds) is not int or not 0 <= seconds <= 3600:
+        raise ValueError("Укажите автосохранение от 0 до 3600 секунд")
     if "editor" in data:
         validate_editor(data["editor"])
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
