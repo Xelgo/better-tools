@@ -447,6 +447,10 @@ class Taxi(unittest.TestCase):
                 before, after = first["x"] - rows[i]["x"], rows[i]["x"] + rows[i]["width"] - last["x"] - last["width"]
                 with self.subTest(align=side):
                     self.assertLessEqual(abs({"left": before, "center": before - after, "right": after}[side]), 1)
+            # The background of a group ends 5 px after its field.
+            show(page, "Фон", [group("СФоном", field("ВФоне"), BackColor="style:ToolTipBackColor")], room=1767)
+            tinted, inner = boxes(".tinted")[0], boxes(".input")[0]
+            self.assertLessEqual(abs(tinted["x"] + tinted["width"] - inner["x"] - inner["width"] - 5), 1)
             show(page, "Подвал", known["ТаблицаСПодвалом"], room=867)
             self.assertEqual(page.locator("tfoot td").all_inner_texts(), ["Итого", "12", "", ""])
             foot, cells = boxes("tfoot tr")[0], boxes(".cells")[0]

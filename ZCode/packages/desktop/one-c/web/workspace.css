@@ -1089,6 +1089,8 @@ footer:has(.error) {
 .paper .alignEnd {justify-content:flex-end}
 .paper .alignCenter {justify-content:center}
 .paper .tinted {padding:5px}
+/* The background ends with the content of the group. */
+.paper .tinted:not(.wideContent) {align-self:flex-start;max-width:100%}
 .paper .tinted .fieldLabel {width:auto}
 .paper .framed {border:none;min-width:0}
 .paper .framed:not(.tinted) {padding:0}
