@@ -420,7 +420,9 @@ class BorrowPlan:
                 continue
             if rel.endswith(".xml"):
                 xml(new)
-            if old is not None and not self.target.permission(rel, old)[0]:
+            # A file without a saved owner belongs to a new object, whose parent is checked by its own file.
+            allowed, uid = self.target.permission(rel, old)
+            if not allowed and (old is not None or uid or self.target.support.error):
                 raise ValueError("Изменение расширения запрещено правилами поддержки")
             writes[self.target.root / rel] = (old, new)
         if not writes:
@@ -453,6 +455,8 @@ def borrow(source, extension, rel, body):
         raise ValueError("Ожидается путь к объекту основной конфигурации")
     plan = BorrowPlan(source, extension)
     doc = plan.descriptor(rel)
+    if "sourceRevision" in body and body["sourceRevision"] != sha256(doc.raw).hexdigest():
+        raise ValueError(STALE)
     obj = doc.obj
     if len(parts) == 2 and (obj.tag not in KINDS or obj.tag == "Language"):
         raise ValueError("Этот вид объекта нельзя добавить в расширение")
@@ -561,5 +565,10 @@ def original_location(extension, rel, request):
             origin, original_ref = matches[0]
     if (ext.tag, object_name(ext)) != (request["kind"], request["name"]):
         raise ValueError(STALE)
-    return dict(path=rel, ref=original_ref if ref else "", name=object_name(origin), kind=origin.tag,
-                uuid=adoption_id(origin))
+    result = dict(path=rel, ref=original_ref if ref else "", name=object_name(origin), kind=origin.tag,
+                  uuid=adoption_id(origin))
+    if request.get("members"):
+        # Forms and templates are registered here by name, their descriptors are separate files.
+        result["members"] = [f"{child.tag}.{child.findtext('Properties/Name') or child.text}"
+                             for child in origin.findall("ChildObjects/*")]
+    return result

@@ -109,7 +109,8 @@ def exercise(root, version, folder):
 
             call("apply_metadata_changes", operations=[
                 create("Catalog.Склады"), create("Catalog.Склады.Attribute.Адрес", "String(100)"),
-                create("Catalog.Склады.Attribute.Площадь", "Number(10,2)")])
+                create("Catalog.Склады.Attribute.Площадь", "Number(10,2)"),
+                create("Catalog.Склады.Attribute.Основной", "CatalogRef.Склады")])
             for member in ("", ".Attribute.Артикул", ".Attribute.Вид", ".Attribute.Статус", ".TabularSection.Цены",
                            ".TabularSection.Цены.Attribute.Цена", ".Form.Карточка"):
                 assert call("borrow_metadata", fqn="Catalog.Товары" + member)["created"], member
@@ -136,7 +137,9 @@ def exercise(root, version, folder):
     out, main = root / "out", root / "main-out"
     standalone.export(folder, base, out, extension=EXTENSION)
     standalone.export(folder, base, main)
-    assert set(attributes(out, OWN)) == {"Адрес", "Площадь"}
+    own = attributes(out, OWN)
+    assert set(own) == {"Адрес", "Площадь", "Основной"}
+    assert own["Основной"].findtext("Properties/Type/Type") == "cfg:CatalogRef.Расш_Склады"
     assert xml(out / OWN)[0].findtext("Properties/ObjectBelonging") != "Adopted"
     fields = attributes(out, CATALOG)
     assert set(fields) == {"Артикул", "Вид", "Статус", "Расш_Склад"}, set(fields)

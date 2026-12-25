@@ -16,8 +16,8 @@ export async function mainProject(api, projectName) {
 }
 
 /** A configuration or an extension for the metadata tools. Its requests and answers use paths without a prefix. */
-export async function metadataProject(api, projectName) {
-  const project = await findProject(api, projectName);
+export async function metadataProject(api, projectName, change = false) {
+  const project = await findProject(api, projectName, change);
   if (project.kind === "external")
     throw Error("Метаданные внешних отчётов и обработок через MCP не меняются, доступны их модули и СКД.");
   if (project.kind !== "extension") return scope(api, project);
@@ -27,10 +27,19 @@ export async function metadataProject(api, projectName) {
     ...scope(api, project),
     extension: true,
     source: source && scope(api, source),
+    // The command "Перейти к оригиналу" of the IDE. It finds the original by UUID.
+    original: async ({ path, node, kind }) => {
+      const { revision } = await api("workspace");
+      const ref = node.parent ? node.id : "";
+      return api("workspace", project.prefix + path, { op: "original", revision, kind, name: node.name, ref, members: true });
+    },
     missing: (address) =>
       `В расширении "${projectName}" нет ${address}. Если это объект основной конфигурации, сначала добавьте его через borrow_metadata. Имена объектов расширения покажет get_metadata_objects.`,
   };
 }
+
+/** The same for the tools that change metadata. */
+export const changedProject = (api, projectName) => metadataProject(api, projectName, true);
 
 const scope = (api, { prefix }) => ({
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
@@ -40,7 +49,7 @@ const scope = (api, { prefix }) => ({
 /** Runs the command "Добавить в расширение" of the IDE. All its rules are in extension_borrow.py. */
 export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath }) {
   if (!fqn === !modulePath) throw Error("Укажите fqn или modulePath.");
-  const target = await findProject(api, projectName);
+  const target = await findProject(api, projectName, true);
   if (target.kind !== "extension")
     throw Error(`"${projectName}" - не расширение. Укажите в projectName расширение из list_projects.`);
   const { projects, revision } = await api("workspace");
@@ -53,7 +62,13 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   if (fqn) {
     const found = await resolve(await source.api("metadata"), fqn, source);
     path = found.path;
-    item = { kind: found.kind, name: found.node.name, ref: found.node.parent ? found.node.id : "" };
+    // ref is a position in the XML, so it is valid only for the revision that has been read.
+    item = {
+      kind: found.kind,
+      name: found.node.name,
+      ref: found.node.parent ? found.node.id : "",
+      sourceRevision: found.revision,
+    };
   }
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
   return {

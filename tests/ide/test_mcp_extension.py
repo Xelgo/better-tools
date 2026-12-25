@@ -1,7 +1,9 @@
 """MCP creates objects in an extension and adds objects of the main configuration to it by the command of the IDE."""
 
 import unittest
+from unittest.mock import patch
 
+import projects
 from test_mcp_modules import McpArea, PURPOSE, method
 from check_forms import descriptor, write
 from check_mcp_extension import FIELDS, predefine
@@ -29,6 +31,14 @@ def configuration(root, name, properties=""):
     body = descriptor("Configuration", name, "", properties).partition("><")[2]
     write(root, "Configuration.xml",
           f'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"{spaces} version="2.20"><{body}')
+
+
+def support(root, path, mode):
+    """The configuration may be changed, the object at the path follows its own rule."""
+    uids = [xml(root / name)[0].get("uuid") for name in ("Configuration.xml", path)]
+    rows = "".join(f"{rule},0,{uid},{uid}," for rule, uid in zip((1, mode), uids))
+    write(root, "Ext/ParentConfigurations.bin",
+          f'{{6,0,1,{uids[0]},0,{uids[0]},"1.0","Vendor","Пример",2,{rows}0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}}')
 
 
 def snapshot(root):
@@ -63,6 +73,10 @@ class McpExtension(McpArea):
         before = snapshot(self.extension)
         self.assertIn(text, self.ask(tool, project, **args).get("error", "no error"))
         self.assertEqual(snapshot(self.extension), before)
+
+    def bind(self, owner):
+        self.ws.change(dict(op="project", revision=self.ws.state["revision"], id=self.target, path=str(self.extension),
+                            owner=owner))
 
     def silent(self, *fqns):
         """The files are correct, and the main configuration has not changed."""
@@ -129,7 +143,11 @@ class McpExtension(McpArea):
         self.assertEqual((catalog["origin"], table["origin"]), ("borrowed", "borrowed"))
         self.assertEqual({row["name"]: row.get("origin") for row in catalog["children"] if row["kind"] == "Attribute"},
                          {"Артикул": "borrowed", "Вид": "borrowed", "Расш_Вес": "own"})
-        self.assertEqual(table["children"], [dict(kind="Attribute", name="Цена", origin="borrowed")])
+        # A standard attribute is neither own nor borrowed. The answer about the configuration lists it too.
+        standard = dict(kind="StandardAttribute", name="Номер строки")
+        self.assertEqual(table["children"], [standard, dict(kind="Attribute", name="Цена", origin="borrowed")])
+        table, = self.ask("get_metadata_details", "Учёт", objectFqns=["Catalog.Товары.TabularSection.Цены"])["objects"]
+        self.assertEqual(table["children"], [standard, dict(kind="Attribute", name="Цена")])
         self.assertEqual({row["fqn"]: row["origin"] for row in self.ok("get_metadata_objects")["objects"]},
                          {"Catalog.Товары": "borrowed", "Catalog.Виды": "borrowed"})
         self.silent("Catalog.Товары", "Catalog.Виды")
@@ -229,6 +247,172 @@ class McpExtension(McpArea):
                 reviewToken=report["reviewToken"], confirmed=True)
         self.assertEqual(self.ok("get_metadata_objects")["objects"], [])
         self.assertEqual(snapshot(self.main), self.before)
+
+    def test_stale_review(self):
+        """The token is genuine and the object is the same, but another file has got a new usage."""
+        attribute = "Catalog.Расш_Склады.Attribute.Адрес"
+        self.ok("apply_metadata_changes", operations=[
+            created("Catalog.Склады"), created("Catalog.Склады.Attribute.Адрес", "String(100)"), created("Catalog.Зоны")])
+        for kind, tool, fqn, change in (
+                ("object", "remove_metadata_object", "Catalog.Расш_Склады", lambda: self.ok(
+                    "create_metadata", fqn="Catalog.Расш_Зоны.Attribute.Склад",
+                    properties=[dict(name="type", value="CatalogRef.Расш_Склады")])),
+                ("attribute", "remove_object_attribute", attribute, lambda: write(
+                    self.extension, "Catalogs/Расш_Зоны/Ext/ObjectModule.bsl", method("Проба", "Х = Склад.Адрес;\n")))):
+            with self.subTest(kind):
+                report = self.ok(f"review_{kind}_removal", fqn=fqn)
+                proof = dict(fqn=fqn, revision=report["revision"], reviewToken=report["reviewToken"], confirmed=True)
+                change()
+                self.refused("Места использования изменились", tool, **proof)
+
+    def test_projects_of_one_name(self):
+        self.ok("create_metadata", fqn="Catalog.Склады")
+        with patch.dict(self.ws.state["projects"][-1], label="Учёт"):
+            row = dict(fqn="Catalog.Виды", revision="0", reviewToken="x", confirmed=True)
+            for tool, args in (("create_metadata", dict(fqn="Catalog.Новый")), ("modify_metadata", dict(fqn="Catalog.Виды")),
+                               ("apply_metadata_changes", dict(operations=[created("Catalog.Новый")])),
+                               ("remove_metadata_object", row),
+                               ("remove_object_attribute", dict(row, fqn="Catalog.Товары.Attribute.Артикул")),
+                               ("borrow_metadata", dict(fqn="Catalog.Виды"))):
+                with self.subTest(tool):
+                    self.refused(f"конфигурация (id=main), расширение (id={self.target})", tool, "Учёт", **args)
+            # Reading still prefers the main configuration.
+            self.assertNotIn("origin", self.ask("get_metadata_objects", "Учёт")["objects"][0])
+        self.assertEqual(snapshot(self.main), self.before)
+
+    def test_folder_of_another_kind(self):
+        self.ok("create_metadata", fqn="Catalog.Склады")
+        file = self.extension / "Configuration.xml"
+        text = file.read_text("utf-8-sig")
+        write(self.extension, "Configuration.xml", text.replace(PURPOSE, ""))
+        fqn = dict(fqn="Catalog.Расш_Склады")
+        for tool, args in (("create_metadata", dict(fqn="Catalog.Новый")),
+                           ("modify_metadata", dict(fqn, properties=[dict(name="Comment", value="Проба")])),
+                           ("remove_metadata_object", dict(fqn, revision="0", reviewToken="x", confirmed=True))):
+            with self.subTest(tool):
+                self.refused("подключён как расширение, а в его папке конфигурация", tool, **args)
+        write(self.extension, "Configuration.xml", text)
+        self.ok("create_metadata", fqn="Catalog.Новый")
+        main = (self.main / "Configuration.xml").read_text("utf-8-sig")
+        write(self.main, "Configuration.xml", main.replace("<Properties>", "<Properties>" + PURPOSE, 1))
+        self.refused("подключён как конфигурация, а в его папке расширение", "create_metadata", "Учёт", fqn="Catalog.Новый")
+
+    def test_removal_keeps_another_project(self):
+        self.ok("create_metadata", fqn="Catalog.Склады")
+        nested = self.extension / "Catalogs/Расш_Склады/Вложенное"
+        configuration(nested, "Вложенное", PURPOSE)
+        self.attach("extension", nested)
+        fqn = dict(fqn="Catalog.Расш_Склады")
+        self.refused("находится другой проект", "review_object_removal", **fqn)
+        # The project was connected after the review.
+        with patch.object(projects.Workspace, "nested", return_value=set()):
+            report = self.ok("review_object_removal", **fqn)
+        self.refused("находится другой проект", "remove_metadata_object", **fqn, revision=report["revision"],
+                     reviewToken=report["reviewToken"], confirmed=True)
+
+    def test_support_rules_of_new_files(self):
+        self.borrow(fqn="CommonModule.Расчёты")
+        owner = "CommonModules/Расчёты.xml"
+        self.assertFalse((self.extension / MODULE).exists())
+        support(self.extension, owner, 0)
+        self.refused("правилами поддержки", "borrow_metadata", modulePath=MODULE)
+        support(self.extension, owner, 1)
+        self.assertEqual(self.borrow(modulePath=MODULE)["files"], [MODULE])
+
+    def test_support_rules_of_form_pictures(self):
+        descriptor_path = "Catalogs/Товары/Forms/Карточка.xml"
+        body = "Catalogs/Товары/Forms/Карточка/Ext/Form.xml"
+        image = "Catalogs/Товары/Forms/Карточка/Ext/Form/Items/Рисунок/Picture.png"
+        text = (self.main / body).read_text("utf-8-sig")
+        button = ('<Button name="Рисунок" id="900"><Picture><xr:Abs xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">Picture.png'
+                  '</xr:Abs></Picture></Button>')
+        self.assertIn("<ChildItems>", text)
+        write(self.main, body, text.replace("<ChildItems>", "<ChildItems>" + button, 1))
+        write(self.main, image, "png")
+        form = dict(fqn="Catalog.Товары.Form.Карточка")
+        self.assertIn(image, self.borrow(**form)["files"])
+        (self.extension / image).rename(self.folder / "Picture.png")
+        support(self.extension, descriptor_path, 0)
+        self.refused("правилами поддержки", "borrow_metadata", **form)
+        support(self.extension, descriptor_path, 1)
+        self.assertEqual(self.borrow(**form)["files"], [image])
+
+    def test_source_changes_before_borrowing(self):
+        """Two sections with an attribute of the same name exchange their places."""
+        section = "Catalog.Товары.TabularSection.Скидки"
+        self.assertNotIn("error", self.ask("apply_metadata_changes", "Учёт", operations=[
+            created(section), created(section + ".Attribute.Цена", "Number(15,2)")]))
+        borrow = projects.borrow
+
+        def exchanged(*args):
+            text = (self.main / CATALOG).read_text("utf-8-sig")
+            write(self.main, CATALOG, text.replace("Цены", "\0").replace("Скидки", "Цены").replace("\0", "Скидки"))
+            return borrow(*args)
+
+        fqn = "Catalog.Товары.TabularSection.Цены.Attribute.Цена"
+        with patch.object(projects, "borrow", exchanged):
+            self.refused("Состав метаданных изменился", "borrow_metadata", fqn=fqn)
+        self.borrow(fqn=fqn)
+        sections = xml(self.extension / CATALOG)[0].findall("ChildObjects/TabularSection/Properties/Name")
+        self.assertEqual([item.text for item in sections], ["Цены"])
+
+    def test_members_need_the_original(self):
+        self.ok("create_metadata", fqn="Catalog.Склады")
+        self.borrow(fqn="Catalog.Товары")
+        self.assertNotIn("error", self.ask("create_metadata", "Учёт", fqn="Catalog.Товары.Template.Ценник"))
+        for member in ("Form.Карточка", "Template.Ценник", "Command.Печать"):
+            self.refused("есть в основной конфигурации", "create_metadata", fqn="Catalog.Товары." + member)
+        other = self.folder / "Другая"
+        configuration(other, "Другая")
+        owner = self.attach("configuration", other)
+        self.assertNotIn("error", self.ask("create_metadata", "Другая", fqn="Catalog.Товары"))
+        weight = dict(properties=[dict(name="type", value="Number(10,3)")])
+        for binding, reason in (("", "нет доступной основной конфигурации"), (owner, "Не подтверждена связь с оригиналом")):
+            with self.subTest(reason):
+                self.bind(binding)
+                self.refused(reason, "create_metadata", fqn="Catalog.Товары.Attribute.Артикул", **weight)
+                self.refused("оригинал не проверен", "create_metadata", fqn="Catalog.Товары.Form.Новая")
+                self.ok("create_metadata", fqn="Catalog.Расш_Склады.Attribute.Вес" + str(len(binding)), **weight)
+        self.bind("main")
+        self.ok("create_metadata", fqn="Catalog.Товары.Attribute.Расш_Вес", **weight)
+
+    def test_references_without_the_prefix(self):
+        done = self.ok("apply_metadata_changes", operations=[
+            created("Catalog.Склады"), created("Catalog.Склады.Attribute.Основной", "CatalogRef.Склады"),
+            created("AccumulationRegister.Остатки"), created("Document.Приход"),
+            dict(action="modify", fqn="Document.Приход",
+                 properties=[dict(name="RegisterRecords", value=["AccumulationRegister.Остатки"]),
+                             dict(name="Comment", value="Catalog.Склады")])])["completed"]
+        self.assertEqual(done[1]["fqn"], "Catalog.Расш_Склады.Attribute.Основной")
+        field = xml(self.extension / "Catalogs/Расш_Склады.xml")[0].find("ChildObjects/Attribute")
+        self.assertEqual(field.findtext("Properties/Type/Type"), "cfg:CatalogRef.Расш_Склады")
+        document = xml(self.extension / "Documents/Расш_Приход.xml")[0].find("Properties")
+        self.assertEqual(document.findtext("RegisterRecords/Item"), "AccumulationRegister.Расш_Остатки")
+        self.assertEqual(document.findtext("Comment"), "Catalog.Склады")
+
+    def test_ambiguous_name_without_the_prefix(self):
+        # The first name is only in the configuration, the second one is in the extension too.
+        self.borrow(fqn="Catalog.Товары")
+        for name in ("Виды", "Товары"):
+            own = f"Catalog.Расш_{name}"
+            for last in (created(own + ".Attribute.Проба", "CatalogRef." + name), created(f"Catalog.{name}.Attribute.Проба")):
+                with self.subTest(last):
+                    self.refused(f"Имя Catalog.{name} неоднозначно", "apply_metadata_changes",
+                                 operations=[created("Catalog." + name), last])
+        # The full name is enough, and an operation before the creation means the present object.
+        self.ok("apply_metadata_changes", operations=[
+            created("Catalog.Товары.Attribute.Расш_Вес", "Number(10,3)"), created("Catalog.Товары"),
+            created("Catalog.Расш_Товары.Attribute.Аналог", "CatalogRef.Расш_Товары")])
+        self.assertIsNone(xml(self.extension / "Catalogs/Расш_Товары.xml")[0].find("Properties/ObjectBelonging"))
+
+    def test_unreadable_descriptor(self):
+        self.borrow(fqn="Catalog.Товары.Form.Карточка")
+        write(self.extension, "Catalogs/Товары/Forms/Карточка.xml", "<MetaDataObject")
+        catalog, = self.ok("get_metadata_details", objectFqns=["Catalog.Товары"])["objects"]
+        self.assertIn(dict(kind="Form", name="Карточка", origin="unknown"), catalog["children"])
+        write(self.extension, CATALOG, "<MetaDataObject")
+        origins = {row["fqn"]: row["origin"] for row in self.ok("get_metadata_objects")["objects"]}
+        self.assertEqual(origins["Catalog.Товары"], "unknown")
 
 
 if __name__ == "__main__":

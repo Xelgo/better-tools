@@ -12,6 +12,7 @@ import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
+  changedProject,
   editMethod,
   listModules,
   listProjects,
@@ -25,7 +26,7 @@ import {
 
 const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" });
 const guides = new Map();
-// findScope checks projectName: mainProject or metadataProject. With false the tool does it itself.
+// findScope checks projectName: mainProject, metadataProject or changedProject. With false the tool does it itself.
 function tool(name, description, schema, fn, findScope = mainProject) {
   const inputSchema = z.strictObject(findScope ? { projectName: z.string(), ...schema } : schema);
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
@@ -110,26 +111,69 @@ function dataType(raw) {
     reference,
   };
 }
+// The wizard of the IDE starts the name of a new object with the prefix too. Attributes and forms have none.
+const prefixed = ({ prefix }, name) => (name.toLowerCase().startsWith(prefix.toLowerCase()) ? name : prefix + name);
+
+/** The next operations of a batch may use the name of a new object without the prefix, in types too. */
+async function fullNames(operations, project) {
+  if (!project.extension) return operations;
+  const schema = await project.api("metadata");
+  const renamed = new Map();
+  async function full(text) {
+    const [kind, name, ...rest] = text.split(".");
+    const top = (schema.typeGroups[kind] ?? kind) + "." + name;
+    const own = renamed.get(top);
+    if (!own) return text;
+    for (const place of [project, project.source].filter(Boolean)) {
+      const other = await resolve(schema, top, { ...place, missing: () => "absent" }).catch((error) => {
+        if (error.message !== "absent") throw error;
+      });
+      if (other)
+        throw Error(
+          `Имя ${top} неоднозначно: в пакете создаётся ${own}, но такой объект уже есть в расширении или конфигурации. Ничего не записано. Для нового объекта укажите имя с префиксом, операции с другим выполните отдельным вызовом.`,
+        );
+    }
+    return [kind, own.split(".")[1], ...rest].join(".");
+  }
+  async function value(v) {
+    if (Array.isArray(v)) return Promise.all(v.map(value));
+    return typeof v === "string" ? (await Promise.all(v.split("\n").map(full))).join("\n") : v;
+  }
+  const result = [];
+  for (const op of operations) {
+    const [kind, name, ...rest] = op.fqn.split(".");
+    const created = op.action === "create" && !rest.length;
+    const item = { ...op, fqn: created ? op.fqn : await full(op.fqn) };
+    if (op.properties)
+      item.properties = await Promise.all(
+        op.properties.map(async (p) => (/^(synonym|comment)$/i.test(p.name) ? p : { ...p, value: await value(p.value) })),
+      );
+    result.push(item);
+    if (created && prefixed(schema, name) !== name) renamed.set(op.fqn, kind + "." + prefixed(schema, name));
+  }
+  return result;
+}
 async function change(
   { fqn: address, revision, properties: fields = [], formType, formFields, setAsDefault },
   create,
   project,
 ) {
-  const { api, extension, source } = project;
+  const { api, extension } = project;
   const schema = await api("metadata");
   const parts = address.split(".");
   let [kind, name] = parts.slice(-2);
-  // The wizard of the IDE starts the name of a new object with the prefix too. Attributes and forms have none.
-  if (create && extension && parts.length === 2 && !name.toLowerCase().startsWith(schema.prefix.toLowerCase())) {
-    name = schema.prefix + name;
+  if (create && extension && parts.length === 2) {
+    name = prefixed(schema, name);
     address = kind + "." + name;
   }
   const ownerFqn = parts.slice(0, -2).join(".");
   const owner = await resolve(schema, create ? ownerFqn : address, project);
   const borrowed = origin(project, owner.node)?.origin === "borrowed";
-  if (create && borrowed && source) {
-    const original = await resolve(schema, ownerFqn, source);
-    if (original.doc.nodes.some((n) => n.parent === original.node.id && n.kind === kind && n.name.toLowerCase() === name.toLowerCase()))
+  if (create && borrowed) {
+    const { members } = await project.original(owner).catch((error) => {
+      throw Error(`Нельзя добавить ${kind}.${name} в заимствованный объект ${ownerFqn}, оригинал не проверен. ${error.message}`);
+    });
+    if (members.some((member) => member.toLowerCase() === `${kind}.${name}`.toLowerCase()))
       throw Error(`${address} есть в основной конфигурации. Добавьте его в расширение через borrow_metadata.`);
   }
   const body = { revision: revision ?? owner.revision, changes: {} };
@@ -247,7 +291,7 @@ tool("get_configuration_properties", "Свойства основной конф
 });
 tool(
   "get_metadata_objects",
-  "Список объектов верхнего уровня с фильтром и страницами. Для расширения origin: own - собственный, borrowed - заимствованный.",
+  "Список объектов верхнего уровня с фильтром и страницами. Для расширения origin: own - собственный, borrowed - заимствованный, unknown - описание объекта не прочитано.",
   {
     metadataType: z.string().default("all"),
     nameFilter: z.string().default(""),
@@ -300,8 +344,8 @@ tool(
         children: children.map((n) => ({
           kind: n.kind,
           name: n.name || n.label,
-          // Modules and other files of the object have kinds in lower case.
-          ...(project.extension && /^[A-Z]/.test(n.kind) && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
+          // Modules and other files of the object have kinds in lower case. Standard attributes belong to the platform.
+          ...(project.extension && /^[A-Z]/.test(n.kind) && n.kind !== "StandardAttribute" && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
         })),
       });
     }
@@ -335,7 +379,7 @@ tool(
   "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
-  metadataProject,
+  changedProject,
 );
 tool(
   "borrow_metadata",
@@ -349,7 +393,7 @@ tool(
   "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
   edit,
   (args, project) => change(args, false, project),
-  metadataProject,
+  changedProject,
 );
 tool(
   "apply_metadata_changes",
@@ -362,24 +406,16 @@ tool(
   },
   async ({ operations }, project) => {
     const completed = [];
-    // The prefix changes the name of a new object. The next operations may still use the requested one.
-    const renamed = new Map();
-    for (const op of operations) {
+    for (const op of await fullNames(operations, project)) {
       try {
-        const [kind, name, ...rest] = op.fqn.split(".");
-        const top = kind + "." + name;
-        const create = op.action === "create";
-        const own = (rest.length || !create) && renamed.get(top);
-        const done = await change(own ? { ...op, fqn: [own, ...rest].join(".") } : op, create, project);
-        if (create && !rest.length && done.fqn !== top) renamed.set(top, done.fqn);
-        completed.push(done);
+        completed.push(await change(op, op.action === "create", project));
       } catch (e) {
         throw Error("Выполнено: " + completed.length + ". " + op.fqn + " · " + e.message);
       }
     }
     return { completed };
   },
-  metadataProject,
+  changedProject,
 );
 const review = (project, node, report) => ({
   ...report,
@@ -410,7 +446,7 @@ tool(
     const { path } = await resolve(await api("metadata"), address, project);
     return api("remove-object", path, { revision, reviewToken, confirmed });
   },
-  metadataProject,
+  changedProject,
 );
 async function objectAttribute(address, project) {
   const result = await resolve(await project.api("metadata"), address, project);
@@ -449,7 +485,7 @@ tool(
     });
     return { fqn: address, revision: saved.revision };
   },
-  metadataProject,
+  changedProject,
 );
 registerFormTools(tool, { fqn, properties, fieldNames, resolve });
 const schemaAddress = { projectName: z.string(), fqn };
