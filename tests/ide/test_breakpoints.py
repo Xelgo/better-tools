@@ -144,12 +144,12 @@ class Breakpoints(test_module_panel.Browser):
             for theme, width in (("light", ""), ("dark", "340px")):
                 page.evaluate("([theme, width]) => { ideTheme.set(theme); $('dbgPoints').style.maxWidth = width }",
                               [theme, width])
-                height = row.bounding_box()["height"]
+                height = row.evaluate("el => getComputedStyle(el).height")
                 row.locator("[data-condition]").click()
                 expect(page.locator("#dbgPoints .monaco-editor")).to_have_count(1)
                 page.keyboard.press("ControlOrMeta+Space")
                 expect(popup.locator(".monaco-list-row").first).to_contain_text("Текст")
-                self.assertEqual(row.bounding_box()["height"], height)
+                expect(row).to_have_css("height", height)
                 self.assertTrue(popup.evaluate("""el => {
                     const r = el.getBoundingClientRect();
                     return r.top < $('dbgPoints').getBoundingClientRect().top &&

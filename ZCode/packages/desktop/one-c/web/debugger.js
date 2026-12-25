@@ -797,9 +797,14 @@ window.debugTools = (() => {
       ]);
     };
     bodies.points.addEventListener("focusin", focusCondition);
-    bodies.points.addEventListener("dblclick", (e) => {
+    // The first click replaces the field, so the two clicks can have different targets.
+    bodies.points.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.detail !== 2 || e.target.closest(".suggest-widget")) return;
       const field = e.target.closest("td")?.querySelector("[data-condition]");
-      if (field) openCondition(shownPoints[field.dataset.condition]).catch(fail);
+      if (!field) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCondition(shownPoints[field.dataset.condition]).catch(fail);
     }, true);
     debuggerValues.init();
     toolbar();
