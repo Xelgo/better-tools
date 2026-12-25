@@ -144,6 +144,7 @@ class StandardAttributes(unittest.TestCase):
                     errors = []
                     page.on("pageerror", lambda exc: errors.append(str(exc)))
                     self.form(page, url, data, file)
+                    self.double_click(page)
                     self.object_data(page, data)
                     self.assertEqual(errors, [])
                 finally:
@@ -168,6 +169,18 @@ class StandardAttributes(unittest.TestCase):
         items = xml(file.read_bytes()).findall("ChildItems/UsualGroup/ChildItems/InputField")
         self.assertEqual([(e.get("name"), e.findtext("DataPath")) for e in items],
                          [("Номер", data["main"] + ".Number"), ("Дата", data["main"] + ".Date")])
+
+    def double_click(self, page):
+        panel = page.locator("#palette")
+        for selector, name in (("#outline [data-ref]", "Номер"), ("#preview [data-control]", "Дата")):
+            if panel.is_visible():
+                page.click("#panelToggle")
+            expect(panel).to_be_hidden()
+            element = page.locator(f'{selector}[title^="{name}"]')
+            for _ in range(2):
+                element.dblclick()
+                expect(panel).to_be_visible()
+                expect(page.locator("#subject")).to_contain_text(name)
 
     def object_data(self, page, data):
         page.evaluate("path => window.openReference(path)", f"Documents/{data['doc']}.xml")

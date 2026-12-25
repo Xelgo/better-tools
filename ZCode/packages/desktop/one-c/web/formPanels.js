@@ -207,7 +207,7 @@ function formElements(t, groups, lineage, focus) {
       if (t.collapsed.has(fold)) t.collapsed.delete(fold);
       else t.collapsed.add(fold);
       paintOutline(t);
-    } else if (ref) selectItem(t,ref,true,false,e);
+    } else if (ref) selectItem(t,ref,true,e.detail === 2,e);
   };
   if (focus) outline.querySelector(".picked")?.scrollIntoView({block:"nearest"});
 }
