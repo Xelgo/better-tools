@@ -95,6 +95,8 @@ class PartialPlan:
     repeated: str = ""
     # Files that must be in the base before the others: new support rules and what goes with them.
     rules: set[str] = field(default_factory=set)
+    # Full names of the objects, forms, templates, subsystems and commands that the project no longer has.
+    deleted: set[str] = field(default_factory=set)
 
     def loads(self):
         """1C checks a module, a form or a template by the rules that were in the base before the load, see #238.
@@ -120,6 +122,8 @@ class PartialPlan:
             self.repeated = self.repeated or name
 
     def verify_added(self, result):
+        if self.deleted and (left := next((name for name, _ in result.rows.values() if erased(name, self.deleted)), None)):
+            raise ValueError("Платформа не подтвердила удаление · " + left)
         for rel in sorted(self.new_modules - result.modules.keys()):
             raise ValueError("Платформа не подтвердила добавление модуля · " + rel)
         for uid, name in self.added.items():
@@ -160,6 +164,27 @@ def record_folder(name):
     """Folder with the files of this object, form, template, subsystem or command."""
     parts = name.split(".")
     return "".join(f"{plural(kind)}/{item}/" for kind, item in zip(parts[::2], parts[1::2]))
+
+
+def erased(name, deleted):
+    """A deleted object goes with its forms, modules and other parts."""
+    parts = name.split(".")
+    return any(".".join(parts[:size]) in deleted for size in range(2, len(parts) + 1, 2))
+
+
+def mentioned(root, current, names):
+    """1C refuses the whole project while something in it still names a deleted object. A partial load of the same project
+    passes: 1C erases the mention in the base without a word and leaves the version of its owner as it was, see #252."""
+    # The kind before the name of an object varies: Catalog, CatalogRef, style. A part is always named in full.
+    words = {name if name.count(".") > 1 else name.split(".")[1]: name.count(".") > 1 for name in names}
+    needles = [word.encode() for word in words]
+    pattern = re.compile("|".join((r"(?<!\w)" if part else "(?<=[.:])") + re.escape(word) + r"(?!\w)" for word, part in words.items()))
+    for rel in current:
+        if rel.endswith(".xml"):
+            raw = checked(root / rel).read_bytes()
+            if any(needle in raw for needle in needles) and pattern.search(raw.decode("utf-8-sig", "replace")):
+                return True
+    return False
 
 
 def template_groups(paths, current):
@@ -327,7 +352,7 @@ class VersionIndex:
                 pending.append((child, full))
         # Файл может лежать в проекте без регистрации, поэтому состав сверяется с базой.
         names, known = set(nested), self.linked.get(name, set())
-        if len(names) != len(nested) or known - names:
+        if len(names) != len(nested) or known - names - (plan.deleted if plan else set()):
             return False
         if names - known:
             if plan is None:
@@ -389,6 +414,26 @@ class VersionIndex:
             if not known.keys().isdisjoint(new):
                 return plan.identifiers[min(known.keys() & new)]
 
+    def deleted(self, root, current, removed, changed, by_name):
+        """Full names of what has left the project with all its files, its registration and every mention, else None."""
+        records = {record_name(rel, "") for rel in removed}
+        names = {record_name(rel, "") for rel in removed if "Ext/" not in rel} & by_name.keys()
+        # A command lives in the description of its owner, only its module is a file.
+        names |= {record.rpartition(".")[0] for record in records if record.endswith(".CommandModule")}
+        names -= {name for name in names if erased(name.rpartition(".")[0], names)}
+        if not all(erased(record, names) for record in records):
+            return None
+        for name in names:
+            owner, kind, item = ("." + name).rsplit(".", 2)
+            rel = record_folder(owner[1:])[:-1] + ".xml" if owner else "Configuration.xml"
+            if rel not in changed or any((child.text or "").strip() == item or child.findtext("Properties/Name") == item
+                                         for child in read_xml(root, rel).findall("./*/ChildObjects/" + kind)):
+                return None
+        folders = tuple(map(record_folder, names))
+        if any(rel.startswith(folders) for rel in current) or mentioned(root, current, names):
+            return None
+        return names
+
     def new_objects(self, root, previous, added, plan, by_name):
         # 新对象需要同时提交配置中的注册项和对象文件，不能仅凭新增路径判定整库加载。
         cfg = read_xml(root, "Configuration.xml").find("Configuration")
@@ -410,7 +455,8 @@ class VersionIndex:
             if path in registered:
                 return None
             registered[path] = child.tag + "." + name
-        if (self.descriptors.keys() & previous.keys()) - registered.keys():
+        gone = {record_folder(name)[:-1] + ".xml" for name in plan.deleted}
+        if (self.descriptors.keys() & previous.keys()) - registered.keys() - gone:
             return None
         # Файл объекта мог лежать в проекте без регистрации, поэтому новое определяется по базе.
         new = registered.keys() - self.descriptors.keys()
@@ -576,12 +622,13 @@ class VersionIndex:
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
-        if removed:
+        by_name = {name: uid for uid, (name, _) in self.rows.items()}
+        deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
+        if deleted is None:
             return FullPlan("удалён файл " + min(removed))
-        plan = PartialPlan([], set(), {})
+        plan = PartialPlan([], set(), {}, deleted=deleted)
         if not added and not changed:
             return plan
-        by_name = {name: uid for uid, (name, _) in self.rows.items()}
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
@@ -616,7 +663,8 @@ class VersionIndex:
         if "Configuration.xml" in changed:
             folders = self.new_objects(root, previous, added, plan, by_name)
             if folders is None:
-                return FullPlan("не удалось подтвердить состав объектов в Configuration.xml")
+                # An object that keeps its UUID under another name.
+                return FullPlan("удалён файл " + min(removed) if removed else "не удалось подтвердить состав объектов в Configuration.xml")
             changed.remove("Configuration.xml")
             added = {rel for rel in added if "/".join(rel.split("/")[:2]).removesuffix(".xml") not in folders}
         templates = self.expand_templates(root, added, changed, current, plan, by_name)
@@ -667,7 +715,7 @@ class VersionIndex:
 
     def unregistered(self, previous, plan):
         """A file of an owner that the base does not know. No earlier update has loaded it, and it is not a change now."""
-        names = [*plan.added.values(), *plan.commands]
+        names = [*plan.added.values(), *plan.commands - plan.deleted]
         paths = sorted(previous) if names else []
         for folder in map(record_folder, names):
             place = bisect_left(paths, folder)
@@ -693,7 +741,7 @@ class VersionIndex:
                                              or name.rpartition(".")[0] in added
                                              or ".".join(name.split(".")[:2]) in added):
                     continue
-            elif self.rows.get(key, (None,))[0] in plan.optional:
+            elif (name := self.rows.get(key, ("",))[0]) in plan.optional or erased(name, plan.deleted):
                 continue
             raise ValueError("Во время частичной загрузки в базе изменились другие объекты. Повторите сравнение.")
 
