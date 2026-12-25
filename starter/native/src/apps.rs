@@ -1,4 +1,4 @@
-//! Installed versions. The same rules, file and JSON as in packages.py.
+//! Installed versions.
 use crate::{
     app::parse,
     catalog::key,

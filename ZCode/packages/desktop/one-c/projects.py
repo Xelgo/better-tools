@@ -307,6 +307,12 @@ class Workspace:
                     dump.base_dump = None
             return self.dumps[key], address, scope
 
+    def nested(self, dump):
+        """Folders of other connected projects inside this one: for MCP their modules belong only to them."""
+        roots = (Path(p["path"]).with_suffix("") if p["kind"] == "external" else Path(p["path"])
+                 for p in self.state["projects"])
+        return {str(root) for root in roots if root != dump.source_root and root.is_relative_to(dump.source_root)}
+
     def default_application(self, owner, state=None):
         state = state or self.state
         default = state["defaults"].get(owner)
@@ -758,6 +764,11 @@ class Workspace:
         base = self.requested_base(body["base"])
         self.release_connection(base)
         bind = main and body.get("bind", True)
+        application = base
+        if bind and (work := body.get("application")):
+            # Дальше с базой можно работать не тем способом, которым её импортировали.
+            chosen = {key: work[key] for key in ("useStandalone", "keepConnection") if key in work}
+            application = self.requested_base(dict(body["base"], **chosen))
         folder = self.platform.platform_folder(base)
 
         def import_database(activity):
@@ -771,7 +782,7 @@ class Workspace:
             self.import_projects(projects, dict(root=parent, items=items, version=base["version"]))
             if bind:
                 key = projects[index]["id"]
-                app = dict(id=uuid4().hex, owner=key, updates=[key], base=base)
+                app = dict(id=uuid4().hex, owner=key, updates=[key], base=application)
                 state["apps"].append(app)
                 state["defaults"][key] = app["id"]
             return self.publish_import(state, activity, projects[index:], base, generations)

@@ -48,7 +48,8 @@ const fqn = z
   .regex(
     /^(?:[\p{L}_][\p{L}\p{N}_]*\.[\p{L}_][\p{L}\p{N}_]*)(?:\.[\p{L}_][\p{L}\p{N}_]*\.[\p{L}_][\p{L}\p{N}_]*)*$/u,
   );
-const modulePath = z.string().regex(/^(?:[\p{L}\p{N}_]+\/)*[\p{L}\p{N}_]+\.bsl$/u);
+// The folder of an external object is named after its file. The reader keeps the path inside the project.
+const modulePath = z.string().regex(/^[^@\/\\:\p{Cc}][^\\:\p{Cc}]*\.bsl$/iu);
 const properties = z
   .array(
     z.strictObject({

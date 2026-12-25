@@ -13,8 +13,8 @@ import sys
 from zipfile import ZipFile
 
 BASE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BASE / "starter"))
-from packages import PACKAGE, SYSTEM, executable, resources
+sys.path.insert(0, str(BASE / "packaging"))
+from distribution import PACKAGE, SYSTEM, executable, resources
 
 NATIVE = resources("ide") + "/one-c/native/"
 
@@ -71,6 +71,10 @@ def main(packages, folder, again=None):
         root.mkdir(parents=True)
         with ZipFile(archive) as package:
             package.extractall(root)
+        if kind == "starter":
+            app = root / resources(kind)
+            assert json.loads((app / "package.json").read_bytes())["main"] == "starter/main.cjs"
+            assert (app / "starter/main.cjs").read_bytes() == (BASE / "starter/native/legacy.cjs").read_bytes()
         found = [(str(file.relative_to(root)), text) for file in root.rglob("*") if file.is_file()
                  for data in [file.read_bytes().lower()] for text in local if text in data]
         assert not found, found

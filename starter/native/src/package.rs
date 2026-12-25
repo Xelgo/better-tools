@@ -1,4 +1,4 @@
-//! The archive of a program and its unpacked folder. The same checks as in packages.py.
+//! The archive of a program and its unpacked folder.
 use crate::{
     apps::{at, executable, main, read, resources, MARKER},
     download::{check, Pace},

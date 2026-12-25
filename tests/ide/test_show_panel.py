@@ -2,7 +2,7 @@
 
 import unittest
 
-from test_module_panel import Browser, COMMON, expect, open_module
+from test_module_panel import Browser, COMMON, expect, open_module, wait_for_ide
 
 QUICK = ["Навигатор", "Свойства / Структура модуля", "Проблемы BSL", "Приложения", "Процессы", "Точки останова",
          "Изменения Git"]
@@ -42,6 +42,55 @@ class ShowPanel(Browser):
         expect(tab).to_have_count(1)
         expect(tab).to_have_attribute("aria-selected", "true")
         expect(tab).to_be_focused()
+
+    def test_icons(self):
+        with self.session(width=850) as page:
+            page.click("#panelChoiceButton")
+            panels = page.evaluate("panelList")
+            self.assertEqual(len({p["icon"] for p in panels}), len(panels))
+            for quick, host in ((True, "#panelChoice"), (False, "#panelGroups")):
+                if not quick:
+                    page.keyboard.press("Escape")
+                    self.others(page)
+                for panel in panels:
+                    if bool(panel.get("quick")) != quick:
+                        continue
+                    title, key = panel["title"], panel["id"]
+                    option = page.locator(host).get_by_role("button", name=title, exact=True)
+                    svg = option.locator("svg")
+                    expect(svg).to_be_visible()
+                    self.assertGreater(svg.evaluate("s => s.getBBox().width"), 0)
+                    href = "vendor/lucide-static/sprite.svg#" + panel["icon"]
+                    expect(svg.locator("use")).to_have_attribute("href", href)
+                    tab = page.locator("#gitDiffTab" if key == "gitDiff" else f'.dockTab[data-panel="{key}"]')
+                    expect(tab.locator("svg use")).to_have_attribute("href", href)
+                    if key != "gitDiff":
+                        expect(tab).to_have_attribute("title", title)
+                        expect(tab).to_have_attribute("aria-label", title)
+                    if key.startswith("dbg"):
+                        expect(page.locator(f'#dbgMenu [aria-controls="{key}"] use')).to_have_attribute("href", href)
+
+    def test_narrow_tabs(self):
+        with self.session(width=850) as page:
+            page.click("#perspective button[value=debug]")
+            tabs = page.locator("#dbgStack .dockTab:visible")
+            expect(tabs).to_have_count(3)
+            for density in ("compact", "medium", "large"):
+                page.evaluate("value => document.body.dataset.density = value", density)
+                for theme in ("light", "dark"):
+                    page.evaluate("dark => document.body.classList.toggle('dark', dark)", theme == "dark")
+                    self.assertTrue(tabs.evaluate_all("""tabs => tabs.every(tab => {
+                        const svg = tab.querySelector("svg"), text = tab.querySelector("strong");
+                        return svg.clientWidth >= 15 && getComputedStyle(svg).stroke === getComputedStyle(tab).color &&
+                            text.clientWidth > 0 && getComputedStyle(text).textOverflow === "ellipsis";
+                    }) && tabs.some(tab => tab.querySelector("strong").scrollWidth >
+                        tab.querySelector("strong").clientWidth)"""))
+
+            points = page.get_by_role("tab", name="Точки останова", exact=True)
+            stack = page.get_by_role("tab", name="Стек вызовов", exact=True)
+            points.drag_to(stack, source_position={"x": 14, "y": 14}, target_position={"x": 10, "y": 14})
+            expect(points).to_have_attribute("aria-selected", "true")
+            expect(page.locator("#dbgPoints .dockTab:visible").first).to_have_text("Точки останова")
 
     def test_every_panel_opens(self):
         with self.session() as page:
@@ -159,13 +208,16 @@ class ShowPanel(Browser):
         with self.session() as page:
             page.add_init_script(BRIDGE)
             page.reload()
-            page.wait_for_function("() => typeof active === 'object' && active?.ready && window.command")
+            wait_for_ide(page)
+            page.wait_for_function("() => window.command")
             expect(page.locator("#panelChoiceButton")).to_be_hidden()
             # No document is open when the page sends the list for the first time.
             self.assertEqual([panel["id"] for panel in page.evaluate("sent[0]") if panel["reason"]], ["inspector"])
             open_module(page, COMMON)
             page.wait_for_function("sent.at(-1).every(panel => !panel.reason)")
             self.assertEqual([panel["title"] for panel in page.evaluate("sent.at(-1)")], QUICK)
+            page.wait_for_function("sent.at(-1).every(p => p.icon?.startsWith('data:image/png;base64,'))")
+            self.assertEqual(page.evaluate("new Set(sent.at(-1).map(p => p.icon)).size"), len(QUICK))
             page.evaluate("command('processes')")
             self.opened(page, "processes")
             page.evaluate("command('others')")

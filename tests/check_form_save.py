@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from check_forms import descriptor, expect, project, reader, sync_playwright, write
+from check_forms import open_document, descriptor, expect, project, reader, sync_playwright, write
 
 BOM = b"\xef\xbb\xbf"
 EXTERNAL = {"ExternalDataProcessor": "ВнешняяОбработкаОбъект", "ExternalReport": "ВнешнийОтчетОбъект"}
@@ -97,10 +97,65 @@ def exercise_external(page, url, file, form, caption):
 
 def open_form(page, url, data):
     page.goto(url)
-    page.wait_for_selector("#tree .row")
+    open_document(page, data)
     page.locator("#tabs .tab").filter(has_text=data["form"]).click()
     page.wait_for_function("active?.mode === 'form' && active.ready")
     page.locator("#formData [data-field]").filter(has_text="Объект").first.wait_for()
+
+
+def outside_type(raw, name):
+    """The file without the type of one attribute or column, whose layout the type dialog chooses."""
+    # The new type may declare a namespace in its opening tag.
+    start = raw.index(b"<Type", raw.index(f'name="{name}" id='.encode()))
+    return raw[:start] + raw[raw.index(b"</Type>", start):]
+
+
+def exercise_type_change(page, url, data):
+    """A new type of an attribute takes away the saved paths which it does not have, in one undo step."""
+    original = data["file"].read_bytes()
+    open_form(page, url, data)
+    field = page.locator("#formData [data-field]").get_by_text("Период", exact=True)
+
+    def state():
+        return page.evaluate("""() => {
+            const props = active.doc.nodes.find(n => n.kind === "Attribute" && n.name === "Период").props;
+            return [props.find(p => p.key === "Type").value.split(" ")[0],
+                    valueOfProp(active, props.find(p => p.savedFields))];
+        }""")
+
+    def choose(kind):
+        field.click()
+        page.keyboard.press("F2")
+        page.check(f'#metadataTypes input[value="{kind}"]')
+        page.click("#metadataDone")
+        expect(page.locator("#metadataDialog")).to_be_hidden()
+
+    def save():
+        page.keyboard.press("Control+s")
+        page.wait_for_function("!active.dirty && !active.saving")
+        return outside_type(data["file"].read_bytes(), "Период")
+
+    def step(button, expected):
+        page.click(button)
+        assert state() == expected, state()
+
+    old = ["СтандартныйПериод", "Период\nПериод.Variant"]
+    text = ["Строка", "Период"]
+    assert state() == old, state()
+    choose("string")
+    assert state() == text, state()
+    step("#undoDraft", old)
+    step("#redoDraft", text)
+    nested = "\r\n\t\t\t\t<Field>Период.Variant</Field>".encode()
+    assert save() == outside_type(original.replace(nested, b""), "Период")
+    # A type which 1C does not save loses the mark of the attribute as well.
+    choose("SpreadsheetDocument")
+    printed = ["ТабличныйДокумент", ""]
+    assert state() == printed, state()
+    step("#undoDraft", text)
+    step("#redoDraft", printed)
+    period = saved("Период", "Период.Variant").replace("\n", "\r\n").encode()
+    assert save() == outside_type(original.replace(period, b""), "Период")
 
 
 def exercise(page, url, data, shot=None):
@@ -126,7 +181,7 @@ def exercise(page, url, data, shot=None):
 
     open_form(page, url, data)
     if not page.locator("#palette").is_visible():
-        page.click("#panelToggle")
+        page.dispatch_event("#panelToggle", "click")
     # The column follows the draft of the form property, its undo and its redo.
     expect(column).to_have_count(0)
     set_mode("UseList")

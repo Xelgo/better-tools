@@ -363,6 +363,52 @@ class McpCheck(unittest.TestCase):
         settings = self.start("8.3.27.1786", 1, module)[1]
         self.assertFalse({"min_platform_version", "diagnostics"} & set(settings))
 
+    def test_settings_of_an_external_object(self):
+        """Without visible extensions the analyzer does not see the configuration, so names are not checked."""
+        self.serve()
+        reports = self.folder / "Отчёты"
+        module, form = "Продажи 1.2/Ext/ObjectModule.bsl", "Продажи 1.2/Forms/Форма/Ext/Form/Module.bsl"
+        check_forms.write(reports, "Продажи 1.2.xml", check_forms.descriptor("ExternalReport", "Продажи"))
+        check_forms.write(reports, module, "ОШИБКА")
+        check_forms.write(reports, form, "ОШИБКА")
+        self.attach("external", reports / "Продажи 1.2.xml", owner=self.ws.state["projects"][0]["id"])
+        root, settings = self.start("8.3.17", 1, module)
+        self.assertEqual(settings["min_platform_version"], "8.3.17")
+        self.assertNotIn("diagnostics", settings)
+        self.assertEqual(settings["source"], dict(
+            extensions=[], externals=[dict(name="external", path=(root / "external").as_posix())]))
+        self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "ОШИБКА")
+        # A saved change of another module reaches the copy too.
+        check_forms.write(reports, form, "Чисто")
+        self.check(projectName="Продажи 1.2", modulePath=module)
+        self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "Чисто")
+        (reports / "Продажи 1.2/bsl-analyzer.toml").write_text("")
+        self.ws.release_indexer(self.ws.resolve(prefix(self.ws.state["projects"][1]["id"]) + module)[0])
+        self.check(projectName="Продажи 1.2", modulePath=module)
+        uri = [row["root"] for row in self.log() if row["method"] == "initialize"][-1]
+        self.assertEqual(Path(url2pathname(urlsplit(uri).path)), reports / "Продажи 1.2")
+
+    def test_sources_on_another_volume(self):
+        """Settings in the workspace cannot exclude the folders that the analyzer skips in its own root."""
+        self.serve()
+        self.write("ОШИБКА")
+        with patch.object(bsl_service, "same_volume", return_value=False):
+            settings = self.start("8.3.17")[1]
+            self.assertEqual(settings["min_platform_version"], "8.3.17")
+            self.assertNotIn("exclude", settings["source"])
+            (self.root / "build").mkdir()
+            self.assertEqual(self.start("8.3.17"), (self.root, None))
+
+    def test_module_of_a_nested_project(self):
+        self.serve()
+        module = "Обмен/Ext/ObjectModule.bsl"
+        check_forms.write(self.root, "Обработки/Обмен.xml", check_forms.descriptor("ExternalDataProcessor", "Обмен"))
+        check_forms.write(self.root, "Обработки/" + module, "ОШИБКА")
+        self.attach("external", self.root / "Обработки/Обмен.xml", owner=self.ws.state["projects"][0]["id"])
+        outer, own = self.ask(dict(modulePath="Обработки/" + module), dict(projectName="Обмен", modulePath=module))
+        self.assertIn("другому проекту", outer["error"])
+        self.assertEqual(self.codes(own), ["ОШИБКА"])
+
     def test_settings_of_a_direct_opening(self):
         self.serve(self.root)
         self.write("ОШИБКА")
@@ -390,6 +436,21 @@ class McpCheck(unittest.TestCase):
         with patch.dict(os.environ, BSL_PLATFORM_HELP_CORPUS="other"):
             self.start()
         self.assertIsNone(self.reply["platform"])
+        # Nothing is known about the data of another release.
+        with patch.object(bsl_service, "VERSION", "0.5.0"):
+            self.start()
+        self.assertIsNone(self.reply["platform"])
+
+    def test_help_cache_is_not_a_link(self):
+        self.serve()
+        self.write("ОШИБКА")
+        outside = self.folder / "outside"
+        outside.mkdir()
+        try:
+            (self.ws.runtime / "platform-help").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("Links need a privilege on Windows")
+        self.refused(self.check(), "failed")
 
     def test_electron_uses_the_same_help_cache(self):
         self.serve()

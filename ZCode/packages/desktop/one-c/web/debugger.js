@@ -49,6 +49,7 @@ window.debugTools = (() => {
     errors: false, // Stop at every exception.
     filters: [], // Or at the messages with one of these fragments.
   };
+  let pressed; // The place on the bar of buttons where the last step was made.
   let state = {},
     target = "",
     frame = 0,
@@ -204,15 +205,20 @@ window.debugTools = (() => {
     $("dbgMeasure").children[1].textContent = state.recording ? "Завершить замер" : "Начать замер";
     $("wsDebug").disabled = connected || $("wsLaunch").disabled;
     $("dbgMeasure").classList.toggle("recording", !!state.recording);
+    const error = current() ? stop().error : "";
+    // 1C puts the place before the text of an error, and the narrow line would show only the place.
+    const [, place, cause] = /^(\{[^}]*\}): *([\s\S]*)/.exec(error) || ["", "", error];
     const line = current()
-      ? "Строка " + current().line + (stop().error ? " · " + stop().error : "")
+      ? [cause, (cause ? "строка " : "Строка ") + current().line, place].filter(Boolean).join(" · ")
       : "";
     const text =
       message ||
       state.error ||
       line ||
       (connected ? state.application + " · " + state.address : "Нет подключения");
-    $("dbgStatus").title = $("dbgStatus").textContent = text;
+    $("dbgStatus").textContent = text;
+    // The tooltip keeps the message as 1C wrote it.
+    $("dbgStatus").title = error && text === line ? "Строка " + current().line + " · " + error : text;
     $("toggleDebug").hidden = !connected && !message;
     $("dbgStatus").classList.toggle("warning", !!(message || state.error || stop()?.error));
     $("toggleDebug").classList.toggle("paused", !!stop());
@@ -248,11 +254,14 @@ window.debugTools = (() => {
         sent = JSON.stringify(settings.points);
         if (loaded) sendPoints();
       }
-      if (!state.session) tracker.end();
+      if (!state.session) {
+        tracker.end();
+        pressed = null;
+      }
       if (next.rows) rows = next.rows;
       if (!stop()) target = Object.keys(next.stops || {})[0] || "";
       if (op !== "state" || prior !== stop()?.id) message = "";
-      if (prior !== stop()?.id) selectFrame(0);
+      if (prior !== stop()?.id) selectFrame(0, true);
       else if (changed || priorSession !== state.session) {
         render("targets");
         render("stack");
@@ -283,7 +292,14 @@ window.debugTools = (() => {
     await poll();
   }
 
-  async function navigate(row, token) {
+  /** A button switched off by its own step gives the focus to the page. The next step needs it back. */
+  function focusOnBar() {
+    if (document.activeElement === document.body) pressed?.focus({ preventScroll: true });
+    pressed = null;
+    return $("toolbar").contains(document.activeElement);
+  }
+
+  async function navigate(row, token, automatic) {
     if (!row?.path) return;
     const node = await resolveFileNode(row.path);
     if (token !== undefined && token !== generation) return;
@@ -297,7 +313,7 @@ window.debugTools = (() => {
       "bsl",
     );
     if (t?.ready && active === t && (token === undefined || generation === token)) {
-      jumpLine(points.includes(row) ? row.line : tracker.shown(row));
+      jumpLine(points.includes(row) ? row.line : tracker.shown(row), 1, !automatic || !focusOnBar());
       decorate();
       return editor.getPosition()?.lineNumber;
     }
@@ -330,10 +346,10 @@ window.debugTools = (() => {
       .catch((failure) => fail(Error(text + " · " + failure.message)));
   }
 
-  function selectFrame(index) {
+  function selectFrame(index, automatic) {
     frame = index;
     const token = ++generation;
-    if (stop()) navigate(current(), token).catch(fail);
+    if (stop()) navigate(current(), token, automatic).catch(fail);
     decorate();
     render("stack");
     render("targets");
@@ -658,29 +674,12 @@ window.debugTools = (() => {
     else if (!state.session) projects.debugDefault();
   }
 
+  const moduleReady = () => active?.mode === "bsl" && !!active.ready && active.model === editor.getModel();
+
   function editorCommand(id) {
+    if (!moduleReady()) return;
     if (id === "watch") addSelection();
     else togglePoint(editor.getPosition().lineNumber);
-  }
-
-  // The system menu takes only raster icons. One gray is readable on its light and dark background.
-  async function nativeIcons(menu) {
-    const response = await fetch("vendor/lucide-static/sprite.svg");
-    const sprite = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
-    const icons = {};
-    for (const button of menu.querySelectorAll("button")) {
-      const symbol = sprite.getElementById(button.querySelector("[data-icon]").dataset.icon);
-      const image = new Image();
-      image.src = "data:image/svg+xml," + encodeURIComponent(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" ' +
-        'stroke="#808080" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' + symbol.innerHTML + "</svg>");
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 32;
-      canvas.getContext("2d").drawImage(image, 0, 0);
-      icons[button.id] = canvas.toDataURL();
-    }
-    return icons;
   }
 
   function init(saved) {
@@ -699,7 +698,10 @@ window.debugTools = (() => {
       window.oneCDebugMenu.onCommand((id) => {
         if (!document.querySelector("dialog[open]")) menu.querySelector("#" + id)?.click();
       });
-      void nativeIcons(menu).then(icons => window.oneCDebugMenu.look({ icons }))
+      const items = [...menu.querySelectorAll("button")].map(button => ({
+        id: button.id, icon: button.querySelector("[data-icon]").dataset.icon,
+      }));
+      void nativeIcons(items).then(icons => window.oneCDebugMenu.look({ icons }))
         .catch(error => console.error("Debug menu icons", error));
     } else {
       $("dbgMenuButton").hidden = false;
@@ -725,6 +727,7 @@ window.debugTools = (() => {
     debugErrors.init();
     for (const [id, action] of Object.entries(steps))
       $(id).onclick = () => {
+        pressed = $("toolbar").contains(document.activeElement) ? document.activeElement : null;
         ++generation;
         debuggerValues.invalidate();
         send(action).catch(() => {});
@@ -782,7 +785,7 @@ window.debugTools = (() => {
   }
 
   return {
-    init, launchDialog, quickOptions, started, startOrContinue, editorCommand, basesUpdated,
+    init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated,
     attach: tracker.attach, saved: tracker.saved, sourcesChanged: tracker.sourcesChanged,
     syncPoints, pointsSeen: () => seen ?? "",
     connected: () => !!state.session,

@@ -16,12 +16,9 @@ window.refreshProjectTitle = (project, doc) => {
     data.name = value("Name") || cfg.label;
     data.title = value("Synonym") || data.name;
     data.version = value("Version") || "";
+    data.vendor = value("Vendor") || "";
   }
   cfg.label = data.name;
-  if (configuration === cfg) {
-    $("name").textContent = data.title;
-    $("version").textContent = data.version || "";
-  }
   paint();
 };
 

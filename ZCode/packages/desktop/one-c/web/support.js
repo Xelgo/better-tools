@@ -1,5 +1,5 @@
 window.supportEditor = (() => {
-  const dialog = $("supportDialog"), button = $("supportButton"), list = $("supportRows");
+  const dialog = $("supportDialog"), list = $("supportRows");
   const search = $("supportSearch"), filter = $("supportFilter"), batch = $("supportBatch");
   const labels = ["Не редактируется", "Редактируется с сохранением поддержки", "Без поддержки"];
   const padlock = `<g class="padlock">
@@ -28,12 +28,7 @@ window.supportEditor = (() => {
   const note = text => { $("supportNote").textContent = text; };
   function init(data) {
     delivery = data.delivery;
-    button.disabled = false;
-    button.innerHTML = (delivery.error ? icon("shield-alert") : badge(data.support)) +
-      (delivery.error ? "Ошибка поддержки" : delivery.present ? "Поддержка" : "Без поддержки");
-    button.title = delivery.error || "Правила поддержки · " + label(data.support);
     $("config").title = "Свойства конфигурации · " + label(data.support);
-    button.onclick = () => open();
   }
 
   function makeGroup(key, title, parent, row) {
@@ -459,13 +454,11 @@ window.supportEditor = (() => {
     const {views,backup,message}=snapshot;
     let current;
     for (const v of views) {
-      const node=await resolveFileNode(v.path);
-      if (!node) continue;
-      if (["form","object"].includes(v.mode) && node.kind!=="Configuration") await expand(node);
-      const t=getDraft(node,v.mode);
+      const t=await tabBar.resolve(v);
       if (!t) continue;
       t.ref=v.ref;
-      t.pinned=v.pinned;
+      if (v.module) ownerTab(t).lastView=t;
+      if (v.pinned) ownerTab(t).pinned=true;
       if (v.active) current=t;
     }
     if (!tabs.length) {
@@ -473,7 +466,10 @@ window.supportEditor = (() => {
       return false;
     }
     if (!active) await activate(current || tabs[0],true);
-    else drawTabs();
+    else {
+      drawTabs();
+      tabBar.persist();
+    }
     if (message || backup) status(message || "Правила сохранены · Резервная копия "+backup);
     return true;
   }

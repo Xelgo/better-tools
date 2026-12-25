@@ -3,9 +3,9 @@ use crate::{
     apps::{self, Source},
     areas,
     catalog::{self, directory, Catalog},
-    proxy, python, theme,
+    download, proxy, python, theme,
 };
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Error, Result};
 use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
@@ -17,7 +17,6 @@ use std::{
 #[cfg(not(windows))]
 use std::{fs::File, time::Duration};
 
-const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
@@ -67,30 +66,99 @@ fn start_ide(command: &mut Command, helper: &Path, log: &File) -> Result<()> {
         errors().contains(STARTED)
     })? {
         // Success also means that an open window of this workspace got the focus.
-        Some(status) if !status.success() => bail!(failure(&errors(), &status.to_string(), helper)),
+        Some(status) if !status.success() => {
+            Err(failure(&errors(), &status.to_string(), helper).into())
+        }
         _ => Ok(()),
     }
 }
 
+/// The IDE has stopped at its start. A terminal gets the whole text, the window shows its parts separately.
 #[cfg(not(windows))]
-fn failure(errors: &str, status: &str, helper: &Path) -> String {
+#[derive(Debug)]
+struct Stopped {
+    reason: String,
+    /// What the user should run in a terminal, or nothing.
+    command: String,
+    /// The last output of the IDE.
+    details: String,
+}
+
+#[cfg(not(windows))]
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let text = format!("{}\n{}", self.reason, self.command);
+        let text = format!("{}\n\n{}", text.trim_end(), self.details);
+        f.write_str(text.trim_end())
+    }
+}
+
+#[cfg(not(windows))]
+impl std::error::Error for Stopped {}
+
+/// The answer to the window about a failed command.
+pub fn refusal(e: &Error) -> Value {
+    #[cfg(not(windows))]
+    if let Some(Stopped {
+        reason,
+        command,
+        details,
+    }) = e.downcast_ref()
+    {
+        return json!({"error":reason,"command":command,"details":details});
+    }
+    json!({"error":format!("{e:#}"),"cancelled":e.is::<download::Cancelled>()})
+}
+
+/// Without a file manager the program of the system stops with an error, which only a terminal would show.
+fn open_folder(program: &str, folder: &Path) -> Result<()> {
+    let failed = || apps::at("Не удалось открыть папку", folder);
+    #[allow(unused_mut, unused_variables)]
+    let mut child = Command::new(program)
+        .arg(folder)
+        .spawn()
+        .with_context(|| format!("{}. Программа {program} не запускается", failed()))?;
+    // Explorer returns an error even after a success. A file manager may also work until its window closes.
+    #[cfg(not(windows))]
+    if let Some(status) = python::wait(&mut child, Duration::from_secs(3), || false)? {
+        ensure!(
+            status.success(),
+            "{}. Проверьте, установлен ли файловый менеджер.",
+            failed()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn failure(errors: &str, status: &str, helper: &Path) -> Stopped {
     let lines: Vec<_> = errors.lines().filter(|s| !s.trim().is_empty()).collect();
-    let last = lines[lines.len().saturating_sub(8)..].join("\n");
-    let reason = if errors.contains("No usable sandbox") || errors.contains("SUID sandbox") {
-        let file = helper.to_string_lossy().replace('\'', r"'\''");
-        format!(
-            "Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале \
-             и запустите IDE снова:\nsudo chown root:root '{file}' && sudo chmod 4755 '{file}'"
-        )
-    } else {
-        format!("IDE завершила работу при запуске ({status}).")
-    };
-    format!("{reason}\n\n{last}").trim_end().to_owned()
+    let details = lines[lines.len().saturating_sub(8)..].join("\n");
+    let (reason, command) =
+        if errors.contains("No usable sandbox") || errors.contains("SUID sandbox") {
+            let file = helper.to_string_lossy().replace('\'', r"'\''");
+            (
+                "Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале \
+             и запустите IDE снова:"
+                    .into(),
+                format!("sudo chown root:root '{file}' && sudo chmod 4755 '{file}'"),
+            )
+        } else {
+            let reason = format!("IDE завершила работу при запуске ({status}).");
+            (reason, String::new())
+        };
+    Stopped {
+        reason,
+        command,
+        details,
+    }
 }
 
 pub struct App {
     cat: Catalog,
     apps: Value,
+    /// Only a starter built for distribution can update itself.
+    release: Option<&'static str>,
     source: String,
     releases: Vec<Value>,
     /// The first content of the window when the starter was opened with a path.
@@ -105,6 +173,7 @@ impl App {
         Ok(Self {
             apps: apps::list(&home)?,
             cat: Catalog::load(home)?,
+            release: option_env!("BT_VERSION"),
             source: String::new(),
             releases: vec![],
             first: Value::Null,
@@ -114,11 +183,25 @@ impl App {
         })
     }
     pub fn update(&self) -> Option<&str> {
-        if parse(text(&self.apps["update"])) > parse(VERSION) {
+        if parse(text(&self.apps["update"])) > parse(self.release?) {
             self.apps["starterPath"].as_str()
         } else {
             None
         }
+    }
+    fn offers(&self, package: &Value) -> bool {
+        package["kind"] == "ide"
+            || self.release.is_some_and(|version| {
+                let installed = parse(text(&self.apps["update"]));
+                parse(text(&package["version"])) > parse(version).max(installed)
+            })
+    }
+    fn copy(&mut self, text: String) -> Result<Value> {
+        let mut clipboard = arboard::Clipboard::new()?;
+        clipboard.set_text(text)?;
+        // In Linux the text is available while its owner exists.
+        self.clipboard = Some(clipboard);
+        Ok(json!({}))
     }
     fn versions(&self) -> Vec<&str> {
         let mut vs: Vec<_> = self.apps["ide"]
@@ -144,7 +227,8 @@ impl App {
             }
         }
         let update = self.update().map(|_| &self.apps["update"]);
-        json!({"packaged":true,"starterVersion":VERSION,"directory":self.apps["directory"],
+        json!({"packaged":true,"starterVersion":self.release.unwrap_or(env!("CARGO_PKG_VERSION")),
+            "directory":self.apps["directory"],
             "source":self.source,"versions":versions,"resolved":resolved,"paths":paths,
             "releases":self.releases,"update":update})
     }
@@ -273,11 +357,7 @@ impl App {
                     .as_array()
                     .context("Некорректный каталог")?
                     .iter()
-                    .filter(|r| {
-                        let v = parse(text(&r["version"]));
-                        r["kind"] == "ide"
-                            || v > parse(VERSION).max(parse(text(&self.apps["update"])))
-                    })
+                    .filter(|r| self.offers(r))
                     .cloned()
                     .collect();
                 self.releases
@@ -331,6 +411,7 @@ impl App {
                 let proxy = proxy::test(&self.cat.home, d, &self.password)?;
                 return Ok(json!({"proxy":proxy}));
             }
+            "copyCommand" => return self.copy(text(&d["command"]).into()),
             "choose" => return Ok(json!({"parent":d["picked"]})),
             "add" => {
                 let dir = directory(Path::new(text(&d["picked"])))?;
@@ -404,10 +485,7 @@ impl App {
                     }
                     "copyMcp" => {
                         let config = self.config(path)?;
-                        let mut cb = arboard::Clipboard::new()?;
-                        cb.set_text(serde_json::to_string_pretty(&config)?)?;
-                        self.clipboard = Some(cb);
-                        return Ok(json!({}));
+                        return self.copy(serde_json::to_string_pretty(&config)?);
                     }
                     "folder" => {
                         let open = if cfg!(windows) {
@@ -417,7 +495,7 @@ impl App {
                         } else {
                             "xdg-open"
                         };
-                        Command::new(open).arg(directory(path)?).spawn()?;
+                        open_folder(open, &directory(path)?)?;
                         return Ok(json!({}));
                     }
                     "remove" => {
@@ -452,10 +530,32 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn only_released_starters_update_themselves() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = App::new(folder.path().into()).unwrap();
+        app.apps["update"] = json!("1.2.0");
+        app.apps["starterPath"] = json!("starter");
+        let next = json!({"kind":"starter","version":"1.3.0"});
+        assert_eq!(app.release, option_env!("BT_VERSION"));
+        app.release = None;
+        assert!(app.update().is_none());
+        assert!(app.info()["update"].is_null());
+        assert!(!app.offers(&next));
+        assert!(app.offers(&json!({"kind":"ide","version":"1.0.0"})));
+        app.release = Some("1.1.1");
+        assert_eq!(app.update(), Some("starter"));
+        assert_eq!(app.info()["update"], "1.2.0");
+        assert!(app.offers(&next));
+        assert!(!app.offers(&json!({"kind":"starter","version":"1.2.0"})));
+    }
+    #[test]
     fn fallback() {
         let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
         for (requested, want) in [
             ("1.2.0", "1.2.0"),
+            ("1.2.1", "1.10.0"),
+            ("1.9.0", "1.10.0"),
+            ("2.0.1", "2.0.0"),
             ("1.3.0", "1.10.0"),
             ("3.0.0", "2.0.0"),
             ("", "2.0.0"),
@@ -463,6 +563,9 @@ mod tests {
             assert_eq!(choose(requested, &vs), Some(want));
         }
         assert_eq!(choose("1.2.0", &[]), None);
+        assert_eq!(choose("2.0.1", &[]), None);
+        assert!(parse("../1.2.3").is_none());
+        assert!(parse("1.01.1").is_none());
         assert!(parse("01.2.3").is_none());
     }
     #[test]
@@ -649,15 +752,40 @@ mod tests {
             );
             // Another text with this word is not about the permission.
             let root = "Running as root without --no-sandbox is not supported.";
-            assert!(!failure(root, "1", Path::new("/IDE")).contains("sudo"));
+            assert_eq!(failure(root, "1", Path::new("/IDE")).command, "");
+        }
+        #[test]
+        fn folder_is_not_opened() {
+            let folder = Path::new("/Папка");
+            open_folder("true", folder).unwrap();
+            for (program, advice) in [
+                ("false", "файловый менеджер"),
+                ("нет-такой", "не запускается"),
+            ] {
+                let error = format!("{:#}", open_folder(program, folder).unwrap_err());
+                assert!(
+                    error.contains("\"/Папка\"") && error.contains(advice),
+                    "{error}"
+                );
+            }
         }
         #[test]
         fn sandbox_command_for_any_path() {
             let folder = tempfile::tempdir().unwrap();
             let file = folder.path().join("it's $HOME \"IDE\"");
             fs::write(&file, "").unwrap();
-            let text = failure("The SUID sandbox helper binary was found", "5", &file);
-            let command = text.lines().find(|s| s.starts_with("sudo")).unwrap();
+            let output = "The SUID sandbox helper binary was found";
+            let stopped = failure(output, "5", &file);
+            let command = stopped.command.clone();
+            let whole = format!("{}\n{command}\n\n{output}", stopped.reason);
+            assert_eq!(stopped.to_string(), whole);
+            // The window gets the parts, not the whole text.
+            let reply = refusal(&stopped.into());
+            assert_eq!(
+                (&reply["command"], &reply["details"]),
+                (&json!(command), &json!(output))
+            );
+            assert!(!reply["error"].to_string().contains("sudo"), "{reply}");
             // The shell must give the same path back.
             let output = Command::new("/bin/sh")
                 .args([

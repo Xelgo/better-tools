@@ -1,8 +1,6 @@
-"""Packages in a folder: packages.py and the native starter refuse the same archives, and each one removes
-what the other has installed."""
+"""Installation and removal of local packages by the native starter."""
 from contextlib import contextmanager
 from hashlib import sha256
-import itertools
 import json
 import os
 import shutil
@@ -13,9 +11,8 @@ from pathlib import Path
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from starter import packages
 import test_starter_contract as contract
-from test_starter_contract import SIDES, link
+from test_starter_contract import MARKER, link, packages
 
 EXE = packages.executable("ide")
 APP = packages.resources("ide")
@@ -36,10 +33,6 @@ def add(package, name, data=b"data", mode=0o644):
 
 
 class StarterInstall(contract.Native):
-    write = contract.StarterContract.write
-    call = contract.StarterContract.call
-    both = contract.StarterContract.both
-
     def setUp(self):
         super().setUp()
         self.feed = self.root / "Пакеты"
@@ -65,29 +58,25 @@ class StarterInstall(contract.Native):
         file.with_suffix(".zip.sha256").write_text(f"{digest} *{file.name}\n", "ascii")
         return digest
 
-    def install(self, side, digest, code=0, kind="ide", version="1.2.3"):
-        return self.call(side, "install", self.feed, kind, version, digest, code=code)
+    def install(self, digest, code=0, kind="ide", version="1.2.3"):
+        return self.call("install", self.feed, kind, version, digest, code=code)
 
-    def assert_refused(self, text, digest, sides=SIDES, **options):
+    def assert_refused(self, text, digest, **options):
         before = self.file.read_bytes()
         content = sorted(self.parent.rglob("*"))
-        for side in sides:
-            with self.subTest(side=side):
-                error = self.install(side, digest, code=1, **options)
-                self.assertIn(text, error)
-                self.assertNotIn("Traceback", error)
-                self.assertTrue(error.strip())
-                self.assertEqual(sorted(self.parent.rglob("*")), content)
-                self.assertEqual(self.file.read_bytes(), before)
+        error = self.install(digest, code=1, **options)
+        self.assertIn(text, error)
+        self.assertNotIn("Traceback", error)
+        self.assertTrue(error.strip())
+        self.assertEqual(sorted(self.parent.rglob("*")), content)
+        self.assertEqual(self.file.read_bytes(), before)
 
     def assert_kept(self, text, path=""):
-        for side in SIDES:
-            with self.subTest(side=side):
-                error = self.call(side, "remove", "1.2.3", code=1)
-                self.assertIn(text, error)
-                self.assertIn(str(path), error)
-                self.assertEqual(list(self.call(side, "list")["ide"]), ["1.2.3"])
-                self.assertEqual(list(self.parent.iterdir()), [self.target])
+        error = self.call("remove", "1.2.3", code=1)
+        self.assertIn(text, error)
+        self.assertIn(str(path), error)
+        self.assertEqual(list(self.call("list")["ide"]), ["1.2.3"])
+        self.assertEqual(list(self.parent.iterdir()), [self.target])
 
     @contextmanager
     def starter_is_open(self):
@@ -129,45 +118,52 @@ class StarterInstall(contract.Native):
         folder = self.feed / (name % "ide-4.0.1")
         folder.mkdir()
         folder.with_suffix(".zip.sha256").write_text(good)
-        for items in self.both("catalog", self.feed):
-            self.assertEqual(sorted(items, key=lambda item: item["kind"]), [
-                dict(kind="ide", version="1.2.3", digest=digest),
-                dict(kind="starter", version="0.10.999999999", digest=good)])
-        for error in self.both("catalog", self.root / "missing", code=1):
-            self.assertIn("missing", error)
+        items = self.call("catalog", self.feed)
+        self.assertEqual(sorted(items, key=lambda item: item["kind"]), [
+            dict(kind="ide", version="1.2.3", digest=digest),
+            dict(kind="starter", version="0.10.999999999", digest=good)])
+        error = self.call("catalog", self.root / "missing", code=1)
+        self.assertIn("missing", error)
 
-    def test_install_and_remove_by_any_side(self):
+    def test_install_and_remove(self):
         names = ["Йога/файл с пробелом.txt", ".hidden", "console", "com10", "com¹0", "con x", "a.con"]
         digest = self.pack([(name,) for name in names] + [("Пустая/", b"")])
-        for first, second in itertools.product(SIDES, SIDES):
-            with self.subTest(install=first, remove=second):
-                state = self.install(first, digest)
-                self.assertEqual(state, self.call(second, "list"))
-                self.assertEqual(state["ide"], {"1.2.3": str(self.target / EXE)})
-                self.assertEqual((self.target / EXE).read_bytes(), b"program")
-                self.assertEqual((self.target / names[0]).read_bytes(), b"data")
-                self.assertEqual(json.loads((self.target / packages.MARKER).read_bytes()),
-                                 dict(kind="ide", version="1.2.3", files=[*CONTENT, *names]))
-                self.assertEqual(self.call(second, "remove", "1.2.3")["ide"], {})
-                self.assertEqual(list(self.parent.iterdir()), [])
-                self.assertEqual(json.loads(self.file.read_bytes()),
-                                 dict(directory=str(self.parent), ide={}, future=[1]))
-        for error in self.both("remove", "1.2.3", code=1):
-            self.assertIn("Эта версия IDE не установлена.", error)
+        state = self.install(digest)
+        self.assertEqual(state, self.call("list"))
+        self.assertEqual(state["ide"], {"1.2.3": str(self.target / EXE)})
+        self.assertEqual((self.target / EXE).read_bytes(), b"program")
+        self.assertEqual((self.target / names[0]).read_bytes(), b"data")
+        self.assertEqual(json.loads((self.target / MARKER).read_bytes()),
+                         dict(kind="ide", version="1.2.3", files=[*CONTENT, *names]))
+        self.assertEqual(self.call("remove", "1.2.3")["ide"], {})
+        self.assertEqual(list(self.parent.iterdir()), [])
+        self.assertEqual(json.loads(self.file.read_bytes()),
+                         dict(directory=str(self.parent), ide={}, future=[1]))
+        error = self.call("remove", "1.2.3", code=1)
+        self.assertIn("Эта версия IDE не установлена.", error)
 
     def test_new_folder_and_starter(self):
         self.file.unlink()  # The default folder does not exist yet.
         app = packages.resources("starter")
         starter = {packages.executable("starter"): b"program", f"{app}/starter/main.cjs": b"", f"{app}/package.json":
                    json.dumps(dict(name="better-tools-starter", version="1.2.3", main="starter/main.cjs"))}
-        digest, other = self.pack(), self.pack(kind="starter", **{**dict.fromkeys(CONTENT), **starter})
-        for side in SIDES:
-            with self.subTest(side=side):
-                self.install(side, digest)
-                state = self.install(side, other, kind="starter")
-                self.assertEqual((list(state["ide"]), state["update"]), (["1.2.3"], "1.2.3"))
-                self.assertTrue(Path(state["starterPath"]).is_file())
-                self.home.rename(self.root / side)
+        digest = self.pack()
+        other = self.pack(kind="starter", **{**dict.fromkeys(CONTENT), **starter})
+        self.install(digest)
+        state = self.install(other, kind="starter")
+        self.assertEqual((list(state["ide"]), state["update"]), (["1.2.3"], "1.2.3"))
+        self.assertTrue(Path(state["starterPath"]).is_file())
+
+    def test_starter_requires_legacy_entry(self):
+        app = packages.resources("starter")
+        stub = f"{app}/starter/main.cjs"
+        for main, data in (("starter/main.cjs", None), ("other.js", b"")):
+            with self.subTest(main=main):
+                metadata = dict(name="better-tools-starter", version="1.2.3", main=main)
+                files = {**dict.fromkeys(CONTENT), packages.executable("starter"): b"program",
+                         f"{app}/package.json": json.dumps(metadata), stub: data}
+                self.assert_refused("Пакет не соответствует", self.pack(kind="starter", **files), kind="starter")
+                self.assertFalse((self.home / "better-tools-starter-1.2.3").exists())
 
     def test_checked_before_unpacking(self):
         digest = self.pack()
@@ -204,9 +200,9 @@ class StarterInstall(contract.Native):
                 self.assertEqual(len(str(self.parent)), length)
                 self.write({})
                 exe = str(self.parent / self.target.name / EXE)
-                self.assertEqual(self.install("rust", digest)["ide"], {"1.2.3": exe})
-                self.assertEqual(self.call("rust", "list")["ide"], {"1.2.3": exe})
-                self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
+                self.assertEqual(self.install(digest)["ide"], {"1.2.3": exe})
+                self.assertEqual(self.call("list")["ide"], {"1.2.3": exe})
+                self.assertEqual(self.call("remove", "1.2.3")["ide"], {})
                 self.assertEqual(os.listdir(self.parent), [])
 
     def test_disconnected_disk(self):
@@ -215,51 +211,51 @@ class StarterInstall(contract.Native):
             old = next(Path(f"{letter}:\\IDE") for letter in "ZYXWVUTSRQ" if not Path(f"{letter}:\\").exists())
         digest = self.pack()
         self.write({"1.2.3": str(old)})
-        self.assert_refused(f"папку, которая сейчас недоступна.\n{old}\n", digest, ["rust"])
+        self.assert_refused(f"папку, которая сейчас недоступна.\n{old}\n", digest)
         # The folder is here, the version is not.
         old = self.root / "disk"
         old.mkdir()
         self.write({"1.2.3": str(old)})
-        self.assertEqual(self.install("rust", digest)["ide"], {"1.2.3": str(self.target / EXE)})
-        self.call("rust", "remove", "1.2.3")
+        self.assertEqual(self.install(digest)["ide"], {"1.2.3": str(self.target / EXE)})
+        self.call("remove", "1.2.3")
         if os.name == "nt":  # The disk is here, the folder was deleted.
             self.write({"1.2.3": str(self.root / "deleted")})
-            self.install("rust", digest)
-            self.call("rust", "remove", "1.2.3")
+            self.install(digest)
+            self.call("remove", "1.2.3")
         # The chosen folder itself was deleted.
         self.parent.rmdir()
         self.write({"1.2.3": str(self.parent)})
-        self.install("rust", digest)
+        self.install(digest)
 
     def test_open_starter(self):
         digest = self.pack()
-        self.install("rust", digest)
+        self.install(digest)
         self.target.rename(self.root / "IDE")
         commands = [("install", self.feed, "ide", "1.2.3", digest), ("directory", self.root), ("remove", "1.2.3")]
         before = self.file.read_bytes()
         with self.starter_is_open():
             for command in commands:
                 with self.subTest(command[0]):
-                    self.assertIn("Стартер уже открыт. Закройте его окно", self.call("rust", *command, code=1))
+                    self.assertIn("Стартер уже открыт. Закройте его окно", self.call(*command, code=1))
                     self.assertEqual(self.file.read_bytes(), before)
-            self.assertEqual(self.call("rust", "list")["directory"], str(self.parent))
-            self.call("rust", "catalog", self.feed)
-        self.install("rust", digest)
+            self.assertEqual(self.call("list")["directory"], str(self.parent))
+            self.call("catalog", self.feed)
+        self.install(digest)
 
     @unittest.skipIf(os.name == "nt", "A file that is held in Windows does not let its folder move")
     def test_file_is_not_deleted(self):
         digest = self.pack()
-        self.install("rust", digest)
+        self.install(digest)
         (self.target / APP / "one-c").chmod(0o500)
-        self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
+        self.assertEqual(self.call("remove", "1.2.3")["ide"], {})
         left, = self.parent.iterdir()
         self.assertRegex(left.name, r"^\.remove-\w{6}$")
-        (left / "app" / packages.MARKER).unlink(missing_ok=True)  # The order of deletion is not known.
+        (left / "app" / MARKER).unlink(missing_ok=True)  # The order of deletion is not known.
         # It does not hinder the next operations. When the file is free, they delete it.
-        self.install("rust", digest)
+        self.install(digest)
         self.assertEqual({*self.parent.iterdir()}, {left, self.target})
         (left / "app" / APP / "one-c").chmod(0o700)
-        self.call("rust", "remove", "1.2.3")
+        self.call("remove", "1.2.3")
         self.assertEqual(list(self.parent.iterdir()), [])
 
     def test_folder_is_not_created(self):
@@ -267,7 +263,7 @@ class StarterInstall(contract.Native):
         (self.root / "file").touch()
         folder = self.root / "file/IDE"
         self.file.write_text(json.dumps(dict(directory=str(folder), ide={})), "utf8")
-        self.assert_refused(f'Не удалось создать папку "{folder}": ', digest, ["rust"])
+        self.assert_refused(f'Не удалось создать папку "{folder}": ', digest)
 
     def test_names(self):
         for name in ["a//b", "./a", "a/../b", "../a", "/a", "/", "a./b", "a /b", "a.", "a ", "CON", "nul.txt", "a/Com1",
@@ -280,7 +276,7 @@ class StarterInstall(contract.Native):
         for names in cases:
             with self.subTest(names):
                 self.assert_refused("", self.pack([(name,) for name in names]))
-        self.assert_refused("", self.pack([(packages.MARKER, b"{}")]))
+        self.assert_refused("", self.pack([(MARKER, b"{}")]))
 
     def test_sizes(self):
         def huge(entry):
@@ -301,8 +297,7 @@ class StarterInstall(contract.Native):
         self.assert_refused("Недопустимое содержимое", self.pack([("a",)], huge))
         self.assert_refused("", self.pack([("a",)], smaller))
         self.assert_refused("", self.pack([("a",)], damaged))
-        # Python takes the shorter file: its sum is right.
-        self.assert_refused("Недопустимое содержимое", self.pack([("a",)], larger), ["rust"])
+        self.assert_refused("Недопустимое содержимое", self.pack([("a",)], larger))
         file = next(self.feed.glob("*.zip"))
         with ZipFile(file, "w") as package:
             package.writestr("a", b"\xff" * 100)
@@ -335,31 +330,27 @@ class StarterInstall(contract.Native):
                 if refused:
                     self.assert_refused("Недопустимое содержимое", digest)
                     continue
-                for side in SIDES:
-                    self.install(side, digest)
-                    self.assertEqual((self.target / "x").read_bytes(), b"data")
-                    self.call(side, "remove", "1.2.3")
+                self.install(digest)
+                self.assertEqual((self.target / "x").read_bytes(), b"data")
+                self.call("remove", "1.2.3")
         digest = self.pack([("lib", "a/current/lib", LINK), ("a/current", "b", LINK), ("a/b/lib",)])
         if os.name == "nt":
             self.assert_refused("Недопустимое содержимое", digest)
             return
-        for first, second in itertools.product(SIDES, SIDES):
-            with self.subTest(install=first, remove=second):
-                self.install(first, digest)
-                self.assertEqual(os.readlink(self.target / "lib"), "a/current/lib")
-                self.assertEqual((self.target / "lib").read_bytes(), b"data")
-                self.call(second, "remove", "1.2.3")
+        self.install(digest)
+        self.assertTrue(os.access(self.target / EXE, os.X_OK))
+        self.assertEqual(os.readlink(self.target / "lib"), "a/current/lib")
+        self.assertEqual((self.target / "lib").read_bytes(), b"data")
+        self.call("remove", "1.2.3")
 
     @unittest.skipIf(os.name == "nt", "Windows has no such modes")
     def test_modes(self):
         digest = self.pack([("run", b"", 0o4777), ("other", b"", 0o001), ("text", b"", 0o6644), ("none", b"", 0)])
-        for side in SIDES:
-            with self.subTest(side=side):
-                self.install(side, digest)
-                modes = {name: stat.S_IMODE((self.target / name).stat().st_mode) for name in
-                         (EXE, "run", "other", "text", "none")}
-                self.assertEqual(modes, {EXE: 0o755, "run": 0o755, "other": 0o755, "text": 0o644, "none": 0o644})
-                self.call(side, "remove", "1.2.3")
+        self.install(digest)
+        modes = {name: stat.S_IMODE((self.target / name).stat().st_mode) for name in
+                 (EXE, "run", "other", "text", "none")}
+        self.assertEqual(modes, {EXE: 0o755, "run": 0o755, "other": 0o755, "text": 0o644, "none": 0o644})
+        self.call("remove", "1.2.3")
 
     def test_another_program(self):
         metadata = f"{APP}/package.json"
@@ -376,19 +367,17 @@ class StarterInstall(contract.Native):
 
     def test_state_is_not_saved(self):
         digest = self.pack()
-        self.call("rust", "directory", self.parent)  # Creates the files of the locks.
+        self.call("directory", self.parent)  # Creates the files of the locks.
         text = f'Не удалось сохранить "{self.file}": '
         with self.state_is_read_only():
-            self.assert_refused("", digest)
-            self.assert_refused(text, digest, ["rust"])
-        self.install("python", digest)
+            self.assert_refused(text, digest)
+        self.install(digest)
         with self.state_is_read_only():
-            self.assert_kept("")
-            self.assertIn(text, self.call("rust", "remove", "1.2.3", code=1))
-        self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
+            self.assert_kept(text)
+        self.assertEqual(self.call("remove", "1.2.3")["ide"], {})
 
     def test_foreign_files(self):
-        self.install("python", self.pack())
+        self.install(self.pack())
         cache = self.target / APP / "one-c/__pycache__"
         text = "В папке IDE есть посторонние файлы. Перенесите их перед удалением."
         for number, name in enumerate(["file", f"{APP}/one-c/file", "folder/", f"{APP}/__pycache__/"]):
@@ -427,26 +416,28 @@ class StarterInstall(contract.Native):
 
     def test_own_files(self):
         digest = self.pack()
-        for side in SIDES:
-            with self.subTest(side=side):
-                self.install("python", digest)
-                cache = self.target / APP / "one-c/__pycache__"
-                cache.mkdir()
-                (cache / "app.cpython-314.pyc").touch()
-                finder = [self.target / ".DS_Store", self.target / APP / ".DS_Store"]
-                for file in finder:
-                    file.touch()
-                if sys.platform != "darwin":
-                    self.assert_kept("посторонние")
-                    for file in finder:
-                        file.unlink()
-                self.call(side, "remove", "1.2.3")
-                self.assertEqual(list(self.parent.iterdir()), [])
+        self.install(digest)
+        cache = self.target / APP / "one-c/__pycache__"
+        cache.mkdir()
+        (cache / "app.cpython-314.pyc").touch()
+        foreign = self.target / APP / ".DS_Store.txt"
+        foreign.touch()
+        self.assert_kept("посторонние", foreign)
+        foreign.rename(self.root / "mine")
+        finder = [self.target / ".DS_Store", self.target / APP / ".DS_Store"]
+        for file in finder:
+            file.touch()
+        if sys.platform != "darwin":
+            self.assert_kept("посторонние")
+            for file in finder:
+                file.unlink()
+        self.call("remove", "1.2.3")
+        self.assertEqual(list(self.parent.iterdir()), [])
 
     @unittest.skipIf(sys.platform == "darwin", "macOS moves a running program")
     def test_running(self):
         program = Path(os.environ["COMSPEC"] if os.name == "nt" else shutil.which("cat"))
-        self.install("python", self.pack(**{EXE: program.read_bytes()}))
+        self.install(self.pack(**{EXE: program.read_bytes()}))
         text = "Закройте запущенную версию IDE и повторите удаление."
         # Both programs wait for the input.
         with subprocess.Popen([self.target / EXE], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as process:
@@ -457,7 +448,7 @@ class StarterInstall(contract.Native):
         if os.name == "nt":
             with (self.target / APP / "one-c/app.py").open("rb"):
                 self.assert_kept(text)
-        self.assertEqual(self.call("rust", "remove", "1.2.3")["ide"], {})
+        self.assertEqual(self.call("remove", "1.2.3")["ide"], {})
 
 
 if __name__ == "__main__":

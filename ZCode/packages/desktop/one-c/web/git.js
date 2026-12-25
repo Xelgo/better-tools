@@ -11,6 +11,19 @@ window.gitTools = (() => {
   const ref = () =>
     $("gitSource").value === "custom" ? $("gitRef").value.trim() : $("gitSource").value;
   const options = (items) => items.map((value) => "<option>" + esc(value) + "</option>").join("");
+  // The files for the path field: read once after a refresh and filtered here.
+  let files;
+  async function suggest() {
+    if (!snapshot) return;
+    const list = (files ??= request("files").then((result) => result.files, () => []));
+    const names = await list;
+    if (files !== list || !snapshot) return;
+    const term = path().toLowerCase();
+    const changed = [...snapshot.unstagedChanges, ...snapshot.stagedChanges].map((c) => c.workspaceRelativePath);
+    $("gitPaths").innerHTML = options(
+      [...new Set([...changed, ...names])].filter((name) => name.toLowerCase().includes(term)).slice(0, 100),
+    );
+  }
   // Git 比较占用中央编辑区，保留文档模型和未保存的修改。
   function showComparison(show = true) {
     const visible = show && !$("gitBar").hidden;
@@ -117,7 +130,13 @@ window.gitTools = (() => {
           c.hash.slice(0, 8) +
           "</code><span>" +
           esc(c.subject) +
-          "</span></button>",
+          "</span><small>" +
+          esc(
+            [c.authoredAtMs ? new Date(c.authoredAtMs).toLocaleDateString("ru") : "", c.authorName]
+              .filter(Boolean)
+              .join(" · "),
+          ) +
+          "</small></button>",
       )
       .join("");
   }
@@ -166,7 +185,8 @@ window.gitTools = (() => {
 
   async function refresh() {
     const token = ++sequence;
-    snapshot = null;
+    snapshot = files = null;
+    $("gitPaths").replaceChildren();
     $("gitPatch").textContent = "";
     render();
     if (!project) return message("Откройте проект 1С");
@@ -381,13 +401,17 @@ window.gitTools = (() => {
     );
   }
 
+  function chosen(target) {
+    const id = target || project || active?.n?.workspaceId || selected?.workspaceId;
+    return projects.nodes.find((n) => n.workspaceId === id) || projects.nodes[0];
+  }
+
   async function open() {
     if (writing) return;
     const nodes = projects.nodes;
     const target = requested;
     requested = null;
-    const id = target?.id || project || active?.n?.workspaceId || selected?.workspaceId;
-    const next = nodes.find((n) => n.workspaceId === id) || nodes[0];
+    const next = chosen(target?.id);
     $("gitProject").replaceChildren(
       ...nodes.map((n) => new Option(n.project.label, n.workspaceId)),
     );
@@ -411,6 +435,7 @@ window.gitTools = (() => {
       panel("gitChanges");
       $("gitMessage").focus();
     } else if (target.op === "stageProject") stageProject();
+    else if (target.op === "compare") void preview();
     else if (target.op) await action(target.op, target.title).catch((error) => message(error.message, true));
   }
 
@@ -420,6 +445,43 @@ window.gitTools = (() => {
     requested = { id, path, op, title };
     if (!$("gitBar").hidden) void open();
     else panelDock.switchTo("git");
+  }
+
+  // The bar of buttons and the keys have these commands in every perspective. Outside of this one they open it first.
+  const exchange = { gitFetch: "fetch", gitPull: "pull", gitPush: "push", gitStash: "stash" };
+  const control = (id) => exchange[id] ? $("gitAction").querySelector('[value="' + exchange[id] + '"]') : $(id);
+
+  /** Outside of Git a command belongs to the project of the active tab, without tabs to the one chosen in Git. */
+  function commandProject() {
+    const id = active ? active.n.workspaceId : project || chosen()?.workspaceId;
+    return projects.nodes.find((n) => n.workspaceId === id);
+  }
+
+  /** Why the command cannot run now, an empty line when it can. */
+  function unavailable(id) {
+    if (!projects.nodes.length) return "Нет подключённых проектов";
+    const outside = $("gitBar").hidden;
+    if (!outside && !control(id).disabled) return "";
+    if (writing) return "Выполняется операция Git";
+    if (outside) {
+      const target = commandProject()?.project;
+      if (!target) return 'Выберите проект в перспективе "Гит"';
+      return target.gitRoot ? "" : 'Проект "' + target.label + '" не подключён к Git';
+    }
+    if (!snapshot) return $("gitStatus").textContent;
+    return id === "gitCommit" ? "В индексе нет изменений" : "Нет удалённого репозитория";
+  }
+
+  function run(id) {
+    if (unavailable(id)) return;
+    const op = exchange[id] || { gitCreate: "create", gitCommit: "commit", gitCompare: "compare" }[id];
+    const title = control(id).title || control(id).textContent;
+    if ($("gitBar").hidden) select(commandProject().workspaceId, null, op, title);
+    else if (exchange[id]) action(op, title).catch((error) => message(error.message, true));
+    else if (id === "gitCommit" && !$("gitMessage").value.trim()) {
+      panel("gitChanges");
+      $("gitMessage").focus();
+    } else control(id).click();
   }
 
   function stageProject() {
@@ -504,7 +566,12 @@ window.gitTools = (() => {
     $("gitRef").value = "";
     clearPreview();
   };
-  $("gitPath").oninput = $("gitRef").oninput = clearPreview;
+  $("gitRef").oninput = clearPreview;
+  $("gitPath").onfocus = () => void suggest();
+  $("gitPath").oninput = () => {
+    clearPreview();
+    void suggest();
+  };
   $("gitCompare").onclick = () => preview();
   $("gitRestore").onclick = () =>
     mutate(
@@ -533,5 +600,5 @@ window.gitTools = (() => {
         yes: "Зафиксировать",
       },
     );
-  return { open, select, commands, showComparison };
+  return { open, select, commands, showComparison, run, unavailable };
 })();

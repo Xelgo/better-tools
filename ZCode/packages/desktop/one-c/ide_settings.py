@@ -1,5 +1,6 @@
 """Validated workspace preferences and launch overrides for the local IDE."""
 
+from html import escape
 import json
 import re
 
@@ -109,15 +110,38 @@ def load(workspace):
         return {"bindings": {}, "profiles": [], "selected": 0}
 
 
-def page(workspace, html):
-    """Put the chosen theme into the page itself: a request for it would come after the first paint."""
+def stored(workspace, name):
+    """The value of a small file with one setting. A damaged file, also a too deeply nested one, means no value."""
     try:
-        theme = json.loads(checked(workspace.file.with_name("theme.json")).read_text("utf8"))["theme"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return html
-    if theme not in ("light", "dark"):
-        return html
-    return html.replace(b"<html ", f'<html data-theme="{theme}" '.encode(), 1)
+        return json.loads(checked(workspace.file.with_name(name + ".json")).read_text("utf8"))[name]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def stored_toolbar(workspace):
+    sets = stored(workspace, "toolbar")
+    return sets if valid_toolbar(sets) else {}
+
+
+def page(workspace, html):
+    """Put the chosen theme and buttons into the page itself: a request for them would come after the first paint."""
+    attributes = ""
+    theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
+    if theme in ("light", "dark"):
+        attributes += f'data-theme="{theme}" '
+    if toolbar:
+        attributes += f'data-toolbar="{escape(json.dumps(toolbar))}" '
+    return html.replace(b"<html ", f"<html {attributes}".encode(), 1)
+
+
+def valid_toolbar(sets):
+    """The changed sets of buttons by perspective. Names from a newer version are kept, so only their form is checked."""
+    def name(value):
+        return isinstance(value, str) and re.fullmatch(r"[a-zA-Z]\w{0,63}", value)
+
+    return isinstance(sets, dict) and len(sets) <= 16 and all(
+        name(perspective) and isinstance(items, list) and len(items) <= 128 and
+        all(item == "|" or name(item) for item in items) for perspective, items in sets.items())
 
 
 def save(workspace, data):
@@ -131,6 +155,17 @@ def save_theme(workspace, theme):
     # Not in ide-settings.json: IDE 1.0.20 and older refuse the whole file, with the debug profiles, for an unknown key.
     write_json(workspace.file.with_name("theme.json"), {"theme": theme})
     return {"theme": theme}
+
+
+def save_toolbar(workspace, sets, replace=False):
+    """Change only the given perspectives, None returns the default buttons. The import replaces all the sets."""
+    if isinstance(sets, dict) and not replace:
+        sets = {name: items for name, items in {**stored_toolbar(workspace), **sets}.items() if items is not None}
+    if not valid_toolbar(sets):
+        raise ValueError("Проверьте кнопки панели")
+    # A file of its own for the same reason as the theme.
+    write_json(workspace.file.with_name("toolbar.json"), {"toolbar": sets})
+    return {"toolbar": sets}
 
 
 def remember_launch(workspace, profile):

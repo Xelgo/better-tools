@@ -13,7 +13,7 @@ from clean_dump import DOCUMENT, FORM
 from test_debug_errors import module_id
 from test_debug_menu import CONTRAST
 from test_mcp_debug import TARGET, Debugger, Server1C, encoded
-from test_module_panel import COMMON, MANAGER, expect, open_module
+from test_module_panel import COMMON, MANAGER, expect, open_module, wait_for_ide
 
 ALL = "Все исключения"
 FIRST, SECOND = "Деление на 0; повтор", 'Поле объекта не обнаружено ("Имя" <1>)'
@@ -64,7 +64,7 @@ class Rules(Debugger):
         page.goto(self.url)
         page.wait_for_function("() => !!document.querySelector('#dbgStart').onclick")
         if len(self.ws.state["projects"]) == 1:
-            page.wait_for_function("() => typeof active === 'object' && active?.ready")
+            wait_for_ide(page)
         page.evaluate("panelDock.show('dbgPoints')")
         return page
 
@@ -300,7 +300,8 @@ class Panel(Rules):
         self.assertEqual(self.session1c.users, {"иванов", "петров"})
         self.seen(page, False, (FIRST, True), (SECOND, True), on=True)
         page.reload()
-        page.wait_for_function("() => typeof active === 'object' && active?.ready && debugTools.connected()")
+        wait_for_ide(page)
+        page.wait_for_function("debugTools.connected()")
         self.seen(page, False, (FIRST, True), (SECOND, True), on=True)
         page.evaluate("document.querySelector('#dbgDisconnect').click()")
         page.wait_for_function("!debugTools.connected()")
@@ -363,13 +364,21 @@ class Panel(Rules):
                  f"<presentation>{encoded('Чужой')}</presentation></callStack></result>")
         self.fake.events.put(failure + stack.format(module_id(self.root, COMMON), 3))
         page.wait_for_function("path => active?.path === path && editor.getPosition()?.lineNumber === 3", arg=COMMON)
-        expect(page.locator("#dbgStatus")).to_have_text("Строка 3 · " + FIRST)
+        expect(page.locator("#dbgStatus")).to_have_text(FIRST + " · строка 3")
+        expect(page.locator("#dbgStatus")).to_have_attribute("title", "Строка 3 · " + FIRST)
         page.evaluate("document.querySelector('#dbgContinue').click()")
         self.wait(lambda: self.fake.steps, ["Continue"])
         # Without the source the message stays.
         self.fake.events.put(failure + stack.format("", 9))
-        expect(page.locator("#dbgStatus")).to_have_text("Строка 9 · " + FIRST)
+        expect(page.locator("#dbgStatus")).to_have_text(FIRST + " · строка 9")
         expect(page.locator("#dbgStack")).to_contain_text("Чужой")
+        # 1C writes the place before the error. The line shows the error first, the tooltip keeps the message.
+        place = "{ОбщийМодуль.ОбщегоНазначения.Модуль(5)}"
+        page.evaluate("document.querySelector('#dbgContinue').click()")
+        self.wait(lambda: self.fake.steps, ["Continue", "Continue"])
+        self.fake.events.put(failure.replace(FIRST, place + ": " + FIRST) + stack.format("", 5))
+        expect(page.locator("#dbgStatus")).to_have_text(FIRST + " · строка 5 · " + place)
+        expect(page.locator("#dbgStatus")).to_have_attribute("title", "Строка 5 · " + place + ": " + FIRST)
 
     def test_both_themes(self):
         self.configure(errors=False, filters=[rule(FIRST, False)])

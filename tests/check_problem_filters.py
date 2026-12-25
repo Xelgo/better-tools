@@ -71,6 +71,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     page.set_default_timeout(6000)
     try:
         page.goto(proc.stdout.readline().strip())
+        from clean_dump import open_module
+        open_module(page, files[2])
         page.wait_for_selector("#editor .view-line")
         page.click("#addProject")
         page.fill("#wsPath", str(folder/"Магазин"))

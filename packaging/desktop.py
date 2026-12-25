@@ -1,5 +1,4 @@
 from pathlib import Path
-import os
 import shutil
 import subprocess
 import sys
@@ -56,27 +55,5 @@ def desktop_executable(repo):
     return target
 
 
-def main():
-    base = Path(__file__).resolve().parents[1]
-    repo = base / "ZCode"
-    folder = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else ""
-    env = dict(os.environ, ZCODE_1C_ROOT=folder)
-    env.setdefault("ZCODE_DATA_BASE_DIR", str(base / ".profile"))
-    subprocess.Popen(
-        [desktop_executable(repo), base / "starter/main.cjs"],
-        cwd=repo,
-        env=env,
-    )
-
-
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--prepare"]:
-        print(desktop_executable(Path(__file__).resolve().parents[1] / "ZCode"))
-        sys.exit()
-    try:
-        main()
-    except Exception as exc:
-        if sys.stderr is not None:
-            sys.exit(str(exc))
-        from tkinter.messagebox import showerror
-        showerror("better tools", str(exc))
+    print(desktop_executable(Path(__file__).resolve().parents[1] / "ZCode"))

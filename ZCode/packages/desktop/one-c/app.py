@@ -103,6 +103,8 @@ def valid_pin(rel,workspace):
     try:
         dump,rel,_=workspace.resolve(rel)
         path = dump.path(rel)
+        if rel.endswith(".bsl") and not path.exists():
+            return bool(module_slots.missing(dump, rel))
         return path.is_file() or any(
             module.matches(path) and dump.path(module.owner_path(rel)).is_file()
             for module in (rights, predefined, exchange)
@@ -124,13 +126,13 @@ def pin_record(entry):
     return {"path": rel, "mode": entry["mode"]}
 
 
-def read_pins(workspace):
+def read_pins(workspace, fallback=()):
     try:
         records = json.loads(checked(workspace.file.with_name("tabs.json")).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
-        return []
+        return list(fallback)
     if not isinstance(records, list):
-        return []
+        return list(fallback)
     pins = []
     # 单条损坏的记录不能让其余已固定的标签页消失，恢复时逐条校验且不回写。
     for entry in records[:MAX_PINS]:
@@ -149,6 +151,69 @@ def write_pins(workspace, records):
     pins = [pin for pin in map(pin_record, records) if valid_pin(pin["path"], workspace)]
     write_json(workspace.file.with_name("tabs.json"), pins)
     return {"count": len(pins)}
+
+
+def session_tab(entry, workspace=None):
+    tab = pin_record(entry)
+    for key in ("title", "kind"):
+        if not isinstance(entry.get(key), str) or not entry[key]:
+            raise ValueError("Неверная запись вкладки")
+        tab[key] = entry[key]
+    if entry.get("pinned") is True:
+        tab["pinned"] = True
+    if workspace is not None:
+        module = entry.get("module")
+        if isinstance(module, str) and module.endswith(".bsl") and valid_pin(module, workspace):
+            tab["module"] = module
+    elif "module" in entry:
+        tab["module"] = pin_record(dict(path=entry["module"], mode="bsl"))["path"]
+    return tab
+
+
+def read_session(workspace):
+    try:
+        data = json.loads(checked(workspace.file.with_name("session.json")).read_text("utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("tabs"), list) or type(data.get("active")) is not int:
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        return {"pins": read_pins(workspace)}
+    tabs = []
+    for entry in data["tabs"][:MAX_PINS]:
+        # Preserve distances from the selection even when several neighbours disappeared.
+        tabs.append(None)
+        try:
+            tab = session_tab(entry, workspace)
+        except ValueError:
+            continue
+        paths = [tab["path"]]
+        if tab["mode"] == "form":
+            paths.append(tab["path"][:-4] + "/Ext/Form.xml")
+        if all(valid_pin(path, workspace) for path in paths):
+            tabs[-1] = tab
+    result = {"tabs": tabs, "active": data["active"]}
+    # Older versions update only tabs.json. An explicit empty list unpins all tabs.
+    saved = [pin_record(t) for t in tabs if t and t.get("pinned")]
+    pins = read_pins(workspace, saved)
+    if pins != saved:
+        result["pins"] = pins
+    return result
+
+
+def write_session(workspace, body):
+    records, active, stamp = body.get("tabs"), body.get("active"), body.get("stamp")
+    if (not isinstance(records, list) or len(records) > MAX_PINS
+            or type(active) is not int or type(stamp) is not int):
+        raise ValueError("Недопустимый список вкладок")
+    # A final keepalive request can overtake an earlier save under the writer lock.
+    if stamp < getattr(workspace, "tab_stamp", 0):
+        return {"saved": False}
+    tabs = list(map(session_tab, records))
+    pins = [pin_record(t) for t in tabs if t.get("pinned")]
+    if pins != read_pins(workspace):
+        write_pins(workspace, pins)
+    write_json(workspace.file.with_name("session.json"), dict(tabs=tabs, active=active))
+    workspace.tab_stamp = stamp
+    return {"saved": True}
 
 
 def validate_layout(data, nested=False):
@@ -598,6 +663,8 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.compare_progress or {}
         if path=='/api/progress':
             return workspace.progress()
+        if path=='/api/session':
+            return read_session(workspace)
         if path=='/api/pins':
             return read_pins(workspace)
         if path=='/api/breakpoints':
@@ -616,7 +683,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/metadata':
             return creation.catalog(dump)
         if path=='/api/modules':
-            return sorted(project_files(dump, include_form_slots=True))
+            return sorted(project_files(dump, include_form_slots=True, skip=self.server.workspace.nested(dump)))
         if path=='/api/subscription-modules':
             return subscriptions.modules(dump, rel)
         if path=='/api/job-modules':
@@ -669,7 +736,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/theme','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/toolbar','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -763,7 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
                     raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
-                self.reply(search_code(dump, query, body.get("caseSensitive"), limit))
+                self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
@@ -781,6 +848,8 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("action") in ("install", "retry"):
                         self.reply(workspace.retry_analyzer(body["action"] == "install"))
                         return
+                    if body.get("saved") and any(dump.path(body["path"]).is_relative_to(p) for p in workspace.nested(dump)):
+                        raise ValueError("Модуль относится к другому проекту. Укажите в projectName его имя из list_projects.")
                     refresh = body.get("action") == "status" and body.get("refresh") is True
                     language=workspace.language(dump, refresh=refresh)
                     if body.get('action')!='close':
@@ -805,6 +874,8 @@ class Handler(BaseHTTPRequestHandler):
                         payload[address] = metadata_stamp(dump, rel)
                 elif self.path == '/api/workspace':
                     payload=workspace.change(body)
+                elif self.path == '/api/session':
+                    payload=write_session(workspace, body)
                 elif self.path == '/api/pins':
                     payload=write_pins(workspace,body.get('pins'))
                 elif self.path == '/api/breakpoints':
@@ -813,6 +884,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/theme':
                     payload = ide_settings.save_theme(workspace, body.get('theme'))
+                elif self.path == '/api/toolbar':
+                    payload = ide_settings.save_toolbar(workspace, body.get('toolbar'), body.get('replace') is True)
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}
@@ -966,6 +1039,8 @@ class Handler(BaseHTTPRequestHandler):
                 if file == WEB/'index.html':
                     content = ide_settings.page(self.server.workspace, content)
                 self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
+        except FileNotFoundError as exc:
+            self.failure(exc, 404 if path in ("/api/branch", "/api/document", "/api/text") else 400)
         except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:

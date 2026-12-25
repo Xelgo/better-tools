@@ -63,12 +63,81 @@ fn main() {
     if let Err(e) = run() {
         #[cfg(not(windows))]
         eprintln!("{e:#}");
-        rfd::MessageDialog::new()
-            .set_title("Better Tools Starter")
-            .set_level(rfd::MessageLevel::Error)
-            .set_description(format!("{e:#}"))
-            .show();
+        show_error(&format!("{e:#}"));
+        exit(1);
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn show_error(text: &str) {
+    rfd::MessageDialog::new()
+        .set_title("Better Tools Starter")
+        .set_level(rfd::MessageLevel::Error)
+        .set_description(text)
+        .show();
+}
+
+#[cfg(target_os = "linux")]
+fn show_error(text: &str) {
+    use gtk::prelude::*;
+    // Without a screen the text stays in the terminal.
+    if gtk::init().is_ok() {
+        let dialog = gtk::MessageDialog::new(
+            None::<&gtk::Window>,
+            gtk::DialogFlags::empty(),
+            gtk::MessageType::Error,
+            gtk::ButtonsType::Close,
+            text,
+        );
+        dialog.set_title("Better Tools Starter");
+        dialog.run();
+    }
+}
+
+/// `None` means that the user has cancelled the choice.
+#[cfg(not(target_os = "linux"))]
+fn pick_folder(win: &Window, title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_parent(win)
+        .set_title(title)
+        .pick_folder()
+}
+
+#[cfg(target_os = "linux")]
+fn pick_folder(win: &Window, title: &str) -> Option<PathBuf> {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let dialog = gtk::FileChooserNative::new(
+        Some(title),
+        Some(win.gtk_window()),
+        gtk::FileChooserAction::SelectFolder,
+        Some("Выбрать"),
+        Some("Отмена"),
+    );
+    // Otherwise the list of recent files comes first, usually an empty one.
+    if let Some(home) = dirs::home_dir() {
+        dialog.set_current_folder(home);
+    }
+    match dialog.run() {
+        gtk::ResponseType::Accept => dialog.filename(),
+        _ => None,
+    }
+}
+
+/// In Windows and macOS the icon belongs to the program file.
+#[cfg(target_os = "linux")]
+fn set_icon(win: &Window) -> Result<()> {
+    use gtk::{gdk_pixbuf::PixbufLoader, prelude::*};
+    use tao::platform::unix::WindowExtUnix;
+    let picture =
+        include_bytes!("../../../ZCode/packages/desktop/one-c/web/brand/better-tools.png");
+    let loader = PixbufLoader::new();
+    // X11 does not take the full size of 512.
+    loader.set_size(128, 128);
+    loader.write(picture)?;
+    loader.close()?;
+    win.gtk_window().set_icon(loader.pixbuf().as_ref());
+    Ok(())
 }
 
 const WINDOW: &str = "starter.lock";
@@ -117,8 +186,7 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
     Ok([window, command])
 }
 
-/// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py and workspace.py, no window.
-/// Only `python`, `pythonInstall`, `launch` and `open` do not exist there.
+/// `--cli <action> [--stdin]` runs a command without opening a window and prints JSON for tests.
 /// `--progress` prints the events of the window. Then the form is one line, and any next line cancels the command.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;
@@ -198,7 +266,8 @@ fn profile() -> Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join("BetterTools")))
         .context("Нет каталога профиля")?;
-    fs::create_dir_all(profile.join("one-c"))?;
+    let home = profile.join("one-c");
+    fs::create_dir_all(&home).with_context(|| apps::at("Не удалось создать папку", &home))?;
     Ok(dunce::canonicalize(profile)?)
 }
 
@@ -295,6 +364,8 @@ fn run() -> Result<()> {
         .with_inner_size(LogicalSize::new(620., 600.))
         .with_min_inner_size(LogicalSize::new(510., 390.))
         .build(&events)?;
+    #[cfg(target_os = "linux")]
+    let _ = set_icon(&win); // The starter works without it too.
     let notify = events.create_proxy();
     let mut context = WebContext::new(Some(home.join("starter-web")));
     // Without it the dark window starts with a white flash.
@@ -398,9 +469,7 @@ fn run() -> Result<()> {
                 let _ = proxy.send_event(Ui::Exit);
                 break;
             }
-            let reply = result.unwrap_or_else(
-                |e| json!({"error":format!("{e:#}"),"cancelled":e.is::<download::Cancelled>()}),
-            );
+            let reply = result.unwrap_or_else(|e| app::refusal(&e));
             let manage = reply["manage"] == true;
             if proxy.send_event(Ui::Reply(id, reply)).is_err() {
                 break;
@@ -469,11 +538,7 @@ fn run() -> Result<()> {
                     _ => None,
                 };
                 if let Some(title) = title {
-                    let Some(folder) = rfd::FileDialog::new()
-                        .set_parent(&win)
-                        .set_title(title)
-                        .pick_folder()
-                    else {
+                    let Some(folder) = pick_folder(&win, title) else {
                         let id = req["id"].as_u64().unwrap_or(0);
                         let _ = web.evaluate_script(&format!("window.starter.receive({id},{{}})"));
                         return;

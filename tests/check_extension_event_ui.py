@@ -49,7 +49,7 @@ def exercise(folder):
             page.evaluate("path => window.openReference(path)", path)
             page.wait_for_function("active?.ready && active.mode==='form'")
             if page.evaluate("active.panelClosed"):
-                page.click("#panelToggle")
+                page.dispatch_event("#panelToggle", "click")
             page.evaluate("selectItem(active,'0')")
 
         def select(label):

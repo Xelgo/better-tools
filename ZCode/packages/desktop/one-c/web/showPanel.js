@@ -1,25 +1,25 @@
-// The only list of panels. The dock, the system menu and "Другие…" take titles and groups from here.
+// The only list of panels. The dock, the system menu and "Другие…" take titles, icons and groups from here.
 // button: the existing command that opens the panel. reason: why that command may be disabled.
 window.panelList = [
-  {id: "navigator", title: "Навигатор", group: "Разработка", quick: true},
-  {id: "inspector", title: "Свойства / Структура модуля", group: "Разработка", quick: true,
+  {id: "navigator", title: "Навигатор", icon: "folder-tree", group: "Разработка", quick: true},
+  {id: "inspector", title: "Свойства / Структура модуля", icon: "panel-right", group: "Разработка", quick: true,
     button: "panelToggle", reason: "Откройте модуль, форму или объект"},
-  {id: "problems", title: "Проблемы BSL", group: "Разработка", quick: true,
+  {id: "problems", title: "Проблемы BSL", icon: "triangle-alert", group: "Разработка", quick: true,
     button: "toggleProblems", reason: "Нет доступных проектов"},
-  {id: "wsPanel", title: "Приложения", group: "Разработка", quick: true},
-  {id: "processes", title: "Процессы", group: "Разработка", quick: true, button: "toggleProcesses"},
-  {id: "wsBasesPanel", title: "Информационные базы", group: "Разработка"},
-  {id: "journal", title: "Журнал событий", group: "Разработка", button: "toggleJournal"},
-  {id: "dbgPoints", title: "Точки останова", group: "Отладка", quick: true},
-  {id: "dbgTargets", title: "Предметы отладки", group: "Отладка"},
-  {id: "dbgStack", title: "Стек вызовов", group: "Отладка"},
-  {id: "dbgLocals", title: "Локальные переменные", group: "Отладка"},
-  {id: "dbgWatchPanel", title: "Табло", group: "Отладка"},
-  {id: "dbgCollections", title: "Просмотр коллекций", group: "Отладка"},
-  {id: "dbgMeasurePanel", title: "Замеры", group: "Отладка"},
-  {id: "gitChanges", title: "Изменения Git", group: "Гит", quick: true},
-  {id: "gitHistory", title: "История Git", group: "Гит"},
-  {id: "gitDiff", title: "Сравнение Git", group: "Гит", button: "gitDiffTab"},
+  {id: "wsPanel", title: "Приложения", icon: "database", group: "Разработка", quick: true},
+  {id: "processes", title: "Процессы", icon: "list-checks", group: "Разработка", quick: true, button: "toggleProcesses"},
+  {id: "wsBasesPanel", title: "Информационные базы", icon: "server", group: "Разработка"},
+  {id: "journal", title: "Журнал событий", icon: "logs", group: "Разработка", button: "toggleJournal"},
+  {id: "dbgPoints", title: "Точки останова", icon: "circle-dot", group: "Отладка", quick: true},
+  {id: "dbgTargets", title: "Предметы отладки", icon: "monitor-dot", group: "Отладка"},
+  {id: "dbgStack", title: "Стек вызовов", icon: "layers", group: "Отладка"},
+  {id: "dbgLocals", title: "Локальные переменные", icon: "variable", group: "Отладка"},
+  {id: "dbgWatchPanel", title: "Табло", icon: "eye", group: "Отладка"},
+  {id: "dbgCollections", title: "Просмотр коллекций", icon: "table-2", group: "Отладка"},
+  {id: "dbgMeasurePanel", title: "Замеры", icon: "gauge", group: "Отладка"},
+  {id: "gitChanges", title: "Изменения Git", icon: "git-branch", group: "Гит", quick: true},
+  {id: "gitHistory", title: "История Git", icon: "history", group: "Гит"},
+  {id: "gitDiff", title: "Сравнение Git", icon: "git-compare", group: "Гит", button: "gitDiffTab"},
 ];
 
 window.initPanelChoice = function initPanelChoice() {
@@ -38,7 +38,8 @@ window.initPanelChoice = function initPanelChoice() {
 
   function option(panel, close) {
     const button = document.createElement("button");
-    button.textContent = panel.title;
+    button.innerHTML = icon(panel.icon);
+    button.append(panel.title);
     button.title = reason(panel);
     button.disabled = !!button.title;
     button.onclick = () => {
@@ -71,9 +72,9 @@ window.initPanelChoice = function initPanelChoice() {
   $("panelDismiss").onclick = () => dialog.close();
 
   if (window.oneCPanelsMenu) {
-    let sent;
+    let sent, icons = {};
     const update = () => {
-      const panels = quick.map(panel => ({id: panel.id, title: panel.title, reason: reason(panel)}));
+      const panels = quick.map(panel => ({id: panel.id, title: panel.title, reason: reason(panel), icon: icons[panel.id]}));
       if (sent === JSON.stringify(panels)) return;
       sent = JSON.stringify(panels);
       window.oneCPanelsMenu.update(panels);
@@ -88,6 +89,10 @@ window.initPanelChoice = function initPanelChoice() {
     for (const panel of quick)
       if (panel.reason) observer.observe($(panel.button), {attributes: true, attributeFilter: ["disabled"]});
     update();
+    void nativeIcons(quick).then(images => {
+      icons = images;
+      update();
+    }).catch(error => console.error("Panel menu icons", error));
     return;
   }
 

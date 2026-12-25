@@ -13,11 +13,11 @@ import tempfile
 import zipfile
 
 BASE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BASE / "starter"))
 import electron
 import macos
 import windows
-from packages import VERSION, SYSTEM, TARGET, executable, product, resources
+from distribution import VERSION, SYSTEM, TARGET, executable, product, resources
+from desktop import desktop_executable
 from native import build_native
 
 ZCODE = BASE / "ZCode"
@@ -93,9 +93,8 @@ def build(kind, version, output):
                                 "--install", (root / resources(kind) / "one-c/native").resolve()],
                                env=dict(os.environ, BT_VERSION=version), check=True)
             if SYSTEM == "win":
-                subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", "--prepare"], check=True)
                 exe = root / executable(kind)
-                shutil.copyfile(RUNTIME / "better tools.exe", exe)
+                shutil.copyfile(desktop_executable(ZCODE), exe)
                 windows.describe(exe, version)
             elif SYSTEM == "mac":
                 macos.sign(root / f"{product(kind)}.app")

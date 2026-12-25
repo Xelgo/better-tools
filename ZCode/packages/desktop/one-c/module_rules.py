@@ -4,10 +4,12 @@ from bisect import bisect_left, bisect_right
 from module_methods import ENDINGS, ENDS, EOL, TOKEN, Module
 
 CODES = ("QueryParameterNotSet", "AwaitOutsideAsync")
+# Between two words. Each comment goes up to its line end, so there is only one way to read it.
+GAP = r"(?:\s|//[^\r\n]*[\r\n])+"
 # What a method must contain to be worth reading.
-SUBJECT = re.compile(r"\b(?:(?:Новый|New)\s+(?:Запрос|Query)|Ждать|Await)\b", re.I)
+SUBJECT = re.compile(rf"\b(?:(?:Новый|New){GAP}(?:Запрос|Query)|Ждать|Await)\b", re.I)
 # The first and the last line of a method. A line inside a string starts with "|" and cannot look like them.
-BORDER = re.compile(r"""[\r\n][ \t]*(?:(?P<first>(?:&\w+[ \t]+)?(?:(?:Асинх|Async)\s+)?
+BORDER = re.compile(rf"""[\r\n][ \t]*(?:(?P<first>(?:&\w+[ \t]+)?(?:(?:Асинх|Async){GAP})?
     (?:Процедура|Функция|Procedure|Function))|КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)\b""", re.I | re.X)
 # The text of a query as it stands in the module: its quotes are doubled. A brace starts the report extension.
 QUERY_TEXT = re.compile(r'//[^\r\n]*|""(?:[^"]|"""")*""|&(?P<name>[^\W\d]\w*)|(?P<unknown>["{])')
@@ -142,13 +144,17 @@ def check(text):
     if not unset and not awaits:
         return []
     lines = [0, *(match.end() for match in EOL.finditer(text))]
-
-    def place(pos):
+    places, last, character = {}, 0, 0
+    # Each column is counted from the previous place, a query may stand in one huge line.
+    for pos in sorted({pos for start, end, *_ in unset + awaits for pos in (start, end)}):
         line = bisect_right(lines, pos) - 1
-        return dict(line=line, character=len(text[lines[line]:pos].encode("utf-16-le", "surrogatepass")) // 2)
+        if last < lines[line]:
+            last, character = lines[line], 0
+        character += len(text[last:pos].encode("utf-16-le", "surrogatepass")) // 2
+        places[pos], last = dict(line=line, character=character), pos
 
     def item(start, end, severity, code, message):
-        return dict(range=dict(start=place(start), end=place(end)), severity=severity, code=code, message=message)
+        return dict(range=dict(start=places[start], end=places[end]), severity=severity, code=code, message=message)
 
     items = [item(start, end, 2, "QueryParameterNotSet",
                   f'Параметру запроса "{name}" не задано значение через УстановитьПараметр.')

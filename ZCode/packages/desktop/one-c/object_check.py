@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
 from creation import GENERATED
-from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, attribute_source
+from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribute_source
 from form_events import CATALOG, definitions, form_types, table_source
 from metadata import EXTERNAL_FORMATS
 from module_methods import ENDINGS, Module
@@ -580,6 +580,8 @@ class FormCheck:
             source = node.find("AdditionSource/Item")
             if source is not None and text(source).casefold() not in self.items:
                 self.add("error", "reference", source, self.name(node), f'Нет элемента формы "{short(text(source))}".')
+        for attr in attributes:
+            self.saved_fields(attr, fields)
         self.handlers(nodes, commands)
 
     @staticmethod
@@ -685,6 +687,29 @@ class FormCheck:
                 severity, *known = fields[attr]
                 if lost := self.lost(attr, parts[1:], *known):
                     self.add(severity, "data-path", node, label, f'"{short(content)}": не найдено поле "{short(lost)}".')
+
+    def saved_fields(self, attr, fields):
+        """1C refuses a form whose list of saved data has a field which the type does not have."""
+        types = [t for t in attr.findall("Type/*") if not t.tag.endswith("Qualifiers")]
+        # Values of these types have no parts.
+        plain = types and all(text(t) in PRIMITIVES.values() for t in types)
+        for node in attr.findall("Save/Field"):
+            content = text(node)
+            name, *parts = self.split(content)
+            if not parts or name.casefold() != attr.get("name", "").casefold():
+                continue
+            severity, lost = "error", parts[0] if plain else None
+            if not plain:
+                if attr not in fields:
+                    fields[attr] = self.fields(attr)
+                if fields[attr]:
+                    severity, *known = fields[attr]
+                    # A borrowed object without the main configuration does not tell all its fields.
+                    if severity == "error" or not attribute_source(attr):
+                        lost = self.lost(attr, parts, *known)
+            if lost:
+                self.add(severity, "data-path", node, f"{self.name(attr)}, Save",
+                         f'"{short(content)}": не найдено поле "{short(lost)}".')
 
     def fields(self, attr):
         """The severity of a missing field, names inside an attribute, columns of its tables and whether it may

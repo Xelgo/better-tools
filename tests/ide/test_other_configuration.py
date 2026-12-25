@@ -193,8 +193,23 @@ class OtherConfiguration(unittest.TestCase):
         page.keyboard.press("Escape")
         expect(question).to_have_count(0)
 
-        # Each command opens for the base of the comparison, which is closed.
+        # Each command opens for the base of the comparison, which is closed. Marks are not lost without a question.
+        page.locator(".mergeRow.leaf input:enabled").check()
         other.get_by_role("button", name="Выгрузить конфигурацию в XML…").click()
+        expect(question).to_contain_text("Отметки не сохранятся.")
+        question.get_by_role("button", name="Остаться").click()
+        expect(question).to_have_count(0)
+        expect(merge).to_be_visible()
+        expect(dialog).to_be_hidden()
+        # The first Escape closes the open view. Then the comparison of an update asks before the update is cancelled.
+        page.keyboard.press("Escape")
+        expect(page.locator("#mergePreview")).to_be_hidden()
+        expect(question).to_have_count(0)
+        page.keyboard.press("Escape")
+        question.get_by_role("button", name="Остаться").click()
+        expect(merge).to_be_visible()
+        other.get_by_role("button", name="Выгрузить конфигурацию в XML…").click()
+        question.get_by_role("button", name="Закрыть").click()
         expect(merge).to_be_hidden()
         expect(dialog).to_contain_text("Выгрузка конфигурации и расширений в XML")
         expect(dialog.locator(".wsExportBase")).to_contain_text("Первое")

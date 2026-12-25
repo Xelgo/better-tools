@@ -173,7 +173,10 @@ async function check(tmp) {
     }
     const panels = () => desktop.evaluate(({ Menu }) => Menu.getApplicationMenu().items
       .find(i => i.label === "Окно").submenu.items.find(i => i.label === "Показать панель")
-      .submenu.items.filter(i => i.label).map(i => [i.label, i.enabled]));
+      .submenu.items.filter(i => i.label).map(i => {
+        if (i.label !== "Другие…" && (!i.icon || i.icon.isEmpty())) throw Error("Missing icon " + i.label);
+        return [i.label, i.enabled];
+      }));
     const showPanel = label => desktop.evaluate(({ Menu }, { win, label }) => Menu.getApplicationMenu().items
       .find(i => i.label === "Окно").submenu.items.find(i => i.label === "Показать панель")
       .submenu.items.find(i => i.label === label).click({}, win, win.webContents), { win, label });
@@ -187,6 +190,10 @@ async function check(tmp) {
     await showPanel("Другие…");
     await page.locator("#panelDialog").getByRole("button", { name: "Журнал событий" }).click();
     await page.waitForSelector('.dockTab[data-panel="journal"]:focus');
+    await desktop.evaluate(({ Menu }, win) => Menu.getApplicationMenu().items.find(i => i.label === "Окно")
+      .submenu.items.find(i => i.label === "Кнопки панели…").click({}, win, win.webContents), win);
+    await page.waitForSelector('#toolList [data-tool="save"]:focus');
+    await page.keyboard.press("Escape");
     const watchDraft = () => page.evaluate(() => monaco.editor.getEditors()
       .find(input => input.getContainerDomNode().id === "dbgExpression").getValue());
     await page.locator("#dbgExpression .monaco-editor").click();

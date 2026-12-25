@@ -293,7 +293,7 @@ def catalog_fields(owner):
 
 def place_fields(raw, owner, names):
     # 向导与拖放共用布局规则，表格必须连同其列和数据路径一起生成。
-    from form_elements import data_paths, place
+    from form_elements import data_path, data_paths, place
 
     form = xml(raw)
     allowed = catalog_fields(owner)
@@ -313,11 +313,12 @@ def place_fields(raw, owner, names):
                                   controlName=key.split(".")[-1][:80-len(suffix)] + suffix)
         for key, entry in available.items() if entry["kind"] == "Table" and entry["member"]
     }
-    available = numbers | available
+    # Повторное слияние оставляет номер строки первой колонкой со значениями мастера.
+    available = numbers | available | numbers
     for name in names:
         if not isinstance(name, str) or name not in allowed:
             raise ValueError("Нет такого реквизита или табличной части справочника")
-        path = main.get("name") + "." + name
+        path = data_path(main.get("name") + "." + name, available)
         if path.casefold() in paths:
             raise ValueError("Поле уже размещено — " + name)
         paths.add(path.casefold())

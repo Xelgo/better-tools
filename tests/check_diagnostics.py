@@ -34,6 +34,8 @@ def check(browser, root, disabled, block_script=False):
         if block_script:
             page.route('**/diagnostics.js', lambda route: route.abort())
         page.goto(url)
+        from clean_dump import open_module
+        open_module(page, initial)
         if block_script:
             page.wait_for_selector('#editor .view-line')
             page.fill('#filter', 'СписаниеНДС')

@@ -390,6 +390,31 @@ function bslFontOptions({ fontFamily, fontSize = 15 } = {}) {
     fontSize, lineHeight: Math.round(fontSize * 23 / 15) };
 }
 
+const bslFonts = ["Consolas", "Cascadia Mono", "JetBrains Mono", "Fira Code", "Menlo", "DejaVu Sans Mono"];
+
+// The same picture means the same font. document.fonts.check also accepts fonts that the system does not have.
+function fontPicture(families) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 260;
+  canvas.height = 40;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.font = "24px " + families;
+  context.fillText("Щит Qgail 01{}", 4, 28);
+  return canvas.toDataURL();
+}
+
+function hasFont(name) {
+  return ["monospace", "serif"].some(other => fontPicture(`"${name}", ${other}`) !== fontPicture(other));
+}
+
+/** The name of the font that draws the text, if it is a known one. */
+function actingFont(families) {
+  const picture = fontPicture(families);
+  // Linux gives Liberation Mono for Courier New.
+  return [...bslFonts, "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Monaco", "Courier New", "Courier"]
+    .find(name => fontPicture(`"${name}", serif`) === picture);
+}
+
 const syntaxPalette = {
   comment: ["23713f", "78b889"],
   keyword: ["c43131", "ff8580"],

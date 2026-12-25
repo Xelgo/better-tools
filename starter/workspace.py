@@ -7,12 +7,14 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
 import proxy
+from storage import prepare_private_dir, profile, root_key, runtime, workspace_scope
 from workspace_mcp import client_config, reader_lock, settings
 
 
@@ -60,7 +62,6 @@ def analyzer_status(installer):
 
 def analyzer(root, install):
     from bsl_install import AnalyzerInstall
-    from storage import prepare_private_dir, runtime, workspace_scope
     folder = runtime(root)
     installer = AnalyzerInstall(folder)
     status = analyzer_status(installer)
@@ -85,6 +86,38 @@ def analyzer(root, install):
     with workspace_scope(SimpleNamespace(runtime=folder)):
         installer.install(notify=report)
     print(json.dumps(analyzer_status(installer)))
+
+
+def start(root, config, port):
+    sys.path.insert(0, str(BASE / "packaging"))
+    from desktop import desktop_executable
+    repo = BASE / "ZCode"
+    desktop = repo / "packages/desktop"
+    if not (desktop / "out/main/index.js").is_file():
+        raise ValueError("IDE не собрана. Сначала соберите ZCode/packages/desktop.")
+    executable = desktop_executable(repo)
+    user_data = profile() / "windows" / root_key(root)[:24]
+    # A pipe would break when the script exits and the IDE keeps running.
+    with tempfile.TemporaryFile(dir=prepare_private_dir(runtime(root))) as output:
+        process = subprocess.Popen(
+            [executable, desktop], cwd=repo,
+            env=dict(os.environ, ZCODE_1C_ROOT=str(root), ZCODE_DESKTOP_USER_DATA_DIR=str(user_data)),
+            stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 60
+        while not ready(config, port):
+            try:
+                code = process.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    raise ValueError("Сервер MCP не запустился. Проверьте окно IDE и настройки порта.")
+                continue
+            size = output.seek(0, os.SEEK_END)
+            output.seek(max(0, size - 8192))
+            lines = output.read().decode("utf-8", errors="replace").splitlines()
+            print(f"IDE завершила работу до запуска MCP (код {code}).", *lines[-8:], sep="\n", file=sys.stderr)
+            raise SystemExit(code or 1)
 
 
 def main():
@@ -159,12 +192,7 @@ def main():
     if not running:
         with reader_lock(root):
             pass
-        subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", root], check=True)
-        deadline = time.monotonic() + 60
-        while not ready(config, port):
-            if time.monotonic() >= deadline:
-                raise ValueError("Сервер MCP не запустился. Проверьте окно IDE и настройки порта.")
-            time.sleep(0.2)
+        start(root, config, port)
     return config
 
 

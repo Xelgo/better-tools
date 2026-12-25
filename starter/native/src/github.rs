@@ -1,4 +1,4 @@
-//! The list of releases and their files. The same requests and texts as in packages.py.
+//! The list of releases and their files.
 use crate::{
     curl::{self, Reply},
     proxy::Route,

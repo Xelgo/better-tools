@@ -13,7 +13,7 @@ const esc = (v) =>
 async function api(op, path = "") {
   const r = await fetch("/api/" + op + "?path=" + encodeURIComponent(path));
   const data = await r.json();
-  if (!r.ok) throw Error(data.error);
+  if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });
   return data;
 }
 const treeSearch = createTreeSearch();
@@ -89,6 +89,7 @@ function renderTreeRows(force = false) {
     const group = n.kind === "group";
     const detail = treeSearch.detailHtml(n);
     const support = projects.isConfiguration(n) ? n.support : undefined;
+    const version = n.kind === "Configuration" && n.parent.data.version;
     return (
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
@@ -102,7 +103,7 @@ function renderTreeRows(force = false) {
       '" style="--depth:' +
       depth +
       '" title="' +
-      esc([n.label, supportEditor.label(support), n.tip].filter(Boolean).join("\n")) +
+      esc(projects.metadataTitle(n, support)) +
       '"><span class="arrow">' +
       (branch(n) ? icon(open ? "chevron-down" : "chevron-right") : "") +
       "</span>" +
@@ -111,6 +112,7 @@ function renderTreeRows(force = false) {
       '<span class="label">' +
       treeSearch.labelHtml(n) +
       "</span>" +
+      (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + groupCount(n) + "</small>"
         : detail
@@ -201,7 +203,7 @@ async function resolveFileNode(path) {
   }
   return node;
 }
-let treeRequest = 0;
+let treeRequest = 0, activationRequest = 0;
 async function choose(n, arrow = false, raw = false) {
   const serial = ++treeRequest;
   selected = n;
@@ -305,7 +307,7 @@ const tabBar=window.createTabBar(closeOwners);
 function drawTabs(){
   tabBar.draw();
 }
-function closeOwners(owners, next){
+function closeOwners(owners, next, reopening = false){
   const removing = new Set(owners);
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
   ++treeRequest;
@@ -316,7 +318,7 @@ function closeOwners(owners, next){
   }
   if (active?.mode === "bsl" && !active.objectTab && closed.some(t => t.mode === "object" && t.n === active.n.parent))
     $("objectModes").hidden = true;
-  if(removing.has(ownerTab(active))){
+  if (!active || removing.has(ownerTab(active))) {
     active=null;
     editor?.setModel(null);
     if (next) activate(next.lastView || next).catch(e => notice(e.message));
@@ -331,7 +333,7 @@ function closeOwners(owners, next){
       $("preview").replaceChildren();
       $("formData").replaceChildren();
       $("palette").replaceChildren();
-      notice("Выберите объект, модуль или форму в дереве метаданных");
+      notice("Выберите объект в навигаторе");
       gitTools.showComparison();
       showInspector(false);
       status("Локальная выгрузка");
@@ -345,22 +347,27 @@ function closeOwners(owners, next){
   }
   drawTabs();
   refreshActions();
+  if (!reopening) tabBar.persist(ownerTab(active) || next);
 }
 function getDraft(n, mode) {
   if (projects.replacing(n.workspaceId)) {
     status("Документы этого проекта будут доступны после переключения на новую выгрузку.");
     return;
   }
-  const path = mode === "form" ? n.children.find((c) => c.kind === "xml")?.path : n.path;
+  const path = mode === "form" && !n.deferred ? n.children.find((c) => c.kind === "xml")?.path : n.path;
   if (!path) {
     status("Нет связанного файла", true);
     return;
   }
-  const key = mode + ":" + path;
+  const key = mode + ":" + n.path;
   let t = tabs.find((x) => x.key === key);
+  if (t?.n.deferred && !n.deferred) {
+    t.n = n;
+    t.path = path;
+  }
   if (!t) {
     let title = n.label;
-    if (dataEditors[mode]) title = n.parent.label + " · " + n.label;
+    if (!n.deferred && dataEditors[mode]) title = n.parent.label + " · " + n.label;
     if (mode === "sheet" || mode === "dcs" || templateModes.includes(mode)) title = n.parent?.label || n.label;
     if (mode === "html") title += " · " + path.split("/").pop();
     if (n.kind === "bsl" && n.parent)
@@ -372,7 +379,7 @@ function getDraft(n, mode) {
       n,
       mode,
       path,
-      title,
+      title: n.deferred?.title || title,
       changes: {},
       orders: {},
       history: [],
@@ -402,7 +409,10 @@ async function show(n, mode = n.kind === "bsl" ? "bsl" : "xml", background = fal
     t.panelClosed = false;
   }
   if (!background) await activate(t);
-  else drawTabs();
+  else {
+    drawTabs();
+    tabBar.persist();
+  }
   return t;
 }
 function refreshActions() {
@@ -413,6 +423,7 @@ function refreshActions() {
   $("undoDraft").disabled = !t || t.saving || t.support === 0 || !(t.pendingQuery || t.model?.canUndo() || t.history.length);
   $("redoDraft").disabled = !t || t.saving || t.support === 0 || !(t.model?.canRedo() || t.redo.length);
   $("panelToggle").disabled = !t || t.mode === "xml" || templateModes.includes(t.mode) || visualFiles.includes(t.mode);
+  buttonBar.refresh();
 }
 function mark(t) {
   const dirty =
@@ -435,10 +446,10 @@ function mark(t) {
     refreshActions();
   }
 }
-window.jumpLine = function jumpLine(line, column = 1) {
+window.jumpLine = function jumpLine(line, column = 1, focus = true) {
   editor.setPosition({ lineNumber: line, column });
   editor.revealLineInCenter(line);
-  editor.focus();
+  if (focus) editor.focus();
 };
 function updateMethods(t) {
   if (active !== t || t.mode !== "bsl") return;
@@ -468,7 +479,7 @@ async function loadTab(t) {
       t.saved = t.model.getAlternativeVersionId();
       if (t.mode === "bsl") {
         bslContext.attach(t);
-        debugTools.attach(t);
+        debugTools.attach(t, data.missing);
       }
       t.model.onDidChangeContent(() => {
         mark(t);
@@ -503,9 +514,28 @@ function refreshDocumentAccess(t) {
   else if (t.mode === "sheet") sheetEditor.render(t);
   else if (t.doc) paintDocument(t);
 }
-async function activate(t, jump = false) {
+async function activate(t, jump = false, restoring = false) {
   ++treeRequest;
+  const request = ++activationRequest;
   if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
+  const deferred = t.n.deferred;
+  if (deferred) {
+    if (!restoring) tabBar.persist(t);
+    const stale = () => request !== activationRequest || !tabs.includes(t);
+    let view;
+    try {
+      view = await tabBar.resolve(deferred, stale);
+    } catch (e) {
+      if (stale()) return;
+      if (e.status !== 404) {
+        if (!active) notice(e.message);
+        return status(e.message, true);
+      }
+    }
+    if (stale()) return;
+    if (!view) return tabBar.discard(t);
+    t = view;
+  }
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
   if (active?.mode === "form" && active.ready) {
@@ -518,6 +548,7 @@ async function activate(t, jump = false) {
   bslContext.showServer();
   const parent = ownerTab(t);
   parent.lastView = t;
+  if (!restoring) tabBar.persist();
   if (editor && editor.getModel() !== t.model) editor.setModel(null);
   const { mode, n } = t,
     form = mode === "form",
@@ -609,8 +640,10 @@ async function activate(t, jump = false) {
       $("position").textContent = "Стр " + p.lineNumber + "   Стлб " + p.column;
     }
     mark(t);
+    return t;
   } catch (e) {
     if (active === t) {
+      if ((restoring || deferred) && e.status === 404) return tabBar.discard(parent);
       notice(e.message);
       status(e.message, true);
     }
@@ -704,8 +737,6 @@ async function saveActive() {
   }
 }
 $("save").onclick = saveActive;
-$("undoDraft").onclick = () => window.historyStep(false);
-$("redoDraft").onclick = () => window.historyStep(true);
 $("config").onclick = () => show(configuration, "object");
 function locateActive() {
   if (!active) return;
@@ -752,8 +783,8 @@ $("sidebar").onclick = () => {
 };
 ideTheme.showMode();
 async function init() {
-  const [pins, layout, breakpoints] = await Promise.all([
-    api("pins").catch(() => []),
+  const [session, layout, breakpoints] = await Promise.all([
+    api("session").catch(() => ({ pins: [] })),
     api("layout").catch(() => status("Не удалось загрузить расположение панелей", true)),
     api("breakpoints").catch(() => status("Не удалось загрузить точки останова. Изменения в них не сохранятся.", true)),
     projects.init(),
@@ -762,35 +793,15 @@ async function init() {
   debugTools.init(breakpoints);
   window.watchMetadata();
   paint();
-  if (!projects.nodes.length) return;
+  if (!projects.nodes.length) return notice("");
   // 在恢复标签前异步启动语言服务，启动本身不能发起全项目诊断。
   const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
   if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
-  if (pins.length && await tabBar.restorePins(pins)) return;
-  // The tree works before the panels are read: do not cover or replace what the user has already opened.
-  if (active) return;
-  if (projects.nodes.length>1) return notice("Выберите объект в навигаторе");
-  const docs = projects.objects("Document");
-  const sample = docs.find((n) => n.startup);
-  if (!sample) return notice("Выберите объект в дереве метаданных");
-  sample.parent.open = true;
-  await expand(sample);
-  if (active) return;
-  const modules = sample.children.filter((c) => c.kind === "bsl");
-  const form = sample.children
-    .find((c) => c.type === "Form")
-    ?.children.find((c) => c.defaultObjectForm && c.children?.some((file) => file.kind === "xml"));
-  if (modules.length) {
-    // 保持原来打开标签的顺序，同时让初始化的错误处理覆盖所有打开操作。
-    const opening = [show(modules[0])];
-    if (modules[1] && !isObjectModule(modules[1])) opening.push(show(modules[1], "bsl", true));
-    if (form) opening.push(show(form, "form", true));
-    await Promise.all(opening);
-  } else await show(sample, "object");
-  paint();
-  const current = treeSelection();
-  tree.scrollTop = rows.findIndex((r) => r.n === current) * rowHeight - 150;
-  renderTreeRows();
+  if (await tabBar.restoreSession(session) || active) return;
+  $("tools").style.visibility = "hidden";
+  drawTabs();
+  refreshActions();
+  notice("Выберите объект в навигаторе");
 }
 init().catch((e) => notice(e.message));

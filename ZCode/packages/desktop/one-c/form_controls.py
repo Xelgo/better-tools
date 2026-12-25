@@ -159,7 +159,8 @@ def template(root, spec, available):
                 parts.extend([f"<{child} {tag_name(control)}>", addition_source(candidate, mode),
                               auxiliary("FormItemAddition", control), f"</{child}>"])
             if key:
-                columns = [build(meta["kind"], col)[0] for col, meta in available.items() if meta["table"] == key]
+                columns = [build(meta["kind"], col)[0] for col, meta in available.items()
+                           if meta["table"] == key and not meta.get("standard")]
                 if columns:
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
         parts.append(f"</{tag}>")

@@ -87,11 +87,11 @@ class McpModules(McpArea):
         self.attach("extension", root, owner="main")
         return root
 
-    def external(self):
-        root = self.folder / "Обработки"
-        write(root, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
-        write(root, OUTER, method("Выгрузить"))
-        self.attach("external", root / "Обмен.xml", owner="main")
+    def external(self, root="Обработки", name="Обмен"):
+        root = self.folder / root
+        write(root, name + ".xml", descriptor("ExternalDataProcessor", "Обмен"))
+        write(root, name + "/Ext/ObjectModule.bsl", method("Выгрузить"))
+        self.attach("external", root / (name + ".xml"), owner="main")
         return root
 
     def revision(self, project="Дополнение", path=COMMON):
@@ -159,6 +159,58 @@ class McpModules(McpArea):
         self.assertEqual(saved["project"], "external")
         self.assertIn("Процедура Загрузить", self.text(root, OUTER))
         self.assertEqual(self.ask("search_in_code", "Обмен", query="Загрузить")["results"][0]["modulePath"], OUTER)
+
+    def test_names_of_external_files(self):
+        for name in ("Отчёт-продажи", "Отчёт за 2026 год", "Обмен v1.2 (копия)"):
+            with self.subTest(name):
+                root = self.external(name=name)
+                path = self.ask("list_modules", name)["objects"][0]
+                self.assertEqual(path, name + "/Ext/ObjectModule.bsl")
+                self.ask("edit_module_method", name, modulePath=path, revision=self.revision(name, path),
+                         action="add", name="Загрузить", source=method("Загрузить"))
+                self.assertIn("Процедура Загрузить", self.text(root, path))
+                saved = self.ask("write_module_source", name, modulePath=path, revision=self.revision(name, path),
+                                 source=method("Новый"))
+                self.assertEqual(saved["revision"], self.revision(name, path))
+                structure = self.ask("get_module_structure", name, modulePath=path)
+                self.assertEqual([m["name"] for m in structure["methods"]], ["Новый"])
+                # The analyzer is off here, the path itself is accepted.
+                self.assertEqual(self.ask("check_module", name, modulePath=path)["state"], "missing")
+
+    def test_path_stays_in_the_project(self):
+        extension = self.ws.state["projects"][-1]["id"]
+        self.external()
+        for path in (f"../Дополнение/{COMMON}", f"CommonModules/../../Дополнение/{COMMON}", f"@{extension}/{COMMON}",
+                     f"/{COMMON}", str(self.extension / COMMON), COMMON.replace("/", "\\")):
+            for project in ("Учёт", "Обмен"):
+                with self.subTest(path, project=project):
+                    for tool, args in (("read_module_source", {}),
+                                       ("write_module_source", dict(source="", revision=self.revision()))):
+                        reply = self.ask(tool, project, modulePath=path, **args)
+                        self.assertTrue("error" in reply or reply.get("refused") == ["modulePath"], reply)
+        self.assertEqual(self.text(self.extension), method("Свой"))
+
+    def test_projects_inside_another_project(self):
+        """Their modules belong only to them."""
+        inner = self.extend("Учёт/Расширения/Вложенное")
+        self.external("Учёт/Обработки")
+        self.assertEqual([m for m in self.ask("list_modules", "Учёт")["objects"] if m.startswith(("Расш", "Обр"))], [])
+        for word in ("Свой", "Выгрузить"):
+            self.assertEqual(self.ask("search_in_code", "Учёт", query=word)["results"], [])
+        outer = "Расширения/Вложенное/" + COMMON
+        revision = self.revision("Вложенное")
+        self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=outer))
+        self.assertIn("error", self.ask("write_module_source", "Учёт", modulePath=outer, revision=revision, source=""))
+        self.assertEqual(self.text(inner), method("Свой"))
+        self.assertIn(COMMON, self.ask("list_modules", "Вложенное")["objects"])
+        self.assertEqual(self.ask("list_modules", "Обмен")["objects"], [OUTER])
+        saved = self.ask("write_module_source", "Вложенное", modulePath=COMMON, revision=revision, source=method("Новый"))
+        self.assertEqual(saved["project"], "extension")
+
+    def test_first_project_is_an_extension(self):
+        """It has the identifier "main" too, but no preference over an extension of the same name."""
+        with patch.dict(self.ws.state["projects"][0], kind="extension", label="Дополнение"):
+            self.assertIn("у нескольких проектов", self.ask("list_modules")["error"])
 
     def test_project_names(self):
         self.extend("Второе/Дополнение")

@@ -24,6 +24,10 @@
   color: var(--muted);
   margin-right: 12px;
   white-space: nowrap;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #bslStatus:enabled {
   cursor: pointer;
@@ -35,6 +39,7 @@
   height: 7px;
   border-radius: 50%;
   margin-right: 6px;
+  vertical-align: middle;
   background: var(--dirty);
 }
 #bslStatus[data-state="ready"]:before {

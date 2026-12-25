@@ -561,7 +561,7 @@ window.initPanels = function initPanels(saved) {
   for (const panel of panels) {
     const id = panel.id, bar = panel.firstElementChild;
     const heading = bar.firstElementChild;
-    const {title} = panelList.find(item => item.id === id);
+    const {title, icon: glyph} = panelList.find(item => item.id === id);
     panel.classList.add("panel");
     const strip = document.createElement("div");
     strip.className = "dockTabs";
@@ -570,7 +570,9 @@ window.initPanels = function initPanels(saved) {
     const tab = document.createElement("button");
     tab.className = "dockTab";
     tab.dataset.panel = id;
-    tab.title = title + " · Перетащите вкладку для перемещения";
+    tab.title = title;
+    tab.setAttribute("aria-label", title);
+    tab.innerHTML = icon(glyph);
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-controls", id);
     heading.before(strip);
@@ -618,6 +620,7 @@ window.initPanels = function initPanels(saved) {
       button.setAttribute("aria-pressed", String(button.value === name));
     layout = layouts[name];
     $("gitBar").hidden = $("gitDiffTab").hidden = name !== "git";
+    buttonBar.show(name);
     gitTools.showComparison(name === "git");
     restore();
     editor?.layout();
@@ -680,4 +683,5 @@ window.initPanels = function initPanels(saved) {
       () => $(name === "standard" ? "commonArea" : "standardArea"));
   }
   initPanelChoice();
+  buttonBar.refresh();
 };

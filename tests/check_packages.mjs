@@ -169,6 +169,9 @@ async function openIde(exe) {
   try {
     const ide = await page(9333);
     await until("metadata tree", () => ide.evaluate('document.querySelectorAll("#tree .row").length > 3'));
+    // Without tabs of an earlier session the IDE opens nothing by itself.
+    await until("empty start", () => ide.evaluate('document.body.innerText.includes("Выберите объект в навигаторе")'));
+    await ide.evaluate('void openReference("CommonModules/ОбщегоНазначения/Ext/Module.bsl")');
     await until("module editor", () => ide.evaluate('typeof active === "object" && !!active?.ready'));
     const tree = await ide.evaluate('document.querySelector("#tree").innerText');
     assert.match(tree, /Документы/);
