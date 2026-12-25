@@ -279,10 +279,10 @@ window.createDebugPoints = ({ changed, save }) => {
     persist();
   }
 
-  function saved(t, text) {
+  function saved(t, text, savedId) {
     const m = modules.get(t.path);
     if (m?.model !== t.model) return;
-    m.savedId = version(m);
+    m.savedId = savedId;
     for (const p of points) if (p.path === m.path) delete p.ahead;
     const created = missing.has(m.path);
     known(m.path, text);

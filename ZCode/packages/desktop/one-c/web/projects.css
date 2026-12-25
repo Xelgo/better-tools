@@ -492,6 +492,13 @@
 #wsFields p {
   margin: 5px 0 11px;
 }
+#wsFields .wsUnsaved {
+  max-height: 30vh;
+  overflow: auto;
+  margin: 5px 0 11px;
+  padding-left: 30px;
+  overflow-wrap: anywhere;
+}
 #wsFields pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

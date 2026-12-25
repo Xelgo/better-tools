@@ -223,12 +223,14 @@ class DebugMenu(unittest.TestCase):
                     self.section(page, "editor")
                     page.fill("#wsEditorFont", "Cascadia Mono")
                     page.fill("#wsEditorFontSize", "19")
+                    page.fill("#wsAutosave", "40")
                     page.locator('[data-editor-color="strings"]').fill("#905000")
                     text = self.export(page)
                     self.apply(page)
                 data = json.loads(text)
-                self.assertEqual(set(data), {"format", "version", "bindings", "density", "minimap", "editor", "toolbar"})
-                self.assertEqual((data["density"], data["minimap"]), ("large", True))
+                self.assertEqual(set(data), {"format", "version", "bindings", "density", "minimap", "autosave", "editor",
+                                             "toolbar", "serverCalls"})
+                self.assertEqual((data["density"], data["minimap"], data["autosave"]), ("large", True, 40))
                 self.assertEqual(data["editor"], dict(fontFamily="Cascadia Mono", fontSize=19,
                                                       colors=dict(light=dict(strings="#905000"))))
                 for secret in (*SECRETS, str(self.folder), name):
@@ -247,7 +249,7 @@ class DebugMenu(unittest.TestCase):
                 with self.session(area) as page:
                     saved = self.settings(page)
                     self.assertEqual(saved["bindings"], written(data["bindings"]))
-                    self.assertEqual((saved["density"], saved["minimap"]), ("large", True))
+                    self.assertEqual((saved["density"], saved["minimap"], saved["autosave"]), ("large", True, 40))
                     self.assertEqual(saved["editor"], data["editor"])
                     page.wait_for_function("editor?.getOption(monaco.editor.EditorOption.fontSize) === 19")
                     self.assertEqual(saved["profiles"], [other])
@@ -273,6 +275,7 @@ class DebugMenu(unittest.TestCase):
                 "нет списка горячих клавиш": dict(good, bindings=[]),
                 "размер интерфейса": dict(good, density="huge"),
                 "карты кода": dict(good, minimap=1),
+                "время автосохранения": dict(good, autosave="40"),
                 "размер шрифта": dict(good, editor={"fontSize": 42}),
                 "цвета редактора": dict(good, editor={"colors": {"dark": {"strings": "red"}}}),
                 'сочетание для команды "Шаг в"': keys(dbgIn=5),

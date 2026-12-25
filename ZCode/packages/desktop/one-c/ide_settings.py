@@ -59,14 +59,20 @@ def validate_editor(data):
             raise ValueError("Проверьте цвета редактора")
 
 
+def valid_autosave(seconds):
+    return type(seconds) is int and 0 <= seconds <= 3600
+
+
 def validate(data):
-    optional = {"density", "lastLaunched", "minimap", "editor"}
+    optional = {"autosave", "density", "lastLaunched", "minimap", "editor"}
     if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
     if type(data.get("minimap", False)) is not bool:
         raise ValueError("Проверьте настройку карты кода")
+    if not valid_autosave(data.get("autosave", 0)):
+        raise ValueError("Укажите автосохранение от 0 до 3600 секунд")
     if "editor" in data:
         validate_editor(data["editor"])
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
@@ -106,9 +112,11 @@ def load(workspace):
         data = json.loads(checked(workspace.file.with_name("ide-settings.json")).read_text("utf8"))
         if isinstance(data, dict):
             data.pop("theme", None)  # Builds between 1.0.20 and the next release kept the theme here.
-        return validate(data)
+        data = validate(data)
     except FileNotFoundError:
-        return {"bindings": {}, "profiles": [], "selected": 0}
+        data = {"bindings": {}, "profiles": [], "selected": 0}
+    seconds = stored(workspace, "autosave")
+    return dict(data, autosave=seconds) if seconds and valid_autosave(seconds) else data
 
 
 def stored(workspace, name):
@@ -124,6 +132,18 @@ def stored_toolbar(workspace):
     return sets if valid_toolbar(sets) else {}
 
 
+def stored_server_calls(workspace):
+    calls = stored(workspace, "serverCalls")
+    return calls if valid_server_calls(calls) else {}
+
+
+def valid_server_calls(calls):
+    """The own colors of the calls to the server by theme. The key "off" turns the highlight off."""
+    return isinstance(calls, dict) and not set(calls) - {"off", "light", "dark"} and all(
+        value is True if key == "off" else isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+        for key, value in calls.items())
+
+
 def page(workspace, html):
     """Put the chosen theme and buttons into the page itself: a request for them would come after the first paint."""
     attributes = ""
@@ -135,6 +155,9 @@ def page(workspace, html):
         attributes += f'data-form-look="{look}" '
     if toolbar:
         attributes += f'data-toolbar="{escape(json.dumps(toolbar))}" '
+    calls = stored_server_calls(workspace)
+    if calls:
+        attributes += f'data-server-calls="{escape(json.dumps(calls))}" '
     return html.replace(b"<html ", f"<html {attributes}".encode(), 1)
 
 
@@ -149,7 +172,12 @@ def valid_toolbar(sets):
 
 
 def save(workspace, data):
-    write_json(workspace.file.with_name("ide-settings.json"), validate(data))
+    settings = dict(validate(data))
+    seconds = settings.pop("autosave", 0)
+    write_json(workspace.file.with_name("ide-settings.json"), settings)
+    if seconds != (stored(workspace, "autosave") or 0):
+        # A file of its own for the same reason as the theme.
+        write_json(workspace.file.with_name("autosave.json"), {"autosave": seconds})
     return data
 
 
@@ -168,6 +196,14 @@ def save_form_look(workspace, look):
     data = {"formLook": look}
     write_json(workspace.file.with_name("formLook.json"), data)
     return data
+
+
+def save_server_calls(workspace, calls):
+    if not valid_server_calls(calls):
+        raise ValueError("Проверьте цвет вызовов сервера")
+    # A file of its own for the same reason as the theme.
+    write_json(workspace.file.with_name("serverCalls.json"), {"serverCalls": calls})
+    return {"serverCalls": calls}
 
 
 def save_toolbar(workspace, sets, replace=False):

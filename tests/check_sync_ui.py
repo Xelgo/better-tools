@@ -358,6 +358,8 @@ def test(root, version):
             assert ">База<" in cfg.read_text("utf-8-sig")
             page.click("#closeProcesses")
             open_update("Полное обновление из проекта")
+            expect(page.locator("#wsDialog")).to_contain_text("Демо")
+            page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
             expect(page.locator("#processState")).to_have_text("Выполняется")
             expect(page.locator("#wsProgress")).to_have_text("Команда выполнена", timeout=80000)

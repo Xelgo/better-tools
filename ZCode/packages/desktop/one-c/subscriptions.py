@@ -45,6 +45,16 @@ def source_tag(value):
     return "TypeSet" if "." not in value or value.startswith("cfg:DefinedType.") else "Type"
 
 
+def execution(dump, rel):
+    """Where a common module runs. A partial export may lack its description."""
+    try:
+        module = xml(dump.path(rel)).find("CommonModule/Properties")
+        return {key: module is not None and module.findtext(field) in ("true", "1")
+                for key, field in (("client", "ClientManagedApplication"), ("serverCall", "ServerCall"))}
+    except (OSError, ET.ParseError):
+        return {}
+
+
 def modules(dump, rel, *, writable=True):
     """Both the picker and confirmation check the current descriptor and support."""
     if dump.external:

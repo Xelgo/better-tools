@@ -419,9 +419,11 @@ function refreshActions() {
   const t = $("gitDiff").hidden ? active : null;
   $("formDesign").classList.toggle("changed", !!ownerTab(t)?.dirty);
   $("formModule").classList.toggle("changed", !!ownerTab(t)?.moduleTab?.dirty);
-  $("save").disabled = !t?.dirty || t.saving || t.support === 0;
-  $("undoDraft").disabled = !t || t.saving || t.support === 0 || !(t.pendingQuery || t.model?.canUndo() || t.history.length);
-  $("redoDraft").disabled = !t || t.saving || t.support === 0 || !(t.model?.canRedo() || t.redo.length);
+  // An automatic save does not switch the buttons off every few seconds.
+  const saving = t?.saving && !t.quiet;
+  $("save").disabled = !t?.dirty || saving || t.support === 0;
+  $("undoDraft").disabled = !t || saving || t.support === 0 || !(t.pendingQuery || t.model?.canUndo() || t.history.length);
+  $("redoDraft").disabled = !t || saving || t.support === 0 || !(t.model?.canRedo() || t.redo.length);
   $("panelToggle").disabled = !t || t.mode === "xml" || templateModes.includes(t.mode) || visualFiles.includes(t.mode);
   buttonBar.refresh();
 }
@@ -435,10 +437,11 @@ function mark(t) {
     drawTabs();
     if (ownerTab(t) === ownerTab(active)) refreshObjectChanges();
   }
+  if (!t.dirty) delete t.autosaveError;
   if (active === t) {
     status(
       t.dirty
-        ? t.outside || "Есть изменения · " + ideSettings.saveHint()
+        ? t.outside || t.autosaveError?.reason || "Есть изменения · " + ideSettings.saveHint()
         : t.mode === "xml"
           ? "Исходный XML · только чтение"
           : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || "Локальная выгрузка",
@@ -454,6 +457,7 @@ window.jumpLine = function jumpLine(line, column = 1, focus = true) {
 function updateMethods(t) {
   if (active !== t || t.mode !== "bsl") return;
   t.methods = bslOutline(t.model).methods;
+  serverCalls.paint(t);
   $("methods").hidden = !t.methods.length;
   $("methods").replaceChildren(
     new Option("Структура · " + t.methods.length, ""),
@@ -503,7 +507,8 @@ function ensureLoaded(t) {
   if (!t.ready) return t.loading ??= loadTab(t).finally(() => (t.loading = null));
 }
 function updateEditorAccess(t) {
-  const locked = t.mode === "xml" || !!t.saving || t.support === 0;
+  // The user goes on typing during an automatic save.
+  const locked = t.mode === "xml" || (!!t.saving && !t.quiet) || t.support === 0;
   $("bslStatus").hidden = t.mode !== "bsl" || locked;
   editor.updateOptions({ readOnly: locked, domReadOnly: locked });
 }
@@ -649,94 +654,6 @@ async function activate(t, jump = false, restoring = false) {
     }
   }
 }
-async function saveActive() {
-  const t = active;
-  if (t?.mode === "dcs" && !dcsEditor.flush(t)) return;
-  if (t?.previewing) {
-    try { await t.previewing; } catch { return; }
-    if (active !== t) return;
-  }
-  if (!t?.ready || !t.dirty || t.saving || t.support === 0) return;
-  const conflict = linkedSaveError(t);
-  if (conflict) return status(conflict, true);
-  const body = { path: t.path, revision: t.revision };
-  if (t.pictureDraft) body.picture = t.pictureDraft;
-  if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
-  if (t.model) body.text = t.model.getValue();
-  else Object.assign(body, { changes: t.changes, orders: t.orders, structure: t.structure, removeFormItems: t.removed?.length ? t.removed : undefined });
-  const saving = Promise.withResolvers();
-  t.saving = saving.promise;
-  if (t.dcsFrame) t.dcsFrame.inert = true;
-  refreshActions();
-  if (dataEditors[t.mode]) $(t.mode).inert = true;
-  if (t.mode === "sheet") sheetEditor.sync(t);
-  if (t.mode === "predefined") predefinedEditor.sync(t);
-  if (t.model) editor.updateOptions({ readOnly: true, domReadOnly: true });
-  status("Сохранение…");
-  try {
-    const r = await fetch("/api/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
-      body: JSON.stringify(body),
-    });
-    const data = await r.json();
-    if (!r.ok) throw Error(data.error);
-    if (t.mode === "object") subsystemEditor.saved(t);
-    if (t.model) {
-      t.revision = data.revision;
-      t.saved = t.model.getAlternativeVersionId();
-      debugTools.saved(t, body.text);
-    } else {
-      const moved = Object.keys(t.orders).length > 0;
-      if (dataEditors[t.mode]) {
-        dataEditors[t.mode].prepare(t,data);
-        if (t.mode === "xdto") await xdtoEditor.saved(t);
-        paint();
-      } else if (t.mode === "dcs") {
-        dcsEditor.prepare(t, data);
-      } else if (t.mode === "sheet") {
-        if (active === t) sheetEditor.remember(t);
-        sheetEditor.prepare(t,data);
-      } else window.prepareDocument(t, data, true);
-      if (t.mode === "object" && t.n.kind !== "Configuration") {
-        const refreshed = data.children;
-        delete data.children;
-        refreshChildren(t, refreshed);
-        const related = tabs.find(s => dataEditors[s.mode] && s.n.parent === t.n);
-        if (related?.mode === "xdto" && related.dirty) xdtoEditor.cardSaved(related, body.revision, data.revision);
-        if (related && !related.dirty && !related.loading && !related.saving) {
-          related.ready = false;
-          if (active === related) await activate(related);
-        }
-        paint();
-      }
-      const project = projects.forPath(t.path);
-      if (t.n === project?.cfg) window.refreshProjectTitle(project, data);
-      if (t === active) {
-        refreshDocumentAccess(t);
-        if (moved) reveal();
-      }
-      mark(t);
-      await refreshSourceTabs(t.path);
-      if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
-    }
-    mark(t);
-    if (data.build) projects.progress(data.build);
-    else status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
-  } catch (e) {
-    status(e.message, true);
-  } finally {
-    t.saving = false;
-    saving.resolve();
-    if (t.dcsFrame) t.dcsFrame.inert = false;
-    if (t === active && dataEditors[t.mode]) $(t.mode).inert = false;
-    if (t === active && t.mode === "sheet") sheetEditor.sync(t);
-    if (t === active && t.mode === "predefined") predefinedEditor.sync(t);
-    if (t === active && t.model) updateEditorAccess(t);
-    refreshActions();
-  }
-}
-$("save").onclick = saveActive;
 $("config").onclick = () => show(configuration, "object");
 function locateActive() {
   if (!active) return;

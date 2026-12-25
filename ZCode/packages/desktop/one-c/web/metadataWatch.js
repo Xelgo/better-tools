@@ -158,6 +158,8 @@ window.watchMetadata = () => {
     const card = tabs.find((t) => t.mode === "object" && t.n === n);
     const raw = tabs.find((t) => t.mode === "xml" && t.path === n.path && t.ready);
     const needsDoc = card?.ready && !editing(card);
+    // The stamp of the description. A saved module leaves it as it was.
+    const known = n.stamp ?? card?.doc?.stamp;
     const revision = card?.revision;
     const [data, schema, doc, text] = await Promise.all([
       api(root ? "tree" : "branch", n.path),
@@ -199,7 +201,7 @@ window.watchMetadata = () => {
     if (!doc || editing(card)) {
       // 保留草稿及原始修订号，撤销本地修改后再更新卡片。树和模块补全已使用新字段。
       if (card.ready) card.pendingMetadata = true;
-      if (card.dirty && !manual)
+      if (card.dirty && !manual && data.stamp !== known)
         status("Изменён состав объекта «" + n.label + "». Черновик сохранён во вкладке.", true);
       return;
     }
@@ -402,6 +404,7 @@ window.watchMetadata = () => {
       }
     }
     void window.bslDiagnostics?.filesChanged(changed);
+    void serverCalls.refresh(changes, changed, manual);
     // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.
     if ($("metadataDialog").open) return;
     revision = changes.revision;
