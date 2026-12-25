@@ -3,7 +3,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "medium" });
   const collator = new Intl.Collator("ru", { sensitivity: "base" });
   const selected = new Set();
-  let items = [], anchor, cursor, ticket = 0, live, scroll = 0;
+  let items = [], anchor, cursor, ticket = 0, revision = 0, live, scroll = 0;
   let data = [], visible = [], pair, column, descending, limit;
   const chosen = () => items.filter((item) => selected.has(item.id));
   const rows = () => body.querySelectorAll("[data-measure]");
@@ -21,6 +21,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
   }
 
   function choose(id, e) {
+    ++ticket;
     const ids = items.map((item) => item.id);
     const first = e.shiftKey ? ids.indexOf(anchor) : -1, index = ids.indexOf(id);
     if (first < 0) anchor = id;
@@ -32,9 +33,9 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
   }
 
   async function refresh(action = "list", fields) {
-    const token = ++ticket;
+    const token = ++revision;
     const result = await api(action, fields);
-    if (token !== ticket) return;
+    if (token !== revision) return;
     items = result.items;
     const ids = new Set(items.map((item) => item.id));
     for (const id of selected) if (!ids.has(id)) selected.delete(id);
@@ -101,33 +102,37 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     e.stopPropagation();
   }
 
-  // Reserve exact matches first. Repeated statements can move independently in each module and context.
+  function nearest(group, line) {
+    let lo = 0, hi = group.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (group[mid].line < line) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo && (lo === group.length || line - group[lo - 1].line <= group[lo].line - line) ? lo - 1 : lo;
+  }
+
+  // Match exact lines first, then the smallest shifts. Each old line can be used only once.
   function match(before, after) {
     const groups = new Map();
     const key = (r) => JSON.stringify([r.name, r.kind, r.code]);
     for (const row of before) {
       const id = key(row);
-      if (!groups.has(id)) groups.set(id, new Map());
-      groups.get(id).set(row.line, row);
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(row);
     }
-    const pairs = after.map((row) => {
-      const group = groups.get(key(row)), old = group?.get(row.line);
-      if (old) group.delete(row.line);
-      return [old, row];
-    });
-    for (const [id, group] of groups) groups.set(id, [...group.values()].sort((a, b) => a.line - b.line));
+    for (const group of groups.values()) group.sort((a, b) => a.line - b.line);
+    const pairs = after.map((row) => [null, row]);
+    const candidates = [];
     for (const entry of pairs) {
-      if (entry[0]) continue;
       const row = entry[1], group = groups.get(key(row));
-      if (!group?.length) continue;
-      let lo = 0, hi = group.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (group[mid].line < row.line) lo = mid + 1;
-        else hi = mid;
-      }
-      if (lo && (lo === group.length || row.line - group[lo - 1].line <= group[lo].line - row.line)) lo--;
-      entry[0] = group.splice(lo, 1)[0];
+      if (!group) continue;
+      const distance = Math.abs(group[nearest(group, row.line)].line - row.line);
+      candidates.push({ entry, group, distance });
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    for (const { entry, group } of candidates) {
+      if (group.length) entry[0] = group.splice(nearest(group, entry[1].line), 1)[0];
     }
     for (const group of groups.values()) for (const row of group) pairs.push([row, null]);
     return pairs;
@@ -186,7 +191,6 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function prepare() {
     for (const row of data) {
-      row.search = (row.name + "\n" + row.code).toLowerCase();
       row.subject = label(row.kind);
       row.server = serverTypes.has(row.kind);
     }
@@ -205,7 +209,12 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     const server = body.querySelector('[data-context="server"]').checked;
     const metric = $("dbgTotal").checked ? "total" : "pure";
     const duration = sum(data, metric);
-    visible = data.filter((r) => (r.server ? server : client) && words.every((word) => r.search.includes(word)));
+    visible = data.filter((r) => {
+      if (!(r.server ? server : client)) return false;
+      if (!words.length) return true;
+      r.search ??= (r.name + "\n" + r.code).toLowerCase();
+      return words.every((word) => r.search.includes(word));
+    });
     for (const row of visible) {
       row.time = row[metric];
       row.share = duration ? row.time * 100 / duration : 0;
@@ -330,6 +339,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function update(previous, state) {
     if (state.recording && !previous.recording) {
+      ++ticket;
       back(false);
       $("dbgMeasureNotice").textContent = "Идёт замер";
     } else if (!state.recording && previous.recording) {

@@ -369,10 +369,14 @@
 #dbgResults tr[data-line] {
   cursor: pointer;
 }
+#dbgMeasureList tr.dbgSelected {
+  background: var(--active);
+}
 #dbgResults th {
   padding: 0;
 }
 #dbgResults th button {
+  display: block;
   width: 100%;
   padding: var(--debug-cell);
   text-align: inherit;

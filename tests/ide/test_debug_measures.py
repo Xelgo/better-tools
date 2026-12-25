@@ -113,6 +113,7 @@ class Measurements(Browser):
             expect(lines).to_have_text(["7", "4", "3"])
             expect(page.locator("#dbgResults th[aria-sort]")).to_have_attribute("aria-sort", "descending")
             calls = page.locator('[data-sort="count"]')
+            expect(calls).to_have_css("display", "block")
             calls.click()
             expect(lines).to_have_text(["7", "3", "4"])
             page.keyboard.press("Enter")
@@ -197,6 +198,7 @@ class Measurements(Browser):
             entries.first.click(modifiers=["Control"])
             expect(page.locator("#dbgCompare")).to_be_disabled()
             entries.last.click(modifiers=["Control"])
+            self.assertEqual(len(set(entries.evaluate_all("rows => rows.map(r => getComputedStyle(r).backgroundColor)"))), 1)
             page.click("#dbgCompare")
             title = page.locator("#dbgMeasureTitle")
             expect(title).to_contain_text("17 выз. · 4.0000000 с")
@@ -220,6 +222,37 @@ class Measurements(Browser):
             entries.first.click(button="right")
             page.get_by_role("menuitem", name="Сравнить").click()
             expect(table.locator("tbody tr")).to_have_count(5)
+
+    def test_selection_changes_while_opening(self):
+        for i in (1, 2):
+            save(self.root, i, [row(i, 1, 1)])
+        with self.session() as page:
+            pending = []
+            page.route("**/api/debug", lambda route: pending.append(route)
+                       if route.request.post_data_json.get("action") == "open" else route.continue_())
+            entries = self.panel(page, 2)
+            with page.expect_request(lambda r: r.url.endswith("/api/debug") and r.post_data_json.get("action") == "open"):
+                entries.first.click()
+            entries.last.click(modifiers=["Control"])
+            with page.expect_request_finished(lambda r: r == pending[0].request):
+                pending[0].fulfill(json=dict(rows=[row(2, 1, 1)]))
+            page.unroute("**/api/debug")
+            page.click("#dbgCompare")
+            expect(page.locator("#dbgSwap")).to_be_visible()
+
+    def test_repeated_statements(self):
+        save(self.root, 1, [row(10, 2, 1), row(20, 4, 2)])
+        # The first row in the new report is a further copy of the same statement.
+        save(self.root, 2, [row(35, 7, 3), row(19, 5, 2), row(10, 3, 1)])
+        with self.session() as page:
+            entries = self.panel(page, 2)
+            entries.last.click(modifiers=["Control"])
+            entries.first.click(modifiers=["Control"])
+            page.click("#dbgCompare")
+            expect(page.locator("#dbgResults tbody td:nth-child(4)")).to_have_text(["—", "4", "2"])
+            page.click("#dbgSwap")
+            expect(page.locator('#dbgResults [data-line="20"] td:nth-child(4)')).to_have_text("5")
+            expect(page.locator('#dbgResults [data-line="35"] td:nth-child(6)')).to_have_text("нет")
 
     def test_large(self):
         save(self.root, 1, [row(i, i, i / 1000, f"Строка {i}") for i in range(1, 20001)])
