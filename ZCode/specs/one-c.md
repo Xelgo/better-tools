@@ -755,6 +755,8 @@ module pages and the containing tab. Close, reopen, pin and cycle by owner.
 
 Group commands skip pins. Direct close may close a pinned tab. Cancel a group close with unsaved edits and verify no tabs disappear. Retain the active view when possible. Reopen a closed tab from disk with Ctrl+Shift+T. Verify middle click, Ctrl+W, Ctrl+Tab, saved-only close, left/right/others, overflow list and restoring pins on another launch. Do not apply top tab shortcuts over modal dialogs.
 
+Щелчок по вкладке, Ctrl+Tab, список вкладок и возврат закрытой вкладки ставят курсор в текст модуля на прежнее место. Стрелки, Home, End, Enter и пробел на полосе вкладок оставляют фокус на ней. Если модуль ещё читается, а пользователь перешёл в другое поле, фокус остаётся там.
+
 On isolated catalog and document fixtures, switch between both modules and properties,
 verify independent edits, saving one file, locating the owner, discarding the
 group and reopening the last module. Check that form and form module still share a tab.
