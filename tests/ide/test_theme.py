@@ -80,7 +80,7 @@ class Theme(Browser):
         self.assertEqual(self.desktop(), "system")
         with self.session() as page:
             open_module(page, COMMON)
-            page.evaluate("window.oneCTheme = theme => (window.sent ??= []).push(theme)")
+            page.evaluate("() => { window.sent = []; window.oneCTheme = theme => sent.push(theme); }")
             page.locator("#editor .view-lines").click()
             page.keyboard.type("// черновик")
             expect(page.locator("#tabs .tab.active.dirty")).to_have_count(1)
