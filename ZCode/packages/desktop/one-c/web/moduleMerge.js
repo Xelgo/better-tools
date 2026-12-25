@@ -264,11 +264,15 @@
       }
     }
     for (const [col, ed] of editors.entries()) {
-      ed.addCommand(
-        monaco.KeyCode.Escape,
-        dispose,
-        "!findWidgetVisible && !suggestWidgetVisible && !inSnippetMode && !renameInputVisible && !parameterHintsVisible && !editorHasMultipleSelections",
-      );
+      // Unlike a command, an action belongs to its editor only: Escape of other editors stays theirs.
+      ed.addAction({
+        id: "moduleMergeClose",
+        label: "Закрыть объединение модуля",
+        keybindings: [monaco.KeyCode.Escape],
+        keybindingContext:
+          "!findWidgetVisible && !suggestWidgetVisible && !inSnippetMode && !renameInputVisible && !parameterHintsVisible && !editorHasMultipleSelections",
+        run: dispose,
+      });
       ed.onDidScrollChange((e) => {
         if (syncing) return;
         syncing = true;

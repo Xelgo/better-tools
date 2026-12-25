@@ -32,7 +32,8 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     diff,
     request = 0,
     pending = false,
-    page = 0;
+    page = 0,
+    shown; // The row of the open view.
   const moduleDrafts = new Map();
   const selected = new Set(),
     collapsed = new Set();
@@ -141,6 +142,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
 
   function hidePreview() {
     ++request;
+    shown = null;
     // Monaco 0.52 的全局悬浮提示工厂引用比较编辑器的服务。销毁它会使主编辑器的菜单和补全失效。
     // 窗口内复用同一个比较编辑器，每次只解绑并释放本次预览的文本模型。
     const pair = diff?.getModel();
@@ -156,6 +158,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     hidePreview();
     list.querySelector(".picked")?.classList.remove("picked");
     el.classList.add("picked");
+    shown = row;
     if (row.outgoing) {
       message(
         row.file +
@@ -194,6 +197,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     } catch (e) {
       if (seq === request) message(e.message);
     }
+  }
+
+  // The list gets back the keys that were in the view.
+  function closePreview() {
+    const within = $("mergePreview").contains(document.activeElement);
+    hidePreview();
+    if (within) (list.querySelector(".picked button") || search).focus();
   }
 
   function selectChange(id, checked) {
@@ -293,6 +303,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     for (const { group, row, depth } of visible.slice(page * size, page * size + size)) {
       const el = document.createElement("div");
       el.className = "mergeRow " + (row ? "leaf " + row.kind : "branch");
+      if (row && row === shown) el.classList.add("picked");
       const name = group?.label ?? row.path.at(-1);
       const ids = group?.ids ?? (row.locked ? [] : [row.id]);
       const count = ids.reduce((n, id) => n + Number(selected.has(id)), 0);
@@ -522,6 +533,22 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     }
   }
 
+  // Marks and merged texts live only in this window.
+  async function leave() {
+    if (pending) return;
+    if (selected.size || moduleDrafts.size) {
+      const review = current;
+      const accepted = await ask("Закрыть сравнение? Отметки не сохранятся.", {
+        title: "Закрытие сравнения",
+        yes: "Закрыть",
+        no: "Остаться",
+        danger: true,
+      });
+      if (!accepted || current !== review) return;
+    }
+    await finish("cancel");
+  }
+
   search.oninput = filter.onchange = () => {
     collapsed.clear();
     paint();
@@ -540,21 +567,34 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     list.scrollTop = 0;
     paint(false);
   };
-  $("mergeHide").onclick = hidePreview;
+  $("mergeHide").onclick = closePreview;
   $("mergeApply").onclick = () => finish("apply");
   $("mergeResume").onclick = () => finish("resume");
-  $("mergeCancel").onclick = () => finish("cancel");
+  $("mergeCancel").onclick = () => void leave();
   // An open comparison holds the base, so it is closed first.
   for (const [id, command] of [["mergeExport", "exportXml"], ["mergeImport", "importProject"]])
     $(id).onclick = async () => {
       const { application } = current.other;
-      await finish("cancel");
+      await leave();
       if (!dialog.open) openCommand(application, command);
     };
   dialog.oncancel = (e) => {
     e.preventDefault();
-    return finish("cancel");
+    void leave();
   };
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !dialog.open || e.defaultPrevented) return;
+    // A window above this one takes the key itself.
+    const over = e.target.closest?.("dialog") ?? document.querySelector("dialog:modal:not(#mergeDialog)");
+    if (over && over !== dialog) return;
+    // The first Escape in a filled search only clears it.
+    if (e.target === search && search.value) return;
+    // Chromium closes a window without asking at the second Escape that reaches it.
+    e.preventDefault();
+    if (e.repeat) return;
+    if ($("mergePreview").hidden) void leave();
+    else closePreview();
+  });
   async function openReview(token) {
     if (!dialog.open) show({ ...(await post({ op: "review", token })), fromProcess: true });
   }
