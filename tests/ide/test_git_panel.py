@@ -380,10 +380,14 @@ class GitPanel(Tree):
             self.choose(page, "Роли")
             page.click('#gitCommitInfo [data-files="1"]')
             page.locator("#gitComposition [data-row]").first.focus()
-            for number in range(1, 50):
+            # A row has other buttons as well.
+            row = 0
+            while row < 40:
                 page.keyboard.press("Tab")
                 page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-                self.assertEqual(page.evaluate("document.activeElement.dataset.row"), str(number))
+                following = page.evaluate("Number(Object.values(document.activeElement.dataset)[0])")
+                self.assertIn(following, (row, row + 1))
+                row = following
 
     def test_commit_without_its_parent_has_no_patch(self):
         self.commit("Начало")

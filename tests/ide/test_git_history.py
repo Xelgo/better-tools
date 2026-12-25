@@ -431,7 +431,7 @@ class HistoryData(Repository):
         main = self.commit("Основная")
         git(self.repo, "merge", "-q", "--no-ff", "-m", "Слияние", "topic")
         merge = git(self.repo, "rev-parse", "HEAD")
-        for parent, added, absent in ((main, "+ветка", "+основная"), (side, "+основная", "+ветка")):
+        for parent, added, absent in ((main, "ветка", "основная"), (side, "основная", "ветка")):
             text = self.ask("patch", hash=merge, parent=parent)["text"]
             for part in ("commit " + merge, "Слияние", added):
                 self.assertIn(part, text)

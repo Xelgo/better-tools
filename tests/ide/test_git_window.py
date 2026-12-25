@@ -117,7 +117,7 @@ class GitWindow(Browser):
         with self.session() as page:
             page.click("#perspective button[value=git]")
             height = page.locator("#gitHistory").evaluate(
-                "e => e.closest('[data-dock-edge]').parentElement.style.getPropertyValue('--size')")
+                "e => e.closest('[data-dock-edge]').style.getPropertyValue('--size')")
             self.assertEqual(height, "230px")
 
     def test_comparison_covers_the_middle(self):
