@@ -857,3 +857,69 @@ document.addEventListener("keydown", (event) => {
 select(null);
 // command 在窗口内处理失败；首次加载不阻塞事件注册。
 void command("list");
+
+// Only the screenshot branch simulates catalog replies and installs.
+(async () => {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const snap = async name => {
+    await sleep(420);
+    window.ipc.postMessage(JSON.stringify({ action: "shot", data: [name, innerWidth, innerHeight, devicePixelRatio] }));
+    await sleep(900);
+  };
+  while (!info.starterVersion) await sleep(100);
+  $("#manager").click();
+  while (!analyzer?.state || pending) await sleep(100);
+  const original = { ...analyzer, state: "missing", message: "" };
+  const releases = Array.from({ length: 61 }, (_, i) => ({
+    version: "1.0." + (61 - i), kind: "ide", date: "2026-12-" + String(25 - Math.floor(i / 3)).padStart(2, "0"),
+  }));
+  releases.push({ kind: "starter", version: "1.1.11", date: "2026-12-23" });
+  const command = window.starter.command.bind(window.starter);
+  let fail;
+  window.starter.command = async (action, data) => {
+    if (action === "online") return { info: { ...info, releases }, refreshed: true };
+    if (action === "analyzerInstall") {
+      starter.receive(0, { progress: { step: "Скачивание с GitHub", done: 37877541, total: original.size } });
+      return new Promise(resolve => { fail = resolve; });
+    }
+    return command(action, data);
+  };
+  await sleep(1200);
+  displayPython({ state: "installed", status: "3.14.2" });
+  info.directory = "BetterTools/one-c/IDE";
+  for (const mode of ["light", "dark"]) {
+    theme.value = mode;
+    await theme.onchange();
+    info.versions = [];
+    info.releases = [];
+    displaySummary();
+    for (const [state, message] of Object.entries({
+      missing: "", installed: "", unsupported: "Для этой системы нет готовой сборки BSL Analyzer 0.4.10.",
+      disabled: "Анализатор отключён переменной ONEC_NO_LSP.",
+      override: "Файл анализатора задан переменной ONEC_BSL_ANALYZER.",
+      running: "Установка BSL Analyzer уже выполняется.",
+      damaged: "Размер файла не совпадает с выпуском. Переместите файл из папки установки и повторите попытку.",
+      error: "Не удалось прочитать файл.",
+    })) {
+      analyzer = { ...original, state, message };
+      displayAnalyzer();
+      await snap(mode + "-" + state);
+    }
+    analyzer = original;
+    displayAnalyzer();
+    $("#analyzer button").click();
+    await snap(mode + "-progress");
+    fail({ error: "Не удалось скачать BSL Analyzer с GitHub. Прокси требует вход." });
+    await snap(mode + "-retry");
+    info.versions = ["1.0.20", "1.0.19"];
+    displaySummary();
+    $("#online").click();
+    await snap(mode + "-versions");
+    $("#older").open = true;
+    $("#older").scrollIntoView();
+    await snap(mode + "-history");
+    $("#done").click();
+    await snap(mode + "-settings");
+  }
+  await snap("done");
+})();

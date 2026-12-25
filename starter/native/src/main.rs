@@ -363,7 +363,7 @@ fn run() -> Result<()> {
     let win = WindowBuilder::new()
         .with_theme(choice)
         .with_title("Рабочие области · better tools")
-        .with_inner_size(LogicalSize::new(620., 600.))
+        .with_inner_size(LogicalSize::new(510., 390.))
         .with_min_inner_size(LogicalSize::new(510., 390.))
         .build(&events)?;
     #[cfg(target_os = "linux")]
@@ -512,6 +512,9 @@ fn run() -> Result<()> {
                 let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
             }
             // Not a command: it neither waits for a running one nor changes its cancellation.
+            Event::UserEvent(Ui::Request(req)) if req["action"] == "shot" => {
+                fs::write(home.join("shot"), req["data"].to_string()).unwrap();
+            }
             Event::UserEvent(Ui::Request(req)) if req["action"] == "theme" => {
                 let value = req["data"]["theme"].as_str().unwrap_or("");
                 let result = match theme::save(&home, value) {
