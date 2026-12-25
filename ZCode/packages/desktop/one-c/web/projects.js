@@ -135,6 +135,7 @@ window.projects = (() => {
     }
     paint();
     if (tabs.length || !$("tabList").hidden) drawTabs();
+    gitTools.projectsChanged();
     // The Git commands depend on the repositories. The first time initPanels does it.
     if (panelDock.refresh) buttonBar.refresh();
   }

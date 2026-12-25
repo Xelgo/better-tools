@@ -1,5 +1,7 @@
 """Workspace Git operations. Only registered project roots are accepted."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import suppress
 from hashlib import sha256
 import json
 import os
@@ -18,7 +20,7 @@ from storage import is_service_path, process_env, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare", "blame"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame"}
 TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
@@ -29,24 +31,34 @@ class Cancelled(Exception):
     """The page no longer needs the answer."""
 
 
-def run_until(gone, args, data, options):
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
-        deadline = monotonic() + TIMEOUT
-        while True:
-            try:
-                output, error = process.communicate(data, timeout=0.1)
-                return subprocess.CompletedProcess(args, process.returncode, output, error)
-            except subprocess.TimeoutExpired:
-                data = None  # The next call goes on with the same input.
-                stop = gone()
-                if stop or monotonic() > deadline:
-                    process.kill()
-                    if stop:
-                        raise Cancelled from None
-                    raise
+def run_until(gone, args, data, options, limit):
+    """Threads serve the pipes, so Git is stopped in time whatever it is waiting for. The output ends just after the limit."""
+    pipe = subprocess.PIPE
+    with subprocess.Popen(args, stdin=pipe, stdout=pipe, stderr=pipe, **options) as process, ThreadPoolExecutor(3) as pool:
+        def feed():
+            # Git may end without reading all of it.
+            with suppress(OSError), process.stdin:
+                process.stdin.write(data)
+        try:
+            pool.submit(feed)
+            output, error = pool.submit(process.stdout.read, limit + 1), pool.submit(process.stderr.read)
+            deadline = monotonic() + TIMEOUT
+            while True:
+                pending = wait((output, error), 0.1).not_done
+                if output.done() and len(output.result()) > limit:
+                    process.stdout.close()  # Nothing may wait for a reader of the rest.
+                    return subprocess.CompletedProcess(args, 0, output.result(), b"")
+                if not pending:
+                    return subprocess.CompletedProcess(args, process.wait(), output.result(), error.result())
+                if gone():
+                    raise Cancelled
+                if monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(args, TIMEOUT)
+        finally:
+            process.kill()
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None):
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, errors="replace"):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
     index = int(env.get("GIT_CONFIG_COUNT", 0))
@@ -62,7 +74,7 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None)
         args = ["git", "--no-pager", "--literal-pathspecs", *args]
     try:
         options = dict(cwd=root, env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        result = (run_until(gone, args, data or b"", options) if gone else
+        result = (run_until(gone, args, data or b"", options, limit) if gone else
                   subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
@@ -71,7 +83,7 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None)
         raise ValueError(safe_error(error))
     if len(result.stdout) > limit:
         raise ValueError(f"Ответ Git больше {limit // (1024 * 1024)} МБ.")
-    return result.stdout.decode("utf8", "replace")
+    return result.stdout.decode("utf8", errors)
 
 
 def safe_error(text):
@@ -474,8 +486,6 @@ def execute(workspace, body, *, gone=None):
             result["stashes"] = git("stash", "list", "--format=%gd %s").splitlines()
         return result
 
-    if op == "show":
-        return {"text": git("show", "--no-ext-diff", "--no-textconv", "--format=medium", revision(body["ref"]), "--", *scope)}
     if op == "compare":
         other = scoped_file(body["other"])
         if not (root / path).is_file() or not (root / other).is_file():

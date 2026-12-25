@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -87,8 +88,10 @@ class History(unittest.TestCase):
     def test_cancel_running_command(self):
         with patch("git_workspace.subprocess.Popen") as popen:
             child = popen.return_value.__enter__.return_value
-            child.communicate.side_effect = subprocess.TimeoutExpired("git", 0.2)
-            child.poll.return_value = None
+            # The output comes only after Git is stopped.
+            stopped = threading.Event()
+            child.stdout.read.side_effect = lambda _: stopped.wait(10) and b""
+            child.kill.side_effect = stopped.set
             with self.assertRaises(git_workspace.Cancelled):
                 git_workspace.run(self.root, ["blame"], gone=lambda: True)
             child.kill.assert_called_once()

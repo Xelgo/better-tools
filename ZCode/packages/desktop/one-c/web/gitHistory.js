@@ -1,6 +1,6 @@
 // The history of the repository: branches, the graph of commits and the objects that a commit has changed.
 window.gitHistory = (() => {
-  const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, ITEM = 24;
+  const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, LANES = 16, ITEM = 24;
   const marks = { A: "добавлен", M: "изменён", D: "удалён", R: "переименован" };
   const stamp = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
   const date = (seconds) => stamp.format(seconds * 1000).replace(",", "");
@@ -41,7 +41,10 @@ window.gitHistory = (() => {
       slice.style.transform = "translateY(" + first * size + "px)";
       let text = "";
       for (let i = first; i < last; i++) text += html(i);
+      const focused = slice.contains(document.activeElement) && Object.entries(document.activeElement.dataset)[0];
       slice.innerHTML = text;
+      // The buttons are new. The focus stays at the same action of the same row.
+      if (focused) slice.querySelector("[data-" + focused[0] + '="' + focused[1] + '"]')?.focus({ preventScroll: true });
     }
     scroller.addEventListener("scroll", () => {
       frame ??= requestAnimationFrame(() => {
@@ -71,8 +74,10 @@ window.gitHistory = (() => {
   }
 
   function drawing(row, height) {
-    const most = narrow ? 6 : 16;
-    const x = (column) => Math.min(column, most - 1) * LANE + LANE / 2 + 1;
+    // The other lanes are not drawn. The place after the last lane has an arrow at the commits that belong there.
+    const most = narrow ? 6 : LANES;
+    const x = (column) => column * LANE + LANE / 2 + 1;
+    const seen = ([edge, column]) => edge < most || column < most;
     const middle = height / 2;
     const line = ([edge, column, color], end) => {
       const a = x(edge), b = x(column);
@@ -80,11 +85,13 @@ window.gitHistory = (() => {
         : "M" + a + " " + end + "C" + a + " " + (end + middle) / 2 + " " + b + " " + (end + middle) / 2 + " " + b + " " + middle;
       return '<path stroke="var(--lane-' + color + ')" d="' + path + '"/>';
     };
-    const size = Math.min(width, most) * LANE + 2;
+    const size = Math.min(width, most + 1) * LANE + 2;
     return '<svg class="gitGraph" style="width:' + size + "px;height:" + height + 'px" aria-hidden="true">' +
-      row.top.map((item) => line(item, 0)).join("") + row.bottom.map((item) => line(item, height)).join("") +
-      '<circle cx="' + x(row.column) + '" cy="' + middle + '" r="4" stroke="var(--lane-' + row.color + ')" fill="' +
-      (row.head ? "var(--bg)" : "var(--lane-" + row.color + ")") + '"/></svg>';
+      row.top.filter(seen).map((item) => line(item, 0)).join("") +
+      row.bottom.filter(seen).map((item) => line(item, height)).join("") +
+      (row.column >= most ? '<path class="gitBeyond" stroke="var(--lane-' + row.color + ')" d="M' + (x(most) - 2) + " " + (middle - 4) +
+        'l4 4l-4 4"/></svg>' : '<circle cx="' + x(row.column) + '" cy="' + middle + '" r="4" stroke="var(--lane-' + row.color + ')" fill="' +
+      (row.head ? "var(--bg)" : "var(--lane-" + row.color + ")") + '"/></svg>');
   }
 
   const rowHeight = () => narrow ? 40 : 24;
@@ -114,7 +121,7 @@ window.gitHistory = (() => {
       graph = commits.map(() => ({ column: 0, color: 0, top: [], bottom: [] }));
       width = 1;
     } else {
-      const { rows: added, state } = gitGraph.layout(page.commits, lanes);
+      const { rows: added, state } = gitGraph.layout(page.commits, lanes, LANES);
       lanes = state;
       for (const row of added)
         for (const [edge] of [...row.top, ...row.bottom, [row.column]]) width = Math.max(width, edge + 1);
@@ -151,9 +158,13 @@ window.gitHistory = (() => {
         : filter.ref ? [info.refs.find((ref) => ref.name === filter.ref).hash]
           : [info.head, ...info.refs.map((ref) => ref.hash)];
       tips = [...new Set(hashes.filter(Boolean))];
-      const page = await ask("list", "log", { ...query(), limit });
+      const pages = [await ask("list", "log", { ...query(), limit })];
+      // The list can keep its place only when it is long enough again.
+      const seen = keep ? (top + pane.clientHeight) / rowHeight() : 0;
+      while (pages.at(-1).more && pages.at(-1).next < seen)
+        pages.push(await ask("list", "log", { ...query(), limit: MAX, skip: pages.at(-1).next }));
       clear();
-      append(page);
+      for (const page of pages) append(page);
       pane.scrollTop = keep ? top : 0;
       loading = false;
       void loadNext();
@@ -241,7 +252,7 @@ window.gitHistory = (() => {
     Object.assign(filter, values);
     drawFilter();
     if (info) drawRefs();
-    void load();
+    if (project) void load();
   }
 
   function choose(value) {
@@ -258,6 +269,8 @@ window.gitHistory = (() => {
   async function readCommit(parent = "") {
     const value = hash;
     running.details?.abort();
+    // The composition of the previous commit must not open under the name of this one.
+    $("gitDetails").inert = true;
     // Holding an arrow key passes many commits. Only the one where it stops is read.
     await new Promise((resolve) => setTimeout(resolve, 60));
     if (hash !== value) return;
@@ -268,6 +281,7 @@ window.gitHistory = (() => {
       drawCommit();
       $("gitDetails").scrollTop = 0;
       composition.draw();
+      $("gitDetails").inert = false;
     } catch (error) {
       if (!failed(error)) return;
       forget();
@@ -281,6 +295,7 @@ window.gitHistory = (() => {
     rows = [];
     $("gitCommitInfo").innerHTML = '<p class="gitDetailsHint">Выберите коммит, чтобы увидеть изменённые объекты</p>';
     composition.draw();
+    $("gitDetails").inert = false;
   }
 
   function drawCommit() {
@@ -303,7 +318,8 @@ window.gitHistory = (() => {
         '">Объекты</button><button data-files="1" aria-pressed="' + byFiles + '">Файлы</button><small>' +
         (d.total > d.files.length ? "Показаны первые " + d.files.length.toLocaleString("ru") + " файлов из " : "Файлов: ") +
         d.total.toLocaleString("ru") + "</small>") + '<span class="fill"></span>' + action("data-copy=hash", "Копировать хеш", "hash") +
-      action("data-copy=message", "Копировать сообщение", "copy") + action("data-patch", "Весь патч", "file-diff") + "</div>" +
+      action("data-copy=message", "Копировать сообщение", "copy") +
+      (d.cut ? "" : action("data-patch", "Весь патч", "file-diff")) + "</div>" +
       (d.cut ? "<p>Копия репозитория неполная: предыдущего коммита на этом компьютере нет, поэтому изменения неизвестны.</p>"
         : d.total ? "" : "<p>Изменений файлов нет</p>");
     layout();
@@ -411,12 +427,15 @@ window.gitHistory = (() => {
     navigator.clipboard.writeText(text).then(() => status("Скопировано"), () => status("Не удалось скопировать", true));
   }
 
-  async function open(id) {
+  /** `off`: the user has disconnected the project from Git, nothing may read its repository. */
+  async function open(id, off = false) {
     const node = projects.nodes.find((n) => n.workspaceId === id);
-    const same = project === id && commits.length > 0;
-    if (project !== id) {
+    const reason = !node ? "Откройте проект 1С" : !node.project.gitRoot ? "Проект ещё не подключён к Git"
+      : off ? 'Git отключён. Нажмите "Обновить", чтобы подключить.' : "";
+    const same = !reason && project === id && commits.length > 0;
+    if (reason || project !== id) {
       for (const control of Object.values(running)) control.abort();
-      project = id;
+      project = reason ? "" : id;
       replaceFilter();
       info = null;
       hash = "";
@@ -429,12 +448,11 @@ window.gitHistory = (() => {
     }
     const target = wanted?.id === id ? wanted : null;
     wanted = null;
-    if (!node) return note("Откройте проект 1С");
-    if (!node.project.gitRoot) return note("Проект ещё не подключён к Git");
+    if (reason) return note(reason);
     if (target?.path) {
       note("Чтение истории…");
       try {
-        const { title, paths } = await ask("list", "object", { path: target.path, exact: target.exact });
+        const { title, paths } = await ask("list", "object", { path: target.path, exact: target.exact, from: target.from });
         replaceFilter({ title: paths.length ? title : "", paths });
       } catch (error) {
         if (failed(error)) note(error.message, true);
@@ -489,7 +507,7 @@ window.gitHistory = (() => {
     if (!dataset) return;
     if (dataset.commit) choose(dataset.commit);
     else if (dataset.copy) copy(details[dataset.copy]);
-    else if (dataset.patch !== undefined) gitTools.showPatch(details.hash);
+    else if (dataset.patch !== undefined) gitTools.showPatch(details.hash, details.parent);
     else if (dataset.files !== undefined) {
       byFiles = !!dataset.files;
       drawCommit();
@@ -504,7 +522,7 @@ window.gitHistory = (() => {
     if (!dataset) return;
     if (dataset.row) press(+dataset.row);
     else if (dataset.locate) void showInNavigator(rows[dataset.locate].item);
-    else gitTools.showHistory(project, rows[dataset.history].item.path);
+    else gitTools.showHistory(project, rows[dataset.history].item.path, false, details.hash);
   };
   $("gitPairClose").onclick = closePair;
   // A narrow panel starts without the branches: the commits and their objects need the height more.
@@ -528,7 +546,7 @@ window.gitHistory = (() => {
 
   return {
     open, closePair,
-    /** The next opening of the project shows the history of an object ({id, path, exact}) or a commit ({id, hash}). */
+    /** The next opening of the project shows the history of an object ({id, path, exact, from}) or a commit ({id, hash}). */
     request: (target) => { wanted = target; },
     /** The project whose references the watcher of the sources has to look at. */
     watched: () => info && $("gitHistoryPanes").clientWidth ? project : "",

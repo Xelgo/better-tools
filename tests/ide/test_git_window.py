@@ -76,6 +76,48 @@ class GitWindow(Browser):
             compare(MANAGER)
             expect(result).to_contain_text("deleted file")
 
+    def test_disconnected_project_is_not_read(self):
+        with self.window() as (page, _):
+            read = []
+            page.on("request", lambda request: read.append(request.url) if "git-history" in request.url else None)
+            page.select_option("#gitAction", "disconnect")
+            rows, note = page.locator("#gitCommits [data-hash]"), page.locator("#gitHistoryStatus")
+            text = 'Git отключён. Нажмите "Обновить", чтобы подключить.'
+            expect(rows).to_have_count(0)
+            expect(note).to_have_text(text)
+            self.assertEqual(page.evaluate("gitHistory.watched()"), "")
+            page.click("#perspective button[value=development]")
+            page.click("#perspective button[value=git]")
+            page.fill("#gitAuthor", "Автор")
+            page.wait_for_timeout(600)
+            expect(note).to_have_text(text)
+            self.assertEqual(read, [])
+            page.click("#gitRefresh")
+            expect(rows).to_have_count(1)
+
+    def test_whole_patch(self):
+        with self.window() as (page, _):
+            page.locator("#gitCommits [data-hash]").click()
+            page.click("#gitCommitInfo [data-patch]")
+            expect(page.locator("#gitPatch")).to_contain_text("new file mode")
+
+    def test_height_of_the_panel_is_kept(self):
+        with self.session() as page:
+            for _ in range(300):
+                layout = self.layout(page)
+                if layout and "git" in layout.get("perspectives", {}):
+                    break
+                page.wait_for_timeout(50)
+            # From now on only the test writes the layout, not the page.
+            page.route("**/api/layout", lambda route: route.fulfill(json={"saved": True}))
+            layout["perspectives"]["git"]["sizes"]["bottom"] = 230
+            self.assertTrue(self.layout(page, **layout).ok)
+        with self.session() as page:
+            page.click("#perspective button[value=git]")
+            height = page.locator("#gitHistory").evaluate(
+                "e => e.closest('[data-dock-edge]').parentElement.style.getPropertyValue('--size')")
+            self.assertEqual(height, "230px")
+
     def test_comparison_covers_the_middle(self):
         shown = """() => [...document.querySelector("#middle > section").children]
             .filter(e => getComputedStyle(e).display !== "none").map(e => e.id)"""

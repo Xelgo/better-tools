@@ -161,8 +161,12 @@ class GitPanel(Tree):
             expect(page.locator("#gitCommits [data-hash]").last.locator(".gitLabel")).to_have_text("HEAD")
 
     def test_long_history_loads_while_scrolling(self):
-        stream = "".join(f"commit refs/heads/main\ncommitter A <a@b> {1700000000 + i} +0000\ndata <<END\nПравка {i}\nEND\n\n"
-                         for i in range(700))
+        def commit(i, subject, branch="main", more=""):
+            return (f"commit refs/heads/{branch}\nmark :{i + 1}\ncommitter A <a@b> {1700000000 + i} +0000\n"
+                    f"data <<END\n{subject}\nEND\n{more}\n")
+        # The page ends at the row 399. It is a merge, both its lines go on at the next page.
+        stream = "".join(commit(i, f"Правка {i}", more="merge :1001\n" if i == 300 else "") +
+                         (commit(1000, "Ветка", "side", "from :291\n") if i == 290 else "") for i in range(700))
         self.git("fast-import", "--quiet", input=stream)
         with self.panel() as page:
             rows = page.locator("#gitCommits [data-hash]")
@@ -174,11 +178,119 @@ class GitPanel(Tree):
                 return list.textContent.includes("Правка 0");
             }""")
             self.assertLess(rows.count(), 60)
-            expect(page.locator("#gitHistoryStatus")).to_have_text("Всего 700")
+            expect(page.locator("#gitHistoryStatus")).to_have_text("Всего 701")
+            page.evaluate("$('gitCommits').scrollTop = 399 * 24 - 100")
+            expect(page.locator("#gitCommit399")).to_contain_text("Правка 300")
+            below, above = page.evaluate("""() => [[399, "24"], [400, "0"]].map(([row, edge]) =>
+                [...document.querySelectorAll("#gitCommit" + row + " path")].map(e => /^M(\\S+) ([\\d.]+)/.exec(e.getAttribute("d")))
+                    .filter(found => found[2] === edge).map(found => found[1]).sort())""")
+            self.assertEqual(len(below), 2)
+            self.assertEqual(below, above)
             # The line has no break at the borders of the pages: only its two ends are half as long.
             page.evaluate("$('gitCommits').scrollTop = 500 * 24 - 100")
             expect(rows.filter(has_text="Правка 199")).to_have_count(1)
             self.assertEqual(rows.evaluate_all("list => list.map(e => e.querySelectorAll('path').length)"), [2] * rows.count())
+
+    def test_outside_change_keeps_a_far_place(self):
+        self.git("fast-import", "--quiet", input="".join(
+            f"commit refs/heads/main\ncommitter A <a@b> {1700000000 + i} +0000\ndata <<END\nПравка {i}\nEND\n\n"
+            for i in range(2600)))
+        with self.panel() as page:
+            page.wait_for_function("""() => {
+                const list = $("gitCommits");
+                list.scrollTop = list.scrollHeight;
+                return list.textContent.includes("Правка 0");
+            }""")
+            place = page.evaluate("$('gitCommits').scrollTop = 2400 * 24")
+            with page.expect_response(lambda answer: "git-history" in answer.url and
+                                      {"skip": 2000, "limit": 2000}.items() <= answer.request.post_data_json.items()):
+                self.git("branch", "later")
+            page.wait_for_timeout(300)
+            self.assertEqual(page.evaluate("$('gitCommits').scrollTop"), place)
+            expect(page.locator("#gitCommit2402")).to_contain_text("Правка 197")
+
+    def test_branches_that_do_not_fit(self):
+        self.commit("Начало")
+        for i in range(9):
+            self.git("checkout", "-qb", f"b{i}", "main")
+            self.commit(f"Ветка {i}")
+        with self.panel(width=900) as page:
+            expect(page.locator("#gitHistoryPanes.narrow")).to_have_count(1)
+            page.wait_for_function("document.querySelectorAll('#gitCommits [data-hash]').length === 10")
+            rows = page.locator("#gitCommits svg").evaluate_all("""list => list.map(e => ({
+                lines: [...e.querySelectorAll("path:not(.gitBeyond)")].map(p => p.getAttribute("d")).filter(d => / 0V/.test(d)),
+                circle: !!e.querySelector("circle"), arrow: !!e.querySelector(".gitBeyond"),
+            }))""")
+            for number, row in enumerate(rows[:9]):
+                # Every straight line has its own column.
+                self.assertEqual(len(row["lines"]), min(number, 6))
+                self.assertEqual(len(set(row["lines"])), len(row["lines"]))
+                self.assertEqual((row["circle"], row["arrow"]), (number < 6, number >= 6))
+            self.assertTrue(rows[9]["circle"])
+
+    def hold(self, page, op):
+        """The answers to this operation wait until the test lets them go."""
+        held = []
+        page.route("**/api/git-history", lambda route: held.append(route)
+                   if route.request.post_data_json["op"] == op else route.continue_())
+        return held
+
+    def wait(self, page, held):
+        for _ in range(200):
+            if held:
+                return held.pop()
+            page.wait_for_timeout(50)
+        self.fail("No request")
+
+    def test_old_composition_does_not_open(self):
+        self.history()
+        with self.panel() as page:
+            self.choose(page, "Скидки в товарах")
+            item = self.item(page, CATALOG)
+            expect(item).to_have_count(1)
+            held = self.hold(page, "commit")
+            page.locator("#gitCommits [data-hash]").filter(has_text="Правка").click()
+            answer = self.wait(page, held)
+            box = item.bounding_box()
+            page.mouse.click(box["x"] + 30, box["y"] + 5)
+            expect(page.locator("#gitPair")).to_be_hidden()
+            answer.continue_()
+            self.item(page, "ОбщегоНазначения").click()
+            expect(page.locator("#gitPairTitle")).to_contain_text("ОбщегоНазначения")
+
+    def test_removed_project(self):
+        self.history()
+        with self.panel() as page:
+            held = self.hold(page, "commit")
+            page.locator("#gitCommits [data-hash]").first.click()
+            self.wait(page, held)
+            page.evaluate("async () => { await projects.post({op: 'detach', id: 'main'}); $('wsRefresh').click(); }")
+            expect(page.locator("#gitHistoryStatus")).to_have_text("Откройте проект 1С")
+            expect(page.locator("#gitCommits [data-hash]")).to_have_count(0)
+            expect(page.locator(".gitDetailsHint")).to_be_visible()
+            self.assertEqual(page.evaluate("gitHistory.watched()"), "")
+
+    def test_focus_stays_in_a_long_composition(self):
+        for i in range(60):
+            write(self.root, f"Roles/Роль{i:02}.xml", "1")
+        self.commit("Роли")
+        with self.panel() as page:
+            self.choose(page, "Роли")
+            page.click('#gitCommitInfo [data-files="1"]')
+            page.locator("#gitComposition [data-row]").first.focus()
+            for number in range(1, 50):
+                page.keyboard.press("Tab")
+                page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+                self.assertEqual(page.evaluate("document.activeElement.dataset.row"), str(number))
+
+    def test_commit_without_its_parent_has_no_patch(self):
+        self.commit("Начало")
+        last = self.commit("Вторая")
+        (self.root / ".git/shallow").write_text(last + "\n", encoding="ascii")
+        with self.panel() as page:
+            self.choose(page, "Вторая")
+            expect(page.locator("#gitCommitInfo")).to_contain_text("Копия репозитория неполная")
+            expect(page.locator("#gitCommitInfo [data-patch]")).to_have_count(0)
 
     def test_no_repository(self):
         (self.root / ".git").rename(self.folder / "git")

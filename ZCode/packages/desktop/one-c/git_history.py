@@ -199,17 +199,25 @@ class History:
             data="\n".join(tips).encode()))
         more = len(rows) > limit
         rows = rows[:limit]
-        if not skip and re.fullmatch("[0-9a-fA-F]{4,64}", text):
-            # The text may be a hash as well.
-            try:
-                found = self.git("rev-parse", "--verify", "--quiet", "--end-of-options", text + "^{commit}").strip()
-            except ValueError:
-                found = ""
-            if found:
-                first = commit_rows(self.git("log", "--no-walk", *PLAIN, ROW, found, "--"))
-                rows = first + [row for row in rows if row["hash"] != found]
+        if re.fullmatch("[0-9a-fA-F]{4,64}", text):
+            # The text may be a hash as well. The first page shows this commit, the next ones must not repeat it.
+            first = self.by_hash(text, tips, [item for item in filters if not item.startswith("--grep=")], paths)
+            known = {row["hash"] for row in first}
+            rows = ([] if skip else first) + [row for row in rows if row["hash"] not in known]
         # The next page counts the commits of Git, not the added one.
         return dict(commits=rows, more=more, next=max(0, skip) + limit)
+
+    def by_hash(self, text, tips, filters, paths):
+        """The commit with this hash when the chosen branches lead to it and it meets the other filters."""
+        try:
+            found = self.git("rev-parse", "--verify", "--quiet", "--end-of-options", text + "^{commit}").strip()
+        except ValueError:
+            return []
+        if self.git("rev-list", "--max-count=1", "--stdin", data="\n".join([found, *("^" + tip for tip in tips)]).encode()):
+            return []
+        rows = commit_rows(self.git("log", "--max-count=1", *PLAIN, "--no-follow", "--regexp-ignore-case",
+                                    "--extended-regexp", ROW, *filters, found, "--", *paths))
+        return [row for row in rows if row["hash"] == found]
 
     def object(self, body):
         """All paths of the object that owns the file, with the names it had before."""
@@ -227,8 +235,10 @@ class History:
             descriptor = rel
         names = [self.prefix + descriptor]
         # Git follows only one file. The description is renamed together with the object.
+        # The commit where the object was chosen may belong to a branch that HEAD does not contain.
+        start = commit_hash(body["from"]) if body.get("from") else self.git("rev-parse", "--revs-only", "HEAD").strip()
         moves = self.git("log", "--follow", "--find-renames", "--diff-filter=R", "--name-status", *PLAIN, "--format=",
-                         "HEAD", "--", names[0], limit=STATUS_LIMIT) if self.git("rev-parse", "--revs-only", "HEAD") else ""
+                         start, "--", names[0], limit=STATUS_LIMIT) if start else ""
         fields = iter(moves.split("\0"))
         for field in fields:
             if re.fullmatch(r"\s*R\d+", field):
@@ -248,7 +258,7 @@ class History:
             self.git("log", "--no-walk", *PLAIN, ROW, *parents, "--"))} if parents else {}
         info["parents"] = [dict(hash=parent, subject=subjects.get(parent, "")) for parent in parents]
         chosen = body.get("parent") or (parents[0] if parents else "")
-        if parents and chosen not in parents:
+        if chosen and chosen not in parents:
             raise ValueError("Выберите родителя этого коммита")
         # A shallow clone hides the parent. Compared with nothing, such a commit would seem to add every file.
         cut = not parents and "\nparent " in self.git("cat-file", "commit", value, limit=STATUS_LIMIT).partition("\n\n")[0]
@@ -265,27 +275,52 @@ class History:
 
     def pair(self, body):
         """Both sides of one file. An empty hash or path is the side without the file."""
+        binary = "Двоичный файл. Сравнение текста недоступно."
+
         def text(value, path):
             if not value or not path:
                 return ""
-            return self.git("cat-file", "blob", commit_hash(value) + ":" + repository_path(path)).removeprefix("\ufeff")
-        left, right = text(body.get("parent"), body.get("old")), text(body["hash"], body.get("path"))
-        if "\0" in left + right:
-            raise ValueError("Двоичный файл. Сравнение текста недоступно.")
-        return dict(left=left, right=right)
+            commit, path = commit_hash(value), repository_path(path)
+            try:
+                result = self.git("cat-file", "blob", commit + ":" + path, errors="strict").removeprefix("\ufeff")
+            except UnicodeDecodeError as error:
+                # Characters put in place of the wrong bytes would hide the differences.
+                if b"\0" in error.object:
+                    raise ValueError(binary) from None
+                raise ValueError("Файл не в кодировке UTF-8. Сравнение текста недоступно.") from None
+            except ValueError:
+                # The tree of a commit keeps only the hash of a submodule.
+                mode, _, link = self.git("ls-tree", commit, "--", path).partition("\t")[0].partition(" commit ")
+                if mode != "160000":
+                    raise
+                return "Подмодуль, коммит " + link
+            if "\0" in result:
+                raise ValueError(binary)
+            return result
+        return dict(left=text(body.get("parent"), body.get("old")), right=text(body["hash"], body.get("path")))
+
+    def patch(self, body):
+        """The whole commit as one text, compared with the parent that the panel shows."""
+        value, parent = commit_hash(body["hash"]), body.get("parent")
+        about = self.git("show", "--no-patch", "--no-color", "--no-show-signature", "--encoding=UTF-8", "--format=medium", value, "--")
+        changes = self.git("diff-tree", "--patch", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--find-renames", "-l400",
+                           *([commit_hash(parent)] if parent else ["--root"]), value, "--")
+        return dict(text=about + "\n" + changes)
 
 
 @workspace_method
 def execute(workspace, body, gone=lambda: False):
     op = body["op"]
-    if op not in ("refs", "log", "object", "commit", "pair"):
+    if op not in ("refs", "log", "object", "commit", "pair", "patch"):
         raise ValueError("Неизвестная операция Git")
     return getattr(History(workspace, body, gone), op)(body)
 
 
 def stamp(workspace, project):
     """The source watcher skips .git. Any commit, checkout or fetch changes one of these files or folders."""
-    if project not in workspace.git_folders:
+    # The page learns later than the server that a project is removed.
+    if project not in workspace.git_folders or all(row["id"] != project for row in workspace.state["projects"]):
+        workspace.git_folders.pop(project, None)
         return ""
     directory, common = workspace.git_folders[project]
     paths = [directory / "HEAD", *(common / name for name in ("packed-refs", "shallow", "reftable/tables.list"))]

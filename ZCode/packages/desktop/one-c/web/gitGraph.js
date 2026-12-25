@@ -6,8 +6,10 @@ window.gitGraph = {
   /**
    * Children go before their parents. Every row gets its column and the lines of its upper and lower half:
    * [column at the edge of the row, column at the middle, color]. Lines that pass by have equal columns.
+   * Lines that stay to the right of the `shown` columns are left out: a thousand open branches would fill the memory.
    */
-  layout(commits, state = window.gitGraph.start()) {
+  layout(commits, state = window.gitGraph.start(), shown = Infinity) {
+    const seen = ([edge, middle]) => edge < shown || middle < shown;
     const lanes = [...state.lanes];
     let { color } = state;
     const nextColor = () => color++ % window.gitGraph.colors;
@@ -32,7 +34,7 @@ window.gitGraph = {
         bottom.push([target, column, lanes[target].color]);
       });
       while (lanes.length && !lanes.at(-1)) lanes.pop();
-      return { column, color: tint, top, bottom };
+      return { column, color: tint, top: top.filter(seen), bottom: bottom.filter(seen) };
     });
     return { rows, state: { lanes, color } };
   },

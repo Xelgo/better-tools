@@ -1,6 +1,6 @@
 """The history of the Git panel: pages, filters, objects of a commit and the lanes of the graph."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import threading
+from time import monotonic
 import unittest
 from unittest.mock import patch
 
@@ -25,10 +26,11 @@ import git_workspace
 LAYOUT = """
 globalThis.window = globalThis;
 require(process.argv[1]);
+const shown = Number(process.argv[2] || Infinity);
 const results = JSON.parse(require("fs").readFileSync(0, "utf8")).map(pages => {
   let state;
   return pages.map(commits => {
-    const page = gitGraph.layout(commits, state);
+    const page = gitGraph.layout(commits, state, shown);
     state = page.state;
     return page.rows;
   }).flat();
@@ -246,8 +248,10 @@ class HistoryData(Repository):
         merge = git(self.repo, "rev-parse", "HEAD")
         for parent, name in (("", "Ветка"), (main, "Ветка"), (side, "Основная")):
             self.assertEqual([item["name"] for item in self.ask("commit", hash=merge, parent=parent)["objects"]], [name])
-        with self.assertRaises(ValueError):
-            self.ask("commit", hash=merge, parent=merge)
+        root = git(self.repo, "rev-list", "--max-parents=0", "HEAD")
+        for value, parent in ((merge, merge), (root, merge), (root, "--cached")):
+            with self.assertRaisesRegex(ValueError, "родителя"):
+                self.ask("commit", hash=value, parent=parent)
         self.assertEqual(self.ask("pair", hash=merge, parent=main, old="", path="cf/Roles/Ветка.xml"),
                          dict(left="", right="ветка"))
         write(self.root, "Roles/Картинка.bin", "\0")
@@ -255,33 +259,149 @@ class HistoryData(Repository):
             self.ask("pair", hash=self.commit("Картинка"), parent="", old="", path="cf/Roles/Картинка.bin")
 
     def test_cancelled_request_ends_git(self):
-        self.commit("Начало")
-        # Git waits for the end of the input, which a helper never sends.
-        code = "import time; time.sleep(60)"
+        # The helper never reads its input, which is larger than the pipe.
+        for data in (b"", b"x" * 1_000_000):
+            with self.subTest(size=len(data)), self.helper("import time; time.sleep(30)") as started:
+                start = monotonic()
+                with self.assertRaises(git_workspace.Cancelled):
+                    git_workspace.run(self.repo, ["log"], data, gone=lambda: True)
+                self.assertLess(monotonic() - start, 10)
+                self.assertIsNotNone(started[0].poll())
+
+    @contextmanager
+    def helper(self, code):
+        """Another program in place of Git."""
         started = []
         popen = subprocess.Popen
 
         def start(_, **options):
             started.append(popen([sys.executable, "-c", code], **options))
             return started[-1]
-        with patch.object(git_workspace.subprocess, "Popen", start), self.assertRaises(git_workspace.Cancelled):
-            git_workspace.run(self.repo, ["log"], gone=lambda: True)
-        self.assertIsNotNone(started[0].poll())
+        with patch.object(git_workspace.subprocess, "Popen", start):
+            yield started
+
+    def test_input_is_written_whole_while_git_is_slow(self):
+        code = "import sys, time; time.sleep(1); print(len(sys.stdin.buffer.read()))"
+        with self.helper(code), patch.object(git_workspace, "TIMEOUT", 20):
+            self.assertEqual(git_workspace.run(self.repo, ["log"], b"x" * 1_000_000, gone=lambda: False).strip(), "1000000")
+
+    def test_output_is_read_up_to_the_limit(self):
+        code = "import sys\nwhile True: sys.stdout.buffer.write(b'x' * 1000)"
+        with self.helper(code) as started, patch.object(git_workspace, "TIMEOUT", 3):
+            with self.assertRaisesRegex(ValueError, "больше 1 МБ"):
+                git_workspace.run(self.repo, ["log"], limit=1024 * 1024, gone=lambda: False)
+            self.assertIsNotNone(started[0].poll())
 
     def test_reading_takes_no_locks(self):
+        last = self.commit("Начало")
+        with patch.object(git_workspace.subprocess, "Popen", side_effect=subprocess.Popen) as popen:
+            self.log()
+            for op in ("commit", "patch"):
+                self.ask(op, hash=last)
+            self.ask("object", path="Configuration.xml")
+            self.ask("pair", hash=last, path="cf/Configuration.xml")
+        self.assertGreater(popen.call_count, 5)
+        for call in popen.call_args_list:
+            self.assertIn("--no-optional-locks", call.args[0])
+
+    def test_hash_obeys_the_other_filters(self):
+        first = self.commit("Начало", day=1)
+        git(self.repo, "checkout", "-qb", "topic")
+        write(self.root, "Roles/Ветка.xml", "1")
+        side = self.commit("Ветка", day=5)
+        git(self.repo, "checkout", "-q", "main")
+        # The message has the beginning of the hash: this commit is found twice.
+        main = self.commit("Основная " + side[:8], day=9)
+        both = ["Ветка", "Основная " + side[:8]]
+        self.assertEqual(self.subjects(text=side[:8]), both)
+        self.assertEqual(self.subjects(text=side[:8], tips=[main]), both[1:])
+        for wrong in (dict(author="пётр"), dict(since="2026-12-06", until="2026-12-07"), dict(paths=["cf/Catalogs"])):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(self.subjects(text=side, **wrong), [])
+        for right in (dict(author="АННА"), dict(since="2026-12-05", until="2026-12-05"), dict(paths=["cf/Roles"])):
+            with self.subTest(right=right):
+                self.assertEqual(self.subjects(text=side, **right), ["Ветка"])
+        self.assertEqual(self.subjects(text=first, tips=[side]), ["Начало"])
+
+    def test_commit_found_by_hash_is_not_repeated(self):
+        # Every page finds the commit by its message as well.
+        rows = [f"{number}".zfill(40) for number in range(3)]
+        answer = "\0".join("\0".join((value, "", "Анна", "1", "abcd")) for value in rows) + "\0"
+        found = [dict(hash=rows[2], parents=[], author="Анна", time=1, subject="abcd")]
+        with patch.object(git_history.History, "by_hash", return_value=found), \
+                patch.object(git_history, "commit_rows", return_value=git_history.commit_rows(answer)):
+            self.commit("Начало")
+            tips = [git(self.repo, "rev-parse", "HEAD")]
+            for skip, expected in ((0, [rows[2], *rows[:2]]), (200, rows[:2])):
+                page = self.ask("log", tips=tips, text="abcd", skip=skip)
+                self.assertEqual([row["hash"] for row in page["commits"]], expected)
+
+    def test_history_of_an_object_renamed_in_another_branch(self):
+        write(self.root, "Catalogs/Товары.xml", "описание\n" * 20)
+        self.commit("Создан")
+        git(self.repo, "checkout", "-qb", "topic")
+        (self.root / "Catalogs/Товары.xml").rename(self.root / "Catalogs/Номенклатура.xml")
+        renamed = self.commit("Переименован")
+        git(self.repo, "checkout", "-q", "main")
+        item = self.ask("object", path="Catalogs/Номенклатура.xml", **{"from": renamed})
+        self.assertEqual(self.subjects(paths=item["paths"]), ["Переименован", "Создан"])
+        with self.assertRaises(ValueError):
+            self.ask("object", path="Catalogs/Номенклатура.xml", **{"from": "--all"})
+
+    def test_submodule(self):
         self.commit("Начало")
-        index = (self.repo / ".git/index").stat().st_mtime_ns
-        (self.repo / ".git/index.lock").touch()
-        self.assertEqual(self.subjects(), ["Начало"])
-        self.ask("commit", hash=self.ask("refs")["head"])
-        self.assertEqual((self.repo / ".git/index").stat().st_mtime_ns, index)
+        first, second = "1" * 40, "2" * 40
+        commits = []
+        for link in (first, second):
+            git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{link},cf/lib")
+            git(self.repo, "commit", "-qm", "Подмодуль")
+            commits.append(git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(self.ask("pair", hash=commits[1], parent=commits[0], old="cf/lib", path="cf/lib"),
+                         dict(left="Подмодуль, коммит " + first, right="Подмодуль, коммит " + second))
+        with self.assertRaises(ValueError):
+            self.ask("pair", hash=commits[1], path="cf/нет")
+
+    def test_text_in_another_encoding(self):
+        file = self.root / "readme.txt"
+        file.write_bytes("Да".encode("cp1251"))
+        first = self.commit("Начало")
+        file.write_bytes("Ну".encode("cp1251"))
+        second = self.commit("Правка")
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            self.ask("pair", hash=second, parent=first, old="cf/readme.txt", path="cf/readme.txt")
+
+    def test_patch_of_a_commit(self):
+        git(self.repo, "config", "i18n.logOutputEncoding", "windows-1251")
+        first = self.commit("Начало")
+        self.assertIn("+<a/>", self.ask("patch", hash=first, parent="")["text"])
+        git(self.repo, "checkout", "-qb", "topic")
+        write(self.repo, "docs/план.md", "ветка")
+        side = self.commit("Ветка")
+        git(self.repo, "checkout", "-q", "main")
+        write(self.root, "Roles/Основная.xml", "основная")
+        main = self.commit("Основная")
+        git(self.repo, "merge", "-q", "--no-ff", "-m", "Слияние", "topic")
+        merge = git(self.repo, "rev-parse", "HEAD")
+        for parent, added, absent in ((main, "+ветка", "+основная"), (side, "+основная", "+ветка")):
+            text = self.ask("patch", hash=merge, parent=parent)["text"]
+            for part in ("commit " + merge, "Слияние", added):
+                self.assertIn(part, text)
+            self.assertNotIn(absent, text)
+
+    def test_removed_project_is_not_watched(self):
+        self.commit("Начало")
+        self.ask("refs")
+        self.assertTrue(git_history.stamp(self.workspace, "main"))
+        self.workspace.state["projects"] = []
+        self.assertEqual(git_history.stamp(self.workspace, "main"), "")
+        self.assertEqual(self.workspace.git_folders, {})
 
 
 @unittest.skipUnless(shutil.which("node"), "The layout runs in Node.js")
 class GraphLayout(unittest.TestCase):
-    def layout(self, *histories):
+    def layout(self, *histories, shown=""):
         pages = [[[dict(hash=name, parents=parents) for name, parents in page] for page in pages] for pages in histories]
-        result = subprocess.run(["node", "-e", LAYOUT, str(IDE / "web/gitGraph.js")], input=json.dumps(pages),
+        result = subprocess.run(["node", "-e", LAYOUT, str(IDE / "web/gitGraph.js"), str(shown)], input=json.dumps(pages),
                                 capture_output=True, encoding="utf8", check=True)
         return json.loads(result.stdout)
 
@@ -342,6 +462,15 @@ class GraphLayout(unittest.TestCase):
         self.assertEqual(self.layout(*pages), whole)
         for [history], rows in zip(histories, whole):
             self.assertEqual(self.check(history, rows), {})
+
+    def test_lines_outside_of_the_shown_columns(self):
+        # All branches stay open to the last commit.
+        history = [(f"t{i}", ["base"]) for i in range(300)] + [("base", [])]
+        [whole] = self.layout([history])
+        [rows] = self.layout([history], shown=16)
+        visible = lambda lines: [line for line in lines if min(line[:2]) < 16]
+        self.assertEqual(rows, [dict(row, top=visible(row["top"]), bottom=visible(row["bottom"])) for row in whole])
+        self.assertLess(sum(len(row["top"] + row["bottom"]) for row in rows), 10_000)
 
     def test_line_to_a_parent_on_the_next_page(self):
         history = [("m", ["a", "b"]), ("a", ["r"])]
