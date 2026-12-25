@@ -10,22 +10,25 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
+import {
+  editMethod,
+  listModules,
+  listProjects,
+  mainProject,
+  moduleStructure,
+  readModule,
+  searchCode,
+  writeModule,
+} from "./mcpModules.mjs";
 
 const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" });
 const guides = new Map();
-async function project() {
-  const { projects } = await api("workspace");
-  const main = projects.find((p) => p.id === "main" && p.kind === "configuration");
-  if (!main) throw Error("В рабочей области нет основной конфигурации.");
-  return { name: main.label, kind: main.kind, id: main.id };
-}
 function tool(name, description, schema, fn, scoped = true) {
   const inputSchema = z.strictObject(scoped ? { projectName: z.string(), ...schema } : schema);
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
   server.registerTool(name, { description, inputSchema }, async (args, context) => {
     try {
-      if (scoped && (await project()).name !== args.projectName)
-        throw Error("Проверьте projectName в list_projects.");
+      if (scoped) await mainProject(api, args.projectName);
       const { imageContent = [], ...data } = await fn(args, context);
       return {
         content: [{ type: "text", text: JSON.stringify(data) }, ...imageContent],
@@ -171,29 +174,9 @@ async function change(
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
 tool(
   "list_projects",
-  "Конфигурации и привязанные базы для update_database. Редактирование метаданных доступно в main.",
+  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, метаданные и формы - только в id=main.",
   {},
-  async () => {
-    const { projects, apps, defaults } = await api("workspace");
-    return {
-      projects: projects
-        .filter((p) => p.kind === "configuration")
-        .sort((a, b) => Number(b.id === "main") - Number(a.id === "main"))
-        .map(({ id, label, kind }) => ({
-          id,
-          name: label,
-          kind,
-          applications: apps
-            .filter((app) => app.owner === id)
-            .map((app) => ({
-              id: app.id,
-              name: app.base.name,
-              default: defaults[id] === app.id,
-              updates: app.updates.map((key) => projects.find((p) => p.id === key)?.label),
-            })),
-        })),
-    };
-  },
+  () => listProjects(api),
   false,
 );
 
@@ -213,7 +196,7 @@ tool(
   "Состояние Better Tools и доступные платформы.",
   {},
   async () => ({
-    project: await project(),
+    project: await mainProject(api),
     versions: (await api("workspace")).versions,
     tools: [...guides.keys()],
   }),
@@ -461,67 +444,47 @@ tool(
   ({ version }) => api("validate", "Configuration.xml", { version }),
 );
 
-const modulePath = z.string().regex(/^(?:[\p{L}\p{N}_]+\/)*[\p{L}\p{N}_]+\.bsl$/u);
-async function moduleDocument(path) {
-  if (!(await api("modules")).includes(path)) {
-    const doc = await api("document", path);
-    if (!doc.missing || !doc.support) throw Error("Модуль недоступен");
-    return doc;
-  }
-  return api("document", path);
-}
+// The folder of an external object is named after its file. The reader keeps the path inside the project.
+const modulePath = z.string().regex(/^[^@\/\\:\p{Cc}][^\\:\p{Cc}]*\.bsl$/iu);
+const moduleAddress = { projectName: z.string(), modulePath };
 tool(
   "list_modules",
-  "Доступные модули BSL, пути относительно выгрузки.",
+  "Доступные модули BSL, пути относительно выгрузки. Инструменты модулей принимают в projectName любое имя из list_projects, в ответе project - вид проекта.",
   {
+    projectName: z.string(),
     nameFilter: z.string().default(""),
     ...page,
   },
-  async (args) =>
-    slice(
-      (await api("modules")).filter((p) => p.toLowerCase().includes(args.nameFilter.toLowerCase())),
-      args,
-    ),
+  (args) => listModules(api, args),
+  false,
 );
 tool(
   "read_module_source",
   "Текст модуля и версия файла, строки с единицы.",
   {
-    modulePath,
+    ...moduleAddress,
     startLine: z.int().positive().default(1),
     endLine: z.int().positive().optional(),
   },
-  async ({ modulePath, startLine, endLine }) => {
-    const { text, revision } = await moduleDocument(modulePath);
-    return {
-      modulePath,
-      revision,
-      source: text
-        .split(/\r?\n/)
-        .slice(startLine - 1, endLine)
-        .join("\n"),
-    };
-  },
+  (args) => readModule(api, args),
+  false,
 );
 tool(
   "write_module_source",
   "Записать текст модуля объекта, включая пустой модуль. Сначала получите его revision через read_module_source. После записи вызовите check_module.",
   {
-    modulePath,
+    ...moduleAddress,
     source: z.string(),
     revision: z.string().min(1),
   },
-  async ({ modulePath, source, revision }) => {
-    await moduleDocument(modulePath);
-    const saved = await api("save", modulePath, { revision, text: source });
-    return { modulePath, revision: saved.revision };
-  },
+  (args) => writeModule(api, args),
+  false,
 );
 tool(
   "edit_module_method",
   "Заменить, добавить или удалить один метод модуля по revision из read_module_source. source — один метод целиком, с директивами и именем name. Комментарий над методом при замене остаётся, если в source нет своего, при удалении удаляется. add ставит метод после метода after, в конец области region или после последнего метода. В ответе строки метода, для delete — удалённые. После записи вызовите check_module.",
   {
-    modulePath,
+    ...moduleAddress,
     revision: z.string().min(1),
     action: z.enum(["replace", "add", "delete"]),
     name: z.string().min(1),
@@ -529,16 +492,12 @@ tool(
     after: z.string().min(1).optional(),
     region: z.string().min(1).optional(),
   },
-  async ({ modulePath, revision, action, name, source, after, region }) => {
-    await moduleDocument(modulePath);
-    const method = { action, name, source, after, region };
-    const saved = await api("save", modulePath, { revision, method });
-    return { modulePath, revision: saved.revision, ...saved.method };
-  },
+  (args) => editMethod(api, args),
+  false,
 );
 tool(
   "check_module",
-  "Ошибки и предупреждения BSL Analyzer в сохранённом модуле без загрузки в 1С: строка, колонка, код правила. includeAll добавляет info и hint, их число в hidden. Проверка выполнена только при state=checked, иначе следуйте message. Читайте до nextOffset=null. Для расширения укажите его имя в projectName.",
+  "Ошибки и предупреждения BSL Analyzer в сохранённом модуле без загрузки в 1С: строка, колонка, код правила. includeAll добавляет info и hint, их число в hidden. Проверка выполнена только при state=checked, иначе следуйте message. В platform версия и источник сведений о платформе: installed или builtin, null, если источник неизвестен. Читайте до nextOffset=null. Для расширения укажите его имя в projectName.",
   {
     projectName: z.string(),
     modulePath,
@@ -608,29 +567,21 @@ tool(
 tool(
   "get_module_structure",
   "Заголовки процедур и функций BSL по строкам.",
-  { modulePath },
-  async ({ modulePath }) => {
-    const { text } = await moduleDocument(modulePath);
-    const methods = [];
-    text.split(/\r?\n/).forEach((line, i) => {
-      const m =
-        /^\s*(?:(?:Асинх|Async)\s+)?(Процедура|Функция|Procedure|Function)\s+([\p{L}\p{N}_]+)\s*\(/iu.exec(
-          line,
-        );
-      if (m) methods.push({ name: m[2], kind: m[1], line: i + 1 });
-    });
-    return { methods };
-  },
+  moduleAddress,
+  (args) => moduleStructure(api, args),
+  false,
 );
 tool(
   "search_in_code",
-  "Литеральный поиск в доступных модулях BSL.",
+  "Литеральный поиск в доступных модулях BSL одного проекта.",
   {
+    projectName: z.string(),
     query: z.string().min(1),
     caseSensitive: z.boolean().default(false),
     limit: page.limit,
   },
-  (args) => api("search", "Configuration.xml", args),
+  (args) => searchCode(api, args),
+  false,
 );
 tool(
   "find_usages",

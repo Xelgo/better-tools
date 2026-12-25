@@ -17,8 +17,13 @@ const MESSAGES = {
 export async function findProject(api, projectName) {
   const { projects } = await api("workspace");
   const named = projects.filter((p) => p.label === projectName);
-  const owner = named.find((p) => p.id === "main") ?? named[0];
-  if (!owner || (owner.id !== "main" && named.length > 1))
+  const main = named.find((p) => p.id === "main" && p.kind === "configuration");
+  const owner = main ?? named[0];
+  if (named.length > 1 && !main)
+    throw Error(
+      `Название "${projectName}" есть у нескольких проектов. Уточните у пользователя, какой нужен, и попросите переименовать его в IDE: "Настроить проект…", поле "Название".`,
+    );
+  if (!owner)
     throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
   return owner;
 }
@@ -61,6 +66,10 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
     modulePath,
     project: owner.kind,
     state: "checked",
+    ...(reply.platform?.source === "builtin" && {
+      message: `Справка установленной платформы 1С недоступна, использованы встроенные сведения анализатора о ${reply.platform.version}.`,
+    }),
+    platform: reply.platform,
     revision: reply.revision,
     total: shown.length,
     hidden: rows.length - shown.length,

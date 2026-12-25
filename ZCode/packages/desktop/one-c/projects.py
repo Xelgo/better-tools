@@ -307,6 +307,12 @@ class Workspace:
                     dump.base_dump = None
             return self.dumps[key], address, scope
 
+    def nested(self, dump):
+        """Folders of other connected projects inside this one: for MCP their modules belong only to them."""
+        roots = (Path(p["path"]).with_suffix("") if p["kind"] == "external" else Path(p["path"])
+                 for p in self.state["projects"])
+        return {str(root) for root in roots if root != dump.source_root and root.is_relative_to(dump.source_root)}
+
     def default_application(self, owner, state=None):
         state = state or self.state
         default = state["defaults"].get(owner)
@@ -472,8 +478,11 @@ class Workspace:
                     except (OSError, ValueError, ET.ParseError):
                         # An offline dependency must not prevent analysis of the remaining roots.
                         continue
+                owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]), {})
                 self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies),
-                                                       install=self.analyzer, events=self.events)
+                                                       install=self.analyzer, events=self.events,
+                                                       configuration=project["kind"] == "configuration",
+                                                       platform_version=project.get("version") or owner.get("version", ""))
             return self.languages[dump]
 
     def release_indexer(self, dump):

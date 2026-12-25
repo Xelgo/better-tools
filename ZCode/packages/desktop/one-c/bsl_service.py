@@ -2,13 +2,15 @@
 from concurrent.futures import Future
 from hashlib import sha256
 from pathlib import Path
+import filecmp
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import runtime, in_workspace, temporary_directory, process_env, workspace_service_dirs
+from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
 from reader_core import core
 import threading
 import tomllib
@@ -17,10 +19,26 @@ import weakref
 from contextlib import suppress
 
 EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
+# The files that the analyzer reads itself, the first one found wins.
+SETTINGS = ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.json")
+# Report undeclared names in projects without their own settings (#38).
+UNRESOLVED_NAME = True
+# What the pinned release knows without the help of an installed platform.
+BUILTIN_PLATFORM = "8.3.27.2214"
 
 
 def command(executable):
     return [str(executable), "lsp", "--mode", "stdio"]
+
+
+def help_cache():
+    # bslHost.ts gives the analyzer the same folder.
+    temp = temp_parent()
+    return temp and checked(temp.with_name("platform-help"))
+
+
+def same_volume(first, second):
+    return first.drive.lower() == second.drive.lower()
 
 
 def analyzer_environment():
@@ -30,6 +48,8 @@ def analyzer_environment():
     env.setdefault('BSL_VFS_READERS', '2')
     env.setdefault('BSL_LSP_WORKERS', workers)
     env.setdefault('RAYON_NUM_THREADS', workers)
+    if cache := help_cache():
+        env['BSL_PLATFORM_HELP_CACHE_DIR'] = str(cache)
     return env
 
 
@@ -52,14 +72,14 @@ def _candidates(root, locked, forms):
                     yield entry.path
 
 
-def project_files(dump, *, include_form_slots=False):
+def project_files(dump, *, include_form_slots=False, skip=()):
     support = dump.support
     if support.locked or support.error:
         return
     root = dump.source_root
     if not root.is_dir() or root.resolve() != root:
         return
-    locked = support.locked_folders(root)
+    locked = support.locked_folders(root) | set(skip)
     for candidate in _candidates(root, locked, include_form_slots and not dump.external):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
@@ -77,11 +97,11 @@ def project_files(dump, *, include_form_slots=False):
             yield rel
 
 
-def search_code(dump, query, case_sensitive, limit):
+def search_code(dump, query, case_sensitive, limit, skip=()):
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
     matches = []
-    for rel in sorted(project_files(dump)):
+    for rel in sorted(project_files(dump, skip=skip)):
         source = dump.path(rel).read_text("utf-8-sig")
         if core:
             lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
@@ -95,7 +115,8 @@ def search_code(dump, query, case_sensitive, limit):
 
 
 class LanguageServer:
-    def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None):
+    def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None,
+                 configuration=False, platform_version=""):
         self.install = install or AnalyzerInstall(runtime(dump.root), analyzer_host is not None)
         self.events = events
         self.reason = ""
@@ -105,6 +126,10 @@ class LanguageServer:
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
         self.base_dump = dependencies[0].base_dump if dependencies else getattr(dump, "base_dump", None)
+        self.configuration = configuration
+        # The analyzer would read a short version such as 8.3 as 8.3.0.
+        self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
+        self.platform = None
         self.external_root = None
         self.analysis_dir = None
         self.loaded = threading.Event()
@@ -157,13 +182,18 @@ class LanguageServer:
         target.mkdir()
         descriptor = self.dump.path(self.dump.external)
         shutil.copyfile(descriptor, target / descriptor.name)
+        self.external_root = target
+        self._refresh_external()
+        return target
+
+    def _refresh_external(self):
+        """Saved modules and forms reach the copy that the analyzer reads."""
         for candidate in _candidates(self.dump.source_root, set(), True):
             rel = Path(candidate).relative_to(self.dump.root)
-            destination = target / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self.dump.path(rel.as_posix()), destination)
-        self.external_root = target
-        return target
+            source, destination = self.dump.path(rel.as_posix()), self.external_root / rel
+            if not destination.is_file() or not filecmp.cmp(source, destination):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
 
     @staticmethod
     def _configuration_snapshot(source, target):
@@ -176,6 +206,24 @@ class LanguageServer:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source / rel, destination)
         return target
+
+    def _own_settings(self):
+        return next((f for name in SETTINGS if (f := self.dump.source_root / name).is_file()), None)
+
+    def _platform_data(self):
+        """Whose platform data the analyzer has read at its start, None if that is not known."""
+        own, cache = self._own_settings(), help_cache()
+        if (not cache or self.version != VERSION or os.environ.get("BSL_PLATFORM_HELP_CORPUS")
+                or own and re.search("platform_?help|extends", own.read_text("utf-8", "replace"), re.I)):
+            return None
+        # By default the analyzer uses this copy of the installed help or, without one, its own data.
+        slot = cache / "auto"
+        try:
+            package = slot / (slot / "current").read_text("utf-8").strip()
+            version = json.loads((package / "manifest.json").read_bytes()).get("platform_version")
+            return dict(version=version, source="installed")
+        except (OSError, ValueError):
+            return dict(version=BUILTIN_PLATFORM, source="builtin")
 
     def _analysis_root(self):
         folder = self.dump.source_root
@@ -192,8 +240,19 @@ class LanguageServer:
             if path.is_relative_to(base) or path.is_relative_to(folder)
             or any(path.is_relative_to(d.source_root) for d in self.dependencies)
         ]
-        if self.base_dump is None and not excluded:
+        # Without a main configuration the analyzer needs the folder of an extension itself as its root.
+        # An external object then gets only the version: the names of its configuration are not visible.
+        known = self.configuration or self.base_dump is not None
+        tuned = not self._own_settings() and (
+            known and UNRESOLVED_NAME or (known or self.dump.external) and self.platform_version)
+        # The analyzer skips these folders itself only in its own root. Settings cannot exclude another volume.
+        skipped = [folder / name for name in (".git", "build", ".vscode")] if self.configuration else []
+        temp = temp_parent()
+        if temp and not same_volume(folder, temp) and any(path.exists() for path in skipped):
+            tuned = False
+        if self.base_dump is None and not excluded and not tuned:
             return folder
+        alone = tuned and not known
 
         self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
         root = Path(self.analysis_dir.name).resolve()
@@ -209,11 +268,18 @@ class LanguageServer:
         if self.dump.external and self.dependencies:
             base = analysis_path(base, "base")
             excluded = []
+        elif alone:
+            excluded = []
 
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
-        settings += f"[source]\nroot = {quoted(base)}\n"
-        if self.base_dump is not None:
+        if tuned:
+            if self.platform_version:
+                settings += f'min_platform_version = "{self.platform_version}"\n'
+            if same_volume(folder, root):
+                excluded += skipped
+        settings += "[source]\n" if alone else f"[source]\nroot = {quoted(base)}\n"
+        if self.base_dump is not None or alone:
             # Never import another project's own edges. Each process receives
             # only the roots explicitly selected by its consumer.
             names = [f"dependency{i}" for i in range(len(self.dependencies))]
@@ -243,6 +309,8 @@ class LanguageServer:
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
             settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
+        if tuned and known:
+            settings += f"[diagnostics.parameters]\nUnresolvedName = {str(UNRESOLVED_NAME).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
         return root
 
@@ -281,6 +349,7 @@ class LanguageServer:
                 workspaceFolders=[dict(uri=uri, name=folder.name)],
                 clientInfo=dict(name='better tools',version='1'), capabilities=capabilities), 180)
             self.version = (reply.get('serverInfo') or {}).get('version', '')
+            self.platform = self._platform_data()
             self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
             self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
             self._send(method='initialized',params={})
@@ -474,6 +543,7 @@ class LanguageServer:
         return (d.get('code'), start['line'], start['character'], end['line'], end['character'])
 
     def _diagnose(self, uri, rel, text):
+        from module_rules import check
         from module_slots import filter_diagnostics
         if self.pull:
             report = self._request('textDocument/diagnostic', dict(textDocument=dict(uri=uri)), 60)
@@ -486,8 +556,9 @@ class LanguageServer:
         # Do not send related document URIs or code actions to the renderer.
         items = filter_diagnostics(rel, text, items, self.dump)
         fixes = self._fixable(uri, items)
+        # The analyzer has no quick fixes for our own rules.
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
-                                quickFix=self._key(d) in fixes) for d in items])
+                                quickFix=self._key(d) in fixes) for d in items + check(text)])
 
     def _check_file(self, uri, rel, path, saved=False):
         """Report on the file. A tab with the same text is checked in place for MCP, a draft is never touched."""
@@ -507,7 +578,8 @@ class LanguageServer:
             self.versions[uri] = version, None
         self._sync(uri, text)
         try:
-            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest())
+            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(),
+                        platform=self.platform)
         finally:
             if not version:
                 self._close_document(uri)
@@ -531,6 +603,8 @@ class LanguageServer:
             missing(self.dump,body['path'])
         document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
         uri = document.as_uri()
+        if self.external_root and action in ('close','checkFile'):
+            self._refresh_external()
         if action in ('diagnostic','checkFile') and not self.dump.permission(path.relative_to(self.dump.root))[0]:
             return dict(skipped=True,items=[])
         # Serialize the open/change/request/close sequence per file. A project

@@ -683,7 +683,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/metadata':
             return creation.catalog(dump)
         if path=='/api/modules':
-            return sorted(project_files(dump, include_form_slots=True))
+            return sorted(project_files(dump, include_form_slots=True, skip=self.server.workspace.nested(dump)))
         if path=='/api/subscription-modules':
             return subscriptions.modules(dump, rel)
         if path=='/api/job-modules':
@@ -825,12 +825,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(qualify(payload, scope))
                 return
             if self.path=='/api/search':
-                dump, _, _ = workspace.resolve('Configuration.xml')
+                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 query = body.get("query")
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
                     raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
-                self.reply(search_code(dump, query, body.get("caseSensitive"), limit))
+                self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
@@ -848,6 +848,8 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("action") in ("install", "retry"):
                         self.reply(workspace.retry_analyzer(body["action"] == "install"))
                         return
+                    if body.get("saved") and any(dump.path(body["path"]).is_relative_to(p) for p in workspace.nested(dump)):
+                        raise ValueError("Модуль относится к другому проекту. Укажите в projectName его имя из list_projects.")
                     refresh = body.get("action") == "status" and body.get("refresh") is True
                     language=workspace.language(dump, refresh=refresh)
                     if body.get('action')!='close':

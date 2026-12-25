@@ -7,11 +7,15 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import unittest
+from base64 import b64decode
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 BASE = Path(__file__).resolve().parents[2]
 IDE = BASE / "ZCode/packages/desktop/one-c"
@@ -20,6 +24,7 @@ sys.path.insert(0, str(IDE))
 import app
 import bsl_service
 import check_forms
+from projects import prefix
 from storage import root_key
 
 FAKE = Path(__file__).with_name("fake_analyzer.py")
@@ -31,6 +36,12 @@ const answers = [];
 for (const args of JSON.parse(process.argv[4]))
   answers.push(await (args.fqn ? checkObject(api, args) : checkModule(api, { ...defaults, ...args })).catch((error) => ({ error: error.message })));
 console.log(JSON.stringify(answers));"""
+# The real host of Electron starts Node.js instead of the analyzer: the file "lsp" of the current folder.
+HOST = """const { createBslHost } = await import(process.argv[1]);
+const [folder, temp] = process.argv.slice(2);
+const output = { on() {}, write(line) { process.stdout.write(line); return true; } };
+createBslHost(output, folder, temp).receive(
+  "1 start " + Buffer.from(JSON.stringify(["override", process.execPath])).toString("base64"));"""
 
 
 @unittest.skipUnless(shutil.which("node"), "The MCP adapter needs Node.js")
@@ -132,6 +143,23 @@ class McpCheck(unittest.TestCase):
         self.assertEqual((self.root / self.module).read_bytes(), raw)
         self.write("Чисто")
         self.assertEqual(self.codes(self.check()), [])
+
+    def test_own_rules(self):
+        """The editor and MCP show them next to the report of the analyzer, also if the module is broken."""
+        self.serve()
+        text = ('Процедура А()\nЗапрос = Новый Запрос("ВЫБРАТЬ &Б");\nЗапрос.Выполнить();\n'
+                "КонецПроцедуры // ВНИМАНИЕ")
+        self.write(text)
+        reply = self.check()
+        self.assertEqual(self.codes(reply), ["QueryParameterNotSet", "ВНИМАНИЕ"])
+        self.assertEqual([reply["diagnostics"][0][k] for k in ("line", "column", "severity")], [2, 32, "warning"])
+        self.assertEqual(self.draft(text), ["ВНИМАНИЕ", "QueryParameterNotSet"])
+        self.assertEqual(self.draft(text + "\nПроцедура"), ["ВНИМАНИЕ"])
+        self.write("Процедура А()\n\tЖдать Б();\nКонецПроцедуры")
+        self.language.assist(dict(action="close", path=self.module))
+        reply = self.check()
+        self.assertEqual([[d[k] for k in ("code", "line", "column", "severity")] for d in reply["diagnostics"]],
+                         [["AwaitOutsideAsync", 2, 2, "error"]])
 
     def test_draft_is_kept(self):
         self.serve()
@@ -266,6 +294,173 @@ class McpCheck(unittest.TestCase):
         before = {p for p in self.root.rglob("*") if ".metadata" not in p.parts}
         self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
         self.assertEqual({p for p in self.root.rglob("*") if ".metadata" not in p.parts}, before)
+
+    def start(self, version="", project=0, module=None):
+        """Check the module in a new analyzer. Return its folder and the settings written for it, if any."""
+        projects = self.ws.state["projects"]
+        projects[0]["version"] = version
+        module = module or self.module
+        dump = self.ws.resolve(prefix(projects[project]["id"]) + module)[0]
+        self.ws.release_indexer(dump)
+        self.reply = self.check(projectName=projects[project]["label"], modulePath=module)
+        self.assertEqual(self.codes(self.reply), ["ОШИБКА"])
+        uri = [row["root"] for row in self.log() if row["method"] == "initialize"][-1]
+        root = Path(url2pathname(urlsplit(uri).path))
+        if root == dump.root:
+            return root, None
+        self.assertTrue(root.is_relative_to(self.ws.runtime / "tmp"), root)
+        return root, tomllib.loads((root / "bsl-analyzer.toml").read_text("utf-8"))
+
+    def test_settings_of_a_configuration(self):
+        self.serve()
+        self.write("ОШИБКА")
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        # A short version would give false reports, so the analyzer does not get it.
+        for version in ("", "8.3"):
+            settings = self.start(version)[1]
+            self.assertNotIn("min_platform_version", settings)
+            self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
+        for version in ("8.3.27.1786", "8.3.17"):
+            root, settings = self.start(version)
+            self.assertEqual(settings["min_platform_version"], version)
+            self.assertEqual(settings["source"]["root"], self.root.as_posix())
+            self.assertEqual({(root / path).resolve() for path in settings["source"]["exclude"]},
+                             {self.root / name for name in (".git", "build", ".vscode")})
+            self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
+        self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
+
+    def test_own_settings_stay_in_force(self):
+        self.serve()
+        self.write("ОШИБКА")
+        for name in ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.json"):
+            with self.subTest(name=name):
+                file = self.root / name
+                file.write_text("{}" if name.endswith("json") else "")
+                self.assertEqual(self.start("8.3.27.1786"), (self.root, None))
+                self.assertEqual(self.reply["platform"]["source"], "builtin")
+                file.write_text('{"platformHelp": {}}' if name.endswith("json") else "[platform_help]")
+                self.start("8.3.27.1786")
+                self.assertIsNone(self.reply["platform"])
+                self.assertNotIn("message", self.reply)
+                file.unlink()
+
+    def test_settings_of_an_extension(self):
+        self.serve()
+        extension = self.folder / "Расширение"
+        module = "CommonModules/Общий/Ext/Module.bsl"
+        check_forms.write(extension, "Configuration.xml", check_forms.descriptor(
+            "Configuration", "Расширение", "<CommonModule>Общий</CommonModule>",
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        check_forms.write(extension, "CommonModules/Общий.xml", check_forms.descriptor("CommonModule", "Общий"))
+        check_forms.write(extension, module, "ОШИБКА")
+        self.attach("extension", extension, owner=self.ws.state["projects"][0]["id"])
+        # The version of the main configuration counts for its extension.
+        settings = self.start("8.3.27.1786", 1, module)[1]
+        self.assertEqual(settings["min_platform_version"], "8.3.27.1786")
+        self.assertEqual(settings["source"]["root"], self.root.as_posix())
+        self.assertNotIn("exclude", settings["source"])
+        (extension / "bsl-analyzer.toml").write_text("")
+        settings = self.start("8.3.27.1786", 1, module)[1]
+        self.assertFalse({"min_platform_version", "diagnostics"} & set(settings))
+
+    def test_settings_of_an_external_object(self):
+        """Without visible extensions the analyzer does not see the configuration, so names are not checked."""
+        self.serve()
+        reports = self.folder / "Отчёты"
+        module, form = "Продажи 1.2/Ext/ObjectModule.bsl", "Продажи 1.2/Forms/Форма/Ext/Form/Module.bsl"
+        check_forms.write(reports, "Продажи 1.2.xml", check_forms.descriptor("ExternalReport", "Продажи"))
+        check_forms.write(reports, module, "ОШИБКА")
+        check_forms.write(reports, form, "ОШИБКА")
+        self.attach("external", reports / "Продажи 1.2.xml", owner=self.ws.state["projects"][0]["id"])
+        root, settings = self.start("8.3.17", 1, module)
+        self.assertEqual(settings["min_platform_version"], "8.3.17")
+        self.assertNotIn("diagnostics", settings)
+        self.assertEqual(settings["source"], dict(
+            extensions=[], externals=[dict(name="external", path=(root / "external").as_posix())]))
+        self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "ОШИБКА")
+        # A saved change of another module reaches the copy too.
+        check_forms.write(reports, form, "Чисто")
+        self.check(projectName="Продажи 1.2", modulePath=module)
+        self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "Чисто")
+        (reports / "Продажи 1.2/bsl-analyzer.toml").write_text("")
+        self.ws.release_indexer(self.ws.resolve(prefix(self.ws.state["projects"][1]["id"]) + module)[0])
+        self.check(projectName="Продажи 1.2", modulePath=module)
+        uri = [row["root"] for row in self.log() if row["method"] == "initialize"][-1]
+        self.assertEqual(Path(url2pathname(urlsplit(uri).path)), reports / "Продажи 1.2")
+
+    def test_sources_on_another_volume(self):
+        """Settings in the workspace cannot exclude the folders that the analyzer skips in its own root."""
+        self.serve()
+        self.write("ОШИБКА")
+        with patch.object(bsl_service, "same_volume", return_value=False):
+            settings = self.start("8.3.17")[1]
+            self.assertEqual(settings["min_platform_version"], "8.3.17")
+            self.assertNotIn("exclude", settings["source"])
+            (self.root / "build").mkdir()
+            self.assertEqual(self.start("8.3.17"), (self.root, None))
+
+    def test_module_of_a_nested_project(self):
+        self.serve()
+        module = "Обмен/Ext/ObjectModule.bsl"
+        check_forms.write(self.root, "Обработки/Обмен.xml", check_forms.descriptor("ExternalDataProcessor", "Обмен"))
+        check_forms.write(self.root, "Обработки/" + module, "ОШИБКА")
+        self.attach("external", self.root / "Обработки/Обмен.xml", owner=self.ws.state["projects"][0]["id"])
+        outer, own = self.ask(dict(modulePath="Обработки/" + module), dict(projectName="Обмен", modulePath=module))
+        self.assertIn("другому проекту", outer["error"])
+        self.assertEqual(self.codes(own), ["ОШИБКА"])
+
+    def test_settings_of_a_direct_opening(self):
+        self.serve(self.root)
+        self.write("ОШИБКА")
+        root, settings = self.start("8.3.27.1786")
+        self.assertEqual(settings["min_platform_version"], "8.3.27.1786")
+        self.assertIn(self.ws.runtime, {(root / path).resolve() for path in settings["source"]["exclude"]})
+        self.assertNotIn("min_platform_version", self.start()[1])
+
+    def test_platform_data(self):
+        self.serve()
+        self.write("ОШИБКА")
+        self.start()
+        self.assertEqual(self.reply["platform"], dict(version="8.3.27.2214", source="builtin"))
+        self.assertIn("8.3.27.2214", self.reply["message"])
+        cache = self.ws.runtime / "platform-help"
+        self.assertEqual([row["help"] for row in self.log() if row["method"] == "initialize"], [str(cache)])
+        # The analyzer leaves this after it has read the help of an installed platform.
+        package = cache / "auto" / ("a" * 64)
+        package.mkdir(parents=True)
+        (package / "manifest.json").write_text('{"platform_version": "8.5.1.100"}')
+        (cache / "auto/current").write_text(package.name)
+        self.start()
+        self.assertEqual(self.reply["platform"], dict(version="8.5.1.100", source="installed"))
+        self.assertNotIn("message", self.reply)
+        with patch.dict(os.environ, BSL_PLATFORM_HELP_CORPUS="other"):
+            self.start()
+        self.assertIsNone(self.reply["platform"])
+        # Nothing is known about the data of another release.
+        with patch.object(bsl_service, "VERSION", "0.5.0"):
+            self.start()
+        self.assertIsNone(self.reply["platform"])
+
+    def test_help_cache_is_not_a_link(self):
+        self.serve()
+        self.write("ОШИБКА")
+        outside = self.folder / "outside"
+        outside.mkdir()
+        try:
+            (self.ws.runtime / "platform-help").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("Links need a privilege on Windows")
+        self.refused(self.check(), "failed")
+
+    def test_electron_uses_the_same_help_cache(self):
+        self.serve()
+        (self.folder / "lsp").write_text("process.stdout.write(process.env.BSL_PLATFORM_HELP_CACHE_DIR)")
+        host = BASE / "ZCode/packages/desktop/src/main/oneC/bslHost.ts"
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", HOST, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp")],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
+        data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
+        self.assertEqual(b64decode("".join(data)).decode(), str(self.ws.runtime / "platform-help"), result.stderr)
 
 
 if __name__ == "__main__":
