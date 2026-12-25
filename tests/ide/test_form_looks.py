@@ -839,6 +839,7 @@ class Taxi(unittest.TestCase):
 class Interface85(unittest.TestCase):
     def test_auto(self):
         sys.path.insert(0, str(WEB.parent))
+        from extension_borrow import form_stamp
         from metadata import Dump
 
         with TemporaryDirectory() as temp:
@@ -879,6 +880,11 @@ class Interface85(unittest.TestCase):
             for mode in ("Version8_2", "Version8_2EnableTaxi"):
                 self.assertEqual(look(mode), "legacy")
             self.assertEqual(look("Version8_5", dump=extension), "dark")
+            # Without a native watcher the open forms are updated by their stamps.
+            before = form_stamp(main, rel), form_stamp(extension, rel)
+            write(root, "Configuration.xml", descriptor("Configuration", "Другая"))
+            self.assertNotEqual(form_stamp(main, rel), before[0])
+            self.assertNotEqual(form_stamp(extension, rel), before[1])
             self.assertEqual(Dump(root, external="Документ.xml").preview_interface(rel), "taxi")
             self.assertEqual(main.form(rel, b"<Form><ScaleVariant>Compact</ScaleVariant></Form>")["ScaleVariant"], "Compact")
 
@@ -1023,9 +1029,13 @@ class Interface85(unittest.TestCase):
                 page.locator(".paper .input").first.click()
                 selected = page.evaluate("active.ref")
                 choice.focus()
+                # The first letter of a value works in a closed list on every system, End does not on macOS.
                 with page.expect_response("**/api/form-look") as saved:
-                    choice.press("End")
+                    choice.press("8")
                 self.assertTrue(saved.value.ok)
+                expect(page.locator(".paper")).to_have_attribute("data-look", "light")
+                with page.expect_response("**/api/form-look"):
+                    choice.select_option("dark")
                 expect(page.locator(".paper")).to_have_attribute("data-look", "dark")
                 self.assertEqual(page.evaluate("[active.ref, active.history.length, !!active.dirty]"), [selected, 0, False])
                 expect(page.locator(".controlSelected")).to_have_attribute("data-control", selected)
