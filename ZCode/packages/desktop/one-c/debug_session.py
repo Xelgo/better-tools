@@ -3,7 +3,7 @@
 from contextlib import ExitStack
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
-from time import time
+from time import monotonic, sleep, time
 from uuid import uuid4
 
 from debug_http import DebugHTTP, decode, values
@@ -457,10 +457,35 @@ class DebugSession:
             return not self.done.is_set()
 
     def detach(self):
-        try:
-            self.http.send("detachDebugUI")
-        except ValueError:
-            pass
+        """1C does not go on by itself from a stop, and the local debug server ends right after this."""
+        self.http.deadline = monotonic() + 3
+        for action in (
+            # First of all nothing may stop 1C again.
+            lambda: self.http.breakpoints({}),
+            lambda: self.http.errors(False, []),
+            self.release,
+            lambda: self.http.send("detachDebugUI"),
+        ):
+            try:
+                action()
+            except ValueError:
+                pass
+
+    def release(self):
+        """Continue all stopped targets. The second look finds those that were just stopping.
+        The pause also gives 1C the time to take the command from the server."""
+        halted, quiet = set(self.stops), 0
+        for _ in range(5):
+            for uid in halted:
+                try:
+                    self.http.step(uid, "Continue")
+                except ValueError:
+                    pass  # The target may have ended.
+            sleep(0.1)
+            halted = self.http.halted()
+            quiet = 0 if halted else quiet + 1
+            if quiet == 2:
+                return
 
     def close(self):
         with self.lock:

@@ -3,6 +3,7 @@
 import base64
 import xml.etree.ElementTree as ET
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -82,6 +83,7 @@ class DebugHTTP:
         self.address = address
         self.alias = alias
         self.uid = str(uuid4())
+        self.deadline = None  # The time by which the end of the session has to be over.
         endpoint = urlsplit(address)
         self.connection = HTTPSConnection if endpoint.scheme == "https" else HTTPConnection
         self.host, self.port = endpoint.hostname, endpoint.port
@@ -100,7 +102,10 @@ class DebugHTTP:
         ping = command == "pingDebugUIParams"
         path = "/e1crdbg/rdbg?cmd=" + command + ("&dbgui=" + self.uid if ping else "")
         data = ET.tostring(self.request() if node is None else node, encoding="utf-8")
-        client = self.connection(self.host, self.port, timeout=15 if ping else 8)
+        timeout = 15 if ping else 8
+        if self.deadline is not None:
+            timeout = min(timeout, max(0.1, self.deadline - monotonic()))
+        client = self.connection(self.host, self.port, timeout=timeout)
         try:
             client.request(
                 "POST", path, data, {"Content-Type": "application/xml; charset=utf-8", "User-Agent": "1CV8"}
@@ -205,6 +210,11 @@ class DebugHTTP:
         add(node, "action", action)
         add(node, "simple", False)
         self.send("step", node)
+
+    def halted(self):
+        """The targets that wait for a command of the debugger."""
+        rows = self.send("getDbgAllTargetStates").findall("item")
+        return {row.findtext("targetID/id") for row in rows if row.findtext("state") in ("StopOnNextLine", "Evaluating")}
 
     def evaluate(self, target, frame, expression, path, ticket, view, offset):
         node = self.request()

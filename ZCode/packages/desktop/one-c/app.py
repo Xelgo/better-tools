@@ -996,6 +996,15 @@ class WorkspaceServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
+def stop_processes(workspace):
+    """The debugger goes first: a stopped 1C can continue only while its debug server is alive."""
+    try:
+        if workspace.platform.debug_session:
+            workspace.platform.debug_session.close()
+    finally:
+        reader_processes.stop_batches()
+
+
 def run(root,port=None,stdio_parent=False,electron_bsl=False):
     dump=Dump(root)
     enabled = True
@@ -1028,7 +1037,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
                         sys.stdin.buffer.read(1)
                 finally:
                     try:
-                        reader_processes.stop_batches()
+                        stop_processes(server.workspace)
                     finally:
                         server.shutdown()
             threading.Thread(target=watch_parent, daemon=True).start()
@@ -1037,7 +1046,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
             server.serve_forever()
         finally:
             try:
-                reader_processes.stop_batches()
+                stop_processes(server.workspace)
             finally:
                 server.workspace.close()
 
