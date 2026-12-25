@@ -239,7 +239,7 @@ window.formPreviewFields = function formPreviewFields({
       const strip = make("rowScroll");
       strip.setAttribute("aria-hidden", "true");
       box.append(strip);
-    } else if (showNavigation && x.VerticalScrollBar !== "DontUse") {
+    } else if (!modern && showNavigation && x.VerticalScrollBar !== "DontUse") {
       box.classList.add("listViewport");
       const nav = make("listNavigation");
       for (const glyph of ["chevrons-up", "chevron-up", "chevron-down", "chevrons-down"])

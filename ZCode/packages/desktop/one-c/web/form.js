@@ -131,7 +131,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const place = own === "Auto" ? outer : own === "LeftIfPossible" ? "Left" : own;
     for (const x of parent.children) {
       if (x.kind === "Table") continue;
-      if (x.kind.endsWith("Field")) {
+      if ((place || modern) && x.kind.endsWith("Field")) {
         if (place && (x.TitleLocation || "Auto") === "Auto") x.TitleLocation = place;
         if (modern && x.TitleLocation !== "None") {
           const check = x.kind === "CheckBoxField" && x.CheckBoxType !== "Tumbler";
@@ -164,7 +164,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const glyphBox = make("glyph");
     if (glyph === "arrow-up" || glyph === "arrow-down") {
       glyphBox.classList.add("moveArrow", glyph);
-      glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8 8 2.5 13 8H10V13.5H6V8Z" fill="#43b5ed" stroke="#307bb4" stroke-linejoin="round"/><path d="M5 7.5 8 4.2 11 7.5M7 8V13" fill="none" stroke="#88d6fb"/></svg>';
+      if (modern) glyphBox.innerHTML = icon("arrow-up");
+      else glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8 8 2.5 13 8H10V13.5H6V8Z" fill="#43b5ed" stroke="#307bb4" stroke-linejoin="round"/><path d="M5 7.5 8 4.2 11 7.5M7 8V13" fill="none" stroke="#88d6fb"/></svg>';
       return glyphBox;
     }
     if (Object.hasOwn(documentPictures, glyph)) {
@@ -281,10 +282,10 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     }
     return el;
   }
-  function searchBox() {
-    const box = make("input search-placeholder");
-    box.append(make("inputHint", "Поиск (Ctrl+F)"));
-    box.append(make("chooser", "×"));
+  function searchBox(inBar = false) {
+    const box = make(modern && inBar ? "cmd search-placeholder" : "input search-placeholder");
+    if (modern && inBar) box.append(picture({}, "search"), "Поиск");
+    else box.append(make("inputHint", "Поиск (Ctrl+F)"), make("chooser", "×"));
     return box;
   }
   function commandLine(items, source, auto = false, host = {}) {
@@ -320,7 +321,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         return;
       }
       if (x.kind === "SearchStringAddition") {
-        search = bind(searchBox(), x);
+        search = bind(searchBox(true), x);
         return;
       }
       if (x.kind === "SearchControlAddition") {
@@ -400,7 +401,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       const standard = [];
       if (auto && host.ChangeRowSet !== "false" && !existing.has("Add") && !existing.has("Create")) {
         const add = command(list ? "Создать" : "Добавить", documentList ? "file-plus" : null, list && !documentList);
-        if (modern && !list) add.prepend(picture({}, "circle-plus"));
+        if (modern && !list) add.prepend(picture({}, "plus"));
         standard.push(add);
       }
       const basis = auto && documentList && host.ChoiceMode !== "true" && basisButton(listSource);
@@ -428,7 +429,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       (host.SearchStringLocation === "CommandBar" ||
         (auto && (host.SearchStringLocation || "Auto") === "Auto"))
     )
-      search ??= bind(searchBox(), host.SearchStringAddition || {});
+      search ??= bind(searchBox(true), host.SearchStringAddition || {});
     if (search) line.append(search);
     if (host.SearchControlLocation === "CommandBar" || (source === "list" && search && host.SearchControlLocation !== "None"))
       searchControl ??= host.SearchControlAddition || (host.SearchControlLocation === "CommandBar" && {});

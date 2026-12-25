@@ -138,6 +138,7 @@
 }
 .modern .formHead .moreCommands>summary {width:33px;font-size:21px}
 .modern .preview-options,.modern .preview-options .cmd {background:var(--bg)}
+.modern .preview-menu[open]>summary {background:var(--button-fill)}
 .modern .cmd.form-link,.modern .form-link {text-decoration:none;color:var(--link)}
 .modern .cmd.form-link {min-height:26px;font-weight:400;padding:0}
 
@@ -197,7 +198,7 @@
 .modern .strongGroup>.legend {font:20px/28px var(--family);min-height:48px}
 .modern .strongGroup>:is(.horizontal,.vertical) {padding-left:0;border:0}
 .modern .indentSection {padding-left:28px}
-.modern .collapsible>.legend:has([aria-expanded=false]) {min-height:24px}
+.modern .collapsible>.legend:has(.sectionToggle[aria-expanded=false]) {min-height:24px}
 .modern .sectionToggle,.modern .popupTrigger.form-link {font:16px/24px var(--family);color:var(--link);text-decoration:none}
 .modern .collapsible:not(:last-child) {position:relative}
 .modern .collapsible:not(:last-child)::after {
@@ -222,6 +223,11 @@
 
 /* Таблица и панель таблицы. */
 .modern .grid>.commandbar {min-height:53px;background:var(--surface);padding:6px;border-radius:8px}
+.modern .grid>.commandbar .cmd:not(.primary) {background:transparent}
+.modern .grid>.commandbar .cmd.search-placeholder {flex:none;min-width:0;padding-inline:0}
+.modern .grid>.commandbar .compact:has(.moveArrow) {gap:4px}
+.modern .grid>.commandbar .cmd:has(.moveArrow) {color:var(--muted)}
+.modern .grid>.commandbar .cmd .glyph svg {width:20px;height:20px}
 .modern .grid>*+.cells,.modern .grid>.cells+*,.modern .grid>.commandbar+.viewStatus {margin-top:var(--row-gap)}
 .modern .cells {background:var(--bg);border:0;color:var(--title);font:var(--small-font)}
 .modern .cells :is(thead,tbody tr:first-child,tbody td),.modern .rowScroll {background:var(--bg)}

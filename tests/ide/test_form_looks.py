@@ -543,11 +543,12 @@ class Taxi(unittest.TestCase):
             self.assertGreater(cells["width"], 1000)
             # Commands that went to the menu come back when the preview becomes wider.
             bar = [button("Команда" + str(i), Type="CommandBarButton") for i in range(9)]
-            show(page, "Панель", [field("Имя")], room=500, CommandBarLocation="Auto", barRef="bar", bar=bar, autofill=True)
-            line = page.locator(".autoFormBar")
-            self.assertGreater(line.locator(".moreCommands .cmd[data-control]").count(), 0)
-            page.locator(".paper").evaluate("e => {e.style.width = '1800px'; e.fitPages();}")
-            self.assertEqual(line.locator(":scope > .cmd[data-control]").all_inner_texts(), [b["name"] for b in bar])
+            for look in ("taxi", "light", "dark"):
+                show(page, "Панель", [field("Имя")], room=500, look=look, CommandBarLocation="Auto", barRef="bar", bar=bar, autofill=True)
+                line = page.locator(".autoFormBar")
+                self.assertGreater(line.locator(".moreCommands .cmd[data-control]").count(), 0)
+                page.locator(".paper").evaluate("e => {e.style.width = '1800px'; e.fitPages();}")
+                self.assertEqual(line.locator(":scope > .cmd[data-control]").all_inner_texts(), [b["name"] for b in bar])
             # Columns that must not stretch keep their width, the others share the room.
             show(page, "Колонки", [table("Строки", field("А", Width="20"), field("Б", Width="8", HorizontalStretch="false"),
                                          field("В", Width="20"))], room=1767)
@@ -738,6 +739,9 @@ class Interface85(unittest.TestCase):
         self.assertEqual(style(".cells .switcher", "width", "::before"), "34px")
         draw("ВысотаТаблиц")
         self.assertEqual(style(".grid>.commandbar", "height"), "53px")
+        self.assertEqual(style(".grid .moveArrow svg", "width"), "20px")
+        self.assertEqual(style(".grid .compact .cmd", "backgroundColor"), "rgba(0, 0, 0, 0)")
+        expect(page.locator(".grid .cmd.search-placeholder").first).to_have_text("Поиск")
         draw("МасштабКомпактный")
         self.assertEqual(style(".check", "width", "::before"), "20px")
         self.assertEqual(style("th", "height"), "34px")
@@ -779,7 +783,8 @@ class Interface85(unittest.TestCase):
                 self.assertEqual(file.read_bytes(), original)
                 self.assertFalse((root / ".build/BetterTools").exists())
                 other = root.parent / "Второй"
-                second = project(other)
+                second = project(other, '<UsualGroup name="Группа" id="21"><Title>Место</Title>'
+                    '<ChildItems><InputField name="Город" id="22"/></ChildItems></UsualGroup>')
                 write(other, "Configuration.xml", descriptor("Configuration", "Второй",
                     f"<Document>{second['doc']}</Document>", "<CompatibilityMode>DontUse</CompatibilityMode>"
                     "<InterfaceCompatibilityMode>Version8_5</InterfaceCompatibilityMode><ClientApplicationTheme>Dark</ClientApplicationTheme>"))
@@ -795,6 +800,7 @@ class Interface85(unittest.TestCase):
                 with page.expect_response("**/api/form-look"):
                     choice.select_option("auto")
                 expect(page.locator(".paper")).to_have_attribute("data-look", "dark")
+                expect(page.locator("#preview .legend")).to_have_css("min-height", "40px")
                 self.assertFalse(list(other.rglob("formLook.json")))
                 self.assertFalse((other / ".build/BetterTools").exists())
             browser.close()

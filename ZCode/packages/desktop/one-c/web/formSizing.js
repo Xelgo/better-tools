@@ -108,6 +108,8 @@ window.formSizing = (() => {
     // 按显式换行分段。TitleHeight 允许自动换行时，查找能容纳完整单词的最小列宽。
     const lines = text.split(/\r\n?|\n/);
     const width = text => Math.ceil(measure.measureText(text).width);
+    let end = Math.max(...lines.map(width));
+    if (end <= taxi.titleLimit && !(count > lines.length)) return end;
     const parts = lines.map(line => line.split(/ +/));
     function wrap(limit) {
       let rows = lines.length, widest = 0;
@@ -126,7 +128,6 @@ window.formSizing = (() => {
       }
       return { rows, widest };
     }
-    let end = Math.max(...lines.map(width));
     // A longer title is wrapped, its longest line sets the column.
     if (end > taxi.titleLimit) end = Math.min(taxi.titleLimit, wrap(taxi.titleLimit).widest);
     if (!(count > lines.length)) return end;
@@ -165,8 +166,8 @@ window.formSizing = (() => {
         return;
       }
       const field = el.matches(".field:not(.stacked,.trailingLabel)");
-      const label = field ? el.querySelector(":scope > .fieldLabel") : el.matches(".leftTitle,.valueTitle") && el;
-      if (!label) return;
+      const label = field ? el.firstElementChild : el;
+      if (!label?.matches(".fieldLabel,.leftTitle,.valueTitle")) return;
       column.title = Math.max(column.title, captionWidth(label.textContent, Number(label.dataset.lines), measure) + 1 + left);
       if (field) label.classList.add("aligned");
     }
@@ -374,10 +375,14 @@ window.formSizing = (() => {
   function widthAt(node, level) {
     if (node.wide) return level;
     if (!node.parts) return node.rest + Math.min(node.field, level);
-    const sizes = node.parts.map(part => widthAt(part, level));
-    const widest = Math.max(0, ...sizes);
+    let widest = 0, total = 0;
+    for (const part of node.parts) {
+      const size = widthAt(part, level);
+      widest = Math.max(widest, size);
+      total += size;
+    }
     if (!node.row) return node.rest + widest;
-    return node.rest + (node.equal ? widest * sizes.length : sizes.reduce((sum, size) => sum + size, 0));
+    return node.rest + (node.equal ? widest * node.parts.length : total);
   }
   function fitColumns(pane, sizes) {
     // Every column is as wide as its content. When a row has not enough room, its fields get one common width.
