@@ -1032,6 +1032,11 @@ class Dump:
                 if type_summary(props) == TYPE_NAMES['Date']:
                     column_types[key] = dict(dataType=TYPE_NAMES['Date'])
                     return
+                length = props.findtext('Type/StringQualifiers/Length', '')
+                single = len(props.findall('Type/Type') + props.findall('Type/TypeSet')) == 1
+                if single and length.isdecimal() and len(length) <= 10:
+                    column_types[key] = dict(length=int(length))
+                    return
                 number = props.find('Type/NumberQualifiers')
                 if number is not None:
                     digits = number.findtext('Digits', '')
@@ -1127,12 +1132,12 @@ class Dump:
                 'ReadOnly','MultiLine','Width','Height','HorizontalStretch','DefaultButton','CheckBoxType',
                 'ChoiceButton','DropListButton','Hyperlink','Hiperlink','ShowInHeader','Header','Enabled',
                 'LocationInCommandBar','CommandSource','CommandName','CommandBarLocation','AutoMarkIncomplete',
-                'HeaderHorizontalAlign','FixingInTable',
+                'HeaderHorizontalAlign','FixingInTable','AutoWidthInTable',
                 'ListChoiceMode',*color_keys,'HorizontalAlign','ChildItemsWidth',
                 'United','HorizontalSpacing','VerticalSpacing','ButtonImportance',
                 'VerticalAlign','ThroughAlign','GroupVerticalAlign','TitleDataPath',
                 'PagesRepresentation','VerticalStretch','MaxWidth','AutoMaxWidth','TitleHeight','OpenButton','Autofill',
-                'MinWidth','MaxHeight','Behavior','Collapsed','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
+                'MinWidth','MaxHeight','AutoMaxHeight','Behavior','Collapsed','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
                 'SpinButton','ClearButton','ToolTipRepresentation','SearchStringLocation','ViewStatusLocation',
                 'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar',
                 'SearchControlLocation','HeightControlVariant','HeightInTableRows','MaxRowsCount','HeaderHeight',

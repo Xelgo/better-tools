@@ -390,7 +390,7 @@ def check_page_layout(browser, root):
     style = name()
     write(root, f"StyleItems/{style}.xml", descriptor("StyleItem", style, properties=
           "<Type>Color</Type><Value>#FFEAC0</Value>"))
-    # Equal captions isolate the effect of MaxWidth from the label measurements.
+    # MaxWidth alone leaves the automatic limit in force.
     caption = name()
     leading = element("UsualGroup", column,
                       element("UsualGroup", row, field("A", "<MaxWidth>7</MaxWidth>"), field("B", "<Width>9</Width>")),
@@ -400,7 +400,7 @@ def check_page_layout(browser, root):
     text, time = name(), name()
     short = element("Page", "", element("UsualGroup", row, leading, trailing),
                     element("UsualGroup", row, element("LabelField", f"<DataPath>{text}</DataPath><TitleLocation>None</TitleLocation><MaxWidth>12</MaxWidth><Hiperlink>true</Hiperlink>"), link),
-                    field("D", "<MultiLine>true</MultiLine>"))
+                    field("D", "<MultiLine>true</MultiLine><VerticalStretch>false</VerticalStretch>"))
     tall = element("Page", "", field(name(), "<DataPath>MAIN.Date</DataPath>"),
                    field(name(), f"<DataPath>{time}</DataPath>"),
                    field(name(), "<DataPath>MAIN.Date</DataPath><EditFormat>ДФ=dd/MM/yyyy</EditFormat>"),
@@ -442,7 +442,7 @@ def check_page_layout(browser, root):
         fields = paper.locator(".input")
         boxes = [f.bounding_box() for f in fields.all()]
         columns = paper.locator(".sheet > .horizontal > .vertical")
-        assert columns.first.bounding_box()["width"] < columns.last.bounding_box()["width"]
+        assert columns.first.bounding_box()["width"] > columns.last.bounding_box()["width"], boxes
         assert boxes[0]["x"] == boxes[2]["x"] == boxes[4]["x"], boxes
         assert boxes[1]["x"] > boxes[0]["x"] + boxes[0]["width"]
         assert fields.first.evaluate("e=>Math.abs(e.getBoundingClientRect().right - e.parentElement.getBoundingClientRect().right)<1")
@@ -454,7 +454,7 @@ def check_page_layout(browser, root):
         top = footer.bounding_box()["y"]
         tabs.last.click()
         expect(fields).to_have_count(10)
-        assert columns.first.bounding_box()["width"] == columns.last.bounding_box()["width"]
+        assert fields.nth(4).bounding_box()["width"] == fields.nth(5).bounding_box()["width"]
         masks = fields.evaluate_all("els=>els.slice(0,3).map(e=>e.firstChild.textContent.replaceAll(' ',''))")
         assert masks == ["..::", "::", "//"], masks
         expect(fields.nth(3)).to_have_class("input autoNumber")
@@ -514,7 +514,7 @@ def check_parallel_fields(browser, root):
         assert boxes[2]["y"] == boxes[6]["y"] and boxes[3]["y"] == boxes[7]["y"], boxes
         assert boxes[5]["width"] == boxes[6]["width"]
         assert boxes[4]["x"] == boxes[6]["x"] == boxes[7]["x"]
-        assert boxes[7]["width"] == 26 * 10 + 11
+        assert 71 <= boxes[7]["width"] <= 26 * 10 + 11, boxes
         for i in (4, 6):
             assert paper.locator(".fieldLabel").nth(i).bounding_box()["height"] > boxes[i]["height"]
         expect(paper.locator(".withTip")).to_have_count(1)
@@ -526,6 +526,8 @@ def check_parallel_fields(browser, root):
         assert inputs.nth(1).bounding_box()["y"] > inputs.nth(2).bounding_box()["y"]
         tabs.first.click()
         assert [e.bounding_box() for e in inputs.all()] == boxes
+        page.set_viewport_size({"width": 2200, "height": 1500})
+        expect(inputs.nth(7)).to_have_css("width", f"{26 * 10 + 11}px")
         page.close()
         print("Parallel rows, authored caption breaks, TitleHeight and read-only references OK")
 
@@ -581,20 +583,21 @@ def check_group_metrics(browser, root):
             return [e.bounding_box() for e in rows.nth(i).locator(".input").all()]
 
         narrow, wide = boxes(0), boxes(1)
-        assert [r["y"] - narrow[0]["y"] for r in narrow] == [0, 39, 78], narrow
+        assert len({r["y"] for r in narrow}) == 1, narrow
+        assert rows.first.evaluate("e => getComputedStyle(e).rowGap") == "14px"
         assert wide[0]["y"] == wide[-1]["y"] == narrow[-1]["y"] + narrow[-1]["height"]
         assert wide[1]["x"] - wide[0]["x"] - wide[0]["width"] == 5
         assert len({r["y"] for r in boxes(2)}) == 1
         assert boxes(3)[1]["y"] == boxes(3)[2]["y"]
         assert boxes(4)[1]["y"] > boxes(4)[2]["y"]
-        assert [r["width"] for r in boxes(5)] == [171, 419], boxes(5)
+        assert [round(r["width"]) for r in boxes(5)] == [171, 419], boxes(5)
         compressed = boxes(6)
-        assert abs(compressed[0]["width"] - 111) <= 1 and abs(compressed[1]["width"] - 179) <= 1, compressed
-        for i, lines in ((7, 3), (8, 1)):
+        assert abs(compressed[0]["width"] - 99) <= 1 and abs(compressed[1]["width"] - 191) <= 1, compressed
+        for i, width in ((7, 152), (8, 298)):
             nested = boxes(i)
-            assert len({r["y"] for r in nested}) == lines, nested
+            assert len({r["y"] for r in nested}) == 1, nested
             parent = rows.nth(i).locator(":scope > .horizontal").bounding_box()
-            assert parent["width"] == (320 if lines == 3 else 298), parent
+            assert abs(parent["width"] - width) <= 1, parent
             assert abs(nested[1]["x"] + nested[1]["width"] - parent["x"] - parent["width"]) < 1, (parent, nested)
         one, two = [e.bounding_box() for e in paper.locator(".sheet .input").all()]
         assert one["y"] == two["y"] and two["x"] - one["x"] - one["width"] == 20
@@ -740,13 +743,13 @@ def check_bound_sections(browser, root):
     middle = item("UsualGroup", col, *(item("InputField", f"<DataPath>{key}</DataPath>") for key in strings[1:]))
     fixed = item("UsualGroup", col, item("InputField", "<Width>8</Width><HorizontalStretch>false</HorizontalStretch>"))
     extra = item("Table", "<SearchControlLocation>CommandBar</SearchControlLocation>" +
-                 "<HeightInTableRows>5</HeightInTableRows>" + item("AutoCommandBar"), item("InputField"))
+                 "<VerticalStretch>false</VerticalStretch><HeightInTableRows>5</HeightInTableRows>" + item("AutoCommandBar"), item("InputField"))
     xml = xml.replace("<Pages ", spacer + item("UsualGroup", row, lead, middle, fixed) + "<Pages ", 1)
     xml = xml.replace("<DataPath>" + data["main"] + "." + data["table"] + ".LineNumber",
                       "<Width>110</Width><HorizontalStretch>false</HorizontalStretch><DataPath>" +
                       data["main"] + "." + data["table"] + ".LineNumber")
     xml = xml.replace(f"<DataPath>{data['main']}.{data['table']}</DataPath>",
-                      f"<DataPath>{data['main']}.{data['table']}</DataPath><HeightInTableRows>3</HeightInTableRows>")
+                      f"<DataPath>{data['main']}.{data['table']}</DataPath><VerticalStretch>false</VerticalStretch><HeightInTableRows>3</HeightInTableRows>")
     write(root, path, xml.replace("</Pages>", "</Pages>" + extra))
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1700, "height": 1400})

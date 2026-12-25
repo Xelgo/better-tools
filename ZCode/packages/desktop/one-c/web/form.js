@@ -449,8 +449,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const frames = formSizing.openPages(pane, pageFrames, formWidth);
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
     formSizing.fitRows(pane, metrics);
-    if (!modern) formSizing.fitTables(pane);
+    formSizing.fitTables(pane);
     formSizing.alignRows(pane);
+    if (formSizing.fitHeight(pane)) formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
     const room = frames.length && formWidth();
     const sizes = frames.map(frame =>
@@ -526,10 +527,12 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     return el;
   }
 
+  const measure = document.createElement("canvas").getContext("2d");
+  measure.font = metrics.font;
   const { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle } = window.formPreviewFields({
     root, main, attributes, documentForm, catalogForm, controls, sizes: metrics,
     make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
-    textWidth: text => Math.ceil(measure.measureText(text).width),
+    measure,
   });
   function hasTip(x) {
     return x.ToolTipRepresentation === "Button" && (x.hasExtendedTooltip || x.ToolTip?.trim());
@@ -538,47 +541,36 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   function appendBody(container, x) {
     if (x.Group?.includes("Horizontal")) {
       const content = group({
-        Group: x.Group, ChildItemsWidth: x.ChildItemsWidth,
+        Group: x.Group,
         HorizontalSpacing: x.HorizontalSpacing, VerticalSpacing: x.VerticalSpacing,
         HorizontalAlign: x.HorizontalAlign, VerticalAlign: x.VerticalAlign, ChildrenAlign: x.ChildrenAlign,
       }, x.children.filter(visible));
       if (content) container.append(content);
     } else {
       formSizing.spacing(container, x, metrics);
-      alignChildren(container, x);
+      formSizing.alignChildren(container, x);
       container.append(...compose(x.children));
     }
   }
-  function alignChildren(el, x) {
-    const align = x.ChildrenAlign || "Auto";
-    if (align === "None") el.classList.add("looseTitles");
-    if (align.startsWith("ItemsRight")) el.classList.add("fieldsRight");
-    if (align.endsWith("TitlesRight")) el.classList.add("titlesRight");
-  }
   function group(x, kids) {
     if (x.Behavior === "PopUp") return popupGroup(x, kids);
-    const horizontal = (x.Group || "HorizontalIfPossible").includes("Horizontal");
+    const horizontal = x.Group !== "Vertical";
     const items = compose(kids, false, horizontal && kids.length > 1);
     const collapsible = x.Behavior === "Collapsible";
+    const strong = ["StrongSeparation", "GroupBox"].includes(x.Representation);
     // Representation 只控制分隔方式，标题可独立显示。空占位组不占布局空间。
     const heading = x.ShowTitle !== "false" && x.title;
     if (!items.length && !x.BackColor) return;
     const content = make(horizontal ? "horizontal" : "vertical");
     formSizing.spacing(content, x, metrics);
-    alignChildren(content, x);
+    formSizing.alignChildren(content, x);
     if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
     // 非联合组保留自己的选择和拖放节点，布局尺寸由父网格统一分配。
-    if (x.United === "false" && !heading && !collapsible && x.Representation !== "StrongSeparation")
+    if (x.United === "false" && !collapsible && !strong)
       content.classList.add("sharedGrid");
     content.append(...items);
     if (horizontal) {
-      if (x.Group === "HorizontalIfPossible" || !x.Group) content.classList.add("canWrap");
-      if (x.ChildItemsWidth === "Equal") content.classList.add("equalColumns");
-      const weights = { LeftWide: 1.5, LeftWidest: 2, LeftNarrow: 0.67, LeftNarrowest: 0.5 };
-      if (Object.hasOwn(weights, x.ChildItemsWidth) && items.length > 1) {
-        content.classList.add("weightedColumns");
-        items[0].style.flexGrow = weights[x.ChildItemsWidth];
-      }
+      if (x.Group !== "AlwaysHorizontal") content.classList.add("canWrap");
       if (x.HorizontalAlign === "Right") content.classList.add("alignEnd");
       if (x.HorizontalAlign === "Center") content.classList.add("alignCenter");
       // 静态文字与按钮先按内容排版，避免旁边的弹性间隔把它们压成多行。
@@ -589,8 +581,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     let result = content;
     if (heading) {
       result = make("framed");
-      if (["NormalSeparation", "StrongSeparation"].includes(x.Representation)) result.classList.add("separated");
-      if (modern && x.Representation === "WeakSeparation") result.classList.add("weakGroup");
+      if (["NormalSeparation", "StrongSeparation", "Line", "Margin"].includes(x.Representation)) result.classList.add("separated");
+      if (modern && ["WeakSeparation", "Line"].includes(x.Representation)) result.classList.add("weakGroup");
       if (x.Representation === "None") result.classList.add("plainGroup");
       const label = make("legend", x.title);
       if (collapsible) {
@@ -602,6 +594,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         result.expandSection = (open) => {
           if (content.isConnected) state.sections[x.ref] = open;
           toggle.setAttribute("aria-expanded", String(open));
+          result.classList.toggle("separated", open);
           if (content.hidden !== open) return false;
           content.hidden = !open;
           for (const frame of pageFrames) frame.room = 0;
@@ -620,7 +613,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     }
     if (x.BackColor) result.classList.add("tinted");
     paintColors(result, x);
-    if (x.Representation === "StrongSeparation") result.classList.add("strongGroup");
+    if (strong) result.classList.add("strongGroup");
     if (x.ThroughAlign === "DontUse") result.classList.add("independentLabels");
     if (x.ThroughAlign === "Use") result.classList.add("throughAlign");
     if (x.VerticalAlign === "Bottom" && !horizontal) content.classList.add("alignBottom");
@@ -676,6 +669,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       if (modern && x.BackColor) el.classList.add("filledCaption");
       if (modern && x.HorizontalAlign === "Center") el.style.justifyContent = "center";
       if (kind === "LabelField") {
+        const digits = Number(attributes.get(x.data)?.digits);
+        if (digits && !Number(x.Width)) {
+          el.style.setProperty("--value-width", digits * metrics.unit + (modern ? 11 : 2) + "px");
+          el.classList.add("numericValue");
+        }
         if (x.TitleLocation !== "None") {
           if (modern && x.TitleLocation === "Top") el.classList.add("valueAbove");
           el.textContent = label.replace(/:$/, "") + (modern && x.TitleLocation === "Top" ? "" : ":");
@@ -685,8 +683,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
           // 设计时绑定值为空。定长字符串按字符数占位，引用和可变文本使用剩余宽度。
           const field = attributes.get(x.data);
           const length = Number(field?.length);
-          if (!Number(x.Width) && x.HorizontalStretch !== "true" && (length || x.HorizontalStretch === "false"))
-            el.style.width = formSizing.constrain(length || x.MaxWidth, x.MinWidth, x.MaxWidth) * metrics.unit + "px";
+          if (digits) el.style.width = "var(--value-width)";
+          else if (!Number(x.Width) && x.HorizontalStretch !== "true" && (length || x.HorizontalStretch === "false"))
+            el.style.width = formSizing.constrain(length || x.MaxWidth, 0, x.AutoMaxWidth === "false" && x.MaxWidth) * metrics.unit + "px";
           else if (!Number(x.Width) || x.HorizontalStretch === "true")
             el.classList.add("growAcross");
           if (field?.dataType === "ФорматированнаяСтрока" && x.HorizontalStretch !== "false")
@@ -743,10 +742,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     formSizing.apply(el, x, metrics);
     return bind(el, x);
   }
-  const measure = document.createElement("canvas").getContext("2d");
-  measure.font = metrics.font;
   const alignFields = container => formSizing.alignFields(container, measure, metrics);
   const pane = make(modern ? "paper modern" : "paper");
+  pane.style.setProperty("--input-limit", metrics.fieldLimit + "px");
   if (modern) pane.dataset.look = look;
   if (metrics.compact) pane.classList.add("smallScale");
   paintColors(pane, root);
