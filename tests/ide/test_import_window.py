@@ -393,7 +393,18 @@ class ImportWindow(unittest.TestCase):
         page.mouse.up()
         expect(page.locator("#panelPreview")).to_be_hidden()
         self.assertEqual(len(self.ws.state["apps"]), 1)
-        row.drag_to(page.locator("#wsApps"))
+        row.hover()
+        dragged = row.element_handle()
+        page.mouse.down()
+        target = page.locator("#wsApps").bounding_box()
+        page.mouse.move(target["x"] + 20, target["y"] + 10)
+        # A finished command paints the list again, and the dragged row is not in it any more.
+        self.assertFalse(dragged.evaluate("""el => {
+            $("wsSearch").dispatchEvent(new Event("input"));
+            return el.isConnected;
+        }"""))
+        page.mouse.move(target["x"] + 25, target["y"] + 12)
+        page.mouse.up()
         expect(page.locator("#wsApps")).to_contain_text("Файловая")
         page.click('[data-panel="processes"]')
         expect(page.locator("#wsApps")).to_be_hidden()

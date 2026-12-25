@@ -2,6 +2,7 @@ const projectCommand = command => ["update", "extension", "compare", "full"].inc
 
 window.listedBaseRow = (base, kind, address, bind, menu) => {
   const row = document.createElement("button");
+  row.dataset.base = base.listedId;
   row.innerHTML = icon(base.kind === "file" ? "database" : "server") +
     "<span>" + esc(base.name) + "</span><small>" + kind + "</small>";
   row.title = address + (bind ? " · Двойной щелчок для привязки" : "");
