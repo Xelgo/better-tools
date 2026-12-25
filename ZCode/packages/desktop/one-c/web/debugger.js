@@ -27,8 +27,7 @@ window.debugTools = (() => {
     save: () => loaded && savePoints(),
   });
   const { points } = tracker, page = crypto.randomUUID();
-  const contextTypes = new Set(["client", "server"]),
-    serverTypes = new Set([
+  const serverTypes = new Set([
       "Server",
       "ServerEmulation",
       "MobileManagedServer",
@@ -53,11 +52,7 @@ window.debugTools = (() => {
   let state = {},
     target = "",
     frame = 0,
-    menuState,
-    rows = [],
-    total = false,
-    visibleRows = [],
-    limit = 300;
+    menuState;
   let generation = 0, timer, pending = Promise.resolve();
   let saving = Promise.resolve(),
     loaded, // Without the stored points nothing may overwrite them.
@@ -237,7 +232,7 @@ window.debugTools = (() => {
       if (data.session !== state.session) return;
       const next = await request(data);
       const prior = stop()?.id,
-        oldVersion = state.version,
+        previous = state,
         priorSession = state.session;
       const changed =
         JSON.stringify(state.targets) !== JSON.stringify(next.targets) ||
@@ -258,7 +253,6 @@ window.debugTools = (() => {
         tracker.end();
         pressed = null;
       }
-      if (next.rows) rows = next.rows;
       if (!stop()) target = Object.keys(next.stops || {})[0] || "";
       if (op !== "state" || prior !== stop()?.id) message = "";
       if (prior !== stop()?.id) selectFrame(0, true);
@@ -266,8 +260,7 @@ window.debugTools = (() => {
         render("targets");
         render("stack");
       }
-      if (oldVersion !== state.version || op === "measure" || priorSession !== state.session)
-        render("measure");
+      measures.update(previous, state);
       if (next.errorView) showError(next.errorView);
       toolbar();
       return true;
@@ -536,13 +529,12 @@ window.debugTools = (() => {
   const cell = (text) => `<td title="${esc(text)}">${esc(text)}</td>`;
   const targetHeading = (name, short) =>
     `<span class="dbgHeading">${name}</span><abbr title="${name}">${short}</abbr>`;
-  const link = (row, i) =>
-    row.path
-      ? `<button class="dbgLink" data-go="${i}" title="${esc(row.path)}">${esc(row.path)}</button>`
-      : esc(row.name);
   const remove = (i) =>
     `<button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button>`;
 
+  const measures = window.createDebugMeasures({
+    body: bodies.measure, request, navigate, label, serverTypes, empty, table, cell, fail,
+  });
   const places = window.createDebugPlaces(tracker);
   const debugErrors = window.createDebugErrors({
     settings: () => settings, configure, body: bodies.points, render: () => render("points"), fail,
@@ -603,42 +595,6 @@ window.debugTools = (() => {
               )
               .join(""),
           );
-    } else if (tab === "measure") {
-      const metric = total ? "total" : "pure";
-      visibleRows = rows.filter((r) =>
-        contextTypes.has(serverTypes.has(r.kind) ? "server" : "client"),
-      );
-      visibleRows.sort((a, b) => b[metric] - a[metric]);
-      const duration = visibleRows.reduce((sum, row) => sum + row[metric], 0);
-      body.innerHTML =
-        `<div class="dbgInfo">
-          <label><input type="checkbox" data-context="client"${checked(contextTypes.has("client"))}>Клиент</label>
-          <label><input type="checkbox" data-context="server"${checked(contextTypes.has("server"))}>Сервер</label>
-          <label><input type="checkbox" id="dbgTotal"${checked(total)}>Включать время вызванных процедур и функций</label>
-        </div>` +
-        (visibleRows.length
-          ? table(
-              ["Модуль", "Строка", "Код", "Вызовы", "Время, с", "Доля, %", "Предмет", "На сервер"],
-              visibleRows
-                .slice(0, limit)
-                .map(
-                  (
-                    r,
-                    i,
-                  ) => `<tr data-line="${r.line}"><td>${link(r, i)}</td>${cell(r.line)}${cell(r.code)}${cell(r.count)}
-            ${cell(r[metric].toFixed(7))}${cell(duration ? ((100 * r[metric]) / duration).toFixed(2) : "0")}
-            ${cell(label(r.kind))}${cell(r.calls)}</tr>`,
-                )
-                .join(""),
-            ) +
-            (visibleRows.length > limit
-              ? `<button id="dbgMore">Показать ещё · ${limit} из ${visibleRows.length}</button>`
-              : "")
-          : empty(
-              state.recording
-                ? "Идёт замер. Завершите его для просмотра строк."
-                : "Нет данных замера",
-            ));
     }
   }
 
@@ -653,15 +609,10 @@ window.debugTools = (() => {
   }
 
   function click(e) {
-    const tab = e.currentTarget.dataset.debug;
     const button = e.target.closest("button");
     if (!button) return;
     const d = button.dataset;
-    if ("go" in d) navigate((tab === "measure" ? visibleRows : shownPoints)[d.go]).catch(fail);
-    if (button.id === "dbgMore") {
-      limit += 300;
-      render("measure");
-    }
+    if ("go" in d) navigate(shownPoints[d.go]).catch(fail);
     if ("remove" in d) {
       tracker.remove(shownPoints[d.remove]);
       pointsChanged();
@@ -681,15 +632,6 @@ window.debugTools = (() => {
         render("targets"),
       );
       return;
-    }
-    if ("context" in d) {
-      if (e.target.checked) contextTypes.add(d.context);
-      else contextTypes.delete(d.context);
-      return render("measure");
-    }
-    if (e.target.id === "dbgTotal") {
-      total = e.target.checked;
-      return render("measure");
     }
     const point = shownPoints[d.enable];
     if (!point) return;
@@ -784,6 +726,10 @@ window.debugTools = (() => {
         .catch(() => {});
     for (const [name, body] of Object.entries(bodies)) {
       body.parentElement.querySelector(".dbgClose").onclick = () => panel(name, false);
+      if (name === "measure") {
+        measures.init();
+        continue;
+      }
       body.onclick = click;
       body.onchange = change;
       if (name !== "watch" && name !== "locals" && name !== "collections") render(name);

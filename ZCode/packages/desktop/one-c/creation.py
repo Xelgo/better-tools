@@ -1,5 +1,6 @@
 """Designer descriptors and structural edits. Only the reader builds XML."""
 
+from collections import Counter
 from copy import deepcopy
 import hashlib
 import templates
@@ -234,6 +235,38 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     return data
 
 
+def line_number_digits(dump):
+    """1C takes only 5 digits for a line number up to compatibility mode 8.3.26, newer modes allow 9."""
+    if dump.external:
+        return 9
+    props = xml(dump.path("Configuration.xml")).find("Configuration/Properties")
+    if props.find("ConfigurationExtensionPurpose") is None:
+        mode = props.findtext("CompatibilityMode")
+    else:
+        mode = props.findtext("ConfigurationExtensionCompatibilityMode")
+        base = getattr(dump, "base_dump", None)
+        if not mode and base is not None:
+            mode = xml(base.path("Configuration.xml")).findtext("Configuration/Properties/CompatibilityMode")
+    # An unknown mode gets 5: every platform accepts it.
+    return 9 if mode == "DontUse" or tuple(map(int, re.findall(r"\d+", mode or ""))) >= (8, 3, 27) else 5
+
+
+def fit_line_numbers(dump, content):
+    """New and copied tabular parts get a line number length that the compatibility mode allows."""
+    if "<LineNumberLength>" not in content or line_number_digits(dump) == 9:
+        return content
+    return re.sub(r"(<LineNumberLength>)\d+(?=<)", r"\g<1>5", content)
+
+
+def check_line_numbers(dump, raw, updated):
+    """Refuses a length which this save writes. The values already in the file stay."""
+    if b"<LineNumberLength>" not in updated or line_number_digits(dump) == 9:
+        return
+    before, after = (Counter(e.text for e in xml(data).iter("LineNumberLength")) for data in (raw, updated))
+    if set(after - before) - {"5"}:
+        raise ValueError("В режиме совместимости 8.3.26 и ниже длина номера строки должна быть равна 5")
+
+
 def property_changes(node, properties):
     if not isinstance(properties, dict):
         raise ValueError("Нужен набор свойств")
@@ -444,6 +477,7 @@ def create(dump, body, conflict, release=None):
     verify_copy = None
     if top and "copyFrom" in body:
         descriptor_bytes, copy_files, verify_copy = tree_edits.clone_object(dump, cfg, body)
+        descriptor_bytes = fit_line_numbers(dump, descriptor_bytes.decode()).encode()
     else:
         descriptor_bytes = descriptor(header, body, ancestors, None if top else cfg.tag)
     # 独立文件的引用放在 Designer 的稳定位置，不打乱同类对象的手工顺序。
@@ -737,6 +771,7 @@ def project_fields(dump, raw, draft, data, mode, rel):
         else:
             content = fragment(spec, cfg, owner, uid, Path(rel).with_suffix("").parts[1::2] if rel else (),
                                version=root.get("version", "2.20"), in_section=parent.tag == "TabularSection")
+        content = fit_line_numbers(dump, content)
         if copying:
             entry = deepcopy(source)
             entry.find("Properties/Name").text = name

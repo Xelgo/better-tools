@@ -309,6 +309,9 @@ function formDataRows(t, groups, focus) {
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
   const members = new Map();
+  if (!attr) t.fieldSelection = null;
+  const current = t.formMember?.id || t.ref;
+  const selected = t.fieldSelection?.ids || new Set([current]);
   const loading = new Set();
   function savedCell(n, depth, path, root, type) {
     const prop = root.props.find(p => p.key === "Save");
@@ -361,9 +364,9 @@ function formDataRows(t, groups, focus) {
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
     const text = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g,"");
     const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
-      ? ' draggable="true" data-form-path="'+esc(path)+'"' : '';
+      ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
-    return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+((t.formMember?.id || t.ref)===id?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
+    return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
       (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(text)?"▫":"")+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
@@ -391,12 +394,29 @@ function formDataRows(t, groups, focus) {
   }
   formBindings.commands(t,host);
   host.scrollTop=top;
-  if (focus) host.querySelector(".picked")?.scrollIntoView({block:"nearest"});
+  const fields = new Map(Array.from(host.querySelectorAll("[data-field]"), el => [el.dataset.field, el]));
+  if (t.fieldSelection) {
+    for (const id of selected) if (!fields.has(id)) selected.delete(id);
+    if (host.querySelector(".picked[data-form-path]")) {
+      for (const row of host.querySelectorAll(".picked[data-unavailable]")) row.draggable = true;
+    }
+  }
+  if (focus) fields.get(current)?.scrollIntoView({block:"nearest"});
   const rowId = e => e.target.closest(".dataRow")?.querySelector("[data-field]")?.dataset.field;
-  function pick(e, id, inspect) {
+  function pick(e, id, inspect, all = false) {
     const member = members.get(id);
-    selectItem(t, member?.parent || id, false, inspect, e, member);
-    host.querySelector(".picked [data-field]")?.focus({preventScroll:true});
+    let selection = null;
+    if (attr && inspect) {
+      const anchor = t.fieldSelection?.anchor || current;
+      const visible = [...fields.keys()];
+      const ids = all ? new Set(visible) : formSelection.extend(
+        new Set(visible.filter(key => selected.has(key))), id, anchor, visible, e);
+      selection = { ids, anchor: e.shiftKey && fields.has(anchor) ? anchor : id };
+    }
+    selectItem(t, member?.parent || id, false, inspect, e, member, selection);
+    const button = host.querySelector('[data-field="' + CSS.escape(id) + '"]');
+    button?.focus({preventScroll:true});
+    if (e.type === "keydown") button?.scrollIntoView({block:"nearest"});
   }
   host.oncontextmenu = attr ? e => {
     if (active !== t || t.saving) return;
@@ -408,7 +428,20 @@ function formDataRows(t, groups, focus) {
     formRemoval.showMenu(t, e, add => actions.forEach(args => add(...args)));
   } : null;
   host.onkeydown = attr ? e => {
-    if (active !== t || t.saving || e.repeat || !e.target.closest("[data-field]")) return;
+    if (active !== t || t.saving || !e.target.closest("[data-field]")) return;
+    const id = rowId(e);
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyA") {
+      e.preventDefault();
+      return pick(e, id, true, true);
+    }
+    if (e.shiftKey && !e.altKey && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+      e.preventDefault();
+      const visible = [...fields.keys()];
+      const next = visible[visible.indexOf(id) + (e.key === "ArrowUp" ? -1 : 1)];
+      if (next) pick(e, next, true);
+      return;
+    }
+    if (e.repeat) return;
     const key = e.altKey && e.shiftKey && e.key === "Delete" ? "Alt+Shift+Del"
       : e.altKey && e.key === "Enter" ? "Alt+Enter" : e.key;
     const shortcut = e.altKey && e.shiftKey && e.key === "F2" ? "Alt+Shift+F2" : key;
@@ -508,7 +541,7 @@ new ResizeObserver(() => {
     const menu = selected?.closest(".moreCommands");
     const open = menu?.open;
     if (menu) menu.open = false;
-    pane.fitPages();
+    pane.fitPages(true);
     const next = selected && pane.querySelector(".controlSelected").parentElement.closest(".moreCommands");
     if (next) next.open = open ?? true;
   }

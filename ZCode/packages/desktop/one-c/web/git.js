@@ -1,3 +1,85 @@
+// Refresh only the visible rows. Opening a branch or scrolling never starts Git.
+window.gitTree = (() => {
+  const colors = { light: "#884000", dark: "#ffbf73" };
+  let settings = JSON.parse(document.documentElement.dataset.gitColors || "{}");
+  const pending = new Set();
+  let running = false, nextPoll = 0;
+
+  function show() {
+    for (const theme of ["light", "dark"])
+      document.body.style.setProperty("--git-change-" + theme, settings[theme] || colors[theme]);
+  }
+
+  async function refresh(changes, manual) {
+    const nodes = projects.nodes.filter(n => n.project.gitRoot);
+    if (!nodes.length) return;
+    const poll = changes.polling && performance.now() >= nextPoll;
+    if (poll) nextPoll = performance.now() + 10000;
+    const affected = new Set(changes.roots);
+    for (const path of changes.paths) affected.add(projects.forPath(path)?.workspaceId);
+    for (const n of nodes) {
+      const root = n.project.gitRoot;
+      if (manual || changes.reset || poll || affected.has(n.workspaceId)) pending.add(root);
+    }
+    if (running) return;
+    const roots = new Set(pending);
+    pending.clear();
+    for (const n of nodes) {
+      const root = n.project.gitRoot;
+      if (n.git?.root !== root || n.git.stamp !== changes.git?.[root]) roots.add(root);
+    }
+    if (!roots.size) return;
+    running = true;
+    try {
+      const result = await projects.post({ roots: [...roots] }, "git-tree");
+      let updated = false;
+      for (const n of nodes) {
+        const root = n.project.gitRoot, item = result[n.workspaceId];
+        if (item === undefined) {
+          if (roots.has(root)) pending.add(root);
+          continue;
+        }
+        n.git = { root, stamp: changes.git?.[root], ...item, marks: new Set(item?.marks) };
+        updated = true;
+      }
+      if (updated) renderTreeRows(true);
+    } catch {
+      for (const root of roots) pending.add(root);
+    } finally {
+      running = false;
+    }
+  }
+
+  function changed(n) {
+    if (settings.off) return false;
+    let project = n;
+    while (project.parent) project = project.parent;
+    const { git } = project;
+    if (!git?.count || git.root !== project.project.gitRoot) return false;
+    if (n === project) return true;
+    const relative = path => path.slice(project.project.prefix.length);
+    if (n.path) return git.marks.has(relative(n.path));
+    if (n.kind === "group") {
+      const base = n.parent.path ? relative(n.parent.path).slice(0, -4) + "/" : "";
+      return git.marks.has(base + n.type);
+    }
+    return n.kind === "Command" && n.owner &&
+      git.marks.has(relative(n.owner).slice(0, -4) + "/Commands/" + n.label + ".xml");
+  }
+
+  show();
+  return {
+    colors, refresh, changed,
+    settings: () => ({ ...settings }),
+    async save(next) {
+      if (JSON.stringify(next) === JSON.stringify(settings)) return;
+      settings = (await projects.post({ gitColors: next }, "git-colors")).gitColors;
+      show();
+      renderTreeRows(true);
+    },
+  };
+})();
+
 window.gitTools = (() => {
   let project,
     snapshot,

@@ -147,7 +147,7 @@ class Breakpoints(test_module_panel.Browser):
                 height = row.evaluate("el => getComputedStyle(el).height")
                 row.locator("[data-condition]").click()
                 expect(page.locator("#dbgPoints .monaco-editor")).to_have_count(1)
-                page.keyboard.press("ControlOrMeta+Space")
+                page.keyboard.press("Control+Space")
                 expect(popup.locator(".monaco-list-row").first).to_contain_text("Текст")
                 expect(row).to_have_css("height", height)
                 self.assertTrue(popup.evaluate("""el => {

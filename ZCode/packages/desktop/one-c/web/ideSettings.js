@@ -64,7 +64,7 @@ window.ideSettings = (() => {
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
-    ["locate", "Показать в дереве", "Ctrl+Alt+T", "locate"],
+    ["locate", "Показать в дереве", "Ctrl+T", "locate"],
     ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
     ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
     ["searchTree", "Поиск по метаданным", "Ctrl+P"],
@@ -140,7 +140,9 @@ window.ideSettings = (() => {
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
       commands.find(([id]) => ["save", "locate", "toggleProblems"].includes(id) &&
-        bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+"));
+        bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+")) ||
+      // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
+      commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     if (!command) return;
     const [id] = command;
     if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
@@ -184,10 +186,13 @@ window.ideSettings = (() => {
       applyBslAppearance(saved.editor);
     }, () => {});
     setAutosave(saved.autosave || 0);
-    bindings = { ...defaults, ...saved.bindings };
+    const kept = { ...saved.bindings };
+    // Saved settings repeat the default keys: the previous default gives way to Ctrl+T while that key is free.
+    if (kept.locate === "Ctrl+Alt+T" && !conflict("locate", defaults.locate, kept)) delete kept.locate;
+    bindings = { ...defaults, ...kept };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
     for (const [id] of commands) {
-      if (!(id in saved.bindings) && conflict(id, bindings[id], saved.bindings)) bindings[id] = "";
+      if (!(id in kept) && conflict(id, bindings[id], kept)) bindings[id] = "";
     }
     for (const [id, title, , button] of commands) {
       if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
@@ -235,6 +240,8 @@ window.ideSettings = (() => {
   const fontName = /^[\p{L}\p{N}_. -]{1,80}$/u;
   function editorSettings(host, draft) {
     const prefs = draft.editor || {}, calls = draft.serverCalls ??= serverCalls.settings();
+    const git = draft.gitColors ??= gitTree.settings();
+    const highlights = { serverCalls: [calls, serverCalls.colors], gitColors: [git, gitTree.colors] };
     host.innerHTML = `<div class="ideSectionHead"><strong>Редактор</strong>
       <button type="button" id="resetEditorSettings">Восстановить по умолчанию</button></div>
       <label class="wsField"><span>Автосохранение модулей, секунд</span><input type="number" id="wsAutosave"
@@ -250,9 +257,11 @@ window.ideSettings = (() => {
         min="10" max="36" step="1" placeholder="15"></label>` +
       controls.select("Палитра", "EditorPalette", [["light", "Светлая"], ["dark", "Тёмная"]],
         document.body.classList.contains("dark") ? "dark" : "light") +
-      '<div class="ideColors">' + [...Object.entries(bslColorGroups), ["serverCalls", ["Вызовы сервера"]]].map(([id, [label]]) =>
+      '<div class="ideColors">' + [...Object.entries(bslColorGroups), ["serverCalls", ["Вызовы сервера"]],
+        ["gitColors", ["Изменения Git"]]].map(([id, [label]]) =>
         `<label><span>${label}</span><input type="color" data-editor-color="${id}"></label>`).join("") + '</div>' +
       '<label class="wsCheck"><input type="checkbox" id="wsServerCalls">Выделять вызовы сервера в клиентском коде</label>' +
+      '<label class="wsCheck"><input type="checkbox" id="wsGitColors">Выделять изменения Git в навигаторе</label>' +
       `<pre id="editorColorPreview" aria-label="Предпросмотр оформления"><span data-preview="keywords">Процедура</span> <span data-preview="functions">Показать</span>(<span data-preview="variables">Имя</span>)
     <span data-preview="variables">Привет</span> = <span data-preview="strings">"Привет"</span>;
     <span data-preview="functions">Сообщить</span>(<span data-preview="numbers">42</span>);
@@ -271,7 +280,7 @@ window.ideSettings = (() => {
       else delete draft.autosave;
     };
     size.value = prefs.fontSize ?? "";
-    const color = group => group === "serverCalls" ? calls[theme.value] || serverCalls.colors[theme.value]
+    const color = group => highlights[group] ? highlights[group][0][theme.value] || highlights[group][1][theme.value]
       : prefs.colors?.[theme.value]?.[group] || bslDefaultColor(group, theme.value);
     function paint() {
       for (const input of inputs) input.value = color(input.dataset.editorColor);
@@ -279,6 +288,7 @@ window.ideSettings = (() => {
       preview.style.color = color("text");
       for (const token of preview.querySelectorAll("[data-preview]")) token.style.color = color(token.dataset.preview);
       $("wsServerCalls").checked = !calls.off;
+      $("wsGitColors").checked = !git.off;
       if (calls.off) preview.querySelector('[data-preview="serverCalls"]').style.color = color("functions");
       const options = bslFontOptions({ fontFamily: fontName.test(prefs.fontFamily || "") ? prefs.fontFamily : undefined,
         fontSize: size.validity.valid ? prefs.fontSize : undefined });
@@ -315,9 +325,10 @@ window.ideSettings = (() => {
     theme.onchange = paint;
     for (const input of inputs) input.oninput = () => {
       const id = input.dataset.editorColor, skin = theme.value;
-      if (id === "serverCalls") {
-        if (input.value === serverCalls.colors[skin]) delete calls[skin];
-        else calls[skin] = input.value;
+      if (highlights[id]) {
+        const [custom, standard] = highlights[id];
+        if (input.value === standard[skin]) delete custom[skin];
+        else custom[skin] = input.value;
         return paint();
       }
       const colors = prefs.colors ??= {}, selected = colors[skin] ??= {};
@@ -327,15 +338,16 @@ window.ideSettings = (() => {
       if (!Object.keys(colors).length) delete prefs.colors;
       update();
     };
-    $("wsServerCalls").onchange = e => {
-      if (e.target.checked) delete calls.off;
-      else calls.off = true;
+    for (const [box, custom] of [["wsServerCalls", calls], ["wsGitColors", git]]) $(box).onchange = e => {
+      if (e.target.checked) delete custom.off;
+      else custom.off = true;
       paint();
     };
     $("resetEditorSettings").onclick = () => {
       delete draft.editor;
       delete draft.autosave;
       draft.serverCalls = {};
+      draft.gitColors = {};
       editorSettings(host, draft);
     };
     paint();
@@ -432,6 +444,7 @@ window.ideSettings = (() => {
       density: draft.density || "compact", minimap: !!draft.minimap, autosave: draft.autosave || 0,
       editor: checkedEditor(draft.editor) || {}, toolbar: draft.toolbar || buttonBar.sets(),
       serverCalls: draft.serverCalls || serverCalls.settings(),
+      gitColors: draft.gitColors || gitTree.settings(),
     }, null, 2) + "\n";
   }
 
@@ -445,7 +458,7 @@ window.ideSettings = (() => {
     }
     if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
     const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap,
-      autosave = draft.autosave || 0, editor: editorLook = draft.editor, toolbar: buttons, serverCalls: calls, ...rest } = data;
+      autosave = draft.autosave || 0, editor: editorLook = draft.editor, toolbar: buttons, serverCalls: calls, gitColors, ...rest } = data;
     if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
     if (version > fileVersion)
       throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
@@ -456,6 +469,7 @@ window.ideSettings = (() => {
       throw Error("В файле неверно указано время автосохранения.");
     if (buttons !== undefined && !buttonBar.valid(buttons)) throw Error("В файле неверно указаны кнопки панели.");
     if (calls !== undefined && !serverCalls.valid(calls)) throw Error("В файле неверно указан цвет вызовов сервера.");
+    if (gitColors !== undefined && !serverCalls.valid(gitColors)) throw Error("В файле неверно указан цвет изменений Git.");
     const known = {}, ignored = Object.keys(rest), released = [];
     for (const [id, key] of Object.entries(keys)) {
       const command = commands.find(([other]) => other === id);
@@ -476,7 +490,7 @@ window.ideSettings = (() => {
       next[id] = "";
       released.push(title);
     }
-    return { bindings: next, density, minimap, autosave, editorLook: checkedEditor(editorLook), buttons, calls, ignored, released };
+    return { bindings: next, density, minimap, autosave, editorLook: checkedEditor(editorLook), buttons, calls, gitColors, ignored, released };
   }
 
   /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
@@ -533,9 +547,10 @@ window.ideSettings = (() => {
         const text = await file.text();
         // The dialog could have been closed or switched to another section.
         if (!result.isConnected) return;
-        const { bindings: keys, density, minimap, autosave, editorLook, buttons, calls, ignored, released } = imported(text, draft);
+        const { bindings: keys, density, minimap, autosave, editorLook, buttons, calls, gitColors, ignored, released } = imported(text, draft);
         if (buttons) draft.toolbar = buttons;
         if (calls) draft.serverCalls = calls;
+        if (gitColors) draft.gitColors = gitColors;
         Object.assign(draft, { bindings: keys, density });
         if (minimap) draft.minimap = true;
         else delete draft.minimap;
@@ -654,13 +669,16 @@ window.ideSettings = (() => {
       const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
         : !recentKey.test(key));
       if (!checkedEditor(draft.editor)) delete draft.editor;
-      const { toolbar: buttons, serverCalls: calls, ...settings } = draft;
+      const { toolbar: buttons, serverCalls: calls, gitColors, ...settings } = draft;
       apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
       if (buttons) await buttonBar.replace(buttons).catch(error => {
         throw Error("Настройки сохранены, кроме кнопок панели. " + error.message);
       });
       if (calls) await serverCalls.save(calls).catch(error => {
         throw Error("Настройки сохранены, кроме цвета вызовов сервера. " + error.message);
+      });
+      if (gitColors) await gitTree.save(gitColors).catch(error => {
+        throw Error("Настройки сохранены, кроме цвета изменений Git. " + error.message);
       });
     });
     const nav = document.querySelector(".idePreferences nav");

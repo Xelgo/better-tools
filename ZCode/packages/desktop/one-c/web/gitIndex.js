@@ -1,3 +1,13 @@
+// The Git index and the list of measurements both select ranges in visible order.
+window.selectListRows = (selected, keys, additive, range) => {
+  if (!additive) selected.clear();
+  const remove = additive && !range && keys.every((key) => selected.has(key));
+  for (const key of keys) {
+    if (remove) selected.delete(key);
+    else selected.add(key);
+  }
+};
+
 // The same file can have both a working copy and a staged version. Selection belongs to one side.
 window.createGitIndex = ({ change, inspect }) => {
   let tree = false, ready = false, currentProject, activeSide, anchor;
@@ -180,18 +190,14 @@ window.createGitIndex = ({ change, inspect }) => {
   function choose(side, index, range, additive) {
     const row = side.rows[index];
     const first = range && side === activeSide ? side.rows.findIndex((item) => item.path === anchor) : -1;
-    if (activeSide !== side || !additive) selected.clear();
+    if (activeSide !== side) selected.clear();
     activeSide = side;
     if (first < 0) anchor = row.path;
     const paths = row.children && first < 0
       ? [...side.entries.keys()].filter((key) => key.startsWith(row.path + "/"))
       : first < 0 ? [row.path] : side.rows.slice(Math.min(first, index), Math.max(first, index) + 1)
         .filter((r) => !r.children).map((r) => r.path);
-    const remove = additive && !range && paths.every((p) => selected.has(p));
-    for (const path of paths) {
-      if (remove) selected.delete(path);
-      else selected.add(path);
-    }
+    window.selectListRows(selected, paths, additive, range);
     focusRow(side, index);
     controls();
     if (!row.children && !range && !additive) inspect(row.path, side.staged);

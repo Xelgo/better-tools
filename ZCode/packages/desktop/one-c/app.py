@@ -41,6 +41,7 @@ from extension_borrow import form_stamp
 import attribute_removal
 import breakpoints
 import debug_agent
+import debug_measures
 import object_removal
 import module_methods
 import object_check
@@ -600,6 +601,8 @@ def save(dump, body, preview=False):
                                                   data, mode, removals)
         if isinstance(body.get("structure"), dict):
             updated = creation.attribute_order(updated, body["structure"])
+    if path.suffix.lower() == '.xml':
+        creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated)
     if method_lines:
@@ -729,7 +732,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -751,6 +754,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError('Неверный формат запроса')
             workspace=self.server.workspace
+            if self.path == '/api/git-tree':
+                self.reply(git_workspace.navigator(workspace, body))
+                return
             if self.path == '/api/git':
                 if body.get("op") in ("blame", "blameHead"):
                     # HTTP/1.0, the entire body is read. Readability here means the client disconnected.
@@ -771,6 +777,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/debug':
+                if body.get('op') == 'measures':
+                    self.reply(debug_measures.command(workspace.runtime, body))
+                    return
                 if body.get('op') == 'agent':
                     self.reply(debug_agent.request(workspace, body))
                     return
@@ -897,6 +906,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload = ide_settings.save_toolbar(workspace, body.get('toolbar'), body.get('replace') is True)
                 elif self.path == '/api/server-calls':
                     payload = ide_settings.save_server_calls(workspace, body.get('serverCalls'))
+                elif self.path == '/api/git-colors':
+                    payload = ide_settings.save_git_colors(workspace, body.get('gitColors'))
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}
@@ -979,6 +990,8 @@ class Handler(BaseHTTPRequestHandler):
                     changes = guard.changes(after, token) if guard else dict(
                         polling=True, revision=0, token='', paths=[], roots=[])
                     bases = self.server.workspace.base_status
+                    if 'git' in params:
+                        changes = dict(changes, git=git_workspace.tree_stamps(self.server.workspace))
                     seen = params.get('points', [''])[0]
                     if seen.isdecimal():
                         changes = dict(changes, points=breakpoints.news(self.server.workspace, int(seen)))

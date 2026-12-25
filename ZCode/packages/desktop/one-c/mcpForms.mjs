@@ -163,6 +163,8 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         "Pages", "Page", "CommandBar", "Button", "Popup", "ButtonGroup", "LabelDecoration", "PictureDecoration",
         "FormItemAddition",
       ]).optional(),
+      command: z.string().max(80).optional()
+        .describe("Команда формы для Button, новая создаётся. Без команды 1С не показывает кнопку."),
       source: z.string().optional(),
       additionType: z.enum(["SearchStringRepresentation", "ViewStatusRepresentation", "SearchControl"]).optional(),
       parent: z.string().optional(),
@@ -189,7 +191,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "remove_form_elements",
-    "Убрать поля или кнопки с формы. Укажите ref элементов и revision из get_form_layout_snapshot. Данные и модуль сохраняются.",
+    "Убрать элементы с формы вместе с вложенными. Укажите ref элементов и revision из get_form_layout_snapshot. Данные и модуль сохраняются.",
     { formPath: fqn, refs: z.array(z.string()).min(1), revision: z.string() },
     async ({ formPath, refs, revision }, project) => {
       const { api } = project;

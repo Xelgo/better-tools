@@ -1,5 +1,6 @@
 """Insertions in the form editor preserve the surrounding XML."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -9,7 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from form_elements import attribute_step, place
-from metadata import Dump
+from metadata import Dump, xml
+from properties import inspect_xml, patch_xml
+
+TABLE = """<Table name="Строки" id="50"><DataPath>{path}</DataPath><AutoCommandBar name="СтрокиПанель" id="51"/>
+<SearchStringAddition name="СтрокиСтрокаПоиска" id="52"><AdditionSource><Item>Строки</Item><Type>SearchStringRepresentation</Type></AdditionSource></SearchStringAddition>
+<ChildItems><ColumnGroup name="Колонки" id="53"><ChildItems><InputField name="Колонка" id="54"/></ChildItems></ColumnGroup></ChildItems></Table>"""
+OUTSIDE = """<InputField name="Поле" id="55"/>
+<Button name="Добавить" id="56"><Type>UsualButton</Type><CommandName>Form.Item.Строки.StandardCommand.Add</CommandName></Button>
+<Button name="Закрыть" id="57"><Type>UsualButton</Type><CommandName>Form.StandardCommand.Close</CommandName></Button>
+<CommandBar name="Панель" id="58"><CommandSource>Item.Строки</CommandSource></CommandBar>
+<SearchStringAddition name="Поиск" id="59"><AdditionSource><Item>Строки</Item><Type>SearchStringRepresentation</Type></AdditionSource></SearchStringAddition>"""
 
 
 class FormElements(unittest.TestCase):
@@ -33,6 +44,92 @@ class FormElements(unittest.TestCase):
                                  f'\t\t\t<ExtendedTooltip name="{name}РасширеннаяПодсказка" id="{uid + 2}"/>\n'
                                  '\t\t</InputField>\n')
                     self.assertEqual(raw, form("<ChildItems>\n" + controls + "\t</ChildItems>\n\t" + attributes))
+
+    def test_table_leaves_with_its_columns_and_references(self):
+        fields = ("<InputField name=\"Ячейка\"><DataPath>Items.Строки.CurrentData.Товар</DataPath><ChoiceParameterLinks>"
+                  "<Link><Name>Отбор</Name><DataPath>Элементы.Строки.ТекущиеДанные.Товар</DataPath></Link>"
+                  "<Link><Name>Отбор2</Name><DataPath>Объект.Дата</DataPath></Link></ChoiceParameterLinks></InputField>")
+        raw = ("<Form><ChildItems>" + TABLE.format(path="Объект.Строки") + OUTSIDE + fields + "</ChildItems><Commands>"
+               "<Command name=\"К\"><AssociatedTableElementId>Строки</AssociatedTableElementId></Command></Commands></Form>").encode()
+        refs = {n["name"]: n["id"] for n in inspect_xml(raw)["nodes"]}
+        for names in (["Строки"], ["Колонка", "Строки", "Колонки"]):
+            with self.subTest(names=names):
+                result = patch_xml(raw, {}, {}, [refs[n] for n in names])
+                self.assertNotIn("Строки", result.decode())
+                self.assertNotIn("Колонка", result.decode())
+                form = xml(result)
+                self.assertEqual([n.get("name") for n in form.find("ChildItems")],
+                                 ["Поле", "Добавить", "Закрыть", "Панель", "Поиск", "Ячейка"])
+                self.assertEqual([n.text for n in form.iter("DataPath")], ["Объект.Дата"])
+                self.assertEqual(len(form.findall(".//Link")), 1)
+                self.assertEqual([n.text for n in form.iter("CommandName")], ["0", "Form.StandardCommand.Close"])
+        with self.assertRaisesRegex(ValueError, "только размещённые"):
+            patch_xml(raw, {}, {}, [refs["СтрокиСтрокаПоиска"]])
+
+    def test_button_with_command(self):
+        raw = b"<Form><Attributes/><Parameters/></Form>"
+        for command, stored in (("Заполнить", "Заполнить"), ("заполнить", "Заполнить"), ("Печать", "Печать")):
+            raw, name = place(raw, dict(kind="Button", command=command), {})
+            self.assertEqual(xml(raw).findtext(f"ChildItems/Button[@name='{name}']/CommandName"), "Form.Command." + stored)
+        form = xml(raw)
+        self.assertEqual([n.tag for n in form], ["ChildItems", "Attributes", "Commands", "Parameters"])
+        self.assertEqual([(c.get("name"), c.get("id")) for c in form.find("Commands")], [("Заполнить", "1"), ("Печать", "2")])
+        with self.assertRaisesRegex(ValueError, "только для кнопки"):
+            place(raw, dict(kind="InputField", command="Печать"), {})
+
+    def test_editor_removes_table_and_adds_button(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root, TABLE.format(path="Нет") + OUTSIDE)
+            file = root / data["path"] / "Ext/Form.xml"
+            with reader(root) as url, sync_playwright() as pw:
+                browser = pw.chromium.launch()
+                try:
+                    page = browser.new_page(viewport={"width": 1570, "height": 940})
+                    page.goto(url)
+                    page.wait_for_selector("#tree .row")
+                    page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+                    remove = page.locator("#removeFormElement")
+
+                    def part(name):
+                        return page.locator("#outline .part").get_by_text(name, exact=True)
+
+                    part("СтрокиСтрокаПоиска").click()
+                    expect(remove).to_be_disabled()
+                    expect(remove).to_have_attribute("title", re.compile('часть элемента "Строки".*Положение строки поиска'))
+                    part("Строки").click()
+                    expect(remove).to_be_enabled()
+                    part("Колонка").click(modifiers=["ControlOrMeta"])
+                    part("Поле").click(modifiers=["ControlOrMeta"])
+                    remove.click()
+                    for name in ("Строки", "Колонка", "Поле"):
+                        expect(part(name)).to_have_count(0)
+                    page.click("#undoDraft")
+                    for name in ("Строки", "Колонка", "Поле", "СтрокиСтрокаПоиска"):
+                        expect(part(name)).to_be_visible()
+                    self.assertFalse(page.evaluate("active.dirty"))
+                    page.click("#redoDraft")
+                    expect(part("Строки")).to_have_count(0)
+
+                    page.locator('#outline [data-ref="0"]').click()
+                    for command in ("Команда1", ""):
+                        page.click("#addFormElement")
+                        page.select_option("#formElementKinds", "Button")
+                        expect(page.locator("#formButtonCommand")).to_have_value("Команда1" if command else "Команда2")
+                        page.fill("#formButtonCommand", command)
+                        page.click("#wsApply")
+                        expect(page.locator("#wsDialog")).to_be_hidden()
+                        shown = page.locator(f"#preview [data-control='{page.evaluate('active.ref')}']")
+                        (expect(shown).not_to_have_class if command else expect(shown).to_have_class)(re.compile("noCommand"))
+                    page.evaluate("saveActive()")
+                    page.wait_for_function("!active.dirty && !active.saving")
+                    form = xml(file.read_bytes())
+                    self.assertNotIn("Строки", [n.get("name") for n in form.iter()])
+                    self.assertEqual([n.text for n in form.findall("ChildItems/Button/CommandName")][-2:],
+                                     ["Form.Command.Команда1", "0"])
+                    self.assertIsNotNone(form.find("Commands/Command[@name='Команда1']"))
+                finally:
+                    browser.close()
 
     def test_basis_follows_configuration_and_list_source(self):
         with TemporaryDirectory() as temp:
@@ -74,3 +171,118 @@ class FormElements(unittest.TestCase):
                     expect(field).to_be_visible()
                 finally:
                     browser.close()
+
+
+class AttributeSelection(unittest.TestCase):
+    def open_form(self, count=0):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve() / "Проект"
+        data = project(root, '<InputField name="Дата" id="1"/>')
+        if count:
+            owner = root / f'Documents/{data["doc"]}.xml'
+            extra = "".join(f"<Attribute><Properties><Name>Поле{i}</Name></Properties></Attribute>" for i in range(count))
+            owner.write_bytes(owner.read_bytes().replace(b"<Form>", extra.encode() + b"<Form>"))
+        self.file = root / data["path"] / "Ext/Form.xml"
+        self.main = data["main"]
+        self.table = data["table"]
+        self.columns = data["columns"]
+        url = self.enterContext(reader(root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1600, "height": 1050})
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+        page.locator("#formData .mainAttribute [data-expand]").click()
+        expect(self.row(page, self.table)).to_be_visible()
+        self.root = page.locator('#outline [data-ref="0"]')
+        self.picked = page.locator("#outline .part.picked")
+        return page
+
+    def row(self, page, field):
+        return page.locator(f'#formData [data-form-path="{self.main}.{field}"]')
+
+    def test_visible_selection_and_focus(self):
+        page = self.open_form()
+        picked = page.locator("#formData .picked")
+        number, date, mark = (self.row(page, key) for key in ("Number", "Date", "DeletionMark"))
+        date.click()
+        number.click(modifiers=["ControlOrMeta"])
+        expect(picked).to_have_count(2)
+        expect(page.locator("#subject")).to_contain_text("Номер")
+        date.click(modifiers=["ControlOrMeta"])
+        expect(picked).to_have_count(1)
+        expect(page.locator("#subject")).to_contain_text("Дата")
+        number.click()
+        mark.click(modifiers=["Shift"])
+        expect(picked).to_have_count(3)
+        page.keyboard.press("Shift+ArrowUp")
+        expect(picked).to_have_count(2)
+        expect(date.locator("[data-field]")).to_be_focused()
+        page.keyboard.press("Shift+ArrowDown")
+        expect(picked).to_have_count(3)
+        page.keyboard.press("ControlOrMeta+a")
+        expect(picked).to_have_count(page.locator("#formData [data-field]").count())
+        date.click()
+        page.locator("#dataFilter").press("ControlOrMeta+a")
+        expect(picked).to_have_count(1)
+        page.locator("#formData .mainAttribute [data-field]").click(modifiers=["ControlOrMeta"])
+        page.locator("#formData .mainAttribute").drag_to(self.root)
+        expect(self.picked).to_have_text(["Дата1"])
+        expect(page.locator("#status")).to_contain_text(self.main)
+
+    def test_drag_order_marker_and_undo(self):
+        page = self.open_form()
+        date, number = (self.row(page, key) for key in ("Date", "Number"))
+        date.click()
+        number.click(modifiers=["ControlOrMeta"])
+        date.drag_to(page.locator('#outline [title^="Дата"]'), target_position={"x": 8, "y": 3})
+        expect(self.picked).to_have_text(["Номер", "Дата1"])
+        # Both are marked in the preview as well, also when it is painted again.
+        expect(page.locator("#preview .controlSelected")).to_have_count(2)
+        self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Номер", "Дата1", "Дата"])
+        page.evaluate("historyStep(false)")
+        self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Дата"])
+        expect(page.locator("#formData .picked")).to_have_count(2)
+        self.row(page, "Posted").drag_to(self.root)
+        expect(self.picked).to_have_text(["Проведен"])
+        self.assertEqual(page.evaluate("active.doc.layout.children.length"), 2)
+
+    def test_table_columns_and_partial_drop(self):
+        page = self.open_form()
+        table = self.row(page, self.table)
+        table.locator("[data-expand]").click()
+        column = self.table + "." + self.columns[0]
+        cell = self.row(page, column)
+        cell.click()
+        self.row(page, "Date").click(modifiers=["ControlOrMeta"])
+        cell.drag_to(self.root)
+        expect(self.picked).to_have_text(["Дата1"])
+        expect(page.locator("#status")).to_contain_text(column)
+        table.locator("[data-field]").click()
+        cell.click(modifiers=["ControlOrMeta"])
+        self.row(page, "Number").click(modifiers=["ControlOrMeta"])
+        page.click("#addFormElement")
+        expect(self.picked).to_have_text(["Номер", self.table])
+        page.evaluate("saveActive()")
+        items = xml(self.file.read_bytes()).find("ChildItems")
+        self.assertEqual([n.get("name") for n in items], ["Дата", "Дата1", "Номер", self.table])
+        self.assertEqual([n.get("name") for n in items.find("Table/ChildItems")], self.columns)
+        cell.click()
+        self.row(page, self.table + "." + self.columns[1]).click(modifiers=["ControlOrMeta"])
+        page.click("#addFormElement")
+        expect(self.picked).to_have_text([name + "1" for name in self.columns[:2]])
+
+    def test_large_drag_renders_once(self):
+        page = self.open_form(300)
+        page.fill("#dataFilter", "Поле")
+        first = self.row(page, "Поле0")
+        first.click()
+        page.keyboard.press("ControlOrMeta+a")
+        page.evaluate("""() => {
+            const render = window.renderForm;
+            window.renders = 0;
+            window.renderForm = (...args) => { window.renders++; return render(...args); };
+        }""")
+        first.drag_to(self.root)
+        expect(self.picked).to_have_count(300)
+        self.assertEqual(page.evaluate("[renders, active.structure.formSteps.length, active.history.length]"), [1, 1, 1])

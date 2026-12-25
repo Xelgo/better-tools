@@ -634,7 +634,7 @@ class FormCheck:
         field = node.find("CommandName")
         content = text(field) if field is not None else ""
         parts = content.split(".")
-        if not content and not self.borrowed:
+        if content in ("", "0") and not self.borrowed:
             self.add("warning", "command", node, self.name(node), "У кнопки нет команды.")
         elif parts[:2] == ["Form", "Command"] and ".".join(parts[2:]).casefold() not in self.commands:
             self.add(self.check.missing, "command", field, self.name(node), f'"{short(content)}": в форме нет такой команды.')

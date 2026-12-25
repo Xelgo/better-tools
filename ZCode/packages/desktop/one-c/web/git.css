@@ -1,3 +1,18 @@
+#tree .projectRow .gitBranch {
+  margin-left: 0;
+  min-width: 0;
+}
+#tree .gitChanged {
+  color: var(--git-change-light);
+}
+body.dark #tree .gitChanged {
+  color: var(--git-change-dark);
+}
+#tree .gitChanged::before {
+  content: "›";
+  font-weight: bold;
+  margin-right: 4px;
+}
 #wsDialog:has(.gitLocations) {
   width: min(94vw, 820px);
 }
@@ -77,7 +92,7 @@
   color: var(--fg);
   box-shadow: inset 0 -2px var(--accent);
 }
-#middle > section:has(> #gitDiff:not([hidden])) > :not(#tabBar, #gitDiff),
+#middle > section > #gitDiff:not([hidden]) ~ :not(#tabBar),
 #gitPatch:empty,
 #gitHint:has(+ #gitPatch:not(:empty)) {
   display: none;
