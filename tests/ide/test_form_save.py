@@ -157,6 +157,11 @@ class SavedFields(unittest.TestCase):
             result = change(raw, name="Объект", types=[{"type": "DocumentObject", "reference": "Другой"}])
             self.assertEqual(outside_type(result, "Объект"),
                              outside_type(form(lists(kept, kept), ""), "Объект"))
+            # The same type keeps the fields that the IDE does not know, such as common attributes.
+            fields = ["Объект.Общий", kept[0]]
+            raw = form(lists(fields, fields), "")
+            result = change(raw, name="Объект", types=[{"type": "DocumentObject", "reference": data["doc"]}])
+            self.assertEqual(outside_type(result, "Объект"), outside_type(raw, "Объект"))
             # A column is a part of its table. A list without fields leaves no element.
             part = "Таблица.Колонка.Variant"
             raw = form("", lists([part], ["Таблица", "Таблица.Колонка", part]))

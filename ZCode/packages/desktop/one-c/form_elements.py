@@ -270,6 +270,11 @@ def update_attribute(raw, spec, remove, support, mode):
     return raw, new_name
 
 
+def value_types(raw, table, name):
+    path = f"Attributes/Attribute[@name='{table or name}']" + (f"/Columns/Column[@name='{name}']" if table else "")
+    return {(e.text or "").strip().split(":")[-1] for e in xml(raw).findall(path + "/Type/*") if not e.tag.endswith("Qualifiers")}
+
+
 def drop_lost_fields(raw, table, name, available):
     """1C refuses a form whose lists keep fields of an earlier type, so they go with the change of the type."""
     known = {p.casefold() for key, info in available.items() for p in (key, info.get("alias", key))}
@@ -387,10 +392,14 @@ def project(dump, rel, raw, structure, draft, support, mode):
             if cfg is None and not dump.external:
                 cfg = xml(dump.path("Configuration.xml"))[0]
             editing = "attributeType" in step
+            before = raw
             raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode)
             available = paths(dump, rel, raw, draft)
             if editing:
-                raw = drop_lost_fields(raw, step["attributeType"].get("table"), name, available)
+                table = step["attributeType"].get("table")
+                # The IDE does not know all fields of a type: with the same type they all stay.
+                if value_types(before, table, name) != value_types(raw, table, name):
+                    raw = drop_lost_fields(raw, table, name, available)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)
