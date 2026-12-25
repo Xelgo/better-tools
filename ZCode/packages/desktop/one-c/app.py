@@ -603,6 +603,8 @@ def save(dump, body, preview=False):
         writer = dcs if dcs.read(raw) is not None else spreadsheet
         updated = writer.patch(raw, body.get('changes'))
     else:
+        if removals or "moveFormItem" in body:
+            extension_forms.check_items(projected, removals, body.get("moveFormItem"))
         updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
                                                   data, mode, removals)
         if isinstance(body.get("structure"), dict):
