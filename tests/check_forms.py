@@ -68,12 +68,21 @@ def project(root, controls="", extra="", column_count=3):
     return dict(doc=doc, form=form, main=main, attr=attr, table=table, columns=columns, command=command, path=path)
 
 
+def open_document(page, data):
+    """Open the two tabs used by the document and form scenarios."""
+    from clean_dump import open_module
+    open_module(page, f"Documents/{data['doc']}/Ext/ObjectModule.bsl")
+    page.evaluate("""async path => {
+        await show(await resolveFileNode(path), "form", true);
+    }""", data["path"] + ".xml")
+
+
 def inspect(page, url, data):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(20000)
     page.goto(url)
-    page.wait_for_selector("#editor .view-line")
+    open_document(page, data)
     page.locator("#tabs .tab").filter(has_text=data["form"]).click()
     left, right = page.locator("#outline"), page.locator("#formData")
     expect(right).to_contain_text("ДокументОбъект." + data["doc"])

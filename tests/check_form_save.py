@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from check_forms import descriptor, expect, project, reader, sync_playwright, write
+from check_forms import open_document, descriptor, expect, project, reader, sync_playwright, write
 
 BOM = b"\xef\xbb\xbf"
 EXTERNAL = {"ExternalDataProcessor": "ВнешняяОбработкаОбъект", "ExternalReport": "ВнешнийОтчетОбъект"}
@@ -97,7 +97,7 @@ def exercise_external(page, url, file, form, caption):
 
 def open_form(page, url, data):
     page.goto(url)
-    page.wait_for_selector("#tree .row")
+    open_document(page, data)
     page.locator("#tabs .tab").filter(has_text=data["form"]).click()
     page.wait_for_function("active?.mode === 'form' && active.ready")
     page.locator("#formData [data-field]").filter(has_text="Объект").first.wait_for()

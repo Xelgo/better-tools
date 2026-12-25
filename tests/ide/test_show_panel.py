@@ -2,7 +2,7 @@
 
 import unittest
 
-from test_module_panel import Browser, COMMON, expect, open_module
+from test_module_panel import Browser, COMMON, expect, open_module, wait_for_ide
 
 QUICK = ["Навигатор", "Свойства / Структура модуля", "Проблемы BSL", "Приложения", "Процессы", "Точки останова",
          "Изменения Git"]
@@ -159,7 +159,8 @@ class ShowPanel(Browser):
         with self.session() as page:
             page.add_init_script(BRIDGE)
             page.reload()
-            page.wait_for_function("() => typeof active === 'object' && active?.ready && window.command")
+            wait_for_ide(page)
+            page.wait_for_function("() => window.command")
             expect(page.locator("#panelChoiceButton")).to_be_hidden()
             # No document is open when the page sends the list for the first time.
             self.assertEqual([panel["id"] for panel in page.evaluate("sent[0]") if panel["reason"]], ["inspector"])

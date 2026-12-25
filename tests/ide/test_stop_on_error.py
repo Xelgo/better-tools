@@ -13,7 +13,7 @@ from clean_dump import DOCUMENT, FORM
 from test_debug_errors import module_id
 from test_debug_menu import CONTRAST
 from test_mcp_debug import TARGET, Debugger, Server1C, encoded
-from test_module_panel import COMMON, MANAGER, expect, open_module
+from test_module_panel import COMMON, MANAGER, expect, open_module, wait_for_ide
 
 ALL = "Все исключения"
 FIRST, SECOND = "Деление на 0; повтор", 'Поле объекта не обнаружено ("Имя" <1>)'
@@ -64,7 +64,7 @@ class Rules(Debugger):
         page.goto(self.url)
         page.wait_for_function("() => !!document.querySelector('#dbgStart').onclick")
         if len(self.ws.state["projects"]) == 1:
-            page.wait_for_function("() => typeof active === 'object' && active?.ready")
+            wait_for_ide(page)
         page.evaluate("panelDock.show('dbgPoints')")
         return page
 
@@ -300,7 +300,8 @@ class Panel(Rules):
         self.assertEqual(self.session1c.users, {"иванов", "петров"})
         self.seen(page, False, (FIRST, True), (SECOND, True), on=True)
         page.reload()
-        page.wait_for_function("() => typeof active === 'object' && active?.ready && debugTools.connected()")
+        wait_for_ide(page)
+        page.wait_for_function("debugTools.connected()")
         self.seen(page, False, (FIRST, True), (SECOND, True), on=True)
         page.evaluate("document.querySelector('#dbgDisconnect').click()")
         page.wait_for_function("!debugTools.connected()")

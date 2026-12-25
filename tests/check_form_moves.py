@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 
-from check_forms import expect, name, project, reader, sync_playwright
+from check_forms import open_document, expect, name, project, reader, sync_playwright
 
 
 def check(browser, root):
@@ -44,6 +44,7 @@ def check(browser, root):
             }""", arg=[key, expected], timeout=4000)
 
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click()
         expect(tree(a)).to_be_visible()
         for invalid in [

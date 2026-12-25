@@ -18,7 +18,7 @@ window.createDebugPoints = ({ changed, save }) => {
   const split = (text) => text.split(/\r\n|\r|\n/);
   const live = (path) => points.filter((p) => p.path === path && !p.lost);
   const version = (m) => m.model.getAlternativeVersionId();
-  const available = (p) => texts.has(p.path);
+  const available = (p) => texts.has(p.path) && !(p.lost && missing.has(p.path));
   const idOf = (p) => (p.id ??= crypto.randomUUID());
   const differs = (a, b, name) => (a?.[name] ?? null) !== (b?.[name] ?? null);
   const free = (p, line) => !live(p.path).some((other) => other !== p && other.line === line);
@@ -246,9 +246,11 @@ window.createDebugPoints = ({ changed, save }) => {
     if (changes().length) save();
   }
 
-  function attach({ path, model }) {
+  function attach({ path, model }, absent) {
     const m = { path, model, savedId: model.getAlternativeVersionId(), ids: [], history: new Map() };
     settle(path, model.getValue());
+    // An empty editor for a missing module cannot navigate to points from its former file.
+    if (absent) missing.add(path);
     modules.set(path, m);
     model.onDidChangeContent((event) => {
       edited(m, event);
@@ -282,7 +284,9 @@ window.createDebugPoints = ({ changed, save }) => {
     if (m?.model !== t.model) return;
     m.savedId = version(m);
     for (const p of points) if (p.path === m.path) delete p.ahead;
+    const created = missing.has(m.path);
     known(m.path, text);
+    if (created) changed();
     persist();
   }
 

@@ -357,7 +357,7 @@ Workspace, без дубликатов и без изменения дерева
 
 Все конфигурации и формы обрабатываются по единым правилам. Поведение определяют типы платформы, свойства XML, привязки данных, настройки и структура метаданных. Запрещены исключения и проверки для конкретных прикладных форм, объектов, команд, реквизитов, стилей, путей выгрузки, UUID и текстов заголовков. Запрет распространяется на рабочий код, CSS, примеры для автоматических проверок и сами проверки. Не подгонять геометрию под конкретный снимок экрана.
 
-При отсутствии закреплённых вкладок в единственном проекте выбирается первый доступный документ в порядке конфигурации. Основную форму определяет DefaultObjectForm. Картинки и подписи прикладных команд задаются метаданными. Для привязки к владельцу используется имя главного реквизита из MainAttribute и его тип.
+При первом запуске и после закрытия всех вкладок редактор показывает подсказку "Выберите объект в навигаторе". Основную форму определяет DefaultObjectForm. Картинки и подписи прикладных команд задаются метаданными. Для привязки к владельцу используется имя главного реквизита из MainAttribute и его тип.
 
 Проверки форм используют синтетические данные с изменяемыми именами или выбор по свойствам метаданных. Переименование с обновлением ссылок должно сохранять поведение. Примеры пользователей служат для диагностики. Стандартные идентификаторы платформы и предлагаемые имена новых объектов сохраняются по назначению.
 
@@ -419,7 +419,7 @@ Scope Electron's single-instance lock to the canonical workspace directory via Z
     Workspace → контекст запроса → операция или фоновый поток → .metadata/BetterTools
     Реестр и раскладка → .BetterTools/<storageId> → индекс восстановления в профиле
 
-The reader owns .BetterTools. The initial directory stores workspace.json (projects and application bindings), tabs.json, layout.json and breakpoints.json there under a private workspace ID. Directly opening a dump uses that dump for both roles. Separate workspaces attaching the same dump keep independent settings even if a linked source goes offline.
+The reader owns .BetterTools. The initial directory stores workspace.json (projects and application bindings), tabs.json, session.json, layout.json and breakpoints.json there under a private workspace ID. Directly opening a dump uses that dump for both roles. Separate workspaces attaching the same dump keep independent settings even if a linked source goes offline.
 
     open → .BetterTools/workspace-id.json → recover existing local registry → refresh profile index → local reader
     confirmed edit → atomic local JSON replacement → refresh profile recovery index → publish revision
@@ -739,7 +739,7 @@ unknown field, invalid input and both 2.20 and 2.21 exports.
 
 ## Top document tabs
 
-The renderer owns the ordered tabs. A managed form and its module are always one visible tab. Pin/unpin moves the owner to or from the pinned prefix without changing the active document. Dragging reorders peers. The local service stores only pinned document locators in tabs.json under the workspace storage directory. No document contents or unsaved edits enter this list. Restore existing pins before the default sample, skipping missing nodes.
+The renderer owns the ordered tabs. A managed form and its module are always one visible tab. Pin/unpin moves the owner to or from the pinned prefix without changing the active document. Dragging reorders peers. The local service keeps tabs.json limited to pinned locators for older versions. The adjacent session.json stores the active index and up to 512 ordered tabs with their path, mode, title, kind, optional module and pin flag. No draft text is saved. Restore the active view first and load other branches and files on demand. Skip missing files and damaged entries, selecting the nearest surviving tab. Fall back to tabs.json if the session is missing or unreadable.
 
 ObjectModule.bsl and ManagerModule.bsl share the metadata object's top tab. Show the
 supported module pages after Основные and Данные, even for omitted empty files.
@@ -755,7 +755,7 @@ module pages and the containing tab. Close, reopen, pin and cycle by owner.
     → load shared drafts on demand → render only the active view
     button / right click / shortcut → target visible owners → guard all their drafts
     → cancel without mutation or close once → nearest remaining view or empty editor
-    → persist changed pins in order and retain a bounded list of closed locators in memory
+    → coalesce session changes and flush pending writes on exit and retain a bounded list of closed locators in memory
 
 Group commands skip pins. Direct close may close a pinned tab. Cancel a group close with unsaved edits and verify no tabs disappear. Retain the active view when possible. Reopen a closed tab from disk with Ctrl+Shift+T. Verify middle click, Ctrl+W, Ctrl+Tab, saved-only close, left/right/others, overflow list and restoring pins on another launch. Do not apply top tab shortcuts over modal dialogs.
 

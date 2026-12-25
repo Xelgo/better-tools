@@ -169,6 +169,24 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       refreshMenu();
     });
   }
+  // The reader exits with this window. Give the last tab change time to reach it.
+  let flushing = false, readyToClose = false;
+  win.on("close", (event) => {
+    if (readyToClose || win.webContents.isDestroyed()) return;
+    event.preventDefault();
+    if (flushing) return;
+    flushing = true;
+    void Promise.race([
+      win.webContents.executeJavaScript("window.flushTabs?.()").catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]).then(() => {
+      flushing = false;
+      if (win.isDestroyed()) return;
+      readyToClose = true;
+      win.close();
+      readyToClose = false;
+    });
+  });
   win.webContents.on("will-prevent-unload", (event) => {
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",

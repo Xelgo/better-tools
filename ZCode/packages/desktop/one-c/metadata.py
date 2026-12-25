@@ -530,11 +530,6 @@ class Dump:
                 if extension:
                     self.mark_adoption(entry)
                 groups[item.tag].append(entry)
-        # 部分导出可能只包含配置中列出的少数文档，按元数据顺序选取已存在的文档。
-        for doc in groups['Document']:
-            if self.path(doc['path']).is_file():
-                doc['startup'] = True
-                break
         count=sum(map(len,groups.values()))
         document_groups=[group(t,groups.pop(t,[])) for t in ('DocumentNumerator','Sequence')]
         groups['Document']=document_groups+groups['Document']

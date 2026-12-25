@@ -16,6 +16,8 @@ def exercise(pw, root, url):
     page.on('pageerror',lambda e: errors.append(e.stack or str(e)))
     page.set_default_timeout(9000)
     page.goto(url)
+    from clean_dump import open_module
+    open_module(page)
     page.wait_for_selector('.view-line')
     tree=page.locator('#tree')
     doc='СчетНаОплатуПокупателю'

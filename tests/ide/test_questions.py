@@ -254,6 +254,7 @@ class Questions(Browser):
         module = self.root / COMMON
         original = module.read_bytes()
         with self.session() as page:
+            open_module(page)
             page.locator(".projectRow").first.click(button="right")
             page.get_by_role("menuitem", name="Сравнить и объединить…").click()
             page.fill("#wsCompareFolder", str(other))
