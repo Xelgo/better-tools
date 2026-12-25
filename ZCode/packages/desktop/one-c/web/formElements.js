@@ -137,6 +137,8 @@ window.formElementsDraft = (() => {
       else status("Изменён тип реквизита «" + node.name + "» · " + ideSettings.saveHint());
     }
     else if (attribute) status("Перетащите реквизит на форму или нажмите «Добавить элемент» · " + ideSettings.saveHint());
+    else if (operation.element?.kind === "Button" && !operation.element.command)
+      status('Добавлена кнопка "' + node.name + '" без команды. 1С её не покажет', true);
     else status(purpose ? "Изменён тип формы · " + ideSettings.saveHint() : "Добавлен элемент «" + node.name + "» · " + ideSettings.saveHint());
   }
   async function change(t, operation) {
@@ -198,7 +200,8 @@ window.formElementsDraft = (() => {
     const byPath = host.id === "0" || containers.has(host.kind)
       ? kind => openByPath(t, () => open(t, kind)) : null;
     const tables = t.doc.nodes.filter(n => n.kind === "Table" && !t.removed.includes(n.id)).map(n => n.name);
-    window.chooseFormElementKind(allowed, spec => change(t, { element: {...spec, ...place} }), byPath, selected, tables);
+    const commands = t.doc.nodes.filter(n => n.kind === "Command").map(n => n.name);
+    window.chooseFormElementKind(allowed, spec => change(t, { element: {...spec, ...place} }), byPath, selected, tables, commands);
   }
 
   function openByPath(t, back) {
