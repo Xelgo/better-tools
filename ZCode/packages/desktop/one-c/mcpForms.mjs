@@ -96,7 +96,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     saveBinding,
     changedProject,
   );
-  async function saveBinding({ formPath, revision, ...bindCommand }, project) {
+  async function saveBinding({ projectName: _projectName, formPath, revision, ...bindCommand }, project) {
     const { api } = project;
     const file = await formFile(project, formPath);
     const { bindingInfo } = await api("document", file);
@@ -168,7 +168,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       parent: z.string().optional(),
       before: z.string().optional(),
     },
-    async ({ formPath, revision, ...element }, project) => {
+    async ({ projectName: _projectName, formPath, revision, ...element }, project) => {
       const { api } = project;
       const file = await formFile(project, formPath);
       if (!(await api("document", file)).formPaths)
