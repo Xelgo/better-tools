@@ -3,7 +3,7 @@ use crate::{
     apps::{self, Source},
     areas,
     catalog::{self, directory, Catalog},
-    proxy, python,
+    proxy, python, theme,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -150,6 +150,7 @@ impl App {
     }
     fn list(&self, selected: Option<&Path>) -> Value {
         json!({"entries":self.cat.entries,"selected":selected,"info":self.info(),
+            "theme":theme::name(theme::load(&self.cat.home)),
             "parent":dirs::document_dir().or_else(dirs::home_dir),"separator":std::path::MAIN_SEPARATOR})
     }
     fn ide(&self, row: &Value) -> Option<PathBuf> {
