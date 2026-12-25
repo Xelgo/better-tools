@@ -444,6 +444,8 @@ class Places(Rules):
 
     def test_the_condition_beside_two_panels(self):
         page = self.page(1480)
+        # These two panels are open in a workspace that has an application.
+        page.evaluate("['wsPanel', 'wsBasesPanel', 'dbgPoints'].forEach((id) => panelDock.show(id))")
         self.point(page, COMMON, 3)
         condition = page.locator("#dbgPoints [data-condition]")
         self.assertGreater(condition.evaluate("e => e.getBoundingClientRect().width / parseFloat(getComputedStyle(e).fontSize)"), 13)
