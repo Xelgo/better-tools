@@ -105,6 +105,7 @@ class Workspace:
         self.home = self.index.parent.parent
         self.guard = threading.RLock()
         self.writer = threading.Lock()
+        self.stop_rules = threading.Lock()  # One change of the rules at a time, taken before the writer.
         self.extension_query = None
         self.compare_progress = None
         self.git_transfer = None

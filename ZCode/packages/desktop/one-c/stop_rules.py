@@ -26,6 +26,7 @@ def validate(data):
 
 
 def load(workspace):
+    """The caller holds the writer."""
     try:
         return validate(json.loads(checked(workspace.file.with_name("stop-on-error.json")).read_text("utf-8")))
     except (FileNotFoundError, ValueError, AttributeError, RecursionError):
@@ -33,18 +34,20 @@ def load(workspace):
 
 
 def configure(workspace, session, body):
-    """The stored rules are those that the debug server has accepted."""
-    rules, before = validate(body["settings"]), load(workspace)
-
-    def store(value):
-        write_json(workspace.file.with_name("stop-on-error.json"), value)
-
-    store(rules)
-    try:
-        return session.command(body) if session else {}
-    except Exception:
-        store(before)
-        raise
+    """The stored rules are those that the debug server has accepted.
+    The caller holds neither the writer nor the lock of the session: a launch takes the second one under the first one."""
+    rules, file = validate(body["settings"]), workspace.file.with_name("stop-on-error.json")
+    with workspace.stop_rules:
+        with workspace.writer:
+            before = load(workspace)
+            write_json(file, rules)
+        try:
+            # 1C may answer slowly, so the window saves its files meanwhile.
+            return session.command(body) if session else {}
+        except Exception:
+            with workspace.writer:
+                write_json(file, before)
+            raise
 
 
 def wire(settings):

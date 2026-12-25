@@ -1,7 +1,9 @@
 """Rules "stop on error" in the list of breakpoints, in the dialogs and in the session, and the places of the points."""
 
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
+from threading import Thread
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -145,6 +147,60 @@ class Session(Rules):
         self.assertIn("error", self.configure(uid, errors="да", filters=[]))
         self.assertEqual(self.stored(), good)
         self.assertEqual({key: self.session1c.settings[key] for key in good}, good)
+
+    def test_locks(self):
+        """The file is read and written under the writer, but 1C is asked without it."""
+        self.debug()
+        uid, lock, seen = self.session1c.http.uid, self.session1c.lock, []
+        command = self.session1c.command
+
+        def free():
+            # A launch waits for the session while it holds the writer.
+            taken = lock.acquire(timeout=5)
+            if taken:
+                lock.release()
+            return taken
+
+        def watched(name, function):
+            def call(*args):
+                with ThreadPoolExecutor(1) as other:
+                    seen.append((name, self.ws.writer.locked(), other.submit(free).result()))
+                return function(*args)
+            return call
+
+        read, write, ask = ("read", True, True), ("write", True, True), ("ask", False, True)
+        with (patch("stop_rules.checked", watched("read", stop_rules.checked)),
+              patch("stop_rules.write_json", watched("write", stop_rules.write_json)),
+              patch.object(self.session1c, "command", watched("ask", command))):
+            self.configure(uid, errors=True, filters=[])
+            self.assertEqual(seen, [read, write, ask])
+            seen.clear()
+            self.fake.refused = {"setBreakOnRTE"}
+            self.assertIn("error", self.configure(uid, **OFF))
+            self.assertEqual(seen, [read, write, ask, write])
+            seen.clear()
+            self.session1c.close()
+            self.configure(**OFF)
+            self.assertEqual(seen, [read, write])
+
+    def test_two_changes_at_a_time(self):
+        self.debug()
+        uid, command, others = self.session1c.http.uid, self.session1c.command, []
+        first, second = dict(errors=False, filters=[rule(FIRST)]), dict(errors=False, filters=[rule(SECOND)])
+
+        def slow(body):
+            if not others:
+                others.append(Thread(target=self.configure, args=(uid,), kwargs=second))
+                others[0].start()
+                # The second change must not get to 1C before the first one.
+                others[0].join(1)
+            return command(body)
+
+        with patch.object(self.session1c, "command", slow):
+            self.configure(uid, **first)
+            others[0].join()
+        self.assertEqual(self.stored(), second)
+        self.assertEqual({key: self.session1c.settings[key] for key in second}, second)
 
     def test_file(self):
         self.assertEqual(self.stored(), OFF)

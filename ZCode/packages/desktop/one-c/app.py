@@ -712,16 +712,15 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('op') != 'state':
                         raise ValueError('Нет подключения к серверу отладки')
                     self.reply({})
+                elif body.get('op') == 'configure':
+                    self.reply(stop_rules.configure(workspace, session, body))
                 else:
                     with session.lock:
                         # An agent sends its point under the same lock, after it has stored it.
                         if body.get('op') == 'points' and breakpoints.stale(workspace, body.get('page'), body.get('revision')):
                             # The page sends its points again with the change it has not seen.
                             body['op'] = 'state'
-                        if body.get('op') == 'configure':
-                            result = stop_rules.configure(workspace, session, body)
-                        else:
-                            result = session.command(body)
+                        result = session.command(body)
                     self.reply(result)
                 return
             if self.path == '/api/events':
