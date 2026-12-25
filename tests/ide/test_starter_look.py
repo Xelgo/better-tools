@@ -17,11 +17,15 @@ LONG = [dict(AREAS[0], name="Управление торговлей, редак
 INFO = dict(starter.INFO, versions=["1.0.10", "1.0.9"], resolved={"1.0.9": "1.0.9"}, directory="/home/user/apps/IDE",
             paths={"1.0.10": "/ide/1.0.10", "1.0.9": "/ide/1.0.9"}, starterVersion="1.1.9",
             releases=[dict(kind="ide", version="1.0.11"), dict(kind="starter", version="1.2.0")])
+HELPER = "/home/user/.config/BetterTools/one-c/applications/better-tools-ide-1.0.10/chrome-sandbox"
+COMMAND = f"sudo chown root:root '{HELPER}' && sudo chmod 4755 '{HELPER}'"
+OUTPUT = "[1225/101010.123456:FATAL:sandbox/linux/suid/client/setuid_sandbox_host.cc:166] The SUID sandbox helper\n" * 8
 FAILURE = "Не удалось скачать пакет с GitHub: соединение разорвано. Проверьте сеть или настройте прокси."
 
 # Texts of the open dialog or of the window with less than 4.5:1, fields with less than 3:1, and what is cut off.
 PROBLEMS = """() => {
-  const root = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  // The upper dialog holds the focus, but a disabled button loses it.
+  const root = document.activeElement.closest("dialog") || [...document.querySelectorAll("dialog[open]")].pop() || document.body;
   const parts = color => color.match(/[\\d.]+/g).map(Number);
   const light = color => parts(color).slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
     .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
@@ -84,6 +88,18 @@ class Look(starter.Window):
         self.page.click("#launch")
         self.reply(self.request("launch"), error=FAILURE)
         self.shot("long")
+        self.page.click("#launch")
+        self.reply(self.request("launch"), command=COMMAND, details=OUTPUT,
+                   error="Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале "
+                         "и запустите IDE снова:")
+        self.shot("command")
+        strip = self.page.locator("#error")
+        for part in (strip.locator("code"), strip.get_by_role("button"), strip.locator("summary")):
+            expect(part).to_be_in_viewport(ratio=.98)
+        # Everything is on the screen without scrolling.
+        self.assertTrue(strip.evaluate("e => e.scrollHeight <= e.clientHeight"))
+        strip.locator("summary").click()
+        self.shot("details")
 
     def check_area(self):
         self.list(AREAS)
@@ -111,6 +127,9 @@ class Look(starter.Window):
         self.shot("running")
         self.reply(self.request("online"), error=FAILURE)
         self.shot("versions-error")
+        self.page.locator("#packages .uninstall").first.click()
+        self.shot("uninstall")
+        self.page.click("#deletion .cancel")
         self.page.click("#analyzer button")
         self.reply(0, progress=dict(step="Скачивание с GitHub", percent=37, done=32_800_000, total=88_620_544))
         self.shot("progress")
@@ -157,6 +176,67 @@ class Look(starter.Window):
                 self.check_list()
                 self.check_area()
                 self.check_versions()
+
+    def test_command_for_the_terminal(self):
+        self.list(AREAS)
+        self.page.click("#launch")
+        self.reply(self.request("launch"), error="Выполните:", command=COMMAND, details=OUTPUT)
+        strip = self.page.locator("#error")
+        expect(strip.locator("code")).to_have_text(COMMAND)
+        expect(strip.locator("details")).not_to_have_attribute("open", "")
+        strip.get_by_role("button", name="Скопировать").click()
+        self.page.wait_for_function("sent.length")
+        [sent] = self.page.evaluate("sent.splice(0)")
+        self.assertEqual((sent["action"], sent["data"]), ("copyCommand", dict(command=COMMAND)))
+        self.reply(sent["id"])
+        expect(strip.get_by_role("button")).to_have_text("Скопировано")
+        # Enter opens the details and does not launch the IDE.
+        strip.locator("summary").press("Enter")
+        expect(strip.locator("details")).to_have_attribute("open", "")
+        self.assertEqual(self.page.evaluate("sent"), [])
+        # Without a command the output is the only hint. This error comes by itself, not as an answer.
+        self.reply(0, error="IDE завершила работу", command="", details="libnss3.so: cannot open")
+        expect(strip.get_by_text("libnss3.so")).to_be_visible()
+        expect(strip.locator("code")).to_have_count(0)
+        self.page.locator(".workspace").nth(1).click()
+        expect(strip).to_be_empty()
+
+    def test_uninstall_asks_first(self):
+        self.list(AREAS)
+        self.manager()
+        dialog, remove = self.page.locator("#deletion"), self.page.locator("#packages .uninstall").first
+        remove.click()
+        expect(dialog).to_contain_text("IDE 1.0.10")
+        expect(dialog.get_by_role("checkbox")).to_be_hidden()
+        dialog.get_by_role("button", name="Отмена").click()
+        self.assertEqual(self.page.evaluate("sent"), [])
+        remove.click()
+        dialog.get_by_role("button", name="Удалить").click()
+        expect(dialog).to_be_hidden()
+        self.page.wait_for_function("sent.length")
+        [sent] = self.page.evaluate("sent.splice(0)")
+        self.assertEqual((sent["action"], sent["data"]), ("uninstall", dict(kind="ide", version="1.0.10")))
+        self.reply(sent["id"], info=dict(INFO, versions=["1.0.9"]))
+        expect(self.page.locator("#packages .uninstall")).to_have_count(1)
+        # The question about a workspace has its choice again.
+        self.page.click("#done")
+        self.page.click("#remove")
+        expect(dialog.get_by_role("checkbox")).to_be_visible()
+        expect(dialog).to_contain_text("Удалить из списка?")
+
+    def test_hint_of_the_search_fits(self):
+        self.page.set_viewport_size(dict(width=510, height=390))
+        self.list(AREAS)
+        self.assertTrue(self.page.locator("#search").evaluate("""e => {
+          const text = document.createElement("span");
+          text.style.font = getComputedStyle(e).font;
+          text.style.position = "fixed";
+          text.textContent = e.placeholder;
+          document.body.append(text);
+          const width = text.getBoundingClientRect().width;
+          text.remove();
+          return width <= e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft) - parseFloat(getComputedStyle(e).paddingRight);
+        }"""))
 
     def test_theme_of_the_system(self):
         self.list(AREAS)

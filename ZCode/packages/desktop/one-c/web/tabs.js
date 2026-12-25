@@ -70,7 +70,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       }
     }
     if (!documents().length) return false;
-    if (!active) await switchTo(documents()[0]);
+    if (!active) await switchTo(documents()[0], true);
     else draw();
     return true;
   }
@@ -205,7 +205,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     if (!prev) return;
     const existing = documents().find((t) => t.key === prev.key);
     if (existing) {
-      activate(existing.lastView || existing, true);
+      void openView(existing.lastView || existing);
       return;
     }
     const view = getDraft(prev.n, prev.mode);
@@ -214,12 +214,22 @@ window.createTabBar = function createTabBar(closeOwners) {
     t.pinned = prev.pinned;
     move(t, prev.idx);
     if (t.pinned) persist();
-    activate(view, true);
+    void openView(view);
   }
-  function switchTo(t) {
+  /** The cursor returns to its place in the text. Cards and forms have no text and leave the focus as it is. */
+  async function openView(view, keepFocus = false) {
+    const opening = activate(view, true),
+      focused = document.activeElement;
+    await opening;
+    if (keepFocus || active !== view || !view.ready || !view.model) return;
+    // While the module was read the user may have gone on to another field. The strip is drawn again meanwhile.
+    const now = document.activeElement;
+    if (now === focused || now === document.body || now.closest(".tab")) editor.focus();
+  }
+  function switchTo(t, keepFocus) {
     if (!t || !tabs.includes(t)) return;
     dismiss();
-    return activate(t.lastView || t, true);
+    return openView(t.lastView || t, keepFocus);
   }
   function openMenu(t, x, y, trigger) {
     dismiss();
@@ -360,7 +370,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     if (!el) return;
     if (e.target.closest(".tabPin")) pinTab(el.doc);
     else if (e.target.closest(".tabClose")) void close([el.doc]);
-    else switchTo(el.doc);
+    else void switchTo(el.doc);
   };
   strip.onmousedown = (e) => {
     if (e.button === 1) e.preventDefault();
@@ -453,7 +463,7 @@ window.createTabBar = function createTabBar(closeOwners) {
           run = () => {
             dismiss();
             if (!$("gitDiff").hidden) {
-              if (current()) switchTo(current());
+              if (current()) void switchTo(current());
             } else if (current()) void close([current()]);
           };
         if (e.shiftKey && e.code === "KeyT")
@@ -467,11 +477,11 @@ window.createTabBar = function createTabBar(closeOwners) {
       if (e.target.matches(".tab")) {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight")
           run = () =>
-            switchTo(docs[(idx + (e.key === "ArrowLeft" ? -1 : 1) + docs.length) % docs.length]);
+            switchTo(docs[(idx + (e.key === "ArrowLeft" ? -1 : 1) + docs.length) % docs.length], true);
         if (e.key === "Home" || e.key === "End")
-          run = () => switchTo(e.key === "Home" ? docs[0] : docs.at(-1));
+          run = () => switchTo(e.key === "Home" ? docs[0] : docs.at(-1), true);
         if (e.key === "Delete") run = () => close([e.target.doc]);
-        if (e.key === "Enter" || e.key === " ") run = () => switchTo(e.target.doc);
+        if (e.key === "Enter" || e.key === " ") run = () => switchTo(e.target.doc, true);
       }
       if (run) {
         e.preventDefault();

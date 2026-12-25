@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeImage, nativeTheme, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, nativeTheme, screen, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { createBslHost } from "./bslHost.js";
 import type { OneCWorkspace } from "./contract.js";
 import { savedTheme, themeChoice } from "./theme.js";
+import { windowSize } from "./windowSize.js";
 
 export const workspaceBrand = {
   name: "better tools",
@@ -131,10 +132,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   const win = new BrowserWindow({
     title: workspaceBrand.name,
     icon: workspaceBrand.icon,
-    width: 1480,
-    height: 940,
-    minWidth: 850,
-    minHeight: 520,
+    ...windowSize(screen.getPrimaryDisplay().workAreaSize),
     autoHideMenuBar: false,
     backgroundColor: background(),
     webPreferences: {

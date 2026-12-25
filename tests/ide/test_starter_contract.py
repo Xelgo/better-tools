@@ -244,6 +244,16 @@ class StarterContract(Native):
         self.assertEqual(*self.both("list", "--stdin", text='{"session": ""}'))
         self.both("list", "--stdin", text="{", code=1)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Elsewhere a message box would wait for a click")
+    def test_window_without_a_profile(self):
+        taken = self.root / "Занято"
+        taken.write_text("", "utf8")
+        env = {name: value for name, value in os.environ.items() if name not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        result = subprocess.run([EXE], capture_output=True, encoding="utf8", timeout=60,
+                                env=dict(env, ZCODE_DATA_BASE_DIR=str(taken)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(taken / "one-c"), result.stderr)
+
 
 class PythonForIde(Native):
     NAME = "py.exe" if os.name == "nt" else "python3"
