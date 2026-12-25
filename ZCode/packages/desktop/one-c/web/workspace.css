@@ -884,13 +884,13 @@ footer:has(.error) {
 .paper .vertical {gap:var(--row-gap)}
 .paper .horizontal {flex-wrap:nowrap;align-items:center;gap:var(--row-gap) var(--column-gap)}
 .paper .horizontal>:is(.vertical,.horizontal,.framed,.grid,.pages) {flex:0 1 auto;min-width:0}
-.paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 1 0}
+.paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 0 0}
 .paper .horizontal>.vertical:has(>.calendar) {flex:none}
 .paper .horizontal>.field {flex:0 1 auto}
 .paper .horizontal:not(.stackGroup):has(>.field:not(.multiLineField))>:is(.usualButton,.horizontal) {align-self:center}
 .paper .horizontal:not(.stackGroup):has(>.multiLineField,>.vertical,>.framed,>.grid,>.pages) {align-items:flex-start}
 .paper .horizontal:not(.stackGroup)>* {flex:0 0 auto}
-.paper .horizontal .vertical>:is(.caption,.options,.check):not(.growAcross) {align-self:flex-start}
+.paper .horizontal :is(.vertical,.sheet)>:is(.caption,.options,.check,.optionField,.picture,.cmd,.search-placeholder,.viewStatus):not(.growAcross,.alignGroupRight) {align-self:flex-start}
 .paper .fixed-size>.input {min-width:21px}
 .paper .boundedField>.input {flex:0 1 auto;width:var(--input-limit)}
 .paper .horizontal.stackGroup {display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:row;align-items:start}
@@ -1075,6 +1075,7 @@ footer:has(.error) {
 .paper .tinted:not(.wideContent) {align-self:flex-start;max-width:100%}
 .paper .tinted .fieldLabel {width:auto}
 .paper .framed {border:none;min-width:0}
+.paper .framed>.legend {width:fit-content}
 .paper .framed:not(.tinted) {padding:0}
 .paper .strongGroup>:is(.vertical,.horizontal) {border-left:2px solid var(--accent);padding-left:8px}
 .paper :is(.vertical,.sheet,.stackGroup)>*+.separated,

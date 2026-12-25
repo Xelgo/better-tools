@@ -451,7 +451,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     formSizing.fitRows(pane, metrics);
     formSizing.fitTables(pane);
     formSizing.alignRows(pane);
-    formSizing.fitHeight(pane);
+    if (formSizing.fitHeight(pane)) formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
     const room = frames.length && formWidth();
     const sizes = frames.map(frame =>

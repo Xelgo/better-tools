@@ -58,7 +58,7 @@ window.formPreviewFields = function formPreviewFields({
     const max = Math.min(limit, Number(x.MaxHeight) > 0 ? formHeight(Number(x.MaxHeight)) : Infinity);
     if (Number.isFinite(max)) box.style.maxHeight = max + "px";
     if (x.HeightControlVariant === "UseContentHeight") return;
-    const height = byRows && rows > 0 ? rowViewport(rows) : formHeight(rows || 8);
+    const height = byRows && rows > 0 ? rowViewport(rows) : formHeight(rows > 0 ? rows : 8);
     box.style.height = height + "px";
     if (x.VerticalStretch !== "false" && !(mainList && byRows))
       formSizing.stretchHeight(box, Math.min(height, max), max);
@@ -99,7 +99,8 @@ window.formPreviewFields = function formPreviewFields({
     const columnsBox = document.createElement("colgroup");
     tbl.prepend(columnsBox);
     const mark = sizes.compact ? 32 : 40;
-    const split = !modern || kids.some(c => c.AutoWidthInTable === "None");
+    const shareWidth = list => list.some(c => c.AutoWidthInTable === "None" || shareWidth(c.children || []));
+    const split = !modern || shareWidth(kids);
     const font = measure.font;
     if (modern) measure.font = (sizes.compact ? "500 12px" : "500 15px") + " Roboto, Arial, sans-serif";
     function column(width, stretch, check) {
@@ -210,10 +211,8 @@ window.formPreviewFields = function formPreviewFields({
     measure.font = font;
     if (leaves.length) {
       tbl.style.tableLayout = "fixed";
-      if (!split) {
-        columnsBox.append(document.createElement("col"));
-        tbl.style.minWidth = [...columnsBox.children].reduce((sum, col) => sum + parseFloat(col.style.width), 0) + "px";
-      } else tbl.classList.add("fitColumns");
+      if (split) tbl.classList.add("fitColumns");
+      else columnsBox.append(document.createElement("col"));
     } else columnsBox.remove();
     if (!leaves.length) head.rows[0].insertCell().textContent = title(x);
     for (const cell of leaves) cell.rowSpan = head.rows.length - cell.parentElement.rowIndex;
@@ -347,22 +346,24 @@ window.formPreviewFields = function formPreviewFields({
       if (date) fixed = components === "DT" ? 14 : 9;
       else if (numeric && length) fixed = length;
       else if (code) fixed = Math.min(length || 11, 40);
-      else if (type.startsWith("Строка") && length <= sizes.shortString) fixed = length;
+      else if (/^Строка( \(\d+\))?$/.test(type) && length <= sizes.shortString) fixed = length;
       else if (x.HorizontalStretch === "false") {
         const units = open ? 15 : 10;
         fixed = reference ? Math.min(Number(x.presentationLength) || units, units) : Math.min(length || 40, 40);
       }
     }
+    const free = x.AutoMaxWidth === "false";
+    const maximum = free && Number(x.MaxWidth);
     if (fixed || x.HorizontalStretch === "false") {
       const extra = modern ? 0 : buttons.length * sizes.chooser;
-      const pixels = width || fixed ? (width || fixed) * sizes.unit + sizes.fieldPadding + extra : sizes.fieldLimit;
+      const pixels = Math.min(
+        width || fixed ? (width || fixed) * sizes.unit + sizes.fieldPadding + extra : sizes.fieldLimit,
+        maximum ? maximum * sizes.unit + 11 + extra : Infinity);
       el.classList.add("fixed-size");
       editor.style.flex = "none";
       editor.style.width = pixels + "px";
       el.fieldWidth = { fixed: pixels };
     } else {
-      const free = x.AutoMaxWidth === "false";
-      const maximum = free && Number(x.MaxWidth);
       const implicit = !modern && free && length ? Math.max(40, Math.min(length, 50)) * sizes.unit + 11 : sizes.fieldLimit;
       const base = width ? width * sizes.unit + 11 : implicit;
       const limit = maximum ? maximum * sizes.unit + 11 : free ? Infinity : Math.max(base, sizes.fieldLimit);

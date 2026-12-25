@@ -231,8 +231,9 @@ window.formSizing = (() => {
     for (const column of columns) {
       // A single long caption may stay on one line. In a shared column compare it to the next longest.
       if (column.second && column.title - column.second > 20 * sizes.unit) {
+        // A title with a TitleHeight of its own can already be narrower than its two lines.
         const wrapped = captionWidth(column.widest.textContent, 2, measure);
-        column.title = Math.max(column.second, wrapped + 1 + column.left);
+        column.title = Math.max(column.second, Math.min(column.title, wrapped + 1 + column.left));
         column.widest.classList.add("wrappedTitle");
       }
       const { owner, title, option, shifted } = column;
@@ -331,20 +332,38 @@ window.formSizing = (() => {
     const width = parseFloat(el.style.width) || 0;
     if (el.matches(".grid,.spreadsheet,.growAcross:not(.horizontal,.vertical,.framed)")) {
       if (width && !el.classList.contains("growAcross")) return { el, fixed: width };
-      return { el, fixed: 0, natural: width || sizes.unit * 40, least: 0, limit: Infinity };
+      const least = el.matches(".grid,.spreadsheet") ? 160 : 0;
+      return { el, fixed: 0, natural: width || sizes.unit * 40, least, limit: Infinity };
     }
     if (el.matches(".framed") && el.lastElementChild.hidden)
       return { el, fixed: el.firstElementChild.firstElementChild.offsetWidth };
+    // A bar is as wide as its column, so count its commands.
+    if (el.matches(":is(.vertical,.sheet)>.commandbar")) {
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+      const width = [...el.children].reduce((sum, child) => sum + child.getBoundingClientRect().width + gap, -gap);
+      return { el, fixed: Math.max(0, width) };
+    }
     if (!el.matches(".vertical,.horizontal,.framed,.pages,.sheet"))
       return { el, fixed: el.getBoundingClientRect().width };
     const parts = [];
     for (const child of el.children)
       if (!child.matches(".legend,.pagebar,[hidden]")) parts.push(measureNode(child, sizes));
+    if (el.matches(".framed")) {
+      // The title can already be wrapped. Its widest measurement is the width of its text.
+      const title = el.firstElementChild;
+      title.textWidth = Math.max(title.textWidth || 0, title.offsetWidth);
+      parts.push({ el: title, fixed: title.textWidth });
+    }
+    const tabs = el.matches(".pages") && el.querySelector(":scope>.pagebar:not([hidden])");
+    if (tabs && !el.matches(".sideTabs")) {
+      const width = tabs.lastElementChild.getBoundingClientRect().right - tabs.firstElementChild.getBoundingClientRect().left;
+      parts.push({ el: tabs, fixed: width });
+    }
     let frame = 0;
     if (el.matches(".sheet,.tinted,.indentSection,.sideTabs") || el.parentElement.classList.contains("strongGroup")) {
       const style = getComputedStyle(el);
       frame = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
-        .reduce((sum, side) => sum + parseFloat(side), el.classList.contains("sideTabs") ? el.firstElementChild.offsetWidth : 0);
+        .reduce((sum, side) => sum + parseFloat(side), tabs && el.matches(".sideTabs") ? tabs.offsetWidth : 0);
     }
     const gap = el.style.columnGap ? parseFloat(el.style.columnGap) : sizes.horizontalGap;
     const gaps = Math.max(0, parts.length - 1) * gap;
@@ -378,7 +397,7 @@ window.formSizing = (() => {
         else high = mid;
       }
     }
-    const stretch = parts.filter(part => part.el.classList.contains("stretchRow"));
+    const stretch = parts.filter(part => part.el.matches(".wideContent:not(.growAcross)"));
     const extra = stretch.length ? Math.max(0, available - total(low)) / stretch.length : 0;
     for (const part of parts) {
       const size = widthAt(part, low) + (stretch.includes(part) ? extra : 0);
@@ -389,7 +408,12 @@ window.formSizing = (() => {
     }
   }
   function fitRows(pane, sizes) {
+    // Everything is measured at the natural height, otherwise the shared rows keep the room given before.
+    for (const body of pane.querySelectorAll(".stretchHeight")) body.style.height = body.stretch.base + "px";
     markWide(pane);
+    // These boxes are as wide as their contents, so their rows have to forget the previous room.
+    for (const box of pane.querySelectorAll(":is(.pages,.tinted):not(.wideContent),.alignGroupRight,.groupOverlay"))
+      for (const child of box.querySelectorAll(".horizontal>*")) child.style.flexBasis = "";
     const rows = [];
     for (const el of pane.querySelectorAll(".horizontal")) {
       el.classList.remove("stackGroup");
@@ -403,14 +427,14 @@ window.formSizing = (() => {
     body.classList.add("stretchHeight");
   }
   // Measure the fixed part once. Side-by-side columns and pages share the same vertical space.
+  // Returns whether tables and multiline fields have grown.
   function fitHeight(pane) {
     const bodies = [...pane.querySelectorAll(".stretchHeight")].filter(body => !body.closest("[hidden],.groupOverlay"));
-    const groups = [...pane.querySelectorAll(".growDown:not([hidden] *)")];
+    const groups = [...pane.querySelectorAll(".growDown:not([hidden] *,.groupOverlay *)")];
     for (const el of pane.querySelectorAll(".heightDivider")) el.classList.remove("heightDivider");
-    if (!bodies.length && !groups.length) return;
+    if (!bodies.length && !groups.length) return false;
     const containers = new Set();
     for (const body of bodies) {
-      body.style.height = body.stretch.base + "px";
       for (let el = body.parentElement; el !== pane && !containers.has(el); el = el.parentElement)
         containers.add(el);
     }
@@ -425,8 +449,12 @@ window.formSizing = (() => {
     const parent = pane.parentElement;
     const style = getComputedStyle(parent);
     const room = parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const extra = room - pane.getBoundingClientRect().height;
-    if (extra <= 0) return;
+    // A form with a Height of its own shares this height, not only the room below it.
+    const least = pane.style.minHeight;
+    pane.style.minHeight = "";
+    const extra = Math.max(room, parseFloat(least) || 0) - pane.getBoundingClientRect().height;
+    pane.style.minHeight = least;
+    if (extra <= 0) return false;
     function growth(el) {
       if (el.stretch) {
         const { base, limit } = el.stretch;
@@ -443,7 +471,7 @@ window.formSizing = (() => {
       return factor => parts.reduce((sum, grow) => shared ? Math.max(sum, grow(factor)) : sum + grow(factor), 0);
     }
     const added = growth(pane);
-    let low = 1, high = room;
+    let low = 1, high = Math.max(room, extra);
     while (high - low > 0.00001) {
       const mid = (low + high) / 2;
       if (added(mid) <= extra) low = mid;
@@ -453,6 +481,7 @@ window.formSizing = (() => {
     const heights = groups.map(group => group.offsetHeight + remaining / groups.length);
     for (const body of bodies) body.style.height = Math.min(body.stretch.limit, body.stretch.base * low) + "px";
     if (remaining > 0.5) groups.forEach((group, i) => group.style.minHeight = heights[i] + "px");
+    return low > 1;
   }
   // Show all pages of a frame at once when it is visible and its width is new. The outer frames hold the inner ones.
   function openPages(pane, frames, formWidth) {
@@ -461,7 +490,8 @@ window.formSizing = (() => {
     for (const frame of [...frames].reverse()) {
       const { el, sheets } = frame;
       if ((frame.room && frame.room === room && !frame.elastic) || !pane.contains(el) || el.closest("[hidden]")) continue;
-      frame.elastic ??= sheets.some(sheet => sheet.querySelector(".stretchHeight,.growDown"));
+      // In a row the neighbours depend on the largest page, not on the open one.
+      frame.elastic ??= Boolean(el.closest(".horizontal")) || sheets.some(sheet => sheet.querySelector(".stretchHeight,.growDown"));
       frame.least ??= el.style.minWidth;
       el.style.minWidth = frame.least;
       el.classList.remove("widePages");
@@ -469,8 +499,6 @@ window.formSizing = (() => {
       for (const sheet of sheets) {
         sheet.style.minHeight = "";
         if (sheet.parentElement !== el) el.append(sheet);
-        // Let an auto-sized page recover its intrinsic width after a narrower layout.
-        if (frame.room) for (const child of sheet.querySelectorAll(".horizontal>*")) child.style.flexBasis = "";
       }
       opened.push(frame);
     }

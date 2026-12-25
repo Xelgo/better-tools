@@ -1033,7 +1033,8 @@ class Dump:
                     column_types[key] = dict(dataType=TYPE_NAMES['Date'])
                     return
                 length = props.findtext('Type/StringQualifiers/Length', '')
-                if length.isdecimal() and len(length) <= 10:
+                single = len(props.findall('Type/Type') + props.findall('Type/TypeSet')) == 1
+                if single and length.isdecimal() and len(length) <= 10:
                     column_types[key] = dict(length=int(length))
                     return
                 number = props.find('Type/NumberQualifiers')

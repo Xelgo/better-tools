@@ -621,8 +621,11 @@ class Taxi(unittest.TestCase):
           <InputField name="Qty"><DataPath>Rows.Qty</DataPath></InputField>
           <InputField name="Date"><DataPath>Rows.Date</DataPath></InputField>
           <InputField name="Name"><DataPath>Rows.Name</DataPath><AutoWidthInTable>ByData</AutoWidthInTable></InputField>
+          <InputField name="Mixed"><DataPath>Rows.Mixed</DataPath></InputField>
         </ChildItems></Table></ChildItems><Attributes><Attribute name="Rows"><Columns>
           <Column name="Name"><Type><Type>xs:string</Type><StringQualifiers><Length>9</Length></StringQualifiers></Type></Column>
+          <Column name="Mixed"><Type><Type>cfg:CatalogRef.Goods</Type><Type>xs:string</Type>
+          <StringQualifiers><Length>9</Length></StringQualifiers></Type></Column>
           <Column name="Qty"><Type><Type>xs:decimal</Type><NumberQualifiers><Digits>10</Digits>
           <FractionDigits>2</FractionDigits></NumberQualifiers></Type></Column>
           <Column name="Date"><Type><Type>xs:dateTime</Type><DateQualifiers>
@@ -781,6 +784,148 @@ class Taxi(unittest.TestCase):
                 left, right = [box.bounding_box()["width"] for box in page.locator(".cells").all()]
                 self.assertAlmostEqual(left, right, delta=1)
                 self.assertAlmostEqual(left, 879 if look == "taxi" else 844, delta=1)
+            browser.close()
+
+    def test_resize(self):
+        """A form that was wider or narrower before looks like a new one."""
+        def fields(*names, **options):
+            return [field(n, TitleLocation="None", **options) for n in names]
+
+        choice = item("RadioButtonField", "Вид", choices=["Первый", "Второй"], ColumnsCount="2")
+        bar = item("CommandBar", "Панель", button("Заполнить"), button("Очистить"))
+        picture = item("PictureDecoration", "Картинка", picture="StdPicture.Print")
+        rows = across("Ряд", *fields("А", "Б"))
+        cases = {
+            "Beside a table": [across("Два", group("Поля", choice, bar, picture, *fields("В")), table("Строки", field("Г")))],
+            "Unlimited": [across("Два", group("Поля", choice, bar, *fields("В", AutoMaxWidth="false")), *fields("Г"))],
+            "One page": [item("Pages", "Страницы", item("Page", "Одна", rows))],
+            "No tabs": [item("Pages", "Страницы", item("Page", "Одна", rows), item("Page", "Две"), PagesRepresentation="None")],
+            "Two pages": [item("Pages", "Страницы", item("Page", "Одна", rows), item("Page", "Две", field("В")))],
+            "Background": [group("Фон", rows, BackColor="#FFEAC0")],
+            "Page in a row": [across("Два", item("Pages", "Страницы", item("Page", "Одна", choice, bar, *fields("А"))), *fields("Г"))],
+        }
+        places = """() => [...document.querySelectorAll(".paper,.paper [data-control],.paper .input")].map(e => {
+            const r = e.getBoundingClientRect();
+            return [r.x, r.y, r.width, r.height];
+        })"""
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+            for look in ("taxi", "light"):
+                for name, children in cases.items():
+                    drawn = {}
+                    for room in (1700, 640):
+                        show(page, name, children, room=room, look=look)
+                        drawn[page.locator(".paper").evaluate("e => e.style.width")] = page.evaluate(places)
+                    for width, expected in drawn.items():
+                        page.locator(".paper").evaluate("(e, width) => {e.style.width = width; e.fitPages();}", width)
+                        with self.subTest(name, look=look, width=width):
+                            for got, want in zip(page.evaluate(places), expected, strict=True):
+                                for a, b in zip(got, want, strict=True):
+                                    self.assertAlmostEqual(a, b, delta=.5)
+            browser.close()
+
+    def test_edge_cases(self):
+        """Parts of a row that are not fields, unusual types and the height of a form."""
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+
+            def boxes(selector):
+                return [box.bounding_box() for box in page.locator(".paper " + selector).all()]
+
+            def fitted():
+                """The paper did not have to grow."""
+                self.assertEqual(page.locator(".paper").evaluate("e => e.style.minWidth"), "")
+
+            bare = dict(TitleLocation="None")
+            wide = field("Поле", **bare)
+            with self.subTest("A table keeps a visible width"):
+                show(page, "Таблица", [across("Ряд", *(field(n, Width="20", HorizontalStretch="false", **bare) for n in "АБ"),
+                                              table("Строки", field("В")))], room=467)
+                self.assertGreaterEqual(boxes(".grid")[0]["width"], 160)
+            title = "Основание для оплаты и условия договора"
+            short = field("Дата", Width="8", HorizontalStretch="false", **bare)
+            with self.subTest("Fields leave room for the title of a group"):
+                show(page, "Заголовок", [across("Ряд", group("А", short, title=title), group("Б", wide))], room=600)
+                fitted()
+                self.assertLess(boxes(".legend")[0]["height"], 25)
+            with self.subTest("Fields leave room for the tabs"):
+                pages = [item("Page", n, short if n == "1" else group("Пусто" + n), title="Страница " + n) for n in "12345"]
+                show(page, "Закладки", [across("Ряд", item("Pages", "Страницы", *pages), wide)], room=600)
+                fitted()
+                self.assertTrue(page.locator(".pagebar").evaluate("e => e.scrollWidth <= e.clientWidth"))
+            with self.subTest("Tabs on the right are counted once"):
+                side = item("Pages", "Страницы", item("Page", "Одна", field("А", **bare)), item("Page", "Две"),
+                            PagesRepresentation="TabsOnRightHorizontal")
+                show(page, "Справа", [across("Ряд", side, wide)], room=1100)
+                self.assertEqual([box["width"] for box in boxes(".input")], [411, 411])
+            with self.subTest("The neighbours of pages do not move with the tab"):
+                pages = item("Pages", "Страницы", item("Page", "Одна", short), item("Page", "Две", field("А", **bare)))
+                show(page, "Соседи", [across("Ряд", pages, table("Строки", field("Б")))], room=1200)
+                before = boxes(".grid")
+                page.locator(".pagebar button").last.click()
+                self.assertEqual(boxes(".grid"), before)
+                page.locator(".pagebar button").first.click()
+                self.assertEqual(boxes(".grid"), before)
+                fitted()
+            with self.subTest("Stretched groups keep the width of their contents"):
+                show(page, "Группы", [across("Ряд", group("А", *(field(n, **bare) for n in "12"), title="А", way="Horizontal",
+                                                          HorizontalStretch="true"),
+                                             group("Б", wide, title="Б", HorizontalStretch="true"))], room=1400)
+                self.assertEqual([box["width"] for box in boxes(".input")], [411] * 3)
+                first, second = boxes(".framed")
+                self.assertLess(boxes(".input")[1]["x"] + 411, second["x"])
+                self.assertAlmostEqual(second["x"] + second["width"] - first["x"], 1400, delta=1)
+            limited = [field("А", HorizontalStretch="false", AutoMaxWidth="false", MaxWidth="10"),
+                       field("Б", Width="20", HorizontalStretch="false", AutoMaxWidth="false", MaxWidth="10")]
+            for look, width in (("taxi", 111), ("light", 121)):
+                with self.subTest("MaxWidth limits a field that does not stretch", look=look):
+                    show(page, "Предел", limited, room=867, look=look)
+                    self.assertEqual([box["width"] for box in boxes(".input")], [width] * 2)
+            with self.subTest("A composite type is not a short string"):
+                types = dict(А=dict(dataType="Строка (9)", length="9"),
+                             Б=dict(dataType="Строка (9), СправочникСсылка.Товары", length="9"))
+                show(page, "Составной", [field("А", **bare), field("Б", **bare)], types, room=867)
+                self.assertEqual([box["width"] for box in boxes(".input")], [101, 411])
+            with self.subTest("TitleHeight is stronger than two lines"):
+                long = "Подробное описание условий поставки товара на склад покупателя в другом городе и порядка его оплаты после приёмки по количеству и качеству"
+                show(page, "Строки", [field("Имя"), field("Б", title=long, TitleHeight="3")], room=867)
+                self.assertEqual(round(boxes(".fieldLabel")[1]["height"] / 16), 3)
+            with self.subTest("A nested column shares the width of the table"):
+                columns = item("ColumnGroup", "Группа", field("А", AutoWidthInTable="None"), field("Б"), ShowInHeader="true")
+                show(page, "Колонки", [table("Строки", columns)], room=804, look="light")
+                self.assertAlmostEqual(boxes("tbody tr")[0]["width"], 804, delta=1)
+                self.assertAlmostEqual(sum(box["width"] for box in boxes("thead tr+tr th")) + 40, 804, delta=1)
+            preview_height = "(e, height) => {e.style.height = height;}"
+            with self.subTest("A table fills the height of the form"):
+                page.locator("#preview").evaluate(preview_height, "600px")
+                show(page, "Высота", [table("Строки", field("А"), Height="-5")], room=867, Height="30")
+                paper, cells = page.locator(".paper").bounding_box(), boxes(".cells")[0]
+                self.assertEqual(paper["height"], 780)
+                self.assertAlmostEqual(paper["y"] + paper["height"] - cells["y"] - cells["height"], 14, delta=1)
+            with self.subTest("The height of the preview does not stretch a popup group"):
+                show(page, "Всплывающая", [group("Окно", group("А", field("Имя"), VerticalStretch="true"), title="Окно",
+                                                 Behavior="PopUp"), field("Адрес")], room=867)
+                page.locator("#preview").evaluate(preview_height, "900px")
+                page.locator(".popupTrigger").click()
+                self.assertLess(page.locator(".groupOverlay").evaluate("e => e.scrollHeight"), 120)
+            with self.subTest("Shared rows follow a field that has grown"):
+                column = group("Флажки", *(item("CheckBoxField", n) for n in "12"), United="false")
+                other = group("Поля", field("Много", MultiLine="true", Height="3"), field("Одно"), United="false")
+                show(page, "Строки", [across("Ряд", column, other)], room=867)
+                height = page.locator(".paper").bounding_box()["height"]
+                self.assertGreater(boxes(".input")[0]["height"], 500)
+                for _ in range(3):
+                    mark, line = boxes(".check")[1], boxes(".input")[1]
+                    self.assertAlmostEqual(mark["y"] + mark["height"] / 2, line["y"] + line["height"] / 2, delta=1)
+                    self.assertEqual(page.locator(".paper").bounding_box()["height"], height)
+                    page.locator(".paper").evaluate("e => e.fitPages()")
+                page.locator("#preview").evaluate(preview_height, "100px")
+                page.locator(".paper").evaluate("e => e.fitPages()")
+                self.assertEqual(boxes(".input")[0]["height"], 85)
             browser.close()
 
     def test_no_room(self):
@@ -1209,6 +1354,13 @@ class Interface85(unittest.TestCase):
                 choice = page.locator("#formLook")
                 expect(choice).to_be_visible()
                 expect(choice.locator("option").first).to_have_text("Авто: Такси")
+                # A higher window makes the table higher and a lower one gives the first height back.
+                height = page.locator(".paper .cells").first.bounding_box()["height"]
+                page.set_viewport_size({"width": 1200, "height": 1500})
+                taller = "h => Math.abs(document.querySelector('.paper .cells').offsetHeight - h) > 100"
+                page.wait_for_function(taller, arg=height, timeout=5000)
+                page.set_viewport_size({"width": 1200, "height": 900})
+                page.wait_for_function(taller.replace("> 100", "< 1"), arg=height, timeout=5000)
                 for theme, line, back in (("dark", "rgb(52, 57, 64)", "rgb(25, 28, 34)"),
                                           ("light", "rgb(223, 228, 234)", "rgb(255, 255, 255)")):
                     page.evaluate("theme => ideTheme.set(theme)", theme)
