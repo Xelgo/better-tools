@@ -50,7 +50,7 @@ def exercise(page, url):
     expect(hint).to_have_text('Валюты')
     expect(hint).to_be_in_viewport(ratio=0.95)
     expect(hint.locator('..')).to_have_css('text-overflow', 'clip')
-    page.click('#theme')
+    page.emulate_media(color_scheme='dark')
     expect(tree.locator('mark').first).to_be_visible()
 
     field.fill('а')

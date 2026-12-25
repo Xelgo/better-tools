@@ -119,7 +119,7 @@ def exercise(base, exe):
         expect(field("Description")).to_have_value("Обмен & проверка")
         expect(card.get_by_text("Наименование", exact=True)).to_be_visible()
         page.screenshot(path=".tools/jobs-card.png")
-        page.click("#theme")
+        page.emulate_media(color_scheme="dark")
         page.locator("#tree").get_by_text("Расписание", exact=True).first.click()
         tab("Дневное")
         expect(dialog.locator('[name="BeginTime"]')).to_have_value("09:30:12")

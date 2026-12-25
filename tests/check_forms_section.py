@@ -73,7 +73,7 @@ def exercise(root, page, url, client):
     assert not xml(file)[0].findtext("Properties/DefaultObjectForm")
     page.set_viewport_size({"width":1040,"height":780})
     assert page.locator("#objectPage").evaluate("el=>el.scrollWidth<=el.clientWidth")
-    page.click("#theme")
+    page.emulate_media(color_scheme="dark")
     page.screenshot(path=".tools/owner-forms-narrow.png")
     rows.last.click()
     path=file.with_suffix("")/"Forms/Проба.xml"

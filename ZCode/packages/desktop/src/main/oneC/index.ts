@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, nativeImage, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, nativeTheme, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createBslHost } from "./bslHost.js";
 import type { OneCWorkspace } from "./contract.js";
+import { savedTheme, themeChoice } from "./theme.js";
 
 export const workspaceBrand = {
   name: "better tools",
@@ -124,6 +125,9 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     ).filePaths[0];
   if (!folder || current) return;
 
+  // Only in the application of the IDE: the theme also belongs to the other windows of ZCode.
+  if (refreshMenu) nativeTheme.themeSource = savedTheme(folder);
+  const background = () => (nativeTheme.shouldUseDarkColors ? "#191c22" : "#f6f7f9");
   const win = new BrowserWindow({
     title: workspaceBrand.name,
     icon: workspaceBrand.icon,
@@ -132,7 +136,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     minWidth: 850,
     minHeight: 520,
     autoHideMenuBar: false,
-    backgroundColor: "#f6f7f9",
+    backgroundColor: background(),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/oneCDebug.cjs"),
       additionalArguments: refreshMenu ? ["--one-c-debug-menu"] : [],
@@ -144,7 +148,13 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   });
   current = win;
   win.on("focus", () => win.flashFrame(false));
+  const repaint = () => win.setBackgroundColor(background());
+  nativeTheme.on("updated", repaint);
   if (refreshMenu) {
+    win.webContents.ipc.on("one-c:theme", (event, theme: unknown) => {
+      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+      nativeTheme.themeSource = themeChoice(theme);
+    });
     win.webContents.ipc.on("one-c:panels", (event, panels: typeof quickPanels) => {
       if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
       quickPanels = panels;
@@ -232,6 +242,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     if (!win.isFocused()) win.flashFrame(true);
   }
   win.once("closed", () => {
+    nativeTheme.off("updated", repaint);
     clearTimeout(errorRaiseTimer);
     nativeRaise?.stdin?.end();
     current = undefined;

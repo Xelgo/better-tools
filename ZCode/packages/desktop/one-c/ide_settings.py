@@ -58,9 +58,11 @@ def validate_editor(data):
 
 
 def validate(data):
-    optional = {"density", "lastLaunched", "minimap", "editor"}
+    optional = {"theme", "density", "lastLaunched", "minimap", "editor"}
     if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
+    if data.get("theme", "system") not in ("system", "light", "dark"):
+        raise ValueError("Проверьте тему IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
     if type(data.get("minimap", False)) is not bool:
@@ -106,9 +108,25 @@ def load(workspace):
         return {"bindings": {}, "profiles": [], "selected": 0}
 
 
+def page(workspace, html):
+    """Put the chosen theme into the page itself: a request for the settings comes after the first paint."""
+    try:
+        theme = load(workspace).get("theme", "system")
+    except (OSError, ValueError):
+        return html  # The page reports unreadable settings itself.
+    return html.replace(b"<html ", f'<html data-theme="{theme}" '.encode(), 1)
+
+
 def save(workspace, data):
     write_json(workspace.file.with_name("ide-settings.json"), validate(data))
     return data
+
+
+def save_theme(workspace, theme):
+    settings = dict(load(workspace), theme=theme)
+    if theme == "system":
+        del settings["theme"]  # Versions without the theme refuse the whole file with an unknown key.
+    return save(workspace, settings)
 
 
 def remember_launch(workspace, profile):

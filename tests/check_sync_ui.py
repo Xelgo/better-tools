@@ -348,7 +348,7 @@ def test(root, version):
             expect(page.locator("#processHistory")).to_be_hidden()
             page.click("#processTitle")
             expect(processes.locator(".processCode")).to_have_count(5)
-            page.click("#theme")
+            page.emulate_media(color_scheme="dark")
             page.set_viewport_size({"width": 920, "height": 650})
             expect(page.locator("#processBar")).to_be_in_viewport()
             expect(processes.locator(".processCode").first).to_be_in_viewport()

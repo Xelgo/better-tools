@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.click("#problemApply")
         expect(total).to_have_text("2")
         assert page.evaluate("subsystemPaths===null")
-        page.click("#theme")
+        page.emulate_media(color_scheme="dark")
         page.set_viewport_size(dict(width=1000, height=710))
         page.locator("#problems").screenshot(path=".tools/problems-dark.png")
         page.click("#problemFilter")

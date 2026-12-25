@@ -71,6 +71,9 @@ them and never registers accelerators, so the page stays the single keyboard han
 passes a key to the menu only when the page has not handled it. A click handler of the menu
 always sends the command: Enter in an open menu also reports triggeredByAccelerator.
 The main process looks up only its own commands and drops values that are not short strings.
+The preload exposes oneCTheme(theme) in the application of the IDE. The page sends system, light or dark, the main
+process passes it to nativeTheme and repaints the window background. Before the window opens it reads the saved
+theme from .BetterTools itself. The reader writes the same choice into data-theme of the page.
 The preload exposes oneCSaveSettings(name, text). Electron owns the save dialog and the write.
 It returns canceled, error or an empty object.
 Settings files are read and checked by the renderer, see exported() and imported().

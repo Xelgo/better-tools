@@ -1,0 +1,20 @@
+/* The dark theme over style.css. The attribute `media` of its link in index.html turns it on. */
+:root {
+  color-scheme: dark;
+  --bg: #191c22;
+  --sidebg: #20232a;
+  --line: #343940;
+  --edge: #737d8c;
+  --fg: #d8dee6;
+  --muted: #a9b2c2;
+  --active: #233f5d;
+  --hover: #2b313c;
+  --accent: #72bfff;
+  --brand: #38e8c6;
+  --green: #63caae;
+  --error: #ff9788;
+  --error-bg: #3a2426;
+  --from: #397bff;
+  --to: #38e8c6;
+  --shade: #0009;
+}

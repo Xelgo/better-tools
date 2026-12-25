@@ -146,6 +146,17 @@ async function check(tmp) {
     assert.deepEqual(await readMenu(), initial);
     assert.equal(await win.evaluate(w => w.isMenuBarVisible()), true);
     await checkFolderPicker(desktop, page, win, tmp);
+    // The title bar, the menus and the dialogs of the system follow the button, "Авто" returns them to the system.
+    for (const last of [false, false, true]) {
+      await page.click("#theme");
+      const mode = { "Тема: Авто": "system", "Тема: Светлая": "light", "Тема: Тёмная": "dark" }[await page.getAttribute("#theme", "title")];
+      assert.equal(mode === "system", last);
+      const deadline = Date.now() + 5000;
+      while (await desktop.evaluate(({ nativeTheme }) => nativeTheme.themeSource) !== mode) {
+        if (Date.now() > deadline) throw Error("The system theme is not " + mode);
+        await page.waitForTimeout(30);
+      }
+    }
     const debug = label => desktop.evaluate(({ Menu }, { win, label }) => {
       const item = Menu.getApplicationMenu().items.find(i => i.label === "Отладка")
         .submenu.items.find(i => i.label === label);

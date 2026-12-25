@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Рабочие области · better tools</title>
   <link rel="stylesheet" href="style.css">
+  <link id="dark" rel="stylesheet" href="dark.css" media="(prefers-color-scheme: dark)">
   <script src="window.js" defer></script>
 </head>
 <body>
@@ -112,6 +113,14 @@
     <div class="picker">
       <input id="installPath" readonly>
       <button id="directory" aria-label="Изменить папку"><svg><use href="#i-folder-open"/></svg></button>
+    </div>
+    <div class="versionHeading" hidden>
+      <label for="theme"><strong>Тема</strong></label>
+      <select id="theme">
+        <option value="system">Системная</option>
+        <option value="light">Светлая</option>
+        <option value="dark">Тёмная</option>
+      </select>
     </div>
     <div class="versionHeading">
       <strong>Прокси</strong>
