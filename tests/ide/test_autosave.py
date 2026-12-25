@@ -16,6 +16,8 @@ SECONDS, TICK = 600, "10:01"
 FAILED = "Не удалось сохранить автоматически."
 PLACE = """() => JSON.stringify([editor.getPosition(), editor.getScrollTop(), editor.getScrollLeft(),
     document.activeElement.className, active.path])"""
+# The files of the test have Windows line endings on Windows, and Python reads them as "\n".
+TEXT = "editor.getModel().getValue(monaco.editor.EndOfLinePreference.LF)"
 
 
 def edit(page, text, line=1):
@@ -144,14 +146,14 @@ class Autosave(Browser):
             comment.fill("Черновик карточки")
             open_module(page, COMMON)
             page.evaluate("jumpLine(150)")
-            before = page.evaluate("editor.getValue()")
+            before = page.evaluate(TEXT)
             page.keyboard.press("End")
             page.keyboard.press("Enter")
             page.keyboard.type("Сообщ")
             page.evaluate("editor.trigger('test', 'editor.action.triggerSuggest')")
             suggestions = page.locator(".suggest-widget.visible")
             expect(suggestions).to_be_visible()
-            place, typed = page.evaluate(PLACE), page.evaluate("editor.getValue()")
+            place, typed = page.evaluate(PLACE), page.evaluate(TEXT)
             self.assertNotEqual(typed, before)
             page.evaluate("""() => {
                 window.said = [];
@@ -172,7 +174,7 @@ class Autosave(Browser):
             # The history of the draft is there as well.
             page.keyboard.press("Escape")
             page.evaluate("() => { while (active.model.canUndo()) editor.trigger('test', 'undo'); }")
-            self.assertEqual(page.evaluate("editor.getValue()"), before)
+            self.assertEqual(page.evaluate(TEXT), before)
             self.assertTrue(page.evaluate("active.dirty"))
 
     def test_one_save_at_a_time_and_typing_goes_on(self):
