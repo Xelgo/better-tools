@@ -5,9 +5,9 @@ window.formSizing = (() => {
     label: 18, picture: 24, doubleButton: 41,
     multilineRow: 30, multilineOffset: -5,
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
-    tableFrame: 5, formRow: 31, formOffset: -3,
-    columnPadding: 17, typedPadding: 39, checkPadding: 16,
-    buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 5, titleLimit: 300, leastField: 40, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
+    tableFrame: 5, formRow: 30, formOffset: 3,
+    columnPadding: 17, typedPadding: 39,
+    buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 10, chooser: 21, leastField: 71, labelGap: 3, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
   };
   const modern = {
     ...taxi, modern: true, font: '16px Roboto, Arial, sans-serif', field: 40,
@@ -15,13 +15,14 @@ window.formSizing = (() => {
     multilineRow: 57, multilineOffset: -17,
     tableRow: 40, header: 42, extraHeader: 23, footer: 42,
     tableFrame: 8, formRow: 42, formOffset: 2, columnPadding: 20,
-    buttonPadding: 24, buttonPicture: 32, fieldPadding: 29, fieldLimit: 451,
-    titleGap: 8, tintPadding: 16, strongPadding: 0,
+    buttonPadding: 24, buttonPicture: 32, fieldPadding: 29, fieldLimit: 451, leastField: 84,
+    labelGap: 7, titleGap: 8, tintPadding: 16, strongPadding: 0,
   };
   const compact = {
     ...modern, compact: true, font: '13px Roboto, Arial, sans-serif', field: 32,
     unit: 9, horizontalGap: 12, verticalGap: 12, buttonPadding: 16,
-    fieldPadding: 27, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 18,
+    multilineRow: 51, multilineOffset: -19, labelGap: 5, titleGap: 6,
+    fieldPadding: 23, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 16,
   };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
@@ -40,9 +41,8 @@ window.formSizing = (() => {
   function apply(el, x, sizes) {
     if (el.classList.contains("field") || x.kind === "CalendarField") return;
     if (el.classList.contains("sharedGrid")) return;
-    const width = positive(x.Width),
-      min = positive(x.MinWidth),
-      max = positive(x.MaxWidth);
+    const width = positive(x.Width);
+    const max = x.AutoMaxWidth === "false" ? positive(x.MaxWidth) : 0;
     const horizontal = x.HorizontalStretch === "true";
     const cmd = el.classList.contains("cmd");
     const button = el.classList.contains("usualButton");
@@ -50,12 +50,11 @@ window.formSizing = (() => {
     if (button && !width && !height && !horizontal && x.VerticalStretch !== "true")
       el.classList.add("equalButton");
     const offset = cmd && !button ? 12 : 0;
-    if (width || min || max || (horizontal && (cmd || x.kind === "LabelDecoration"))) {
+    if (width || max || (horizontal && (cmd || x.kind === "LabelDecoration"))) {
       const pixels = (units) => units * sizes.unit + offset + "px";
-      if (min) el.style.minWidth = pixels(min);
       if (max) el.style.maxWidth = pixels(max);
-      else if (width || min || horizontal) el.style.maxWidth = "none";
-      if (width) el.style.width = pixels(constrain(width, min, max));
+      else if (width || horizontal) el.style.maxWidth = "none";
+      if (width) el.style.width = pixels(constrain(width, 0, max));
       if (horizontal) {
         el.classList.add("growAcross");
         if (width) el.style.setProperty("--requested-width", el.style.width);
@@ -112,10 +111,11 @@ window.formSizing = (() => {
   }
   function captionWidth(text, count, measure) {
     // 按显式换行分段。TitleHeight 允许自动换行时，查找能容纳完整单词的最小列宽。
+    if (!(count > 1) && !/[\r\n]/.test(text)) return Math.ceil(measure.measureText(text).width);
     const lines = text.split(/\r\n?|\n/);
     const width = text => Math.ceil(measure.measureText(text).width);
     let end = Math.max(...lines.map(width));
-    if (end <= taxi.titleLimit && !(count > lines.length)) return end;
+    if (!(count > lines.length)) return end;
     const parts = lines.map(line => line.split(/ +/));
     function wrap(limit) {
       let rows = lines.length, widest = 0;
@@ -134,9 +134,6 @@ window.formSizing = (() => {
       }
       return { rows, widest };
     }
-    // A longer title is wrapped, its longest line sets the column.
-    if (end > taxi.titleLimit) end = Math.min(taxi.titleLimit, wrap(taxi.titleLimit).widest);
-    if (!(count > lines.length)) return end;
     let start = Math.max(...parts.flat().map(width));
     while (start < end) {
       const mid = Math.floor((start + end) / 2);
@@ -162,6 +159,12 @@ window.formSizing = (() => {
       inheritTitles(x, modern, place);
     }
   }
+  function alignChildren(el, x) {
+    const align = x.ChildrenAlign || "Auto";
+    if (align === "None") el.classList.add("looseTitles");
+    if (align.startsWith("ItemsRight")) el.classList.add("fieldsRight");
+    if (align.endsWith("TitlesRight")) el.classList.add("titlesRight");
+  }
   function alignFields(container, measure, sizes) {
     equalButtons(container, measure, sizes);
     if (sizes.modern) {
@@ -172,12 +175,14 @@ window.formSizing = (() => {
         label.style.setProperty("--title-width", width + "px");
       }
       measure.font = font;
+      // A form with all its titles above the fields has no columns of left titles to measure.
+      if (!container.querySelector(".field:not(.stacked,.trailingLabel)>.fieldLabel,.leftTitle,.valueTitle,.options")) return;
     }
     // One pass down the groups. A group without a visible title continues the column of titles of its parent,
     // later elements of a row, pages, collapsible and titled groups start their own columns.
     const columns = [];
     function start(owner) {
-      const column = { owner, title: 0, option: 0, shifted: [] };
+      const column = { owner, title: 0, second: 0, option: 0, shifted: [] };
       columns.push(column);
       return column;
     }
@@ -191,8 +196,18 @@ window.formSizing = (() => {
       const field = el.matches(".field:not(.stacked,.trailingLabel)");
       const label = field ? el.firstElementChild : el;
       if (!label?.matches(".fieldLabel,.leftTitle,.valueTitle")) return;
-      column.title = Math.max(column.title, captionWidth(label.textContent, Number(label.dataset.lines), measure) + 1 + left);
-      if (field) label.classList.add("aligned");
+      const width = captionWidth(label.textContent, Number(label.dataset.lines), measure) + 1 + left;
+      if (width > column.title) {
+        column.second = column.title;
+        column.title = width;
+        column.widest = label;
+        column.left = left;
+      } else column.second = Math.max(column.second, width);
+      if (field) {
+        label.classList.add("aligned");
+        el.titleColumn = column;
+        el.titleInset = left;
+      }
     }
     function visit(box, column, left) {
       const row = box.classList.contains("horizontal");
@@ -201,7 +216,7 @@ window.formSizing = (() => {
         const own = row && i > 0;
         if (el.matches(".vertical,.horizontal,.framed")) {
           const joins = !own && !el.matches(".independentLabels,.collapsible") &&
-            el.matches(".throughAlign,:not(.framed)");
+            el.matches(".throughAlign,.plainGroup,:not(.framed)");
           const padding = (el.classList.contains("tinted") ? sizes.tintPadding : 0) +
             (el.classList.contains("strongGroup") ? sizes.strongPadding : 0);
           const next = joins ? column : start(el);
@@ -210,114 +225,33 @@ window.formSizing = (() => {
           visit(el.matches(".framed") ? el.lastElementChild : el, next, joins ? left + padding : 0);
         } else if (own || apart) align(el, start(el), 0);
         else align(el, column, left);
-        // 输入框达到宽度上限后，外层字段也必须停止伸展，否则后面的控件会被空白挤开。
-        if (row && el.matches(".sizedField:not(.boundedField):has(>.aligned)")) {
-          const max = el.querySelector(":scope>.input")?.style.maxWidth;
-          const help = el.classList.contains("withTip") ? " + var(--tip-space)" : "";
-          if (max) el.style.maxWidth = "calc(var(--label) + var(--label-gap) + " + max + help + ")";
-        }
       }
     }
     visit(container, start(container), 0);
-    for (const { owner, title, option, shifted } of columns) {
+    for (const column of columns) {
+      // A single long caption may stay on one line. In a shared column compare it to the next longest.
+      if (column.second && column.title - column.second > 20 * sizes.unit) {
+        // A title with a TitleHeight of its own can already be narrower than its two lines.
+        const wrapped = captionWidth(column.widest.textContent, 2, measure);
+        column.title = Math.max(column.second, Math.min(column.title, wrapped + 1 + column.left));
+        column.widest.classList.add("wrappedTitle");
+      }
+      const { owner, title, option, shifted } = column;
       if (option) owner.style.setProperty("--option-width", option + "px");
       if (!title) continue;
       owner.style.setProperty("--label", title + "px");
       for (const { el, left } of shifted) el.style.setProperty("--label", title - left + "px");
     }
   }
-  // 测量输入区和标题所占的实际空间。固定字段、复选框和按钮不会参与压缩。
-  function fieldRange(item) {
-    const width = item.getBoundingClientRect().width;
-    const input = item.querySelector(":scope > .input,:scope > .inputLine");
-    if (!input || item.classList.contains("fixed-size")) return { width, min: width, max: width, weight: 0 };
-    const style = getComputedStyle(input);
-    const editor = input.getBoundingClientRect().width;
-    const label = width - editor;
-    const buttons = [...input.querySelectorAll(":scope > .chooser")].reduce((sum, el) => sum + el.offsetWidth, 0);
-    const limit = item.classList.contains("boundedField") ? editor
-      : style.maxWidth.endsWith("px") ? parseFloat(style.maxWidth) : Infinity;
-    const minimum = Math.max(parseFloat(style.minWidth) || 0, buttons + 1);
-    const min = Math.min(width, label + minimum);
-    return { width, min, max: label + Math.max(minimum, limit), weight: editor };
-  }
-  function distribute(ranges, room) {
-    const sizes = ranges.map(r => r.width);
-    let free = room - sizes.reduce((sum, width) => sum + width, 0);
-    if (free < 0) {
-      const capacity = ranges.reduce((sum, r) => sum + r.width - r.min, 0);
-      const ratio = capacity ? Math.min(1, -free / capacity) : 0;
-      return ranges.map(r => r.width - (r.width - r.min) * ratio);
-    }
-    // 达到上限的输入框退出下一轮，剩余空间按未饱和输入区的首选宽度分配。
-    for (let pass = 0; pass < ranges.length && free > 0.01; pass++) {
-      const total = ranges.reduce((sum, r, i) => sum + (sizes[i] < r.max ? r.weight : 0), 0);
-      if (!total) break;
-      const share = free / total;
-      for (const [i, r] of ranges.entries()) {
-        const gain = Math.min(r.max - sizes[i], r.weight * share);
-        sizes[i] += gain;
-        free -= gain;
-      }
-    }
-    return sizes;
-  }
-  function fitRows(pane, sizes) {
-    markWide(pane);
-    fitColumns(pane, sizes);
-    const groups = [];
-    const containers = new Map();
-    const levels = [];
-    for (const row of pane.querySelectorAll(".horizontal:not(.equalColumns,.weightedColumns,.alignGroupRight,.columnRow,.stackGroup)")) {
-      const items = [...row.children];
-      const adaptive = row.classList.contains("canWrap");
-      if (items.length < 2 || (!adaptive && !items.some(el => el.matches(".sizedField")))) continue;
-      const fields = items.every(el => el.matches(".field:not(.stacked),.check"));
-      if (!fields && !adaptive) continue;
-      if (fields) {
-        groups.push({ row, items, adaptive });
-        continue;
-      }
-      let parent = row.parentElement;
-      while (parent !== pane && !containers.has(parent)) parent = parent.parentElement;
-      const depth = containers.get(parent) ?? 0;
-      containers.set(row, depth + 1);
-      (levels[depth] ??= []).push({ row, items });
-    }
-    // 父组换为单列会改变子组可用宽度，先逐层确定外部布局，再测量字段。
-    for (const level of levels) {
-      const stacked = level.filter(({ row, items }) => {
-        const style = getComputedStyle(row);
-        if (style.display !== "flex" || style.flexWrap !== "wrap") return false;
-        const rects = items.map(el => el.getBoundingClientRect()).filter(r => r.width);
-        return rects.some((r, i) => i && r.left < rects[i - 1].right - 0.5);
-      });
-      for (const { row } of stacked) row.classList.add("stackGroup");
-    }
-    // 一次读取完成后再改写 DOM，避免测量结果受到上一轮分配或换行影响。
-    for (const { row } of groups) row.classList.add("measureRow");
-    for (const group of groups) {
-      const { row, items, adaptive } = group;
-      if (!row.clientWidth) continue;
-      const style = getComputedStyle(row);
-      const room = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) -
-        (items.length - 1) * parseFloat(style.columnGap);
-      const ranges = items.map(fieldRange);
-      if (adaptive && ranges.reduce((sum, r) => sum + r.min, 0) > room + 0.5) group.stack = true;
-      else group.sizes = distribute(ranges, room);
-    }
-    for (const { row, items, sizes, stack } of groups) {
-      row.classList.remove("measureRow");
-      if (stack) row.classList.add("stackGroup");
-      if (!sizes) continue;
-      row.classList.add("allocatedRow");
-      items.forEach((el, i) => el.style.setProperty("--allocated-width", sizes[i] + "px"));
-    }
-  }
   function alignRows(pane) {
-    // 无标题的纵向子组共享行序。遇到独立布局、表格或带边框的组时保留原来的排版。
+    if (!pane.querySelector(".sharedGrid,.throughAlign")) return;
+    // A visible group heading occupies the first track of a shared grid.
     function collect(column, rows) {
       if (column.matches(".independentLabels,.alignBottom,.growDown")) return false;
+      if (column.matches(".framed")) {
+        rows.push(column.firstElementChild);
+        return collect(column.lastElementChild, rows);
+      }
       for (const child of column.children) {
         if (child.matches(".vertical")) {
           if (!collect(child, rows)) return false;
@@ -330,8 +264,8 @@ window.formSizing = (() => {
       return true;
     }
     const tracks = [];
-    for (const group of pane.querySelectorAll(".horizontal:not(.independentLabels,.canWrap,.alignMiddle)")) {
-      const columns = [...group.children].filter(el => el.matches(".vertical:is(.sharedGrid,.throughAlign)"));
+    for (const group of pane.querySelectorAll(".horizontal:not(.independentLabels,.stackGroup,.alignMiddle)")) {
+      const columns = [...group.children].filter(el => el.matches(".vertical:is(.sharedGrid,.throughAlign),.framed:has(>.vertical.sharedGrid)"));
       if (columns.length < 2) continue;
       const lists = columns.map(() => []);
       if (!columns.every((column, i) => collect(column, lists[i]))) continue;
@@ -345,14 +279,19 @@ window.formSizing = (() => {
     for (const row of tracks) for (const [el] of row) el.style.marginBlock = "";
     const measured = tracks.map(row => row.map(([el, next]) => {
       const rect = el.getBoundingClientRect();
-      return { el, height: rect.height, gap: next ? next.getBoundingClientRect().top - rect.bottom : null };
+      const title = el.matches(".stacked:not(.multiLineField)") && el.querySelector(":scope>.fieldLabel");
+      const inset = title ? title.nextElementSibling.getBoundingClientRect().top - rect.top : 0;
+      return { el, inset, height: rect.height, gap: next ? next.getBoundingClientRect().top - rect.bottom : null };
     }));
     for (const row of measured) {
       const height = Math.max(...row.map(cell => cell.height));
       const spacing = Math.max(...row.map(cell => cell.gap ?? 0));
+      const inset = Math.max(...row.map(cell => cell.inset));
+      // A check mark is in the middle of an ordinary field and at the top of a multiline one.
+      const middle = !row.some(cell => cell.el.matches(".multiLineField"));
       for (const cell of row) {
         const extra = height - cell.height;
-        const top = cell.el.matches(".check,.horizontal:has(>.check):not(:has(>.field))") ? extra / 2 : 0;
+        const top = middle && cell.el.matches(".check,.horizontal:has(>.check):not(:has(>.field))") ? Math.min(extra, (extra + inset) / 2) : 0;
         const bottom = extra - top + spacing - (cell.gap ?? spacing);
         if (top || bottom) cell.el.style.marginBlock = top + "px " + bottom + "px";
       }
@@ -369,119 +308,183 @@ window.formSizing = (() => {
       }
     }
   }
-  const boxes = ".vertical,.horizontal,.framed,.pages,.sheet,.commandbar";
-  // "300px" or "min(300px, 100%)".
-  function leastWidth(el) {
-    return parseFloat(getComputedStyle(el).minWidth.match(/[\d.]+(?=px)/)?.[0]) || 0;
-  }
-  // A wide element keeps its own smallest width and the smallest widths of the fields directly in it.
-  function leastWide(el) {
-    const { left } = el.getBoundingClientRect();
-    const inputs = [...el.querySelectorAll(":scope.sizedField>:is(.input,.inputLine),:scope>.sizedField>:is(.input,.inputLine)")];
-    return Math.max(leastWidth(el), ...inputs.map(input => input.getBoundingClientRect().left - left + leastWidth(input)));
-  }
-  // The width of an element as a function of the common width of the fields in all columns of a row.
-  function measureNode(el) {
-    if (el.classList.contains("wideContent")) return { wide: true, least: leastWide(el) };
-    if (el.matches(boxes) && !el.style.width && !el.lastElementChild?.hidden) return measureGroup(el);
-    const box = el.getBoundingClientRect();
-    const body = el.classList.contains("field") && el.querySelector(".inputLine,.input,.options");
-    if (!body) return { rest: box.width, field: 0 };
-    // Elements are stretched to their column, so the parts are added up.
-    const inner = body.getBoundingClientRect();
-    const after = el.matches(".trailingLabel:not(.stacked)") ? el.firstElementChild.offsetWidth + taxi.titleGap : 0;
-    const rest = inner.left - box.left + after + (el.classList.contains("withTip") ? taxi.tip : 0);
-    if (!el.classList.contains("boundedField")) return { rest: rest + inner.width, field: 0 };
-    return { rest, field: inner.width, least: el.classList.contains("sizedField") ? leastWidth(body) : 0 };
-  }
-  // Borders, paddings and the gaps between the elements of a row.
-  function frameWidth(el, count) {
-    const style = getComputedStyle(el);
-    const sides = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth];
-    return sides.reduce((sum, side) => sum + parseFloat(side), (count - 1) * (parseFloat(style.columnGap) || 0));
-  }
-  function measureGroup(el) {
-    const parts = [...el.children].filter(child => !child.matches(".legend,.pagebar"));
-    const row = el.matches(".horizontal:not(.stackGroup),.commandbar");
-    let rest = frameWidth(el, row ? parts.length : 1);
-    if (el.classList.contains("sideTabs")) rest += el.querySelector(":scope>.pagebar").offsetWidth;
-    return { el, rest, row, equal: el.classList.contains("equalColumns"), parts: parts.map(measureNode),
-      least: el.style.minWidth ? leastWidth(el) : 0,
-      adaptive: row && parts.length > 1 && el.matches(".canWrap:not(.equalColumns,.weightedColumns,.alignGroupRight)") };
-  }
-  function widthAt(node, level) {
-    if (node.wide) return Math.max(level, node.least);
-    if (!node.parts) return node.rest + Math.min(node.field, Math.max(level, node.least || 0));
-    let widest = 0, total = 0;
+  // A row shares one multiplier. Its labels and fixed controls do not scale.
+  // A vertical group contributes only the widest child at this multiplier.
+  function widthAt(node, factor) {
+    if (!node.parts) {
+      if (!node.natural) return node.fixed;
+      return node.fixed + Math.min(node.limit, Math.max(node.least, factor * node.natural));
+    }
+    if (node.width) return node.width;
+    let content = 0;
     for (const part of node.parts) {
-      const size = widthAt(part, level);
-      widest = Math.max(widest, size);
-      total += size;
+      const width = widthAt(part, factor);
+      content = node.row ? content + width : Math.max(content, width);
     }
-    const width = !node.row ? widest : node.equal ? widest * node.parts.length : total;
-    return Math.max(node.least, node.rest + width);
+    return node.frame + content + (node.row ? node.gaps : 0);
   }
-  // The rows "horizontal if possible" of a measured row, the outer ones first.
-  function adaptiveRows(node) {
-    return [...(node.adaptive ? [node] : []), ...(node.parts || []).flatMap(adaptiveRows)];
+  function measureNode(el, sizes) {
+    if (el.fieldWidth) {
+      const label = el.titleColumn ? el.titleColumn.title - el.titleInset + sizes.labelGap :
+        el.matches(".trailingLabel:not(.stacked)") ? el.firstElementChild.offsetWidth + sizes.titleGap : 0;
+      const help = el.classList.contains("withTip") ? sizes.tip : 0;
+      const { natural, least, limit, fixed = 0 } = el.fieldWidth;
+      return { el, natural, least, limit, fixed: fixed + label + help };
+    }
+    const width = parseFloat(el.style.width) || 0;
+    if (el.matches(".grid,.spreadsheet,.growAcross:not(.horizontal,.vertical,.framed)")) {
+      if (width && !el.classList.contains("growAcross")) return { el, fixed: width };
+      const least = el.matches(".grid,.spreadsheet") ? 160 : 0;
+      return { el, fixed: 0, natural: width || sizes.unit * 40, least, limit: Infinity };
+    }
+    if (el.matches(".framed") && el.lastElementChild.hidden)
+      return { el, fixed: Math.ceil(el.firstElementChild.firstElementChild.getBoundingClientRect().width) };
+    // A bar is as wide as its column, so count its commands.
+    if (el.matches(":is(.vertical,.sheet)>.commandbar")) {
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+      const width = [...el.children].reduce((sum, child) => sum + child.getBoundingClientRect().width + gap, -gap);
+      return { el, fixed: Math.max(0, Math.ceil(width)) };
+    }
+    if (!el.matches(".vertical,.horizontal,.framed,.pages,.sheet"))
+      return { el, fixed: el.getBoundingClientRect().width };
+    const parts = [];
+    for (const child of el.children)
+      if (!child.matches(".legend,.pagebar,[hidden]")) parts.push(measureNode(child, sizes));
+    if (el.matches(".framed")) {
+      // The title can already be wrapped. Its widest measurement is the width of its text.
+      // Rounded up: without a part of a pixel the last word goes to the next line.
+      const title = el.firstElementChild;
+      title.textWidth = Math.max(title.textWidth || 0, Math.ceil(title.getBoundingClientRect().width));
+      parts.push({ el: title, fixed: title.textWidth });
+    }
+    const tabs = el.matches(".pages") && el.querySelector(":scope>.pagebar:not([hidden])");
+    if (tabs && !el.matches(".sideTabs")) {
+      const width = tabs.lastElementChild.getBoundingClientRect().right - tabs.firstElementChild.getBoundingClientRect().left;
+      parts.push({ el: tabs, fixed: Math.ceil(width) });
+    }
+    let frame = 0;
+    if (el.matches(".sheet,.tinted,.indentSection,.sideTabs") || el.parentElement.classList.contains("strongGroup")) {
+      const style = getComputedStyle(el);
+      frame = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+        .reduce((sum, side) => sum + parseFloat(side), tabs && el.matches(".sideTabs") ? tabs.offsetWidth : 0);
+    }
+    const gap = el.style.columnGap ? parseFloat(el.style.columnGap) : sizes.horizontalGap;
+    const gaps = Math.max(0, parts.length - 1) * gap;
+    const node = { el, frame, gaps, parts, row: el.classList.contains("horizontal") };
+    // Decide from the inside out, against 3/4 of a 1920 px screen, independently of the preview.
+    if (node.row && el.classList.contains("canWrap") && widthAt(node, 1) > 1440) node.row = false;
+    if (width && !el.classList.contains("stretchRow")) node.width = width;
+    return node;
   }
-  function fitColumns(pane, sizes) {
-    // Every column is as wide as its content. When a row has not enough room, its fields get one common width.
-    const rows = new Map();
-    for (const row of pane.querySelectorAll(".horizontal")) {
-      row.style.removeProperty("--level");
-      row.classList.remove("columnRow", "stackGroup", "allocatedRow");
-      const items = [...row.children];
-      if (items.length < 2 || row.matches(".equalColumns,.weightedColumns.wideContent")) continue;
-      if (items.some(el => el.matches(".growAcross"))) continue;
-      if (!(sizes.modern && items.some(el => el.matches(".stacked.boundedField"))) &&
-          !items.some(el => el.matches(".vertical,.horizontal,.framed,.pages,.grid,.spreadsheet")) &&
-          (row.matches(".canWrap") || items.some(el => el.matches(".sizedField")))) continue;
-      const outer = rows.get(row.parentElement.closest(".columnRow"));
-      row.classList.add("columnRow");
-      rows.set(row, { row, items, depth: outer ? outer.depth + 1 : 0 });
-    }
-    const depths = [];
-    for (const item of rows.values()) (depths[item.depth] ??= []).push(item);
-    // The outer rows first: a narrower column changes the room of the rows inside it.
-    for (const level of depths) {
-      const tight = level.filter(({ row, items }) => {
-        if (!row.classList.contains("columnRow")) return false;
-        const wide = items.filter(el => el.classList.contains("wideContent"));
-        if (wide.length) return wide.some(el => el.offsetWidth < sizes.fieldLimit || el.offsetWidth < leastWide(el));
-        const width = items.reduce((sum, el) => sum + el.getBoundingClientRect().width, frameWidth(row, items.length));
-        return width > row.getBoundingClientRect().width + 0.5;
-      });
-      for (const item of tight) {
-        const room = item.row.getBoundingClientRect().width;
-        item.stacked = [];
-        if (!room) continue;
-        const node = measureGroup(item.row);
-        // Even the narrowest fields do not fit: put the rows that allow it in a column until they do.
-        for (const part of adaptiveRows(node)) {
-          if (widthAt(node, sizes.leastField) <= room + 0.5) break;
-          part.row = false;
-          part.rest = frameWidth(part.el, 1);
-          item.stacked.push(part.el);
-          if (part === node) break;
-        }
-        if (item.stacked[0] === item.row) continue;
-        let low = sizes.leastField, high = Math.max(low, room);
-        while (high - low > 0.1) {
-          const middle = (low + high) / 2;
-          if (widthAt(node, middle) <= room) low = middle;
-          else high = middle;
-        }
-        item.level = low.toFixed(2) + "px";
+  function allocate(node, room) {
+    if (!node.parts) return;
+    const { el, parts, row, frame, gaps } = node;
+    room = (node.width || room) - frame;
+    if (!row) {
+      if (el.classList.contains("horizontal")) {
+        el.classList.add("stackGroup");
+        for (const part of parts) part.el.style.flexBasis = "";
       }
-      for (const { row, stacked, level: width } of tight) {
-        for (const el of stacked) {
-          el.classList.remove("columnRow");
-          el.classList.add("stackGroup");
-        }
-        if (width) row.style.setProperty("--level", width);
+      for (const part of parts) allocate(part, room);
+      return;
+    }
+    const available = room - gaps;
+    let low = 0, high = Math.max(1, available);
+    const total = factor => parts.reduce((sum, part) => sum + widthAt(part, factor), 0);
+    const fits = total(high) <= available;
+    if (fits) low = high;
+    else {
+      while (high - low > 0.00001) {
+        const mid = (low + high) / 2;
+        if (total(mid) <= available) low = mid;
+        else high = mid;
       }
     }
+    const stretch = parts.filter(part => part.el.matches(".wideContent:not(.growAcross)"));
+    const extra = stretch.length ? Math.max(0, available - total(low)) / stretch.length : 0;
+    for (const part of parts) {
+      const size = widthAt(part, low) + (stretch.includes(part) ? extra : 0);
+      // The intrinsic width already includes the label and the field limit.
+      const basis = fits && !extra ? "" : size.toFixed(2) + "px";
+      if (part.el.style.flexBasis !== basis) part.el.style.flexBasis = basis;
+      allocate(part, size);
+    }
+  }
+  function fitRows(pane, sizes) {
+    // Everything is measured at the natural height, otherwise the shared rows keep the room given before.
+    for (const body of pane.querySelectorAll(".stretchHeight")) body.style.height = body.stretch.base + "px";
+    markWide(pane);
+    // These boxes are as wide as their contents, so their rows have to forget the previous room.
+    for (const box of pane.querySelectorAll(":is(.pages,.tinted):not(.wideContent),.alignGroupRight,.groupOverlay"))
+      for (const child of box.querySelectorAll(".horizontal>*")) child.style.flexBasis = "";
+    const rows = [];
+    for (const el of pane.querySelectorAll(".horizontal")) {
+      el.classList.remove("stackGroup");
+      if (!el.parentElement.closest(".horizontal") && !el.closest("[hidden]")) rows.push(el);
+    }
+    const groups = rows.map(el => ({ node: measureNode(el, sizes), room: el.getBoundingClientRect().width }));
+    for (const { node, room } of groups) if (room) allocate(node, room);
+  }
+  function stretchHeight(body, base, limit) {
+    body.stretch = { base, limit };
+    body.classList.add("stretchHeight");
+  }
+  // Measure the fixed part once. Side-by-side columns and pages share the same vertical space.
+  // Returns whether tables and multiline fields have grown.
+  function fitHeight(pane) {
+    const bodies = [...pane.querySelectorAll(".stretchHeight")].filter(body => !body.closest("[hidden],.groupOverlay"));
+    const groups = [...pane.querySelectorAll(".growDown:not([hidden] *,.groupOverlay *)")];
+    for (const el of pane.querySelectorAll(".heightDivider")) el.classList.remove("heightDivider");
+    if (!bodies.length && !groups.length) return false;
+    const containers = new Set();
+    for (const body of bodies) {
+      for (let el = body.parentElement; el !== pane && !containers.has(el); el = el.parentElement)
+        containers.add(el);
+    }
+    for (const el of containers) {
+      if (!el.parentElement.matches(".paper,.vertical,.horizontal,.sheet")) continue;
+      if (el.previousElementSibling && !el.previousElementSibling.matches(".formHead,.commandbar"))
+        el.classList.add("heightDivider");
+      const next = el.nextElementSibling;
+      if (next && !next.matches(".check,.radio,.switcher")) next.classList.add("heightDivider");
+    }
+    for (const group of groups) group.style.minHeight = "";
+    const parent = pane.parentElement;
+    const style = getComputedStyle(parent);
+    const room = parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    // A form with a Height of its own shares this height, not only the room below it.
+    const least = pane.style.minHeight;
+    pane.style.minHeight = "";
+    const extra = Math.max(room, parseFloat(least) || 0) - pane.getBoundingClientRect().height;
+    pane.style.minHeight = least;
+    if (extra <= 0) return false;
+    function growth(el) {
+      if (el.stretch) {
+        const { base, limit } = el.stretch;
+        return factor => Math.min(limit, base * factor) - base;
+      }
+      const shared = el.matches(".horizontal:not(.stackGroup),.measuringPages");
+      const parts = [];
+      for (const child of el.children) {
+        if (!containers.has(child) && !bodies.includes(child)) continue;
+        const grow = growth(child);
+        const unused = shared && !el.classList.contains("measuringPages") ? Math.max(0, el.clientHeight - child.offsetHeight) : 0;
+        parts.push(factor => Math.max(0, grow(factor) - unused));
+      }
+      return factor => parts.reduce((sum, grow) => shared ? Math.max(sum, grow(factor)) : sum + grow(factor), 0);
+    }
+    const added = growth(pane);
+    let low = 1, high = Math.max(room, extra);
+    while (high - low > 0.00001) {
+      const mid = (low + high) / 2;
+      if (added(mid) <= extra) low = mid;
+      else high = mid;
+    }
+    const remaining = extra - added(low);
+    const heights = groups.map(group => group.offsetHeight + remaining / groups.length);
+    for (const body of bodies) body.style.height = Math.min(body.stretch.limit, body.stretch.base * low) + "px";
+    if (remaining > 0.5) groups.forEach((group, i) => group.style.minHeight = heights[i] + "px");
+    return low > 1;
   }
   // Show all pages of a frame at once when it is visible and its width is new. The outer frames hold the inner ones.
   function openPages(pane, frames, formWidth) {
@@ -489,7 +492,9 @@ window.formSizing = (() => {
     const opened = [];
     for (const frame of [...frames].reverse()) {
       const { el, sheets } = frame;
-      if ((frame.room && frame.room === room) || !pane.contains(el) || el.closest("[hidden]")) continue;
+      if ((frame.room && frame.room === room && !frame.elastic) || !pane.contains(el) || el.closest("[hidden]")) continue;
+      // In a row the neighbours depend on the largest page, not on the open one.
+      frame.elastic ??= Boolean(el.closest(".horizontal")) || sheets.some(sheet => sheet.querySelector(".stretchHeight,.growDown"));
       frame.least ??= el.style.minWidth;
       el.style.minWidth = frame.least;
       el.classList.remove("widePages");
@@ -503,17 +508,27 @@ window.formSizing = (() => {
     return opened;
   }
   function fitTables(pane) {
-    // Without a column of its natural width a browser stretches all columns. Give the room to the stretching ones.
-    const tables = [];
-    for (const table of pane.querySelectorAll(".cells>table:has(th[data-stretch])")) {
-      const cells = [...table.querySelectorAll("thead th:not([scope=colgroup])")];
-      const wide = cells.filter(cell => "stretch" in cell.dataset);
-      if (wide.length < cells.length && cells.every(cell => cell.dataset.size)) tables.push({ cells, wide, width: table.offsetWidth });
-    }
-    const total = cells => cells.reduce((sum, cell) => sum + Number(cell.dataset.size), 0);
-    for (const { cells, wide, width } of tables) {
-      const ratio = 1 + Math.max(0, width - total(cells)) / total(wide);
-      for (const cell of wide) cell.style.width = cell.dataset.size * ratio + "px";
+    const tables = [...pane.querySelectorAll(".cells>table.fitColumns")].map(table => ({
+      table, room: table.parentElement.clientWidth - (table.parentElement.classList.contains("rowViewport") ? 13 : 0),
+    }));
+    for (const { table, room } of tables) {
+      if (!room) continue;
+      const columns = [...table.firstElementChild.children];
+      let fixed = 0, flexible = 0, last;
+      for (const col of columns) {
+        if ("stretch" in col.dataset) flexible += Number(col.dataset.size);
+        else fixed += Number(col.dataset.size);
+        if (!("check" in col.dataset)) last = col;
+      }
+      const ratio = flexible ? Math.max(0.75, (room - fixed) / flexible) : 1;
+      let total = 0;
+      for (const col of columns) {
+        const width = Number(col.dataset.size) * ("stretch" in col.dataset ? ratio : 1);
+        const extra = !flexible && col === last ? Math.max(0, room - fixed) : 0;
+        col.style.width = width + extra + "px";
+        total += width + extra;
+      }
+      table.style.width = total + "px";
     }
   }
   function fitCommands(pane, helpCaption, borrowed = false) {
@@ -566,5 +581,5 @@ window.formSizing = (() => {
       if (hidden.length) menu.prepend(...hidden);
     }
   }
-  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignFields, fitRows, alignRows, openPages, fitTables, fitCommands };
+  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignChildren, alignFields, fitRows, alignRows, stretchHeight, fitHeight, openPages, fitTables, fitCommands };
 })();

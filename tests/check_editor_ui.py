@@ -31,7 +31,8 @@ def geometry(page):
     high=size("Height",2)
     capture(page,"dimensions")
     larger=size("MinWidth",15)
-    assert wide[0]>narrow[0]>cap[0]==minimum[0] and high[1]>cap[1] and larger[0]>high[0],(wide,narrow,cap,high,larger)
+    # MinWidth has no effect, MaxWidth only together with AutoMaxWidth=false.
+    assert wide[0]>narrow[0]==cap[0]==minimum[0]==larger[0] and high[1]>cap[1],(wide,narrow,cap,high,larger)
     for _ in range(6): page.evaluate("historyStep(false)")
     assert not page.evaluate("active.dirty")
     print("Geometry",wide,narrow,cap,minimum,high,larger,flush=True)

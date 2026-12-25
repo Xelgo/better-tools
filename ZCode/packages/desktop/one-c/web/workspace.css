@@ -804,7 +804,7 @@ footer:has(.error) {
   --label-gap:3px;
   --chooser-width:21px;
   --tip-space:1em;
-  --input-min-width:32px;
+  --input-min-width:71px;
 }
 #preview .formHead {height:23px;margin:0 -20px calc(11px - var(--body-gap,9px)) -13px;padding-left:2px;background:#99b5d1;font:600 12px Tahoma,sans-serif;color:#151515}
 #preview .formHead:has(+.commandbar) {margin-bottom:calc(3px - var(--body-gap,9px))}
@@ -883,28 +883,16 @@ footer:has(.error) {
 .paper .search-placeholder~.moreCommands {margin-left:0}
 .paper .vertical {gap:var(--row-gap)}
 .paper .horizontal {flex-wrap:nowrap;align-items:center;gap:var(--row-gap) var(--column-gap)}
-.paper .horizontal.canWrap {flex-wrap:wrap}
 .paper .horizontal>:is(.vertical,.horizontal,.framed,.grid,.pages) {flex:0 1 auto;min-width:0}
-.paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 1 0}
+.paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 0 0}
 .paper .horizontal>.vertical:has(>.calendar) {flex:none}
 .paper .horizontal>.field {flex:0 1 auto}
-.paper .horizontal>:is(.wideField,.sizedField:not(.fixed-size,.boundedField)) {flex:1 1 0}
-.paper>.horizontal:not(.equalColumns,.weightedColumns)>:is(.wideField,.sizedField):not(.fixed-size,.stacked,.boundedField) {flex-basis:var(--buttons)}
-/* fitColumns gives the fields of a row that has not enough room one common width. */
-.paper .horizontal.columnRow {flex-wrap:nowrap}
-.paper .horizontal.columnRow>:not(.wideContent) {flex:none!important}
-.paper .horizontal.columnRow>.wideContent {min-width:min(100%,160px)}
-.paper .horizontal.columnRow>.wideContent.sizedField {min-width:min-content}
-.paper .columnRow .vertical>:is(.caption,.options):not(.growAcross) {align-self:flex-start}
-.paper .horizontal>.fixed-size {flex:0 1 auto}
+.paper .horizontal:not(.stackGroup):has(>.field:not(.multiLineField))>:is(.usualButton,.horizontal) {align-self:center}
+.paper .horizontal:not(.stackGroup):has(>.multiLineField,>.vertical,>.framed,>.grid,>.pages) {align-items:flex-start}
+.paper .horizontal:not(.stackGroup)>* {flex:0 0 auto}
+.paper .horizontal :is(.vertical,.sheet)>:is(.caption,.options,.check,.optionField,.picture,.cmd,.search-placeholder,.viewStatus):not(.growAcross,.alignGroupRight) {align-self:flex-start}
 .paper .fixed-size>.input {min-width:21px}
-.paper .boundedField>.input {flex:0 1 auto;width:min(var(--input-limit),var(--level,9999px))}
-.paper .vertical>.sizedField:not(.fixed-size,.boundedField,.stacked)>.input {width:var(--natural-width,auto)}
-.paper .horizontal:is(.measureRow,.allocatedRow) {flex-wrap:nowrap}
-.paper .horizontal.measureRow>:is(.field,.check) {flex:none!important;width:max-content;max-width:none}
-.paper .horizontal.measureRow>.field>.fieldLabel {max-width:none}
-.paper .horizontal.measureRow>.field:not(.fixed-size,.boundedField)>.input {flex:none;width:var(--natural-width,var(--input-min-width))}
-.paper .horizontal.allocatedRow>:is(.field,.check) {flex:none!important;width:var(--allocated-width)}
+.paper .boundedField>.input {flex:0 1 auto;width:var(--input-limit)}
 .paper .horizontal.stackGroup {display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:row;align-items:start}
 .paper .horizontal.stackGroup>.field.fixed-size {justify-self:start}
 .paper .horizontal.stackGroup>.check {justify-self:start}
@@ -913,10 +901,12 @@ footer:has(.error) {
 .paper .field.stacked>.fieldLabel {margin-top:0;line-height:16px}
 .paper .field.stacked.multiLineField>.input {flex:none}
 /* 零基准会把自动列压到单个字符。保留标题、输入区和按钮，宽表格只在自身视口内滚动。 */
-.paper .horizontal>.stacked:not(.fixed-size) {min-width:min-content}
-.paper .horizontal>.stacked:not(.fixed-size,.boundedField) {flex-basis:var(--field-basis,0)}
 .paper .horizontal>.stacked>.fieldLabel {max-width:100%}
-.paper .horizontal>.stacked:not(.fixed-size)>.input {min-width:min-content}
+/* Leave space for the lookup code and all the buttons, even if the row has to scroll. */
+.paper:not(.modern) .horizontal>.stacked.boundedField:has(.chooser) {min-width:min-content}
+.paper:not(.modern) .horizontal>.stacked.boundedField>.input:has(.chooser) {
+  width:auto;min-width:min-content;max-width:var(--input-limit);
+}
 /* 让浏览器用实际字体、内边距和按钮计算最小宽度，避免重复估算边框。 */
 .paper .horizontal>.stacked:not(.fixed-size)>.input:has(.chooser):not(:has(.inputHint,.zero))::after {
   content:"";
@@ -924,7 +914,8 @@ footer:has(.error) {
   width:var(--input-code,1ch);
   flex:none;
 }
-.paper .horizontal>.stretchRow {flex:1 1 80px}
+.paper .horizontal>.stretchRow {flex:1 0 80px}
+.paper .horizontal>.stretchRow.growAcross {flex-shrink:0}
 .paper .horizontal>.legendRow {flex:none}
 .paper .horizontal>.commandbar {flex:none}
 .paper .horizontal>.commandbar:has(.compact) {gap:18px}
@@ -969,18 +960,6 @@ footer:has(.error) {
 .paper .titlesRight>.check.leftTitle {justify-content:flex-end;gap:var(--mark-gap)}
 .paper .titlesRight>.field>.fieldLabel.aligned {text-align:right}
 .paper .fieldsRight>.field:not(.stacked)>.input {margin-left:auto}
-.paper .horizontal.equalColumns {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:start}
-.paper .horizontal.equalColumns:not(.wideContent) {width:fit-content;max-width:100%}
-.paper .horizontal.equalColumns.canWrap:has(>.pages .grid+.grid,>.pages .grid ~ .vertical,>.pages .weightedColumns) {grid-auto-flow:row;grid-template-columns:100%}
-.paper .horizontal.weightedColumns {flex-wrap:nowrap;align-items:flex-start}
-.paper .horizontal.weightedColumns>.vertical {flex-basis:max-content;min-width:0}
-.paper .weightedColumns .field:not(.fixed-size,.stacked,.boundedField)>.input {
-  /* 仅影响列的首选宽度，窄布局仍可以收缩输入区。 */
-  width:var(--natural-width,13em);
-  flex:1 1 auto;
-}
-.paper .weightedColumns.wideContent>:first-child {border-right:1px dashed #d6d6d6;padding-right:5px}
-.paper .horizontal.weightedColumns>.vertical:has(>.grid) {flex-basis:50%}
 .paper .horizontal:has(>.vertical>.calendar)>.pages {border-right:1px dashed #ddd;padding-right:5px}
 .paper .vertical:has(>.calendar) {--label:auto}
 .paper .horizontal:has(>.vertical>.calendar)>.pages {align-self:stretch;display:flex;flex-direction:column}
@@ -1001,7 +980,6 @@ footer:has(.error) {
 .paper .measuringPages.sideTabs>.pagebar {grid-area:1/2}
 .paper .grid>.cells+* {margin-top:9px}
 .paper .grid>.search-placeholder {margin-bottom:9px;max-width:260px}
-.paper .equalColumns .field:not(.stacked)>.fieldLabel,
 .paper .vertical>.field:not(.stacked)>.fieldLabel {
   width:auto;
   min-width:0;
@@ -1020,9 +998,11 @@ footer:has(.error) {
 .paper .horizontal>.options:has(.aligned) {flex:0 0 var(--option-width,auto)}
 .paper .fieldLabel {color:var(--title);white-space:pre-wrap}
 .paper .caption:not(.form-link) {color:var(--fg)}
-.paper .field.tallCaption>.fieldLabel {line-height:16px}
+.paper .field.tallCaption>.fieldLabel,.paper:not(.modern) .fieldLabel.wrappedTitle {line-height:16px}
 .paper .field.tallCaption:not(.stacked) {align-items:flex-start}
 .paper .horizontal:has(>.tallCaption)>.field {align-self:flex-start}
+.paper .numericValue.valueTitle {width:calc(var(--label) + var(--label-gap) + var(--value-width));min-height:20px}
+.paper .numericValue.valueAbove {width:var(--value-width)}
 .paper .caption {min-height:18px;line-height:16px}
 .paper .caption:not(.growAcross,.formattedTitle) {max-width:400px}
 .paper .check {min-height:17px;white-space:nowrap}
@@ -1095,6 +1075,7 @@ footer:has(.error) {
 .paper .tinted:not(.wideContent) {align-self:flex-start;max-width:100%}
 .paper .tinted .fieldLabel {width:auto}
 .paper .framed {border:none;min-width:0}
+.paper .framed>.legend {width:fit-content}
 .paper .framed:not(.tinted) {padding:0}
 .paper .strongGroup>:is(.vertical,.horizontal) {border-left:2px solid var(--accent);padding-left:8px}
 .paper :is(.vertical,.sheet,.stackGroup)>*+.separated,
@@ -1143,9 +1124,6 @@ footer:has(.error) {
 #preview .popupGroup.controlSelected:has(>.groupOverlay) {outline:none}
 .paper .popupGroup.controlSelected>.groupOverlay {outline:2px solid #2879c9}
 .paper .cells {background:white;scrollbar-width:auto;margin-top:0}
-#preview .paper:has(>.stretchList) {min-height:100%}
-.paper>.stretchList {display:flex;flex-direction:column;flex-grow:1}
-.paper>.stretchList>.cells {flex:1 0 auto}
 .paper .grid>*+.cells,.paper .grid>.commandbar+.viewStatus {margin-top:9px}
 .paper .viewStatus {display:flex;gap:14px;flex-wrap:wrap}
 .paper .filterTag {display:flex;align-items:center;gap:5px;background:#fff4ca;border:1px solid #d6ceb3;border-radius:3px;padding:2px 5px;line-height:16px;color:#63543e}
@@ -1182,10 +1160,16 @@ footer:has(.error) {
 }
 .paper .rowScroll::before {content:"▴"}
 .paper .rowScroll::after {content:"▾"}
-.paper :is(.sheet,.vertical)>.grid+.plainGroup>.legend {position:relative}
-.paper :is(.sheet,.vertical)>.grid+.plainGroup>.legend::before {
-  content:"";position:absolute;inset:-5px 0 auto;border-top:1px dashed #d6d6d6;
+.paper .heightDivider {position:relative}
+.paper .heightDivider::before {
+  content:"";position:absolute;inset:calc(var(--row-gap) / -2) 0 auto;
+  border-top:1px dashed var(--row-line);pointer-events:none;
 }
+.paper .horizontal:not(.stackGroup)>.heightDivider::before {
+  inset:0 auto 0 calc(var(--column-gap) / -2);border:0;border-left:1px dashed var(--row-line);
+}
+.paper.modern .heightDivider::before {border-style:solid;border-width:1px 0 0}
+.paper.modern .horizontal:not(.stackGroup)>.heightDivider::before {border-width:0 0 0 1px}
 .paper .cells.listViewport {display:flex;flex-direction:column}
 .paper .cells.listViewport:not(.withFooter) table {flex:none}
 .paper .listNavigation {position:sticky;left:0;margin-top:auto;display:flex;justify-content:flex-end}
