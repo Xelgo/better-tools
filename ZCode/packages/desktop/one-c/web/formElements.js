@@ -103,8 +103,11 @@ window.formElementsDraft = (() => {
       openFields: new Set(before.openFields),
       collapsed: before.collapsed,
     };
-    if (node.kind === "Column") after.openFields.add(node.parent);
-    if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.id);
+    // The first ChildItems section shifts the XML positions of all attributes.
+    if (node.kind === "Column") after.openFields.add(doc.nodes.find(n => n.id === node.parent).name);
+    if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.name);
+    if (renameAttribute && !renameAttribute.table && after.openFields.delete(renameAttribute.name))
+      after.openFields.add(node.name);
     t.history.push({ structure: true, before, after });
     t.redo = [];
     metadataTools.restore(t, after);
