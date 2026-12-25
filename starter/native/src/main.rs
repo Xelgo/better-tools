@@ -366,7 +366,7 @@ fn run() -> Result<()> {
         .with_min_inner_size(LogicalSize::new(510., 390.))
         .build(&events)?;
     #[cfg(target_os = "linux")]
-    set_icon(&win)?;
+    let _ = set_icon(&win); // The starter works without it too.
     let notify = events.create_proxy();
     let mut context = WebContext::new(Some(home.join("starter-web")));
     // Without it the dark window starts with a white flash.
