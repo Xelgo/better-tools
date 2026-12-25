@@ -462,7 +462,7 @@ function showVersion(badge, preferred) {
   } else {
     badge.textContent = "Нет IDE";
     badge.classList.add("missing");
-    badge.title = "Установить IDE можно в разделе «Версии»";
+    badge.title = 'Установить IDE можно в окне "Настройки"';
   }
 }
 

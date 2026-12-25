@@ -58,11 +58,9 @@ def validate_editor(data):
 
 
 def validate(data):
-    optional = {"theme", "density", "lastLaunched", "minimap", "editor"}
+    optional = {"density", "lastLaunched", "minimap", "editor"}
     if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
-    if data.get("theme", "system") not in ("system", "light", "dark"):
-        raise ValueError("Проверьте тему IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
     if type(data.get("minimap", False)) is not bool:
@@ -103,17 +101,22 @@ def validate(data):
 
 def load(workspace):
     try:
-        return validate(json.loads(checked(workspace.file.with_name("ide-settings.json")).read_text("utf8")))
+        data = json.loads(checked(workspace.file.with_name("ide-settings.json")).read_text("utf8"))
+        if isinstance(data, dict):
+            data.pop("theme", None)  # Builds between 1.0.20 and the next release kept the theme here.
+        return validate(data)
     except FileNotFoundError:
         return {"bindings": {}, "profiles": [], "selected": 0}
 
 
 def page(workspace, html):
-    """Put the chosen theme into the page itself: a request for the settings comes after the first paint."""
+    """Put the chosen theme into the page itself: a request for it would come after the first paint."""
     try:
-        theme = load(workspace).get("theme", "system")
-    except (OSError, ValueError):
-        return html  # The page reports unreadable settings itself.
+        theme = json.loads(checked(workspace.file.with_name("theme.json")).read_text("utf8"))["theme"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return html
+    if theme not in ("light", "dark"):
+        return html
     return html.replace(b"<html ", f'<html data-theme="{theme}" '.encode(), 1)
 
 
@@ -123,10 +126,11 @@ def save(workspace, data):
 
 
 def save_theme(workspace, theme):
-    settings = dict(load(workspace), theme=theme)
-    if theme == "system":
-        del settings["theme"]  # Versions without the theme refuse the whole file with an unknown key.
-    return save(workspace, settings)
+    if theme not in ("system", "light", "dark"):
+        raise ValueError("Проверьте тему IDE")
+    # Not in ide-settings.json: IDE 1.0.20 and older refuse the whole file, with the debug profiles, for an unknown key.
+    write_json(workspace.file.with_name("theme.json"), {"theme": theme})
+    return {"theme": theme}
 
 
 def remember_launch(workspace, profile):

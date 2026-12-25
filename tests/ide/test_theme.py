@@ -30,7 +30,7 @@ class Theme(Browser):
         }"""), [16, 16, "0 0 24 24", "1.7px"])
 
     def click(self, page, name):
-        with page.expect_response("**/api/ide-settings") as saved:
+        with page.expect_response("**/api/theme") as saved:
             page.click("#theme")
         self.assertEqual(saved.value.status, 200)
         self.mode(page, name)
@@ -61,7 +61,6 @@ class Theme(Browser):
             page.emulate_media(color_scheme="light")
             self.look(page, LIGHT)
             self.mode(page, "Авто")
-            self.assertNotIn("theme", self.settings(page))
 
     def test_first_click_always_changes_the_look(self):
         with self.session() as page:
@@ -74,7 +73,7 @@ class Theme(Browser):
                     with self.subTest(system=system, mode=name):
                         self.click(page, name)
                         self.look(page, look)
-                        self.assertEqual(self.settings(page).get("theme"), {"Тёмная": "dark", "Светлая": "light"}.get(name))
+                        self.assertEqual(self.desktop(), {"Тёмная": "dark", "Светлая": "light"}.get(name, "system"))
 
     def test_choice_keeps_the_text_and_is_remembered(self):
         self.assertEqual(self.desktop(), "system")
@@ -101,8 +100,8 @@ class Theme(Browser):
             page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
             self.mode(page, "Тёмная")
-            self.assertEqual(self.settings(page)["theme"], "dark")
-            self.assertEqual(page.evaluate("sent"), ["dark", "light", "dark", "dark"])
+            self.assertEqual(self.desktop(), "dark")
+            self.assertEqual(page.evaluate("sent"), ["dark", "light", "dark"])
             self.assertEqual(page.evaluate(state), before)
         self.assertEqual(self.desktop(), "dark")
         with self.session() as page:
@@ -114,32 +113,51 @@ class Theme(Browser):
             self.assertTrue(page.evaluate("document.body.classList.contains('dark')"))
             self.mode(page, "Тёмная")
 
+    def test_older_ide_still_reads_the_settings(self):
+        """After a rollback IDE 1.0.20 must open the same debug profiles. It knows only these keys and refuses others."""
+        known = {"bindings", "profiles", "selected", "density", "lastLaunched", "minimap", "editor"}
+        profile = dict(name="Тонкий", client="thin", auth="application", user="", parameter="", url="", alias="")
+        with self.session() as page:
+            open_module(page, COMMON)
+            saved = dict(self.settings(page), profiles=[profile])
+            self.assertEqual(self.settings(page, **saved).status, 200)
+            page.reload()
+            open_module(page, COMMON)
+            file, = (self.root / ".BetterTools").glob("*/ide-settings.json")
+            before = file.read_bytes()
+            file.write_text(json.dumps(dict(json.loads(before), theme="dark")), "utf8")
+            self.assertEqual(self.settings(page)["profiles"], [profile])
+            file.write_bytes(before)
+            self.click(page, "Тёмная")
+            self.assertEqual(file.read_bytes(), before)
+            # The window writes all settings again.
+            page.click("#ideSettings")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            data = json.loads(file.read_text("utf8"))
+            self.assertLessEqual(set(data), known)
+            self.assertEqual(data["profiles"], [profile])
+            self.assertEqual(self.desktop(), "dark")
+
     def test_wrong_value_is_refused(self):
         with self.session() as page:
             page.emulate_media(color_scheme="dark")
-            good = self.settings(page)
-            for theme in ("blue", "", None, True, ["dark"], '"><script>'):
-                answer = self.settings(page, **good, theme=theme)
-                self.assertEqual((answer.status, answer.json()["error"]), (400, "Проверьте тему IDE"), theme)
-            self.assertEqual(self.settings(page), good)
             url = page.url.rstrip("/")
-            answer = page.request.post(url + "/api/ide-settings", data={"theme": "blue"},
-                                       headers={"Origin": url, "X-1C-Editor": "1"})
-            self.assertEqual(answer.status, 400)
-            # A file damaged by hand does not stop the page.
-            self.assertEqual(self.settings(page, **good, theme="light").status, 200)
-            file, = (self.root / ".BetterTools").glob("*/ide-settings.json")
-            file.write_text(json.dumps(dict(good, theme="blue")), "utf8")
-            self.assertEqual(self.desktop(), "system")
-            page.reload()
-            open_module(page, COMMON)
-            expect(page.locator("body.dark")).to_have_count(1)
-            # Neither does the button replace this file.
-            with page.expect_response("**/api/ide-settings") as saved:
-                page.click("#theme")
-            self.assertEqual(saved.value.status, 400)
-            self.mode(page, "Светлая")
-            self.assertIn("blue", file.read_text("utf8"))
+            for theme in ("blue", "", None, True, ["dark"], '"><script>'):
+                answer = page.request.post(url + "/api/theme", data={"theme": theme},
+                                           headers={"Origin": url, "X-1C-Editor": "1"})
+                self.assertEqual((answer.status, answer.json()["error"]), (400, "Проверьте тему IDE"), theme)
+            self.click(page, "Светлая")
+            # A file damaged by hand means the theme of the system and does not stop the page.
+            file, = (self.root / ".BetterTools").glob("*/theme.json")
+            for text in ("", "[]", "{}", '{"theme": "blue"}', '{"theme": ["dark"]}'):
+                file.write_text(text, "utf8")
+                self.assertEqual(self.desktop(), "system", text)
+                page.reload()
+                self.mode(page, "Авто")
+                expect(page.locator("body.dark")).to_have_count(1)
+            self.click(page, "Светлая")
+            self.assertEqual(self.desktop(), "light")
 
 
 if __name__ == "__main__":

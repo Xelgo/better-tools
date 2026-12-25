@@ -669,7 +669,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/theme','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -810,8 +810,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/breakpoints':
                     payload = breakpoints.write(workspace, body)
                 elif self.path == '/api/ide-settings':
-                    payload = (ide_settings.save_theme(workspace, body['theme']) if 'theme' in body
-                               else ide_settings.save(workspace, body.get('settings')))
+                    payload = ide_settings.save(workspace, body.get('settings'))
+                elif self.path == '/api/theme':
+                    payload = ide_settings.save_theme(workspace, body.get('theme'))
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}

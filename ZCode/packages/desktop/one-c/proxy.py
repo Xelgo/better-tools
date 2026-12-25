@@ -89,7 +89,7 @@ def load():
     except FileNotFoundError:
         return {"mode": "system"}
     except (ValueError, KeyError, TypeError):
-        raise ProxyError('Настройки прокси повреждены. Сохраните их заново в стартере: "Версии" → "Прокси".') from None
+        raise ProxyError('Настройки прокси повреждены. Сохраните их заново в стартере: "Настройки" → "Прокси".') from None
 
 
 def current():
@@ -111,7 +111,7 @@ def saved_password(settings):
             if not temporary:
                 raise ProxyError("Не удалось прочитать пароль прокси. Введите его заново в стартере.") from None
     if temporary:
-        raise ProxyError('Введите пароль прокси в стартере ("Версии" → "Прокси") и скачайте BSL Analyzer там же: '
+        raise ProxyError('Введите пароль прокси в стартере ("Настройки" → "Прокси") и скачайте BSL Analyzer там же: '
                          "IDE этот пароль не знает.")
     return ""
 

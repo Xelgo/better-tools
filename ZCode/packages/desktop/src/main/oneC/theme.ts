@@ -5,14 +5,14 @@ export function themeChoice(value: unknown) {
   return value === "light" || value === "dark" ? value : "system";
 }
 
-/** The window opens before the reader starts, so its first color comes from the saved settings directly. */
+/** The window opens before the reader starts, so its first color comes from the saved choice directly. */
 export function savedTheme(folder: string) {
   try {
     const settings = join(folder, ".BetterTools");
     const read = (...path: string[]) => JSON.parse(readFileSync(join(settings, ...path), "utf8"));
     const { storageId } = read("workspace-id.json");
     if (!/^[a-f0-9]{32}$/.test(storageId)) return "system";
-    return themeChoice(read(storageId, "ide-settings.json").theme);
+    return themeChoice(read(storageId, "theme.json").theme);
   } catch {
     return "system";
   }

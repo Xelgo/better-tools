@@ -6,7 +6,7 @@
 
 ## Запуск
 
-Для Windows x64 скачайте [Better Tools Starter](https://github.com/Xelgo/better-tools/releases/latest), распакуйте ZIP и запустите `Better Tools Starter.exe`. В разделе **Версии** нажмите **Проверить обновления** и установите IDE. Нужен Python 3.11 или новее с командой `py`: если его нет, стартер предложит установить. Начиная с версии 1.1.5 стартер скачивает IDE и обновления без входа в GitHub и без GitHub CLI.
+Для Windows x64 скачайте [Better Tools Starter](https://github.com/Xelgo/better-tools/releases/latest), распакуйте ZIP и запустите `Better Tools Starter.exe`. Откройте **Настройки**, нажмите **Проверить обновления** и установите IDE. Нужен Python 3.11 или новее с командой `py`: если его нет, стартер предложит установить. Начиная с версии 1.1.5 стартер скачивает IDE и обновления без входа в GitHub и без GitHub CLI.
 
 Для Linux x64 и Mac с Apple Silicon есть бета-версия: [как установить](docs/starter.md#linux).
 
@@ -33,5 +33,7 @@
 ## Компоненты и лицензии
 
 Better Tools использует [ZCode](https://github.com/zai-org/ZCode) от Z.AI ([Apache-2.0](ZCode/LICENSE)). Подсказки и диагностику кода предоставляет [BSL Analyzer 0.4.10](https://github.com/itrous/bsl-analyzer/tree/v0.4.10) ([MIT](licenses/BSL-Analyzer/LICENSE-MIT)).
+
+Благодарим [alonehobo](https://github.com/alonehobo), автора [BslEdit](https://github.com/alonehobo/BslEdit), за разрешение использовать отдельные фрагменты кода BslEdit в Better Tools.
 
 [Исходные проекты, изменения и лицензии](licenses/README.md)
