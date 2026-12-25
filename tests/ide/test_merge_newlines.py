@@ -81,8 +81,10 @@ def write(root, files):
 
 
 def read(root):
-    return {path.relative_to(root).as_posix(): path.read_bytes()
-            for path in root.rglob("*") if path.suffix in (".xml", ".bsl")}
+    """Sources only: the workspace keeps backups of merged files in a dot folder of the project."""
+    files = {path.relative_to(root): path for path in root.rglob("*") if path.suffix in (".xml", ".bsl")}
+    return {rel.as_posix(): path.read_bytes() for rel, path in files.items()
+            if not any(part.startswith(".") for part in rel.parts)}
 
 
 def text(value, line, odd=None):
