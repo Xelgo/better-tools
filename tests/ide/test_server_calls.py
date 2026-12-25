@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 import unittest
 from unittest.mock import patch
 
@@ -222,6 +223,10 @@ class ServerCalls(Browser):
 
     def outside(self, native):
         with patch.dict(os.environ, {} if native else {"PATH": "", "ONEC_NODE": ""}), self.session() as page:
+            deadline = time.monotonic() + 20
+            while page.evaluate("fetch('/api/source-changes').then(r => r.json()).then(r => r.polling || r.cacheRunning)") == native:
+                self.assertLess(time.monotonic(), deadline, "The source watcher is not ready")
+                page.wait_for_timeout(50)
             open_module(page, FORM_MODULE)
             calls = expected(FORM_CODE)
             self.marked(page, calls)
