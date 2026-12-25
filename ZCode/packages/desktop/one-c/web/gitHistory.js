@@ -5,12 +5,12 @@ window.gitHistory = (() => {
   const stamp = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
   const date = (seconds) => stamp.format(seconds * 1000).replace(",", "");
   const short = (hash) => hash === WORK ? "рабочая копия" : hash.slice(0, 8);
-  const empty = () => ({ ref: "", title: "", paths: [], exact: false, text: "", author: "", since: "", until: "", path: "" });
+  const empty = () => ({ ref: "", title: "", paths: [], text: "", author: "", since: "", until: "", path: "" });
   const fields = { text: "gitSearch", author: "gitAuthor", since: "gitSince", until: "gitUntil", path: "gitHistoryPath" };
   const running = {};
   let project, info, filter = empty(), wanted;
   let commits = [], graph = [], lanes, width = 1, more = false, next = 0, loading = false, tips = [];
-  let labels = new Map(), hash = "", second = "", details, byFiles = false, narrow = false, diff, restoring;
+  let labels = new Map(), hash = "", second = "", details, byFiles = false, narrow = false, diff;
   let closed = new Set(), opened = new Set(), rows = [], typing;
 
   /** A new request of the same kind replaces the previous one, and the server stops its Git. */
@@ -351,8 +351,7 @@ window.gitHistory = (() => {
         ? action("data-swap", "Поменять стороны местами", "arrow-left-right")
         : action("data-copy=hash", "Копировать хеш", "hash") + action("data-copy=message", "Копировать сообщение", "copy") +
           (d.cut ? "" : action("data-patch", "Весь патч", "file-diff"))) + "</div>" +
-      (d.compare ? "" : '<div class="gitRow gitViews"><button data-work>Сравнить с рабочей копией</button>' +
-        (filteredFile() ? '<button data-restore="filter">Восстановить ' + esc(filter.title) + "…</button>" : "") + "</div>") +
+      (d.compare ? "" : '<div class="gitRow gitViews"><button data-work>Сравнить с рабочей копией</button></div>') +
       (d.cut ? "<p>Копия репозитория неполная: предыдущего коммита на этом компьютере нет, поэтому изменения неизвестны.</p>"
         : d.total ? "" : d.compare ? "<p>Различий нет</p>" : "<p>Изменений файлов нет</p>");
     layout();
@@ -385,7 +384,6 @@ window.gitHistory = (() => {
     const row = rows[i], { item } = row;
     const was = item ? item.was : details.files[row.index]?.old;
     const twisty = row.group || item?.files.length > 1 ? icon(row.open ? "chevron-down" : "chevron-right") : "";
-    const target = restorable(row);
     const button = (name, title, glyph) => "<button data-" + name + '="' + i + '" title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
     return '<div class="gitItem" style="--depth:' + row.depth + '"><button data-row="' + i + '"' +
       (twisty ? ' aria-expanded="' + row.open + '"' : "") + ' title="' + esc([item ? item.title + " " + row.label : row.label,
@@ -394,7 +392,6 @@ window.gitHistory = (() => {
       (row.status ? '<b class="gitMark ' + row.status + '" aria-label="' + marks[row.status] + '">' + row.status + "</b>" : "") +
       (row.group && row.kind && row.kind !== "External" ? icon({ kind: row.kind }) : "") + "<span>" + esc(row.label) + "</span>" +
       "<small>" + (row.group ? row.count : esc([was && "← " + was, item?.parts.join(", ")].filter(Boolean).join(" · "))) + "</small></button>" +
-      (target ? button("restore", "Восстановить из коммита " + short(target.hash) + "…", "archive-restore") : "") +
       (item ? button("history", "Показать историю", "history") : "") +
       (item?.exists ? button("locate", "Показать в навигаторе", "locate-fixed") : "") + "</div>";
   });
@@ -406,145 +403,24 @@ window.gitHistory = (() => {
     $("gitComposition").querySelector('[data-row="' + i + '"]')?.focus({ preventScroll: true });
   }
 
-  /** The commit that has the file: for a deleted file it is the other side. */
-  function versionOf(status) {
-    const { hash: value, parent } = details;
-    if (value === WORK) return status === "A" ? "" : parent;
-    return status !== "D" ? value : parent === WORK ? "" : parent;
-  }
-
-  /** What the button of the row restores, nothing for the files outside of the objects. */
-  function restorable(row) {
-    if (!info) return;
-    const only = row.item?.files.length === 1 ? row.item.files[0].index : row.index;
-    // The whole configuration is not one object, its files are restored one by one.
-    if (row.item && row.item.kind !== "Configuration")
-      return target(versionOf(row.item.status), row.item.path, "object");
-    const file = details.files[only];
-    if (!file || !details.objects.some((item) => item.files.some((f) => f.index === only))) return;
-    return target(versionOf(file.status), file.path.slice(info.prefix.length), byFiles ? "file" : "part");
-  }
-  const target = (value, path, scope) => value ? { hash: value, path, scope } : undefined;
-
-  /** The object whose history is shown, under the name that it has in this commit. */
-  function filteredFile() {
-    const inside = (path, file) => file.path === path || file.path.startsWith(path.slice(0, -4) + "/");
-    const path = info && filter.paths.find((p) => p.endsWith(".xml") && details.files.some((file) => inside(p, file)));
-    if (!path) return;
-    const file = details.files.find((f) => f.path === path);
-    return target(versionOf(file?.status), path.slice(info.prefix.length), filter.exact ? "part" : "object");
-  }
-
   function closePair() {
     running.pair?.abort();
-    restoring = null;
     $("gitPair").hidden = true;
   }
 
-  function openPair(title, path, sides) {
+  async function compare(index, title) {
+    const file = details.files[index], { hash: value, parent } = details;
     gitTools.showComparison();
-    restoring = null;
-    $("gitRestorePlan").hidden = true;
     $("gitPair").hidden = false;
     $("gitPairTitle").textContent = title;
-    $("gitPairTitle").title = path;
-    $("gitPairSides").textContent = sides;
-  }
-
-  function compare(index, title) {
-    const file = details.files[index], { hash: value, parent } = details;
-    openPair(title, file.path, (parent ? (details.compare ? "" : "родитель ") + short(parent) : "пусто") + " → " + short(value));
-    return showPair(file, {
-      hash: value, parent, path: file.status === "D" ? "" : file.path, old: file.status === "A" ? "" : file.old || file.path,
-    });
-  }
-
-  /** The tabs of the object with changes that are not on the disk yet. */
-  function unsaved({ owner, files }) {
-    const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
-    const paths = new Set(files.map((file) => prefix + file.path.slice(info.prefix.length)));
-    const folder = prefix + (owner === "Configuration.xml" ? "Ext/" : owner.slice(0, -4) + "/");
-    return tabs.some((t) => (t.dirty || t.saving) && (t.path === prefix + owner || t.path.startsWith(folder) || paths.has(t.path)));
-  }
-  const UNSAVED = "Сначала сохраните или отмените изменения в открытых вкладках этого объекта.";
-
-  function showRestoring(text, { choice = false, undo = false } = {}) {
-    $("gitRestorePlan").hidden = false;
-    $("gitRestoreText").textContent = text;
-    $("gitRestoreFile").hidden = $("gitRestoreApply").hidden = $("gitRestoreCancel").hidden = !choice;
-    $("gitRestoreUndo").hidden = !undo;
-    $("gitRestoreApply").disabled = $("gitRestoreUndo").disabled = false;
-  }
-
-  /** Nothing is written before the answer: the versions and the names of the files come first. */
-  async function restore(request) {
-    openPair("Восстановление", request.path, "рабочая копия → " + short(request.hash));
-    $("gitPairEditor").hidden = true;
-    $("gitPairMessage").textContent = "Чтение коммита…";
-    const job = restoring = { request };
-    try {
-      const plan = job.plan = await ask("pair", "restorePlan", request);
-      if (restoring !== job) return;
-      const count = (status) => plan.files.filter((file) => file.status === status).length;
-      const parts = [["M", "заменить"], ["A", "добавить"], ["D", "удалить"]].filter(([status]) => count(status))
-        .map(([status, text]) => text + " " + count(status));
-      $("gitPairTitle").textContent = plan.title;
-      $("gitRestoreFile").innerHTML = plan.files.map((file, i) => '<option value="' + i + '">' +
-        esc({ M: "Заменить: ", A: "Добавить: ", D: "Удалить: " }[file.status] + file.label) + "</option>").join("");
-      showRestoring('Восстановить "' + plan.title + '" из коммита ' + short(plan.hash) + "? Файлы рабочей копии: " +
-        parts.join(", ") + ". Индекс и коммиты не изменятся.", { choice: true });
-      void showRestoredFile();
-    } catch (error) {
-      if (failed(error)) $("gitPairMessage").textContent = error.message;
-    }
-  }
-
-  function showRestoredFile() {
-    const { plan } = restoring, file = plan.files[$("gitRestoreFile").value];
-    if (file.link) {
-      running.pair?.abort();
-      $("gitPairEditor").hidden = true;
-      $("gitPairMessage").textContent = "Объект вернётся в состав на прежнее место.";
-      return;
-    }
-    return showPair(file, {
-      hash: plan.hash, parent: WORK, path: file.status === "D" ? "" : file.path, old: file.status === "A" ? "" : file.path,
-    });
-  }
-
-  async function writeRestored(op, data, done) {
-    const job = restoring;
-    if (unsaved(job.plan)) return status(UNSAVED, true);
-    $("gitRestoreApply").disabled = $("gitRestoreUndo").disabled = true;
-    try {
-      const { token } = await projects.post({ project, op, ...data, confirm: true }, "git");
-      $("reload").click();
-      void gitTools.open();
-      if (details?.compare?.includes(null)) void read("compare", { from: details.parent, to: details.hash, ordered: true });
-      if (restoring !== job) return;
-      running.pair?.abort();
-      job.token = token;
-      $("gitPairEditor").hidden = true;
-      $("gitPairMessage").textContent = "";
-      showRestoring(done, { undo: op === "restoreCommit" });
-    } catch (error) {
-      if (restoring !== job) return status(error.message, true);
-      $("gitRestoreApply").disabled = $("gitRestoreUndo").disabled = false;
-      $("gitPairMessage").textContent = error.message;
-    }
-  }
-
-  $("gitRestoreFile").onchange = () => void showRestoredFile();
-  $("gitRestoreCancel").onclick = closePair;
-  $("gitRestoreApply").onclick = () => writeRestored("restoreCommit", { ...restoring.request, digest: restoring.plan.digest },
-    'Восстановлено: "' + restoring.plan.title + '".');
-  $("gitRestoreUndo").onclick = () => writeRestored("undoRestore", { token: restoring.token }, "Прежние файлы возвращены.");
-
-  async function showPair(file, request) {
+    $("gitPairTitle").title = file.path;
+    $("gitPairSides").textContent = (parent ? (details.compare ? "" : "родитель ") + short(parent) : "пусто") + " → " + short(value);
     $("gitPairMessage").textContent = "Чтение различий…";
     $("gitPairEditor").hidden = true;
     try {
-      const [pair] = await Promise.all([ask("pair", "pair", request), window.editorReady]);
+      const [pair] = await Promise.all([ask("pair", "pair", {
+        hash: value, parent, path: file.status === "D" ? "" : file.path, old: file.status === "A" ? "" : file.old || file.path,
+      }), window.editorReady]);
       $("gitPairMessage").textContent = pair.left === pair.right ? "Содержимое файла не изменилось" : "";
       $("gitPairEditor").hidden = false;
       diff ??= window.createReadOnlyDiff($("gitPairEditor"));
@@ -641,7 +517,7 @@ window.gitHistory = (() => {
   $("gitRefSearch").oninput = () => info && drawRefs();
   $("gitChips").onclick = (e) => {
     const key = e.target.closest("[data-clear]")?.dataset.clear;
-    if (key) change(key === "title" ? { title: "", paths: [], exact: false } : { ref: "" });
+    if (key) change(key === "title" ? { title: "", paths: [] } : { ref: "" });
   };
   $("gitResetFilter").onclick = () => {
     replaceFilter();
@@ -666,7 +542,6 @@ window.gitHistory = (() => {
     else if (dataset.compare !== undefined) void read("compare", { from: second, to: hash });
     else if (dataset.work !== undefined) void read("compare", { from: hash, to: WORK });
     else if (dataset.swap !== undefined) void read("compare", { from: details.hash, to: details.parent, ordered: true });
-    else if (dataset.restore) void restore(filteredFile());
     else if (dataset.copy) copy(details[dataset.copy]);
     else if (dataset.patch !== undefined) gitTools.showPatch(details.hash, details.parent);
     else if (dataset.files !== undefined) {
@@ -682,7 +557,6 @@ window.gitHistory = (() => {
     const { dataset } = e.target.closest("button") || {};
     if (!dataset) return;
     if (dataset.row) press(+dataset.row);
-    else if (dataset.restore) void restore(restorable(rows[dataset.restore]));
     else if (dataset.locate) void showInNavigator(rows[dataset.locate].item);
     else {
       const { item } = rows[dataset.history];

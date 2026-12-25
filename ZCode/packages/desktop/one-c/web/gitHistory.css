@@ -332,11 +332,11 @@ body.dark {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gitItem :is([data-restore], [data-history], [data-locate]) {
+.gitItem :is([data-history], [data-locate]) {
   color: var(--muted);
   opacity: 0;
 }
-.gitItem:is(:hover, :focus-within) :is([data-restore], [data-history], [data-locate]) {
+.gitItem:is(:hover, :focus-within) :is([data-history], [data-locate]) {
   opacity: 1;
 }
 .gitItem svg {
@@ -380,20 +380,6 @@ body.dark {
 }
 #gitPairSides {
   flex: 1;
-}
-#gitRestorePlan {
-  padding: 6px 8px;
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-}
-#gitRestorePlan[hidden] {
-  display: none;
-}
-#gitRestoreText {
-  flex: 1 1 26em;
-}
-#gitRestoreFile {
-  max-width: 24em;
 }
 #gitPairMessage:empty {
   display: none;

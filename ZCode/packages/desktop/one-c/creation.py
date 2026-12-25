@@ -415,47 +415,6 @@ def owner_chain(dump, rel):
     return parts[1::2]
 
 
-def register(raw, kind, name, followers=()):
-    """Put the reference before the first of its followers, otherwise after the objects of the same kind."""
-    cfg = xml(raw)[0]
-    children = cfg.find("ChildObjects")
-    # 独立文件的引用放在 Designer 的稳定位置，不打乱同类对象的手工顺序。
-    order = (
-        {k: i for i, k in enumerate(KINDS)}
-        if cfg.tag == "Configuration"
-        else {
-            "Form": 1,
-            "Template": 2,
-            "Command": 4,
-            "Recalculation": 0,
-            "DimensionTable": 0,
-        }
-    )
-    if cfg.tag == "Document":
-        order["TabularSection"] = 2
-        order["Template"] = 3
-    if cfg.tag == "Task":
-        order["AddressingAttribute"] = 3
-    if cfg.tag in ("Table", "Cube", "DimensionTable"):
-        order["Template"] = 5
-    same = {(e.text or "").strip(): i for i, e in enumerate(children) if e.tag == kind}
-    index = next((same[other] for other in followers if other in same), None)
-    if index is None:
-        index = (
-            max(same.values()) + 1
-            if same
-            else next(
-                (i for i, e in enumerate(children) if order.get(e.tag, -1) > order.get(kind, -1)), len(children)
-            )
-        )
-    return insert(
-        raw,
-        "0.0." + str(list(cfg).index(children)),
-        f"<{kind}>{name}</{kind}>",
-        index if index < len(children) else None,
-    )
-
-
 def replace_checked(source, target, verify, release=None):
     # Windows 上后台读取会短暂阻止原子替换。每次重试前重新检查版本和权限。
     # 用整数毫秒标识重试阶段，避免用浮点秒数判断最后一次重试。
@@ -521,7 +480,39 @@ def create(dump, body, conflict, release=None):
         descriptor_bytes = fit_line_numbers(dump, descriptor_bytes.decode()).encode()
     else:
         descriptor_bytes = descriptor(header, body, ancestors, None if top else cfg.tag)
-    updated = register(raw, kind, name)
+    # 独立文件的引用放在 Designer 的稳定位置，不打乱同类对象的手工顺序。
+    order = (
+        {k: i for i, k in enumerate(KINDS)}
+        if top
+        else {
+            "Form": 1,
+            "Template": 2,
+            "Command": 4,
+            "Recalculation": 0,
+            "DimensionTable": 0,
+        }
+    )
+    if cfg.tag == "Document":
+        order["TabularSection"] = 2
+        order["Template"] = 3
+    if cfg.tag == "Task":
+        order["AddressingAttribute"] = 3
+    if cfg.tag in ("Table", "Cube", "DimensionTable"):
+        order["Template"] = 5
+    same = [i for i, e in enumerate(children) if e.tag == kind]
+    index = (
+        same[-1] + 1
+        if same
+        else next(
+            (i for i, e in enumerate(children) if order.get(e.tag, -1) > order.get(kind, -1)), len(children)
+        )
+    )
+    updated = insert(
+        raw,
+        "0.0." + str(list(cfg).index(children)),
+        f"<{kind}>{name}</{kind}>",
+        index if index < len(children) else None,
+    )
     if body.get("setAsDefault"):
         updated = managed_forms.set_default(updated, body, ancestors)
     xml(updated)

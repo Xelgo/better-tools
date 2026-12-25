@@ -58,15 +58,12 @@ def run_until(gone, args, data, options, limit):
             process.kill()
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace"):
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, errors="replace"):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
-    count = int(env.get("GIT_CONFIG_COUNT", 0))
-    env.update({"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.quotePath",
-                f"GIT_CONFIG_VALUE_{count}": "false"})
-    if index:
-        # A separate index: the one of the repository stays as it is.
-        env["GIT_INDEX_FILE"] = str(index)
+    index = int(env.get("GIT_CONFIG_COUNT", 0))
+    env.update({"GIT_CONFIG_COUNT": str(index + 1), f"GIT_CONFIG_KEY_{index}": "core.quotePath",
+                f"GIT_CONFIG_VALUE_{index}": "false"})
     if worker:
         node = os.environ.get("ONEC_NODE") or shutil.which("node")
         if not node or not WORKER.is_file():

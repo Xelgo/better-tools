@@ -67,7 +67,6 @@ from reader_core import SEARCH_WASM
 import reader_processes
 import ide_settings
 import git_history
-import git_restore
 import git_workspace
 import workspace_mcp
 
@@ -769,9 +768,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/git-history':
                 # Reading the history never holds the lock of the editor.
-                read = git_restore.plan if body.get("op") == "restorePlan" else git_history.execute
                 try:
-                    result = read(workspace, body, self.gone)
+                    result = git_history.execute(workspace, body, self.gone)
                 except git_workspace.Cancelled:
                     return
                 self.reply(result)
@@ -787,9 +785,8 @@ class Handler(BaseHTTPRequestHandler):
                     transfer = workspace.git_transfer
                     self.reply(transfer.poll(body) if transfer else {})
                     return
-                write = git_restore if body.get("op") in ("restoreCommit", "undoRestore") else git_workspace
                 with self.server.writer:
-                    result = write.execute(workspace, body)
+                    result = git_workspace.execute(workspace, body)
                 self.reply(result)
                 return
             if self.path == '/api/debug':
