@@ -582,9 +582,9 @@ class MeasuredForms(unittest.TestCase):
                 errors = compare_samples(page, look)
                 share(look + " 60", list(errors.values()))
                 share(look + " 5", [e for (name, _, _), e in errors.items() if name.startswith("Типов")])
+                # Only places that do not follow the letters of a left title: the fonts differ between machines.
+                # test_field_widths checks the widths of "ДлинаСтроки".
                 for size in ("wide", "narrow"):
-                    for key in ("Д6", "Д8", "Д10"):
-                        self.assertLessEqual(errors["ДлинаСтроки", size, key], 1)
                     for key in ("С5", "С20", "С50", "Ч5"):
                         self.assertLessEqual(errors["КолонкиПоТипу", size, key], 1)
                 name = "ВысотаПоровну" if look == "taxi" else "ВысотаСвободно"
