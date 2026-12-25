@@ -377,6 +377,26 @@ class CommonModuleTree(Tree):
             page.keyboard.press("Delete")
             expect(page.locator("dialog[open]")).to_contain_text("Пустой")
 
+    def test_ctrl_t_selects_the_object_of_the_tab(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            button = page.locator("#locate")
+            # Settings saved before Ctrl+T repeat the previous default.
+            for saved in (None, "Ctrl+Alt+T"):
+                if saved:
+                    page.evaluate("key => projects.post({ settings: { bindings: { locate: key }, profiles: [], "
+                                  "selected: 0 } }, 'ide-settings')", saved)
+                    page.reload()
+                    open_module(page, COMMON)
+                expect(button).to_have_attribute("title", "Показать в дереве (Ctrl+T)")
+                # The key works inside the code too, and the old one stays for the browser.
+                for key in ("Control+t", "Control+Alt+t"):
+                    page.locator("#collapse").click()
+                    expect(self.row(page, "ОбщегоНазначения")).to_have_count(0)
+                    page.evaluate("editor.focus()")
+                    page.keyboard.press(key)
+                    self.leaf(page, "ОбщегоНазначения")
+
     def test_pinned_module_is_restored(self):
         with self.session() as page:
             open_module(page, COMMON)

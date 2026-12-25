@@ -609,6 +609,8 @@ def save(dump, body, preview=False):
                                                   data, mode, removals)
         if isinstance(body.get("structure"), dict):
             updated = creation.attribute_order(updated, body["structure"])
+    if path.suffix.lower() == '.xml':
+        creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated)
     if method_lines:
