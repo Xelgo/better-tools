@@ -3,7 +3,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   const valueRows = { watch: [], locals: [] };
   let locals = [];
   const results = new Map();
-  let selected, collection, entry, dialogEditor, generation = 0;
+  let selected, collection, entry, dialogEditor, conditionEditor, generation = 0;
   const stopped = () => !!debugContext().stop;
   const inspector = createDebugInspector({ request, debugContext, empty, table, cell });
 
@@ -12,6 +12,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     inspector.closeAll();
     entry?.trigger("debug", "hideSuggestWidget");
     dialogEditor?.trigger("debug", "hideSuggestWidget");
+    conditionEditor?.trigger("debug", "hideSuggestWidget");
   }
 
   function reset() {
@@ -227,10 +228,12 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const data = debugContext();
     const frame = current();
     const location = point || (data.stop ? frame : active?.mode === "bsl" ? active : undefined);
-    const live = data.stop && (!point || point.path === frame?.path);
+    const live = data.stop && (!point || (!point.lost && point.path === frame?.path));
+    const line = location?.line ?? editor?.getPosition()?.lineNumber;
     return {
-      path: location?.path, line: location?.line ?? editor?.getPosition()?.lineNumber,
-      locals: live ? locals : [], valid: () => token === generation,
+      path: location?.path, line, requireSource: !!point,
+      locals: live ? locals : [],
+      valid: () => token === generation && (!point || (!point.lost && line === point.line)),
       async properties([expression, ...path]) {
         if (!live || token !== generation || !expression) return;
         // Never send a call or the draft expression to 1C for completion.
@@ -264,12 +267,57 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
       tabFocusMode: true, links: false,
       ...(inline ? {
-        placeholder: "Выражение BSL", lineHeight: 18, wordWrap: "off",
+        placeholder: point ? "Без условия" : "Выражение BSL", lineHeight: 18, wordWrap: "off",
+        contextmenu: !point,
         scrollbar: { horizontal: "hidden", vertical: "hidden", alwaysConsumeMouseWheel: false },
       } : { wordWrap: "on", padding: { top: 6, bottom: 6 } }),
     });
     bslContext.attachExpression(input.getModel(), () => watchContext(point));
+    if (inline) input.onDidChangeModelContent(() => {
+      const model = input.getModel();
+      if (model.getLineCount() > 1) {
+        input.setValue(model.getLinesContent().join(" "));
+        input.setPosition(model.getFullModelRange().getEndPosition());
+      }
+    });
     return input;
+  }
+
+  function editCondition(field, point, finish) {
+    const host = document.createElement("div");
+    host.className = "dbgCondition";
+    field.after(host);
+    field.hidden = true;
+    const value = field.value;
+    const input = expressionEditor(host, { value, point, inline: true });
+    conditionEditor = input;
+    let cancelled = false;
+    const actions = ["Enter", "Escape"].map(key => input.addAction({
+      id: "debug.condition." + key,
+      label: key === "Enter" ? "Применить условие" : "Отменить правку",
+      keybindings: [monaco.KeyCode[key]],
+      keybindingContext: "editorTextFocus && !suggestWidgetVisible",
+      run: () => {
+        cancelled = key === "Escape";
+        document.activeElement.blur();
+      },
+    }));
+    // Leave Tab to the browser even when Monaco offers a completion.
+    host.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") e.stopPropagation();
+    }, true);
+    host.addEventListener("focusout", (e) => {
+      if (host.contains(e.relatedTarget)) return;
+      const draft = input.getValue();
+      conditionEditor = undefined;
+      for (const action of actions) action.dispose();
+      input.dispose();
+      host.remove();
+      field.hidden = false;
+      finish(cancelled || draft === value ? undefined : draft.trim());
+    });
+    input.setPosition(input.getModel().getFullModelRange().getEndPosition());
+    input.focus();
   }
 
   async function editExpression(title, value, apply, point) {
@@ -293,13 +341,6 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     entry.createContextKey("debugWatchEntry", true);
     entry.addCommand(monaco.KeyCode.Enter, () => $("dbgWatch").requestSubmit(),
       "debugWatchEntry && editorTextFocus && !suggestWidgetVisible");
-    entry.onDidChangeModelContent(() => {
-      const model = entry.getModel();
-      if (model.getLineCount() > 1) {
-        entry.setValue(model.getLinesContent().join(" "));
-        entry.setPosition(model.getFullModelRange().getEndPosition());
-      }
-    });
   }
 
   function displayValue(value) {
@@ -446,5 +487,5 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     renderValues();
   }
 
-  return { addWatch, init, reset, invalidate, bindEntry, focusEntry: () => entry.focus(), editExpression };
+  return { addWatch, init, reset, invalidate, bindEntry, focusEntry: () => entry.focus(), editExpression, editCondition };
 };

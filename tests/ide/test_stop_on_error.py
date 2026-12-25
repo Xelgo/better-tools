@@ -168,7 +168,8 @@ class Panel(Rules):
         page.keyboard.press("F9")
         self.seen(page, False, (FIRST, True), (SECOND, False), on=True)
         condition = page.locator("#dbgPoints [data-condition]")
-        condition.fill("А = 1")
+        condition.click()
+        page.keyboard.insert_text("А = 1")
         page.keyboard.press("Enter")
         row = page.locator("#dbgPoints [data-rule]")
         # The keyboard keeps its place in the list.
