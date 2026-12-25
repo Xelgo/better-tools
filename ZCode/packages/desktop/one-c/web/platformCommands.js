@@ -1,5 +1,23 @@
 const projectCommand = command => ["update", "extension", "compare", "full"].includes(command);
 
+window.listedBaseRow = (base, kind, address, bind, menu) => {
+  const row = document.createElement("button");
+  row.innerHTML = icon(base.kind === "file" ? "database" : "server") +
+    "<span>" + esc(base.name) + "</span><small>" + kind + "</small>";
+  row.title = address + (bind ? " · Двойной щелчок для привязки" : "");
+  row.ondblclick = bind;
+  row.oncontextmenu = menu;
+  row.onkeydown = e => {
+    if (e.key === "Enter") bind?.();
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      const rect = row.getBoundingClientRect();
+      menu(new MouseEvent("contextmenu", { clientX: rect.left, clientY: rect.bottom }));
+    }
+  };
+  return row;
+};
+
 window.platformMenu = (e, app, helpers, listed) => {
   const { operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, details } = helpers;
   function configure() {

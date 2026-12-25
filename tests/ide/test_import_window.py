@@ -294,6 +294,7 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(self.finish(self.ws)["state"], "done")
         self.assertTrue((target / "Configuration.xml").is_file())
         self.assertEqual(self.ws.state["projects"], [])
+        expect(self.page.locator("#processes")).to_have_attribute("data-state", "done")
         row.click(button="right")
         self.item("Импортировать конфигурацию/расширение в проект…").click()
         expect(self.field(BIND)).not_to_be_checked()
@@ -351,6 +352,26 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(self.db.loads, [])
         self.assertEqual(self.ws.platform.review.update.app["id"], self.ws.state["apps"][-1]["id"])
 
+    def test_extension_and_unavailable_version(self):
+        page = self.page
+        self.change(self.ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        with patch("projects.connections", return_value=[self.base("Другая", version="8.5"),
+                                                        self.base("Файловая", version="8.3")]):
+            first = self.open_bases()
+            first.click(button="right")
+            self.item("Обновить").click()
+            page.click("#wsApply")
+            expect(page.locator("#wsVersion")).to_have_value("8.5")
+            page.click("#wsCancel")
+            self.assertEqual(self.ws.state["apps"], [])
+            page.locator("#wsBases button").last.click(button="right")
+            self.item("Обновить расширение…").click()
+            page.click("#wsApply")
+            expect(page.locator("#wsSyncTarget")).to_have_value(self.ws.state["projects"][-1]["id"])
+            page.click("#wsCancel")
+            self.assertEqual(len(self.ws.state["apps"]), 1)
+            self.assertEqual(self.db.loads, [])
+
     def test_drop_and_bound_menu(self):
         page = self.page
         self.change(self.ws, op="bind", owner="main", base=dict(
@@ -374,7 +395,10 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(len(self.ws.state["apps"]), 1)
         row.drag_to(page.locator("#wsApps"))
         expect(page.locator("#wsApps")).to_contain_text("Файловая")
+        page.click('[data-panel="processes"]')
+        expect(page.locator("#wsApps")).to_be_hidden()
         server.drag_to(page.locator('[data-panel="wsPanel"]'))
+        expect(page.locator("#wsApps")).to_be_visible()
         expect(page.locator("#status")).to_contain_text("уже привязана")
         self.assertEqual(len(self.ws.state["apps"]), 2)
         expect(page.locator("#wsDialog")).to_be_hidden()

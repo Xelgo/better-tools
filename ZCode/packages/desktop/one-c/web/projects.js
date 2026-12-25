@@ -642,27 +642,8 @@ window.projects = (() => {
     bases.replaceChildren();
     for (const b of data.bases) {
       if (!normalized([b.name, details(b), baseKind(b)].join(" ")).includes(q)) continue;
-      const row = document.createElement("button");
-      row.innerHTML =
-        icon(b.kind === "file" ? "database" : "server") +
-        "<span>" +
-        esc(b.name) +
-        "</span><small>" +
-        baseKind(b) +
-        "</small>";
-      row.title = details(b) + (owner ? " · Двойной щелчок для привязки" : "");
-      if (owner) row.ondblclick = () => bindListed(b);
       const menu = e => appMenu(e, listedApp(b) || { id: b.listedId, base: b }, b);
-      row.onkeydown = (e) => {
-        if (e.key === "Enter") bindListed(b);
-        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-          e.preventDefault();
-          const rect = row.getBoundingClientRect();
-          menu(new MouseEvent("contextmenu", { clientX: rect.left, clientY: rect.bottom }));
-        }
-      };
-      row.oncontextmenu = menu;
-      bases.append(row);
+      bases.append(window.listedBaseRow(b, baseKind(b), details(b), owner && (() => bindListed(b)), menu));
     }
     if (!bases.children.length)
       bases.innerHTML = note(q ? "Базы не найдены" : "Нет файловых и серверных баз в списке запуска.");
