@@ -3,7 +3,10 @@
 from contextlib import contextmanager
 import json
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, ROOT, Browser, expect, open_module
 
@@ -34,6 +37,18 @@ class Values(unittest.TestCase):
         for seconds in (-1, 3601, 1.5, True, "60", None):
             with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "автосохранение"):
                 ide_settings.validate(dict(settings, autosave=seconds))
+
+    def test_previous_versions_read_the_other_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = SimpleNamespace(file=Path(folder).resolve() / "workspace.json")
+            settings = dict(bindings={}, profiles=[], selected=0)
+            for seconds in (40, 0):
+                ide_settings.save(workspace, dict(settings, autosave=seconds))
+                self.assertEqual(ide_settings.load(workspace).get("autosave", 0), seconds)
+                # They refuse the whole file for an unknown key.
+                self.assertEqual(json.loads((Path(folder) / "ide-settings.json").read_text("utf8")), settings)
+            (Path(folder) / "autosave.json").write_text('{"autosave": "often"}', "utf8")
+            self.assertEqual(ide_settings.load(workspace), settings)
 
 
 class Autosave(Browser):
@@ -71,8 +86,8 @@ class Autosave(Browser):
         self.apply(page)
 
     def stored(self):
-        file, = (self.root / ".BetterTools").glob("*/ide-settings.json")
-        return json.loads(file.read_text("utf8"))
+        file, = (self.root / ".BetterTools").glob("*/autosave.json")
+        return json.loads(file.read_text("utf8"))["autosave"]
 
     def tick(self, page):
         page.clock.fast_forward(TICK)
@@ -103,7 +118,7 @@ class Autosave(Browser):
             self.assertEqual(self.saves, [])
             # No restart: the draft that is already there is saved.
             self.setting(page, SECONDS)
-            self.assertEqual(self.stored()["autosave"], SECONDS)
+            self.assertEqual(self.stored(), SECONDS)
             self.tick(page)
             self.saved(page)
             self.assertIn("// первое", self.source(COMMON))
@@ -112,8 +127,7 @@ class Autosave(Browser):
             self.idle(page)
             self.assertEqual(len(self.saves), 1)
             self.setting(page, 0)
-            # Like the code map, the default is not written for older versions.
-            self.assertNotIn("autosave", self.stored())
+            self.assertEqual(self.stored(), 0)
             edit(page, "// второе\n")
             self.tick(page)
             self.idle(page)
@@ -132,7 +146,7 @@ class Autosave(Browser):
             page.click("#resetEditorSettings")
             expect(page.locator("#wsAutosave")).to_have_value("0")
             self.apply(page)
-            self.assertNotIn("autosave", self.stored())
+            self.assertEqual(self.stored(), 0)
 
     def test_modules_are_saved_quietly_and_nothing_else(self):
         with self.autosaving() as page:
