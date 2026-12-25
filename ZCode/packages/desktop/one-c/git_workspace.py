@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from time import monotonic
 
 from git_connection import RULES, connect, project_folder
 from git_publish import create_github, creation_offer
@@ -16,11 +17,33 @@ from storage import is_service_path, process_env, workspace_method
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
 READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare"}
+TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
+class Cancelled(Exception):
+    """The page no longer needs the answer."""
+
+
+def run_until(gone, args, data, options):
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
+        deadline = monotonic() + TIMEOUT
+        while True:
+            try:
+                output, error = process.communicate(data, timeout=0.1)
+                return subprocess.CompletedProcess(args, process.returncode, output, error)
+            except subprocess.TimeoutExpired:
+                data = None  # The next call goes on with the same input.
+                stop = gone()
+                if stop or monotonic() > deadline:
+                    process.kill()
+                    if stop:
+                        raise Cancelled from None
+                    raise
+
+
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
     index = int(env.get("GIT_CONFIG_COUNT", 0))
@@ -35,8 +58,9 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
     else:
         args = ["git", "--no-pager", "--literal-pathspecs", *args]
     try:
-        result = subprocess.run(args, cwd=root, input=data or b"", capture_output=True, timeout=120,
-                                env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        options = dict(cwd=root, env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = (run_until(gone, args, data or b"", options) if gone else
+                  subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
     if result.returncode and not (diff and result.returncode == 1):

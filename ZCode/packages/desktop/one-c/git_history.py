@@ -1,0 +1,301 @@
+"""The history of a repository for the Git panel. Nothing here changes the repository."""
+
+import os
+from pathlib import Path
+import re
+
+from base_changes import ORDER, ROOT, part
+from git_connection import project_folder
+from git_workspace import STATUS_LIMIT, run
+from metadata import EXTRAS, MODULES
+from object_kinds import KINDS, LABELS, plural
+from storage import is_service_path, workspace_method
+
+HASH = re.compile("[0-9a-f]{40}(?:[0-9a-f]{24})?")
+PAGE = 200
+MAX_PAGE = 2000
+MAX_FILES = 5000  # A first commit may add the whole configuration. The page says how many files are not shown.
+FOLDERS = {plural(kind): kind for kind in KINDS}
+FIRST = {"External": 0, "Configuration": 1}
+GROUPS = {"External": "Внешний объект", "Configuration": "Конфигурация"}
+
+
+def commit_hash(value):
+    if not isinstance(value, str) or not HASH.fullmatch(value):
+        raise ValueError("Укажите полный хеш коммита")
+    return value
+
+
+def repository_path(value):
+    if not isinstance(value, str) or not value or not value.isprintable() or value.startswith("/") or ".." in value.split("/"):
+        raise ValueError("Укажите путь внутри репозитория")
+    return value
+
+
+def split_owner(rel, external=None):
+    """Kind, name and description file of the metadata object that owns the file, None for other files."""
+    if external:
+        if rel == external.name or rel.startswith(external.stem + "/"):
+            return "External", external.stem, external.name
+        return None
+    names = rel.split("/")
+    if rel == ROOT or names[0] == "Ext" and len(names) > 1:
+        return "Configuration", "Конфигурация", ROOT
+    kind = FOLDERS.get(names[0])
+    if not kind or len(names) < 2 or len(names) == 2 and not names[1].endswith(".xml"):
+        return None
+    size = 2
+    while kind == "Subsystem" and len(names) > size + 1 and names[size] == "Subsystems":
+        size += 2
+    owner = "/".join(names[:size]).removesuffix(".xml")
+    return kind, ".".join(owner.split("/")[1::2]), owner + ".xml"
+
+
+def part_titles(owner, rel):
+    """The part of the object and its file: ("форма ФормаЭлемента", "форма ФормаЭлемента: модуль")."""
+    if rel == owner:
+        title = "свойства и состав" if owner == ROOT else "описание"
+        return title, title
+    key, title, kind = part(owner, rel)
+    title = title[0].lower() + title[1:]
+    if kind in ("bsl", "xml"):
+        return title, title
+    rest = rel[len(key):].removeprefix("/")
+    known = {".xml": "описание", "Ext/Form.xml": "макет", "Ext/Form/Module.bsl": "модуль"}.get(rest)
+    if not known:
+        stem, _, suffix = rest.removeprefix("Ext/").rpartition(".")
+        known = {"bsl": MODULES, "xml": EXTRAS}.get(suffix, {}).get(stem, rest)
+        known = known if known == rest else known[0].lower() + known[1:]
+    return title, title + ": " + known
+
+
+def composition(files, prefix, external=None):
+    """Group the rows (status, path, previous path) by objects in the order of the navigator."""
+    objects, other, outside = {}, [], []
+    for index, (status, path, old) in enumerate(files):
+        rel = path[len(prefix):] if path.startswith(prefix) else None
+        owner = rel and split_owner(rel, external)
+        if not owner:
+            # The project of an external object is its own files, not the whole folder.
+            (other if rel is not None and not external else outside).append(index)
+            continue
+        kind, name, descriptor = owner
+        item = objects.setdefault(descriptor, dict(
+            kind=kind, name=name, path=descriptor, title=KINDS.get(kind, ""), group=LABELS.get(kind) or GROUPS[kind],
+            status="M", was="", parts=[], files=[]))
+        title, label = part_titles(descriptor, rel)
+        if title not in item["parts"]:
+            item["parts"].append(title)
+        item["files"].append(dict(index=index, label=label))
+        if rel == descriptor:
+            item["status"] = status
+            before = split_owner(old[len(prefix):], external) if old.startswith(prefix) else None
+            if status == "R" and before and before[1] != name:
+                item["was"] = before[1]
+    rows = sorted(objects.values(), key=lambda item: (
+        FIRST.get(item["kind"], 2), ORDER.get(item["kind"], 0), item["name"].casefold()))
+    return dict(objects=rows, other=other, outside=outside)
+
+
+def name_status(output):
+    """Rows of "git diff-tree -z --name-status"."""
+    fields = iter(output.split("\0"))
+    rows = []
+    for status in fields:
+        if status:
+            old = next(fields)
+            rows.append((status[0].replace("T", "M"), next(fields), old) if status[0] in "RC" else
+                        (status[0].replace("T", "M"), old, ""))
+    return rows
+
+
+def any_case(text):
+    """Git ignores the case of Cyrillic letters only in some locales, so the pattern names both cases."""
+    def letter(char):
+        cases = dict.fromkeys((char.lower(), char.upper()))
+        if char.isascii():
+            return "\\" + char if char in "\\.^$*+?()[]{}|" else char
+        return "(" + "|".join(cases) + ")" if len(cases) > 1 else char
+    return "".join(map(letter, text))
+
+
+def commit_rows(output):
+    fields = output.split("\0")
+    return [dict(hash=row[0], parents=row[1].split(), author=row[2], time=int(row[3]), subject=row[4])
+            for row in zip(*[iter(fields)] * 5)]
+
+
+ROW = "--format=%H%x00%P%x00%an%x00%ct%x00%s"
+PLAIN = ("-z", "--encoding=UTF-8", "--no-show-signature")
+
+
+class History:
+    def __init__(self, workspace, body, gone):
+        with workspace.guard:
+            self.project = dict(workspace.require(workspace.state["projects"], body["project"]))
+        self.workspace, self.gone = workspace, gone
+        self.folder = project_folder(self.project)
+        if self.folder.resolve(strict=True) != self.folder:
+            raise ValueError("Изменился путь проекта.")
+        self.external = Path(self.project["path"]) if self.project["kind"] == "external" else None
+        self.top = self.folder
+        top, self.prefix = self.git("rev-parse", "--show-toplevel", "--show-prefix").split("\n")[:2]
+        # Paths of the history start at the root of the repository.
+        self.top = Path(top)
+
+    def git(self, *args, **options):
+        return run(self.top, ["--no-optional-locks", *args], gone=self.gone, **options)
+
+    def refs(self, _):
+        directory, common, shallow = self.git(
+            "rev-parse", "--absolute-git-dir", "--git-common-dir", "--is-shallow-repository").splitlines()
+        # The stamp is older than the answer: a change made meanwhile is noticed at the next poll.
+        self.workspace.git_folders[self.project["id"]] = (Path(directory), self.top / common)
+        current = stamp(self.workspace, self.project["id"])
+        head = self.git("rev-parse", "--revs-only", "HEAD").strip()
+        branch = self.git("branch", "--show-current").strip()
+        refs, upstream = {}, ""
+        fields = "%(refname)%00%(symref)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)%00%(upstream)"
+        for line in self.git("for-each-ref", "--format=" + fields, "refs/heads", "refs/remotes", "refs/tags",
+                             limit=STATUS_LIMIT).splitlines():
+            name, symref, kind, value, target, peeled, tracked = line.split("\0")
+            if symref or "commit" not in (kind, target):
+                continue
+            refs[name] = value if kind == "commit" else peeled
+            if name == "refs/heads/" + branch:
+                upstream = tracked
+        ahead = behind = 0
+        if head and upstream in refs:
+            ahead, behind = map(int, self.git(
+                "rev-list", "--left-right", "--count", head + "..." + refs[upstream], "--").split())
+        return dict(stamp=current, head=head, branch=branch, shallow=shallow == "true", root=self.top.name,
+                    prefix=self.prefix, upstream=upstream if upstream in refs else "", ahead=ahead, behind=behind,
+                    refs=[dict(name=name, hash=value) for name, value in refs.items()])
+
+    def log(self, body):
+        """One page. The tips are fixed by the page, so new commits do not move the next pages."""
+        tips = [commit_hash(tip) for tip in body["tips"]]
+        skip, limit = int(body.get("skip", 0)), min(MAX_PAGE, max(1, int(body.get("limit", PAGE))))
+        if not tips:
+            return dict(commits=[], more=False)
+        filters = []
+        text = " ".join(str(body.get("text") or "").split())
+        author = " ".join(str(body.get("author") or "").split())
+        if text:
+            filters.append("--grep=" + any_case(text))
+        if author:
+            filters.append("--author=" + any_case(author))
+        for name, time in (("since", "00:00:00"), ("until", "23:59:59")):
+            if value := body.get(name):
+                if not re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+                    raise ValueError("Укажите дату")
+                filters.append(f"--{name}={value} {time}")
+        paths = [repository_path(path) for path in body.get("paths") or []]
+        # With paths Git skips commits. The rewritten parents keep the graph connected.
+        rewrite = ["--parents"] if paths else []
+        rows = commit_rows(self.git(
+            "log", "--stdin", "--topo-order", *PLAIN, "--no-follow", "--regexp-ignore-case", "--extended-regexp",
+            f"--skip={max(0, skip)}", f"--max-count={limit + 1}", ROW, *rewrite, *filters, "--", *paths,
+            data="\n".join(tips).encode()))
+        more = len(rows) > limit
+        rows = rows[:limit]
+        if not skip and re.fullmatch("[0-9a-fA-F]{4,64}", text):
+            # The text may be a hash as well.
+            try:
+                found = self.git("rev-parse", "--verify", "--quiet", "--end-of-options", text + "^{commit}").strip()
+            except ValueError:
+                found = ""
+            if found:
+                first = commit_rows(self.git("log", "--no-walk", *PLAIN, ROW, found, "--"))
+                rows = first + [row for row in rows if row["hash"] != found]
+        # The next page counts the commits of Git, not the added one.
+        return dict(commits=rows, more=more, next=max(0, skip) + limit)
+
+    def object(self, body):
+        """All paths of the object that owns the file, with the names it had before."""
+        rel = repository_path(body["path"])
+        owner = split_owner(rel, self.external)
+        nested = body.get("exact") is True and rel.endswith(".xml")
+        if owner and owner[0] == "Configuration" and not self.external:
+            return dict(title="Проект " + self.project["label"], paths=[self.prefix.rstrip("/")] if self.prefix else [])
+        if not owner:
+            return dict(title=rel, paths=[self.prefix + rel])
+        kind, name, descriptor = owner
+        title = (KINDS.get(kind, "") + " " + name).strip()
+        if nested and rel != descriptor:
+            title += ": " + part_titles(descriptor, rel)[0]
+            descriptor = rel
+        names = [self.prefix + descriptor]
+        # Git follows only one file. The description is renamed together with the object.
+        moves = self.git("log", "--follow", "--find-renames", "--diff-filter=R", "--name-status", *PLAIN, "--format=",
+                         "HEAD", "--", names[0], limit=STATUS_LIMIT) if self.git("rev-parse", "--revs-only", "HEAD") else ""
+        fields = iter(moves.split("\0"))
+        for field in fields:
+            if re.fullmatch(r"\s*R\d+", field):
+                names.append(next(fields))
+                next(fields)
+        return dict(title=title, paths=[path for name in dict.fromkeys(names) for path in (name, name.removesuffix(".xml"))])
+
+    def commit(self, body):
+        value = commit_hash(body["hash"])
+        fields = self.git("log", "--no-walk", *PLAIN,
+                          "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B", value, "--").split("\0")
+        keys = ("hash", "parents", "author", "email", "time", "committer", "committerEmail", "committed", "message")
+        info = dict(zip(keys, fields))
+        parents = info["parents"].split()
+        info.update(time=int(info["time"]), committed=int(info["committed"]), message=info["message"].rstrip())
+        subjects = {row["hash"]: row["subject"] for row in commit_rows(
+            self.git("log", "--no-walk", *PLAIN, ROW, *parents, "--"))} if parents else {}
+        info["parents"] = [dict(hash=parent, subject=subjects.get(parent, "")) for parent in parents]
+        chosen = body.get("parent") or (parents[0] if parents else "")
+        if parents and chosen not in parents:
+            raise ValueError("Выберите родителя этого коммита")
+        # A shallow clone hides the parent. Compared with nothing, such a commit would seem to add every file.
+        cut = not parents and "\nparent " in self.git("cat-file", "commit", value, limit=STATUS_LIMIT).partition("\n\n")[0]
+        rows = [] if cut else name_status(self.git(
+            "diff-tree", "-r", "-z", "--find-renames", "-l400", "--name-status", "--no-commit-id",
+            *([chosen] if chosen else ["--root"]), value, "--", limit=STATUS_LIMIT))
+        rows = [row for row in rows if not is_service_path(Path(row[1]))]
+        files = rows[:MAX_FILES]
+        result = composition(files, self.prefix, self.external)
+        for item in result["objects"]:
+            item["exists"] = (self.folder / item["path"]).is_file()
+        return dict(info, parent=chosen, cut=cut, total=len(rows), **result,
+                    files=[dict(status=status, path=path, old=old) for status, path, old in files])
+
+    def pair(self, body):
+        """Both sides of one file. An empty hash or path is the side without the file."""
+        def text(value, path):
+            if not value or not path:
+                return ""
+            return self.git("cat-file", "blob", commit_hash(value) + ":" + repository_path(path)).removeprefix("\ufeff")
+        left, right = text(body.get("parent"), body.get("old")), text(body["hash"], body.get("path"))
+        if "\0" in left + right:
+            raise ValueError("Двоичный файл. Сравнение текста недоступно.")
+        return dict(left=left, right=right)
+
+
+@workspace_method
+def execute(workspace, body, gone=lambda: False):
+    op = body["op"]
+    if op not in ("refs", "log", "object", "commit", "pair"):
+        raise ValueError("Неизвестная операция Git")
+    return getattr(History(workspace, body, gone), op)(body)
+
+
+def stamp(workspace, project):
+    """The source watcher skips .git. Any commit, checkout or fetch changes one of these files or folders."""
+    if project not in workspace.git_folders:
+        return ""
+    directory, common = workspace.git_folders[project]
+    paths = [directory / "HEAD", *(common / name for name in ("packed-refs", "shallow", "reftable/tables.list"))]
+    for kind in ("heads", "remotes", "tags"):
+        paths.extend(folder for folder, _, _ in os.walk(common / "refs" / kind))
+    values = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+            values.append(f"{info.st_mtime_ns}.{info.st_ino}.{info.st_size}")
+        except OSError:
+            values.append("-")
+    return " ".join(values)

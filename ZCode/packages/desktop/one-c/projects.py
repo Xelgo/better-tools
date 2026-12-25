@@ -113,6 +113,7 @@ class Workspace:
         self.extension_query = None
         self.compare_progress = None
         self.git_transfer = None
+        self.git_folders = {}  # The Git folders of the projects whose history is open, see git_history.py.
         self.dumps = {}
         self.languages = {}
         self.file = self.index
