@@ -397,6 +397,9 @@ function formDataRows(t, groups, focus) {
   const fields = new Map(Array.from(host.querySelectorAll("[data-field]"), el => [el.dataset.field, el]));
   if (t.fieldSelection) {
     for (const id of selected) if (!fields.has(id)) selected.delete(id);
+    if (host.querySelector(".picked[data-form-path]")) {
+      for (const row of host.querySelectorAll(".picked[data-unavailable]")) row.draggable = true;
+    }
   }
   if (focus) fields.get(current)?.scrollIntoView({block:"nearest"});
   const rowId = e => e.target.closest(".dataRow")?.querySelector("[data-field]")?.dataset.field;

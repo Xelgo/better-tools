@@ -27,10 +27,10 @@ window.formDrag = (() => {
   function start(e) {
     finish();
     if (active?.mode !== "form") return;
-    const row = e.target.closest("[data-form-path]");
-    const path = row?.dataset.formPath;
+    const row = e.target.closest("#formData .dataRow[draggable=true]");
+    const selected = row?.classList.contains("picked") && formElementsDraft.selectedPaths(active);
+    const path = row?.dataset.formPath || selected?.dataPaths?.[0];
     if (path && active.support && !active.saving && !active.previewing) {
-      const selected = row.classList.contains("picked") && formElementsDraft.selectedPaths(active);
       const batch = selected || { dataPaths: [path], skipped: [] };
       const table = formElementsDraft.paths(active).get(path)?.table;
       drag = { t: active, doc: active.doc, path, batch, column: table && !batch.dataPaths.includes(table) };

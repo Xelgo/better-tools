@@ -128,6 +128,10 @@ class AttributeSelection(unittest.TestCase):
         date.click()
         page.locator("#dataFilter").press("ControlOrMeta+a")
         expect(picked).to_have_count(1)
+        page.locator("#formData .mainAttribute [data-field]").click(modifiers=["ControlOrMeta"])
+        page.locator("#formData .mainAttribute").drag_to(self.root)
+        expect(self.picked).to_have_text(["Дата1"])
+        expect(page.locator("#status")).to_contain_text(self.main)
 
     def test_drag_order_marker_and_undo(self):
         page = self.open_form()
@@ -164,6 +168,10 @@ class AttributeSelection(unittest.TestCase):
         items = xml(self.file.read_bytes()).find("ChildItems")
         self.assertEqual([n.get("name") for n in items], ["Дата", "Дата1", "Номер", self.table])
         self.assertEqual([n.get("name") for n in items.find("Table/ChildItems")], self.columns)
+        cell.click()
+        self.row(page, self.table + "." + self.columns[1]).click(modifiers=["ControlOrMeta"])
+        page.click("#addFormElement")
+        expect(self.picked).to_have_text([name + "1" for name in self.columns[:2]])
 
     def test_large_drag_renders_once(self):
         page = self.open_form(300)
