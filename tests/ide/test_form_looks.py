@@ -2,6 +2,7 @@
 
 "columns" of taxi.json hold the place of an element: [x, y, width, height, letters in x, letters in width].
 The fonts differ between machines, so x and width are counted from the widest title of the column on this page.
+All places are counted from the corner where the contents of the form begin, not from the first element.
 """
 
 import json
@@ -192,6 +193,9 @@ def show(page, name, children, types=(), room=0, **options):
     """Draw the form. `room` is the width between the edges of its contents, 0 - the width of the preview."""
     values = [dict(name="Дата", dataType="Дата"), dict(name="Количество", dataType="Число", digits=10)]
     for key, kind in dict(types).items():
+        if isinstance(kind, dict):
+            values.append(dict(name=key, **kind))
+            continue
         values.append(dict(name=key, **(dict(dataType="Дата") if kind == "date" else dict(
             dataType="Число", digits=kind) if isinstance(kind, int) else dict(dataType="Строка", length=int(kind[1:])))))
     page.evaluate("""([root, values, room]) => {
@@ -205,17 +209,35 @@ def show(page, name, children, types=(), room=0, **options):
     }""", [item("Form", name, *children, **dict(dict(Group="Vertical", CommandBarLocation="None"), **options)), values, room])
 
 
+# The corner where the contents of the form begin. It does not depend on the elements that are measured.
+CORNER = """() => {
+    const pane = document.querySelector(".paper"), head = pane.querySelector(":scope>.formHead");
+    const style = getComputedStyle(pane);
+    return {left: pane.getBoundingClientRect().left + 1 + parseFloat(style.paddingLeft),
+            top: head.getBoundingClientRect().bottom + parseFloat(getComputedStyle(head).marginBottom) + parseFloat(style.rowGap)};
+}"""
+
 # The place of every named element and the end of the letters of its title.
 PLACES = """names => {
-    const pane = document.querySelector(".paper"), style = getComputedStyle(pane);
-    const left = pane.getBoundingClientRect().left + 1 + parseFloat(style.paddingLeft);
-    const pen = document.createElement("canvas").getContext("2d");
+    const pane = document.querySelector(".paper"), {left, top} = (%s)();
+    const canvas = Object.assign(document.createElement("canvas"), {width: 1000, height: 30});
+    const pen = canvas.getContext("2d", {willReadFrequently: true});
     pen.font = '13px "Segoe UI", sans-serif';
+    // The forms were measured by pixels, so the letters end at their last drawn column. The box of measureText is
+    // a fraction and on Windows it is wider than the letters.
+    const lettersEnd = text => {
+        pen.clearRect(0, 0, 1000, 30);
+        pen.fillText(text, 0, 20);
+        const {data} = pen.getImageData(0, 0, 1000, 30);
+        let end = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 64) end = Math.max(end, (i >> 2) % 1000 + 1);
+        return end;
+    };
     const places = {}, letters = {};
     for (const el of pane.querySelectorAll("[data-control]")) {
         const name = el.dataset.control, check = el.classList.contains("check");
         const title = check ? el : el.querySelector(":scope>.fieldLabel") || (el.matches(".caption") && el);
-        if (title) letters[name] = pen.measureText(title.textContent.replace(/:$/, "") + ":").actualBoundingBoxRight;
+        if (title) letters[name] = lettersEnd(title.textContent.replace(/:$/, "") + ":");
         if (!names.includes(name)) continue;
         const body = check ? el : el.querySelector(":scope>.input,:scope>.cells");
         const box = body.getBoundingClientRect();
@@ -227,14 +249,17 @@ PLACES = """names => {
             height = parseFloat(mark.height);
             y += (box.height - Math.max(height, 16)) / 2;  // The measured box of a check mark is 16.
         }
-        places[name] = [x - left, y, width, height];
+        places[name] = [x - left, y - top, width, height];
     }
     return [places, letters];
-}"""
+}""".replace("%s", CORNER)
 
 
-def compare_columns(page, report=print):
-    """The largest error of every element of the column forms in the wide and in the narrow window."""
+def compare_columns(page, report=print, placed=False):
+    """The largest error of every element of the column forms in the wide and in the narrow window.
+
+    `placed` leaves only the elements with a measured vertical place.
+    """
     errors = []
     for name, children, types in column_forms():
         expected = EXPECTED["columns"].get(name)
@@ -246,23 +271,29 @@ def compare_columns(page, report=print):
                 continue
             show(page, name, children, types, room)
             places, letters = page.evaluate(PLACES, list(wanted))
-            top = None
+
+            before = {}  # The last element of every line: the next one is compared with it, so the errors do not add up.
 
             def widest(terms):
                 return sum(k * max(letters.get(n, 0) for n in names.split()) for names, k in terms.items())
 
             for key, (x, y, width, height, *terms) in wanted.items():
+                if placed and y is None:
+                    continue
                 got = places[key]
                 pairs = [(got[2], width + widest(terms[1] if len(terms) > 1 else {}))]
                 if isinstance(x, list):
                     pairs.append((got[0] + got[2], room + x[1]))
                 else:
-                    pairs.append((got[0], x + widest(terms[0] if terms else {})))
+                    want = x + widest(terms[0] if terms else {})
+                    start, shift = before.get(y, (0, 0))
+                    pairs.append((got[0] - start, want - shift))
+                    if y is not None:
+                        before[y] = got[0], want
                 if height is not None:
                     pairs.append((got[3], height))
                 if y is not None:
-                    top = got[1] - y if top is None else top
-                    pairs.append((got[1] - top, y))
+                    pairs.append((got[1], y))
                 error = max(abs(a - b) for a, b in pairs)
                 errors.append(error)
                 if error > 1:
@@ -279,13 +310,14 @@ def share(name, errors):
 # One vector per element. Omit damaged titles, clipped boxes, text widths, automatic stretch
 # and the unexplained minimum of the five-character column. Button height includes its shadow.
 MEASURE = """name => {
+    const {left, top} = (%s)();
     const all = selector => [...document.querySelectorAll(".paper " + selector)];
     const rect = e => e.getBoundingClientRect();
     const style = e => getComputedStyle(e);
     const px = parseFloat;
     const heights = selector => all(selector).map(e => [rect(e).height]);
     const inputs = all(".field>.input").map(rect);
-    const steps = boxes => boxes.map((b,i) => [b.height, i ? b.y - boxes[i-1].y : 0]);
+    const steps = boxes => boxes.map((b,i) => [b.height, b.y - (i ? boxes[i-1].y : top)]);
     const buttons = all(".cmd").map(rect);
     const mark = e => {
         const s = getComputedStyle(e, "::before");
@@ -299,7 +331,7 @@ MEASURE = """name => {
         case "ВложенныеГруппы":
             return steps(inputs.filter((_,i) => i !== 1));
         case "ИнтервалыГоризонтально":
-            return inputs.map((r,i) => [r.width, i%3 ? r.x - inputs[i-1].right : 0]);
+            return inputs.map((r,i) => [r.width, r.x - (i%3 ? inputs[i-1].right : left)]);
         case "ПоведениеГрупп":
             return [[inputs[0].y - rect(all(".collapsible")[0]).y], [rect(all(".collapsible")[1]).height]];
         case "МногострочныеПоля":
@@ -315,7 +347,7 @@ MEASURE = """name => {
                     [buttons[6].width, buttons[6].y - buttons[5].y], [buttons[7].height]];
         case "ПоложениеПодчиненных":
             return buttons.filter((_,i) => i%2).map((b,i) => [b.width - buttons[i*2].width,
-                b.x - buttons[i*2].right, i ? b.y - buttons[i*2-1].y : 0]);
+                b.x - buttons[i*2].right, b.y - (i ? buttons[i*2-1].y : top)]);
         case "ВысотаТаблиц":
             return steps(all(".cells").map(rect));
         case "ШиринаКолонок":
@@ -332,7 +364,7 @@ MEASURE = """name => {
         case "СтраницыСверху":
             return [[px(style(all(".sheet")[0]).borderLeftWidth)]];
     }
-}"""
+}""".replace("%s", CORNER)
 
 
 def check_styles(page, name):
@@ -428,6 +460,10 @@ class Taxi(unittest.TestCase):
             preview(page)
             errors = compare_columns(page)
             share("Columns", errors)
+            # The comparison notices contents that moved as a whole, also in a form with one vertical place.
+            moved = page.add_style_tag(content=".paper>:not(.formHead) {position:relative;top:5px}")
+            self.assertGreater(min(compare_columns(page, lambda *_: None, placed=True)), 3)
+            moved.evaluate("e => e.remove()")
 
             def boxes(selector):
                 return [item.bounding_box() for item in page.locator(".paper " + selector).all()]
@@ -486,16 +522,170 @@ class Taxi(unittest.TestCase):
         # Up to 1 px comes from the rounding of the letters here and as much from the measured pictures.
         self.assertLessEqual(max(errors), 2)
 
+    def test_no_room(self):
+        """Rows, pages and groups when the room or the visibility changes."""
+        def fixed(name, *children, **options):
+            return group(name, *(children or [field("Поле" + name, TitleLocation="None")]),
+                         Width="40", HorizontalStretch="false", **options)
+
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+
+            def boxes(selector):
+                return [item.bounding_box() for item in page.locator(".paper " + selector).all()]
+
+            def resize(width):
+                page.locator(".paper").evaluate("(e, width) => {e.style.width = width + 'px'; e.fitPages();}", width)
+
+            def inside():
+                """No part of the form is to the left or to the right of its edges."""
+                paper, items = page.locator(".paper").bounding_box(), boxes("[data-control]")
+                self.assertGreaterEqual(min(box["x"] for box in items), paper["x"])
+                self.assertLessEqual(max(box["x"] + box["width"] for box in items), paper["x"] + paper["width"] + .5)
+
+            for side in ("Center", "Right"):
+                with self.subTest("The beginning of an aligned row can be reached", align=side):
+                    show(page, "Ряд", [across("Ряд", *(button(n, Width="40") for n in ("Да", "Нет")), HorizontalAlign=side)], room=633)
+                    self.assertEqual([box["width"] for box in boxes(".cmd")], [400, 400])
+                    inside()
+
+            flexible = dict(way="HorizontalIfPossible")
+            with self.subTest("Groups go into a column when their least widths do not fit"):
+                show(page, "Группы", [across("Ряд", fixed("А"), fixed("Б"), **flexible)], room=600)
+                first, second = boxes(".horizontal>.vertical")
+                self.assertEqual(first["x"], second["x"])
+                self.assertGreater(second["y"], first["y"])
+                inside()
+                resize(1000)
+                first, second = boxes(".horizontal>.vertical")
+                self.assertEqual(first["y"], second["y"])
+            with self.subTest("A nested row goes into a column, the outer one stays"):
+                show(page, "Вложенный", [across("Ряд", group("Слева", across("Внутри", fixed("А"), fixed("Б"), **flexible)),
+                                                group("Справа", field("Поле", TitleLocation="None")))], room=850)
+                first, second, last = boxes(".input")
+                self.assertEqual(first["x"], second["x"])
+                self.assertEqual(first["y"], last["y"])
+                self.assertEqual(last["width"], 411)
+                inside()
+            with self.subTest("Fields shrink before the groups go into a column"):
+                show(page, "Поля", [across("Ряд", group("А", field("Имя", TitleLocation="None")),
+                                           group("Б", field("Адрес", TitleLocation="None")), **flexible)], room=633)
+                first, second = boxes(".input")
+                self.assertEqual(first["y"], second["y"])
+                self.assertLessEqual(abs(first["width"] - 311.5), 1)
+
+            with self.subTest("A field shrinks beside a table of a fixed width"):
+                show(page, "Таблица", [across("Ряд", table("Строки", field("А", Width="8"), Width="50", HorizontalStretch="false"),
+                                              field("Поле", TitleLocation="None"))], room=633)
+                self.assertEqual(boxes(".grid")[0]["width"], 500)
+                self.assertLessEqual(abs(boxes(".field>.input")[0]["width"] - 123), 1)
+                inside()
+            with self.subTest("MinWidth takes its room, the other field gives it"):
+                show(page, "Наименьшая", [across("Ряд", group("А", field("Имя", TitleLocation="None", MinWidth="35")),
+                                                 group("Б", field("Адрес", TitleLocation="None")))], room=633)
+                first, second = boxes(".input")
+                self.assertEqual(first["width"], 361)
+                self.assertLessEqual(abs(second["width"] - 262), 1)
+                inside()
+
+            def tabs():
+                """The heights of the frame with every page open."""
+                heights = []
+                for tab in page.locator(".pagebar button").all():
+                    tab.click()
+                    heights.append(boxes(".pages")[0]["height"])
+                return heights
+
+            two = item("Pages", "Страницы", item("Page", "Первая", field("Одно")),
+                       item("Page", "Вторая", across("Ряд", *(field(n, Width="40", HorizontalStretch="false") for n in ("А", "Б")), **flexible),
+                            field("В"), field("Г")))
+            with self.subTest("Pages of a collapsed group"):
+                show(page, "Свернутая", [group("Закрытая", two, title="Закрытая", Behavior="Collapsible")], room=1767)
+                resize(1700)
+                page.locator(".sectionToggle").click()
+                heights = tabs()
+                self.assertGreater(heights[0], 120)
+                self.assertEqual(heights[0], heights[1])
+            with self.subTest("Pages with a collapsed group"):
+                hidden = group("Закрытая", *(field(n) for n in "АБВГ"), title="Закрытая", Behavior="Collapsible")
+                show(page, "Группа", [item("Pages", "Страницы", item("Page", "Первая", hidden),
+                                           item("Page", "Вторая", field("Одно")))], room=1767)
+                low = tabs()
+                page.locator(".pagebar button").first.click()
+                page.locator(".sectionToggle").click()
+                high = tabs()
+                self.assertGreater(high[0], low[0] + 100)
+                self.assertEqual(high[0], high[1])
+                page.locator(".pagebar button").first.click()
+                page.locator(".sectionToggle").click()
+                self.assertEqual(tabs(), low)
+            with self.subTest("Pages follow the width"):
+                show(page, "Страницы", [two], room=1767)
+                wide = tabs()
+                resize(700)
+                narrow = tabs()
+                self.assertEqual(narrow, [wide[0] + 34] * 2)
+                resize(1700)
+                self.assertEqual(tabs(), wide)
+
+            inner = group("Внутри", field("Имя"), title="Внутри", Behavior="Collapsible")
+            inner["ref"] = "Снаружи.Внутри"
+            inner["children"][0]["ref"] = "Снаружи.Внутри.Имя"
+            outer = group("Снаружи", inner, table("Строки", field("А")), title="Снаружи", Behavior="Collapsible")
+            with self.subTest("One calculation for one change of visibility"):
+                show(page, "Группы", [across("Ряд", outer, group("Рядом", field("Адрес")))], room=1767)
+                page.evaluate("""() => {
+                    const fit = formSizing.fitRows;
+                    window.count = 0;
+                    formSizing.fitRows = pane => {count++; fit(pane);};
+                }""")
+
+                def count(action):
+                    page.evaluate("count = 0")
+                    action()
+                    return page.evaluate("count")
+
+                def reveal():
+                    page.locator(".paper").evaluate("e => {e.revealControl('Снаружи.Внутри.Имя');}")
+
+                toggles = page.locator(".sectionToggle")
+                self.assertGreater(boxes(".framed")[0]["width"], 1000)
+                self.assertEqual(count(reveal), 0)
+                self.assertEqual(count(toggles.last.click), 1)
+                self.assertEqual(count(toggles.first.click), 1)
+                self.assertLess(boxes(".framed")[0]["width"], 200)
+                self.assertEqual(count(reveal), 1)
+                self.assertGreater(boxes(".framed")[0]["width"], 1000)
+                self.assertTrue(page.locator(".input").first.is_visible())
+
+            with self.subTest("The footer of a dynamic list is above its navigation"):
+                show(page, "Список", [table("Список", field("А"), Height="20", Footer="true")],
+                     dict(Список=dict(dataType="ДинамическийСписок", main=True)), room=867)
+                foot, bar, cells = boxes("tfoot tr")[0], boxes(".listNavigation")[0], boxes(".cells")[0]
+                self.assertEqual(cells["height"], 617)
+                self.assertLessEqual(abs(foot["y"] + foot["height"] - bar["y"]), 1)
+                self.assertLessEqual(abs(bar["y"] + bar["height"] + 1 - cells["y"] - cells["height"]), 1)
+            browser.close()
+
     def test_drop_and_resize(self):
         column = '<UsualGroup name="{0}" id="{1}"><Group>Vertical</Group><ShowTitle>false</ShowTitle><ChildItems>{2}</ChildItems></UsualGroup>'
         item_xml = '<InputField name="{0}" id="{1}"><Title>{2}</Title></InputField>'
         controls = ('<UsualGroup name="Ряд" id="20"><Group>AlwaysHorizontal</Group><ShowTitle>false</ShowTitle><ChildItems>' +
                     column.format("Левая", 21, item_xml.format("Имя", 22, "Полное имя")) +
                     column.format("Правая", 23, item_xml.format("Город", 24, "Город")) + "</ChildItems></UsualGroup>" +
-                    item_xml.format("Адрес", 25, "Адрес") + item_xml.format("Место", 26, "Место"))
+                    item_xml.format("Адрес", 25, "Адрес") + item_xml.format("Место", 26, "Место") +
+                    '<UsualGroup name="Гибкий" id="27"><Group>HorizontalIfPossible</Group><ShowTitle>false</ShowTitle><ChildItems>' +
+                    "".join(f'<InputField name="{key}" id="{i}"><Width>40</Width><HorizontalStretch>false</HorizontalStretch></InputField>'
+                            for i, key in enumerate(("Верх", "Низ"), 28)) + "</ChildItems></UsualGroup>")
+        commands = "".join(f'<Button name="Команда{i}" id="{40 + i}"><Title>Команда {i}</Title></Button>' for i in range(8))
         with TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "Проект"
             data = project(root, controls)
+            form = root / data["path"] / "Ext/Form.xml"
+            form.write_text(form.read_text("utf-8-sig").replace("<Autofill>false</Autofill><ChildItems>",
+                                                                 "<ChildItems>" + commands), "utf-8")
             with reader(root) as url, sync_playwright() as tools:
                 browser = tools.chromium.launch()
                 page = browser.new_page(viewport={"width": 1900, "height": 1000})
@@ -528,8 +718,27 @@ class Taxi(unittest.TestCase):
                     const all = [...document.querySelectorAll("#preview .boundedField>.input")].map(e => e.offsetWidth);
                     return all.length === 4 && all.every(w => Math.abs(w - all[0]) <= 1) && (all[0] < 411) === expected;
                 }"""
+                # The command that is selected goes to the menu and stays in sight.
+                command = element("Команда7")
+                command.click()
+                menu = page.locator("#preview .autoFormBar>.moreCommands")
+                expect(menu.locator('[title^="Команда7"]')).to_have_count(0)
                 page.evaluate("document.querySelector('#preview').style.width = '760px'")
                 page.wait_for_function(widths, arg=True, timeout=5000)
+                expect(menu.locator('[title^="Команда7"]')).to_be_visible()
+                # The elements of a stacked row are dropped by the vertical place.
+                element("Адрес").locator(".input").click()
+                low = element("Низ")
+                box = low.bounding_box()
+                self.assertGreater(box["y"], element("Верх").bounding_box()["y"])
+                place = {"x": 10, "y": box["height"] - 3}
+                element("Верх").hover()
+                page.mouse.down()
+                low.hover(position=place)
+                low.hover(position=place)
+                self.assertEqual(low.get_attribute("data-form-drop"), "after")
+                page.mouse.up()
+                children("Гибкий", ["Низ", "Верх"])
                 page.evaluate("document.querySelector('#preview').style.width = '1700px'")
                 page.wait_for_function(widths, arg=False, timeout=5000)
                 browser.close()
