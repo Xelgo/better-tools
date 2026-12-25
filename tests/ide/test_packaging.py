@@ -186,6 +186,12 @@ class Archive(Folder):
         self.assertTrue(os.access(dest / "Versions/Current/program", os.X_OK))
         self.assertFalse(os.access(dest / "data", os.X_OK))
 
+    def test_starter_has_no_scripts(self):
+        app = self.root / "app"
+        build.build_app(app, "starter", "1.2.3")
+        self.assertEqual({p.relative_to(app).as_posix() for p in app.rglob("*") if p.is_file()},
+                         {"package.json", "starter/main.cjs"})
+
 
 class Runtime(Folder):
     def test_version_matches_the_desktop(self):

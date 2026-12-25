@@ -1,4 +1,4 @@
-//! Python for the IDE and for the helper scripts. The same choice as in one-c/python.mjs.
+//! Python for the IDE. The starter itself works without it. The same choice as in one-c/python.mjs.
 use crate::app::parse;
 use anyhow::{bail, Context, Error, Result};
 use serde_json::{json, Value};
@@ -27,7 +27,6 @@ const CODE: &str = "import sys; from importlib.util import find_spec; \
 const NO_PYTHON: [u32; 5] = [103, 112, 0xA000_0004, 0xA000_0005, 0xA000_0006];
 
 pub struct Python {
-    program: PathBuf,
     /// Only for `py`, when its own choice is not suitable.
     pub line: Option<&'static str>,
     path: String,
@@ -103,12 +102,6 @@ pub fn hidden(program: &Path) -> Command {
         command.creation_flags(0x08000000);
     }
     command
-}
-
-impl Python {
-    pub fn command(&self) -> Command {
-        command(&self.program, self.line)
-    }
 }
 
 /// `py` of this command and of its children starts the found Python. For the user nothing changes.
@@ -227,7 +220,6 @@ fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<
             program.to_string_lossy().into()
         },
         version: version.into(),
-        program,
         line,
     })
 }

@@ -49,7 +49,7 @@ fn safe(path: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn allow_run(file: &Path) -> io::Result<()> {
+pub fn allow_run(file: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(file, fs::Permissions::from_mode(0o755))
 }

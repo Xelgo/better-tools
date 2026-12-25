@@ -1,0 +1,17 @@
+{
+  "version": "0.4.10",
+  "assets": {
+    "windows-amd64": {
+      "size": 88620544,
+      "sha256": "91e2a53be5298970a02f84424c116a2e09412f6d0aae13a1769118f377611764"
+    },
+    "linux-amd64": {
+      "size": 86160024,
+      "sha256": "789bfac5b95db88534fc136672270119d04d1dd65cd3af65a61de9a2b7792bc3"
+    },
+    "darwin-arm64": {
+      "size": 71285696,
+      "sha256": "493c388b21e33a978f97a0f8528268d88ad81f79c0b00a8a1d6195ed4dda7fdf"
+    }
+  }
+}

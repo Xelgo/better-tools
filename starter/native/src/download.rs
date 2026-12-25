@@ -72,7 +72,10 @@ fn next<T>(source: &Receiver<T>) -> Result<T> {
 pub fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     let (send, receive) = sync_channel(1);
     thread::spawn(move || send.send(work()));
-    next(&receive)
+    let result = next(&receive)?;
+    // `work` could notice the cancel first, and its error would look like a failure.
+    check()?;
+    Ok(result)
 }
 
 /// Copies the data and reports `done` and `total`. `failed` explains an error of the source.
@@ -184,6 +187,12 @@ mod tests {
         let opened = aside(|| thread::sleep(Duration::from_secs(60)));
         assert!(opened.unwrap_err().is::<Cancelled>());
         assert!(begin.elapsed() < Duration::from_secs(5));
+        CANCELLED.store(false, SeqCst);
+        let noticed = aside(|| {
+            thread::sleep(Duration::from_millis(10));
+            CANCELLED.store(true, SeqCst);
+        });
+        assert!(noticed.unwrap_err().is::<Cancelled>());
         let begin = cancel();
         let read = receive(Silent, Error::from, vec![], ("Шаг", 1), &|_| ());
         CANCELLED.store(false, SeqCst);

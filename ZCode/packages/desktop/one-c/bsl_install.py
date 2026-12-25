@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from hashlib import file_digest
 from http.client import HTTPException
 from itertools import chain
+import json
 import os
 from pathlib import Path
 import platform
@@ -13,9 +14,11 @@ from zlib import error as CompressionError
 
 from process_log import ProcessLog
 from proxy import urlopen
-from storage import checked, exclusive_lock, known_runtimes, profile, publish_copy, publish_new, temporary_directory
+from storage import checked, exclusive_lock, known_runtimes, profile, publish_copy, temporary_directory
 
-VERSION = "0.4.10"
+# The starter reads the same file.
+PINNED = json.loads(Path(__file__).with_name("bsl_analyzer.json").read_bytes())
+VERSION = PINNED["version"]
 RELEASE = f"https://github.com/itrous/bsl-analyzer/releases/download/v{VERSION}/"
 
 
@@ -30,20 +33,17 @@ class Asset:
         return "bsl-analyzer-app-" + self.target + (".exe" if self.target.startswith("windows-") else "")
 
 
-# GitHub Releases v0.4.10, app binaries (not the similarly named launchers).
-ASSETS = {
-    ("win32", "x86_64"): Asset("windows-amd64", 88620544,
-        "91e2a53be5298970a02f84424c116a2e09412f6d0aae13a1769118f377611764"),
-    ("linux", "x86_64"): Asset("linux-amd64", 86160024,
-        "789bfac5b95db88534fc136672270119d04d1dd65cd3af65a61de9a2b7792bc3"),
-    ("darwin", "arm64"): Asset("darwin-arm64", 71285696,
-        "493c388b21e33a978f97a0f8528268d88ad81f79c0b00a8a1d6195ed4dda7fdf"),
-}
+# App binaries, not the similarly named launchers.
+ASSETS = {target: Asset(target, **values) for target, values in PINNED["assets"].items()}
+
+
+def current_target():
+    system, cpu = sys.platform, platform.machine().lower()
+    return {"win32": "windows"}.get(system, system) + "-" + {"x86_64": "amd64", "aarch64": "arm64"}.get(cpu, cpu)
 
 
 def current_asset():
-    cpu = platform.machine().lower()
-    return ASSETS.get((sys.platform, {"amd64": "x86_64", "aarch64": "arm64"}.get(cpu, cpu)))
+    return ASSETS.get(current_target())
 
 
 def verify(path, asset, *, executable=True):
@@ -57,9 +57,6 @@ def verify(path, asset, *, executable=True):
         if path.stat().st_nlink != 1:
             raise ValueError("Нельзя изменить права файла с несколькими жёсткими ссылками.")
         path.chmod(0o755)
-
-
-LAST_STEP = "Установка для всех рабочих областей"
 
 
 class BslActivity:
@@ -232,9 +229,10 @@ class AnalyzerInstall:
                     raise ValueError(f"Не удалось скачать BSL Analyzer с GitHub. {exc}") from exc
             log.step("Проверка SHA-256")
             verify(stage, asset)
-            log.step(LAST_STEP)
+            log.step("Установка для всех рабочих областей")
             checked(target).parent.mkdir(parents=True, exist_ok=True)
             try:
-                publish_new(stage, checked(target), validate_copy=lambda copy: verify(copy, asset))
+                # A link would keep the rights of the workspace, a copy gets the ones of the profile.
+                publish_copy(stage, checked(target), lambda copy: verify(copy, asset))
             except FileExistsError:
                 verify(target, asset)

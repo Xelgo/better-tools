@@ -159,6 +159,17 @@ fn normcase(path: &Path) -> Result<Vec<u8>> {
     Ok(path.as_os_str().as_encoded_bytes().into())
 }
 
+/// The same function as in storage.py: no link leads to a file of ours.
+pub fn checked(path: &Path) -> Result<PathBuf> {
+    let path: PathBuf = path.components().collect();
+    ensure!(
+        normcase(&resolve(&path)?)? == normcase(&path)?,
+        "Служебный путь не должен содержать ссылок: {}",
+        path.display()
+    );
+    Ok(path)
+}
+
 /// `root_key` in storage.py for a resolved path. Another key would give the workspace a second port.
 pub fn key(root: &Path) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(normcase(root)?)))
@@ -183,16 +194,7 @@ fn legacy_threads(home: &Path, key: &str) -> Result<i64> {
         let root = state["workspacePath"].as_str();
         let root = Path::new(root.with_context(|| at("Повреждён файл", &index))?);
         for folder in [root.join(".BetterTools"), root.join(".build/BetterTools")] {
-            let file: PathBuf = folder
-                .join(id)
-                .join("workspace.json")
-                .components()
-                .collect();
-            ensure!(
-                normcase(&resolve(&file)?)? == normcase(&file)?,
-                "Служебный путь не должен содержать ссылок: {}",
-                file.display()
-            );
+            let file = checked(&folder.join(id).join("workspace.json"))?;
             if file.try_exists()? {
                 let saved = read(&file)?;
                 ensure!(
@@ -335,14 +337,18 @@ fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     })
 }
 
-pub fn settings(home: &Path, root: &Path, options: &Options) -> Result<Value> {
+pub fn existing(root: &Path) -> Result<PathBuf> {
     let root = resolve(root)?;
     ensure!(
         root.is_dir(),
         "Нет папки рабочей области: {}",
         root.display()
     );
-    save(home, &root, options)
+    Ok(root)
+}
+
+pub fn settings(home: &Path, root: &Path, options: &Options) -> Result<Value> {
+    save(home, &existing(root)?, options)
 }
 
 pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {

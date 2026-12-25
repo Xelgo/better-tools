@@ -46,17 +46,8 @@ def build_app(app, kind, version):
     if kind == "starter":
         main = "starter/main.cjs"
         (app / "starter").mkdir()
+        # The program holds everything else. Earlier starters accept only a package with this file and package.json.
         shutil.copyfile(BASE / "starter/native/legacy.cjs", app / main)
-        shutil.copyfile(BASE / "starter/packages.py", app / "starter/packages.py")
-        shutil.copyfile(BASE / "starter/workspace.py", app / "starter/workspace.py")
-        shared = app / READER.relative_to(BASE)
-        shared.mkdir(parents=True)
-        # The second line is what bsl_install.py imports, directly or through process_log.py.
-        for name in ("workspace_mcp.py", "storage.py", "bsl_install.py",
-                     "process_log.py", "reader_processes.py", "client_auth.py", "ibcmd_auth.py", "platform_paths.py",
-                     "proxy.py", "linux_credentials.py"):
-            shutil.copyfile(READER / name, shared / name)
-
     else:
         main = "out/main/ide.js"
         reader = app / "one-c"

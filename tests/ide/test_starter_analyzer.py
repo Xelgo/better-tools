@@ -1,29 +1,30 @@
-"""BSL Analyzer in the starter: the command, the packaged files and the settings dialog."""
+"""BSL Analyzer in the starter: the command and the settings dialog."""
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
 import unittest
 from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "packaging")]
+sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "tests/ide")]
 from playwright.sync_api import expect, sync_playwright
 import bsl_install
 from clean_dump import launch
 from metadata import Dump
 from projects import Workspace
 from starter import workspace
+import test_starter_contract as contract
 
 expect.set_options(timeout=15000)
 DATA = b"analyzer" * 400_000
-ASSET = bsl_install.Asset("test-x64", len(DATA), sha256(DATA).hexdigest())
+ASSET = bsl_install.Asset(bsl_install.current_target(), len(DATA), sha256(DATA).hexdigest())
 CONFIG = (b"<MetaDataObject><Configuration><Properties><Name>Test</Name></Properties>"
           b"</Configuration></MetaDataObject>")
 
@@ -56,7 +57,7 @@ class Command(unittest.TestCase):
         self.urlopen.side_effect = lambda *args, **kwargs: Download(DATA)
         self.runtime = self.root / ".metadata/BetterTools"
         self.home = self.base / "profile/one-c"
-        self.target = self.home / "tools/bsl-analyzer/upstream" / f"v{bsl_install.VERSION}" / "test-x64" / ASSET.name
+        self.target = self.home / "tools/bsl-analyzer/upstream" / f"v{bsl_install.VERSION}" / ASSET.target / ASSET.name
 
     def status(self, root=None):
         with patch.object(sys, "argv", ["workspace.py", "analyzer", str(root or self.root)]):
@@ -100,6 +101,12 @@ class Command(unittest.TestCase):
         self.assertEqual(self.install()[-1]["state"], "installed")
         self.assertEqual(self.urlopen.call_count, 1)
 
+    @unittest.skipUnless(os.name == "nt", "Only in Windows a file takes the rights of its folder")
+    def test_rights_of_the_profile(self):
+        contract.share(self.root)
+        self.install()
+        self.assertFalse(contract.shared(self.target))
+
     def test_failed_download_and_retry(self):
         for response, message in ((Download(DATA[:-1] + b"?"), "SHA-256"), (Download(DATA[:-1]), "не полностью"),
                                   (Broken(DATA), "Соединение разорвано")):
@@ -112,55 +119,6 @@ class Command(unittest.TestCase):
                 self.assertEqual(self.status()["state"], "missing")
         self.urlopen.side_effect = [Download(DATA)]
         self.assertEqual(self.install()[-1]["state"], "installed")
-
-    def run_command(self, stage=""):
-        """Runs the real command. Its download or the publication of its file waits, and the cancel comes there.
-        Without a stage nobody cancels. The pipe stays open until the end of the process, as in the starter."""
-        code = f"""import sys, time
-sys.path[:0] = {[str(BASE / "ZCode/packages/desktop/one-c"), str(BASE)]!r}
-from hashlib import sha256
-from io import BytesIO
-import bsl_install
-from starter import workspace
-data, stage = b"analyzer" * 200_000, {stage!r}
-class Reply(BytesIO):
-    status, url = 200, "https://example.org/file"
-    def read(self, size=-1):
-        if stage == "read" and self.tell():
-            time.sleep(60)
-        return super().read(size)
-def publish(*args, original=bsl_install.publish_new, **options):
-    time.sleep(1)
-    return original(*args, **options)
-bsl_install.current_asset = lambda: bsl_install.Asset("test-x64", len(data), sha256(data).hexdigest())
-bsl_install.urlopen = lambda *args, **options: Reply(data)
-bsl_install.publish_new = publish
-sys.argv = ["workspace.py", "analyzer", {str(self.root)!r}, "--install", "--cancel"]
-workspace.main()
-"""
-        process = self.enterContext(subprocess.Popen([sys.executable, "-X", "utf8", "-c", code], stdin=subprocess.PIPE,
-                                                     stdout=subprocess.PIPE, encoding="utf8"))
-        begin = time.monotonic()
-        for line in process.stdout:
-            event = json.loads(line).get("progress", {})
-            if stage and (event.get("done") if stage == "read" else event.get("cancel") is False):
-                begin = time.monotonic()
-                process.stdin.write("cancel\n")
-                process.stdin.flush()
-        return process.wait(), time.monotonic() - begin
-
-    def test_cancel(self):
-        code, seconds = self.run_command("read")
-        self.assertEqual(code, 1)
-        self.assertLess(seconds, 20)
-        self.assertFalse(self.target.exists())
-        # Too late: the file is already on its way to its place.
-        self.assertEqual(self.run_command("publish")[0], 0)
-        self.assertTrue(self.target.exists())
-
-    def test_exit_with_an_open_pipe(self):
-        self.assertEqual(self.run_command()[0], 0)
-        self.assertTrue(self.target.exists())
 
     def test_damaged_file_is_kept(self):
         self.install()
@@ -194,9 +152,7 @@ workspace.main()
         return ws
 
     def test_reader_with_external_project(self):
-        # Another disk where the runner has one: tmpfs on Linux, the work drive on Windows.
-        places = [Path(p) for p in ("/dev/shm", os.environ.get("RUNNER_TEMP", "")) if p and Path(p).is_dir()]
-        other = next((p for p in places if p.stat().st_dev != self.base.stat().st_dev), self.base)
+        other = contract.other_disk(self.base)
         print("Another disk:", other != self.base)
         project = Path(self.enterContext(TemporaryDirectory(dir=other))).resolve() / "Проект"
         project.mkdir()
@@ -222,8 +178,8 @@ workspace.main()
         old = self.runtime / self.target.relative_to(self.home)
         old.parent.mkdir(parents=True)
         old.write_bytes(DATA)
-        self.home.mkdir(parents=True)
-        (self.home / "launcher.json").write_text(json.dumps([{"path": str(self.root)}]), "utf8")
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "launcher.json").write_text(json.dumps([dict(path=str(self.root), name="Область")]), "utf8")
         other = self.base / "Другая"
         other.mkdir()
         before = files(self.base)
@@ -260,18 +216,82 @@ workspace.main()
         self.assertEqual(self.urlopen.call_count, 1)
 
 
-class Package(unittest.TestCase):
-    def test_packaged_command(self):
-        import build
+class Native(Command):
+    """The starter after Python: the same files, answers and errors. Its own downloads are in test_proxy.py."""
+    test_failed_download_and_retry = None
+
+    @classmethod
+    def setUpClass(cls):
+        contract.Native.setUpClass()
+
+    def setUp(self):
+        super().setUp()
+        self.home.mkdir(parents=True)
+        # Nothing here may need the network.
+        self.enterContext(patch.dict(os.environ, https_proxy="http://127.0.0.1:1", no_proxy=""))
+
+    def starter(self, *args):
+        asset = self.asset.return_value
+        table = {asset.target: dict(size=asset.size, sha256=asset.sha256)} if asset else {}
+        env = dict(os.environ, BT_TEST_ANALYZER=json.dumps(dict(version=bsl_install.VERSION, assets=table)))
+        result = subprocess.run([*contract.SIDES["rust"], "analyzer", *args], env=env, capture_output=True, encoding="utf8")
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        return json.loads(result.stdout)
+
+    def status(self, root=None):
+        status = self.starter(root or self.root)
+        self.assertEqual(status, super().status(root))
+        return status
+
+    def install(self, root=None):
+        try:
+            lines = super().install(root)
+        except ValueError as error:
+            with self.assertRaisesRegex(ValueError, f"^{re.escape(str(error))}$"):
+                self.starter(root or self.root, "--install")
+            raise
+        self.assertEqual(self.starter(root or self.root, "--install"), lines[-1])
+        return lines
+
+    def test_same_release(self):
+        asset = bsl_install.ASSETS.get(ASSET.target)
+        result = subprocess.run([*contract.SIDES["rust"], "analyzer", self.root], capture_output=True, encoding="utf8")
+        status = json.loads(result.stdout)
+        self.assertEqual((status["version"], status["size"]), (bsl_install.VERSION, asset.size if asset else 0))
+
+    def test_copy_of_a_previous_install(self):
+        old = self.runtime / self.target.relative_to(self.home)
+        old.parent.mkdir(parents=True)
+        old.write_bytes(DATA)
+        (self.home / "launcher.json").write_text(json.dumps([dict(path=str(self.root), name="Область")]), "utf8")
+        other = self.base / "Другая"
+        other.mkdir()
+        self.assertEqual(self.starter(other, "--install")["state"], "installed")
+        self.assertTrue(os.access(self.target, os.X_OK))
+        old.write_bytes(b"changed")
+        self.assertEqual(self.reader(other).analyzer.select(), ("upstream", self.target))
+        self.assertEqual([p.name for p in self.target.parent.iterdir()], [self.target.name])
+
+    def test_link_on_the_way(self):
+        (self.root / ".metadata").mkdir()
+        (self.base / "outside").mkdir()
+        contract.link(self.runtime, self.base / "outside")
+        with self.assertRaisesRegex(ValueError, "не должен содержать ссылок"):
+            self.install()
+        self.assertEqual(list((self.base / "outside").iterdir()), [])
+
+
+class Terminal(unittest.TestCase):
+    def test_documented_command(self):
         base = Path(self.enterContext(TemporaryDirectory())).resolve()
         root = base / "Область"
         root.mkdir()
-        build.build_app(base / "app", "starter", "1.2.3")
         env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="", ONEC_BSL_ANALYZER="",
                    https_proxy="http://127.0.0.1:1", no_proxy="")
 
         def run(*args):
-            return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", base / "app/starter/workspace.py",
+            return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/workspace.py",
                                    "analyzer", root, *args], env=env, capture_output=True, encoding="utf8")
 
         status = run()
@@ -592,20 +612,6 @@ class Dialog(Window):
         expect(page.locator("#python")).to_contain_text("3.14.11")
         expect(page.locator("#python button")).to_have_count(0)
         self.assertEqual(page.evaluate("sent"), [])
-
-    def test_analyzer_after_python_setup(self):
-        self.open(AREAS)
-        error = self.page.locator("#versions .error")
-        self.reply(self.request("analyzer", "/areas/0"), error="Не найден Python 3.11 или новее.")
-        expect(error).to_have_text("Не найден Python 3.11 или новее.")
-        self.reply(0, python=self.OFFER)
-        self.page.locator("#python .install").click()
-        self.page.click("#pythonInstall")
-        self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="python.exe"))
-        number = self.request("analyzer", "/areas/0")
-        expect(error).to_be_empty()
-        self.reply(number, analyzer=MISSING)
-        expect(self.page.locator("#analyzer")).to_contain_text("Не установлен")
 
     def test_python_setup_waits_for_another_command(self):
         self.open(AREAS)
