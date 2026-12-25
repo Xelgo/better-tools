@@ -95,7 +95,7 @@ class EditorPopups(Browser):
             with self.subTest(dark=dark), self.session(1200) as page:
                 open_module(page, OBJECT_MODULE)
                 if dark:
-                    page.click("#theme")
+                    page.emulate_media(color_scheme="dark")
                 if page.locator("#problems").is_hidden():  # The second session keeps the panel open.
                     page.click("#toggleProblems")
                 expect(page.locator("#problems")).to_be_visible()

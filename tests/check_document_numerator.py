@@ -103,7 +103,7 @@ def exercise(base, exe):
         field("NumberType").select_option("String")
         check_rows(False)
         expect(field("NumberAllowedLength")).to_have_value("Fixed")
-        page.click("#theme")
+        page.emulate_media(color_scheme="dark")
         page.set_viewport_size({"width": 970, "height": 660})
         assert card.evaluate("e => e.scrollWidth <= e.clientWidth")
         if not exe:

@@ -87,7 +87,7 @@ def exercise(page, root, url):
     expect(rows).to_have_count(3)
     expect(page.locator("#preAdd")).to_be_disabled()
     expect(page.locator("#preEdit")).to_be_disabled()
-    page.click("#theme")
+    page.emulate_media(color_scheme="dark")
     page.set_viewport_size({"width": 920, "height": 610})
     page.screenshot(path=".tools/predefined-dark.png")
     assert target.read_bytes() == external

@@ -750,11 +750,7 @@ $("sidebar").onclick = () => {
   panel.hidden = panelDock.isActive(panel);
   panelDock.refresh?.(panel.id);
 };
-$("theme").onclick = () => {
-  const dark = document.body.classList.toggle("dark");
-  $("theme").innerHTML = icon(dark ? "sun" : "moon");
-  if (editor) monaco.editor.setTheme(dark ? "zc-dark" : "zc-light");
-};
+ideTheme.showMode();
 async function init() {
   const [pins, layout, breakpoints] = await Promise.all([
     api("pins").catch(() => []),

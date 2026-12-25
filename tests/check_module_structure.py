@@ -38,11 +38,12 @@ def check(page, url):
     expect(variables).to_have_count(5)
     expect(page.locator("#methods")).not_to_contain_text("Курс")
     for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_function("dark => document.body.classList.contains('dark') === dark", arg=theme == "dark")
         colors = {panel.locator("." + kind).first.evaluate("el => getComputedStyle(el).color")
                   for kind in ("procedure", "function", "variable")}
         assert len(colors) == 3
         page.locator("#inspector").screenshot(path=f".tools/module-{theme}.png")
-        page.click("#theme")
 
     panel.get_by_text("Валюта", exact=True).click()
     assert page.evaluate("editor.getPosition()") == {"lineNumber": 2, "column": 21}

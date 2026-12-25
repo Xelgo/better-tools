@@ -161,6 +161,7 @@ window.ideSettings = (() => {
   function apply(settings) {
     saved = settings;
     document.body.dataset.density = saved.density || "compact";
+    ideTheme.set(saved.theme);
     // Only the main editor has the map. A failed start of the editor is reported by the opened tab.
     window.editorReady.then(() => {
       editor.updateOptions({ minimap: { enabled: !!saved.minimap } });
@@ -186,6 +187,18 @@ window.ideSettings = (() => {
       button.append(kbd);
     }
     window.oneCDebugMenu?.look({ keys });
+  }
+
+  let themeSaving = Promise.resolve();
+  function switchTheme() {
+    const theme = ideTheme.next();
+    ideTheme.set(theme);
+    // The settings window writes this copy as a whole. The default is left out as on the disk.
+    if (theme === "system") delete saved.theme;
+    else saved.theme = theme;
+    // Quick clicks are written in their order.
+    themeSaving = themeSaving.then(() => projects.post({ theme }, "ide-settings"))
+      .catch(error => status("Не удалось сохранить тему. " + error.message, true));
   }
 
   function appearance(host, draft) {
@@ -603,6 +616,7 @@ window.ideSettings = (() => {
       status("Не удалось прочитать настройки IDE. " + error.message, true);
     }
     $("ideSettings").onclick = () => open();
+    $("theme").onclick = switchTheme;
     window.addEventListener("keydown", dispatch, true);
     window.addEventListener("keyup", released, true);
   }

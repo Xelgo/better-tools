@@ -133,7 +133,7 @@ def exercise(root):
             page.reload()
             open_plan()
             expect(lower.locator('[data-ref="Constant.Предел"]').get_by_role("checkbox")).to_be_disabled()
-            page.click("#theme")
+            page.emulate_media(color_scheme="dark")
             page.set_viewport_size({"width": 920, "height": 610})
             page.screenshot(path=".tools/exchange-dark.png")
             assert not errors, errors

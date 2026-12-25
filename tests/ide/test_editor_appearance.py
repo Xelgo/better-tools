@@ -37,7 +37,7 @@ class EditorAppearance(Browser):
             self.assertIn("DejaVu Sans Mono", page.evaluate("editor.getOption(monaco.editor.EditorOption.fontFamily)"))
             page.wait_for_function("""() => [...document.querySelectorAll('#editor .view-lines span span')]
                 .some(el => el.textContent === '"Строка"' && getComputedStyle(el).color === 'rgb(112, 64, 24)')""")
-            page.click("#theme")
+            page.emulate_media(color_scheme="dark")
             page.wait_for_function("""() => [...document.querySelectorAll('#editor .view-lines span span')]
                 .some(el => el.textContent === '"Строка"' && getComputedStyle(el).color === 'rgb(249, 219, 136)')""")
 

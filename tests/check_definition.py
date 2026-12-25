@@ -97,7 +97,7 @@ def check(page, url):
     landed("СообщитьПользователю")
     assert page.evaluate("active.dirty && editor.getPosition().lineNumber") == line + 1
     back()
-    page.click("#theme")
+    page.emulate_media(color_scheme="dark")
     follow(9, 29, "Заполнить")
     landed("Заполнить")
     assert page.evaluate("active.path") == "CommonModules/ЗаполнениеДокументов/Ext/Module.bsl"

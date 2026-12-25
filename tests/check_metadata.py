@@ -59,9 +59,10 @@ def exercise(pw, root, url):
     def appearance(selector):
         return page.locator(selector).first.evaluate(
             "svg => [svg.querySelector('use').getAttribute('href'), getComputedStyle(svg).color]")
-    for _ in range(2):
+    for theme in ("dark", "light"):
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_function("dark => document.body.classList.contains('dark') === dark", arg=theme == "dark")
         assert appearance("#metadataIcon svg") == appearance("#tree .projectSection svg.Document")
-        page.locator("#theme").evaluate("el => el.click()")
     page.fill("#metadataName", "ПримерЗаказа")
     expect(page.locator("#metadataSynonym")).to_have_value("Пример заказа")
     page.screenshot(path=".tools/metadata-create.png")

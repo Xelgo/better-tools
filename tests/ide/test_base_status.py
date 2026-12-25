@@ -402,10 +402,9 @@ class BaseStatusTest(unittest.TestCase):
 
     def screenshot(self, page, name):
         if folder := os.environ.get("BT_SCREENSHOTS"):
-            for _ in range(2):
-                theme = page.evaluate("document.body.classList.contains('dark') ? 'dark' : 'light'")
+            for theme in ("dark", "light"):
+                page.emulate_media(color_scheme=theme)
                 page.screenshot(path=str(Path(folder) / f"base-status-{name}-{theme}.png"))
-                page.evaluate("document.getElementById('theme').click()")
 
     def panel(self, page, release):
         pending = "Ожидают изменения: 1"

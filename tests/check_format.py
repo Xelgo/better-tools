@@ -101,7 +101,7 @@ def exercise(page, url, root):
     assert dialog.evaluate('(el) => el.scrollWidth <= el.clientWidth')
     page.click('#formatCancel')
     page.set_viewport_size({'width': 1550, 'height': 970})
-    page.click('#theme')
+    page.emulate_media(color_scheme='dark')
     page.evaluate("editor.focus()")
     page.keyboard.press('Control+Alt+f')
     text.fill("NFD=2; NG=0; NF='N руб.'; BF='a; b''c'; BT=\"Да\"; X=1")

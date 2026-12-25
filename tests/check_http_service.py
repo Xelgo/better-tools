@@ -163,7 +163,7 @@ def exercise(page, root, url):
     row("Чтение").click()
     page.click("#undoDraft")
     row(SERVICE).click()
-    page.click("#theme")
+    page.emulate_media(color_scheme="dark")
     page.set_viewport_size({"width": 1010, "height": 680})
     page.screenshot(path=".tools/http-service-dark.png")
     assert not errors, errors

@@ -810,7 +810,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/breakpoints':
                     payload = breakpoints.write(workspace, body)
                 elif self.path == '/api/ide-settings':
-                    payload = ide_settings.save(workspace, body.get('settings'))
+                    payload = (ide_settings.save_theme(workspace, body['theme']) if 'theme' in body
+                               else ide_settings.save(workspace, body.get('settings')))
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}
@@ -960,7 +961,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not file.is_relative_to(WEB) or not file.is_file():
                     self.send_error(404)
                     return
-                self.reply(file.read_bytes(),200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
+                content = file.read_bytes()
+                if file == WEB/'index.html':
+                    content = ide_settings.page(self.server.workspace, content)
+                self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
         except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:
