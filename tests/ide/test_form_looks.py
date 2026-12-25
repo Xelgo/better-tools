@@ -1172,6 +1172,31 @@ class Taxi(unittest.TestCase):
                 page.evaluate("document.querySelector('#preview').style.width = '1700px'")
                 page.wait_for_function(widths, arg=[False, limit], timeout=5000)
                 expect(menu.locator('[title^="Команда7"]')).to_have_count(0)
+                # One calculation for one change, also when it brings a scroll bar, and the selection does not need another.
+                counted = page.evaluate("""async () => {
+                    const preview = document.getElementById("preview"), fit = formSizing.fitRows;
+                    const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)));
+                    const runs = [];
+                    let count = 0, marked = 0;
+                    formSizing.fitRows = (...args) => {
+                        count++;
+                        marked += preview.querySelectorAll(".controlSelected").length;
+                        return fit(...args);
+                    };
+                    for (const width of ["500px", "1700px", "500px"]) {
+                        const height = preview.clientHeight;
+                        count = 0;
+                        preview.style.width = width;
+                        for (let i = 0; i < 4; i++) await frame();
+                        runs.push([count, preview.clientHeight !== height]);
+                    }
+                    count = marked = 0;
+                    paintForm(active);
+                    for (let i = 0; i < 4; i++) await frame();
+                    formSizing.fitRows = fit;
+                    return [runs, count, marked];
+                }""")
+                self.assertEqual(counted, [[[1, True]] * 3, 1, 1])
                 browser.close()
 
 
