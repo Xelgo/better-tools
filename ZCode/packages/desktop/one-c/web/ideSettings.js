@@ -234,7 +234,7 @@ window.ideSettings = (() => {
 
   const fontName = /^[\p{L}\p{N}_. -]{1,80}$/u;
   function editorSettings(host, draft) {
-    const prefs = draft.editor || {};
+    const prefs = draft.editor || {}, calls = draft.serverCalls ??= serverCalls.settings();
     host.innerHTML = `<div class="ideSectionHead"><strong>Редактор</strong>
       <button type="button" id="resetEditorSettings">Восстановить по умолчанию</button></div>
       <label class="wsField"><span>Автосохранение модулей, секунд</span><input type="number" id="wsAutosave"
@@ -250,11 +250,13 @@ window.ideSettings = (() => {
         min="10" max="36" step="1" placeholder="15"></label>` +
       controls.select("Палитра", "EditorPalette", [["light", "Светлая"], ["dark", "Тёмная"]],
         document.body.classList.contains("dark") ? "dark" : "light") +
-      '<div class="ideColors">' + Object.entries(bslColorGroups).map(([id, [label]]) =>
+      '<div class="ideColors">' + [...Object.entries(bslColorGroups), ["serverCalls", ["Вызовы сервера"]]].map(([id, [label]]) =>
         `<label><span>${label}</span><input type="color" data-editor-color="${id}"></label>`).join("") + '</div>' +
+      '<label class="wsCheck"><input type="checkbox" id="wsServerCalls">Выделять вызовы сервера в клиентском коде</label>' +
       `<pre id="editorColorPreview" aria-label="Предпросмотр оформления"><span data-preview="keywords">Процедура</span> <span data-preview="functions">Показать</span>(<span data-preview="variables">Имя</span>)
     <span data-preview="variables">Привет</span> = <span data-preview="strings">"Привет"</span>;
     <span data-preview="functions">Сообщить</span>(<span data-preview="numbers">42</span>);
+    <span data-preview="serverCalls">ЗаписатьНаСервере</span>();
     <span data-preview="comments">// Комментарий</span>
 <span data-preview="keywords">КонецПроцедуры</span></pre>`;
     const family = $("wsEditorFont"), size = $("wsEditorFontSize"), theme = $("wsEditorPalette");
@@ -269,12 +271,15 @@ window.ideSettings = (() => {
       else delete draft.autosave;
     };
     size.value = prefs.fontSize ?? "";
-    const color = group => prefs.colors?.[theme.value]?.[group] || bslDefaultColor(group, theme.value);
+    const color = group => group === "serverCalls" ? calls[theme.value] || serverCalls.colors[theme.value]
+      : prefs.colors?.[theme.value]?.[group] || bslDefaultColor(group, theme.value);
     function paint() {
       for (const input of inputs) input.value = color(input.dataset.editorColor);
       preview.style.backgroundColor = color("background");
       preview.style.color = color("text");
       for (const token of preview.querySelectorAll("[data-preview]")) token.style.color = color(token.dataset.preview);
+      $("wsServerCalls").checked = !calls.off;
+      if (calls.off) preview.querySelector('[data-preview="serverCalls"]').style.color = color("functions");
       const options = bslFontOptions({ fontFamily: fontName.test(prefs.fontFamily || "") ? prefs.fontFamily : undefined,
         fontSize: size.validity.valid ? prefs.fontSize : undefined });
       preview.style.fontFamily = options.fontFamily;
@@ -310,6 +315,11 @@ window.ideSettings = (() => {
     theme.onchange = paint;
     for (const input of inputs) input.oninput = () => {
       const id = input.dataset.editorColor, skin = theme.value;
+      if (id === "serverCalls") {
+        if (input.value === serverCalls.colors[skin]) delete calls[skin];
+        else calls[skin] = input.value;
+        return paint();
+      }
       const colors = prefs.colors ??= {}, selected = colors[skin] ??= {};
       if (input.value === bslDefaultColor(id, skin)) delete selected[id];
       else selected[id] = input.value;
@@ -317,9 +327,15 @@ window.ideSettings = (() => {
       if (!Object.keys(colors).length) delete prefs.colors;
       update();
     };
+    $("wsServerCalls").onchange = e => {
+      if (e.target.checked) delete calls.off;
+      else calls.off = true;
+      paint();
+    };
     $("resetEditorSettings").onclick = () => {
       delete draft.editor;
       delete draft.autosave;
+      draft.serverCalls = {};
       editorSettings(host, draft);
     };
     paint();
@@ -415,6 +431,7 @@ window.ideSettings = (() => {
         .filter(([id, key]) => !["codeBack", "codeForward"].includes(id) || key !== defaults[id])),
       density: draft.density || "compact", minimap: !!draft.minimap, autosave: draft.autosave || 0,
       editor: checkedEditor(draft.editor) || {}, toolbar: draft.toolbar || buttonBar.sets(),
+      serverCalls: draft.serverCalls || serverCalls.settings(),
     }, null, 2) + "\n";
   }
 
@@ -428,7 +445,7 @@ window.ideSettings = (() => {
     }
     if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
     const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap,
-      autosave = draft.autosave || 0, editor: editorLook = draft.editor, toolbar: buttons, ...rest } = data;
+      autosave = draft.autosave || 0, editor: editorLook = draft.editor, toolbar: buttons, serverCalls: calls, ...rest } = data;
     if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
     if (version > fileVersion)
       throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
@@ -438,6 +455,7 @@ window.ideSettings = (() => {
     if (!Number.isInteger(autosave) || autosave < 0 || autosave > 3600)
       throw Error("В файле неверно указано время автосохранения.");
     if (buttons !== undefined && !buttonBar.valid(buttons)) throw Error("В файле неверно указаны кнопки панели.");
+    if (calls !== undefined && !serverCalls.valid(calls)) throw Error("В файле неверно указан цвет вызовов сервера.");
     const known = {}, ignored = Object.keys(rest), released = [];
     for (const [id, key] of Object.entries(keys)) {
       const command = commands.find(([other]) => other === id);
@@ -458,7 +476,7 @@ window.ideSettings = (() => {
       next[id] = "";
       released.push(title);
     }
-    return { bindings: next, density, minimap, autosave, editorLook: checkedEditor(editorLook), buttons, ignored, released };
+    return { bindings: next, density, minimap, autosave, editorLook: checkedEditor(editorLook), buttons, calls, ignored, released };
   }
 
   /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
@@ -515,8 +533,9 @@ window.ideSettings = (() => {
         const text = await file.text();
         // The dialog could have been closed or switched to another section.
         if (!result.isConnected) return;
-        const { bindings: keys, density, minimap, autosave, editorLook, buttons, ignored, released } = imported(text, draft);
+        const { bindings: keys, density, minimap, autosave, editorLook, buttons, calls, ignored, released } = imported(text, draft);
         if (buttons) draft.toolbar = buttons;
+        if (calls) draft.serverCalls = calls;
         Object.assign(draft, { bindings: keys, density });
         if (minimap) draft.minimap = true;
         else delete draft.minimap;
@@ -635,10 +654,13 @@ window.ideSettings = (() => {
       const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
         : !recentKey.test(key));
       if (!checkedEditor(draft.editor)) delete draft.editor;
-      const { toolbar: buttons, ...settings } = draft;
+      const { toolbar: buttons, serverCalls: calls, ...settings } = draft;
       apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
       if (buttons) await buttonBar.replace(buttons).catch(error => {
         throw Error("Настройки сохранены, кроме кнопок панели. " + error.message);
+      });
+      if (calls) await serverCalls.save(calls).catch(error => {
+        throw Error("Настройки сохранены, кроме цвета вызовов сервера. " + error.message);
       });
     });
     const nav = document.querySelector(".idePreferences nav");

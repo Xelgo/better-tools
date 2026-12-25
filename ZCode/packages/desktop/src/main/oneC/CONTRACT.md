@@ -72,6 +72,8 @@ also waits for the last change of the bar.
 The reader checks the form of the names, not their meaning: names of a newer version stay in the file. It puts the
 stored sets into data-toolbar of the page. A damaged file means the default sets. ideSettings.run(id) is the only way
 to run a command for its key and its button.
+POST /api/server-calls takes { serverCalls: { off?: true, light?, dark? } }, the color of the calls to the server. It is kept
+in serverCalls.json and comes back as data-server-calls of the page: older versions refuse unknown keys of ide-settings.json.
 
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.

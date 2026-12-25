@@ -229,7 +229,7 @@ class DebugMenu(unittest.TestCase):
                     self.apply(page)
                 data = json.loads(text)
                 self.assertEqual(set(data), {"format", "version", "bindings", "density", "minimap", "autosave", "editor",
-                                             "toolbar"})
+                                             "toolbar", "serverCalls"})
                 self.assertEqual((data["density"], data["minimap"], data["autosave"]), ("large", True, 40))
                 self.assertEqual(data["editor"], dict(fontFamily="Cascadia Mono", fontSize=19,
                                                       colors=dict(light=dict(strings="#905000"))))

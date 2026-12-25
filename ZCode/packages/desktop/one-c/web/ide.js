@@ -457,6 +457,7 @@ window.jumpLine = function jumpLine(line, column = 1, focus = true) {
 function updateMethods(t) {
   if (active !== t || t.mode !== "bsl") return;
   t.methods = bslOutline(t.model).methods;
+  serverCalls.paint(t);
   $("methods").hidden = !t.methods.length;
   $("methods").replaceChildren(
     new Option("Структура · " + t.methods.length, ""),
