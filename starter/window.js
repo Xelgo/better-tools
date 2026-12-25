@@ -23,7 +23,7 @@ function fillVersions(preferred = "") {
   const versions = new Set(info.versions);
   if (preferred) versions.add(preferred);
   const latest = info.versions[0];
-  const label = latest ? "Последняя (" + latest + ")" : info.packaged ? "Последняя установленная" : "Из исходников";
+  const label = latest ? "Последняя (" + latest + ")" : "Последняя установленная";
   const select = $("#ideVersion");
   select.replaceChildren(new Option(label, ""));
   for (const v of versions) select.add(new Option(v, v));
@@ -96,7 +96,7 @@ function displayPackages() {
     container.append(hint);
   }
   const next = info.releases.find(r => r.kind === "starter");
-  const name = info.packaged ? "Стартер " + info.starterVersion : "Стартер из исходников";
+  const name = "Стартер " + info.starterVersion;
   const row = info.update
     ? packageRow(name, "Готова " + info.update, "restart", "Перезапустить")
     : packageRow(name, "", next && "install", "Обновить до " + next?.version, "starter", next?.version);
@@ -151,8 +151,7 @@ function showManager(result) {
   }
   if (!result.entries) render();
   displayPackages();
-  // The answer comes later by itself. The starter from the sources does not check Python.
-  if (window.starter.onPython) displayPython();
+  displayPython();
   analyzer = undefined;
   displayAnalyzer();
   $("#progress").textContent = "";
@@ -252,7 +251,7 @@ function createMeter(note, bar, cancel) {
       if (Number.isFinite(value)) bar.value = value;
       else bar.removeAttribute("value");
       bar.hidden = false;
-      cancel.hidden = !window.starter.cancel;
+      cancel.hidden = false;
       if (step !== event.step) {
         step = event.step;
         samples = [];
@@ -349,10 +348,10 @@ $("#pythonCancel").onclick = () => {
 pythonSetup.oncancel = event => { if (pending) event.preventDefault(); };
 // Without a click in between the browser closes the dialog after a few Escapes even if `cancel` is prevented.
 document.addEventListener("keydown", event => { if (pending && event.key === "Escape") event.preventDefault(); });
-window.starter.onOffer?.(offerPython);
-window.starter.onPython?.(displayPython);
+window.starter.onOffer(offerPython);
+window.starter.onPython(displayPython);
 window.starter.onManage(showManager);
-window.starter.onError?.(result => showError($("#error"), result));
+window.starter.onError(result => showError($("#error"), result));
 manager.oncancel = event => { if (pending) event.preventDefault(); };
 $("#done").onclick = () => manager.close();
 for (const action of ["online", "local", "directory"]) $("#" + action).onclick = () => manage(action);
@@ -361,7 +360,7 @@ $("#manager").onclick = $("#editVersions").onclick = () => command("manager");
 const theme = $("#theme");
 let savedTheme;
 
-// The native starter opens the page already in the saved theme. The starter from the sources has no choice.
+// The native starter opens the page already in the saved theme.
 function showTheme(name) {
   theme.value = savedTheme = name;
   theme.parentElement.hidden = false;
@@ -485,9 +484,6 @@ function showVersion(badge, preferred) {
     badge.title = preferred && preferred !== version
       ? "Выбрана IDE " + preferred + " · Запустится IDE " + version
       : info.paths[version];
-  } else if (!preferred && info.sourceVersion) {
-    badge.textContent = "IDE " + info.sourceVersion + " dev";
-    badge.title = "Сборка из исходников";
   } else {
     badge.textContent = "Нет IDE";
     badge.classList.add("missing");

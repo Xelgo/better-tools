@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 import macos
-from packages import ARCH, SYSTEM, executable, product
+from distribution import ARCH, SYSTEM, executable, product
 
 BASE = Path(__file__).resolve().parents[1]
 CRATE = BASE / "starter/native"

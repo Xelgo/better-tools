@@ -5,7 +5,7 @@ from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
-from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from check_forms import open_document, descriptor, expect, name, project, reader, sync_playwright, write
 
 
 def check_picture_archives(root):
@@ -144,6 +144,7 @@ def check(page, url, data, colors, label, rich, popup_title):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(6000)
     page.goto(url)
+    open_document(page, data)
     page.locator("#tabs .tab").filter(has_text=data["form"]).click()
     paper = page.locator("#preview .paper")
     groups = paper.locator(".tinted")
@@ -299,6 +300,7 @@ def check_dynamic_list(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1800, "height": 1100})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click(timeout=6000)
         paper = page.locator("#preview .paper")
         inputs = paper.locator(".horizontal > .stacked > .input")
@@ -349,6 +351,7 @@ def check_dynamic_list(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1800, "height": 1500})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click(timeout=6000)
         paper = page.locator("#preview .paper")
         inputs = paper.locator(".horizontal > .stacked > .input")
@@ -425,6 +428,7 @@ def check_page_layout(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1800, "height": 1600})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click()
         paper = page.locator("#preview .paper")
         tabs = paper.locator(".pagebar button")
@@ -494,6 +498,7 @@ def check_parallel_fields(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1800, "height": 1500})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click()
         paper = page.locator("#preview .paper")
         inputs = paper.locator(".input")
@@ -560,6 +565,7 @@ def check_group_metrics(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1700, "height": 1600})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click()
         paper = page.locator("#preview .paper")
         rows = paper.locator(":scope > .horizontal")
@@ -644,6 +650,7 @@ def check_document_layout(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1500, "height": 1100})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click()
         paper = page.locator("#preview .paper")
         expect(paper.locator(".legend")).to_have_text(heading)
@@ -738,6 +745,7 @@ def check_bound_sections(browser, root):
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1700, "height": 1400})
         page.goto(url)
+        open_document(page, data)
         page.locator("#tabs .tab").filter(has_text=data["form"]).click()
         paper = page.locator("#preview .paper")
         gap = paper.locator(".emptyDecoration")

@@ -102,6 +102,7 @@ class LiveRefresh(unittest.TestCase):
                 page.set_default_timeout(20000)
                 page.goto(self.origin)
                 page.wait_for_selector("#tree .row")
+                check_forms.open_document(page, self.data)
                 self.navigator(page)
                 self.clean_form(page)
                 self.draft(page)

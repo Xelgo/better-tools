@@ -74,6 +74,7 @@ class TabFocus(Browser):
 
     def test_tree_and_form_keep_the_focus(self):
         with self.session() as page:
+            self.form_tab(page)
             page.locator("#tree").focus()
             open_module(page, COMMON)
             self.assertEqual(page.evaluate("document.activeElement.id"), "tree")

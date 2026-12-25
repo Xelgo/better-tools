@@ -125,9 +125,15 @@ def serve(root=None, **env):
             reader.wait()
 
 
+def wait_for_ide(page):
+    page.wait_for_function("""() => window.openReference && (active?.ready ||
+        document.querySelector('#notice:not([hidden])')?.textContent === 'Выберите объект в навигаторе')""")
+    page.evaluate("() => editorReady.then(() => true)")
+
+
 def open_module(page, path=OBJECT_MODULE):
-    """Open the module by path. The startup document depends on the order of objects in the dump."""
-    page.wait_for_function("() => typeof active === 'object' && active?.ready")
+    """Open the requested module on both a fresh and a restored page."""
+    wait_for_ide(page)
     page.evaluate("path => window.openReference(path)", path)
     page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model",
                            arg=path)

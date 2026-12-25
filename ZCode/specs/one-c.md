@@ -359,7 +359,7 @@ Workspace, без дубликатов и без изменения дерева
 
 Все конфигурации и формы обрабатываются по единым правилам. Поведение определяют типы платформы, свойства XML, привязки данных, настройки и структура метаданных. Запрещены исключения и проверки для конкретных прикладных форм, объектов, команд, реквизитов, стилей, путей выгрузки, UUID и текстов заголовков. Запрет распространяется на рабочий код, CSS, примеры для автоматических проверок и сами проверки. Не подгонять геометрию под конкретный снимок экрана.
 
-При отсутствии закреплённых вкладок в единственном проекте выбирается первый доступный документ в порядке конфигурации. Основную форму определяет DefaultObjectForm. Картинки и подписи прикладных команд задаются метаданными. Для привязки к владельцу используется имя главного реквизита из MainAttribute и его тип.
+При первом запуске и после закрытия всех вкладок редактор показывает подсказку "Выберите объект в навигаторе". Основную форму определяет DefaultObjectForm. Картинки и подписи прикладных команд задаются метаданными. Для привязки к владельцу используется имя главного реквизита из MainAttribute и его тип.
 
 Проверки форм используют синтетические данные с изменяемыми именами или выбор по свойствам метаданных. Переименование с обновлением ссылок должно сохранять поведение. Примеры пользователей служат для диагностики. Стандартные идентификаторы платформы и предлагаемые имена новых объектов сохраняются по назначению.
 
@@ -379,17 +379,17 @@ Workspace, без дубликатов и без изменения дерева
 
 The workspace picker, desktop shortcut, editor, integrated tools and system dialogs share the lowercase name “better tools” and the blue and mint BT mark. The mark and its native icon exports live under one-c/web/brand. Use graphite and cool accents in both themes, including default form previews, without changing authored content, source colors, file names or protocol identifiers. Retain existing profile paths and the desktop host's independent identity outside the workspace.
 
-For the Windows source launcher, Task Manager should show “better tools” and the BT icon. The launcher prepares a separate `better tools.exe` next to the original Electron runtime. Reuse the prepared file for subsequent launches and refresh it when the runtime or icon changes. The workspace starter, IDE and embedded analyzer processes use the same executable. Leave the original Electron binary and 1C binaries unchanged.
+Стартер запускается из исходников командой `cargo run` в `starter/native` и открывает установленную IDE. Без `BT_VERSION` при сборке стартер не переключается на установленную версию и не предлагает обновить себя. Открытое окно того же профиля по-прежнему принимает запросы.
 
-    starter/Start.cmd → starter/launcher.pyw → better tools.exe (starter) → better tools.exe (workspace)
+Команда `starter/workspace.py start` запускает IDE из исходников напрямую и ждёт готовности MCP. Если IDE не собрана, команда сообщает об этом до запуска. Если процесс завершился до готовности MCP, команда сразу выводит код завершения и последние строки вывода IDE.
 
-Verify the running image name, Windows version strings, embedded icon sizes and starter handoff with a disposable profile.
+В Windows IDE из исходников и встроенный анализатор используют `better tools.exe` со значком BT. Копия лежит рядом с исходным Electron и обновляется при смене среды или значка. Исходный файл Electron и файлы 1С остаются без изменений. На временном профиле проверяйте имя процесса, сведения о версии, размеры значка и передачу рабочей области.
 
 Verify the starter and the empty and connected workspaces with disposable profiles. Check the native title, mark, taskbar icon, title changes on project selection, and both themes at minimum and normal window sizes.
 
 Local desktop users can open a Designer XML dump in better tools from the host's File menu or with Ctrl+Alt+1. A local launcher can supply ZCODE_1C_ROOT on startup. No automatic import into conversations, uploads, remote connections or background writes.
 
-The desktop shortcut and starter/Start.cmd open a standalone workspace starter. Closing it exits before starting the IDE. An explicit directory argument bypasses the picker. A directory containing Configuration.xml still opens directly with its existing profile. A new directory without that file starts empty and offers to attach a configuration, extension or external data processor. Until then, project actions are unavailable. The workspace directory remains the identity for projects, pins and layout, and may be separate from all source directories.
+Ярлык открывает окно стартера. Если закрыть его до выбора области, IDE не запустится. Если передать путь к папке, стартер сразу откроет её. Для выгрузки с `Configuration.xml` сохраняется прежний профиль. В пустой папке IDE предлагает подключить конфигурацию, расширение или внешнюю обработку. До подключения действия с проектом недоступны. Проекты, закреплённые элементы и расположение окон привязаны к рабочей области. Исходники могут лежать в других папках.
 
 The starter main process owns the local list in one-c/launcher.json under the profile. On first use, seed it from the saved workspace roots (legacy profiles use the first project). Adding a directory reuses its canonical path. Creating an area makes a new subdirectory without replacing an existing one. Renaming and pinning affect only the list. Filter by name or path, show pinned entries first, then recent launches. A missing directory stays removable and cannot launch. Opening the folder uses the system file manager.
 
@@ -421,7 +421,7 @@ Scope Electron's single-instance lock to the canonical workspace directory via Z
     Workspace → контекст запроса → операция или фоновый поток → .metadata/BetterTools
     Реестр и раскладка → .BetterTools/<storageId> → индекс восстановления в профиле
 
-The reader owns .BetterTools. The initial directory stores workspace.json (projects and application bindings), tabs.json, layout.json and breakpoints.json there under a private workspace ID. Directly opening a dump uses that dump for both roles. Separate workspaces attaching the same dump keep independent settings even if a linked source goes offline.
+The reader owns .BetterTools. The initial directory stores workspace.json (projects and application bindings), tabs.json, session.json, layout.json and breakpoints.json there under a private workspace ID. Directly opening a dump uses that dump for both roles. Separate workspaces attaching the same dump keep independent settings even if a linked source goes offline.
 
     open → .BetterTools/workspace-id.json → recover existing local registry → refresh profile index → local reader
     confirmed edit → atomic local JSON replacement → refresh profile recovery index → publish revision
@@ -741,7 +741,7 @@ unknown field, invalid input and both 2.20 and 2.21 exports.
 
 ## Top document tabs
 
-The renderer owns the ordered tabs. A managed form and its module are always one visible tab. Pin/unpin moves the owner to or from the pinned prefix without changing the active document. Dragging reorders peers. The local service stores only pinned document locators in tabs.json under the workspace storage directory. No document contents or unsaved edits enter this list. Restore existing pins before the default sample, skipping missing nodes.
+The renderer owns the ordered tabs. A managed form and its module are always one visible tab. Pin/unpin moves the owner to or from the pinned prefix without changing the active document. Dragging reorders peers. The local service keeps tabs.json limited to pinned locators for older versions. The adjacent session.json stores the active index and up to 512 ordered tabs with their path, mode, title, kind, optional module and pin flag. No draft text is saved. Restore the active view first and load other branches and files on demand. Skip missing files and damaged entries, selecting the nearest surviving tab. Fall back to tabs.json if the session is missing or unreadable.
 
 ObjectModule.bsl and ManagerModule.bsl share the metadata object's top tab. Show the
 supported module pages after Основные and Данные, even for omitted empty files.
@@ -757,7 +757,7 @@ module pages and the containing tab. Close, reopen, pin and cycle by owner.
     → load shared drafts on demand → render only the active view
     button / right click / shortcut → target visible owners → guard all their drafts
     → cancel without mutation or close once → nearest remaining view or empty editor
-    → persist changed pins in order and retain a bounded list of closed locators in memory
+    → coalesce session changes and flush pending writes on exit and retain a bounded list of closed locators in memory
 
 Group commands skip pins. Direct close may close a pinned tab. Cancel a group close with unsaved edits and verify no tabs disappear. Retain the active view when possible. Reopen a closed tab from disk with Ctrl+Shift+T. Verify middle click, Ctrl+W, Ctrl+Tab, saved-only close, left/right/others, overflow list and restoring pins on another launch. Do not apply top tab shortcuts over modal dialogs.
 
@@ -806,7 +806,7 @@ Desktop Electron main owns the reader and all native BSL processes for its windo
 
 Одна установка на профиль Better Tools для всех рабочих областей, версий IDE с тем же выпуском анализатора и напрямую открытых проектов (#86). Reader выбирает поставку. В Electron на Windows сохраняется приоритет локального better-tools-bsl.node из прежнего каталога разработчика. Явная переменная ONEC_BSL_ANALYZER задаёт отдельную сборку приложения. ONEC_NO_LSP запрещает запуск и загрузку. При явном отключении не добавлять в журнал предупреждение об отсутствии анализатора. При смене или остановке процесса stdio закрывать оба канала, в том числе после аварийного завершения. Закрытие окна Electron завершает все каналы штатно. В журнал попадает только неожиданная остановка анализатора при работающем хосте. Штатная поставка хранится через storage.py в tools/bsl-analyzer/upstream/v<версия>/<система-архитектура>/ внутри каталога профиля one-c. Имена, размеры и SHA-256 зафиксированы в IDE. Манифест из проекта не исполняется. Если общего файла нет, reader ищет прежнюю установку в текущей и известных профилю рабочих областях. Проверенную копию публикует без сети, изменения оригинала и перезаписи существующего файла. Скачанный файл тоже публикуется копией: в Windows жёсткая ссылка сохранила бы права папки рабочей области.
 
-Стартер (#76) ставит тот же файл в то же место. Собранный стартер делает это сам (`starter/native/src/analyzer.rs`), при запуске из исходников `starter/workspace.py analyzer ROOT [--install]` вызывает AnalyzerInstall. Версию, размеры и SHA-256 оба берут из `bsl_analyzer.json`. Рабочая область определяет только временный каталог и приоритет поиска прежней установки. Запрос состояния ничего не пишет, не обращается к сети и сверяет только размер общего файла. При его отсутствии проверяет SHA-256 прежней копии. Установка и IDE всегда проверяют SHA-256 перед использованием. Ход установки выводится строками JSON из журнала установки, последняя строка содержит результат. В архиве стартера нет файлов Python.
+Стартер (#76) ставит тот же файл в то же место через `starter/native/src/analyzer.rs`, в том числе при запуске из исходников. Отдельная команда `starter/workspace.py analyzer ROOT [--install]` вызывает `AnalyzerInstall`. Версию, размеры и SHA-256 оба берут из `bsl_analyzer.json`. Рабочая область определяет только временный каталог и приоритет поиска прежней установки. Запрос состояния ничего не пишет, не обращается к сети и сверяет только размер общего файла. При его отсутствии проверяет SHA-256 прежней копии. Установка и IDE всегда проверяют SHA-256 перед использованием. Команда выводит ход установки строками JSON, последняя строка содержит результат. В архиве стартера нет файлов Python.
 
 Исправления диагностик и дополнения BetterTools используют общий слой над LSP для обеих поставок. Правила BetterTools поставляются с IDE. Текстовые параметры проекта остаются в .BetterTools, производные индексы принадлежат проекту внутри каталога профиля one-c. Для будущей модификации Rust зарезервирован соседний путь tools/bsl-analyzer/better-tools/v<версия upstream>/<версия сборки BetterTools>/<система-архитектура>/ со своими контрольными суммами. Наличие файла в этом каталоге само по себе не разрешает его запуск. Обновление upstream не может подменять модуль, собственные правила, настройки bsl-analyzer.toml или рабочие данные проектов.
 

@@ -226,6 +226,8 @@ def browser_check(root):
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('request',lambda r:calls.append(r.post_data_json) if r.url.endswith('/api/bsl') else None)
             page.goto(url)
+            from clean_dump import open_module
+            open_module(page, initial + mod)
             page.wait_for_selector("#editor .view-line")
             page.wait_for_function('active?.ready && active.mode==="bsl"')
             assert page.evaluate('editor.getOption(monaco.editor.EditorOption.readOnly)')

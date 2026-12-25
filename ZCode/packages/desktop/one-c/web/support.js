@@ -459,13 +459,11 @@ window.supportEditor = (() => {
     const {views,backup,message}=snapshot;
     let current;
     for (const v of views) {
-      const node=await resolveFileNode(v.path);
-      if (!node) continue;
-      if (["form","object"].includes(v.mode) && node.kind!=="Configuration") await expand(node);
-      const t=getDraft(node,v.mode);
+      const t=await tabBar.resolve(v);
       if (!t) continue;
       t.ref=v.ref;
-      t.pinned=v.pinned;
+      if (v.module) ownerTab(t).lastView=t;
+      if (v.pinned) ownerTab(t).pinned=true;
       if (v.active) current=t;
     }
     if (!tabs.length) {
@@ -473,7 +471,10 @@ window.supportEditor = (() => {
       return false;
     }
     if (!active) await activate(current || tabs[0],true);
-    else drawTabs();
+    else {
+      drawTabs();
+      tabBar.persist();
+    }
     if (message || backup) status(message || "Правила сохранены · Резервная копия "+backup);
     return true;
   }

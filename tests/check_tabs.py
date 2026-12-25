@@ -4,7 +4,7 @@ import os, re, subprocess, sys, tempfile
 sys.path.insert(0, '.tools')
 from playwright.sync_api import sync_playwright, expect
 
-from check_forms import project
+from check_forms import open_document, project
 reader = Path('ZCode/packages/desktop/one-c/app.py')
 
 def inspect(page, url):
@@ -12,7 +12,7 @@ def inspect(page, url):
     page.on('pageerror',lambda exc: errors.append(str(exc)))
     page.set_default_timeout(18000)
     page.goto(url)
-    page.wait_for_selector('.view-line')
+    open_document(page, data)
     tabs=page.locator('#tabs .tab')
     active=page.locator('#tabs .tab.active')
     doc=data['doc']
@@ -112,14 +112,16 @@ def inspect(page, url):
     tabs.nth(1).click(button='middle')
     expect(tabs).to_have_count(1)
     page.reload()
-    expect(selected).to_have_text('Основные')
+    expect(selected).to_have_text('Модуль менеджера')
     expect(tabs).to_have_count(1)
     expect(active).to_have_text(doc)
-    with page.expect_response(lambda r:r.url.endswith('/api/pins') and r.request.method=='POST'):
+    with page.expect_response(lambda r:r.url.endswith('/api/session') and r.request.method=='POST'):
         tabs.first.locator('.tabPin').click()
     expect(page.locator('.tab.pinned')).to_have_count(0)
     page.reload()
-    page.wait_for_selector('.view-line')
+    expect(selected).to_have_text('Модуль менеджера')
+    expect(tabs).to_have_count(1)
+    open_document(page, data)
     expect(tabs).to_have_count(2)
     menu(1,'left')
     expect(tabs).to_have_count(1)
@@ -128,7 +130,7 @@ def inspect(page, url):
     page.click('#tabActions')
     page.click('#tabMenu [data-command="restore"]')
     expect(active).to_contain_text(data['form'])
-    with page.expect_response(lambda r:r.url.endswith('/api/pins') and r.request.method=='POST'):
+    with page.expect_response(lambda r:r.url.endswith('/api/session') and r.request.method=='POST'):
         page.click('#tabActions')
         page.click('#tabMenu [data-command="pin"]')
     page.reload()

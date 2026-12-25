@@ -184,10 +184,10 @@ def tab_areas(browser, root, profile):
 
 
 def document_panels(browser, root, profile):
-    from check_forms import project
+    from check_forms import open_document, project
     data = project(root)
     with session(browser, root, profile) as p:
-        p.wait_for_selector("#editor .view-line")
+        open_document(p, data)
         p.click("#inspector .panelHandle")
         with commit(p):
             p.locator("#panelMenu").get_by_text("Слева", exact=True).click()
@@ -219,7 +219,7 @@ def document_panels(browser, root, profile):
         expect(p.locator("#standardTree")).to_be_visible()
         expect(p.locator("#save")).to_be_disabled()
     with session(browser, root, profile) as p:
-        p.wait_for_selector("#editor .view-line")
+        open_document(p, data)
         assert box(p, "#inspector")["x"] == 0
         p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
         p.wait_for_selector("#preview .field")

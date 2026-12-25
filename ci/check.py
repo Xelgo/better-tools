@@ -35,15 +35,11 @@ def main():
         # The oldest Python that users may have. The tests run on a newer one.
         "--target-version",
         "py311",
-        "--extension",
-        "pyw:python",
         IDE,
         "ci",
         "ide-core",
         "packaging",
         "tests",
-        "starter/launcher.pyw",
-        "starter/packages.py",
         "starter/workspace.py",
     )
     scripts = [
@@ -51,7 +47,7 @@ def main():
         *IDE.glob("*.cjs"),
         *(IDE / "web").glob("*.js"),
         *Path("starter").glob("*.js"),
-        *Path("starter").glob("*.cjs"),
+        Path("starter/native/legacy.cjs"),
         *Path("tests").glob("check*.cjs"),
     ]
     with ThreadPoolExecutor(max_workers=4) as pool:

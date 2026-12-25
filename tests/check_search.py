@@ -28,9 +28,11 @@ def exercise(page, url):
         }
       };
     }""")
-    # Use the startup document for this scenario without opening or overwriting the user's pinned tabs.
-    page.route("**/api/pins*", lambda route: route.fulfill(json=[]))
+    # Leave the real session untouched.
+    page.route("**/api/session*", lambda route: route.fulfill(json={"pins": []}))
     page.goto(url)
+    from clean_dump import open_module
+    open_module(page)
     page.wait_for_selector('.monaco-editor .view-line')
     tree = page.locator('#tree')
     field = page.locator('#filter')

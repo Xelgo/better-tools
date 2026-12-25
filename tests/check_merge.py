@@ -382,6 +382,7 @@ def exercise(base):
             page.click("#moduleOK")
             expect(row).to_contain_text("Удалить")
             page.click("#mergeCancel")
+            page.click("dialog.question .yes")
             assert (root / module).read_bytes() == full.encode()
             (other / module).write_bytes(incoming.encode())
             rules.write_bytes(closed_delivery())

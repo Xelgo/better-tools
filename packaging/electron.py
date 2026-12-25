@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 import macos
-from packages import SYSTEM, TARGET, executable, extract, product
+from distribution import SYSTEM, TARGET, executable, extract, product
 
 VERSION = "44.7.0"
 # From SHASUMS256.txt of the release. Update together with VERSION and ZCode/packages/desktop/package.json.

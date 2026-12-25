@@ -17,7 +17,6 @@ use std::{
 #[cfg(not(windows))]
 use std::{fs::File, time::Duration};
 
-const VERSION: &str = env!("BT_VERSION");
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
@@ -158,6 +157,8 @@ fn failure(errors: &str, status: &str, helper: &Path) -> Stopped {
 pub struct App {
     cat: Catalog,
     apps: Value,
+    /// Only a starter built for distribution can update itself.
+    release: Option<&'static str>,
     source: String,
     releases: Vec<Value>,
     /// The first content of the window when the starter was opened with a path.
@@ -172,6 +173,7 @@ impl App {
         Ok(Self {
             apps: apps::list(&home)?,
             cat: Catalog::load(home)?,
+            release: option_env!("BT_VERSION"),
             source: String::new(),
             releases: vec![],
             first: Value::Null,
@@ -181,11 +183,18 @@ impl App {
         })
     }
     pub fn update(&self) -> Option<&str> {
-        if parse(text(&self.apps["update"])) > parse(VERSION) {
+        if parse(text(&self.apps["update"])) > parse(self.release?) {
             self.apps["starterPath"].as_str()
         } else {
             None
         }
+    }
+    fn offers(&self, package: &Value) -> bool {
+        package["kind"] == "ide"
+            || self.release.is_some_and(|version| {
+                let installed = parse(text(&self.apps["update"]));
+                parse(text(&package["version"])) > parse(version).max(installed)
+            })
     }
     fn copy(&mut self, text: String) -> Result<Value> {
         let mut clipboard = arboard::Clipboard::new()?;
@@ -218,7 +227,8 @@ impl App {
             }
         }
         let update = self.update().map(|_| &self.apps["update"]);
-        json!({"packaged":true,"starterVersion":VERSION,"directory":self.apps["directory"],
+        json!({"packaged":true,"starterVersion":self.release.unwrap_or(env!("CARGO_PKG_VERSION")),
+            "directory":self.apps["directory"],
             "source":self.source,"versions":versions,"resolved":resolved,"paths":paths,
             "releases":self.releases,"update":update})
     }
@@ -347,11 +357,7 @@ impl App {
                     .as_array()
                     .context("Некорректный каталог")?
                     .iter()
-                    .filter(|r| {
-                        let v = parse(text(&r["version"]));
-                        r["kind"] == "ide"
-                            || v > parse(VERSION).max(parse(text(&self.apps["update"])))
-                    })
+                    .filter(|r| self.offers(r))
                     .cloned()
                     .collect();
                 self.releases
@@ -524,10 +530,32 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn only_released_starters_update_themselves() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = App::new(folder.path().into()).unwrap();
+        app.apps["update"] = json!("1.2.0");
+        app.apps["starterPath"] = json!("starter");
+        let next = json!({"kind":"starter","version":"1.3.0"});
+        assert_eq!(app.release, option_env!("BT_VERSION"));
+        app.release = None;
+        assert!(app.update().is_none());
+        assert!(app.info()["update"].is_null());
+        assert!(!app.offers(&next));
+        assert!(app.offers(&json!({"kind":"ide","version":"1.0.0"})));
+        app.release = Some("1.1.1");
+        assert_eq!(app.update(), Some("starter"));
+        assert_eq!(app.info()["update"], "1.2.0");
+        assert!(app.offers(&next));
+        assert!(!app.offers(&json!({"kind":"starter","version":"1.2.0"})));
+    }
+    #[test]
     fn fallback() {
         let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
         for (requested, want) in [
             ("1.2.0", "1.2.0"),
+            ("1.2.1", "1.10.0"),
+            ("1.9.0", "1.10.0"),
+            ("2.0.1", "2.0.0"),
             ("1.3.0", "1.10.0"),
             ("3.0.0", "2.0.0"),
             ("", "2.0.0"),
@@ -535,6 +563,9 @@ mod tests {
             assert_eq!(choose(requested, &vs), Some(want));
         }
         assert_eq!(choose("1.2.0", &[]), None);
+        assert_eq!(choose("2.0.1", &[]), None);
+        assert!(parse("../1.2.3").is_none());
+        assert!(parse("1.01.1").is_none());
         assert!(parse("01.2.3").is_none());
     }
     #[test]

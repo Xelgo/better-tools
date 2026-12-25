@@ -183,6 +183,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn first_list_uses_saved_workspaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(temp.path()).unwrap();
+        let saved = home.join("workspaces");
+        fs::create_dir(&saved).unwrap();
+        let area = home.join("Область");
+        let project = home.join("Выгрузка");
+        let projects = json!([{"path":project}]);
+        let old = json!({"projects":projects});
+        let current = json!({"workspacePath":area,"projects":projects});
+        fs::write(saved.join("old.json"), old.to_string()).unwrap();
+        fs::write(saved.join("current.json"), current.to_string()).unwrap();
+        let cat = Catalog::load(home.clone()).unwrap();
+        assert_eq!(cat.entries.len(), 2);
+        for root in [&area, &project] {
+            assert_eq!(cat.entries[cat.index(root).unwrap()], entry(root, ""));
+        }
+        fs::write(home.join("launcher.json"), "[]").unwrap();
+        assert!(Catalog::load(home).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn deleting_a_workspace_leaves_the_link_target_intact() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(temp.path()).unwrap();
+        let area = home.join("Область");
+        let project = home.join("Выгрузка");
+        fs::create_dir(&area).unwrap();
+        fs::create_dir(&project).unwrap();
+        let file = project.join("Configuration.xml");
+        fs::write(&file, "source").unwrap();
+        link(&area.join("linked"), &project);
+        delete(&area, "key", &home, &Value::Null).unwrap();
+        assert!(!area.exists());
+        assert_eq!(fs::read_to_string(file).unwrap(), "source");
+    }
+
     /// Only this test names folders outside its own one, so it must not call `delete`.
     #[test]
     fn folders_that_stay() {

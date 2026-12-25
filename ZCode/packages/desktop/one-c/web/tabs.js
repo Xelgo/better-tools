@@ -30,49 +30,108 @@ window.createTabBar = function createTabBar(closeOwners) {
     ) event.preventDefault();
   });
   const buttonAt = (t) => [...strip.querySelectorAll(".tab")].find((b) => b.doc === t);
-  let savingPins = Promise.resolve();
+  let timer, writing, selection, stamp = 0;
   let drag = null;
   let lastFocus;
-  function persist() {
-    const pins = documents()
-      .filter((t) => t.pinned)
-      .map((t) => ({ path: t.n.path, mode: t.mode }));
-    // Keep updates ordered when several tabs are pinned in quick succession.
-    savingPins = savingPins
-      .then(async () => {
-        const r = await fetch("/api/pins", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
-          body: JSON.stringify({ pins }),
-          keepalive: true,
-        });
-        // 读完响应，释放与面板保存共享的 keepalive 配额。
-        await r.text();
-        if (!r.ok) throw Error();
-      })
-      .catch(() => status("Не удалось сохранить закреплённые вкладки в .BetterTools", true));
+  function persist(target = current() || selection) {
+    selection = target;
+    clearTimeout(timer);
+    timer = setTimeout(() => flush(), 120);
+  }
+  async function flush(leaving = false) {
+    if (writing && !leaving) await writing;
+    if (!timer) return writing;
+    clearTimeout(timer);
+    timer = null;
+    const docs = documents();
+    const records = docs.map(t => ({
+      path: t.n.path, mode: t.mode, title: t.title, kind: t.n.kind,
+      pinned: t.pinned || undefined,
+      module: t.n.deferred?.module || (t.lastView && t.lastView !== t ? t.lastView.path : undefined),
+    }));
+    stamp = Math.max(stamp + 1, Date.now());
+    const body = JSON.stringify({ tabs: records, active: docs.indexOf(selection), stamp });
+    const sent = fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
+      body,
+      keepalive: new Blob([body]).size < 32768,
+    }).then(async r => {
+      await r.text();
+      if (!r.ok) throw Error();
+    }).catch(() => status("Не удалось сохранить вкладки", true));
+    writing = sent;
+    await sent;
+    if (writing !== sent) return writing;
+    writing = null;
+    if (timer) await flush();
+  }
+  window.addEventListener("beforeunload", () => void flush(true));
+  window.addEventListener("pagehide", () => void flush(true));
+  window.flushTabs = () => flush();
+
+  async function restoreSession(session) {
+    let target, distance = Infinity;
+    session.tabs?.forEach((record, index) => {
+      if (!record) return;
+      const { path, mode, kind, pinned } = record;
+      const project = projects.forPath(path);
+      if (!project?.cfg) return;
+      // Keep only the label and locator until the user asks for the metadata branch.
+      const t = getDraft({ path, kind, workspaceId: project.workspaceId, deferred: record }, mode);
+      if (!t) return;
+      t.pinned = !session.pins && pinned;
+      const delta = Math.abs(index - session.active);
+      if (delta < distance) {
+        target = t;
+        distance = delta;
+      }
+    });
+    if (session.pins) await restorePins(session.pins);
+    target ??= documents()[0];
+    if (!target) return false;
+    draw();
+    if (!active) {
+      selection = target;
+      await activate(target.lastView || target, true, true);
+    }
+    return true;
+  }
+  async function resolve({ path, module, mode }, stale) {
+    const n = await resolveFileNode(path);
+    if (!n) return;
+    if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await expand(n);
+    // Two clicks can share the same branch request. Only the last may bind the tab.
+    if (stale?.()) return;
+    if (mode === "form" && !n.children?.some(c => c.kind === "xml")) return;
+    if (module) {
+      const code = n.children?.find(c => c.kind === "bsl" && c.path === module);
+      if (code && (isObjectModule(code) || isForm(n))) return getDraft(code, "bsl");
+    }
+    return getDraft(n, mode);
+  }
+  function discard(t) {
+    const docs = documents(), i = docs.indexOf(t);
+    if (i < 0) return;
+    const next = docs[i + 1] || docs[i - 1];
+    closeOwners([t], next);
   }
   async function restorePins(pins) {
-    for (const { path, mode } of pins) {
+    let index = 0;
+    for (const pin of pins) {
       try {
-        const n = await resolveFileNode(path);
-        if (!n) continue;
-        if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await expand(n);
-        if (mode === "form" && !n.children?.some((c) => c.kind === "xml")) continue;
-        const draft = getDraft(n, mode);
+        const draft = tabs.find(t => t.key === pin.mode + ":" + pin.path) || await resolve(pin);
         if (draft) {
           const owner = ownerTab(draft);
-          if (!owner.pinned && draft.objectTab) owner.lastView = draft;
+          if (owner.pinned) continue;
+          if (draft.objectTab) owner.lastView = draft;
           owner.pinned = true;
+          move(owner, index++);
         }
-      } catch {
-        /* A file or its parent may have vanished since the previous export. */
+      } catch (e) {
+        if (e.status !== 404) status(e.message, true);
       }
     }
-    if (!documents().length) return false;
-    if (!active) await switchTo(documents()[0], true);
-    else draw();
-    return true;
   }
   function dismiss(restoreFocus = false) {
     menu.hidden = list.hidden = true;
@@ -198,7 +257,6 @@ window.createTabBar = function createTabBar(closeOwners) {
     }
     if (recent.length > 30) recent.splice(0, recent.length - 30);
     closeOwners(group, next);
-    if (group.some((t) => t.pinned)) persist();
   }
   function restore() {
     const prev = recent.pop();
@@ -213,15 +271,14 @@ window.createTabBar = function createTabBar(closeOwners) {
     const t = ownerTab(view);
     t.pinned = prev.pinned;
     move(t, prev.idx);
-    if (t.pinned) persist();
     void openView(view);
   }
   /** The cursor returns to its place in the text. Cards and forms have no text and leave the focus as it is. */
   async function openView(view, keepFocus = false) {
     const opening = activate(view, true),
       focused = document.activeElement;
-    await opening;
-    if (keepFocus || active !== view || !view.ready || !view.model) return;
+    view = await opening;
+    if (!view || keepFocus || active !== view || !view.ready || !view.model) return;
     // While the module was read the user may have gone on to another field. The strip is drawn again meanwhile.
     const now = document.activeElement;
     if (now === focused || now === document.body || now.closest(".tab")) editor.focus();
@@ -260,7 +317,9 @@ window.createTabBar = function createTabBar(closeOwners) {
       add("pin", t.pinned ? "Открепить" : "Закрепить", t.pinned ? "pin-off" : "pin", () =>
         pinTab(t),
       );
-      add("locate", "Показать в дереве", "locate-fixed", () => locate(t.n), t.n === configuration);
+      add("locate", "Показать в дереве", "locate-fixed", async () => {
+        locate(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
+      }, t.n === configuration);
       menu.append(document.createElement("hr"));
       add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), "Ctrl+W");
       function group(id, name, glyph, targets) {
@@ -417,7 +476,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         .filter((t) => t !== drag)
         .indexOf(el.doc);
       move(drag, idx + Number(el.dataset.edge === "right"));
-      if (drag.pinned) persist();
+      persist();
       draw();
     }
     clearDrop();
@@ -497,9 +556,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     const group = documents().filter((t) => t.n.workspaceId === id);
     if (group.length) {
       // 原地重读期间保留固定标签，不要把暂时关闭的状态写回工作区。
-      closeOwners(group, reopening ? null : documents().find((t) => t.n.workspaceId !== id));
-      if (!reopening) persist();
+      closeOwners(group, reopening ? null : documents().find((t) => t.n.workspaceId !== id), reopening);
     } else draw();
   }
-  return { draw, dismiss, restorePins, forgetProject };
+  return { draw, dismiss, persist, restoreSession, resolve, discard, forgetProject };
 };
