@@ -774,7 +774,7 @@ def check_bound_sections(browser, root):
           return box.scrollLeft > 0 && Math.abs(before - strip.getBoundingClientRect().right) < 1;
         }""")
         heights = boxes.evaluate_all("els=>els.map(e=>e.offsetHeight)")
-        row_height = boxes.first.locator("th").first.evaluate("e=>e.offsetHeight")
+        row_height = boxes.first.locator("tbody td").first.evaluate("e=>e.offsetHeight")
         assert heights[1] - heights[0] == 2 * row_height, heights
         tabs = paper.locator(".pagebar button")
         tabs.last.click()

@@ -1,39 +1,3 @@
-// 1C 的格式化字符串用 </> 逐层结束样式，不是 HTML。预览链接只参与控件选择。
-function renderFormattedTitle(caption, text, cssColor) {
-  caption.classList.add("formattedTitle");
-  let parent = caption;
-  let start = 0;
-  const tags =
-    /<(\/|b|i|u|font|fontsize|color|bgcolor|link|fontstyle|colorstyle|bgcolorstyle)(?:\s([^<>]*))?>/gi;
-  for (const match of text.matchAll(tags)) {
-    const tag = match[1].toLowerCase();
-    const value = match[2]?.trim() || "";
-    if (match.index > start) parent.append(text.slice(start, match.index));
-    start = match.index + match[0].length;
-    if (tag === "/") {
-      if (parent !== caption) parent = parent.parentElement;
-      continue;
-    }
-    // 命名样式引用也占一层，未解析时继承外层样式，避免 </> 提前关闭链接。
-    const span = document.createElement("span");
-    if (tag === "link") {
-      span.className = "form-link";
-      span.title = value;
-    } else if (tag === "font") span.style.fontFamily = value;
-    else if (tag === "fontsize" && Number(value) > 0) span.style.fontSize = Number(value) + "pt";
-    else if (tag === "color" || tag === "colorstyle")
-      span.style.color = cssColor(value) || (tag === "color" ? value : "");
-    else if (tag === "bgcolor" || tag === "bgcolorstyle")
-      span.style.backgroundColor = cssColor(value) || (tag === "bgcolor" ? value : "");
-    else if (tag === "b") span.style.fontWeight = "bold";
-    else if (tag === "i") span.style.fontStyle = "italic";
-    else if (tag === "u") span.style.textDecoration = "underline";
-    parent.append(span);
-    parent = span;
-  }
-  if (start < text.length) parent.append(text.slice(start));
-}
-
 window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   state.pages ??= {};
   state.openMenus ??= {};
@@ -98,6 +62,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   }
   for (const [key, synonym] of Object.entries(root.columnTitles || {}))
     attributes.set(key, { synonym });
+  for (const [key, type] of Object.entries(root.columnTypes || {}))
+    attributes.set(key, { ...attributes.get(key), ...type });
   state.sections ??= {};
   for (const field of fields) attributes.set(field.name, field);
   const documentForm = main?.dataType?.startsWith("ДокументОбъект.");
@@ -462,6 +428,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   const pendingPages = [];
   function fitPages() {
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
+    formSizing.equalButtons(pane);
     formSizing.fitRows(pane);
     formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
@@ -530,7 +497,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     return el;
   }
 
-  const { table, inputField, calendar } = window.formPreviewFields({
+  const { table, inputField, calendar, renderFormattedTitle } = window.formPreviewFields({
     root, main, attributes, documentForm, catalogForm, controls,
     make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
     textWidth: text => Math.ceil(measure.measureText(text).width),
@@ -585,6 +552,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     let result = content;
     if (heading) {
       result = make("framed");
+      if (["NormalSeparation", "StrongSeparation"].includes(x.Representation)) result.classList.add("separated");
       if (x.Representation === "None") result.classList.add("plainGroup");
       const label = make("legend", x.title);
       if (collapsible) {
@@ -595,6 +563,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
         result.expandSection = (open) => {
           state.sections[x.ref] = open;
           content.hidden = !open;
+          if (open && content.isConnected) formSizing.equalButtons(content);
           toggle.setAttribute("aria-expanded", String(open));
         };
         toggle.onclick = () => result.expandSection(content.hidden);
@@ -690,7 +659,6 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       paintColors(el, x);
       if (x.picture || (kind === "PictureDecoration" && state.newPictures?.has(x.name))) el.append(picture(x, "image"));
       if (Number(x.Width)) el.style.width = Number(x.Width) * 10 + "px";
-      if (Number(x.Height)) el.style.height = Number(x.Height) * 25 + "px";
       if (x.NonselectedPictureText) el.classList.add("photo");
     } else if (kind === "CheckBoxField") {
       el = make(

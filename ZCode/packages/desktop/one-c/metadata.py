@@ -972,6 +972,7 @@ class Dump:
         lengths = {}
         list_sources = {}
         column_widths = {}
+        column_types = {}
         column_titles = {}
         bindings = {path.text for path in root.iter('DataPath')}
 
@@ -980,14 +981,18 @@ class Dump:
                 defined[type_name] = reader.preview_properties(type_name.split('.', 1)[1], 'DefinedType')
             return defined[type_name]
 
-        def numeric_column(key, props):
+        def column_type(key, props):
             # 表单值表的列直接声明类型，动态列表的列从主表取得类型，两者共用数字精度规则。
             seen = set()
             while props is not None:
+                if type_summary(props) == TYPE_NAMES['Date']:
+                    column_types[key] = dict(dataType=TYPE_NAMES['Date'])
+                    return
                 number = props.find('Type/NumberQualifiers')
                 if number is not None:
                     digits = number.findtext('Digits', '')
                     if digits.isdecimal() and len(digits) <= 2 and int(digits):
+                        column_types[key] = dict(digits=int(digits))
                         column_widths[key] = (int(digits) + (number.findtext('FractionDigits', '0') != '0')
                                               + (number.findtext('AllowedSign') != 'Nonnegative'))
                     return
@@ -1012,7 +1017,7 @@ class Dump:
                     if key not in bindings:
                         continue
                     column_titles[key] = localized(props, 'Synonym')
-                    numeric_column(key, props)
+                    column_type(key, props)
             for field in settings.findall('Field'):
                 title = localized(field, 'title')
                 path = field.findtext('dataPath') or field.findtext('field')
@@ -1025,7 +1030,7 @@ class Dump:
             for column in attr.findall('Columns/Column'):
                 key = attr.get('name', '') + '.' + column.get('name', '')
                 if key in bindings:
-                    numeric_column(key, column)
+                    column_type(key, column)
 
         def base_types(type_name):
             result, seen, pending = set(), set(), [type_name]
@@ -1154,6 +1159,7 @@ class Dump:
             layout["previewAttributes"] = extension_forms.preview_attributes(attributes)
         layout['listSources'] = list_sources
         layout['columnWidths'] = column_widths
+        layout['columnTypes'] = column_types
         main_type = main_name = ''
         for attr in root.findall("Attributes/Attribute"):
             if attr.findtext("MainAttribute")=="true":
@@ -1224,7 +1230,7 @@ class Dump:
                             for column in section.findall('ChildObjects/Attribute/Properties'):
                                 key = prefix + column.findtext('Name', '')
                                 if key in bindings:
-                                    numeric_column(key, column)
+                                    column_type(key, column)
                     if reader is not self:
                         layout["posting"] = props.findtext("Posting") == "Allow"
                         layout["defaultObjectForm"] = props.findtext("DefaultObjectForm") == (

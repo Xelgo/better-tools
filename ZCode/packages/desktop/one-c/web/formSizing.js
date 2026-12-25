@@ -1,5 +1,13 @@
 // The preview uses character widths and row heights, not CSS pixels from the XML.
 window.formSizing = (() => {
+  const taxi = {
+    unit: 10, horizontalGap: 10, verticalGap: 9,
+    label: 18, picture: 24, doubleButton: 41,
+    multilineRow: 30, multilineOffset: -5,
+    tableRow: 29, header: 31, extraHeader: 18, footer: 31,
+    tableFrame: 5, formRow: 31, formOffset: -3,
+    columnPadding: 17, typedPadding: 39, checkPadding: 16,
+  };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
     return Math.max(positive(min), Math.min(positive(value), positive(max) || Infinity));
@@ -7,9 +15,9 @@ window.formSizing = (() => {
   function spacing(el, x) {
     const factors = { None: 0, Half: 0.5, Single: 1, OneAndHalf: 1.5, Double: 2 };
     if (Object.hasOwn(factors, x.HorizontalSpacing))
-      el.style.columnGap = Math.round(10 * factors[x.HorizontalSpacing]) + "px";
+      el.style.columnGap = Math.round(taxi.horizontalGap * factors[x.HorizontalSpacing]) + "px";
     if (Object.hasOwn(factors, x.VerticalSpacing)) {
-      const gap = Math.round(9 * factors[x.VerticalSpacing]);
+      const gap = Math.round(taxi.verticalGap * factors[x.VerticalSpacing]);
       el.style.rowGap = gap + "px";
       if (el.classList.contains("paper")) el.style.setProperty("--body-gap", gap + "px");
     }
@@ -23,9 +31,12 @@ window.formSizing = (() => {
     const horizontal = x.HorizontalStretch === "true";
     const height = positive(x.Height);
     const cmd = el.classList.contains("cmd");
-    const offset = cmd ? 12 : 0;
+    const button = el.classList.contains("usualButton");
+    if (button && !width && !height && !horizontal && x.VerticalStretch !== "true")
+      el.classList.add("equalButton");
+    const offset = cmd && !button ? 12 : 0;
     if (width || min || max || (horizontal && (cmd || x.kind === "LabelDecoration"))) {
-      const pixels = (units) => units * 10 + offset + "px";
+      const pixels = (units) => units * taxi.unit + offset + "px";
       if (min) el.style.minWidth = pixels(min);
       if (max) el.style.maxWidth = pixels(max);
       else if (width || min || horizontal) el.style.maxWidth = "none";
@@ -39,14 +50,38 @@ window.formSizing = (() => {
     }
     if (x.kind === "Table") return;
     const maxHeight = positive(x.MaxHeight);
-    const rowHeight = el.classList.contains("usualButton") && positive(x.font?.height)
-      ? Math.round(26 * x.font.height / 9) : 26;
+    function heightPixels(rows) {
+      if (x.kind === "LabelDecoration") return rows * taxi.label;
+      if (x.kind?.includes("Picture")) return rows * taxi.picture;
+      if (button && !positive(x.font?.height) && rows === 2) return taxi.doubleButton;
+      const row = button && positive(x.font?.height) ? Math.round(26 * x.font.height / 9) : 26;
+      return rows * row;
+    }
     if (height || maxHeight) {
-      if (height) el.style.height = constrain(height, 0, maxHeight) * rowHeight + "px";
-      if (maxHeight) el.style.maxHeight = maxHeight * rowHeight + "px";
+      if (height) el.style.height = heightPixels(constrain(height, 0, maxHeight)) + "px";
+      if (maxHeight) el.style.maxHeight = heightPixels(maxHeight) + "px";
       if (height) el.style.flexShrink = "0";
     }
     if (x.VerticalStretch === "true") el.classList.add("growDown");
+  }
+  function equalButtons(pane) {
+    // Measure before wrapping the rows. Hidden sections are measured when opened.
+    const groups = new Map();
+    for (const button of pane.querySelectorAll(".equalButton")) {
+      if (button.closest(".commandbar,.preview-menu")) continue;
+      button.style.width = "";
+      const parent = button.parentElement;
+      if (!groups.has(parent)) groups.set(parent, []);
+      groups.get(parent).push(button);
+    }
+    const widths = [];
+    for (const buttons of groups.values()) {
+      if (buttons.length < 2) continue;
+      const width = Math.max(...buttons.map(b => b.scrollWidth + b.offsetWidth - b.clientWidth));
+      if (width) widths.push({ buttons, width });
+    }
+    for (const { buttons, width } of widths)
+      for (const button of buttons) button.style.width = width + "px";
   }
   function captionWidth(label, measure) {
     // 按显式换行分段。TitleHeight 允许自动换行时，查找能容纳完整单词的最小列宽。
@@ -346,5 +381,5 @@ window.formSizing = (() => {
       if (overflow.size) menu.prepend(...actions.filter(el => overflow.has(el)));
     }
   }
-  return { constrain, apply, spacing, alignFields, fitRows, alignRows, sizeColumns, fitCommands };
+  return { taxi, equalButtons, constrain, apply, spacing, alignFields, fitRows, alignRows, sizeColumns, fitCommands };
 })();

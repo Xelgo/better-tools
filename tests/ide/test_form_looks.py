@@ -1,8 +1,10 @@
 """Taxi at 100%. Compare body sizes and relative offsets, independent of the window and text metrics."""
 
 import json
+import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
 
@@ -183,7 +185,57 @@ MEASURE = """name => {
 }"""
 
 
+def check_styles(page, name):
+    def css(selector, prop, pseudo=None):
+        return page.locator(".paper " + selector).first.evaluate(
+            "(e,[key,pseudo]) => getComputedStyle(e,pseudo)[key]", [prop, pseudo])
+
+    if name == "Отступы":
+        assert css(".fieldLabel", "color") == "rgb(77, 77, 77)"
+        assert css(".input", "borderColor") == "rgb(160, 160, 160)"
+        assert css(".input", "borderRadius") == "3px"
+        assert css(".input", "backgroundColor") == "rgb(255, 255, 255)"
+        assert page.locator(".paper").evaluate("e => getComputedStyle(e).colorScheme") == "light"
+    elif name == "Надписи":
+        assert css(".caption", "color") == "rgb(51, 51, 51)"
+    elif name == "Флажки":
+        assert css(".switcher", "width", "::before") == "34px"
+        assert css(".switcher", "height", "::before") == "20px"
+    elif name == "Кнопки":
+        assert css(".primary", "fontSize") == "13px"
+        assert css(".primary", "borderColor") == "rgb(170, 150, 0)"
+        assert css(".usualButton", "borderTopColor") == "rgb(178, 178, 178)"
+        assert "rgb(255, 232, 60)" in css(".primary", "backgroundImage")
+        assert css(".usualButton", "paddingLeft") == "13.5px"
+    elif name == "ПоведениеГрупп":
+        assert css(".sectionToggle", "fontSize") == "16px"
+        assert css(".sectionToggle", "textDecorationLine") == "underline"
+        assert css(".sectionToggle", "content", "::before") == "none"
+    elif name == "СтраницыСверху":
+        assert css(".sheet", "borderColor") == "rgb(179, 179, 179)"
+    elif name == "ШиринаКолонок":
+        assert css("th", "borderRightColor") == "rgb(204, 204, 204)"
+        assert css("th", "backgroundColor") == "rgb(242, 242, 242)"
+
+
 class Taxi(unittest.TestCase):
+    def test_column_types(self):
+        sys.path.insert(0, str(WEB.parent))
+        from metadata import Dump
+
+        xml = b"""<Form><ChildItems><Table name="Rows"><ChildItems>
+          <InputField name="Qty"><DataPath>Rows.Qty</DataPath></InputField>
+          <InputField name="Date"><DataPath>Rows.Date</DataPath></InputField>
+        </ChildItems></Table></ChildItems><Attributes><Attribute name="Rows"><Columns>
+          <Column name="Qty"><Type><Type>xs:decimal</Type><NumberQualifiers><Digits>10</Digits>
+          <FractionDigits>2</FractionDigits></NumberQualifiers></Type></Column>
+          <Column name="Date"><Type><Type>xs:dateTime</Type><DateQualifiers>
+          <DateFractions>Date</DateFractions></DateQualifiers></Type></Column>
+        </Columns></Attribute></Attributes></Form>"""
+        with TemporaryDirectory() as root:
+            layout = Dump(Path(root)).form("Form.xml", xml)
+        self.assertEqual(layout["columnTypes"], {"Rows.Qty": {"digits": 10}, "Rows.Date": {"dataType": "Дата"}})
+
     def test_preview(self):
         errors = []
         with sync_playwright() as tools:
@@ -192,12 +244,20 @@ class Taxi(unittest.TestCase):
             preview(page)
             for name, children in forms():
                 show(page, name, children)
+                with self.subTest(form=name):
+                    check_styles(page, name)
                 actual = page.evaluate(MEASURE, name)
                 for i, (got, want) in enumerate(zip(actual, EXPECTED[name], strict=True)):
                     error = max(abs(a - b) for a, b in zip(got, want, strict=True))
                     errors.append(error)
                     if error > 1:
                         print(name, i, got, "expected", want)
+            group_buttons = group("Закрытая", button("Да"), button("Продолжить"), title="Выбор", Behavior="Collapsible")
+            show(page, "Выбор", [group_buttons])
+            page.locator(".sectionToggle").click()
+            widths = page.locator(".usualButton").evaluate_all("items => items.map(e => e.offsetWidth)")
+            self.assertEqual(widths[0], widths[1])
+            self.assertGreater(widths[0], 0)
             browser.close()
         for limit in (1, 3):
             count = sum(e <= limit for e in errors)
