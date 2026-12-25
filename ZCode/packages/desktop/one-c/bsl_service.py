@@ -2,6 +2,7 @@
 from concurrent.futures import Future
 from hashlib import sha256
 from pathlib import Path
+import filecmp
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import shutil
 import stat
 import subprocess
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
+from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
 from reader_core import core
 import threading
 import tomllib
@@ -33,7 +34,11 @@ def command(executable):
 def help_cache():
     # bslHost.ts gives the analyzer the same folder.
     temp = temp_parent()
-    return temp and temp.with_name("platform-help")
+    return temp and checked(temp.with_name("platform-help"))
+
+
+def same_volume(first, second):
+    return first.drive.lower() == second.drive.lower()
 
 
 def analyzer_environment():
@@ -67,14 +72,14 @@ def _candidates(root, locked, forms):
                     yield entry.path
 
 
-def project_files(dump, *, include_form_slots=False):
+def project_files(dump, *, include_form_slots=False, skip=()):
     support = dump.support
     if support.locked or support.error:
         return
     root = dump.source_root
     if not root.is_dir() or root.resolve() != root:
         return
-    locked = support.locked_folders(root)
+    locked = support.locked_folders(root) | set(skip)
     for candidate in _candidates(root, locked, include_form_slots and not dump.external):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
@@ -92,11 +97,11 @@ def project_files(dump, *, include_form_slots=False):
             yield rel
 
 
-def search_code(dump, query, case_sensitive, limit):
+def search_code(dump, query, case_sensitive, limit, skip=()):
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
     matches = []
-    for rel in sorted(project_files(dump)):
+    for rel in sorted(project_files(dump, skip=skip)):
         source = dump.path(rel).read_text("utf-8-sig")
         if core:
             lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
@@ -177,13 +182,18 @@ class LanguageServer:
         target.mkdir()
         descriptor = self.dump.path(self.dump.external)
         shutil.copyfile(descriptor, target / descriptor.name)
+        self.external_root = target
+        self._refresh_external()
+        return target
+
+    def _refresh_external(self):
+        """Saved modules and forms reach the copy that the analyzer reads."""
         for candidate in _candidates(self.dump.source_root, set(), True):
             rel = Path(candidate).relative_to(self.dump.root)
-            destination = target / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self.dump.path(rel.as_posix()), destination)
-        self.external_root = target
-        return target
+            source, destination = self.dump.path(rel.as_posix()), self.external_root / rel
+            if not destination.is_file() or not filecmp.cmp(source, destination):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
 
     @staticmethod
     def _configuration_snapshot(source, target):
@@ -230,11 +240,19 @@ class LanguageServer:
             if path.is_relative_to(base) or path.is_relative_to(folder)
             or any(path.is_relative_to(d.source_root) for d in self.dependencies)
         ]
-        # Without a main configuration the analyzer needs the folder itself as its root.
-        tuned = ((self.configuration or self.base_dump is not None) and not self._own_settings()
-                 and (UNRESOLVED_NAME or self.platform_version))
+        # Without a main configuration the analyzer needs the folder of an extension itself as its root.
+        # An external object then gets only the version: the names of its configuration are not visible.
+        known = self.configuration or self.base_dump is not None
+        tuned = not self._own_settings() and (
+            known and UNRESOLVED_NAME or (known or self.dump.external) and self.platform_version)
+        # The analyzer skips these folders itself only in its own root. Settings cannot exclude another volume.
+        skipped = [folder / name for name in (".git", "build", ".vscode")] if self.configuration else []
+        temp = temp_parent()
+        if temp and not same_volume(folder, temp) and any(path.exists() for path in skipped):
+            tuned = False
         if self.base_dump is None and not excluded and not tuned:
             return folder
+        alone = tuned and not known
 
         self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
         root = Path(self.analysis_dir.name).resolve()
@@ -250,17 +268,18 @@ class LanguageServer:
         if self.dump.external and self.dependencies:
             base = analysis_path(base, "base")
             excluded = []
+        elif alone:
+            excluded = []
 
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
         if tuned:
             if self.platform_version:
                 settings += f'min_platform_version = "{self.platform_version}"\n'
-            if self.base_dump is None and folder.drive.lower() == root.drive.lower():
-                # The analyzer skips these folders itself only in its own root.
-                excluded += [folder / name for name in (".git", "build", ".vscode")]
-        settings += f"[source]\nroot = {quoted(base)}\n"
-        if self.base_dump is not None:
+            if same_volume(folder, root):
+                excluded += skipped
+        settings += "[source]\n" if alone else f"[source]\nroot = {quoted(base)}\n"
+        if self.base_dump is not None or alone:
             # Never import another project's own edges. Each process receives
             # only the roots explicitly selected by its consumer.
             names = [f"dependency{i}" for i in range(len(self.dependencies))]
@@ -290,7 +309,7 @@ class LanguageServer:
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
             settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
-        if tuned:
+        if tuned and known:
             settings += f"[diagnostics.parameters]\nUnresolvedName = {str(UNRESOLVED_NAME).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
         return root
@@ -584,6 +603,8 @@ class LanguageServer:
             missing(self.dump,body['path'])
         document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
         uri = document.as_uri()
+        if self.external_root and action in ('close','checkFile'):
+            self._refresh_external()
         if action in ('diagnostic','checkFile') and not self.dump.permission(path.relative_to(self.dump.root))[0]:
             return dict(skipped=True,items=[])
         # Serialize the open/change/request/close sequence per file. A project

@@ -444,7 +444,8 @@ tool(
   ({ version }) => api("validate", "Configuration.xml", { version }),
 );
 
-const modulePath = z.string().regex(/^(?:[\p{L}\p{N}_]+\/)*[\p{L}\p{N}_]+\.bsl$/u);
+// The folder of an external object is named after its file. The reader keeps the path inside the project.
+const modulePath = z.string().regex(/^[^@\/\\:\p{Cc}][^\\:\p{Cc}]*\.bsl$/iu);
 const moduleAddress = { projectName: z.string(), modulePath };
 tool(
   "list_modules",

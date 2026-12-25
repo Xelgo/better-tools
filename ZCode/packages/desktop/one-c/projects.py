@@ -307,6 +307,12 @@ class Workspace:
                     dump.base_dump = None
             return self.dumps[key], address, scope
 
+    def nested(self, dump):
+        """Folders of other connected projects inside this one: for MCP their modules belong only to them."""
+        roots = (Path(p["path"]).with_suffix("") if p["kind"] == "external" else Path(p["path"])
+                 for p in self.state["projects"])
+        return {str(root) for root in roots if root != dump.source_root and root.is_relative_to(dump.source_root)}
+
     def default_application(self, owner, state=None):
         state = state or self.state
         default = state["defaults"].get(owner)
