@@ -61,7 +61,8 @@ class ImportWindow(unittest.TestCase):
         self.addCleanup(lambda: self.assertEqual(errors, []))
 
     def field(self, label):
-        return self.page.get_by_label(label, exact=True)
+        role = "combobox" if label in (WAY, WORK) else "checkbox"
+        return self.page.get_by_role(role, name=label, exact=True, include_hidden=True)
 
     def choose(self, name):
         self.page.fill("#wsBase", name)
@@ -232,7 +233,7 @@ class ImportWindow(unittest.TestCase):
             response = route.fetch()
             route.fulfill(response=response, json=dict(response.json(), windowsAuthSupported=True))
 
-        self.page.route("**/api/workspace", windows)
+        self.page.route("**/api/workspace?*", windows)
         self.window("Файловая")
         self.page.click("#wsConnection summary")
         self.page.check("#wsWindowsAuth")
