@@ -117,7 +117,7 @@ def inspect(page, url, data):
     page.set_viewport_size({"width":1440,"height":900})
     page.locator("#preview .field").first.click()
     if not page.locator("#palette").is_visible():
-        page.click("#panelToggle")
+        page.dispatch_event("#panelToggle", "click")
     page.locator('#palette [data-key="DataPath"] button').click()
     expect(page.locator("#subject")).to_contain_text(data["attr"])
     assert not errors, errors

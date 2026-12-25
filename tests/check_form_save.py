@@ -126,7 +126,7 @@ def exercise(page, url, data, shot=None):
 
     open_form(page, url, data)
     if not page.locator("#palette").is_visible():
-        page.click("#panelToggle")
+        page.dispatch_event("#panelToggle", "click")
     # The column follows the draft of the form property, its undo and its redo.
     expect(column).to_have_count(0)
     set_mode("UseList")

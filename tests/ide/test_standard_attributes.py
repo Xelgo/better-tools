@@ -178,7 +178,7 @@ class StandardAttributes(unittest.TestCase):
             expect(tree.get_by_text(name, exact=True)).to_be_visible()
         tree.get_by_text("Номер", exact=True).click()
         if not page.locator("#palette").is_visible():
-            page.click("#panelToggle")
+            page.dispatch_event("#panelToggle", "click")
         expect(page.locator('#palette [data-key="Default"]')).to_contain_text("StandardAttributes")
         expect(page.locator("#palette [data-property]").locator("input, textarea, select")).to_have_count(0)
         expect(page.locator("#save")).to_be_disabled()

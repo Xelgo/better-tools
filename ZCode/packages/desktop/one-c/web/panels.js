@@ -618,6 +618,7 @@ window.initPanels = function initPanels(saved) {
       button.setAttribute("aria-pressed", String(button.value === name));
     layout = layouts[name];
     $("gitBar").hidden = $("gitDiffTab").hidden = name !== "git";
+    buttonBar.show(name);
     gitTools.showComparison(name === "git");
     restore();
     editor?.layout();

@@ -22,12 +22,10 @@ button.pressed,
   background: var(--active);
   color: var(--accent);
 }
-#save:not(:disabled),
 #applySub {
   color: white;
   background: #1768b7;
 }
-#save,
 #applySub {
   padding: 6px 11px;
   font-size: var(--control);

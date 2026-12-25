@@ -401,13 +401,17 @@ window.gitTools = (() => {
     );
   }
 
+  function chosen(target) {
+    const id = target || project || active?.n?.workspaceId || selected?.workspaceId;
+    return projects.nodes.find((n) => n.workspaceId === id) || projects.nodes[0];
+  }
+
   async function open() {
     if (writing) return;
     const nodes = projects.nodes;
     const target = requested;
     requested = null;
-    const id = target?.id || project || active?.n?.workspaceId || selected?.workspaceId;
-    const next = nodes.find((n) => n.workspaceId === id) || nodes[0];
+    const next = chosen(target?.id);
     $("gitProject").replaceChildren(
       ...nodes.map((n) => new Option(n.project.label, n.workspaceId)),
     );
@@ -431,6 +435,7 @@ window.gitTools = (() => {
       panel("gitChanges");
       $("gitMessage").focus();
     } else if (target.op === "stageProject") stageProject();
+    else if (target.op === "compare") void preview();
     else if (target.op) await action(target.op, target.title).catch((error) => message(error.message, true));
   }
 
@@ -440,6 +445,31 @@ window.gitTools = (() => {
     requested = { id, path, op, title };
     if (!$("gitBar").hidden) void open();
     else panelDock.switchTo("git");
+  }
+
+  // The bar of buttons and the keys have these commands in every perspective. Outside of this one they open it first.
+  const exchange = { gitFetch: "fetch", gitPull: "pull", gitPush: "push", gitStash: "stash" };
+  const control = (id) => exchange[id] ? $("gitAction").querySelector('[value="' + exchange[id] + '"]') : $(id);
+
+  /** Why the command cannot run now, an empty line when it can. */
+  function unavailable(id) {
+    if (!projects.nodes.length) return "Нет подключённых проектов";
+    if ($("gitBar").hidden || !control(id).disabled) return "";
+    if (writing) return "Выполняется операция Git";
+    if (!snapshot) return $("gitStatus").textContent;
+    return id === "gitCommit" ? "В индексе нет изменений" : "Нет удалённого репозитория";
+  }
+
+  function run(id) {
+    if (unavailable(id)) return;
+    const op = exchange[id] || { gitCreate: "create", gitCommit: "commit", gitCompare: "compare" }[id];
+    const title = control(id).title || control(id).textContent;
+    if ($("gitBar").hidden) select(chosen().workspaceId, null, op, title);
+    else if (exchange[id]) action(op, title).catch((error) => message(error.message, true));
+    else if (id === "gitCommit" && !$("gitMessage").value.trim()) {
+      panel("gitChanges");
+      $("gitMessage").focus();
+    } else control(id).click();
   }
 
   function stageProject() {
@@ -558,5 +588,5 @@ window.gitTools = (() => {
         yes: "Зафиксировать",
       },
     );
-  return { open, select, commands, showComparison };
+  return { open, select, commands, showComparison, run, unavailable };
 })();

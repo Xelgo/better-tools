@@ -146,7 +146,7 @@ class ModulePanel(Browser):
 
     def test_closing_survives_restart_and_other_tabs(self):
         for close in (lambda page: page.keyboard.press("F4"), lambda page: page.click("#closePanel"),
-                      lambda page: page.click("#panelToggle")):
+                      lambda page: page.dispatch_event("#panelToggle", "click")):
             with self.session() as page:
                 self.shown(page, COMMON)
                 close(page)

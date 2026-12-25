@@ -20,6 +20,11 @@ if (process.argv.includes("--one-c-debug-menu")) {
       ipcRenderer.send("one-c:panels", panels);
     },
   });
+  contextBridge.exposeInMainWorld("oneCToolbar", {
+    onOpen(handler: () => void) {
+      ipcRenderer.on("one-c:toolbar", () => handler());
+    },
+  });
   contextBridge.exposeInMainWorld("oneCDebugMenu", {
     onCommand(handler: (id: string) => void) {
       ipcRenderer.on("one-c:debug-command", (_event, id: string) => handler(id));

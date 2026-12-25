@@ -40,6 +40,15 @@ export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
   };
 }
 
+// The page owns the buttons. A native menu cannot be dragged from, so the item opens the list of the page.
+export function oneCToolbarMenu(): Electron.MenuItemConstructorOptions {
+  return {
+    label: "Кнопки панели…",
+    enabled: !!current,
+    click: () => current?.webContents.send("one-c:toolbar"),
+  };
+}
+
 type DebugMenuState = {
   connected: boolean;
   paused: boolean;

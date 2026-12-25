@@ -421,6 +421,7 @@ function refreshActions() {
   $("undoDraft").disabled = !t || t.saving || t.support === 0 || !(t.pendingQuery || t.model?.canUndo() || t.history.length);
   $("redoDraft").disabled = !t || t.saving || t.support === 0 || !(t.model?.canRedo() || t.redo.length);
   $("panelToggle").disabled = !t || t.mode === "xml" || templateModes.includes(t.mode) || visualFiles.includes(t.mode);
+  buttonBar.refresh();
 }
 function mark(t) {
   const dirty =
@@ -790,6 +791,7 @@ async function init() {
   ]);
   initPanels(layout);
   debugTools.init(breakpoints);
+  buttonBar.refresh();
   window.watchMetadata();
   paint();
   if (!projects.nodes.length) return;

@@ -60,6 +60,7 @@ window.ideSettings = (() => {
     ["dbgMeasure", "Начать или завершить замер", ""],
     ["dbgDisconnect", "Отключить отладчик", ""],
     ["dbgTerminate", "Завершить отладку", ""],
+    ["dbgShowErrors", "Остановка по ошибке", ""],
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
@@ -69,6 +70,14 @@ window.ideSettings = (() => {
     ["searchTree", "Поиск по метаданным", "Ctrl+P"],
     ["sidebar", "Панель метаданных", "Ctrl+B", "sidebar"],
     ["ideSettings", "Настройки IDE", "", "ideSettings"],
+    ["gitRefresh", "Git: обновить состояние", ""],
+    ["gitFetch", "Git: получить изменения", ""],
+    ["gitPull", "Git: получить и обновить", ""],
+    ["gitPush", "Git: отправить", ""],
+    ["gitCommit", "Git: закоммитить", ""],
+    ["gitCreate", "Git: новая ветка", ""],
+    ["gitCompare", "Git: сравнить", ""],
+    ["gitStash", "Git: спрятать изменения", ""],
     ...treeCommands,
   ];
   const defaults = Object.fromEntries(commands.map(([id, , key]) => [id, key]));
@@ -133,7 +142,7 @@ window.ideSettings = (() => {
       commands.find(([id]) => ["save", "locate", "toggleProblems"].includes(id) &&
         bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+"));
     if (!command) return;
-    const [id, , , button] = command;
+    const [id] = command;
     if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
     altUsed = e.altKey;
     if (inTree(id)) {
@@ -144,7 +153,12 @@ window.ideSettings = (() => {
     }
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat) return;
+    if (!e.repeat) run(id);
+  }
+
+  /** Runs a command for its key or its button. Without a function of its own it clicks the control with this id. */
+  function run(id) {
+    const button = commands.find(([other]) => other === id)?.[3];
     if (id === "debug") debugTools.startOrContinue();
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
@@ -155,6 +169,7 @@ window.ideSettings = (() => {
       $("filter").select();
     } else if (folding(id)) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
     else if (id === "point" || id === "watch") debugTools.editorCommand(id);
+    else if (id.startsWith("git")) gitTools.run(id);
     else $(button || id).click();
   }
 
@@ -186,6 +201,7 @@ window.ideSettings = (() => {
       button.append(kbd);
     }
     window.oneCDebugMenu?.look({ keys });
+    buttonBar.keysChanged();
   }
 
   let themeSaving = Promise.resolve();
@@ -385,7 +401,7 @@ window.ideSettings = (() => {
       bindings: Object.fromEntries(commands.map(([id]) => [id, draft.bindings[id]])
         .filter(([id, key]) => !["codeBack", "codeForward"].includes(id) || key !== defaults[id])),
       density: draft.density || "compact", minimap: !!draft.minimap,
-      editor: checkedEditor(draft.editor) || {},
+      editor: checkedEditor(draft.editor) || {}, toolbar: draft.toolbar || buttonBar.sets(),
     }, null, 2) + "\n";
   }
 
@@ -399,13 +415,14 @@ window.ideSettings = (() => {
     }
     if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
     const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap,
-      editor: editorLook = draft.editor, ...rest } = data;
+      editor: editorLook = draft.editor, toolbar: buttons, ...rest } = data;
     if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
     if (version > fileVersion)
       throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
     if (!record(keys)) throw Error("В файле нет списка горячих клавиш.");
     if (!densities.some(([id]) => id === density)) throw Error("В файле неверно указан размер интерфейса.");
     if (typeof minimap !== "boolean") throw Error("В файле неверно указана настройка карты кода.");
+    if (buttons !== undefined && !buttonBar.valid(buttons)) throw Error("В файле неверно указаны кнопки панели.");
     const known = {}, ignored = Object.keys(rest), released = [];
     for (const [id, key] of Object.entries(keys)) {
       const command = commands.find(([other]) => other === id);
@@ -426,7 +443,7 @@ window.ideSettings = (() => {
       next[id] = "";
       released.push(title);
     }
-    return { bindings: next, density, minimap, editorLook: checkedEditor(editorLook), ignored, released };
+    return { bindings: next, density, minimap, editorLook: checkedEditor(editorLook), buttons, ignored, released };
   }
 
   /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
@@ -456,8 +473,8 @@ window.ideSettings = (() => {
 
   function transfer(host, draft) {
     host.innerHTML = `<div class="ideSectionHead"><strong>Импорт и экспорт</strong></div>
-      <p>Перенесите настройки в другую рабочую область или на другой компьютер. В файл попадут горячие клавиши
-      и параметры разделов «Интерфейс» и «Редактор». Конфигурации запуска, базы, пути и пароли в него не записываются.</p>
+      <p>Перенесите настройки в другую рабочую область или на другой компьютер. В файл попадут горячие клавиши,
+      кнопки панели и параметры разделов «Интерфейс» и «Редактор». Конфигурации запуска, базы, пути и пароли в него не записываются.</p>
       <div class="ideTransfer"><button type="button" id="settingsExport">${icon("download")}Экспортировать…</button>
       <button type="button" id="settingsImport">${icon("upload")}Импортировать…</button>
       <input type="file" id="settingsFile" accept=".json,application/json" aria-label="Файл настроек IDE" hidden></div>
@@ -483,7 +500,8 @@ window.ideSettings = (() => {
         const text = await file.text();
         // The dialog could have been closed or switched to another section.
         if (!result.isConnected) return;
-        const { bindings: keys, density, minimap, editorLook, ignored, released } = imported(text, draft);
+        const { bindings: keys, density, minimap, editorLook, buttons, ignored, released } = imported(text, draft);
+        if (buttons) draft.toolbar = buttons;
         Object.assign(draft, { bindings: keys, density });
         if (minimap) draft.minimap = true;
         else delete draft.minimap;
@@ -600,7 +618,9 @@ window.ideSettings = (() => {
       const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
         : !recentKey.test(key));
       if (!checkedEditor(draft.editor)) delete draft.editor;
-      apply(await projects.post({ settings: { ...draft, bindings: Object.fromEntries(own) } }, "ide-settings"));
+      const { toolbar: buttons, ...settings } = draft;
+      apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
+      if (buttons) buttonBar.replace(buttons);
     });
     const nav = document.querySelector(".idePreferences nav");
     for (const [id, , , render] of sections) {
@@ -631,7 +651,7 @@ window.ideSettings = (() => {
   }
 
   return {
-    init, open, dispatch, released, key: id => bindings[id], hint: id => displayKey(bindings[id]),
+    init, open, dispatch, run, released, key: id => bindings[id], hint: id => displayKey(bindings[id]),
     matches: (event, id) => !!bindings[id] && bindings[id] === keyName(event, inTree(id)),
     saveHint: () => displayKey(bindings.save) || "Сохранить",
     profile, profilePicker, profileSummary,
