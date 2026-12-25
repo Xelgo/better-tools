@@ -949,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
                     with self.server.writer:
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = dump.subsystem_synonyms(self.server.writer)
-                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/layout','/api/modules'):
+                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/modules'):
                     payload = self.api(path,rel)
                 else:
                     with self.server.writer:
