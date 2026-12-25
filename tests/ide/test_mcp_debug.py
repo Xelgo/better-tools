@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
@@ -57,6 +57,7 @@ for (const [name, args] of calls) {
 }
 console.log(JSON.stringify(answers));"""
 TARGET = "<id>t</id><targetType>Server</targetType><userName>Проба</userName><seanceNo>7</seanceNo>"
+OTHER = TARGET.replace("<id>t<", "<id>u<")
 LONG = "0123456789" * 1000
 ZOD = IDE.parents[3] / "ci/node_modules/zod/package.json"
 
@@ -108,6 +109,10 @@ class Server1C(BaseHTTPRequestHandler):
 
         command = self.path.partition("cmd=")[2].partition("&")[0]
         fake, answer = self.server, ""
+        fake.log.append(command)
+        if fake.mute and command not in ("getDbgTargets", "pingDebugUIParams"):
+            fake.mute.wait(20)
+            return
         if command == "attachDebugUI":
             answer = "<result>registered</result>"
         elif command == "getDbgTargets":
@@ -121,8 +126,14 @@ class Server1C(BaseHTTPRequestHandler):
             fake.points.append(list(zip(map(int, found("line")), found("condition"))))
         elif command == "step":
             fake.steps += found("action")
+            fake.halted.difference_update(found("id"))
             if fake.script:
                 fake.stop(*fake.script.pop(0))
+        elif command == "getDbgAllTargetStates":
+            states = [("running", "Worked"), *((uid, "StopOnNextLine") for uid in fake.halted)]
+            answer = "".join(f"<item><targetID><id>{uid}</id></targetID><state>{state}</state></item>" for uid, state in states)
+            if fake.late:
+                fake.stop(7, target=fake.late.pop())
         elif command in ("evalExpr", "evalLocalVariables"):
             key = (*(found("expression") or [None]), *filter(None, found("property")), *found("interfaces"))
             fake.asked.append((key, found("stackLevel"), found("startIndex")))
@@ -166,12 +177,16 @@ class Debugger(test_module_panel.Browser):
         """The user has started debugging in the window."""
         fake = self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Server1C)
         fake.events, fake.steps, fake.points, fake.asked, fake.script = Queue(), [], [], [], []
-        fake.targets = [TARGET]
+        fake.targets, fake.log, fake.halted, fake.late, fake.mute = [TARGET], [], set(), [], None
         module = module_id(self.root, COMMON)
         frame = ("<callStack>{module}<lineNo>{line}</lineNo><presentation>" + encoded("Проба") + "</presentation></callStack>")
-        fake.stop = lambda *lines, target=TARGET: fake.events.put(
-            f"<result><cmdID>callStackFormed</cmdID><targetID>{target}</targetID>"
-            + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
+
+        def stop(*lines, target=TARGET):
+            fake.halted.add(ElementTree.fromstring(f"<target>{target}</target>").findtext("id"))
+            fake.events.put(f"<result><cmdID>callStackFormed</cmdID><targetID>{target}</targetID>"
+                            + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
+
+        fake.stop = stop
         self.run_server(fake)
         session = DebugSession("x", dict(owner="main", base=dict(name="База")), self.ws.state["projects"],
                                on_stop=lambda: self.shown.append(True))
@@ -227,6 +242,68 @@ class Debugger(test_module_panel.Browser):
         while (value := read()) != expected and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(value, expected)
+
+
+class Release(Debugger):
+    """1C stands at a breakpoint until a command of the debugger, also after the debugger has gone."""
+
+    def two_stops(self):
+        self.debug()
+        self.fake.targets.append(OTHER)
+        self.fake.stop(3)
+        self.fake.stop(7, target=OTHER)
+        self.wait(lambda: len(self.session1c.stops), 2)
+        self.fake.log.clear()
+
+    def released(self):
+        self.assertEqual((self.fake.halted, set(self.fake.steps)), (set(), {"Continue"}))
+        log = [command for command in self.fake.log if command not in ("getDbgTargets", "pingDebugUIParams")]
+        # Without this order a target stops again when nobody is there to continue it.
+        self.assertEqual((log[:3], log[-1]), (["setBreakpoints", "setBreakOnRTE", "step"], "detachDebugUI"))
+        self.assertEqual(self.fake.points[-1], [])
+
+    def test_the_window_disconnects(self):
+        self.two_stops()
+        self.assertEqual(self.post("/api/debug", op="disconnect", session=self.session1c.http.uid), {})
+        self.released()
+
+    def test_the_agent_disconnects(self):
+        self.two_stops()
+        self.assertFalse(self.ask("control", do="disconnect", confirm=True)["connected"])
+        self.released()
+
+    def test_a_target_that_stops_meanwhile(self):
+        self.two_stops()
+        self.fake.late.append(TARGET.replace("<id>t<", "<id>late<"))
+        self.session1c.close()
+        self.assertEqual(self.fake.late, [])
+        self.released()
+
+    def test_the_end_of_the_ide(self):
+        self.two_stops()
+        with patch.object(app.reader_processes, "stop_batches", side_effect=self.released) as stop:
+            app.stop_processes(self.ws)
+        stop.assert_called_once_with()
+
+    def test_the_code_does_not_go_on_after_termination(self):
+        """The stopped code can be in a process of the 1C server, which outlives the client."""
+        self.two_stops()
+        self.session1c.client = client = Mock()
+        client.poll.return_value = None
+        client.terminate.side_effect = lambda: setattr(client.poll, "return_value", 0)
+        self.assertEqual(self.post("/api/debug", op="terminate", session=self.session1c.http.uid), {})
+        client.terminate.assert_called_once_with()
+        self.assertEqual((self.fake.steps, len(self.fake.halted)), ([], 2))
+        self.assertIn("detachDebugUI", self.fake.log)
+
+    def test_a_silent_debug_server(self):
+        self.two_stops()
+        self.fake.mute = threading.Event()
+        self.addCleanup(self.fake.mute.set)
+        started = time.monotonic()
+        self.session1c.close()
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertEqual(self.fake.log[-1], "detachDebugUI")
 
 
 class Agent(Debugger):

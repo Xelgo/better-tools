@@ -30,6 +30,19 @@ dialog.question::backdrop {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.question label {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 0 18px 14px;
+}
+.question select {
+  width: 100%;
+  padding: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
 .question .yes {
   background: #1768b7;
   color: white;

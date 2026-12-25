@@ -204,7 +204,7 @@ window.supportEditor = (() => {
     options(batch,"","Для всех найденных ("+count(matching.length)+")…");
     batch.disabled = delivery.locked || !matching.length;
     $("supportChildren").disabled = delivery.locked;
-    note(delivery.locked ? "Сейчас действует общий запрет. При включении изменений разблокируется только корень конфигурации." :
+    note(delivery.locked ? "Сейчас действует общий запрет. Правило для объектов поставки можно выбрать при включении изменений." :
       "Правило конфигурации действует на её свойства и корневые модули. Замок объекта закрывает его реквизиты.");
   }
   function showSource(data) {
@@ -388,12 +388,15 @@ window.supportEditor = (() => {
       "Включить возможность изменения «"+delivery.name+"» с сохранением поддержки?\n\n"+
       (self ? "1С сохранит текущую выгрузку как поставку в Ext/ParentConfigurations/"+delivery.name+".cf. Убедитесь, что в выгрузке нет сторонних правок." :
         "1С проверит приложенный файл поставщика.")+
-      "\nРедактировать можно будет только корень конфигурации и его модули. Остальные объекты поставки останутся под замком."+
+      "\nКорень конфигурации и его модули откроются для правки. Для остальных объектов поставки выберите правило ниже. Позже его можно сменить в этом же окне."+
+      "\nЕсли разрешить редактирование, откроются и объекты с пометкой \"Изменения не рекомендуются\". Запреты поставщика сохранятся."+
       "\nРабочая база останется без изменений. Для большой конфигурации потребуется время и свободное место на диске." :
       "Записать правила в Ext/ParentConfigurations.bin? Изменено объектов — "+count(pending.size)+
       ". Без поддержки станут — "+count(unsupported)+". Режим и источник поставки сохранятся.";
     const accepted=await ask(question+"\n\nКопия правил сохранится в архиве поддержки рабочей области. Дерево обновится автоматически. Черновики останутся во вкладках.",
-      {title:"Поддержка конфигурации",yes:enable ? "Включить изменения" : "Записать правила",danger:unsupported>0});
+      {title:"Поддержка конфигурации",yes:enable ? "Включить изменения" : "Записать правила",danger:unsupported>0,
+        ...(enable && {choice:{label:"Остальные объекты поставки",
+          options:["Не редактируются","Редактируются с сохранением поддержки"]}})});
     // Polling went on while the question was open: write only what it described.
     if (!accepted || saving || rows!==opened) return;
     if (moved() || delivery.revision!==revision) return note(changed);
@@ -420,7 +423,7 @@ window.supportEditor = (() => {
       const response=await fetch("/api/support",{method:"POST",
         headers:{"Content-Type":"application/json","X-1C-Editor":"1"},
         body:JSON.stringify({path:project.cfg.path,revision,
-          ...(enable ? {action:"enableEditing"} : {changes:Object.fromEntries(pending)})})});
+          ...(enable ? {action:"enableEditing",objects:Number(accepted)} : {changes:Object.fromEntries(pending)})})});
       result=await response.json();
       if (!response.ok) throw Error(result.error);
     } catch(e) {
@@ -435,7 +438,8 @@ window.supportEditor = (() => {
     const {backup,editableModes,...snapshot}=result;
     try {
       if (projects.forPath(project.cfg.path)===project) applyRules(project,snapshot,editableModes);
-      status((enable ? "Корень конфигурации разблокирован с сохранением поддержки" : "Правила сохранены")+
+      status((!enable ? "Правила сохранены" : accepted==="1" ? "Объекты поставки редактируются с сохранением поддержки" :
+        "Открыт только корень конфигурации. Правила других объектов меняются в окне \"Поддержка\"")+
         " · Резервная копия "+backup);
     } catch(e) {
       status("Правила сохранены, но не удалось обновить интерфейс. "+e.message,true);

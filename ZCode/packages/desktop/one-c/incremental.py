@@ -13,11 +13,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from form_resources import picture_paths, safe_file, valid_form
 from incoming import EMPTY_MODULES, SINGLE_XML
-from merge_support import RULES, edited_delivery
+from merge_support import RULES, changed_outside, edited_delivery
 from metadata import xml
 from module_slots import ROOT_MODULES, SLOTS
 from object_kinds import LABELS, object_path, plural
 from reader_core import core
+from restructure_rules import SUPPORT_CHANGED
 from storage import checked
 from templates import RESOURCE as TEMPLATE_RESOURCE
 
@@ -559,10 +560,12 @@ class VersionIndex:
 
     def plan(self, root, previous, current) -> PartialPlan | FullPlan:
         removed = previous.keys() - current.keys()
+        added = current.keys() - previous.keys()
+        changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
+        if changed_outside(root, previous, added, changed, removed):
+            return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
         if removed:
             return FullPlan("удалён файл " + min(removed))
-        added = current.keys() - previous.keys()
-        changed = {k for k in previous if current[k] != previous[k]}
         plan = PartialPlan([], set(), {})
         if not added and not changed:
             return plan
@@ -577,7 +580,7 @@ class VersionIndex:
             rules = [uid for uid, (name, _) in self.rows.items()
                      if self.configuration and name == self.configuration[1] + ".ParentConfigurations"]
             if not delivery or len(rules) != 1 or "Configuration.xml" not in previous:
-                return FullPlan("не подтверждены правила или поставка " + RULES)
+                return FullPlan(SUPPORT_CHANGED)
             plan.existing.update((self.configuration[0], rules[0]))
             plan.dependencies.add(delivery)
             changed.remove(RULES)

@@ -117,20 +117,23 @@ class Support:
         mode, delivery, _ = self.rules.get(uid, (2, 0, None))
         return 0 if delivery == 2 else mode
 
-    def enable_editing(self, root_id):
+    def enable_editing(self, root_id, objects=0):
+        """Open the root. The other objects get one rule: 0 keeps them locked, 1 edits them with support."""
         if not self.locked or self.error or not self.name.isidentifier():
             raise ValueError('Включить изменения можно только для закрытой поставки формата 6')
         if root_id not in self.rules:
             raise ValueError('В правилах поставки нет UUID конфигурации')
         if self.rules[root_id][1] == 2:
             raise ValueError('Поставщик запретил изменение корня конфигурации')
+        if type(objects) is not int or objects not in (0, 1):
+            raise ValueError('Недопустимое правило для объектов поставки')
         header = _HEADER.match(self.raw)
         result = bytearray(self.raw)
-        # 仅切换到 Normal/File 会让被全局锁遮蔽的可编辑规则全部生效。按本地 UUID 只解锁配置根。
+        # 仅切换到 Normal/File 会让被全局锁遮蔽的可编辑规则全部生效。按本地 UUID 解锁配置根，其余对象用用户选择的规则。
         for field in (1, 3):
             result[header.start(field)] = ord('0')
-        for uid, (_, _, pos) in self.rules.items():
-            result[pos] = ord('1') if uid == root_id else ord('0')
+        for uid, (_, delivery, pos) in self.rules.items():
+            result[pos] = ord('1') if uid == root_id or (objects and delivery != 2) else ord('0')
         return bytes(result)
 
     def rewrite(self, changes):

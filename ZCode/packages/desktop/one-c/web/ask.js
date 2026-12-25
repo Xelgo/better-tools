@@ -2,7 +2,8 @@
 // Unlike confirm() the page goes on while it is open: a caller checks its state again after the answer.
 window.ask = (() => {
   let last = Promise.resolve();
-  function show(text, { title, yes, no = "Отмена", danger = false }) {
+  // With a choice the answer "yes" is the number of the chosen option as text, the first one is the default.
+  function show(text, { title, yes, no = "Отмена", danger = false, choice }) {
     return new Promise((resolve) => {
       const focused = document.activeElement;
       const box = document.createElement("dialog");
@@ -18,6 +19,13 @@ window.ask = (() => {
       accept.classList.toggle("danger", danger);
       refuse.textContent = no;
       refuse.hidden = !no;
+      const select = choice && document.createElement("select");
+      if (select) {
+        const label = document.createElement("label");
+        label.append(choice.label, select);
+        choice.options.forEach((option, i) => select.add(new Option(option, String(i))));
+        message.after(label);
+      }
       accept.onclick = () => box.close("yes");
       refuse.onclick = () => box.close();
       box.onkeydown = (e) => {
@@ -30,7 +38,7 @@ window.ask = (() => {
       box.onclose = () => {
         box.remove();
         if (focused?.isConnected) focused.focus();
-        resolve(box.returnValue === "yes");
+        resolve(box.returnValue === "yes" && (select ? select.value : true));
       };
       document.body.append(box);
       box.showModal();

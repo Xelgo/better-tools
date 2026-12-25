@@ -260,14 +260,14 @@ def save_support(dump, body, folder=None):
         raise Conflict(conflict)
     enable=body.get('action')=='enableEditing'
     if enable:
-        if set(body)!={'revision','action'} or folder is None or dump.external:
+        if set(body)-{'objects'}!={'revision','action'} or folder is None or dump.external:
             raise ValueError('Включение изменений выполняется отдельно от настройки правил поставки')
         def configuration_id():
             cfg,_=configuration_descriptor(dump.root)
             return cfg.get('uuid','').lower()
 
         root_id=configuration_id()
-        updated=data.enable_editing(root_id)
+        updated=data.enable_editing(root_id,body.get('objects',0))
     else:
         if set(body) - {'revision','changes','locked'} or ('locked' in body and body['locked'] is not data.locked):
             raise ValueError('Редактор правил не меняет состояние конфигурации и место хранения поставщика')
@@ -949,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
                     with self.server.writer:
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = dump.subsystem_synonyms(self.server.writer)
-                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/layout','/api/modules'):
+                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/modules'):
                     payload = self.api(path,rel)
                 else:
                     with self.server.writer:
@@ -996,6 +996,15 @@ class WorkspaceServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
+def stop_processes(workspace):
+    """The debugger goes first: a stopped 1C can continue only while its debug server is alive."""
+    try:
+        if workspace.platform.debug_session:
+            workspace.platform.debug_session.close()
+    finally:
+        reader_processes.stop_batches()
+
+
 def run(root,port=None,stdio_parent=False,electron_bsl=False):
     dump=Dump(root)
     enabled = True
@@ -1018,6 +1027,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         server.writer=server.workspace.writer
         server.workspace.start_guard()
         server.workspace.start_main_connection()
+        server.workspace.snapshots.start()
         if stdio_parent or host:
             # py.exe 是启动器。父进程关闭管道后由实际运行的 Python 结束服务。
             def watch_parent():
@@ -1028,7 +1038,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
                         sys.stdin.buffer.read(1)
                 finally:
                     try:
-                        reader_processes.stop_batches()
+                        stop_processes(server.workspace)
                     finally:
                         server.shutdown()
             threading.Thread(target=watch_parent, daemon=True).start()
@@ -1037,7 +1047,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
             server.serve_forever()
         finally:
             try:
-                reader_processes.stop_batches()
+                stop_processes(server.workspace)
             finally:
                 server.workspace.close()
 

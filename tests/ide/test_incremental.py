@@ -1322,6 +1322,33 @@ class Incremental(unittest.TestCase):
         backup.unlink()
         self.assertIsNone(index.partial(self.root, previous, files))
 
+    def test_reason_of_a_support_change(self):
+        # The files are not on disk: the reason must not read them.
+        supplier = "Ext/ParentConfigurations/Пример.cf"
+        previous = {RULES: "old", DESCRIPTOR: "old"}
+        attached = {**previous, supplier: "old"}
+        outside = FullPlan('изменены настройки поддержки не в окне "Поддержка"')
+        for before, after in [
+            (previous, {**previous, RULES: "new"}),
+            (previous, {**previous, supplier: "new"}),
+            (previous, {**previous, RULES: "new", supplier: "new"}),
+            (previous, {RULES: "new", supplier: "new"}),
+            (previous, {DESCRIPTOR: "old"}),
+            (attached, {**attached, supplier: "new"}),
+            (attached, previous),
+        ]:
+            self.assertEqual(self.index.plan(self.root, before, after), outside, after)
+        # The editor keeps a copy of the rules it has replaced.
+        backup = project_data(self.root) / "support/old.bin"
+        backup.parent.mkdir(parents=True)
+        backup.write_bytes(b"rules")
+        own = {**previous, RULES: "new", supplier: "new"}
+        self.assertEqual(self.index.plan(self.root, previous, own), FullPlan("изменены настройки поддержки"))
+        for before, after in [(previous, {**previous, supplier: "new"}), (attached, own), (attached, {DESCRIPTOR: "old"})]:
+            self.assertEqual(self.index.plan(self.root, before, after), outside, after)
+        self.assertEqual(self.index.plan(self.root, attached, {RULES: "old", supplier: "old"}),
+                         FullPlan("удалён файл " + DESCRIPTOR))
+
     def test_full_zip_preserves_attached_delivery(self):
         delivery = "Ext/ParentConfigurations/Пример.cf"
         (self.root / delivery).parent.mkdir(parents=True)

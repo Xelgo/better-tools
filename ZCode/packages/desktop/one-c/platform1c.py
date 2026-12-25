@@ -621,9 +621,14 @@ class Platform:
                 if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
                     # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
                     activity.close_step("question")
-                    http_sessions = autonomous_http_sessions(session, activity)
-                    activity.close_step("done")
-                    message, rows = str(exc), list(http_sessions.values()) or None
+                    message = str(exc)
+                    try:
+                        http_sessions = autonomous_http_sessions(session, activity)
+                        activity.close_step("done")
+                    except ValueError as error:
+                        activity.close_step("error")
+                        message += "\nСписок сеансов недоступен. " + str(error)
+                    rows = list(http_sessions.values()) or None
                 else:
                     message, rows = diagnose(folder, base, exc, activity, for_apply=True)
                 if rows is None:
