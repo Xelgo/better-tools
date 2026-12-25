@@ -108,10 +108,20 @@ window.platformCommand = (command) => {
 function syncOperation(app, command, title, helpers) {
   const { projects, current, details, linkedExtension, modal, note, select, val, run } = helpers;
   const mode = command === "compare" || command === "full" ? command : "auto";
+  const compare = mode === "compare";
+  const finish = compare ? "Сохранить и сравнить" : "Сохранить и обновить";
+  const saveAndStart = async (ids, target) => {
+    await saveTabs(unsavedTabs(ids));
+    return start(target);
+  };
+  /** Without a choice of the target its own window lists what is not saved. */
+  function direct(target) {
+    const ids = target ? [target] : app.updates, list = unsavedTabs(ids);
+    if (!list.length) return start(target);
+    modal(title, note(app.base.name + " · " + details(app.base)) + unsavedList(list, ids), finish,
+      () => saveAndStart(ids, target));
+  }
   function start(target) {
-    const ids = target ? [target] : app.updates;
-    if (tabs.some((t) => (t.dirty || t.saving) && ids.includes(t.n.workspaceId)))
-      throw Error("Сначала сохраните изменения в выбранных проектах.");
     const extension = target && target !== app.owner ? target : undefined;
     return run(app, extension ? "extension" : "update", {
       syncMode: mode,
@@ -121,19 +131,27 @@ function syncOperation(app, command, title, helpers) {
     });
   }
 
-  if (command === "update") return start();
+  if (command === "update") return direct();
   const extensions = projects.filter((p) => linkedExtension(p, app.owner));
-  if (command !== "extension" && !extensions.length) return start(app.owner);
+  if (command !== "extension" && !extensions.length) return direct(app.owner);
   const targets = extensions.map((p) => [p.id, "Расширение · " + p.label]);
   if (command !== "extension") {
     const owner = projects.find((p) => p.id === app.owner);
     targets.unshift([owner.id, "Конфигурация · " + owner.label]);
   }
-  const compare = mode === "compare";
   const content = note(app.base.name + " · " + details(app.base)) +
-    select(compare ? "Что сравнить" : "Что обновить", "SyncTarget", targets, current.workspaceId);
+    select(compare ? "Что сравнить" : "Что обновить", "SyncTarget", targets, current.workspaceId) +
+    '<div id="wsDrafts"></div>';
   const action = compare ? "Сравнить" : mode === "full" ? "Обновить полностью" : "Обновить";
-  modal(title, content, action, () => start(val("SyncTarget")));
+  modal(title, content, action, () => saveAndStart([val("SyncTarget")], val("SyncTarget")));
+  // The same window lists what is not saved in the chosen project.
+  function listUnsaved() {
+    const ids = [val("SyncTarget")], list = unsavedTabs(ids);
+    $("wsDrafts").innerHTML = unsavedList(list, ids);
+    $("wsApply").textContent = list.length ? finish : action;
+  }
+  $("wsSyncTarget").onchange = listUnsaved;
+  listUnsaved();
 }
 
 window.platformOperation = (app, command, title, helpers) => {
