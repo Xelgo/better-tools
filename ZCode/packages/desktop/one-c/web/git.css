@@ -1,3 +1,18 @@
+#tree .projectRow .gitBranch {
+  margin-left: 0;
+  min-width: 0;
+}
+#tree .gitChanged {
+  color: var(--git-change-light);
+}
+body.dark #tree .gitChanged {
+  color: var(--git-change-dark);
+}
+#tree .gitChanged::before {
+  content: "›";
+  font-weight: bold;
+  margin-right: 4px;
+}
 #wsDialog:has(.gitLocations) {
   width: min(94vw, 820px);
 }
