@@ -14,7 +14,6 @@ from test_mcp_debug import TOOLS, ZOD
 import app
 import check_forms
 from check_forms import descriptor, expect, sync_playwright, write
-from clean_dump import open_module
 from storage import root_key
 
 COMMON = "CommonModules/Общий/Ext/Module.bsl"
@@ -204,7 +203,11 @@ class McpModules(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1500, "height": 900})
                 page.set_default_timeout(20000)
                 page.goto(self.origin)
-                open_module(page, path)
+                # With several projects no document opens by itself.
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", path)
+                page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model",
+                                       arg=path)
                 page.evaluate("editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: '// Черновик\\n'}])")
                 page.wait_for_function("active.dirty")
                 self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
