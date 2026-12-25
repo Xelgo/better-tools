@@ -91,12 +91,17 @@ window.formSizing = (() => {
       groups.get(parent).push(button);
     }
     const font = measure.font;
+    let previous = font;
     for (const buttons of groups.values()) {
       if (buttons.length < 2) continue;
       const widths = buttons.map(button => {
         const { fontStyle, fontWeight, fontSize, fontFamily } = button.style;
         const weight = fontWeight || (button.classList.contains("primary") ? "600" : "normal");
-        measure.font = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || '"Segoe UI", sans-serif'].join(" ");
+        const next = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || '"Segoe UI", sans-serif'].join(" ");
+        if (next !== previous) {
+          measure.font = next;
+          previous = next;
+        }
         return Math.ceil(measure.measureText(button.textContent).width) + sizes.buttonPadding +
           (button.querySelector("img,.glyph") ? sizes.buttonPicture : 0);
       });
@@ -380,7 +385,7 @@ window.formSizing = (() => {
     if (el.classList.contains("wideContent")) return { wide: true, least: leastWide(el) };
     if (el.matches(boxes) && !el.style.width && !el.lastElementChild?.hidden) return measureGroup(el);
     const box = el.getBoundingClientRect();
-    const body = el.classList.contains("field") && el.querySelector(":scope>.input,:scope>.inputLine,:scope>.options");
+    const body = el.classList.contains("field") && el.querySelector(".inputLine,.input,.options");
     if (!body) return { rest: box.width, field: 0 };
     // Elements are stretched to their column, so the parts are added up.
     const inner = body.getBoundingClientRect();

@@ -797,6 +797,11 @@ class Taxi(unittest.TestCase):
                     return all.length === 4 && all.every(w => Math.abs(w - all[0]) <= 1) && (all[0] < limit) === expected;
                 }"""
                 limit = 411 if look == "taxi" else 451
+                # В 8.5 заголовок делит строку с командами. Сначала даём панели всю ширину большого предпросмотра.
+                if look != "taxi":
+                    panels = page.viewport_size["width"] - page.locator("#preview").bounding_box()["width"]
+                    page.set_viewport_size({"width": round(1700 + panels), "height": page.viewport_size["height"]})
+                    page.wait_for_function(widths, arg=[False, limit], timeout=5000)
                 # The command that is selected goes to the menu and stays in sight.
                 command = element("Команда7")
                 command.click()
@@ -820,6 +825,7 @@ class Taxi(unittest.TestCase):
                 children("Гибкий", ["Низ", "Верх"])
                 page.evaluate("document.querySelector('#preview').style.width = '1700px'")
                 page.wait_for_function(widths, arg=[False, limit], timeout=5000)
+                expect(menu.locator('[title^="Команда7"]')).to_have_count(0)
                 browser.close()
 
 
