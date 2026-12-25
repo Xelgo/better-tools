@@ -392,18 +392,14 @@
 [data-debug="points"] th:first-child {
   width: 3.4em;
 }
+/* In a narrow panel the place keeps its width and the condition gives way. */
 [data-debug="points"] th:nth-child(3) {
-  width: clamp(16em, 36cqw, 34em);
+  width: clamp(7em, min(100cqw - 22em, max(16em, 36cqw)), 34em);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 [data-debug="points"] th:last-child {
   width: 2.8em;
-}
-@container (width < 40em) {
-  [data-debug="points"] th:nth-child(3) {
-    width: 7em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
 }
 .dbgPlace,
 .dbgPlace .dbgLink {
