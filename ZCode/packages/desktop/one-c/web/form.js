@@ -449,9 +449,19 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   const pageFrames = [];
   let paperWidth = 0;
   const formWidth = () => pane.style.minWidth ? paperWidth : (paperWidth = pane.clientWidth);
-  function fitPages() {
+  // The room of the last calculation. A scroll bar changes the size of the preview, but not this room.
+  let fitted = "";
+  const formRoom = () => formWidth() + " " + pane.parentElement?.clientHeight;
+  function fitPages(resized = false) {
     const overlay = pane.querySelector(".groupOverlay,details[open]");
+    const least = pane.style.minWidth;
     if (!overlay) pane.style.minWidth = "";
+    if (resized && !overlay && formRoom() === fitted) {
+      // A table wider than its new room had scroll bars of its own, and they took a part of that room.
+      formSizing.fitTables(pane);
+      pane.style.minWidth = least;
+      return;
+    }
     const frames = formSizing.openPages(pane, pageFrames, formWidth);
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
     formSizing.fitRows(pane, metrics);
@@ -459,6 +469,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     formSizing.alignRows(pane);
     if (formSizing.fitHeight(pane)) formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
+    fitted = overlay ? "" : formRoom();
     const room = frames.length && formWidth();
     const sizes = frames.map(frame =>
       ({ frame, body: frame.body(), width: frame.el.offsetWidth, height: frame.body().offsetHeight }));
