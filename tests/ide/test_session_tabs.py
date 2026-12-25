@@ -45,7 +45,8 @@ class SessionTabs(Browser):
             # Reproduce the former startup with a module and its background form.
             open_document(page, dict(doc=DOCUMENT, path=FORM_PATH))
             expect(page.locator("#tabs .tab")).to_have_count(2)
-            self.assertEqual(sum(p.endswith(".bsl") for p in paths), 1)
+            self.assertCountEqual(paths, [f"Documents/{DOCUMENT}.xml"] * 2 + [f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl"])
+            page.evaluate("flushTabs()")
             page.click("#tabActions")
             page.click('#tabMenu [data-command="all"]')
             self.reload(page)
@@ -78,6 +79,10 @@ class SessionTabs(Browser):
             self.assertEqual([p for p in paths if p.endswith(".bsl")], [modules[8], modules[2]])
             self.reload(page)
             self.assertEqual(page.evaluate("active.path"), modules[2])
+            # Both clicks arrive before the branch is available.
+            page.locator("#tabs .tab").nth(3).evaluate("el => { el.click(); el.click(); }")
+            page.wait_for_function("path => active?.ready && active.path === path", arg=modules[3])
+            expect(page.locator("#tabs .tab")).to_have_count(20)
 
     def test_order_pins_form_module_and_rollback(self):
         with self.session() as page:
@@ -132,6 +137,17 @@ class SessionTabs(Browser):
             self.assertEqual(page.evaluate("tabs.map(t => t.path)"), [COMMON, FILLING])
             self.assertEqual(page.evaluate("active.path"), FILLING)
             self.assertFalse(page.evaluate("document.querySelector('#status').classList.contains('error')"))
+
+    def test_unreadable_document_does_not_cover_its_neighbour(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.open_form(page)
+            page.evaluate("flushTabs()")
+            write(self.root, FORM_PATH + "/Ext/Form.xml", "<Form>")
+            self.reload(page)
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+            expect(page.locator("#tabs .tab")).to_have_count(1)
+            expect(page.locator("#notice")).to_be_hidden()
 
     def test_fast_switches_one_write_and_no_writes_on_typing(self):
         with self.session() as page:

@@ -51,7 +51,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     }));
     stamp = Math.max(stamp + 1, Date.now());
     const body = JSON.stringify({ tabs: records, active: docs.indexOf(selection), stamp });
-    writing = fetch("/api/session", {
+    const sent = fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body,
@@ -60,7 +60,9 @@ window.createTabBar = function createTabBar(closeOwners) {
       await r.text();
       if (!r.ok) throw Error();
     }).catch(() => status("Не удалось сохранить вкладки", true));
-    await writing;
+    writing = sent;
+    await sent;
+    if (writing !== sent) return writing;
     writing = null;
     if (timer) await flush();
   }
@@ -92,10 +94,12 @@ window.createTabBar = function createTabBar(closeOwners) {
     return true;
   }
   async function resolve({ path, module, mode }, t) {
+    const request = treeRequest;
     const n = await resolveFileNode(path);
     if (!n) return;
     if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await expand(n);
-    if (t && (!tabs.includes(t) || !t.n.deferred)) return;
+    // Two clicks can share the same branch request. Only the last may bind the tab.
+    if (t && (treeRequest !== request || !tabs.includes(t))) return;
     if (mode === "form" && !n.children?.some(c => c.kind === "xml")) return;
     if (module) {
       const code = n.children?.find(c => c.kind === "bsl" && c.path === module);
@@ -313,7 +317,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         pinTab(t),
       );
       add("locate", "Показать в дереве", "locate-fixed", async () => {
-        locate(t.n.deferred ? await resolveFileNode(t.n.path) : t.n);
+        locate(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
       }, t.n === configuration);
       menu.append(document.createElement("hr"));
       add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), "Ctrl+W");

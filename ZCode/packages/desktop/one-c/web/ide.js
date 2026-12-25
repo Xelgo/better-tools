@@ -513,6 +513,7 @@ function refreshDocumentAccess(t) {
 }
 async function activate(t, jump = false, restoring = false) {
   const request = ++treeRequest;
+  if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
   const deferred = t.n.deferred;
   if (deferred) {
     if (!restoring) tabBar.persist(t);
@@ -521,7 +522,6 @@ async function activate(t, jump = false, restoring = false) {
     if (!view) return tabBar.discard(t);
     t = view;
   }
-  if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
   if (active?.mode === "form" && active.ready) {
