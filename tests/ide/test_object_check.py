@@ -222,6 +222,16 @@ FORMS = {
     "path to a missing table column": (FORM, ">Объект.Строки.Товар<", ">Объект.Строки.Нет<", "error", "data-path", 'InputField "СтрокиТовар"'),
     "path to a missing total": (FORM, "TotalКоличество", "TotalНет", "error", "data-path", "FooterDataPath"),
     "path to a missing value table column": (FORM, ">Итоги.Сумма<", ">Итоги.Нет<", "warning", "data-path", 'InputField "ИтогиСумма"'),
+    "saved part of a simple value": (FORM, "xs:boolean</v8:Type></Type>",
+                                     "xs:boolean</v8:Type></Type><Save><Field>Флаг.Variant</Field></Save>",
+                                     "error", "data-path", 'Attribute "Флаг", Save'),
+    "saved field which the object does not have": (FORM, "<MainAttribute>true</MainAttribute>",
+                                                   "<MainAttribute>true</MainAttribute>"
+                                                   "<Save><Field>Объект.Нет</Field></Save>",
+                                                   "error", "data-path", 'Attribute "Объект", Save'),
+    "saved column which the value table does not have": (FORM, "</Columns></Attribute>",
+                                                         "</Columns><Save><Field>Итоги.Нет</Field></Save></Attribute>",
+                                                         "warning", "data-path", 'Attribute "Итоги", Save'),
     "path to a deleted attribute": (FORM, ">Объект.Number<", ">1/-3<", "warning", "data-path", 'InputField "Номер"'),
     "type of a missing object": (FORM, "CatalogRef.Склады", "CatalogRef.Нет", "error", "reference", 'Parameter "Склад"'),
     "unknown type behind another prefix": (FORM, "d5p1:DynamicList", "d5p1:DynamicLists", "error", "type", 'Attribute "Список"'),
@@ -255,6 +265,15 @@ ACCEPTED = {
         f'<{kind}Addition name="Addition" id="{number}"><ContextMenu name="ContextMenu" id="{number + 1}"/>'
         f'<ExtendedTooltip name="ExtendedTooltip" id="{number + 2}"/></{kind}Addition>'
         for number, kind in ((50, "ViewStatus"), (60, "SearchControl")))),
+    "saved fields which exist": (FORM, "<MainAttribute>true</MainAttribute>",
+                                 "<MainAttribute>true</MainAttribute><Save>" + "".join(
+                                     f"<Field>{path}</Field>" for path in (
+                                         "Объект", "Объект.Number", "Объект.Номер", "Объект.Организация",
+                                         "Объект.Строки", "Объект.Строки.Товар")) + "</Save>"),
+    "saved parts of values whose fields are not known": (FORM, "</Attributes>",
+        '<Attribute name="Период" id="5"><Type><v8:Type>v8:StandardPeriod</v8:Type></Type>'
+        "<Save><Field>Период</Field><Field>Период.Variant</Field></Save></Attribute>"
+        '<Attribute name="Любой" id="6"><Type/><Save><Field>Любой.Поле</Field></Save></Attribute></Attributes>'),
     "command without a button": (FORM, "</Commands>", '<Command name="Лишняя" id="2"/></Commands>'),
 }
 
@@ -361,10 +380,12 @@ class ObjectCheck(unittest.TestCase):
 
     def test_fields_that_are_not_all_known(self):
         """A dynamic list, an external source and a type that is not resolved say nothing about their fields."""
+        saved = self.files[FORM].replace("<MainAttribute>true</MainAttribute>",
+                                         "<MainAttribute>true</MainAttribute><Save><Field>Объект.Нет</Field></Save>")
         for kind in ("cfg:DynamicList", "cfg:ExternalDataSourceTableObject.Склад.Товары", "cfg:DefinedType.Владелец",
-                     "cfg:AccumulationRegisterRecordSet.Учет"):
+                     "cfg:AccumulationRegisterRecordSet.Учет", "cfg:DocumentObject.Нет"):
             with self.subTest(kind):
-                write(self.root, FORM, self.files[FORM].replace("cfg:DocumentObject.Заказ", kind))
+                write(self.root, FORM, saved.replace("cfg:DocumentObject.Заказ", kind))
                 self.assertEqual(self.paths(), [])
 
     def test_fields_in_an_extension(self):
@@ -388,6 +409,30 @@ class ObjectCheck(unittest.TestCase):
         # The object is borrowed, but the main configuration does not have it.
         write(base, "Configuration.xml", self.files["Configuration.xml"].replace("<Document>Заказ</Document>", ""))
         self.assertNotIn("error", [severity for severity, _ in self.paths(dump=dump)])
+
+    def test_saved_fields_in_an_extension(self):
+        """Only the fields of both configurations prove that a saved one is missing."""
+        base = self.root.parent / "base"
+        for path, content in self.files.items():
+            write(base, path, content)
+        purpose = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
+        write(self.root, "Configuration.xml", self.files["Configuration.xml"].replace(
+            "<Name>Пример</Name>", "<Name>Пример</Name>" + purpose))
+        write(self.root, DOCUMENT, described("Document", "Заказ", "<ObjectBelonging>Adopted</ObjectBelonging>",
+                                             "<Form>Карточка</Form>"))
+        write(self.root, FORM, self.files[FORM].replace(
+            "<MainAttribute>true</MainAttribute>",
+            "<MainAttribute>true</MainAttribute>"
+            "<Save><Field>Объект.Комментарий</Field><Field>Объект.Нет</Field></Save>"))
+
+        def saved(dump=None):
+            rows = self.check("Document.Заказ.Form.Карточка", dump)["findings"]
+            return [(f["severity"], f["message"].split('"')[1]) for f in rows if f["element"].endswith(", Save")]
+
+        self.assertEqual(saved(), [])
+        dump = app.Dump(self.root)
+        dump.base_dump = app.Dump(base)
+        self.assertEqual(saved(dump), [("error", "Объект.Нет")])
 
     def test_type_with_the_identifier_of_its_object(self):
         write(self.root, CATALOG, self.files[CATALOG].replace(uid("type"), uid("CatalogТовары").upper()))
