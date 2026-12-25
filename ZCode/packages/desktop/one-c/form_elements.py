@@ -8,6 +8,7 @@ import extension_forms
 import form_controls
 import managed_forms
 from data_types import attribute_source, description, form_object, read_types
+from extension_fields import standards
 from metadata import localized, object_path, xml
 from properties import _spans, inspect_xml, patch_xml
 
@@ -56,6 +57,15 @@ def data_paths(root, owner, dump=None):
         result[path] = dict(kind=kind, title=title or path.split(".")[-1], table=table, member=member,
                             enum=len(types) == 1 and types[0].startswith("cfg:EnumRef."))
 
+    def add_standard(prefix, obj, table=""):
+        # 1С хранит в DataPath английские имена стандартных реквизитов.
+        for field in standards(obj, ""):
+            kind = "CheckBoxField" if field["dataType"] == "Булево" else "LabelField" if table else "InputField"
+            result[prefix + "." + field["dataName"]] = dict(
+                kind=kind, title=field["synonym"], table=table, member=False, enum=False, standard=True,
+                dataType=field["dataType"], controlName=prefix.split(".")[-1][:60] + field["label"] if table else field["label"],
+                alias=prefix + "." + field["label"])
+
     for attr in root.findall("Attributes/Attribute"):
         prefix = attr.get("name")
         if not prefix:
@@ -66,14 +76,7 @@ def data_paths(root, owner, dump=None):
         # 表单所属对象和属性声明的对象可能不同，拖放与预览必须使用同一份类型声明。
         obj_type = resolve(attr)
         if obj_type is not None:
-            if obj_type.tag == "Catalog":
-                for key, name in (("CodeLength", "Код"), ("DescriptionLength", "Наименование")):
-                    if obj_type.findtext("Properties/" + key) != "0":
-                        add(prefix + "." + name)
-            elif obj_type.tag == "Document":
-                add(prefix + ".Дата")
-                if obj_type.findtext("Properties/NumberLength") != "0":
-                    add(prefix + ".Номер")
+            add_standard(prefix, obj_type)
             for obj in obj_type.findall("ChildObjects/*"):
                 if obj.tag not in ("Attribute", "Dimension", "Resource", "TabularSection"):
                     continue
@@ -84,12 +87,19 @@ def data_paths(root, owner, dump=None):
                 add(path, obj.find("Properties"), collection=obj.tag == "TabularSection", member=True)
                 for col in obj.findall("ChildObjects/Attribute/Properties"):
                     add(path + "." + col.findtext("Name", ""), col, table=path, member=True)
+                if obj.tag == "TabularSection":
+                    add_standard(path, obj, path)
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result
+
+
+def data_path(path, available):
+    """Return the stored path for the Russian name of a standard attribute, other paths as they are."""
+    return path if path in available else next((key for key, info in available.items() if info.get("alias") == path), path)
 
 
 def insert(raw, root, parent, before, content, moving=(), section="ChildItems"):
@@ -311,6 +321,8 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
 
 def place(raw, spec, available):
     root = xml(raw)
+    if isinstance(spec, dict) and isinstance(spec.get("dataPath"), str):
+        spec = dict(spec, dataPath=data_path(spec["dataPath"].strip(), available))
     parent, content, name = form_controls.template(root, spec, available)
     return insert(raw, root, parent, spec.get("before", ""), content), name
 
