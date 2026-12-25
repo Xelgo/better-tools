@@ -507,15 +507,19 @@ window.gitHistory = (() => {
     else gitTools.showHistory(project, rows[dataset.history].item.path);
   };
   $("gitPairClose").onclick = closePair;
-  $("gitBranchesToggle").onclick = () => {
-    const hidden = $("gitBranches").hidden = !$("gitBranches").hidden;
-    $("gitBranchesToggle").setAttribute("aria-pressed", String(!hidden));
-  };
+  // A narrow panel starts without the branches: the commits and their objects need the height more.
+  let branches;
+  function showBranches(shown) {
+    $("gitBranches").hidden = !shown;
+    $("gitBranchesToggle").setAttribute("aria-pressed", String(shown));
+  }
+  $("gitBranchesToggle").onclick = () => showBranches(branches = $("gitBranches").hidden);
   new ResizeObserver(() => {
     const panes = $("gitHistoryPanes");
     if (!panes.clientWidth) return;
     narrow = panes.clientWidth < 900;
     panes.classList.toggle("narrow", narrow);
+    showBranches(branches ?? !narrow);
     list.draw();
     composition.draw();
     void loadNext();

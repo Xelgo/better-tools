@@ -154,6 +154,8 @@ window.initPanels = function initPanels(saved) {
     debug: restoreDebug(perspectives.debug),
     git: perspectives.git ? normalize(perspectives.git) : structuredClone(presets.git),
   };
+  // The former default height left the history with a few rows.
+  if (layouts.git.sizes.bottom === 230) layouts.git.sizes.bottom = presets.git.sizes.bottom;
   let perspective = "development", layout = layouts.development;
   // The choice for modules is separate from `visible`: forms and other tabs hide the inspector themselves.
   for (const item of Object.values(layouts))

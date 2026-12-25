@@ -188,7 +188,12 @@ class GitPanel(Tree):
     def test_narrow_panel(self):
         self.history()
         with self.panel(width=900) as page:
-            self.choose(page, "Начало")
+            self.choose(page, "Правка <b>модуля</b>")
+            self.item(page, "ОбщегоНазначения").click()
+            expect(page.locator("#gitPairEditor")).to_contain_text("Правка")
+            expect(page.locator("#gitBranches")).to_be_hidden()
+            page.click("#gitBranchesToggle")
+            expect(page.locator("#gitBranches")).to_be_visible()
             boxes = page.locator("#gitHistoryPanes > div").evaluate_all("list => list.map(e => e.getBoundingClientRect().toJSON())")
             for above, below in zip(boxes, boxes[1:]):
                 self.assertLessEqual(above["bottom"], below["top"])
