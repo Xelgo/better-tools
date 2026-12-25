@@ -183,13 +183,16 @@ function displayPackages() {
   const packages = $("#packages");
   packages.replaceChildren(...info.versions.map(installedRow));
   if (!info.versions.length) packages.textContent = "IDE не установлена.";
+  const area = !edit.open && info.versions.length > 1 && entries.find(e => e.path === selected);
+  $("#choice").textContent = area ? 'Кнопка "Выбрать" меняет версию для области "' + area.name + '".' : "";
   displayHistory();
 }
 
 filter.oninput = displayHistory;
 
-function openUpdates(action) {
+async function openUpdates(action) {
   if (pending) return;
+  const before = info;
   filter.value = "";
   $("#older").open = false;
   info = { ...info, releases: [], source: "" };
@@ -200,7 +203,10 @@ function openUpdates(action) {
   updates.showModal();
   updates.dataset.source = action;
   $("#catalog").scrollTop = 0;
-  void manage(action);
+  if (await manage(action) !== false) return;
+  info = before;
+  displaySummary();
+  updates.close();
 }
 
 updates.onclose = () => {
@@ -296,6 +302,8 @@ async function manage(action, data) {
       return;
     }
     if (result.error) throw Error(result.error);
+    // The user has closed the choice of the folder.
+    if (action === "local" && !result.info) return false;
     if (result.analyzer) {
       analyzer = { path: data.path, ...result.analyzer };
       displayAnalyzer();

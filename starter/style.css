@@ -294,13 +294,14 @@ dialog[aria-busy=true] { cursor: progress; }
 #latest .package { gap: 12px; }
 #summary { white-space: pre-line; font-size: 13px; line-height: 1.6; }
 .versionHeading > :first-child, .package strong { margin-right: auto; }
-#source:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
+#source:empty, #choice:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
 #source { overflow: auto; max-height: 38px; margin: 0; }
 #updates { height: min(560px, 94vh); }
 #latest { border-bottom: 1px solid var(--line); }
 #latest strong { font-weight: 600; }
 #latest button { min-width: 115px; }
 #catalog { flex: 1; }
+#choice { margin: 0; font-size: 13px; color: var(--muted); }
 #catalog h3, #older summary { font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
 #older summary { color: var(--accent); cursor: pointer; padding-block: 4px; }
 #history, #packages { font-size: 13px; color: var(--muted); }
@@ -357,10 +358,6 @@ progress:not([value]) {
   nav button, #versions button { padding: 0 8px; }
   nav button svg { display: none; }
   #launch { padding: 0 12px; }
-}
-@media (max-width: 470px) {
-  .package, .versionHeading, .dialogTitle { flex-wrap: wrap; }
-  .package span { margin-right: auto; }
 }
 @media (max-height: 450px) {
   #options .versionHeading, .package { min-height: 38px; padding-block: 4px; }

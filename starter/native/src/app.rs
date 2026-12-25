@@ -407,7 +407,8 @@ impl App {
                 return Ok(self.list(Some(path)));
             }
             "analyzer" | "analyzerInstall" => {
-                let root = self.cat.index(path).map(|_| path);
+                // The disk of a workspace can be absent, and the analyzer does not need it.
+                let root = self.cat.index(path).map(|_| path).filter(|p| p.is_dir());
                 let status = if action == "analyzer" {
                     analyzer::status(&self.cat.home, root)?
                 } else {
@@ -636,6 +637,8 @@ mod tests {
         assert!(error.to_string().contains("не установлена"), "{error}");
         let status = run("analyzer", json!({"path":root})).unwrap();
         assert!(status["analyzer"]["state"].is_string());
+        std::fs::remove_dir(&root).unwrap();
+        assert_eq!(run("analyzer", json!({"path":root})).unwrap(), status);
         run("remove", json!({"path":root})).unwrap();
         assert!(App::new(home).unwrap().cat.entries.is_empty());
     }

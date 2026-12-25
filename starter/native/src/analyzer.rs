@@ -256,7 +256,12 @@ impl Analyzer {
         let route = proxy::saved_route(&self.home, session)?;
         // Before the first workspace only the shared installation folder exists.
         let folder = self.path.ancestors().nth(2).context("Нет папки")?;
-        let temp = checked(&self.runtime.as_deref().unwrap_or(folder).join("tmp"))?;
+        let shared = checked(&folder.join("tmp"))?;
+        clean(&shared, DAY);
+        let temp = match &self.runtime {
+            Some(runtime) => checked(&runtime.join("tmp"))?,
+            None => shared,
+        };
         clean(&temp, DAY);
         let place = fs::create_dir_all(&temp).and_then(|()| {
             let mut folder = tempfile::Builder::new();

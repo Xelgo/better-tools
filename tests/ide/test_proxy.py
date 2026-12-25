@@ -805,10 +805,12 @@ class NativeProxies(Proxies):
             area = Path(self.enterContext(TemporaryDirectory(dir=place))).resolve()
             if os.name == "nt":
                 contract.share(area)
-            # A killed starter has left it.
-            dead = runtime(area) / "tmp/bsl-install-dead"
-            dead.mkdir(parents=True)
-            (dead / "starter.lock").touch()
+            # A killed starter has left them: with this workspace and before the first one.
+            shared = installer.path.parent.parent / "tmp"
+            for temp in (runtime(area) / "tmp", shared):
+                dead = temp / "bsl-install-dead"
+                dead.mkdir(parents=True)
+                (dead / "starter.lock").touch()
             install = "analyzer", str(area), "--install"
             for answer, message in (((200, {}, data[:-1] + b"?"), "SHA-256 файла"), ((200, {}, data + b"?"), "Размер файла"),
                                     ((200, {}, data[:-1]), "Размер файла"), ((200, {"X-Broken": 1}, data), "GitHub недоступен"),
@@ -831,6 +833,7 @@ class NativeProxies(Proxies):
             self.assertIn(dict(step="Скачивание с GitHub", done=len(data), total=len(data)), events)
             self.assertFalse(events[-1]["cancel"])
             self.assertEqual(list((area / ".metadata/BetterTools/tmp").iterdir()), [])
+            self.assertEqual(list(shared.iterdir()), [])
             self.assertEqual([p.name for p in installer.path.parent.iterdir()], [installer.path.name])
             self.assertTrue(os.access(installer.path, os.X_OK))
             self.assertFalse(os.name == "nt" and contract.shared(installer.path))
