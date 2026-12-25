@@ -94,10 +94,22 @@
 .idePreferences .wsField select {
   width: 100%;
 }
+/* The list lies under the field, only its arrow is seen. */
+.ideFont {
+  display: grid;
+}
+.ideFont > * {
+  grid-area: 1 / 1;
+}
+#wsFields .ideFont input {
+  z-index: 1;
+  width: auto;
+  margin-right: 24px;
+}
 .ideColors {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: var(--ui-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: var(--ui-gap) 24px;
   margin-block: var(--ui-gap);
 }
 .ideColors label {
@@ -106,7 +118,7 @@
   justify-content: space-between;
   gap: 6px;
 }
-.ideColors input[type="color"] {
+#wsFields .ideColors input[type="color"] {
   flex: 0 0 34px;
   width: 34px;
   min-height: 24px;

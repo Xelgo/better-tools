@@ -444,6 +444,10 @@ Acceptance: load the configuration, find a document, expand object and manager m
 
 В стандартных палитрах строковые литералы BSL имеют янтарный цвет, имена переменных остаются синими. В «Настройки IDE → Редактор» можно указать семейство и размер шрифта, выбрать цвета фона и основных групп синтаксиса отдельно для светлой и тёмной тем. Настройки применяются после сохранения. Отмена оставляет прежние значения, сброс возвращает стандартный шрифт и обе палитры. Параметры входят в существующий переносимый файл настроек IDE. Если старый файл их не содержит, импорт сохраняет текущие параметры редактора. Источники BSL при смене оформления не меняются.
 
+Пустое поле шрифта показывает имя шрифта, которым выводится код в этой системе. В списке отмечены шрифты, которых в системе нет. Если выбран такой шрифт, под полем указано, чем он заменён. Сохранённое имя не меняется: рабочую область могут открыть в другой системе.
+
+Начальный и наименьший размеры окна IDE не превышают рабочую область основного экрана при любом масштабе.
+
 Оформление хранится в общем `ide-settings.json` рабочей области. После сохранения индивидуального оформления IDE 1.0.19 отклоняет этот файл целиком. Для отката с сохранением профилей отладки и горячих клавиш нужна копия файла до первого сохранения шрифта или палитры.
 
 ## Panel placement
@@ -754,6 +758,8 @@ module pages and the containing tab. Close, reopen, pin and cycle by owner.
     → persist changed pins in order and retain a bounded list of closed locators in memory
 
 Group commands skip pins. Direct close may close a pinned tab. Cancel a group close with unsaved edits and verify no tabs disappear. Retain the active view when possible. Reopen a closed tab from disk with Ctrl+Shift+T. Verify middle click, Ctrl+W, Ctrl+Tab, saved-only close, left/right/others, overflow list and restoring pins on another launch. Do not apply top tab shortcuts over modal dialogs.
+
+Щелчок по вкладке, Ctrl+Tab, список вкладок и возврат закрытой вкладки ставят курсор в текст модуля на прежнее место. Стрелки, Home, End, Enter и пробел на полосе вкладок оставляют фокус на ней. Если модуль ещё читается, а пользователь перешёл в другое поле, фокус остаётся там.
 
 On isolated catalog and document fixtures, switch between both modules and properties,
 verify independent edits, saving one file, locating the owner, discarding the
