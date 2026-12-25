@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from test_module_panel import Browser, COMMON, expect, open_module, wait_for_ide
+from test_module_panel import Browser, COMMON, MANAGER, descriptor, expect, open_module, wait_for_ide, write
 
 LINE = "|"
 SETS = {
@@ -28,6 +28,8 @@ SHOWN = """names => [...document.querySelectorAll("#toolbar [data-at]:not([hidde
     .map(node => names ? node.getAttribute("aria-label") || "|" : node.dataset.tool || "|")"""
 PLACES = """() => [...document.querySelectorAll("header > *, #toolbar > *")].map(node => {
     const {left, width} = node.getBoundingClientRect(); return [left, width]; })"""
+CONNECTED = dict(session="s", application="Проверка", address="", recording=False, canTerminate=False,
+                 targets=[dict(id="t", kind="Server", connected=True)], stops={})
 # The place of the bar itself depends on what stands before it.
 OFFSETS = """() => [...document.querySelectorAll("#toolbar [data-at]")].map(node =>
     node.getBoundingClientRect().left - node.parentElement.getBoundingClientRect().left)"""
@@ -144,9 +146,7 @@ class Toolbar(Browser):
             expect(page.locator("#inspector")).to_be_visible(visible=not opened)
 
     def test_stops_of_the_debugger_do_not_move_the_bar(self):
-        state = dict(session="s", application="Проверка", address="", recording=False, canTerminate=False,
-                     targets=[dict(id="t", kind="Server", connected=True)], stops={})
-        sent = []
+        state, sent = dict(CONNECTED), []
 
         def debug(route):
             op = route.request.post_data_json["op"]
@@ -181,6 +181,125 @@ class Toolbar(Browser):
             expect(self.tool(page, "dbgMeasure")).to_have_attribute("aria-pressed", "true")
             self.assertEqual(sent.count("Step"), 1)
             self.assertEqual(page.evaluate(PLACES), places)
+
+    def test_next_step_with_the_same_key(self):
+        state, sent = dict(CONNECTED), []
+
+        def debug(route):
+            op = route.request.post_data_json["op"]
+            if op == "evaluate":
+                return route.fulfill(json={"values": []})
+            if op == "Step":
+                sent.append(op)
+                state["stops"] = {}
+            route.fulfill(json=state)
+
+        def stop(line):
+            state["stops"] = {"t": dict(id=str(line), frames=[dict(name="Тест", line=line, path=COMMON)])}
+            page.wait_for_function("line => editor.getPosition()?.lineNumber === line", arg=line)
+
+        with self.session() as page:
+            open_module(page, COMMON)
+            text = page.evaluate("editor.getValue()")
+            page.route("**/api/debug", debug)
+            page.reload()
+            open_module(page, COMMON)
+            step = self.tool(page, "dbgStep")
+            # A stop that does not follow the bar gives the focus to the module.
+            stop(3)
+            self.assertTrue(page.evaluate("editor.hasTextFocus()"))
+            step.click()
+            expect(step).to_be_disabled()
+            stop(6)
+            expect(step).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(step).to_be_disabled()
+            stop(7)
+            expect(step).to_be_focused()
+            self.assertEqual(sent, ["Step", "Step"])
+            self.assertEqual(page.evaluate("editor.getValue()"), text)
+            page.evaluate("jumpLine(1)")
+            stop(2)
+            self.assertTrue(page.evaluate("editor.hasTextFocus()"))
+
+    def test_commands_of_a_module_wait_for_it(self):
+        commands = ["point", "watch", "foldAll", "unfoldAll"]
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("commands => buttonBar.replace({development: commands})", commands)
+            held = []
+            page.route("**/api/document?*", lambda route: held.append(route))
+            page.evaluate("path => { void resolveFileNode(path).then(node => show(node)); }", MANAGER)
+            page.wait_for_function("path => active.path === path", arg=MANAGER)
+            for name in commands:
+                self.pale(page, name, "Модуль не загружен")
+                page.evaluate("id => ideSettings.run(id)", name)
+            self.assertTrue(held)
+            for route in held:
+                route.fulfill(status=400, json={"error": "Файл занят"})
+            expect(page.locator("#notice")).to_have_text("Файл занят")
+            for name in commands:
+                self.pale(page, name, "Модуль не загружен")
+            page.unroute("**/api/document?*")
+            open_module(page, MANAGER)
+            for name in commands:
+                expect(self.tool(page, name)).to_be_enabled()
+
+    def test_closing_waits_for_the_last_change(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            held, holding = [], True
+            page.route("**/api/toolbar", lambda route: held.append(route) if holding else route.continue_())
+            self.open_list(page, "launch")
+            for name in ("launch", "locate"):
+                self.row(page, name).click()
+            # The window of the IDE waits for this before it closes.
+            page.evaluate("() => { void flushTabs().then(() => { window.flushed = true; }); }")
+            page.wait_for_timeout(500)
+            self.assertEqual((len(held), page.evaluate("window.flushed")), (1, None))
+            holding = False
+            held[0].continue_()
+            page.wait_for_function("window.flushed")
+            self.assertEqual(json.loads(self.file().read_text("utf8"))["toolbar"],
+                             dict(development=[item for item in DEVELOPMENT if item not in ("launch", "locate")]))
+
+    def test_another_set_cancels_the_drag(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.grab(page, self.tool(page, "save"), 400, 400)
+            expect(page.locator("#toolGhost")).to_be_visible()
+            # The debugger does it when a session starts.
+            page.evaluate("panelDock.switchTo('debug')")
+            expect(page.locator("#toolGhost")).to_be_hidden()
+            page.mouse.up()
+            self.assertEqual(self.shown(page, True), SETS["debug"])
+            self.grab(page, self.tool(page, "dbgStep"), 400, 400)
+            page.evaluate("buttonBar.replace({debug: ['save', 'update', 'watch']})")
+            page.mouse.up()
+            self.assertEqual(self.shown(page), ["save", "update", "watch"])
+            self.perspective(page, "development")
+            self.assertEqual(self.shown(page), DEVELOPMENT)
+
+    def test_two_pages_change_different_perspectives(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            other = self.browser.new_page(viewport={"width": 1500, "height": 900})
+            self.addCleanup(other.close)
+            other.goto(page.url)
+            wait_for_ide(other)
+            self.perspective(other, "git")
+            for where, name in ((page, "launch"), (other, "gitPush")):
+                self.open_list(where, name)
+                with where.expect_response("**/api/toolbar"):
+                    self.row(where, name).click()
+            sets = dict(development=[item for item in DEVELOPMENT if item != "launch"],
+                        git=["gitRefresh", "gitFetch", "gitPull", LINE, "gitCommit", "gitCreate", "gitCompare", "gitStash",
+                             LINE, "save"])
+            self.assertEqual(json.loads(self.file().read_text("utf8"))["toolbar"], sets)
+            with page.expect_response("**/api/toolbar"):
+                page.locator("#toolList").get_by_text("Сбросить панель", exact=True).click()
+            del sets["development"]
+            self.assertEqual(json.loads(self.file().read_text("utf8"))["toolbar"], sets)
 
     def test_mouse_moves_and_takes_off(self):
         with self.session() as page:
@@ -335,6 +454,36 @@ class Toolbar(Browser):
             page.keyboard.press("End")
             expect(page.get_by_text("Настройка…", exact=True)).to_be_in_viewport()
 
+    def test_overflow_closes_with_a_change(self):
+        with self.session(850) as page:
+            open_module(page, COMMON)
+            hidden = "all => all.map(node => node.dataset.tool).filter(Boolean)"
+            overflow = page.locator("#toolOverflow")
+            page.click("#toolMore")
+            self.grab(page, overflow.locator('[data-tool="toggleProblems"]'), *self.before(page, "undoDraft"))
+            self.drop(page)
+            self.assertEqual(self.shown(page)[:3], ["save", "toggleProblems", "undoDraft"])
+            expect(overflow).to_be_hidden()
+            page.click("#toolMore")
+            rows = overflow.locator("[data-tool]").evaluate_all(hidden)
+            self.assertNotIn("toggleProblems", rows)
+            self.assertEqual(rows, page.locator("#toolbar [data-at][hidden]").evaluate_all(hidden))
+            page.set_viewport_size({"width": 1500, "height": 900})
+            expect(overflow).to_be_hidden()
+
+    def test_icon_of_the_debugger_in_a_narrow_window(self):
+        with self.session(850) as page:
+            page.route("**/api/debug", lambda route: route.fulfill(json=CONNECTED))
+            page.reload()
+            open_module(page, COMMON)
+            expect(page.locator("#toggleDebug")).to_be_visible()
+            expect(page.locator("#bslStatus")).to_be_visible()
+            for density in ("compact", "medium", "large"):
+                with self.subTest(density):
+                    page.evaluate("density => { document.body.dataset.density = density; }", density)
+                    icon = page.locator("#toggleDebug svg").bounding_box()
+                    self.assertLessEqual(icon["x"] + icon["width"], page.locator("#toggleProcesses").bounding_box()["x"])
+
     def test_first_paint_has_the_bar(self):
         with self.session() as page:
             open_module(page, COMMON)
@@ -380,11 +529,14 @@ class Toolbar(Browser):
                 self.row(page, "locate").click()
             sets["development"].append("locate")
             self.assertEqual(json.loads(file.read_text("utf8"))["toolbar"], sets)
-            for text in ("", "[]", "{}", '{"toolbar": 5}', '{"toolbar": {"development": "save"}}',
+            deep = "[" * 200000 + "]" * 200000
+            self.file("toolbar.json").with_name("theme.json").write_text('{"theme": ' + deep + "}", "utf8")
+            for text in ("", "[]", "{}", '{"toolbar": ' + deep + "}", '{"toolbar": 5}', '{"toolbar": {"development": "save"}}',
                          '{"toolbar": {"development": ["\\"><script>"]}}'):
                 file.write_text(text, "utf8")
                 page.reload()
-                self.assertEqual(self.shown(page), DEVELOPMENT, text)
+                self.assertEqual(self.shown(page), DEVELOPMENT, text[:80])
+                self.assertEqual(file.read_text("utf8"), text)
             for wrong in (None, [], dict(development=[5]), dict(development=["a b"]), {"a-b": []}, dict(git=["save"] * 129)):
                 answer = page.request.post(url + "/api/toolbar", data={"toolbar": wrong},
                                            headers={"Origin": url, "X-1C-Editor": "1"})
@@ -417,6 +569,12 @@ class Toolbar(Browser):
             expect(result).to_contain_text("Настройки загружены")
             expect(result).not_to_contain_text("Пропущены")
             self.assertEqual(self.shown(page), changed)
+            page.route("**/api/toolbar", lambda route: route.fulfill(status=400, json={"error": "Диск заполнен"}))
+            page.click("#wsApply")
+            expect(error).to_have_text("Настройки сохранены, кроме кнопок панели. Диск заполнен")
+            expect(page.locator("#wsDialog")).to_be_visible()
+            self.assertEqual(self.shown(page), changed)
+            page.unroute("**/api/toolbar")
             with page.expect_response("**/api/toolbar"):
                 page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
@@ -480,6 +638,70 @@ class Toolbar(Browser):
             expect(page.locator("#gitTarget")).to_be_visible()
             page.click("#wsCancel")
             self.assertEqual(set(sent), {"status"})
+
+    def test_git_commands_take_the_project_of_the_tab(self):
+        def project(name):
+            folder = self.folder / name
+            write(folder, "Configuration.xml", descriptor(
+                "Configuration", name, "<CommonModule>ОбщегоНазначения</CommonModule>",
+                "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+            write(folder, COMMON.replace("/Ext/Module.bsl", ".xml"), descriptor("CommonModule", "ОбщегоНазначения"))
+            write(folder, COMMON, "// " + name)
+            return page.evaluate("""async ([path, label]) => {
+                const result = await projects.post({op: "project", path, kind: "extension", label, owner: "main"});
+                $("wsRefresh").click();
+                return result.projects.find(project => project.label === label).id;
+            }""", [str(folder), name])
+
+        def chosen(id):
+            expect(page.locator("#perspective button[value=git]")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#gitProject")).to_have_value(id)
+
+        def answer(route):
+            body = route.request.post_data_json
+            asked.append((body["project"], body["op"]))
+            route.fulfill(json=dict(SNAPSHOT, summary=dict(SNAPSHOT["summary"], repoRoot="/" + body["project"])))
+
+        asked = []
+        for folder in (self.root, self.folder / "Второй"):
+            subprocess.run(["git", "init", "-q", str(folder)], check=True)
+        with self.session() as page:
+            second, third = project("Второй"), project("Третий")
+            page.wait_for_function("() => projects.nodes.length === 3")
+            page.route("**/api/git", answer)
+            page.evaluate("buttonBar.replace({development: ['gitStash', 'gitCompare']})")
+            open_module(page, COMMON)
+            self.perspective(page, "git")
+            chosen("main")
+            # The tab of another project. Git still remembers the first one.
+            self.perspective(page, "development")
+            open_module(page, f"@{second}/{COMMON}")
+            asked.clear()
+            self.tool(page, "gitStash").click()
+            question = page.locator("dialog.question")
+            expect(question).to_contain_text("/" + second)
+            chosen(second)
+            page.keyboard.press("Escape")
+            expect(question).to_be_hidden()
+            self.assertEqual({id for id, _ in asked}, {second})
+            # This one has no repository.
+            self.perspective(page, "development")
+            open_module(page, f"@{third}/{COMMON}")
+            for name in ("gitStash", "gitCompare"):
+                self.pale(page, name, 'Проект "Третий" не подключён к Git')
+            # Without tabs the command belongs to the project chosen in Git.
+            page.evaluate("() => { for (const tab of tabs.filter(tab => ownerTab(tab) === tab)) tabBar.discard(tab); }")
+            page.wait_for_function("!active")
+            asked.clear()
+            self.tool(page, "gitCompare").click()
+            chosen(second)
+            expect(page.locator("#gitPatch")).to_have_text("Нет различий")
+            self.assertEqual({id for id, _ in asked}, {second})
+            # That project is removed: another one is not taken instead of it.
+            self.perspective(page, "development")
+            page.evaluate("async id => { await projects.post({op: 'detach', id}); $('wsRefresh').click(); }", second)
+            page.wait_for_function("() => projects.nodes.length === 2")
+            self.pale(page, "gitStash", 'Выберите проект в перспективе "Гит"')
 
     def test_without_repository(self):
         with self.session() as page:

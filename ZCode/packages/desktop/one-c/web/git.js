@@ -451,11 +451,23 @@ window.gitTools = (() => {
   const exchange = { gitFetch: "fetch", gitPull: "pull", gitPush: "push", gitStash: "stash" };
   const control = (id) => exchange[id] ? $("gitAction").querySelector('[value="' + exchange[id] + '"]') : $(id);
 
+  /** Outside of Git a command belongs to the project of the active tab, without tabs to the one chosen in Git. */
+  function commandProject() {
+    const id = active ? active.n.workspaceId : project || chosen()?.workspaceId;
+    return projects.nodes.find((n) => n.workspaceId === id);
+  }
+
   /** Why the command cannot run now, an empty line when it can. */
   function unavailable(id) {
     if (!projects.nodes.length) return "Нет подключённых проектов";
-    if ($("gitBar").hidden || !control(id).disabled) return "";
+    const outside = $("gitBar").hidden;
+    if (!outside && !control(id).disabled) return "";
     if (writing) return "Выполняется операция Git";
+    if (outside) {
+      const target = commandProject()?.project;
+      if (!target) return 'Выберите проект в перспективе "Гит"';
+      return target.gitRoot ? "" : 'Проект "' + target.label + '" не подключён к Git';
+    }
     if (!snapshot) return $("gitStatus").textContent;
     return id === "gitCommit" ? "В индексе нет изменений" : "Нет удалённого репозитория";
   }
@@ -464,7 +476,7 @@ window.gitTools = (() => {
     if (unavailable(id)) return;
     const op = exchange[id] || { gitCreate: "create", gitCommit: "commit", gitCompare: "compare" }[id];
     const title = control(id).title || control(id).textContent;
-    if ($("gitBar").hidden) select(chosen().workspaceId, null, op, title);
+    if ($("gitBar").hidden) select(commandProject().workspaceId, null, op, title);
     else if (exchange[id]) action(op, title).catch((error) => message(error.message, true));
     else if (id === "gitCommit" && !$("gitMessage").value.trim()) {
       panel("gitChanges");

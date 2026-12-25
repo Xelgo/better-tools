@@ -110,19 +110,26 @@ def load(workspace):
         return {"bindings": {}, "profiles": [], "selected": 0}
 
 
+def stored(workspace, name):
+    """The value of a small file with one setting. A damaged file, also a too deeply nested one, means no value."""
+    try:
+        return json.loads(checked(workspace.file.with_name(name + ".json")).read_text("utf8"))[name]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def stored_toolbar(workspace):
+    sets = stored(workspace, "toolbar")
+    return sets if valid_toolbar(sets) else {}
+
+
 def page(workspace, html):
     """Put the chosen theme and buttons into the page itself: a request for them would come after the first paint."""
-    def stored(name):
-        try:
-            return json.loads(checked(workspace.file.with_name(name + ".json")).read_text("utf8"))[name]
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-
     attributes = ""
-    theme, toolbar = stored("theme"), stored("toolbar")
+    theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
     if theme in ("light", "dark"):
         attributes += f'data-theme="{theme}" '
-    if toolbar and valid_toolbar(toolbar):
+    if toolbar:
         attributes += f'data-toolbar="{escape(json.dumps(toolbar))}" '
     return html.replace(b"<html ", f"<html {attributes}".encode(), 1)
 
@@ -150,7 +157,10 @@ def save_theme(workspace, theme):
     return {"theme": theme}
 
 
-def save_toolbar(workspace, sets):
+def save_toolbar(workspace, sets, replace=False):
+    """Change only the given perspectives, None returns the default buttons. The import replaces all the sets."""
+    if isinstance(sets, dict) and not replace:
+        sets = {name: items for name, items in {**stored_toolbar(workspace), **sets}.items() if items is not None}
     if not valid_toolbar(sets):
         raise ValueError("Проверьте кнопки панели")
     # A file of its own for the same reason as the theme.

@@ -20,7 +20,8 @@ window.buttonBar = (() => {
   const base = connected => projects.busy() ? "Дождитесь завершения операции с базой" :
     connected && debugTools.connected() ? "Отладка уже идёт" : "Нет базы у текущей конфигурации";
   const opened = () => active && $("gitDiff").hidden ? "" : "Откройте объект или модуль";
-  const module = () => active?.mode === "bsl" && $("gitDiff").hidden ? "" : "Откройте модуль";
+  const module = () => active?.mode !== "bsl" || !$("gitDiff").hidden ? "Откройте модуль" :
+    debugTools.moduleReady() ? "" : "Модуль не загружен";
   const stopped = id => off(id, "Доступно, когда отладчик остановился");
   const session = id => off(id, "Отладка не запущена");
   const git = id => () => gitTools.unavailable(id);
@@ -79,6 +80,8 @@ window.buttonBar = (() => {
   const items = Object.assign({}, ...Object.values(groups));
   const buttons = new Map();
   let sets = read(), perspective = "development", ready = false, stop, saving = Promise.resolve();
+  // Ends the running drag without a change.
+  let cancelDrag;
 
   const record = value => !!value && typeof value === "object" && !Array.isArray(value);
   const name = value => typeof value === "string" && /^[a-zA-Z]\w{0,63}$/.test(value);
@@ -152,8 +155,9 @@ window.buttonBar = (() => {
     setStop();
   }
 
-  /** What does not fit goes under the last button in the same order. */
+  /** What does not fit goes under the last button in the same order. An open list of it would show the previous state. */
   function fit() {
+    if (overflow.matches(":popover-open")) overflow.hidePopover();
     const nodes = [...bar.querySelectorAll("[data-at]")];
     for (const node of nodes) node.hidden = false;
     while (nodes.length && (bar.scrollWidth > bar.clientWidth || !nodes.at(-1).dataset.tool)) nodes.pop().hidden = true;
@@ -162,6 +166,8 @@ window.buttonBar = (() => {
 
   /** Lines without buttons around them stay in the list, but are not shown. */
   function render() {
+    // A drag remembers a place in the previous set.
+    cancelDrag?.();
     const focused = bar.contains(document.activeElement) ? document.activeElement : null;
     const nodes = [];
     let pending;
@@ -194,14 +200,21 @@ window.buttonBar = (() => {
     if (focused?.isConnected && bar.contains(focused)) focused.focus({ preventScroll: true });
   }
 
+  /** Quick changes are written in their order. */
+  function write(body) {
+    const sent = saving.then(() => projects.post(body, "toolbar"));
+    saving = sent.catch(() => {});
+    return sent;
+  }
+
   function commit(list) {
     if (list) sets[perspective] = list;
     else delete sets[perspective];
     render();
     for (const row of menu.querySelectorAll("[data-tool]"))
       row.setAttribute("aria-checked", String(current().includes(row.dataset.tool)));
-    // Quick changes are written in their order.
-    saving = saving.then(() => projects.post({ toolbar: sets }, "toolbar"))
+    // Only this perspective: another page may have changed the others.
+    write({ toolbar: { [perspective]: list || null } })
       .catch(error => status("Не удалось сохранить кнопки панели. " + error.message, true));
   }
 
@@ -352,6 +365,7 @@ window.buttonBar = (() => {
 
     function end(accepted) {
       events.abort();
+      cancelDrag = null;
       if (!moving) return;
       ghost.hidePopover();
       mark.hidden = true;
@@ -370,6 +384,7 @@ window.buttonBar = (() => {
       if (list.join() !== current().join()) commit(list);
     }
 
+    cancelDrag = () => end(false);
     window.addEventListener("pointermove", move, options);
     window.addEventListener("pointerup", e => { if (e.pointerId === down.pointerId) end(true); }, options);
     window.addEventListener("pointercancel", () => end(false), options);
@@ -403,14 +418,17 @@ window.buttonBar = (() => {
   return {
     refresh, valid,
     sets: () => sets,
-    replace(next) {
+    /** The last change is written. */
+    flush: () => saving,
+    /** All the sets at once. The bar changes only after they are saved. */
+    async replace(next) {
+      await write({ toolbar: next, replace: true });
       sets = next;
-      commit(sets[perspective]);
+      render();
     },
     show(name) {
       perspective = name;
       if (menu.matches(":popover-open")) menu.hidePopover();
-      if (overflow.matches(":popover-open")) overflow.hidePopover();
       render();
     },
     /** The combinations have changed, and with them the width of the buttons. */

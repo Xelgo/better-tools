@@ -167,7 +167,9 @@ window.ideSettings = (() => {
       panelDock.refresh?.("navigator");
       $("filter").focus();
       $("filter").select();
-    } else if (folding(id)) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
+    } else if (folding(id)) {
+      if (editor?.getModel()) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
+    }
     else if (id === "point" || id === "watch") debugTools.editorCommand(id);
     else if (id.startsWith("git")) gitTools.run(id);
     else $(button || id).click();
@@ -620,7 +622,9 @@ window.ideSettings = (() => {
       if (!checkedEditor(draft.editor)) delete draft.editor;
       const { toolbar: buttons, ...settings } = draft;
       apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
-      if (buttons) buttonBar.replace(buttons);
+      if (buttons) await buttonBar.replace(buttons).catch(error => {
+        throw Error("Настройки сохранены, кроме кнопок панели. " + error.message);
+      });
     });
     const nav = document.querySelector(".idePreferences nav");
     for (const [id, , , render] of sections) {

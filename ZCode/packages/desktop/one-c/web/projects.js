@@ -135,6 +135,8 @@ window.projects = (() => {
       if (t.mode === "form" && rebound.has(t.n.workspaceId)) t.pendingMetadata = true;
     }
     paint();
+    // The Git commands depend on the repositories. The first time initPanels does it.
+    if (panelDock.refresh) buttonBar.refresh();
   }
   function focus(n, force = false) {
     const p = byId.get(n?.workspaceId);

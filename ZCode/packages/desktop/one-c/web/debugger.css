@@ -64,7 +64,7 @@
   cursor: default;
 }
 #toggleDebug {
-  min-width: 0;
+  min-width: 32px; /* The icon with its padding. */
   max-width: 22vw;
 }
 #toggleDebug.paused,

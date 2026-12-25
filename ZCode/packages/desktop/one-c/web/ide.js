@@ -446,10 +446,10 @@ function mark(t) {
     refreshActions();
   }
 }
-window.jumpLine = function jumpLine(line, column = 1) {
+window.jumpLine = function jumpLine(line, column = 1, focus = true) {
   editor.setPosition({ lineNumber: line, column });
   editor.revealLineInCenter(line);
-  editor.focus();
+  if (focus) editor.focus();
 };
 function updateMethods(t) {
   if (active !== t || t.mode !== "bsl") return;

@@ -883,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/theme':
                     payload = ide_settings.save_theme(workspace, body.get('theme'))
                 elif self.path == '/api/toolbar':
-                    payload = ide_settings.save_toolbar(workspace, body.get('toolbar'))
+                    payload = ide_settings.save_toolbar(workspace, body.get('toolbar'), body.get('replace') is True)
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}

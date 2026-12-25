@@ -66,7 +66,9 @@ command and ignores the menu while a dialog is open. Without the preload it show
 
 The bar of buttons and its list belong to toolbar.js. A native menu cannot start a drag, so the window menu has one
 item and oneCToolbar.onOpen(handler) asks the page to open its own list. The page ignores it while a dialog is open.
-POST /api/toolbar takes { toolbar: { perspective: [command or "|"] } } with the changed sets only and writes toolbar.json.
+POST /api/toolbar takes { toolbar: { perspective: [command or "|"] } } and changes only these perspectives in
+toolbar.json, null returns the default set. The import adds replace: true and replaces all the sets. flushTabs()
+also waits for the last change of the bar.
 The reader checks the form of the names, not their meaning: names of a newer version stay in the file. It puts the
 stored sets into data-toolbar of the page. A damaged file means the default sets. ideSettings.run(id) is the only way
 to run a command for its key and its button.
