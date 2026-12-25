@@ -885,15 +885,16 @@ class Dump:
             if "BasedOn" not in DESCRIPTORS.get(item.tag, {}) or not name.isidentifier():
                 continue
             try:
-                file = self.path(object_path(item.tag, name))
+                # Every repaint of the form comes here, and the check of a path takes longer than its stamp.
+                file, previous, bases = self._preview_bases.get((item.tag, name), (None, None, None))
+                file = file or self.path(object_path(item.tag, name))
                 stat = file.stat()
                 stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-                previous, bases = self._preview_bases.get(file, (None, None))
                 if previous != stamp:
                     raw = file.read_bytes()
                     refs = xml(raw).findall(item.tag + "/Properties/BasedOn/Item") if b"</BasedOn>" in raw else []
                     bases = {(ref.text or "").strip() for ref in refs}
-                    self._preview_bases[file] = (stamp, bases)
+                    self._preview_bases[item.tag, name] = (file, stamp, bases)
                 result.update(bases)
             except (OSError, ValueError, ET.ParseError, LookupError):
                 continue
