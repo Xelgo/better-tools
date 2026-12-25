@@ -89,8 +89,7 @@ function renderTreeRows(force = false) {
     const group = n.kind === "group";
     const detail = treeSearch.detailHtml(n);
     const support = projects.isConfiguration(n) ? n.support : undefined;
-    const config = n.kind === "Configuration" ? n.parent.data : null;
-    const title = config && config.title !== n.label ? config.title : "";
+    const version = n.kind === "Configuration" && n.parent.data.version;
     return (
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
@@ -104,8 +103,7 @@ function renderTreeRows(force = false) {
       '" style="--depth:' +
       depth +
       '" title="' +
-      esc([n.label, title, config?.version, config?.vendor, supportEditor.label(support),
-        config?.delivery.error, n.tip].filter(Boolean).join("\n")) +
+      esc(projects.metadataTitle(n, support)) +
       '"><span class="arrow">' +
       (branch(n) ? icon(open ? "chevron-down" : "chevron-right") : "") +
       "</span>" +
@@ -114,7 +112,7 @@ function renderTreeRows(force = false) {
       '<span class="label">' +
       treeSearch.labelHtml(n) +
       "</span>" +
-      (config?.version ? '<small class="configVersion">' + esc(config.version) + "</small>" : "") +
+      (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + groupCount(n) + "</small>"
         : detail
