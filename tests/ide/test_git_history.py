@@ -254,6 +254,49 @@ class HistoryData(Repository):
         with self.assertRaisesRegex(ValueError, "Двоичный"):
             self.ask("pair", hash=self.commit("Картинка"), parent="", old="", path="cf/Roles/Картинка.bin")
 
+    def test_two_commits_and_the_working_copy(self):
+        write(self.root, "Roles/Старая.xml", "1")
+        write(self.root, "Roles/Общая.xml", "один\nдва\n")
+        # The clock of the first computer is ahead, the parent is older all the same.
+        first = self.commit("Первая", day=9)
+        (self.root / "Roles/Старая.xml").unlink()
+        write(self.root, "Roles/Общая.xml", "один\nтри\n")
+        last = self.commit("Вторая", day=2)
+
+        def rows(answer):
+            return {file["path"]: file["status"] for file in answer["files"]}
+
+        for sides in ((first, last), (last, first)):
+            answer = self.ask("compare", **{"from": sides[0], "to": sides[1]})
+            self.assertEqual((answer["parent"], answer["hash"]), (first, last))
+        self.assertEqual([side["subject"] for side in answer["compare"]], ["Первая", "Вторая"])
+        self.assertEqual([(item["name"], item["status"]) for item in answer["objects"]], [("Общая", "M"), ("Старая", "D")])
+        swapped = self.ask("compare", **{"from": last, "to": first, "ordered": True})
+        self.assertEqual(rows(swapped), {"cf/Roles/Общая.xml": "M", "cf/Roles/Старая.xml": "A"})
+        # Commits of separate branches have only their dates.
+        git(self.repo, "checkout", "-q", "-b", "other", first)
+        other = self.commit("Другая ветка", day=5)
+        self.assertEqual(self.ask("compare", **{"from": other, "to": last})["parent"], last)
+        git(self.repo, "checkout", "-q", "main")
+
+        write(self.root, "Roles/Новая.xml", "новая")
+        (self.root / "Roles/Общая.xml").write_bytes("один\r\nчетыре\r\n".encode("utf-8-sig"))
+        answer = self.ask("compare", **{"from": last, "to": "work"})
+        self.assertEqual(rows(answer), {"cf/Roles/Новая.xml": "A", "cf/Roles/Общая.xml": "M"})
+        self.assertEqual(answer["compare"][1], None)
+        self.assertEqual(rows(self.ask("compare", **{"from": "work", "to": last}))["cf/Roles/Новая.xml"], "D")
+        path = "cf/Roles/Общая.xml"
+        self.assertEqual(self.ask("pair", parent=last, hash="work", old=path, path=path),
+                         dict(left="один\nтри\n", right="один\nчетыре\n"))
+        # A file that left only the index has not left the working copy.
+        git(self.repo, "rm", "-q", "--cached", "cf/Roles/Общая.xml")
+        self.assertEqual(rows(self.ask("compare", **{"from": last, "to": "work"}))[path], "M")
+        with self.assertRaises(ValueError):
+            self.ask("compare", **{"from": last, "to": last})
+        for bad in ("../secret.txt", "/etc/hosts", "C:/secret.txt", ".git/config"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.ask("pair", parent="", hash="work", old="", path=bad)
+
     def test_cancelled_request_ends_git(self):
         self.commit("Начало")
         # Git waits for the end of the input, which a helper never sends.

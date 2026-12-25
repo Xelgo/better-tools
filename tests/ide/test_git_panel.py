@@ -144,6 +144,43 @@ class GitPanel(Tree):
             page.click("#gitComposition [data-locate]")
             expect(page.locator("#tree .row.selected")).to_contain_text(DOCUMENT)
 
+    def test_two_commits(self):
+        self.history()
+        with self.panel() as page:
+            self.choose(page, "Слияние")
+            rows = page.locator("#gitCommits [data-hash]")
+            rows.filter(has_text="Начало").click(modifiers=["ControlOrMeta"])
+            expect(page.locator('#gitCommits [aria-selected="true"]')).to_have_count(2)
+            expect(self.item(page, "")).to_have_count(0)
+            page.get_by_text("Сравнить коммиты", exact=True).click()
+            sides = page.locator("#gitCommitInfo dd")
+            expect(sides.first).to_contain_text("Начало")
+            expect(sides.last).to_contain_text("Слияние")
+            expect(self.item(page, CATALOG)).to_have_count(1)
+            self.item(page, "ОбщегоНазначения").click()
+            editors = page.locator("#gitPairEditor .editor")
+            expect(editors.first).to_contain_text("Служебные методы")
+            expect(editors.last).to_contain_text("Правка")
+            page.click("[data-swap]")
+            expect(sides.first).to_contain_text("Слияние")
+            self.item(page, "ОбщегоНазначения").click()
+            expect(editors.first).to_contain_text("Правка")
+            expect(editors.last).to_contain_text("Служебные методы")
+            # A plain click returns to one commit.
+            self.choose(page, "Начало")
+            expect(page.locator('#gitCommits [aria-selected="true"]')).to_have_count(1)
+
+    def test_commit_and_working_copy(self):
+        self.commit("Начало")
+        write(self.root, COMMON, "// Ещё не в коммите")
+        with self.panel() as page:
+            self.choose(page, "Начало")
+            page.get_by_text("Сравнить с рабочей копией", exact=True).click()
+            expect(page.locator("#gitCommitInfo dd")).to_contain_text(["Начало", "Рабочая копия"])
+            self.item(page, "ОбщегоНазначения").click()
+            expect(page.locator("#gitPairSides")).to_contain_text("рабочая копия")
+            expect(page.locator("#gitPairEditor .editor").last).to_contain_text("Ещё не в коммите")
+
     def test_changes_made_outside(self):
         with self.panel() as page:
             status = page.locator("#gitHistoryStatus")

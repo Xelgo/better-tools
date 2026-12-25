@@ -1,16 +1,16 @@
 // The history of the repository: branches, the graph of commits and the objects that a commit has changed.
 window.gitHistory = (() => {
-  const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, ITEM = 24;
+  const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, ITEM = 24, WORK = "work";
   const marks = { A: "добавлен", M: "изменён", D: "удалён", R: "переименован" };
   const stamp = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
   const date = (seconds) => stamp.format(seconds * 1000).replace(",", "");
-  const short = (hash) => hash.slice(0, 8);
+  const short = (hash) => hash === WORK ? "рабочая копия" : hash.slice(0, 8);
   const empty = () => ({ ref: "", title: "", paths: [], text: "", author: "", since: "", until: "", path: "" });
   const fields = { text: "gitSearch", author: "gitAuthor", since: "gitSince", until: "gitUntil", path: "gitHistoryPath" };
   const running = {};
   let project, info, filter = empty(), wanted;
   let commits = [], graph = [], lanes, width = 1, more = false, next = 0, loading = false, tips = [];
-  let labels = new Map(), hash = "", details, byFiles = false, narrow = false, diff;
+  let labels = new Map(), hash = "", second = "", details, byFiles = false, narrow = false, diff;
   let closed = new Set(), opened = new Set(), rows = [], typing;
 
   /** A new request of the same kind replaces the previous one, and the server stops its Git. */
@@ -91,7 +91,7 @@ window.gitHistory = (() => {
   const list = virtual($("gitCommits"), $("gitCommits"), rowHeight, () => commits.length, (i) => {
     const c = commits[i];
     return '<div role="option" class="gitCommitRow" id="gitCommit' + i + '" data-hash="' + c.hash + '" aria-selected="' +
-      (c.hash === hash) + '" style="height:' + rowHeight() + 'px" title="' +
+      (c.hash === hash || c.hash === second) + '" style="height:' + rowHeight() + 'px" title="' +
       esc([c.subject, c.author + " · " + date(c.time), c.hash].join("\n")) + '">' + drawing(graph[i], rowHeight()) +
       '<div class="gitCommitText"><span class="gitSubject">' + badges(c.hash, narrow ? 2 : 4) +
       "<span>" + esc(c.subject || "Без сообщения") + '</span></span><small class="gitAuthorName">' + esc(c.author) +
@@ -246,6 +246,7 @@ window.gitHistory = (() => {
 
   function choose(value) {
     hash = value;
+    second = "";
     const index = commits.findIndex((c) => c.hash === value);
     if (index < 0) list.draw();
     else {
@@ -255,14 +256,28 @@ window.gitHistory = (() => {
     void readCommit();
   }
 
+  /** Ctrl adds the second commit to the chosen one. */
+  function chooseSecond(value) {
+    if (!hash || value === hash || value === second) return choose(value === hash && second || hash || value);
+    second = value;
+    list.draw();
+    forget();
+    const line = (item) => '<dd><code>' + short(item) + "</code> " + esc(commits.find((c) => c.hash === item)?.subject || "") + "</dd>";
+    $("gitCommitInfo").innerHTML = "<h3>Выбраны два коммита</h3><dl><dt>1</dt>" + line(hash) + "<dt>2</dt>" + line(second) +
+      '</dl><div class="gitRow"><button data-compare>Сравнить коммиты</button></div>';
+  }
+
   async function readCommit(parent = "") {
     const value = hash;
     running.details?.abort();
     // Holding an arrow key passes many commits. Only the one where it stops is read.
     await new Promise((resolve) => setTimeout(resolve, 60));
-    if (hash !== value) return;
+    if (hash === value && !second) await read("commit", { hash: value, parent });
+  }
+
+  async function read(op, data) {
     try {
-      details = await ask("details", "commit", { hash: value, parent });
+      details = await ask("details", op, data);
       closed = new Set();
       opened = new Set();
       drawCommit();
@@ -283,14 +298,22 @@ window.gitHistory = (() => {
     composition.draw();
   }
 
-  function drawCommit() {
+  /** Which versions are compared. The left one is older until the user swaps them. */
+  function comparedSides() {
+    const side = (title, info) => "<dt>" + title + "</dt><dd>" + (info
+      ? '<button class="gitParent" data-commit="' + info.hash + '" title="Показать коммит"><code>' + short(info.hash) + "</code> " +
+        esc(info.subject) + "</button>" + esc(info.author) + " · " + date(info.time) : "Рабочая копия") + "</dd>";
+    return "<h3>" + (details.compare.every(Boolean) ? "Сравнение коммитов" : "Сравнение с рабочей копией") + "</h3><dl>" +
+      side("Слева", details.compare[0]) + side("Справа", details.compare[1]) + "</dl>";
+  }
+
+  function commitProperties() {
     const d = details, [subject, ...rest] = d.message.split("\n");
     const person = (name, email, time) => esc(name) + " &lt;" + esc(email) + "&gt; · " + date(time);
     const text = rest.join("\n").trim();
     const parent = (p) => '<button class="gitParent" data-commit="' + p.hash + '" title="Перейти к родителю"><code>' + short(p.hash) +
       "</code> " + esc(p.subject) + "</button>";
-    const action = (data, title, glyph) => "<button " + data + ' title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
-    $("gitCommitInfo").innerHTML = "<h3>" + esc(subject || "Без сообщения") + "</h3>" + (text ? "<pre>" + esc(text) + "</pre>" : "") +
+    return "<h3>" + esc(subject || "Без сообщения") + "</h3>" + (text ? "<pre>" + esc(text) + "</pre>" : "") +
       '<dl><dt>Хеш</dt><dd><code class="gitHash">' + d.hash + "</code></dd><dt>Автор</dt><dd>" + person(d.author, d.email, d.time) + "</dd>" +
       (d.committer !== d.author || d.committed !== d.time
         ? "<dt>Записал</dt><dd>" + person(d.committer, d.committerEmail, d.committed) + "</dd>" : "") +
@@ -298,14 +321,23 @@ window.gitHistory = (() => {
       "</dl>" +
       (d.parents.length > 1 ? '<label class="gitAgainst">Сравнить с родителем <select id="gitAgainst">' + d.parents.map((p) =>
         '<option value="' + p.hash + '"' + (p.hash === d.parent ? " selected" : "") + ">" + esc(short(p.hash) + " " + p.subject) + "</option>").join("") +
-        "</select></label>" : "") +
+        "</select></label>" : "");
+  }
+
+  function drawCommit() {
+    const d = details;
+    const action = (data, title, glyph) => "<button " + data + ' title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
+    $("gitCommitInfo").innerHTML = (d.compare ? comparedSides() : commitProperties()) +
       '<div class="gitRow gitViews">' + (d.cut ? "" : '<button data-files="" aria-pressed="' + !byFiles +
         '">Объекты</button><button data-files="1" aria-pressed="' + byFiles + '">Файлы</button><small>' +
         (d.total > d.files.length ? "Показаны первые " + d.files.length.toLocaleString("ru") + " файлов из " : "Файлов: ") +
-        d.total.toLocaleString("ru") + "</small>") + '<span class="fill"></span>' + action("data-copy=hash", "Копировать хеш", "hash") +
-      action("data-copy=message", "Копировать сообщение", "copy") + action("data-patch", "Весь патч", "file-diff") + "</div>" +
+        d.total.toLocaleString("ru") + "</small>") + '<span class="fill"></span>' + (d.compare
+        ? action("data-swap", "Поменять стороны местами", "arrow-left-right")
+        : action("data-copy=hash", "Копировать хеш", "hash") + action("data-copy=message", "Копировать сообщение", "copy") +
+          action("data-patch", "Весь патч", "file-diff")) + "</div>" +
+      (d.compare ? "" : '<div class="gitRow gitViews"><button data-work>Сравнить с рабочей копией</button></div>') +
       (d.cut ? "<p>Копия репозитория неполная: предыдущего коммита на этом компьютере нет, поэтому изменения неизвестны.</p>"
-        : d.total ? "" : "<p>Изменений файлов нет</p>");
+        : d.total ? "" : d.compare ? "<p>Различий нет</p>" : "<p>Изменений файлов нет</p>");
     layout();
   }
 
@@ -366,7 +398,7 @@ window.gitHistory = (() => {
     $("gitPair").hidden = false;
     $("gitPairTitle").textContent = title;
     $("gitPairTitle").title = file.path;
-    $("gitPairSides").textContent = (parent ? "родитель " + short(parent) : "пусто") + " → " + short(value);
+    $("gitPairSides").textContent = (parent ? (details.compare ? "" : "родитель ") + short(parent) : "пусто") + " → " + short(value);
     $("gitPairMessage").textContent = "Чтение различий…";
     $("gitPairEditor").hidden = true;
     try {
@@ -420,6 +452,7 @@ window.gitHistory = (() => {
       replaceFilter();
       info = null;
       hash = "";
+      second = "";
       loading = false;
       $("gitRefList").replaceChildren();
       clear();
@@ -449,7 +482,7 @@ window.gitHistory = (() => {
   $("gitCommits").addEventListener("scroll", () => void loadNext());
   $("gitCommits").onclick = (e) => {
     const value = e.target.closest("[data-hash]")?.dataset.hash;
-    if (value) choose(value);
+    if (value) (e.ctrlKey || e.metaKey ? chooseSecond : choose)(value);
   };
   $("gitCommits").onkeydown = (e) => {
     const page = Math.max(1, Math.floor($("gitCommits").clientHeight / rowHeight()) - 1);
@@ -488,6 +521,9 @@ window.gitHistory = (() => {
     const { dataset } = e.target.closest("button") || {};
     if (!dataset) return;
     if (dataset.commit) choose(dataset.commit);
+    else if (dataset.compare !== undefined) void read("compare", { from: second, to: hash });
+    else if (dataset.work !== undefined) void read("compare", { from: hash, to: WORK });
+    else if (dataset.swap !== undefined) void read("compare", { from: details.hash, to: details.parent, ordered: true });
     else if (dataset.copy) copy(details[dataset.copy]);
     else if (dataset.patch !== undefined) gitTools.showPatch(details.hash);
     else if (dataset.files !== undefined) {

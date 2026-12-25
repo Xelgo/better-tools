@@ -6,11 +6,12 @@ import re
 
 from base_changes import ORDER, ROOT, part
 from git_connection import project_folder
-from git_workspace import STATUS_LIMIT, file_stamps, run
+from git_workspace import LIMIT, STATUS_LIMIT, file_path, file_stamps, run
 from metadata import EXTRAS, MODULES
 from object_kinds import KINDS, LABELS, plural
 from storage import is_service_path, workspace_method
 
+WORK = "work"  # The working copy as a side of a comparison.
 HASH = re.compile("[0-9a-f]{40}(?:[0-9a-f]{24})?")
 PAGE = 200
 MAX_PAGE = 2000
@@ -104,8 +105,9 @@ def name_status(output):
     for status in fields:
         if status:
             old = next(fields)
-            rows.append((status[0].replace("T", "M"), next(fields), old) if status[0] in "RC" else
-                        (status[0].replace("T", "M"), old, ""))
+            # Another type of the file and a conflict are changes as well.
+            rows.append((status[0], next(fields), old) if status[0] in "RC" else
+                        ("M" if status[0] in "TU" else status[0], old, ""))
     return rows
 
 
@@ -255,30 +257,78 @@ class History:
         rows = [] if cut else name_status(self.git(
             "diff-tree", "-r", "-z", "--find-renames", "-l400", "--name-status", "--no-commit-id",
             *([chosen] if chosen else ["--root"]), value, "--", limit=STATUS_LIMIT))
+        return dict(info, parent=chosen, cut=cut, **self.listing(rows))
+
+    def listing(self, rows):
         rows = [row for row in rows if not is_service_path(Path(row[1]))]
         files = rows[:MAX_FILES]
         result = composition(files, self.prefix, self.external)
         for item in result["objects"]:
             item["exists"] = (self.folder / item["path"]).is_file()
-        return dict(info, parent=chosen, cut=cut, total=len(rows), **result,
-                    files=[dict(status=status, path=path, old=old) for status, path, old in files])
+        return dict(result, total=len(rows), files=[dict(status=status, path=path, old=old) for status, path, old in files])
+
+    def compare(self, body):
+        """Two commits, or a commit and the working copy. The older commit goes to the left unless the page has swapped them."""
+        sides = [value if value == WORK else commit_hash(value) for value in (body["from"], body["to"])]
+        commits = [value for value in sides if value != WORK]
+        if not commits or sides[0] == sides[1]:
+            raise ValueError("Выберите два разных коммита")
+        rows = commit_rows(self.git("log", "--no-walk", *PLAIN, ROW, *commits, "--"))
+        info = {row["hash"]: row for row in rows}
+        if len(commits) == 2 and body.get("ordered") is not True:
+            # The clocks of two computers may differ, so an ancestor is older whatever its date is.
+            base = self.git("merge-base", *commits, diff=True).strip()
+            if base == sides[1] or base != sides[0] and info[sides[0]]["time"] > info[sides[1]]["time"]:
+                sides.reverse()
+        changes = ("-z", "--find-renames", "-l400", "--name-status")
+        if len(commits) == 2:
+            files = name_status(self.git("diff-tree", "-r", *changes, *sides, "--", limit=STATUS_LIMIT))
+        else:
+            files = self.working_changes(commits[0], changes, sides[0] == WORK)
+        return dict(compare=[info.get(side) for side in sides], parent=sides[0], hash=sides[1], cut=False, **self.listing(files))
+
+    def working_changes(self, commit, changes, reverse):
+        rows = name_status(self.git(
+            "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", *changes,
+            *(["-R"] if reverse else []), commit, "--", limit=STATUS_LIMIT))
+        absent, new = ("A", "D") if reverse else ("D", "A")
+        files = {row[1]: row for row in rows}
+        for name in self.git("ls-files", "--others", "--exclude-standard", "-z", limit=STATUS_LIMIT).split("\0"):
+            if name and not name.endswith("/"):
+                # A file removed only from the index is still there.
+                files[name] = ("M" if files.get(name, "")[:1] == (absent,) else new, name, "")
+        return sorted(files.values(), key=lambda row: row[1])
 
     def pair(self, body):
         """Both sides of one file. An empty hash or path is the side without the file."""
+        work = WORK in (body.get("parent"), body["hash"])
+
         def text(value, path):
             if not value or not path:
                 return ""
+            if value == WORK:
+                file = self.top / file_path(self.top, repository_path(path), literal=True)
+                if not file.is_file():
+                    return ""
+                with file.open("rb") as stream:
+                    raw = stream.read(LIMIT + 1)
+                if len(raw) > LIMIT:
+                    raise ValueError("Файл больше 8 МБ.")
+                return raw.decode("utf-8-sig", "replace")
             return self.git("cat-file", "blob", commit_hash(value) + ":" + repository_path(path)).removeprefix("\ufeff")
         left, right = text(body.get("parent"), body.get("old")), text(body["hash"], body.get("path"))
         if "\0" in left + right:
             raise ValueError("Двоичный файл. Сравнение текста недоступно.")
+        if work:
+            # Git may keep other line endings than the working copy has.
+            left, right = left.replace("\r\n", "\n"), right.replace("\r\n", "\n")
         return dict(left=left, right=right)
 
 
 @workspace_method
 def execute(workspace, body, gone=lambda: False):
     op = body["op"]
-    if op not in ("refs", "log", "object", "commit", "pair"):
+    if op not in ("refs", "log", "object", "commit", "compare", "pair"):
         raise ValueError("Неизвестная операция Git")
     return getattr(History(workspace, body, gone), op)(body)
 
