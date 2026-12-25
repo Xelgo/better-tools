@@ -199,6 +199,10 @@ async function main() {
   assert.deepEqual(readdirSync(starterFolder, { recursive: true }).filter((name) => /\.pyw?$/.test(name)), []);
 
   // Without an IDE the starter opens its settings by itself. The line about Python comes a little later.
+  const before = manage("analyzer");
+  assert.equal(before.state, "missing");
+  assert.ok(before.size > 0);
+  assert.equal(existsSync(join(profile, "one-c", "launcher.json")), false);
   const area = join(base, "Область");
   mkdirSync(area);
   const versions = start(starter, [area]);
@@ -214,7 +218,7 @@ async function main() {
   const settings = manage("create", fresh, "--hash-threads", "4");
   assert.equal(manage("config", fresh).mcpServers["better-tools"].command, "node");
   assert.deepEqual(manage("settings", fresh, "--disable"), { ...settings, enabled: false });
-  assert.equal(manage("analyzer", fresh).state, "missing");
+  assert.deepEqual(manage("analyzer", fresh), before);
   assert.equal(manage("proxy").mode, "system");
   console.log(`Installed IDE ${version}. It will work with ${run(python, ["--version"]).trim()} (${python})`);
 

@@ -356,7 +356,7 @@ class Dialog(Window):
         self.open(AREAS)
         self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Для всех рабочих областей")
+        expect(row).to_contain_text("BSL Analyzer")
         expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
         button = row.get_by_role("button", name="Скачать")
         bar = self.page.get_by_role("progressbar", name="BSL Analyzer · ")
@@ -374,6 +374,7 @@ class Dialog(Window):
         self.reply(number, error="Не удалось скачать BSL Analyzer с GitHub.")
         expect(self.page.locator("#versions .error")).to_have_text("Не удалось скачать BSL Analyzer с GitHub.")
         expect(self.page.locator("#progress")).to_be_empty()
+        button = row.get_by_role("button", name="Повторить")
         expect(button).to_be_focused()
         if folder:
             self.page.screenshot(path=Path(folder) / "error.png")
@@ -392,12 +393,15 @@ class Dialog(Window):
         info = dict(INFO, versions=["1.0.9"], paths={"1.0.9": "/ide"}, releases=[dict(kind="ide", version="1.0.11")])
         self.page.click("#manager")
         self.reply(self.request("manager"), info=info, manage=True)
-        self.page.get_by_role("button", name="Скачать").click()
+        self.reply(self.request("analyzer"), analyzer=MISSING)
+        self.page.click("#online")
+        self.reply(self.request("online"), info=info, refreshed=True)
+        self.page.get_by_role("button", name="Обновить").click()
         self.page.clock.pause_at(4_000_000_000_000)
         return self.request("install")
 
     def assert_numbers(self, *expected):
-        text = self.page.locator("#versions .numbers").text_content()
+        text = self.page.locator("#updates .numbers").text_content()
         self.assertEqual(text.replace("\xa0", " "), " · ".join(expected))
 
     def test_numbers_of_a_download(self):
@@ -444,17 +448,17 @@ class Dialog(Window):
         expect(cancel).to_be_disabled()
         self.reply(number, error="Установка отменена.", cancelled=True)
         expect(self.page.locator("#progress")).to_have_text("Установка отменена.")
-        expect(self.page.locator("#versions .error")).to_be_empty()
+        expect(self.page.locator("#updates .error")).to_be_empty()
         expect(cancel).to_have_count(0)
         expect(self.page.locator("#percent")).to_be_hidden()
         expect(self.page.locator("#packages")).to_contain_text("IDE 1.0.9Установлена")
-        expect(self.page.get_by_role("button", name="Скачать")).to_be_focused()
+        expect(self.page.get_by_role("button", name="Обновить")).to_be_focused()
 
     def test_failed_status_and_retry(self):
         self.open(AREAS)
         self.reply(self.request("analyzer", "/areas/0"), error="Нет папки рабочей области")
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Для всех рабочих областей")
+        expect(row).to_contain_text("BSL Analyzer")
         expect(row).to_contain_text("Не удалось проверить")
         expect(self.page.locator("#versions .error")).to_have_text("Нет папки рабочей области")
         self.assertEqual(self.page.evaluate("sent"), [])
@@ -465,6 +469,7 @@ class Dialog(Window):
 
     def open_proxy(self, **saved):
         self.open([])
+        self.reply(self.request("analyzer"), analyzer=MISSING)
         self.page.click("#proxyOpen")
         self.reply(self.request("proxy"), proxy=saved)
         expect(self.page.locator("#proxy")).to_be_visible()
@@ -531,6 +536,7 @@ class Dialog(Window):
 
     def test_python(self):
         self.open([])
+        self.reply(self.request("analyzer"), analyzer=MISSING)
         row, note = self.page.locator("#python"), self.page.locator("#pythonNote")
         expect(row).to_contain_text("Проверяем…")
         # The window does not wait: its other commands work before the answer.
@@ -538,6 +544,7 @@ class Dialog(Window):
         number = self.request("online")
         self.reply(0, python=dict(state="error", status="Не найден Python 3.11 или новее.", note="Установите Python"))
         self.reply(number, info=INFO, refreshed=True)
+        self.page.click("#done")
         expect(row).to_contain_text("Python для IDEНе найден Python 3.11 или новее.")
         expect(row).to_have_attribute("data-state", "error")
         expect(note).to_have_text("Установите Python")
@@ -546,6 +553,7 @@ class Dialog(Window):
         self.page.click("#done")
         self.page.click("#manager")
         self.reply(self.request("manager"), info=INFO, manage=True)
+        self.reply(self.request("analyzer"), analyzer=MISSING)
         expect(row).to_contain_text("Проверяем…")
         expect(note).to_be_empty()
         self.reply(0, python=dict(state="installed", status="3.14.2", note="/usr/bin/python3"))
@@ -561,6 +569,7 @@ class Dialog(Window):
 
     def test_python_setup(self):
         self.open([])
+        self.reply(self.request("analyzer"), analyzer=MISSING)
         page, dialog = self.page, self.page.locator("#pythonSetup")
         self.reply(0, python=self.OFFER)
         page.locator("#python").get_by_role("button", name="Установить…").click()
@@ -633,9 +642,34 @@ class Dialog(Window):
 
     def test_no_workspace(self):
         self.open([])
-        expect(self.page.locator("#analyzerNote")).to_contain_text("выберите рабочую область")
-        expect(self.page.locator("#analyzer")).to_be_empty()
+        self.reply(self.request("analyzer"), analyzer=MISSING)
+        row = self.page.locator("#analyzer")
+        expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
         self.assertEqual(self.page.evaluate("sent"), [])
+        row.get_by_role("button", name="Скачать").click()
+        self.assertEqual(self.page.evaluate("sent[0].data"), {})
+        number = self.request("analyzerInstall")
+        expect(row).to_contain_text("Идёт установка")
+        self.reply(0, progress=dict(step="Скачивание с GitHub", done=1, total=2))
+        expect(self.page.locator("#percent")).to_have_js_property("value", 50)
+        self.page.get_by_role("button", name="Остановить").click()
+        self.reply(self.request("cancel"))
+        self.reply(number, cancelled=True, error="Установка отменена.")
+        expect(row.get_by_role("button", name="Скачать")).to_be_focused()
+        row.locator("button").click()
+        self.reply(self.request("analyzerInstall"), analyzer=dict(MISSING, state="installed"))
+        expect(row).to_contain_text("Установлен · 0.4.10")
+        expect(row.locator("button")).to_have_count(0)
+        self.assertEqual(self.page.evaluate("sent"), [])
+
+    def test_other_installer(self):
+        self.open([])
+        self.reply(self.request("analyzer"), analyzer=dict(MISSING, state="running"))
+        row = self.page.locator("#analyzer")
+        expect(row).to_contain_text("Идёт установка")
+        row.get_by_role("button", name="Проверить").click()
+        self.reply(self.request("analyzer"), analyzer=dict(MISSING, state="installed"))
+        expect(row).to_contain_text("Установлен · 0.4.10")
 
     def test_late_status_of_another_workspace(self):
         self.open(AREAS)
@@ -645,16 +679,20 @@ class Dialog(Window):
         self.reply(number, analyzer=dict(MISSING, state="installed"))
         self.reply(self.request("analyzer", "/areas/1"), analyzer=MISSING)
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Для всех рабочих областей")
+        expect(row).to_contain_text("BSL Analyzer")
         row.get_by_role("button", name="Скачать").click()
         self.request("analyzerInstall", "/areas/1")
 
     def test_unavailable(self):
-        self.open(AREAS)
-        self.reply(self.request("analyzer"), analyzer=dict(MISSING, state="disabled", message="Причина"))
-        expect(self.page.locator("#analyzer")).to_contain_text("Отключён")
-        expect(self.page.locator("#analyzerNote")).to_have_text("Причина")
-        expect(self.page.locator("#analyzer button")).to_have_count(0)
+        for state, label in (("disabled", "Отключён"), ("override", "Задан отдельный файл"),
+                             ("unsupported", "Нет готовой сборки")):
+            self.open(AREAS)
+            self.reply(self.request("analyzer"), analyzer=dict(MISSING, state=state, message="Причина"))
+            expect(self.page.locator("#analyzer")).to_contain_text(label)
+            expect(self.page.locator("#analyzerNote")).to_have_text("Причина")
+            expect(self.page.locator("#analyzer button")).to_have_count(0)
+            self.page.click("#done")
+            self.page.reload()
 
 
 if __name__ == "__main__":

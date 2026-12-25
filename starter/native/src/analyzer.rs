@@ -16,7 +16,6 @@ use std::{
     },
     fs::{self, File},
     io::{self, ErrorKind, Read, Write},
-    iter,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -85,7 +84,7 @@ fn clean(temp: &Path, age: Duration) {
 
 struct Analyzer {
     home: PathBuf,
-    runtime: PathBuf,
+    runtime: Option<PathBuf>,
     version: String,
     target: String,
     name: String,
@@ -96,7 +95,7 @@ struct Analyzer {
 }
 
 impl Analyzer {
-    fn new(home: &Path, root: &Path) -> Result<Self> {
+    fn new(home: &Path, root: Option<&Path>) -> Result<Self> {
         let release = release();
         let version = release["version"].as_str().unwrap_or("").to_owned();
         let system = if cfg!(target_os = "macos") {
@@ -108,7 +107,9 @@ impl Analyzer {
         let asset = &release["assets"][&target];
         let mut analyzer = Self {
             home: home.into(),
-            runtime: checked(&areas::existing(root)?.join(RUNTIME))?,
+            runtime: root
+                .map(|path| checked(&areas::existing(path)?.join(RUNTIME)))
+                .transpose()?,
             name: format!("bsl-analyzer-app-{target}{EXE_SUFFIX}"),
             size: asset["size"].as_u64().unwrap_or(0),
             digest: asset["sha256"].as_str().unwrap_or("").into(),
@@ -170,7 +171,9 @@ impl Analyzer {
         let known = areas
             .iter()
             .filter_map(|row| checked(&Path::new(row["path"].as_str()?).join(RUNTIME)).ok());
-        iter::once(self.runtime.clone())
+        self.runtime
+            .iter()
+            .cloned()
             .chain(known)
             .map(|folder| self.place(&folder))
             .find(|file| self.verify(file).is_ok())
@@ -178,6 +181,12 @@ impl Analyzer {
 
     /// Does not hash the installed file: the window asks every time it opens.
     fn state(&self) -> Result<&'static str> {
+        let lock = checked(&self.path.parent().context("Нет папки")?.with_extension("lock"))?;
+        if let Ok(file) = File::open(lock) {
+            if matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)) {
+                return Ok("running");
+            }
+        }
         if !checked(&self.path)?.try_exists()? {
             let found = self.previous().is_some();
             return Ok(if found { "installed" } else { "missing" });
@@ -204,6 +213,7 @@ impl Analyzer {
             ("unsupported", text)
         } else {
             match self.state() {
+                Ok("running") => ("running", "Установка BSL Analyzer уже выполняется.".into()),
                 Ok(state) => (state, String::new()),
                 Err(e) => ("damaged", format!("{e:#}\n{}", self.path.display())),
             }
@@ -244,7 +254,9 @@ impl Analyzer {
 
     fn download(&self, session: &str, report: &dyn Fn(Value)) -> Result<()> {
         let route = proxy::saved_route(&self.home, session)?;
-        let temp = checked(&self.runtime.join("tmp"))?;
+        // Before the first workspace only the shared installation folder exists.
+        let folder = self.path.ancestors().nth(2).context("Нет папки")?;
+        let temp = checked(&self.runtime.as_deref().unwrap_or(folder).join("tmp"))?;
         clean(&temp, DAY);
         let place = fs::create_dir_all(&temp).and_then(|()| {
             let mut folder = tempfile::Builder::new();
@@ -279,12 +291,14 @@ impl Analyzer {
     }
 
     fn install(&self, session: &str, report: &dyn Fn(Value)) -> Result<()> {
-        fs::create_dir_all(&self.runtime)
-            .with_context(|| at("Не удалось создать папку", &self.runtime))?;
-        // Git must not see our files even in a repository without its own .gitignore.
-        match File::create_new(self.runtime.join(".gitignore")) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
-            file => file?.write_all(b"*\n")?,
+        if let Some(runtime) = &self.runtime {
+            fs::create_dir_all(runtime)
+                .with_context(|| at("Не удалось создать папку", runtime))?;
+            // Git must not see our files even in a repository without its own .gitignore.
+            match File::create_new(runtime.join(".gitignore")) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                file => file?.write_all(b"*\n")?,
+            }
         }
         let folder = self.path.ancestors().nth(2).context("Нет папки")?;
         let lock = format!("{}.lock", self.target);
@@ -299,12 +313,16 @@ impl Analyzer {
 }
 
 /// Only reads.
-pub fn status(home: &Path, root: &Path) -> Result<Value> {
+pub fn status(home: &Path, root: Option<&Path>) -> Result<Value> {
     Ok(Analyzer::new(home, root)?.status())
 }
 
-/// The workspace `root` holds only the temporary files.
-pub fn install(home: &Path, root: &Path, session: &str, report: &dyn Fn(Value)) -> Result<Value> {
+pub fn install(
+    home: &Path,
+    root: Option<&Path>,
+    session: &str,
+    report: &dyn Fn(Value),
+) -> Result<Value> {
     let analyzer = Analyzer::new(home, root)?;
     let status = analyzer.status();
     ensure!(
@@ -327,7 +345,7 @@ mod tests {
     fn copy_never_replaces_a_file() {
         let folder = tempfile::tempdir().unwrap();
         let home = dunce::canonicalize(folder.path()).unwrap();
-        let mut analyzer = Analyzer::new(&home, &home).unwrap();
+        let mut analyzer = Analyzer::new(&home, Some(&home)).unwrap();
         let source = home.join("source");
         fs::write(&source, "program").unwrap();
         analyzer.size = 7;

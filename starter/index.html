@@ -109,43 +109,59 @@
     </div>
   </dialog>
   <dialog id="versions" aria-labelledby="versionsTitle">
-    <h2 id="versionsTitle">Настройки стартера</h2>
-    <label for="installPath">Папка для новых версий IDE</label>
-    <div class="picker">
-      <input id="installPath" readonly>
-      <button id="directory" aria-label="Изменить папку"><svg><use href="#i-folder-open"/></svg></button>
+    <div class="dialogTitle">
+      <h2 id="versionsTitle">Настройки стартера</h2>
+      <label hidden>Тема
+        <select id="theme">
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
     </div>
-    <div class="versionHeading" hidden>
-      <label for="theme"><strong>Тема</strong></label>
-      <select id="theme">
-        <option value="system">Системная</option>
-        <option value="light">Светлая</option>
-        <option value="dark">Тёмная</option>
-      </select>
+    <div id="options">
+      <div class="versionHeading">
+        <div id="summary"></div>
+        <button id="online">Проверить обновления</button>
+      </div>
+      <div id="analyzer" class="package" role="status"></div>
+      <p id="analyzerNote"></p>
+      <div id="python" class="package" role="status"></div>
+      <p id="pythonNote"></p>
+      <div class="versionHeading">
+        <strong>Прокси</strong>
+        <button id="proxyOpen">Настроить…</button>
+      </div>
+      <div class="versionHeading">
+        <strong>Установка без сети</strong>
+        <button id="local" title="Установить из папки с ZIP и SHA-256">Из папки…</button>
+      </div>
+      <label for="installPath">Папка для новых версий IDE</label>
+      <div class="picker">
+        <input id="installPath" readonly>
+        <button id="directory" aria-label="Изменить папку"><svg><use href="#i-folder-open"/></svg></button>
+      </div>
     </div>
-    <div class="versionHeading">
-      <strong>Прокси</strong>
-      <button id="proxyOpen">Настроить…</button>
-    </div>
-    <div class="versionHeading">
-      <strong>Версии IDE</strong>
-      <button id="local" title="Установить из папки с ZIP и SHA-256">Из папки…</button>
-      <button id="online">Проверить обновления</button>
-    </div>
-    <p id="source"></p>
-    <div id="packages"></div>
-    <div id="starterUpdate" class="package"></div>
-    <div id="python" class="package" role="status"></div>
-    <p id="pythonNote"></p>
-    <div class="versionHeading"><strong>BSL Analyzer</strong></div>
-    <div id="analyzer" class="package"></div>
-    <p id="analyzerNote"></p>
     <div class="foot">
       <p id="progress" role="status"></p>
       <progress id="percent" max="100" aria-labelledby="progress" hidden></progress>
       <p class="numbers"></p>
       <div class="error" role="alert"></div>
       <div class="actions"><button id="cancel" hidden>Отменить</button><button id="done" class="primary">Готово</button></div>
+    </div>
+  </dialog>
+  <dialog id="updates" aria-labelledby="updatesTitle">
+    <div class="dialogTitle"><h2 id="updatesTitle">Версии</h2></div>
+    <p id="source"></p>
+    <div id="latest"></div>
+    <div id="catalog">
+      <h3>Установленные версии IDE</h3>
+      <div id="packages"></div>
+      <details id="older">
+        <summary>Прежние версии</summary>
+        <input id="filter" type="text" placeholder="Поиск по версии или дате" aria-label="Поиск по версии или дате">
+        <div id="history"></div>
+      </details>
     </div>
   </dialog>
   <dialog id="pythonSetup" aria-labelledby="pythonTitle">

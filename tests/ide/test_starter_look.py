@@ -75,6 +75,11 @@ class Look(starter.Window):
         self.reply(self.request("manager"), info=info, manage=True)
         self.reply(self.request("analyzer"), analyzer=starter.MISSING)
 
+    def versions(self, info=INFO, action="online"):
+        self.page.click("#" + action)
+        self.reply(self.request(action), info=info, refreshed=True)
+        expect(self.page.locator("#updates")).to_be_visible()
+
     def check_list(self):
         self.list([])
         self.shot("empty")
@@ -130,11 +135,13 @@ class Look(starter.Window):
         self.page.locator("#packages .uninstall").first.click()
         self.shot("uninstall")
         self.page.click("#deletion .cancel")
+        self.page.keyboard.press("Escape")
         self.page.click("#analyzer button")
         self.reply(0, progress=dict(step="Скачивание с GitHub", percent=37, done=32_800_000, total=88_620_544))
         self.shot("progress")
         self.reply(self.request("analyzerInstall"), analyzer=dict(starter.MISSING, state="installed"))
-        self.page.locator("#packages .install").click()
+        self.versions()
+        self.page.locator("#latest .install").first.click()
         number = self.request("install")
         step = "Скачиваем IDE 1.0.11…"
         for name, event in (("connect", dict(step="Соединяемся с GitHub…", done=0, total=0)),
@@ -153,6 +160,7 @@ class Look(starter.Window):
         self.request("cancel")
         self.reply(number, error="Установка отменена.", cancelled=True)
         self.shot("cancelled")
+        self.page.click("#done")
         self.reply(0, python=starter.Dialog.OFFER)
         self.page.click("#python .install")
         self.shot("python")
@@ -204,6 +212,7 @@ class Look(starter.Window):
     def test_uninstall_asks_first(self):
         self.list(AREAS)
         self.manager()
+        self.versions()
         dialog, remove = self.page.locator("#deletion"), self.page.locator("#packages .uninstall").first
         remove.click()
         expect(dialog).to_contain_text("IDE 1.0.10")
@@ -218,11 +227,98 @@ class Look(starter.Window):
         self.assertEqual((sent["action"], sent["data"]), ("uninstall", dict(kind="ide", version="1.0.10")))
         self.reply(sent["id"], info=dict(INFO, versions=["1.0.9"]))
         expect(self.page.locator("#packages .uninstall")).to_have_count(1)
+        self.page.keyboard.press("Escape")
         # The question about a workspace has its choice again.
         self.page.click("#done")
         self.page.click("#remove")
         expect(dialog.get_by_role("checkbox")).to_be_visible()
         expect(dialog).to_contain_text("Удалить из списка?")
+
+    def test_long_history(self):
+        page = self.page
+        page.set_viewport_size(dict(width=510, height=390))
+        self.list(AREAS)
+        self.manager()
+        expect(page.locator("#packages")).to_be_hidden()
+        expect(page.locator("#summary")).to_contain_text("IDE 1.0.10")
+        releases = [dict(kind="ide", version=f"1.0.{n}", date="2026-12-18") for n in range(60, 0, -1)]
+        releases.extend([dict(kind="starter", version=v, date="2026-12-10") for v in ("1.1.10", "1.1.8")])
+        self.versions(dict(INFO, releases=releases))
+        latest = page.locator("#latest .package")
+        expect(latest).to_have_count(2)
+        expect(latest.first).to_contain_text("IDE 1.0.60Сейчас 1.0.10")
+        expect(latest.last).to_contain_text("Стартер 1.1.10Сейчас 1.1.9")
+        expect(latest.first.locator("button")).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(latest.last.locator("button")).to_be_focused()
+        expect(page.locator("#filter")).to_be_hidden()
+        page.click("#older summary")
+        rows = page.locator("#history .package")
+        expect(rows).to_have_count(58)
+        rows.last.scroll_into_view_if_needed()
+        self.assertGreater(page.locator("#catalog").evaluate("e => e.scrollTop"), 0)
+        for part in ("#updatesTitle", "#latest", "#done"):
+            expect(page.locator(part)).to_be_in_viewport(ratio=.98)
+        self.assertEqual(page.evaluate(PROBLEMS), [])
+        page.fill("#filter", "10.12.2026")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("Стартер 1.1.8")
+        expect(rows.locator("button")).to_have_count(0)
+        page.fill("#filter", "1.0.36")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("18.12.2026")
+        page.keyboard.press("Escape")
+        expect(page.locator("#updates")).to_be_hidden()
+        expect(page.locator("#online")).to_be_focused()
+        expect(page.locator("#summary")).to_contain_text("доступна 1.0.60")
+
+    def test_installed_offline(self):
+        self.list(AREAS)
+        self.manager()
+        for message in ("Прокси требует вход.", "Исчерпан лимит запросов GitHub.", "GitHub недоступен."):
+            self.page.click("#online")
+            self.reply(self.request("online"), error=message)
+            expect(self.page.locator("#updates .error")).to_have_text(message)
+            expect(self.page.locator("#latest .install")).to_have_count(0)
+            self.page.get_by_role("button", name="Открыть папку", exact=True).last.click()
+            self.reply(self.request("ideFolder"))
+            self.page.keyboard.press("Escape")
+        self.versions(dict(INFO, source="/zip"), "local")
+        expect(self.page.locator("#source")).to_have_text("/zip")
+        self.page.get_by_role("button", name="Выбрать", exact=True).click()
+        self.page.wait_for_function("sent.length")
+        self.assertEqual(self.page.evaluate("sent[0].data"), dict(path=AREAS[0]["path"], version="1.0.9"))
+        entries = [dict(AREAS[0], ideVersion="1.0.9"), *AREAS[1:]]
+        self.reply(self.request("useVersion"), info=INFO, entries=entries)
+        expect(self.page.locator("#summary")).to_contain_text("IDE 1.0.9")
+        expect(self.page.locator(".selected .ideBadge")).to_have_text("IDE 1.0.9")
+
+    def test_draft_choice(self):
+        self.list(AREAS)
+        self.page.click("#create")
+        self.page.fill("#name", "Демо")
+        self.page.click("#editVersions")
+        self.reply(self.request("manager"), info=INFO, manage=True)
+        self.reply(self.request("analyzer"), analyzer=starter.MISSING)
+        self.versions()
+        self.page.get_by_role("button", name="Выбрать", exact=True).click()
+        expect(self.page.locator("#edit")).to_be_visible()
+        expect(self.page.locator("#name")).to_have_value("Демо")
+        expect(self.page.locator("#ideVersion")).to_have_value("1.0.9")
+        self.assertEqual(self.page.evaluate("sent"), [])
+
+    def test_install_and_restart(self):
+        self.list([])
+        self.manager(starter.INFO)
+        info = dict(INFO, versions=[], starterVersion="1.1.9")
+        self.versions(info)
+        expect(self.page.locator("#latest button").first).to_have_text("Установить")
+        self.page.keyboard.press("Enter")
+        self.reply(self.request("install"), info=INFO)
+        self.page.locator("#latest button").last.click()
+        self.reply(self.request("install"), info=dict(INFO, update="1.2.0"))
+        self.page.get_by_role("button", name="Перезапустить").click()
+        self.request("restart")
 
     def test_hint_of_the_search_fits(self):
         self.page.set_viewport_size(dict(width=510, height=390))
@@ -291,14 +387,15 @@ class Look(starter.Window):
     def test_theme_during_a_download(self):
         self.list(AREAS)
         self.manager()
-        self.page.locator("#packages .install").click()
+        self.versions()
+        self.page.locator("#latest .install").first.click()
         number = self.request("install")
         self.page.get_by_label("Тема").select_option("Тёмная")
         self.reply(self.request("theme"), theme="dark")
         self.check_colors("dark", "dark")
-        expect(self.page.locator("#versions")).to_have_attribute("aria-busy", "true")
+        expect(self.page.locator("#updates")).to_have_attribute("aria-busy", "true")
         self.reply(number, info=INFO)
-        expect(self.page.locator("#versions")).to_have_attribute("aria-busy", "false")
+        expect(self.page.locator("#updates")).to_have_attribute("aria-busy", "false")
 
     def test_focus_is_visible(self):
         self.list(AREAS)

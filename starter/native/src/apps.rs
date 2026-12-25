@@ -239,15 +239,18 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
     let mut found: Vec<(Value, PathBuf)> = vec![];
     match source {
         Source::GitHub(route) => {
-            for (name, digest, id) in github::assets(route)? {
-                let Some(item) = package(&name, &digest) else {
+            for asset in github::assets(route)? {
+                let Some(mut item) = package(&asset.name, &asset.digest) else {
                     continue;
                 };
                 let same = |(old, _): &(Value, PathBuf)| {
                     old["kind"] == item["kind"] && old["version"] == item["version"]
                 };
                 if !found.iter().any(same) {
-                    found.push((item, id.to_string().into()));
+                    if let Some(date) = asset.date {
+                        item["date"] = json!(date);
+                    }
+                    found.push((item, asset.id.to_string().into()));
                 }
             }
         }
@@ -405,14 +408,13 @@ pub fn install(
              Подключите диск с этой папкой. Если папки больше нет, создайте её пустой и повторите установку."
         );
     }
-    let wanted = json!({"kind":kind,"version":version,"digest":digest});
     if let Source::GitHub(_) = source {
         report(progress("Соединяемся с GitHub…", 0, 0));
     }
     let place = source.clone();
     let (_, file) = aside(move || packages(&place))??
         .into_iter()
-        .find(|(item, _)| *item == wanted)
+        .find(|(p, _)| p["kind"] == kind && p["version"] == version && p["digest"] == digest)
         .context("Каталог выпусков изменился. Обновите список.")?;
     if kind == "ide" {
         state["ide"][version] = state["directory"].clone();
