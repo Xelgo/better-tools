@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
@@ -282,6 +282,17 @@ class Release(Debugger):
         with patch.object(app.reader_processes, "stop_batches", side_effect=self.released) as stop:
             app.stop_processes(self.ws)
         stop.assert_called_once_with()
+
+    def test_the_code_does_not_go_on_after_termination(self):
+        """The stopped code can be in a process of the 1C server, which outlives the client."""
+        self.two_stops()
+        self.session1c.client = client = Mock()
+        client.poll.return_value = None
+        client.terminate.side_effect = lambda: setattr(client.poll, "return_value", 0)
+        self.assertEqual(self.post("/api/debug", op="terminate", session=self.session1c.http.uid), {})
+        client.terminate.assert_called_once_with()
+        self.assertEqual((self.fake.steps, len(self.fake.halted)), ([], 2))
+        self.assertIn("detachDebugUI", self.fake.log)
 
     def test_a_silent_debug_server(self):
         self.two_stops()

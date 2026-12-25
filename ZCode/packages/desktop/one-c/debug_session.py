@@ -459,13 +459,12 @@ class DebugSession:
     def detach(self):
         """1C does not go on by itself from a stop, and the local debug server ends right after this."""
         self.http.deadline = monotonic() + 3
-        for action in (
-            # First of all nothing may stop 1C again.
-            lambda: self.http.breakpoints({}),
-            lambda: self.http.errors(False, []),
-            self.release,
-            lambda: self.http.send("detachDebugUI"),
-        ):
+        # First of all nothing may stop 1C again.
+        actions = [lambda: self.http.breakpoints({}), lambda: self.http.errors(False, []), self.release]
+        if self.client is not None and self.client.poll() is not None:
+            # The user has ended the client: its code on the server must not run on from the stop.
+            actions = []
+        for action in (*actions, lambda: self.http.send("detachDebugUI")):
             try:
                 action()
             except ValueError:
