@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, nativeImage, shell } from "electron";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -219,7 +219,21 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       );
     }
   };
+  let errorRaiseTimer: ReturnType<typeof setTimeout> | undefined;
+  let nativeRaise: ChildProcess | undefined;
+  let nativeRaiseReady: Promise<void> | undefined;
+  let errorPending = false;
+  function focusWindow() {
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    if (process.platform === "darwin") app.focus({ steal: true });
+    win.moveTop();
+    win.focus();
+    if (!win.isFocused()) win.flashFrame(true);
+  }
   win.once("closed", () => {
+    clearTimeout(errorRaiseTimer);
+    nativeRaise?.stdin?.end();
     current = undefined;
     quickPanels = [];
     debugMenuState = undefined;
@@ -234,17 +248,54 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     if (url.startsWith("error: ")) return fail(url.slice(7));
     if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return fail();
     lines.on("line", (line) => {
-      if (line !== "debug stopped") {
-        analyzers.receive(line);
-      } else if (current === win && !win.isDestroyed() && !win.isFocused()) {
-        if (win.isMinimized()) win.restore();
-        if (!win.isVisible()) win.show();
-        if (process.platform === "darwin") app.focus({ steal: true });
-        win.focus();
-        if (!win.isFocused()) win.flashFrame(true);
+      if (line !== "debug error" && line !== "debug stopped") return analyzers.receive(line);
+      if (current !== win || win.isDestroyed()) return;
+      if (line === "debug error") {
+        errorPending = true;
+        win.webContents.send("one-c:debug-error-pending");
+      } else if (!win.isFocused()) {
+        focusWindow();
       }
     });
     if (win.isDestroyed()) return;
+    win.webContents.ipc.handle("one-c:debug-error-raise", async (event) => {
+      if (!errorPending || win !== current || win.isDestroyed() ||
+          event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url) return;
+      errorPending = false;
+      focusWindow();
+      if (!errorRaiseTimer && !nativeRaiseReady) {
+        if (win.isAlwaysOnTop()) return;
+        win.setAlwaysOnTop(true, "floating");
+        if (process.platform === "win32" && !win.isAlwaysOnTop()) {
+          const handle = win.getNativeWindowHandle().readBigUInt64LE().toString();
+          const helper = spawn("py", ["-I", "-B", join(app.getAppPath(), "one-c", "window_order.py"), handle, String(process.pid)], {
+            windowsHide: true,
+            stdio: ["pipe", "pipe", "ignore"],
+          });
+          nativeRaise = helper;
+          helper.stdin?.on("error", () => {});
+          nativeRaiseReady = new Promise<void>((resolve) => {
+            helper.stdout?.once("data", () => resolve());
+            helper.once("error", () => resolve());
+            helper.once("close", () => {
+              nativeRaise = undefined;
+              nativeRaiseReady = undefined;
+              resolve();
+            });
+          });
+        }
+      }
+      clearTimeout(errorRaiseTimer);
+      await nativeRaiseReady;
+      if (win.isDestroyed()) return;
+      // 等窗口实际提升后才开始计时，让编辑器能完整显示三次提示。
+      clearTimeout(errorRaiseTimer);
+      errorRaiseTimer = setTimeout(() => {
+        errorRaiseTimer = undefined;
+        if (!win.isDestroyed()) win.setAlwaysOnTop(false);
+        nativeRaise?.stdin?.end();
+      }, 1400);
+    });
     // Tk 的独立进程没有编辑器作为父窗口，目录对话框可能被编辑器遮住。
     win.webContents.ipc.handle("one-c:choose-folder", async (event) => {
       if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url)

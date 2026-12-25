@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 import test_module_panel
 from check_forms import descriptor, write
-from clean_dump import CATALOG, dump
+from clean_dump import CATALOG, DOCUMENT, FORM, dump
 from debug_modules import PROPERTIES
 from debug_session import DebugSession
 from test_module_panel import COMMON, MANAGER, expect, open_module
@@ -45,7 +45,7 @@ def module_id(root, path, extension=""):
     owner = "Configuration" if path.startswith("Ext/") else path.partition("/Ext/")[0]
     uid = re.search('uuid="(.+?)"', (root / (owner + ".xml")).read_text("utf-8-sig"))[1]
     return (f"<moduleID><extensionName>{extension}</extensionName><objectID>{uid}</objectID>"
-            f"<propertyID>{PROPERTIES[Path(path).stem]}</propertyID></moduleID>")
+            f"<propertyID>{PROPERTIES[path.rpartition('Ext/')[2][:-4]]}</propertyID></moduleID>")
 
 
 def chain(outer, inner):
@@ -106,7 +106,7 @@ class ErrorWindow(Listener):
     def view(self, *replies):
         projects = [dict(id="main", kind="configuration", path=str(self.root)),
                     dict(id="ext", kind="extension", owner="main", path=str(self.extension))]
-        session = self.listen(*replies, projects=projects, on_stop=lambda: self.shown.append(True))
+        session = self.listen(*replies, projects=projects, on_stop=lambda **event: self.shown.append(event))
         self.session = session
         return session.command(dict(op="state")).get("errorView")
 
@@ -116,7 +116,7 @@ class ErrorWindow(Listener):
     def test_place_and_causes(self):
         self.assertEqual(self.view(self.recorded()),
                          dict(path=OBJECT, line=2, module="Справочник.Модуль", text=CAUSES))
-        self.assertEqual(self.shown, [True])
+        self.assertEqual(self.shown, [dict(error_view=True)])
         # The target of the error may have ended. It must not come back to the list.
         self.assertEqual(self.session.targets, {})
 
@@ -136,6 +136,17 @@ class ErrorWindow(Listener):
     def test_extension(self):
         view = self.view(pressed(record(1, module_id(self.extension, "Ext/SessionModule.bsl", "Дополнение"))))
         self.assertEqual((view["path"], view["text"]), ("@ext/Ext/SessionModule.bsl", "Ошибка 1С"))
+
+    def test_extension_form_missing_from_existing_index(self):
+        base = f"Documents/{DOCUMENT}/Forms/{FORM}"
+        path = base + "/Ext/Form/Module.bsl"
+        write(self.extension, base + ".xml", descriptor("Form", FORM))
+        write(self.extension, path, "// Модуль формы")
+        uid = re.search('uuid="(.+?)"', (self.extension / "Configuration.xml").read_text("utf-8-sig"))[1]
+        write(self.extension, "ConfigDumpInfo.xml", f'<Dump><Metadata name="Configuration.Дополнение" id="{uid}"/></Dump>')
+        name = f"Дополнение Документ.{DOCUMENT}.Форма.{FORM}.Форма"
+        view = self.view(pressed(record(6, module_id(self.extension, path, "Дополнение"), name, "Test")))
+        self.assertEqual(view, dict(path="@ext/" + path, line=6, module=name, text="Test"))
 
     def test_unknown_place(self):
         foreign = module_id(self.root, OBJECT, "Чужое")
@@ -190,8 +201,32 @@ class ErrorPage(test_module_panel.Browser):
             page.route("**/api/debug", debug)
             page.evaluate("options => debugTools.started(options)", settings)
             page.wait_for_function("debugTools.connected()")
+            page.evaluate("""path => {
+                const documentGate = Promise.withResolvers(), raiseGate = Promise.withResolvers();
+                const original = window.api;
+                window.arrivalTest = { documentGate, raiseGate, raised: [] };
+                window.api = async (op, rel) => {
+                    if (op === 'document' && rel === path) await documentGate.promise;
+                    return original(op, rel);
+                };
+                window.oneCErrorArrival = { async raise() {
+                    arrivalTest.raised.push([active.path, editor.getPosition().lineNumber]);
+                    await raiseGate.promise;
+                } };
+            }""", MANAGER)
             state["views"] = [error(MANAGER, 6)]
+            arrival = page.locator(".monaco-editor .dbgErrorArrival").first
+            page.wait_for_function("path => active?.path === path && !active.ready", arg=MANAGER)
+            self.assertEqual(page.evaluate("arrivalTest.raised"), [])
+            expect(arrival).to_have_count(0)
+            page.evaluate("arrivalTest.documentGate.resolve()")
             at(page, MANAGER, 6)
+            self.assertEqual(page.evaluate("arrivalTest.raised"), [[MANAGER, 6]])
+            expect(arrival).to_have_count(0)
+            page.evaluate("arrivalTest.raiseGate.resolve()")
+            expect(arrival).to_have_css("animation-iteration-count", "3")
+            self.assertEqual(page.evaluate("""() => editor.getModel().getAllDecorations()
+                .find(d => d.options.className === 'dbgErrorArrival')?.range.startLineNumber"""), 6)
             expect(page.locator("#dbgStatus")).to_have_text("Строка 6 · " + CAUSES)
             expect(page.locator("#status")).to_have_text("Строка 6 · " + CAUSES)
             # A long chain of causes stays inside the bar.
@@ -208,6 +243,10 @@ class ErrorPage(test_module_panel.Browser):
             page.keyboard.press("Enter")
             state["views"] = [error(COMMON, 7)]
             at(page, COMMON, 9)
+            expect(arrival).to_have_count(1)
+            self.assertEqual(page.evaluate("""() => editor.getModel().getAllDecorations()
+                .find(d => d.options.className === 'dbgErrorArrival')?.range.startLineNumber"""), 9)
+            expect(arrival).to_have_count(0)
             expect(page.locator("#dbgStatus")).to_have_text("Строка 7 · " + CAUSES)
             page.keyboard.press("ControlOrMeta+z")
             page.keyboard.press("ControlOrMeta+z")

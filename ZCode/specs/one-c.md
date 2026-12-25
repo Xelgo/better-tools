@@ -438,6 +438,12 @@ The desktop main process owns one inspector window and one child reader process.
 
 Acceptance: load the configuration, find a document, expand object and manager modules, verify syntax colors, preview a managed form and open its form module. The preview reads declarative XML only, without running BSL. Verify that a path escaping the root is rejected.
 
+В редакторе BSL активную строку отмечают фон и тонкий контур. Фон выделенного текста отличается от фона активной строки в светлой и тёмной темах. Цвета синтаксиса остаются видны при выделении фрагмента и нескольких строк. При потере фокуса выделение остаётся видимым с более приглушённым фоном.
+
+В стандартных палитрах строковые литералы BSL имеют янтарный цвет, имена переменных остаются синими. В «Настройки IDE → Редактор» можно указать семейство и размер шрифта, выбрать цвета фона и основных групп синтаксиса отдельно для светлой и тёмной тем. Настройки применяются после сохранения. Отмена оставляет прежние значения, сброс возвращает стандартный шрифт и обе палитры. Параметры входят в существующий переносимый файл настроек IDE. Если старый файл их не содержит, импорт сохраняет текущие параметры редактора. Источники BSL при смене оформления не меняются.
+
+Оформление хранится в общем `ide-settings.json` рабочей области. После сохранения индивидуального оформления IDE 1.0.19 отклоняет этот файл целиком. Для отката с сохранением профилей отладки и горячих клавиш нужна копия файла до первого сохранения шрифта или палитры.
+
 ## Panel placement
 
 The editor stays in the center. Drag the navigator, contextual inspector (properties or module outline), BSL problems, applications and databases independently to any of the four edges. A preview shows the destination and order before release. Panels on one edge share its adjustable thickness. Clicking the handle offers placement and reset using the keyboard too. Escape cancels a drag. Existing visibility commands and contextual opening rules stay in force.

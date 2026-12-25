@@ -96,8 +96,15 @@ Platform owns one HTTP debugger per workspace. The local editor sends launch opt
 the application command and uses authenticated same-origin POST /api/debug for snapshots,
 settings, execution and frame evaluation. The session and stop IDs fence commands.
 The reader sends a private pipe notification when an attached target first pauses or the error window
-of 1C asks to open the module. The place of that error is in one snapshot only.
-Electron restores and requests focus for the window that owns that reader. Browsers receive the
+of 1C asks to open the module. The place of that error is in one snapshot only. The reader resolves
+the module by UUID and module slot within the configuration or its linked extension. If the dump
+index misses, the reader checks the source descriptors for that module slot within the same project.
+The desktop error notification requests a snapshot immediately. After the editor opens the module
+and positions the cursor, the renderer asks its own window to raise, using the pending error
+notification once. If Electron cannot apply the topmost flag on Windows, the helper acknowledges
+the change before the window starts its raise interval. After the raise request completes, the
+editor flashes the destination line three times in yellow, or shows it briefly with reduced motion
+enabled. Ordinary pauses still activate the window straight from the reader. Browsers receive the
 debug snapshots without a window activation request.
 The sandboxed workspace preload sends only command availability and recording state to
 the window menu. Menu clicks return command IDs to the same editor. Panel placement

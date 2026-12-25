@@ -66,7 +66,7 @@ window.debugTools = (() => {
     shownPoints = [], // The points by their rows in the list.
     typing = false, // An unfinished condition: the list is not drawn over it.
     updating = new Map();
-  let decorations,
+  let decorations, errorDecoration, errorFlashTimer,
     message = "",
     editorBound = false;
   const stop = () => state.stops?.[target];
@@ -299,6 +299,7 @@ window.debugTools = (() => {
     if (t?.ready && active === t && (token === undefined || generation === token)) {
       jumpLine(points.includes(row) ? row.line : tracker.shown(row));
       decorate();
+      return editor.getPosition()?.lineNumber;
     }
   }
 
@@ -310,7 +311,22 @@ window.debugTools = (() => {
       : ["Место ошибки не найдено в проекте", error.module, error.line && "строка " + error.line].filter(Boolean).join(" · ");
     const text = (message = place + " · " + error.text);
     navigate(error, token)
-      .then(() => token === generation && status(text, true))
+      .then(async (line) => {
+        if (token !== generation) return;
+        const tab = active;
+        await window.oneCErrorArrival?.raise();
+        if (token !== generation || active !== tab) return;
+        clearTimeout(errorFlashTimer);
+        errorDecoration?.clear();
+        if (line && errorDecoration) {
+          errorDecoration.set([{
+            range: new monaco.Range(line, 1, line, 1),
+            options: { isWholeLine: true, className: "dbgErrorArrival" },
+          }]);
+          errorFlashTimer = setTimeout(() => errorDecoration.clear(), 950);
+        }
+        status(text, true);
+      })
       .catch((failure) => fail(Error(text + " · " + failure.message)));
   }
 
@@ -434,6 +450,7 @@ window.debugTools = (() => {
     debuggerValues.bindEntry();
     editorBound = true;
     decorations = editor.createDecorationsCollection();
+    errorDecoration = editor.createDecorationsCollection();
     editor.onDidChangeModel(decorate);
     editor.onMouseDown((e) => {
       if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position)
@@ -676,6 +693,7 @@ window.debugTools = (() => {
     });
     editorReady.then(bindEditor).catch(fail);
     $("toggleDebug").onclick = () => panel("targets", !panelDock.isActive($("dbgTargets")));
+    window.oneCErrorArrival?.onPending(() => void send("state").catch(() => {}));
     const menu = $("dbgMenu");
     if (window.oneCDebugMenu) {
       window.oneCDebugMenu.onCommand((id) => {

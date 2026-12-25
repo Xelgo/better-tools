@@ -75,6 +75,7 @@ window.ideSettings = (() => {
   const sections = [
     ["keys", "Горячие клавиши", "keyboard", shortcuts],
     ["interface", "Интерфейс", "layout-dashboard", appearance],
+    ["editor", "Редактор", "code", editorSettings],
     ["debug", "Отладка", "bug", profiles],
     ["transfer", "Импорт и экспорт", "arrow-left-right", transfer],
   ];
@@ -161,7 +162,10 @@ window.ideSettings = (() => {
     saved = settings;
     document.body.dataset.density = saved.density || "compact";
     // Only the main editor has the map. A failed start of the editor is reported by the opened tab.
-    window.editorReady.then(() => editor.updateOptions({ minimap: { enabled: !!saved.minimap } }), () => {});
+    window.editorReady.then(() => {
+      editor.updateOptions({ minimap: { enabled: !!saved.minimap } });
+      applyBslAppearance(saved.editor);
+    }, () => {});
     bindings = { ...defaults, ...saved.bindings };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
     for (const [id] of commands) {
@@ -198,6 +202,76 @@ window.ideSettings = (() => {
       if (e.target.checked) draft.minimap = true;
       else delete draft.minimap;
     };
+  }
+
+  const fontName = /^[\p{L}\p{N}_. -]{1,80}$/u;
+  function editorSettings(host, draft) {
+    const prefs = draft.editor || {};
+    host.innerHTML = `<div class="ideSectionHead"><strong>Редактор</strong>
+      <button type="button" id="resetEditorSettings">Восстановить по умолчанию</button></div>
+      <label class="wsField"><span>Семейство шрифта</span><input type="text" id="wsEditorFont"
+        list="editorFonts" maxlength="80" placeholder="Consolas"></label>
+      <datalist id="editorFonts"><option value="Consolas"><option value="Cascadia Mono"><option value="JetBrains Mono">
+        <option value="Fira Code"><option value="Menlo"><option value="DejaVu Sans Mono"></datalist>
+      <label class="wsField"><span>Размер шрифта, пкс</span><input type="number" id="wsEditorFontSize"
+        min="10" max="36" step="1" placeholder="15"></label>` +
+      controls.select("Палитра", "EditorPalette", [["light", "Светлая"], ["dark", "Тёмная"]],
+        document.body.classList.contains("dark") ? "dark" : "light") +
+      '<div class="ideColors">' + Object.entries(bslColorGroups).map(([id, [label]]) =>
+        `<label><span>${label}</span><input type="color" data-editor-color="${id}"></label>`).join("") + '</div>' +
+      `<pre id="editorColorPreview" aria-label="Предпросмотр оформления"><span data-preview="keywords">Процедура</span> <span data-preview="functions">Показать</span>(<span data-preview="variables">Имя</span>)
+    <span data-preview="variables">Привет</span> = <span data-preview="strings">"Привет"</span>;
+    <span data-preview="functions">Сообщить</span>(<span data-preview="numbers">42</span>);
+    <span data-preview="comments">// Комментарий</span>
+<span data-preview="keywords">КонецПроцедуры</span></pre>`;
+    const family = $("wsEditorFont"), size = $("wsEditorFontSize"), theme = $("wsEditorPalette");
+    const inputs = [...host.querySelectorAll("[data-editor-color]")];
+    const preview = $("editorColorPreview");
+    family.value = prefs.fontFamily || "";
+    size.value = prefs.fontSize ?? "";
+    const color = group => prefs.colors?.[theme.value]?.[group] || bslDefaultColor(group, theme.value);
+    function paint() {
+      for (const input of inputs) input.value = color(input.dataset.editorColor);
+      preview.style.backgroundColor = color("background");
+      preview.style.color = color("text");
+      for (const token of preview.querySelectorAll("[data-preview]")) token.style.color = color(token.dataset.preview);
+      const options = bslFontOptions({ fontFamily: fontName.test(prefs.fontFamily || "") ? prefs.fontFamily : undefined,
+        fontSize: size.validity.valid ? prefs.fontSize : undefined });
+      preview.style.fontFamily = options.fontFamily;
+      preview.style.fontSize = options.fontSize + "px";
+      preview.style.lineHeight = options.lineHeight + "px";
+    }
+    function update() {
+      if (Object.keys(prefs).length) draft.editor = prefs;
+      else delete draft.editor;
+      paint();
+    }
+    family.oninput = () => {
+      const name = family.value.trim();
+      if (name) prefs.fontFamily = name;
+      else delete prefs.fontFamily;
+      update();
+    };
+    size.oninput = () => {
+      if (size.value) prefs.fontSize = Number(size.value);
+      else delete prefs.fontSize;
+      update();
+    };
+    theme.onchange = paint;
+    for (const input of inputs) input.oninput = () => {
+      const id = input.dataset.editorColor, skin = theme.value;
+      const colors = prefs.colors ??= {}, selected = colors[skin] ??= {};
+      if (input.value === bslDefaultColor(id, skin)) delete selected[id];
+      else selected[id] = input.value;
+      if (!Object.keys(selected).length) delete colors[skin];
+      if (!Object.keys(colors).length) delete prefs.colors;
+      update();
+    };
+    $("resetEditorSettings").onclick = () => {
+      delete draft.editor;
+      editorSettings(host, draft);
+    };
+    paint();
   }
 
   function shortcuts(host, draft) {
@@ -265,6 +339,22 @@ window.ideSettings = (() => {
   const brief = names => names.slice(0, 5).map(name => name.slice(0, 40)).join(", ") +
     (names.length > 5 ? " и ещё " + (names.length - 5) : "");
 
+  function checkedEditor(value) {
+    if (value === undefined) return;
+    if (!record(value) || Object.keys(value).some(key => !["fontFamily", "fontSize", "colors"].includes(key)))
+      throw Error("Проверьте формат настроек редактора.");
+    const { fontFamily, fontSize, colors } = value;
+    if (fontFamily !== undefined && (typeof fontFamily !== "string" || !fontFamily.trim() || !fontName.test(fontFamily)))
+      throw Error("Проверьте имя шрифта редактора.");
+    if (fontSize !== undefined && (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 36))
+      throw Error("Укажите размер шрифта от 10 до 36 пикселей.");
+    if (colors !== undefined && (!record(colors) || Object.entries(colors).some(([theme, palette]) =>
+      !["light", "dark"].includes(theme) || !record(palette) || Object.entries(palette).some(([key, color]) =>
+        !Object.hasOwn(bslColorGroups, key) || typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))))
+      throw Error("Проверьте цвета редактора.");
+    return Object.keys(value).length ? value : undefined;
+  }
+
   // Only the settings named here get into the file. Debug profiles hold logins, addresses and launch parameters.
   function exported(draft) {
     return JSON.stringify({
@@ -273,6 +363,7 @@ window.ideSettings = (() => {
       bindings: Object.fromEntries(commands.map(([id]) => [id, draft.bindings[id]])
         .filter(([id, key]) => !["codeBack", "codeForward"].includes(id) || key !== defaults[id])),
       density: draft.density || "compact", minimap: !!draft.minimap,
+      editor: checkedEditor(draft.editor) || {},
     }, null, 2) + "\n";
   }
 
@@ -285,7 +376,8 @@ window.ideSettings = (() => {
       throw Error("Файл повреждён или это не файл настроек IDE.");
     }
     if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
-    const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap, ...rest } = data;
+    const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap,
+      editor: editorLook = draft.editor, ...rest } = data;
     if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
     if (version > fileVersion)
       throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
@@ -312,7 +404,7 @@ window.ideSettings = (() => {
       next[id] = "";
       released.push(title);
     }
-    return { bindings: next, density, minimap, ignored, released };
+    return { bindings: next, density, minimap, editorLook: checkedEditor(editorLook), ignored, released };
   }
 
   /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
@@ -343,7 +435,7 @@ window.ideSettings = (() => {
   function transfer(host, draft) {
     host.innerHTML = `<div class="ideSectionHead"><strong>Импорт и экспорт</strong></div>
       <p>Перенесите настройки в другую рабочую область или на другой компьютер. В файл попадут горячие клавиши
-      и раздел "Интерфейс". Конфигурации запуска, базы, пути и пароли в него не записываются.</p>
+      и параметры разделов «Интерфейс» и «Редактор». Конфигурации запуска, базы, пути и пароли в него не записываются.</p>
       <div class="ideTransfer"><button type="button" id="settingsExport">${icon("download")}Экспортировать…</button>
       <button type="button" id="settingsImport">${icon("upload")}Импортировать…</button>
       <input type="file" id="settingsFile" accept=".json,application/json" aria-label="Файл настроек IDE" hidden></div>
@@ -369,10 +461,12 @@ window.ideSettings = (() => {
         const text = await file.text();
         // The dialog could have been closed or switched to another section.
         if (!result.isConnected) return;
-        const { bindings: keys, density, minimap, ignored, released } = imported(text, draft);
+        const { bindings: keys, density, minimap, editorLook, ignored, released } = imported(text, draft);
         Object.assign(draft, { bindings: keys, density });
         if (minimap) draft.minimap = true;
         else delete draft.minimap;
+        if (editorLook) draft.editor = editorLook;
+        else delete draft.editor;
         result.textContent = ['Настройки загружены. Чтобы применить их, нажмите "Сохранить".',
           ignored.length && "Пропущены неизвестные параметры: " + brief(ignored) + ".",
           released.length && "Остались без сочетания, потому что оно занято: " + brief(released) + "."].filter(Boolean).join(" ");
@@ -483,6 +577,7 @@ window.ideSettings = (() => {
       // Neither is a default key given up for a chosen one: another system may have it free.
       const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
         : !recentKey.test(key));
+      if (!checkedEditor(draft.editor)) delete draft.editor;
       apply(await projects.post({ settings: { ...draft, bindings: Object.fromEntries(own) } }, "ide-settings"));
     });
     const nav = document.querySelector(".idePreferences nav");

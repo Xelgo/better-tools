@@ -324,47 +324,7 @@ async function createEditor() {
     signatureHelpTriggerCharacters: ["(", ","],
     provideSignatureHelp: bslContext.signature,
   });
-  const palette = {
-    comment: ["29814d", "78b889"],
-    keyword: ["c43131", "ff8580"],
-    storage: ["bf3030", "ff8580"],
-    "keyword.operator": ["633989", "c3a3f8"],
-    "keyword.other": ["953969", "f39fcc"],
-    "entity.name.section": ["953969", "f39fcc"],
-    "entity.name.function": ["6742a2", "d1a2fa"],
-    "support.function": ["51419c", "d3b3ff"],
-    support: ["106387", "62ccc5"],
-    "constant.numeric": ["153abd", "a2cdfa"],
-    "constant.language": ["c72c3e", "f59685"],
-    "string.quoted": ["185db4", "9fc6ff"],
-    "keyword.control.sdbl": ["934080", "e893ce"],
-    "variable.annotation": ["874086", "eb9fea"],
-    "storage.modifier.directive": ["166569", "6cdbcf"],
-    "variable.parameter": ["16489c", "a6cdff"],
-    variable: ["174390", "c1d6ff"],
-    "source.bsl": ["183d96", "cadcff"],
-    "source.sdbl": ["1d608c", "96c7ec"],
-  };
-  for (const dark of [false, true]) {
-    monaco.editor.defineTheme(dark ? "zc-dark" : "zc-light", {
-      base: dark ? "vs-dark" : "vs",
-      inherit: true,
-      rules: Object.entries(palette).map(([token, c]) => ({ token, foreground: c[+dark] })),
-      colors: {
-        "editorWarning.foreground": dark ? "#ff9bc1" : "#a63d69",
-        "editorOverviewRuler.warningForeground": dark ? "#ff9bc1" : "#a63d69",
-        "editor.findMatchBackground": dark ? "#14665c" : "#86e8d5",
-        "editor.findMatchHighlightBackground": dark ? "#397bff55" : "#397bff33",
-        "editorBracketHighlight.foreground1": dark ? "#38e8c6" : "#087870",
-        "editor.background": dark ? "#191c22" : "#ffffff",
-        // Without its own background the map keeps the color of the region names from the previous theme.
-        "minimap.background": dark ? "#191c22" : "#ffffff",
-        "editorLineNumber.foreground": dark ? "#818b9b" : "#97a2af",
-        "editor.lineHighlightBackground": dark ? "#242b36" : "#f3f7fc",
-        "editorLineNumber.activeForeground": dark ? "#b8dbff" : "#2463a2",
-      },
-    });
-  }
+  applyBslAppearance();
   editor = monaco.editor.create($("editor"), {
     model: null,
     readOnly: true,
@@ -374,10 +334,9 @@ async function createEditor() {
     // The IDE settings switch the map on. Blocks instead of letters and a limited width keep long modules fast.
     minimap: { enabled: false, renderCharacters: false, maxColumn: 100, showSlider: "always",
       showMarkSectionHeaders: false, sectionHeaderLetterSpacing: 0 },
-    fontFamily: "Consolas, monospace",
-    fontSize: 15,
-    lineHeight: 23,
+    ...bslFontOptions(),
     padding: { top: 10 },
+    renderLineHighlight: "all",
     scrollBeyondLastLine: false,
     lineNumbersMinChars: 4,
     folding: true,
@@ -409,4 +368,83 @@ async function createEditor() {
     $("position").textContent = "Стр " + e.position.lineNumber + "   Стлб " + e.position.column;
   });
 }
+const bslColorGroups = {
+  background: ["Фон редактора"],
+  text: ["Обычный текст", "source.bsl"],
+  strings: ["Строковые литералы", "string.quoted"],
+  variables: ["Переменные и параметры", "variable", "variable.parameter"],
+  functions: ["Функции и процедуры", "entity.name.function", "support.function"],
+  keywords: ["Ключевые слова", "keyword", "storage", "constant.language"],
+  comments: ["Комментарии", "comment"],
+  numbers: ["Числа", "constant.numeric"],
+};
+
+function bslDefaultColor(group, theme) {
+  const dark = theme === "dark";
+  return group === "background" ? (dark ? "#191c22" : "#ffffff") :
+    "#" + syntaxPalette[bslColorGroups[group][1]][+dark];
+}
+
+function bslFontOptions({ fontFamily, fontSize = 15 } = {}) {
+  return { fontFamily: fontFamily ? '"' + fontFamily + '", monospace' : "Consolas, monospace",
+    fontSize, lineHeight: Math.round(fontSize * 23 / 15) };
+}
+
+const syntaxPalette = {
+  comment: ["23713f", "78b889"],
+  keyword: ["c43131", "ff8580"],
+  storage: ["bf3030", "ff8580"],
+  "keyword.operator": ["633989", "c3a3f8"],
+  "keyword.other": ["953969", "f39fcc"],
+  "entity.name.section": ["953969", "f39fcc"],
+  "entity.name.function": ["6742a2", "d1a2fa"],
+  "support.function": ["51419c", "d3b3ff"],
+  support: ["106387", "62ccc5"],
+  "constant.numeric": ["153abd", "a2cdfa"],
+  "constant.language": ["c72c3e", "f59685"],
+  "string.quoted": ["8b4800", "f3c478"],
+  "keyword.control.sdbl": ["934080", "e893ce"],
+  "variable.annotation": ["874086", "eb9fea"],
+  "storage.modifier.directive": ["166569", "6cdbcf"],
+  "variable.parameter": ["16489c", "a6cdff"],
+  variable: ["174390", "c1d6ff"],
+  "source.bsl": ["183d96", "cadcff"],
+  "source.sdbl": ["1d608c", "96c7ec"],
+};
+
+function applyBslAppearance(settings = {}) {
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    const overrides = settings.colors?.[theme] || {};
+    const palette = Object.fromEntries(Object.entries(syntaxPalette).map(([token, color]) => [token, color[+dark]]));
+    for (const [group, color] of Object.entries(overrides)) {
+      for (const token of bslColorGroups[group].slice(1)) palette[token] = color.slice(1);
+    }
+    const background = overrides.background || bslDefaultColor("background", theme);
+    monaco.editor.defineTheme(dark ? "zc-dark" : "zc-light", {
+      base: dark ? "vs-dark" : "vs",
+      inherit: true,
+      rules: Object.entries(palette).map(([token, foreground]) => ({ token, foreground })),
+      colors: {
+        "editorWarning.foreground": dark ? "#ff9bc1" : "#a63d69",
+        "editorOverviewRuler.warningForeground": dark ? "#ff9bc1" : "#a63d69",
+        "editor.findMatchBackground": dark ? "#14665c" : "#86e8d5",
+        "editor.findMatchHighlightBackground": dark ? "#397bff55" : "#397bff33",
+        "editorBracketHighlight.foreground1": dark ? "#38e8c6" : "#087870",
+        "editor.background": background,
+        "editor.foreground": "#" + palette["source.bsl"],
+        // Without its own background the map keeps the color of the region names from the previous theme.
+        "minimap.background": background,
+        "editorLineNumber.foreground": dark ? "#818b9b" : "#97a2af",
+        "editor.lineHighlightBackground": dark ? "#222a35" : "#f3f7fc",
+        "editor.lineHighlightBorder": dark ? "#4d647e" : "#a9bdd6",
+        "editor.selectionBackground": dark ? "#2e3c50" : "#e2ecfa",
+        "editor.inactiveSelectionBackground": dark ? "#2a3444" : "#e9eef4",
+        "editorLineNumber.activeForeground": dark ? "#b8dbff" : "#2463a2",
+      },
+    });
+  }
+  editor?.updateOptions(bslFontOptions(settings));
+}
+
 window.editorReady = createEditor();

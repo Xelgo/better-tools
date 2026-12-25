@@ -220,11 +220,17 @@ class DebugMenu(unittest.TestCase):
                     self.section(page, "interface")
                     page.select_option("#wsDensity", "large")
                     page.check("#wsMinimap")
+                    self.section(page, "editor")
+                    page.fill("#wsEditorFont", "Cascadia Mono")
+                    page.fill("#wsEditorFontSize", "19")
+                    page.locator('[data-editor-color="strings"]').fill("#905000")
                     text = self.export(page)
                     self.apply(page)
                 data = json.loads(text)
-                self.assertEqual(set(data), {"format", "version", "bindings", "density", "minimap"})
+                self.assertEqual(set(data), {"format", "version", "bindings", "density", "minimap", "editor"})
                 self.assertEqual((data["density"], data["minimap"]), ("large", True))
+                self.assertEqual(data["editor"], dict(fontFamily="Cascadia Mono", fontSize=19,
+                                                      colors=dict(light=dict(strings="#905000"))))
                 for secret in (*SECRETS, str(self.folder), name):
                     self.assertNotIn(secret, text)
 
@@ -242,6 +248,8 @@ class DebugMenu(unittest.TestCase):
                     saved = self.settings(page)
                     self.assertEqual(saved["bindings"], written(data["bindings"]))
                     self.assertEqual((saved["density"], saved["minimap"]), ("large", True))
+                    self.assertEqual(saved["editor"], data["editor"])
+                    page.wait_for_function("editor?.getOption(monaco.editor.EditorOption.fontSize) === 19")
                     self.assertEqual(saved["profiles"], [other])
                     shown = dict(KEYS, dbgStep="F8")
                     del shown["dbgIn"]
@@ -265,6 +273,8 @@ class DebugMenu(unittest.TestCase):
                 "нет списка горячих клавиш": dict(good, bindings=[]),
                 "размер интерфейса": dict(good, density="huge"),
                 "карты кода": dict(good, minimap=1),
+                "размер шрифта": dict(good, editor={"fontSize": 42}),
+                "цвета редактора": dict(good, editor={"colors": {"dark": {"strings": "red"}}}),
                 'сочетание для команды "Шаг в"': keys(dbgIn=5),
                 'сочетание для команды "Шаг из"': keys(dbgOut="Ctrl+C"),
                 'сочетание для команды "Шаг через"': keys(dbgStep="Q"),
