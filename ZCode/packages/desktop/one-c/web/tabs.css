@@ -41,14 +41,14 @@
   max-width: min(265px, 100%);
   font-size: var(--control);
   gap: 6px;
-  padding: 0 8px;
+  padding: 0 8px 0 12px;
   position: relative;
   background: transparent;
   border-bottom: 1px solid var(--line);
 }
 #tabs .tab.pinned {
-  max-width: 200px;
-  padding-right: 12px;
+  max-width: min(225px, 100%);
+  padding: 0 12px 0 6px;
 }
 #tabs .pinMark {
   fill: currentColor;
@@ -77,18 +77,41 @@
   padding: 4px;
   position: relative;
 }
-#tabs .tabPin svg {
-  height: 15px;
-  width: 15px;
+.tabSigns {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  pointer-events: none;
+}
+.tabSigns:empty {
+  width: 36px;
+}
+.tabExtension {
+  fill: color-mix(in srgb, currentColor 20%, transparent);
+}
+#tabs .tabPin svg,
+#tabResults .tabSigns > svg {
+  height: 16px;
+  width: 16px;
+}
+#tabs .tab:not(.pinned) .tabPin {
+  position: absolute;
+  left: 8px;
+  z-index: 1;
+}
+#tabs .tab:not(.pinned) .tabPin:hover + .tabSigns > :first-child {
+  visibility: hidden;
 }
 #tabs .tabPin .pinAction,
-#tabs .tabPin:hover :is(.pinMark, .tabType),
-#tabs .tab:not(.pinned):is(.active, :hover) .tabType {
-  display: none;
+#tabs .tabPin:hover .pinMark {
+  visibility: hidden;
 }
-#tabs .tabPin:hover .pinAction,
-#tabs .tab:not(.pinned):is(.active, :hover) .pinAction {
-  display: block;
+#tabs .pinned .pinAction {
+  position: absolute;
+}
+#tabs .tabPin:hover .pinAction {
+  visibility: visible;
 }
 #tabs .pinMark,
 #tabs .tabPin:hover,
@@ -188,8 +211,9 @@
   scrollbar-width: thin;
   padding: 3px;
 }
-#tabResults span {
+#tabResults button > span {
   flex: 1;
+  min-width: 0;
 }
 #tabResults .changed {
   color: var(--dirty);

@@ -135,6 +135,7 @@ window.projects = (() => {
       if (t.mode === "form" && rebound.has(t.n.workspaceId)) t.pendingMetadata = true;
     }
     paint();
+    if (tabs.length || !$("tabList").hidden) drawTabs();
     // The Git commands depend on the repositories. The first time initPanels does it.
     if (panelDock.refresh) buttonBar.refresh();
   }
@@ -785,6 +786,8 @@ window.projects = (() => {
     focus,
     forPath,
     displayPath,
+    projectTitle: n => (n.project.kind === "external" ? externalName(n) : kinds[n.project.kind][0]) + " " + n.label,
+    ownerLabel: n => byId.get(n.project.owner)?.label,
     isConfiguration,
     ...extensions,
     compareSupplier: () => merge.choose(current, true),

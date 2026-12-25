@@ -54,8 +54,8 @@ class SessionTabs(Browser):
             expect(page.locator("#notice")).to_have_text(EMPTY)
             expect(page.locator("#tabs .tab")).to_have_count(0)
 
-    def test_twenty_modules_read_only_the_selected_one(self):
-        names = [f"Проверка{i}" for i in range(20)]
+    def test_fifty_modules_read_only_the_selected_one(self):
+        names = [f"Проверка{i}" for i in range(50)]
         write(self.root, "Configuration.xml", descriptor("Configuration", "Проверка",
               "".join(f"<CommonModule>{name}</CommonModule>" for name in names)))
         modules = [f"CommonModules/{name}/Ext/Module.bsl" for name in names]
@@ -72,6 +72,7 @@ class SessionTabs(Browser):
             paths = reads(page)
             self.reload(page)
             expect(page.locator("#tabs .tab")).to_have_text(names)
+            expect(page.locator("#tabs .CommonModule + .supportIcon.rule2")).to_have_count(len(names))
             self.assertEqual(page.evaluate("active.path"), modules[8])
             self.assertEqual(paths, [f"CommonModules/{names[8]}.xml", modules[8]])
             self.assertEqual(page.evaluate("tabs.filter(t => t.model).length"), 1)
@@ -83,7 +84,7 @@ class SessionTabs(Browser):
             # Both clicks arrive before the branch is available.
             page.locator("#tabs .tab").nth(3).evaluate("el => { el.click(); el.click(); }")
             page.wait_for_function("path => active?.ready && active.path === path", arg=modules[3])
-            expect(page.locator("#tabs .tab")).to_have_count(20)
+            expect(page.locator("#tabs .tab")).to_have_count(len(names))
 
     def test_order_pins_form_module_and_rollback(self):
         with self.session() as page:

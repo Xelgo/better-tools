@@ -13,11 +13,53 @@ window.createTabBar = function createTabBar(closeOwners) {
   const actions = $("tabActions"),
     listButton = $("tabListButton");
   const recent = [];
-  const tabIcon = t => nodeIcon(t.mode === "object" || t.mode === "form" ? t.n : t.mode, "tabType");
   const documents = () => tabs.filter((t) => ownerTab(t) === t);
   const dirty = (t) => tabs.some((v) => v.dirty && ownerTab(v) === t);
   const saving = (t) => tabs.some((v) => v.saving && ownerTab(v) === t);
   const current = () => ownerTab(active);
+  function tabNode(t, project) {
+    const path = t.n.path;
+    const node = project.byPath.get(path);
+    if (!node) {
+      // A restored module can have a loaded owner before its branch is requested.
+      const ext = path.lastIndexOf("/Ext/");
+      return ext < 0 ? undefined : project.byPath.get(path.slice(0, ext) + ".xml");
+    }
+    if (node.kind === "bsl") return node.parent.kind === "group" ? project.cfg : node.parent;
+    if (node.inline || ["Template", "CommonTemplate"].includes(node.parent.kind)) return node.parent;
+    return node;
+  }
+  function signs(el, project = projects.forPath(el.doc.n.path)) {
+    const t = el.doc;
+    const n = project?.cfg && tabNode(t, project);
+    const extension = project?.project.kind === "extension";
+    const support = n && projects.isConfiguration(n) ? n.support : undefined;
+    const origin = extension && n && (projects.adopted(n) ? "Заимствовано из основной конфигурации" : "Свой объект расширения");
+    const owner = extension && projects.ownerLabel(project);
+    const lines = [t.title, projects.displayPath(t.path), project && projects.projectTitle(project),
+      extension && (owner ? "Основная конфигурация " + owner : "Без привязки к конфигурации"),
+      supportEditor.label(support), origin].filter(Boolean);
+    const title = lines.join("\n");
+    if (el.title !== title) {
+      el.title = title;
+      el.setAttribute("aria-label", lines.join(", ") + (el.changed ? ", есть изменения" : "") +
+        (t.pinned ? ", закреплена" : ""));
+    }
+    const image = n ? projects.metadataIcon(n, n, "tabType") : "";
+    const badge = extension && n ? icon("puzzle", "tabExtension", "tree-purple") : supportEditor.badge(support);
+    return '<i class="tabSigns" aria-hidden="true">' + image + badge + "</i>";
+  }
+  function refreshSigns(project) {
+    if (!tabs.length && list.hidden) return;
+    for (const el of [...strip.querySelectorAll(".tab"), ...results.querySelectorAll("button")]) {
+      if (el.doc.n.workspaceId !== project.workspaceId) continue;
+      const html = signs(el, project);
+      if (el.signs !== html) {
+        el.signs = html;
+        el.querySelector(".tabSigns").outerHTML = html;
+      }
+    }
+  }
   // 快速切换模块时 Monaco 释放尚未执行的单词高亮任务，该任务取消并非文件加载失败。
   window.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason;
@@ -152,25 +194,27 @@ window.createTabBar = function createTabBar(closeOwners) {
     const focused = document.activeElement.closest(".tab")?.doc;
     const a = fixed.scrollLeft,
       b = normal.scrollLeft;
-    fixed.replaceChildren();
-    normal.replaceChildren();
-    documents().forEach((t, i) => {
+    const pinned = [], loose = [], docs = documents();
+    const changes = new Set(tabs.filter(t => t.dirty).map(ownerTab));
+    const titles = new Map(), repeated = new Set();
+    for (const { title, n } of docs) {
+      if (titles.has(title) && titles.get(title) !== n.workspaceId) repeated.add(title);
+      titles.set(title, n.workspaceId);
+    }
+    docs.forEach((t, i) => {
       const el = document.createElement("div"),
         pin = t.pinned,
         selected = current() === t && $("gitDiff").hidden;
       el.doc = t;
+      el.changed = changes.has(t);
       el.className =
-        "tab" + (pin ? " pinned" : "") + (selected ? " active" : "") + (dirty(t) ? " dirty" : "");
-      el.title = t.title + "\n" + projects.displayPath(t.path);
+        "tab" + (pin ? " pinned" : "") + (selected ? " active" : "") + (el.changed ? " dirty" : "");
+      el.signs = signs(el);
       el.draggable = true;
       el.dataset.index = i;
       el.tabIndex = current() === t ? 0 : -1;
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", String(selected));
-      el.setAttribute(
-        "aria-label",
-        t.title + (dirty(t) ? ", есть изменения" : "") + (pin ? ", закреплена" : ""),
-      );
       const label = pin ? "Открепить" : "Закрепить";
       el.innerHTML =
         '<button class="tabPin" tabindex="-1" title="' +
@@ -178,26 +222,25 @@ window.createTabBar = function createTabBar(closeOwners) {
         '" aria-label="' +
         label +
         '">' +
-        (pin ? "" : tabIcon(t)) +
         icon(pin ? "pin-off" : "pin", "pinAction") +
         (pin ? icon("pin", "pinMark") : "") +
-        "</button><span>" +
-        esc(documents().some(other=>other.title===t.title && other.n.workspaceId!==t.n.workspaceId) ?
-          t.title+" · "+projects.forPath(t.path).project.label : t.title) +
+        "</button>" + el.signs + "<span>" +
+        esc(repeated.has(t.title) ? t.title + " · " + projects.forPath(t.path).label : t.title) +
         "</span>" +
         (pin
           ? ""
           : '<button class="tabClose" tabindex="-1" title="Закрыть" aria-label="Закрыть">' +
             icon("x") +
             "</button>");
-      (pin ? fixed : normal).append(el);
+      (pin ? pinned : loose).push(el);
     });
+    fixed.replaceChildren(...pinned);
+    normal.replaceChildren(...loose);
     fixed.hidden = !fixed.childElementCount;
     normal.hidden = !normal.childElementCount;
     fixed.scrollLeft = a;
     normal.scrollLeft = b;
-    listButton.disabled = !tabs.length;
-    actions.disabled = !tabs.length && !recent.length;
+    listButton.disabled = actions.disabled = !tabs.length && !recent.length;
     const el = buttonAt(current());
     if (focused) el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -249,8 +292,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     for (const t of group) {
       const view = t.lastView || t;
       recent.push({
-        n: view.n,
-        mode: view.mode,
+        n: t.n, title: t.title, path: t.path,
+        view: view.n, mode: view.mode,
         idx: docs.indexOf(t),
         pinned: t.pinned,
         key: t.key,
@@ -259,15 +302,15 @@ window.createTabBar = function createTabBar(closeOwners) {
     if (recent.length > 30) recent.splice(0, recent.length - 30);
     closeOwners(group, next);
   }
-  function restore() {
-    const prev = recent.pop();
+  function restore(index = recent.length - 1) {
+    const [prev] = recent.splice(index, 1);
     if (!prev) return;
     const existing = documents().find((t) => t.key === prev.key);
     if (existing) {
       void openView(existing.lastView || existing);
       return;
     }
-    const view = getDraft(prev.n, prev.mode);
+    const view = getDraft(prev.view, prev.mode);
     if (!view) return;
     const t = ownerTab(view);
     t.pinned = prev.pinned;
@@ -379,21 +422,39 @@ window.createTabBar = function createTabBar(closeOwners) {
   function listResults() {
     const q = normalized(search.value);
     results.replaceChildren();
-    for (const t of documents()) {
-      if (!normalized(t.title + " " + t.path).includes(q)) continue;
+    const seen = new Set();
+    const changes = new Set(tabs.filter(t => t.dirty).map(ownerTab));
+    let heading = false;
+    function add(t, index) {
+      if (seen.has(t.key) || !normalized(t.title + " " + t.path).includes(q)) return;
+      seen.add(t.key);
+      const closed = index !== undefined;
+      if (closed && !heading) {
+        results.insertAdjacentHTML("beforeend", '<div class="tabMenuTitle">Недавно закрытые</div>');
+        heading = true;
+      }
       const b = document.createElement("button");
-      b.title = t.path;
+      b.doc = t;
+      b.changed = changes.has(t);
+      b.signs = signs(b);
       b.classList.toggle("current", t === current());
       b.innerHTML =
-        (t.pinned ? icon("pin") : tabIcon(t)) +
+        b.signs +
         "<span>" +
         esc(t.title) +
         "</span>" +
-        (dirty(t) ? icon("circle-dot", "changed") : "") +
+        (t.pinned ? icon("pin") : "") +
+        (b.changed ? icon("circle-dot", "changed") : "") +
         (t === current() ? icon("check") : "");
-      b.onclick = () => switchTo(t);
+      b.onclick = () => {
+        if (!closed) return switchTo(t);
+        dismiss();
+        restore(index);
+      };
       results.append(b);
     }
+    for (const t of documents()) add(t);
+    for (let i = recent.length - 1; i >= 0; i--) add(recent[i], i);
     if (!results.children.length) results.textContent = "Вкладки не найдены";
   }
 
@@ -560,5 +621,5 @@ window.createTabBar = function createTabBar(closeOwners) {
       closeOwners(group, reopening ? null : documents().find((t) => t.n.workspaceId !== id), reopening);
     } else draw();
   }
-  return { draw, dismiss, persist, restoreSession, resolve, discard, forgetProject };
+  return { draw, refreshSigns, dismiss, persist, restoreSession, resolve, discard, forgetProject };
 };
