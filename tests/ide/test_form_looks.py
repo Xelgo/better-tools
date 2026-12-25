@@ -1,4 +1,4 @@
-"""Taxi at 100%. Compare body sizes and relative offsets with the measured forms.
+"""Taxi and 8.5 at 100%. Compare body sizes and relative offsets with the measured forms.
 
 "columns" of taxi.json hold the place of an element: [x, y, width, height, letters in x, letters in width].
 The fonts differ between machines, so x and width are counted from the widest title of the column on this page.
@@ -10,9 +10,10 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check_forms import expect, project, reader, sync_playwright
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 
 WEB = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c/web"
 EXPECTED = json.loads(Path(__file__).with_name("taxi.json").read_text("utf-8"))
@@ -106,7 +107,7 @@ def forms():
         item("LabelDecoration", "По центру", HorizontalAlign="Center", HorizontalStretch="true"),
         item("LabelField", "СЗаголовком", title="Поле надписи"), item("LabelField", "БезЗаголовка", TitleLocation="None"), field("ДляСравнения")]
     yield "Картинки", [item("PictureDecoration", "Своя", picture="StdPicture.Refresh"),
-        item("PictureDecoration", "Размер", Width="10", Height="3", picture="StdPicture.Refresh"), field("Ниже")]
+        item("PictureDecoration", "Размер", Width="10", Height="3", PictureSize="Proportionally", picture="StdPicture.Refresh"), field("Ниже")]
     yield "СтраницыСверху", [field("Выше"), item("Pages", "Страницы",
         item("Page", "Первая", field("НаПервой")),
         item("Page", "Вторая страница", *(field("НаВторой" + str(i)) for i in range(4))),
@@ -181,15 +182,49 @@ def column_forms():
         for r in ("TabsOnBottom", "TabsOnLeftHorizontal", "TabsOnRightHorizontal", "None")], {}
 
 
+def modern_forms():
+    cases = {n: (c, {}, {}) for n, c in forms()}
+    cases.update({n: (c, types, {}) for n, c, types in column_forms()})
+
+    def action(name, **options):
+        return button(name, Type="CommandBarButton", **options)
+
+    cases["ПанельФормы"] = ([field("Поле")], {}, dict(CommandBarLocation="Auto", barRef="Панель", autofill=False,
+        bar=[action("Главная", DefaultButton="true"), item("ButtonGroup", "Группа", action("Раз"), action("Два")),
+             item("Popup", "Подменю", action("ВПодменю")), action("Скрытая", LocationInCommandBar="InAdditionalSubmenu")]))
+    cases["ПанельВГруппе"] = ([field("Выше"), item("CommandBar", "Панель", action("Раз"),
+        action("Два", picture="StdPicture.Refresh"),
+        item("ButtonGroup", "Плотно", action("Три"), action("Четыре"), Representation="Compact")),
+        item("CommandBar", "Справа", action("Пять"), HorizontalLocation="Right"), field("Ниже")], {}, {})
+    for scale, variant in (("Обычный", "Normal"), ("Компактный", "Compact")):
+        cases["Масштаб" + scale] = ([field("Первое"), field("Второе"), item("CheckBoxField", "Отметка"),
+            across("Кнопки", button("Записать"), button("Отменить")), table("Строки", field("Товар"), field("Сумма"))],
+            dict(Второе="date", Сумма=10), dict(ScaleVariant=variant))
+    pairs = ("Form", "Button", "Field", "TableHeader", "ToolTip", "Form")
+    labels = []
+    for i, prefix in enumerate(pairs):
+        back = prefix + "BackColor"
+        text = prefix + "TextColor" if i < 5 else "SpecialTextColor"
+        labels.append(item("LabelDecoration", f"Ц{i}", title=back + " и " + text, BackColor="style:" + back,
+                           TextColor="style:" + text))
+    cases["ЦветаСтиля"][0][:0] = labels
+    cases["ШрифтыСтиля"] = ([*(item("LabelDecoration", "Н" + key, title="Шрифт " + key, font={"style": key})
+        for key in ("TextFont", "SmallTextFont", "NormalTextFont", "LargeTextFont", "ExtraLargeTextFont")),
+        item("LabelDecoration", "Жирный", title="Заданный Arial 14", font=dict(faceName="Arial", height="14", bold="true")),
+        field("Крупное", title="Поле крупным шрифтом", font={"style": "LargeTextFont"}), field("Обычное")], {}, {})
+    cases["ВысокаяФорма"] = ([field(f"Поле{i:02}") for i in range(24)], {}, {})
+    return cases
+
+
 def preview(page):
     page.set_content('<!doctype html><body class="dark"><div id="preview"></div></body>')
-    for name in ("ide", "workspace", "metadata"):
+    for name in ("ide", "workspace", "metadata", "form85"):
         page.add_style_tag(path=WEB / (name + ".css"))
     for name in ("icons", "oneCColors", "formatModel", "formSizing", "formPreviewFields", "formPopupGroups", "form"):
         page.add_script_tag(path=WEB / (name + ".js"))
 
 
-def show(page, name, children, types=(), room=0, **options):
+def show(page, name, children, types=(), room=0, look="taxi", **options):
     """Draw the form. `room` is the width between the edges of its contents, 0 - the width of the preview."""
     values = [dict(name="Дата", dataType="Дата"), dict(name="Количество", dataType="Число", digits=10)]
     for key, kind in dict(types).items():
@@ -198,15 +233,15 @@ def show(page, name, children, types=(), room=0, **options):
             continue
         values.append(dict(name=key, **(dict(dataType="Дата") if kind == "date" else dict(
             dataType="Число", digits=kind) if isinstance(kind, int) else dict(dataType="Строка", length=int(kind[1:])))))
-    page.evaluate("""([root, values, room]) => {
+    page.evaluate("""([root, values, room, look]) => {
         window.active = null;
         const fields = [...root.children.map(x => ({name:x.name, dataType:"Строка", length:50})), ...values];
-        const pane = renderForm(root, {label:root.title}, {sections:{"Закрытая":false}}, fields);
+        const pane = renderForm(root, {label:root.title}, {sections:{"Закрытая":false}}, fields, look);
         document.getElementById("preview").replaceChildren(pane);
         const style = getComputedStyle(pane);
         if (room) pane.style.width = room + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 2 + "px";
         pane.fitPages();
-    }""", [item("Form", name, *children, **dict(dict(Group="Vertical", CommandBarLocation="None"), **options)), values, room])
+    }""", [item("Form", name, *children, **dict(dict(Group="Vertical", CommandBarLocation="None"), **options)), values, room, look])
 
 
 # The corner where the contents of the form begin. It does not depend on the elements that are measured.
@@ -409,6 +444,43 @@ def check_styles(page, name):
         assert css("th", "backgroundColor") == "rgb(242, 242, 242)"
 
 
+# light85.json: [x, y, width, height] from results.csv, relative to the top left of the content.
+# Omit clipped boxes, suspect rows, dimensions set by text or vertical stretch and the adaptive narrow row.
+# The positions of the left titles, button gaps and the table lines are tested separately.
+MODERN_BOXES = """names => {
+    const pane = document.querySelector(".paper"), {left, top} = (%s)();
+    return names.map(name => {
+        const el = pane.querySelector('[data-control="' + name + '"]');
+        const body = el.querySelector(":scope>.input,:scope>.inputLine>.input,:scope>.cells") || el;
+        const {left:x, top:y, width, height} = body.getBoundingClientRect();
+        if (!el.matches(".check")) return [x-left,y-top,width,height];
+        const mark = getComputedStyle(el, "::before");
+        const w = parseFloat(mark.width), h = parseFloat(mark.height);
+        return [x-left+(mark.order==="1" ? width-w : 0), y-top+(height-h)/2,w,h];
+    });
+}""".replace("%s", CORNER)
+
+
+def compare_modern(page, report=print):
+    expected = json.loads(Path(__file__).with_name("light85.json").read_text("utf-8"))
+    errors = []
+    cases = modern_forms()
+    for name, sizes in expected.items():
+        children, values, options = cases[name]
+        for size, room in (("wide", 1704), ("narrow", 804)):
+            wanted = {**sizes.get("both", {}), **sizes.get(size, {})}
+            if not wanted:
+                continue
+            show(page, name, children, values, room, "light", **options)
+            rows = page.evaluate(MODERN_BOXES, list(wanted))
+            for (key, want), got in zip(wanted.items(), rows, strict=True):
+                error = max(abs(v - w) for v, w in zip(got, want, strict=True) if w is not None)
+                errors.append(error)
+                if error > 1:
+                    report(name, size, key, got, want)
+    return errors
+
+
 class Taxi(unittest.TestCase):
     def test_column_types(self):
         sys.path.insert(0, str(WEB.parent))
@@ -506,11 +578,12 @@ class Taxi(unittest.TestCase):
             self.assertGreater(cells["width"], 1000)
             # Commands that went to the menu come back when the preview becomes wider.
             bar = [button("Команда" + str(i), Type="CommandBarButton") for i in range(9)]
-            show(page, "Панель", [field("Имя")], room=500, CommandBarLocation="Auto", barRef="bar", bar=bar, autofill=True)
-            line = page.locator(".autoFormBar")
-            self.assertGreater(line.locator(".moreCommands .cmd[data-control]").count(), 0)
-            page.locator(".paper").evaluate("e => {e.style.width = '1800px'; e.fitPages();}")
-            self.assertEqual(line.locator(":scope > .cmd[data-control]").all_inner_texts(), [b["name"] for b in bar])
+            for look in ("taxi", "light", "dark"):
+                show(page, "Панель", [field("Имя")], room=500, look=look, CommandBarLocation="Auto", barRef="bar", bar=bar, autofill=True)
+                line = page.locator(".autoFormBar")
+                self.assertGreater(line.locator(".moreCommands .cmd[data-control]").count(), 0)
+                page.locator(".paper").evaluate("e => {e.style.width = '1800px'; e.fitPages();}")
+                self.assertEqual(line.locator(":scope > .cmd[data-control]").all_inner_texts(), [b["name"] for b in bar])
             # Columns that must not stretch keep their width, the others share the room.
             show(page, "Колонки", [table("Строки", field("А", Width="20"), field("Б", Width="8", HorizontalStretch="false"),
                                          field("В", Width="20"))], room=1767)
@@ -639,7 +712,7 @@ class Taxi(unittest.TestCase):
                 page.evaluate("""() => {
                     const fit = formSizing.fitRows;
                     window.count = 0;
-                    formSizing.fitRows = pane => {count++; fit(pane);};
+                    formSizing.fitRows = (...args) => {count++; fit(...args);};
                 }""")
 
                 def count(action):
@@ -670,6 +743,11 @@ class Taxi(unittest.TestCase):
             browser.close()
 
     def test_drop_and_resize(self):
+        for look in ("taxi", "light", "dark"):
+            with self.subTest(look=look):
+                self.drop_and_resize(look)
+
+    def drop_and_resize(self, look):
         column = '<UsualGroup name="{0}" id="{1}"><Group>Vertical</Group><ShowTitle>false</ShowTitle><ChildItems>{2}</ChildItems></UsualGroup>'
         item_xml = '<InputField name="{0}" id="{1}"><Title>{2}</Title></InputField>'
         controls = ('<UsualGroup name="Ряд" id="20"><Group>AlwaysHorizontal</Group><ShowTitle>false</ShowTitle><ChildItems>' +
@@ -704,9 +782,16 @@ class Taxi(unittest.TestCase):
                     }""", arg=[parent, names], timeout=10000)
 
                 expect(element("Город")).to_be_visible()
-                # The lower half of a title: after its field.
+                page.select_option("#formLook", look)
                 title = element("Имя").locator(".fieldLabel")
-                element("Адрес").drag_to(title, target_position={"x": 5, "y": title.bounding_box()["height"] - 2})
+                bottom = {"x": 5, "y": title.bounding_box()["height"] - 2}
+                if look != "taxi":
+                    # The title on top is the upper half of the field: before it, also at the lower edge of the title.
+                    element("Адрес").drag_to(title, target_position=bottom)
+                    children("Левая", ["Адрес", "Имя"])
+                    title = element("Имя").locator(".input")
+                # The lower half of a field: after it.
+                element("Адрес").drag_to(title, target_position=bottom)
                 children("Левая", ["Имя", "Адрес"])
                 # The room to the right of the last column belongs to the row.
                 row = element("Ряд").bounding_box()
@@ -714,17 +799,23 @@ class Taxi(unittest.TestCase):
                 self.assertGreater(row["x"] + row["width"], last["x"] + last["width"] + 20)
                 element("Место").drag_to(element("Ряд"), target_position={"x": row["width"] - 5, "y": row["height"] / 2})
                 children("Ряд", ["Левая", "Правая", "Место"])
-                widths = """expected => {
+                widths = """([expected, limit]) => {
                     const all = [...document.querySelectorAll("#preview .boundedField>.input")].map(e => e.offsetWidth);
-                    return all.length === 4 && all.every(w => Math.abs(w - all[0]) <= 1) && (all[0] < 411) === expected;
+                    return all.length === 4 && all.every(w => Math.abs(w - all[0]) <= 1) && (all[0] < limit) === expected;
                 }"""
+                limit = 411 if look == "taxi" else 451
+                # В 8.5 заголовок делит строку с командами. Сначала даём панели всю ширину большого предпросмотра.
+                if look != "taxi":
+                    panels = page.viewport_size["width"] - page.locator("#preview").bounding_box()["width"]
+                    page.set_viewport_size({"width": round(1700 + panels), "height": page.viewport_size["height"]})
+                    page.wait_for_function(widths, arg=[False, limit], timeout=5000)
                 # The command that is selected goes to the menu and stays in sight.
                 command = element("Команда7")
                 command.click()
                 menu = page.locator("#preview .autoFormBar>.moreCommands")
                 expect(menu.locator('[title^="Команда7"]')).to_have_count(0)
                 page.evaluate("document.querySelector('#preview').style.width = '760px'")
-                page.wait_for_function(widths, arg=True, timeout=5000)
+                page.wait_for_function(widths, arg=[True, limit], timeout=5000)
                 expect(menu.locator('[title^="Команда7"]')).to_be_visible()
                 # The elements of a stacked row are dropped by the vertical place.
                 element("Адрес").locator(".input").click()
@@ -740,5 +831,307 @@ class Taxi(unittest.TestCase):
                 page.mouse.up()
                 children("Гибкий", ["Низ", "Верх"])
                 page.evaluate("document.querySelector('#preview').style.width = '1700px'")
-                page.wait_for_function(widths, arg=False, timeout=5000)
+                page.wait_for_function(widths, arg=[False, limit], timeout=5000)
+                expect(menu.locator('[title^="Команда7"]')).to_have_count(0)
                 browser.close()
+
+
+class Interface85(unittest.TestCase):
+    def test_auto(self):
+        sys.path.insert(0, str(WEB.parent))
+        from extension_borrow import form_stamp
+        from metadata import Dump
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            main = Dump(root)
+            other = root / "Расширение"
+            other.mkdir()
+            extension = Dump(other)
+            extension.base_dump = main
+            rel = "CommonForms/Окно/Ext/Form.xml"
+
+            def look(mode, form="Any", version="DontUse", theme="Dark", dump=main):
+                write(root, "Configuration.xml", descriptor("Configuration", "Учёт", properties=(
+                    f"<CompatibilityMode>{version}</CompatibilityMode>"
+                    f"<InterfaceCompatibilityMode>{mode}</InterfaceCompatibilityMode>"
+                    f"<ClientApplicationTheme>{theme}</ClientApplicationTheme>")))
+                write(dump.root, "CommonForms/Окно.xml", descriptor("CommonForm", "Окно", properties=(
+                    f"<UseInInterfaceCompatibilityMode>{form}</UseInInterfaceCompatibilityMode>")))
+                return dump.preview_interface(rel)
+
+            self.assertEqual(main.preview_interface(rel), "taxi")
+            for version in ("Version8_1", "Version8_2_16", "Version8_3_6", "", "Unknown"):
+                self.assertEqual(look("Version8_5", version=version), "taxi")
+            self.assertEqual(look("Version8_5", "Taxi", "Version8_3_7"), "dark")
+            self.assertEqual(look("Version8_5", theme="Auto"), "light")
+            self.assertEqual(look("Version8_5", theme="Light"), "light")
+            self.assertEqual(look("Version8_5EnableTaxi"), "light")
+            self.assertEqual(look("Version8_5EnableTaxi", "Taxi"), "taxi")
+            self.assertEqual(look("TaxiEnableVersion8_5"), "taxi")
+            self.assertEqual(look("TaxiEnableVersion8_5", "Version85"), "light")
+            write(other, "CommonForms/Окно.xml", descriptor("CommonForm", "Окно", properties=(
+                "<ObjectBelonging>Adopted</ObjectBelonging>")))
+            self.assertEqual(extension.preview_interface(rel), "light")
+            write(other, "CommonForms/Окно.xml", descriptor("CommonForm", "Окно"))
+            self.assertEqual(extension.preview_interface(rel), "taxi")
+            for mode in ("Taxi", "TaxiEnableVersion8_2", "Unknown", ""):
+                self.assertEqual(look(mode, "Version85"), "taxi")
+            for mode in ("Version8_2", "Version8_2EnableTaxi"):
+                self.assertEqual(look(mode), "legacy")
+            self.assertEqual(look("Version8_5", dump=extension), "dark")
+            # Without a native watcher the open forms are updated by their stamps.
+            before = form_stamp(main, rel), form_stamp(extension, rel)
+            write(root, "Configuration.xml", descriptor("Configuration", "Другая"))
+            self.assertNotEqual(form_stamp(main, rel), before[0])
+            self.assertNotEqual(form_stamp(extension, rel), before[1])
+            self.assertEqual(Dump(root, external="Документ.xml").preview_interface(rel), "taxi")
+            self.assertEqual(main.form(rel, b"<Form><ScaleVariant>Compact</ScaleVariant></Form>")["ScaleVariant"], "Compact")
+
+    def test_saved_choice(self):
+        sys.path.insert(0, str(WEB.parent))
+        import ide_settings
+
+        with TemporaryDirectory() as temp:
+            workspace = SimpleNamespace(file=Path(temp).resolve() / "workspace.json")
+            file = workspace.file.with_name("formLook.json")
+            ide_settings.save_form_look(workspace, "dark")
+            self.assertIn(b'data-form-look="dark"', ide_settings.page(workspace, b"<html >"))
+            for text in ("", "{", "[]", '{"formLook": ["dark"]}', '{"formLook": "light86"}'):
+                file.write_text(text, "utf-8")
+                self.assertNotIn(b"data-form-look", ide_settings.page(workspace, b"<html >"))
+                self.assertEqual(file.read_text("utf-8"), text)
+            with self.assertRaises(ValueError):
+                ide_settings.save_form_look(workspace, "light86")
+
+    def test_preview(self):
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+            errors = compare_modern(page)
+            share("8.5", errors)
+            cases = modern_forms()
+            for look in ("light", "dark"):
+                with self.subTest(look=look):
+                    self.check_styles(page, cases, look)
+            browser.close()
+        self.assertLessEqual(max(errors), 1)
+
+    def check_styles(self, page, cases, look):
+        def draw(name):
+            children, types, options = cases[name]
+            show(page, name, children, types, 804, look, **options)
+
+        def style(selector, key, pseudo=None):
+            return page.locator(selector).first.evaluate("(e,a) => getComputedStyle(e,a[1])[a[0]]", [key, pseudo])
+
+        dark = look == "dark"
+        background = "rgb(26, 26, 26)" if dark else "rgb(255, 255, 255)"
+        surface = "rgb(64, 64, 64)" if dark else "rgb(242, 242, 242)"
+        text = "rgb(237, 237, 242)" if dark else "rgb(28, 28, 31)"
+        title = "rgb(184, 184, 191)" if dark else "rgb(77, 77, 84)"
+        primary = "rgb(255, 228, 51)" if dark else "rgb(255, 221, 0)"
+        draw("ЦветаСтиля")
+        self.assertEqual(style(".paper", "colorScheme"), look)
+        self.assertEqual(style(".caption", "backgroundColor"), background)
+        self.assertEqual(style(".caption", "color"), text)
+        self.assertEqual(style(".fieldLabel", "color"), title)
+        self.assertEqual(style(".caption+.caption", "backgroundColor"), surface)
+        self.assertEqual(style(".tinted", "backgroundColor"), "rgb(38, 34, 14)" if dark else "rgb(255, 253, 242)")
+        self.assertEqual(page.evaluate('oneCColors.css("style:FormBackColor")'), "#FCFAEB")
+        paint = dict(BackColor="#010203", TextColor="#040506", BorderColor="#070809", font={"height": "23"})
+        show(page, "Оформление", [field("Имя", **paint), button("Далее", **paint)], room=804, look=look)
+        self.assertEqual(style(".input", "backgroundColor"), background)
+        self.assertEqual(style(".input", "borderTopColor"), "rgb(7, 8, 9)")
+        self.assertEqual(style(".input", "color"), title)
+        self.assertEqual(style(".cmd", "backgroundColor"), "rgb(1, 2, 3)")
+        self.assertEqual(style(".cmd", "color"), text)
+        self.assertEqual(style(".cmd", "fontSize"), "16px")
+        draw("Картинки")
+        self.assertEqual(style(".picture", "width"), "24px")
+        self.assertEqual(style(".fitPicture svg", "width"), "110px")
+        self.assertEqual(style(".fitPicture svg", "height"), "120px")
+        draw("КнопкиВПоле")
+        self.assertEqual(style(".readonly", "backgroundColor"), surface)
+        self.assertEqual(page.locator(".inputLine>.spin").count(), 2)
+        self.assertEqual(page.locator(".inputLine>.openRef").count(), 2)
+        draw("ПоложениеЗаголовков")
+        self.assertEqual(page.locator(".fieldLabel").all_inner_texts(),
+                         ["Заголовок Auto", "Заголовок Left:", "Заголовок Top", "Заголовок Right", "Заголовок Bottom"])
+        self.assertEqual(style(".field:has(>.aligned)", "columnGap"), "7px")
+        draw("Флажки")
+        self.assertEqual(style(".check", "columnGap"), "8px")
+        self.assertEqual(style(".check", "borderColor", "::before"), "rgb(90, 166, 249)" if dark else "rgb(39, 139, 249)")
+        draw("Переключатели")
+        self.assertEqual(style(".options", "height"), "104px")
+        self.assertEqual(style(".tumbler", "height"), "40px")
+        draw("Кнопки")
+        self.assertEqual(style(".primary", "backgroundColor"), primary)
+        self.assertEqual(style(".usualButton", "backgroundColor"), "rgb(87, 87, 87)" if dark else "rgb(219, 219, 219)")
+        self.assertLess(page.locator('[data-control="Ок"]').bounding_box()["width"],
+                        page.locator(".primary").bounding_box()["width"])
+        show(page, "Справка", [field("Имя"), item("CalendarField", "Дни")], room=804, look=look,
+             CommandBarLocation="Auto", barRef="bar", autofill=False,
+             bar=[button("Помощь", Type="CommandBarButton", CommandName="Form.StandardCommand.Help", cmd="Help")])
+        self.assertEqual(style(".moreCommands+.cmd", "color"), text)
+        weekend = "rgb(255, 128, 128)" if dark else "rgb(196, 61, 38)"
+        self.assertEqual(style(".month>:nth-child(8)", "color"), weekend)
+        draw("ПанельФормы")
+        self.assertEqual(style(".formHead .primary", "backgroundColor"), surface)
+        self.assertEqual(style(".formHead .buttonGroup", "gap"), "8px")
+        self.assertEqual(page.locator(".formHead .commandbar").get_attribute("data-control"), "Панель")
+        draw("ВидыСтраниц")
+        self.assertIn(primary, style(".sideTabs .current", "boxShadow"))
+        page.locator(".sideTabs .pagebar button").nth(1).press("Enter")
+        expect(page.locator('[data-control="ПолеБTabsOnLeftHorizontal"]')).to_be_visible()
+        draw("ПоведениеГрупп")
+        page.locator(".sectionToggle").first.press("Space")
+        expect(page.locator('[data-control="ВОткрытой"]')).to_be_hidden()
+        draw("ТаблицаСПодвалом")
+        self.assertEqual(style(".cells", "borderTopWidth"), "0px")
+        self.assertEqual(style(".rowMark", "width", "::before"), "20px")
+        self.assertEqual(style("th", "height"), "42px")
+        self.assertEqual(style("tfoot td", "height"), "42px")
+        self.assertEqual(style(".cells .switcher", "width", "::before"), "34px")
+        draw("ВысотаТаблиц")
+        self.assertEqual(style(".grid>.commandbar", "height"), "53px")
+        self.assertEqual(style(".grid .moveArrow svg", "width"), "20px")
+        self.assertEqual(style(".grid .compact .cmd", "backgroundColor"), "rgba(0, 0, 0, 0)")
+        search = page.locator(".grid .cmd.search-placeholder").first
+        expect(search).to_have_text("Поиск")
+        self.assertGreater(search.bounding_box()["x"], page.locator(".grid>.commandbar").first.bounding_box()["width"] / 2)
+        draw("МасштабКомпактный")
+        self.assertEqual(style(".check", "width", "::before"), "20px")
+        self.assertEqual(style("th", "height"), "34px")
+        self.assertEqual(style("tbody td", "height"), "31px")
+
+    def test_workspace(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root)
+            file = root / data["path"] / "Ext/Form.xml"
+            original = file.read_bytes()
+            browser = tools.chromium.launch()
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1200, "height": 900})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+                choice = page.locator("#formLook")
+                expect(choice).to_be_visible()
+                expect(choice.locator("option").first).to_have_text("Авто: Такси")
+                for theme, line, back in (("dark", "rgb(52, 57, 64)", "rgb(25, 28, 34)"),
+                                          ("light", "rgb(223, 228, 234)", "rgb(255, 255, 255)")):
+                    page.evaluate("theme => ideTheme.set(theme)", theme)
+                    expect(choice).to_have_css("border-top-color", line)
+                    expect(choice).to_have_css("background-color", back)
+                page.locator(".paper .input").first.click()
+                selected = page.evaluate("active.ref")
+                choice.focus()
+                # The first letter of a value works in a closed list on every system, End does not on macOS.
+                with page.expect_response("**/api/form-look") as saved:
+                    choice.press("8")
+                self.assertTrue(saved.value.ok)
+                expect(page.locator(".paper")).to_have_attribute("data-look", "light")
+                with page.expect_response("**/api/form-look"):
+                    choice.select_option("dark")
+                expect(page.locator(".paper")).to_have_attribute("data-look", "dark")
+                self.assertEqual(page.evaluate("[active.ref, active.history.length, !!active.dirty]"), [selected, 0, False])
+                expect(page.locator(".controlSelected")).to_have_attribute("data-control", selected)
+                page.locator(".pagebar button").last.press("Enter")
+                expect(page.locator(".pagebar button.current:last-child")).to_be_visible()
+                page.click("#layoutToggle")
+                expect(choice).to_be_visible()
+                with page.expect_response("**/api/form-look"):
+                    choice.select_option("light")
+                expect(page.locator(".pagebar button.current:last-child")).to_be_visible()
+                page.reload()
+                expect(choice).to_have_value("light")
+                self.assertEqual(file.read_bytes(), original)
+                self.assertFalse((root / ".build/BetterTools").exists())
+                other = root.parent / "Второй"
+                second = project(other, """
+                    <UsualGroup name="Группа" id="21"><Title>Место</Title>
+                      <ChildItems><InputField name="Город" id="22"/></ChildItems></UsualGroup>
+                    <UsualGroup name="Детали" id="23"><Title>Адрес</Title>
+                      <Behavior>Collapsible</Behavior><Collapsed>true</Collapsed>
+                      <ChildItems><InputField name="Улица" id="24"/></ChildItems></UsualGroup>
+                    <Pages name="Страницы" id="25"><PagesRepresentation>TabsOnRightHorizontal</PagesRepresentation>
+                      <ChildItems><Page name="Первая" id="26"><ChildItems/></Page>
+                      <Page name="Вторая" id="27"><ChildItems/></Page></ChildItems></Pages>""")
+                write(other, "Configuration.xml", descriptor("Configuration", "Второй",
+                    f"<Document>{second['doc']}</Document>", "<CompatibilityMode>DontUse</CompatibilityMode>"
+                    "<InterfaceCompatibilityMode>Version8_5</InterfaceCompatibilityMode><ClientApplicationTheme>Dark</ClientApplicationTheme>"))
+                page.wait_for_selector("#tree .row")
+                page.evaluate("""async path => {
+                    await projects.post({op:"project", path, kind:"configuration", label:"Второй"});
+                    $("wsRefresh").click();
+                }""", str(other))
+                prefix = page.wait_for_function('projects.nodes.find(n => n.label === "Второй")?.project.prefix').json_value()
+                page.evaluate("path => window.openReference(path)", prefix + second["path"] + ".xml")
+                expect(choice.locator("option").first).to_have_text("Авто: 8.5 тёмная")
+                expect(page.locator(".paper")).to_have_attribute("data-look", "light")
+                with page.expect_response("**/api/form-look"):
+                    choice.select_option("auto")
+                expect(page.locator(".paper")).to_have_attribute("data-look", "dark")
+                expect(page.locator("#preview .legend").first).to_have_css("min-height", "40px")
+                toggle = page.locator("#preview .sectionToggle")
+                expect(toggle).to_have_attribute("aria-expanded", "false")
+                toggle.press("Space")
+                expect(page.locator('#preview [title="Улица"]')).to_be_visible()
+                for look in ("light", "taxi", "auto"):
+                    choice.select_option(look)
+                    expect(toggle).to_have_attribute("aria-expanded", "true")
+                toggle.press("Space")
+                for look in ("taxi", "auto"):
+                    choice.select_option(look)
+                    expect(toggle).to_have_attribute("aria-expanded", "false")
+                tabs = page.locator("#preview .sideTabs .pagebar button")
+                expect(tabs.first).to_have_attribute("title", "Первая")
+                tabs.last.drag_to(tabs.first, target_position={"x": 8, "y": 3})
+                expect(tabs.first).to_have_attribute("title", "Вторая")
+                self.assertFalse(list(other.rglob("formLook.json")))
+                self.assertFalse((other / ".build/BetterTools").exists())
+            browser.close()
+
+    def test_auto_follows_configuration(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root, target = (Path(temp).resolve() / key for key in ("Основная", "Расширение"))
+            data, own = project(root), project(target)
+            write(target, "Configuration.xml", descriptor("Configuration", "Расширение", f"<Document>{own['doc']}</Document>",
+                                                          "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+
+            def configuration(mode, theme="Auto"):
+                write(root, "Configuration.xml", descriptor("Configuration", "Основная", f"<Document>{data['doc']}</Document>", (
+                    "<CompatibilityMode>DontUse</CompatibilityMode>"
+                    f"<InterfaceCompatibilityMode>{mode}</InterfaceCompatibilityMode>"
+                    f"<ClientApplicationTheme>{theme}</ClientApplicationTheme>")))
+
+            configuration("Taxi")
+            browser = tools.chromium.launch()
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1200, "height": 900})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                connect = """async body => {
+                    await projects.post({op:"project", kind:"extension", label:"Расширение", ...body});
+                    $("wsRefresh").click();
+                }"""
+                page.evaluate(connect, dict(path=str(target), owner="main"))
+                extension = page.wait_for_function(
+                    'projects.nodes.find(n => n.label === "Расширение")?.project').json_value()
+                auto = page.locator("#formLook option").first
+                for prefix, form, looks in (("", data, ("Такси", "8.5 светлая")),
+                                            (extension["prefix"], own, ("8.5 светлая", "8.5 тёмная"))):
+                    page.evaluate("path => window.openReference(path)", prefix + form["path"] + ".xml")
+                    expect(auto).to_have_text("Авто: " + looks[0])
+                    page.locator(".paper .input").first.click()
+                    selected = page.evaluate("active.ref")
+                    configuration("Version8_5", "Dark" if looks[1].endswith("тёмная") else "Light")
+                    expect(auto).to_have_text("Авто: " + looks[1], timeout=15000)
+                    expect(page.locator(".controlSelected")).to_have_attribute("data-control", selected)
+                    self.assertFalse(page.evaluate("!!active.dirty"))
+                page.evaluate(connect, dict(id=extension["id"], path=str(target), owner=""))
+                expect(auto).to_have_text("Авто: Такси", timeout=15000)
+            browser.close()

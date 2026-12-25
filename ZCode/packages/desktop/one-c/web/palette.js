@@ -179,6 +179,7 @@ function applyValue(t, p, value) {
 function paintForm(t, focus = false) {
   if (!t.doc.layout) return;
   const layout = structuredClone(t.doc.layout);
+  const look = previewLook(layout);
   const commands = new Map(t.doc.nodes.filter(n => n.kind === "Command").map(n => [n.name, n]));
   function patch(x) {
     const node = t.byId.get(x.ref);
@@ -192,7 +193,9 @@ function paintForm(t, focus = false) {
         x.commandRepresentation = formProp(t, command, "Representation") || x.commandRepresentation;
       }
       for (const p of node.props) {
-        if (layout.previewAttributes && p.implicit && !(p.id in t.changes)) continue;
+        // В 8.5 группа без Representation выше группы с явным WeakSeparation.
+        const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
+        if ((layout.previewAttributes || implicitGroup) && p.implicit && !(p.id in t.changes)) continue;
         if (!["bool", "number", "choice"].includes(p.kind) &&
             !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) continue;
         x[p.key] = valueOfProp(t, p);
@@ -217,7 +220,7 @@ function paintForm(t, focus = false) {
     if (parent?.kind==="Attribute" && title && title.id in t.changes)
       layout.columnTitles[parent.name+"."+column.name] = valueOfProp(t,title);
   }
-  const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t));
+  const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t), look);
   $("preview").replaceChildren(pane);
   pane.fitPages();
   highlightControl(t, focus);

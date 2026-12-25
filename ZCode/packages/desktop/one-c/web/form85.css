@@ -1,0 +1,263 @@
+#formModes {flex-wrap:wrap;align-items:center}
+#formModes [role=tablist] {display:flex;align-self:stretch;min-width:0;overflow-x:auto}
+#formLook {
+  margin:2px 6px 2px auto;max-width:100%;font-size:var(--control);padding:3px;
+  background:var(--bg);border:1px solid var(--line);border-radius:3px;
+}
+#formLook:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+#formModes:has(#formModule[aria-selected=true]) #formLook {display:none}
+
+/* Палитра предпросмотра не зависит от темы редактора. */
+#work.withForm #preview:has(>.modern) {background:#f2f2f2}
+#work.withForm #preview:has(>[data-look=dark]) {background:#404040}
+#preview .paper.modern {
+  --bg:#fff;
+  --surface:#f2f2f2;
+  --fg:#1c1c1f;
+  --title:#4d4d54;
+  --muted:#81818a;
+  --link:#007aff;
+  --accent:#278bf9;
+  --line:#999;
+  --focus-line:#0c519c;
+  --readonly-line:#c7c7c7;
+  --button-fill:#dbdbdb;
+  --primary-fill:#fd0;
+  --primary-text:#403700;
+  --row-line:#dbdbdb;
+  --stripe:#f8f8f8;
+  --table-style:#fcfcfc;
+  --tooltip:#fffdf2;
+  --special:#c43d26;
+  --radius:8px;
+  --field-height:40px;
+  --button-height:var(--field-height);
+  --button-padding:12px;
+  --mark-size:24px;
+  --mark-gap:8px;
+  --switch-width:42px;
+  --switch-height:24px;
+  --legend-height:40px;
+  --plain-height:37px;
+  --toggle-height:40px;
+  --section-gap:0px;
+  --row-gap:16px;
+  --column-gap:16px;
+  --cell-padding:10px;
+  --select-width:44px;
+  --select-size:20px;
+  --family:Roboto,Arial,sans-serif;
+  --text-font:16px/24px var(--family);
+  --small-font:15px/21px var(--family);
+  --legend-font:500 16px/24px var(--family);
+  --label-gap:7px;
+  --chooser-width:32px;
+  border:1px solid transparent;
+  border-radius:16px;
+  box-shadow:none;
+  background:var(--bg);
+  padding:24px;
+  font:var(--text-font);
+}
+#preview .modern[data-look=dark] {
+  color-scheme:dark;
+  --bg:#1a1a1a;
+  --surface:#404040;
+  --fg:#ededf2;
+  --title:#b8b8bf;
+  --muted:#84848c;
+  --link:#3395ff;
+  --accent:#5aa6f9;
+  --focus-line:#9fccfc;
+  --readonly-line:#6e6e6e;
+  --button-fill:#575757;
+  --primary-fill:#ffe433;
+  --primary-text:#403b19;
+  --row-line:#575757;
+  --stripe:#2d2d2d;
+  --table-style:#080808;
+  --tooltip:#26220e;
+  --special:#ff8080;
+}
+#preview .modern.smallScale {
+  --field-height:32px;
+  --button-padding:8px;
+  --mark-size:20px;
+  --row-gap:12px;
+  --column-gap:12px;
+  --cell-padding:9px;
+  --select-width:33px;
+  --select-size:16px;
+  --text-font:13px/20px var(--family);
+  --small-font:12px/15px var(--family);
+}
+
+/* Заголовок и команды формы занимают одну строку. */
+#preview .modern .formHead {
+  font:24px/32px var(--family);
+  color:var(--fg);
+  padding:0;
+  height:auto;
+  min-height:33px;
+  flex-wrap:nowrap;
+  margin:0 0 calc(36px - var(--body-gap,var(--row-gap)));
+  background:transparent;
+}
+.modern .formTitle {flex:0 1 auto;max-width:50%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.modern .formHead>.commandbar {flex:1 1 0;justify-content:flex-end;gap:8px;flex-wrap:nowrap}
+.modern .commandbar {gap:var(--column-gap)}
+.modern .commandbar .compact {gap:inherit}
+.modern .commandbar :is(.buttonGroup,.compact) {flex:none}
+.modern .commandbar .compact>:not(:first-child) {margin-left:0}
+.modern .commandbar>:is(.buttonGroup,.compact):not(:first-child),
+.modern .commandbar>:is(.buttonGroup,.compact)+*,
+.modern .commandbar>.commandSection:not(:first-child) {
+  margin-left:calc(24px - var(--column-gap));
+}
+.modern .formHead .commandbar>:is(.buttonGroup,.compact):not(:first-child),
+.modern .formHead .commandbar>:is(.buttonGroup,.compact)+*,
+.modern .formHead .commandbar>.commandSection:not(:first-child) {margin-left:16px}
+.modern .commandbar>:is(.buttonGroup,.compact) {position:relative}
+.modern .commandbar>:is(.buttonGroup,.compact):not(:first-child)::before,
+.modern .commandbar>:is(.buttonGroup,.compact):not(:last-child,:has(+.search-placeholder))::after {
+  content:"";position:absolute;inset-block:0;left:-12px;border-left:1px solid var(--readonly-line);
+}
+.modern .commandbar>:is(.buttonGroup,.compact):not(:last-child)::after {left:auto;right:-12px}
+.modern .cmd,.modern .usualButton:not(.growAcross),.modern .cmd.primary {
+  font:var(--text-font);font-weight:500;gap:8px;min-height:var(--button-height);
+  padding:0 var(--button-padding);margin-bottom:0;border:0;box-shadow:none;color:var(--fg);
+}
+.modern .cmd.primary {color:var(--primary-text)}
+.modern .commandbar .cmd:has(.glyph,img) {padding-inline:8px}
+.modern .cmd :is(svg,img,.glyph),.modern .cmd .glyph svg {width:24px;height:24px;color:inherit}
+.modern .commandbar>.compact .cmd:has(.moveArrow):is(:first-child,:last-child) {
+  width:40px;height:40px;border-radius:var(--radius);margin:0;
+}
+.modern .moreCommands>summary {font-size:21px;width:var(--button-height)}
+.modern .formHead .moreCommands {margin-left:0}
+.modern .formHead .cmd {
+  background:var(--surface);color:var(--fg);font:15px/21px var(--family);
+  min-height:33px;border-radius:17px;padding-inline:12px;
+}
+.modern .formHead .moreCommands>summary {width:33px;font-size:21px}
+.modern .commandbar>.moreCommands+.cmd {width:auto;color:var(--fg)}
+.modern .preview-options,.modern .preview-options .cmd {background:var(--bg)}
+.modern .preview-menu[open]>summary {background:var(--button-fill)}
+.modern .cmd.form-link,.modern .form-link {text-decoration:none;color:var(--link)}
+.modern .cmd.form-link {min-height:26px;font-weight:400;padding:0}
+
+/* Поля, подписи и кнопки за рамкой поля. */
+.modern .horizontal:not(.alignMiddle) {align-items:flex-start}
+.modern .field.stacked>.fieldLabel,.modern .caption.valueAbove {font:var(--small-font);max-width:min(100%,var(--title-width,451px))}
+.modern .field.stacked>:is(.input,.inputLine) {flex:none}
+.modern .field.stacked>.options {align-self:flex-start}
+.modern .inputLine {display:flex;align-items:center;max-width:100%;flex:1}
+.modern .boundedField>.inputLine {flex:0 1 auto;width:min(var(--input-limit),var(--level,9999px))}
+.modern .fieldsRight>.field:not(.stacked)>.inputLine {margin-left:auto}
+.modern .inputLine>:is(.openRef,.spin) {
+  display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:8px;
+  margin-left:8px;color:var(--line);font-size:22px;
+}
+.modern .inputLine>.spin {background:var(--surface)}
+.modern .inputLine>.spin+.spin {margin-left:4px}
+.modern .input {background:var(--bg);color:var(--title);padding-left:10px}
+.modern .input .chooser {border:none;color:var(--line)}
+.modern .input .calendarButton::before,.modern .input .calculator::before {
+  border-color:currentColor;width:12px;height:12px;
+  background:radial-gradient(currentColor 30%,transparent 40%) 0 0/3px 3px;
+}
+.modern .input .calendarButton::after {border-color:currentColor;width:6px;transform:translateY(-7px)}
+.modern .inputHint {color:var(--muted)}
+.modern .zero {color:inherit}
+.modern .input:is(.readonly,.autoNumber) {background:var(--surface)}
+.modern .field.controlSelected .input {border-color:var(--focus-line);box-shadow:inset 0 0 0 1px var(--focus-line)}
+.modern .check,.modern .radio {min-height:24px}
+.modern .check:not(.leftTitle)::before,.modern .options:not(.tumbler) .radio {margin-left:0}
+.modern .check:not(.switcher)::before {border:2px solid var(--accent);border-radius:5px;line-height:calc(var(--mark-size) - 4px)}
+.modern .radio::before {border-width:2px}
+.modern .radio:nth-child(1 of .radio)::before {border-color:var(--accent);background:radial-gradient(var(--accent) 4px,transparent 4px)}
+.modern .switcher::before {
+  display:block;content:"";box-sizing:border-box;width:var(--switch-width);height:var(--switch-height);
+  border:2px solid var(--accent);border-radius:12px;
+  background:radial-gradient(circle at calc(100% - 9px) 50%,var(--accent) 5px,transparent 6px);
+}
+.modern .tumbler {background:var(--surface);padding:2px;border-radius:8px;height:var(--field-height)}
+.modern .tumbler .radio {border:0;color:var(--muted);padding-inline:12px}
+.modern .tumbler .radio:first-child {border-radius:6px;background:var(--bg);color:var(--title);box-shadow:0 1px 3px #0002}
+.modern .picture:not(.growAcross) {align-self:flex-start}
+.modern .picture>.glyph,.modern .picture>.glyph svg {width:24px;height:24px;color:var(--title)}
+.modern .picture.fitPicture :is(.glyph,svg,img) {width:100%;height:100%;object-fit:contain}
+.modern .caption {min-height:24px;line-height:24px}
+.modern .caption:not(.growAcross,.formattedTitle) {max-width:440px}
+.modern .caption.filledCaption {align-self:flex-start;min-height:26px}
+.modern .caption.valueAbove {align-items:start;min-height:49px;color:var(--title)}
+.modern .caption[data-font] {min-height:16px;font:13px/16px var(--family)}
+.modern .caption[data-font=NormalTextFont] {font:16px/20px var(--family)}
+.modern .caption[data-font=LargeTextFont] {font:20px/28px var(--family)}
+.modern .caption[data-font=ExtraLargeTextFont] {font:28px/38px var(--family)}
+.modern .withTip:after,.modern .calendarToday {color:var(--link)}
+.modern :is(.month,.month>div,.monthHeader>div) {border-color:var(--row-line)}
+.modern .month>:is(:nth-child(7n),:nth-child(7n+1)):not(.monthHeader) {color:var(--special)}
+.modern .month>.otherMonth {color:var(--muted)!important}
+
+/* Группы и страницы. */
+.modern .tinted {padding:16px;border-radius:16px}
+.modern .legend,.modern .tinted .legend {font:var(--legend-font);color:var(--fg)}
+.modern .plainGroup>.legend,.modern .weakGroup>.legend {font:15px/21px var(--family);min-height:37px}
+.modern .weakGroup>.legend {font-weight:500}
+.modern .strongGroup>.legend {font:20px/28px var(--family);min-height:48px}
+.modern .strongGroup>:is(.horizontal,.vertical) {padding-left:0;border:0}
+.modern .indentSection {padding-left:28px}
+.modern .collapsible>.legend:has(.sectionToggle[aria-expanded=false]) {min-height:24px}
+.modern .sectionToggle,.modern .popupTrigger.form-link {font:16px/24px var(--family);color:var(--link);text-decoration:none}
+.modern .collapsible:not(:last-child) {position:relative}
+.modern .collapsible:not(:last-child)::after {
+  content:"";position:absolute;inset-inline:0;bottom:calc(var(--row-gap) / -2);border-bottom:1px solid var(--row-line);
+}
+.modern .sheet {border:0;padding:0}
+.modern .pagebar button {
+  color:var(--muted);height:32px;background:transparent;border:0;border-radius:0;
+  font:16px/24px var(--family);padding:0 12px;
+}
+.modern .pagebar button+button {margin-left:0}
+.modern .pagebar button.current {color:var(--fg);background:transparent;box-shadow:inset 0 -3px var(--primary-fill)}
+.modern .pages:not(.sideTabs)>.pagebar {margin-bottom:23px;border-bottom:1px solid var(--row-line)}
+.modern .measuringPages.sideTabs {grid-template-columns:auto minmax(0,1fr)}
+.modern .measuringPages.sideTabs>.pagebar {grid-area:1/1}
+.modern .measuringPages.sideTabs>.sheet {grid-area:1/2}
+.modern .sideTabs>.pagebar {width:max-content;min-width:112px;border-right:1px solid var(--row-line);padding-bottom:1px}
+.modern .sideTabs>.pagebar button {height:44px;text-align:left;padding-left:0;justify-content:flex-start}
+.modern .sideTabs>.pagebar button.current {box-shadow:inset -3px 0 var(--primary-fill)}
+.modern .sideTabs>.sheet {margin-left:24px}
+.modern .sideTabs .boundedField>.input {width:min(calc(var(--input-limit) - 24px),var(--level,9999px))}
+
+/* Таблица и панель таблицы. */
+.modern .grid>.commandbar {min-height:53px;background:var(--surface);padding:6px;border-radius:8px}
+.modern .grid>.commandbar .cmd:not(.primary) {background:transparent}
+.modern .grid>.commandbar .cmd.search-placeholder {flex:none;min-width:0;padding-inline:0;margin-left:auto}
+.modern .grid>.commandbar .compact:has(.moveArrow) {gap:4px}
+.modern .grid>.commandbar .cmd:has(.moveArrow) {color:var(--muted)}
+.modern .grid>.commandbar .cmd .glyph svg {width:20px;height:20px}
+.modern .grid>*+.cells,.modern .grid>.cells+*,.modern .grid>.commandbar+.viewStatus {margin-top:var(--row-gap)}
+.modern .cells {background:var(--bg);border:0;color:var(--title);font:var(--small-font)}
+.modern .cells :is(thead,tbody tr:first-child,tbody td),.modern .rowScroll {background:var(--bg)}
+.modern .cells :is(th,thead td,tfoot td),.modern .cells th[scope=colgroup] {
+  background:var(--bg);color:var(--fg);font-weight:500;border:0;
+}
+.modern .cells thead th {vertical-align:middle;padding-top:4px}
+.modern .cells th:not(:last-child),.modern .cells tfoot td:not(:last-child) {border-right:none}
+.modern .cells thead td {height:var(--table-header-height)}
+.modern .cells thead tr+tr th {height:var(--table-row-height)}
+.modern .cells td {padding-inline:var(--cell-padding)}
+.modern .cells td.rowMark {
+  width:var(--select-width);min-width:var(--select-width);padding:0;text-align:center;vertical-align:middle;
+}
+.modern .rowMark::before {
+  content:"";display:inline-block;vertical-align:middle;box-sizing:border-box;
+  width:var(--select-size);height:var(--select-size);border-radius:4px;border:2px solid var(--line);
+}
+.modern .cells .switcher {--switch-width:34px;--switch-height:20px;min-height:20px}
+.modern .cells.groupedColumns tbody tr:nth-child(even) td {background:var(--stripe)}
+.modern :is(.spreadsheet,.cells)::-webkit-scrollbar {background:var(--bg)}
+.modern :is(.spreadsheet,.cells)::-webkit-scrollbar-thumb {border-color:var(--bg)}
+.modern :is(.spreadsheet,.cells)::-webkit-scrollbar-track {background:var(--surface);border-color:var(--bg)}

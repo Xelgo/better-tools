@@ -736,7 +736,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/toolbar','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -886,6 +886,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/theme':
                     payload = ide_settings.save_theme(workspace, body.get('theme'))
+                elif self.path == '/api/form-look':
+                    payload = ide_settings.save_form_look(workspace, body.get('formLook'))
                 elif self.path == '/api/toolbar':
                     payload = ide_settings.save_toolbar(workspace, body.get('toolbar'), body.get('replace') is True)
                 elif self.path == '/api/layout':

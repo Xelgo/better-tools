@@ -955,6 +955,47 @@ class Dump:
             except (OSError, ValueError, ET.ParseError, LookupError):
                 continue
 
+    def preview_interface(self, rel):
+        from configuration_fields import compatibility_modes
+
+        # У расширения важен режим основной конфигурации, в том числе для собственных форм.
+        base = getattr(self, "base_dump", self)
+        if self.external or base is None:
+            return "taxi"
+        try:
+            props = xml(base.path("Configuration.xml")).find("Configuration/Properties")
+        except (OSError, ValueError, ET.ParseError, LookupError):
+            return "taxi"
+        if props is None or props.find("ConfigurationExtensionPurpose") is not None:
+            return "taxi"
+        mode = props.findtext("InterfaceCompatibilityMode")
+        if mode in ("Version8_2", "Version8_2EnableTaxi"):
+            return "legacy"
+        compatibility = props.findtext("CompatibilityMode")
+        if compatibility not in compatibility_modes(True) or (
+                compatibility.startswith(("Version8_1", "Version8_2")) or
+                re.fullmatch(r"Version8_3_[1-6]", compatibility)):
+            return "taxi"
+        if mode == "Version8_5":
+            return "dark" if props.findtext("ClientApplicationTheme", "").lower() == "dark" else "light"
+        if mode not in ("Version8_5EnableTaxi", "TaxiEnableVersion8_5"):
+            return "taxi"
+
+        # В двойном режиме учитываем только явный выбор в дескрипторе формы.
+        default = "light" if mode == "Version8_5EnableTaxi" else "taxi"
+        descriptor = rel.removesuffix("/Ext/Form.xml") + ".xml"
+        selected = None
+        for dump in (self, base):
+            try:
+                form = xml(dump.path(descriptor))
+            except (OSError, ValueError, ET.ParseError, LookupError):
+                break
+            selected = form.findtext("*/Properties/UseInInterfaceCompatibilityMode")
+            # У заимствованной формы это свойство остаётся в основной конфигурации.
+            if selected or form.findtext("*/Properties/ObjectBelonging") != "Adopted":
+                break
+        return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
+
     def form(self, rel, raw=None, *, source=...):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError('Нет описания управляемой формы')
@@ -1091,13 +1132,13 @@ class Dump:
                 'United','HorizontalSpacing','VerticalSpacing','ButtonImportance',
                 'VerticalAlign','ThroughAlign','GroupVerticalAlign','TitleDataPath',
                 'PagesRepresentation','VerticalStretch','MaxWidth','AutoMaxWidth','TitleHeight','OpenButton','Autofill',
-                'MinWidth','MaxHeight','Behavior','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
+                'MinWidth','MaxHeight','Behavior','Collapsed','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
                 'SpinButton','ClearButton','ToolTipRepresentation','SearchStringLocation','ViewStatusLocation',
                 'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar',
                 'SearchControlLocation','HeightControlVariant','HeightInTableRows','MaxRowsCount','HeaderHeight',
                 'ChoiceButtonRepresentation','CreateButton','ChangeRowSet','ChangeRowOrder','ChoiceMode',
-                'RowPictureDataPath','RepresentationInContextMenu','Footer',
-                'ChildrenAlign','ChildItemsTitleLocation') if x.find(k) is not None}
+                'RowPictureDataPath','PictureSize','RepresentationInContextMenu','Footer',
+                'ChildrenAlign','ChildItemsTitleLocation','ScaleVariant') if x.find(k) is not None}
             if localized(x, 'ExtendedTooltip/Title').strip():
                 fields['hasExtendedTooltip'] = True
             if x.findtext('UserVisible/Common') == 'false':
@@ -1145,6 +1186,8 @@ class Dump:
                 value = style_font(font.get('ref', ''))
                 attrs = {**(value.attrib if value is not None else {}), **font.attrib}
                 fields['font'] = {k:attrs[k] for k in ('faceName','height','bold','italic','underline','strikeout') if k in attrs}
+                if value is None and font.get("ref", "").startswith("style:"):
+                    fields["font"]["style"] = font.get("ref")[6:]
             if x.tag=='RadioButtonField':
                 fields['choices']=[localized(item,'Value/Presentation') or localized(item,'Presentation')
                                    for item in x.findall('ChoiceList/Item')]
@@ -1157,6 +1200,7 @@ class Dump:
                         children=[control(c,r) for c,r in indexed(x,ref,'ChildItems')],
                         bar=[control(c,r) for c,r in indexed(x,ref,'AutoCommandBar','ChildItems')])
         layout=control(root,'0')
+        layout["previewInterface"] = self.preview_interface(Path(rel).as_posix())
         if reader is not self:
             layout["previewAttributes"] = extension_forms.preview_attributes(attributes)
         layout['listSources'] = list_sources

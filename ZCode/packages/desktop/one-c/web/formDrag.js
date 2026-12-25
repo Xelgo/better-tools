@@ -83,9 +83,8 @@ window.formDrag = (() => {
     if (drag.path && node && !inside && (!node.orderGroup || !node.support)) return;
     let anchor = el || e.currentTarget;
     if (command && !node?.orderGroup) anchor = e.currentTarget;
+    const horizontal = anchor.parentElement?.matches(".horizontal:not(.stackGroup),.pages:not(.sideTabs)>.pagebar");
     const rect = anchor.getBoundingClientRect();
-    // A row without enough room is stacked, its elements go one under another.
-    const horizontal = anchor.parentElement?.matches(".horizontal:not(.stackGroup)");
     const fraction = horizontal ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top) / rect.height;
     const after = fraction >= 0.5;
     let reparent = false;

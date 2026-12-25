@@ -1,4 +1,6 @@
-window.renderForm = function renderForm(root, n, state = {}, fields = []) {
+window.renderForm = function renderForm(root, n, state = {}, fields = [], look = "taxi") {
+  const modern = look === "light" || look === "dark";
+  const metrics = !modern ? formSizing.taxi : root.ScaleVariant === "Compact" ? formSizing.compact : formSizing.modern;
   state.pages ??= {};
   state.openMenus ??= {};
   const pageSelectors = new Map();
@@ -68,7 +70,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   for (const field of fields) attributes.set(field.name, field);
   const documentForm = main?.dataType?.startsWith("ДокументОбъект.");
   const catalogForm = main?.dataType?.startsWith("СправочникОбъект.");
-  const cssColor = ref => window.oneCColors.css(ref, root.styleColors);
+  const cssColor = ref => window.oneCColors.css(ref, root.styleColors, modern);
   function paintColors(el, x) {
     if (x.BackColor) el.style.background = cssColor(x.BackColor);
     if (x.TextColor) el.style.color = cssColor(x.TextColor);
@@ -81,6 +83,10 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (back) el.style.background = back;
   }
   function paintCaption(el, x) {
+    if (modern && el.classList.contains("cmd")) {
+      if (x.BackColor) el.style.background = cssColor(x.BackColor);
+      return;
+    }
     paintColors(el, x);
     paintTitle(el, x);
   }
@@ -119,17 +125,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     return words(key || x.name);
   }
   const visible = (x) => x.Visible !== "false";
-  // A title without a location of its own follows ChildItemsTitleLocation of the nearest group that sets it.
-  function inheritTitles(parent, outer) {
-    const own = parent.ChildItemsTitleLocation || "Auto";
-    const place = own === "Auto" ? outer : own === "LeftIfPossible" ? "Left" : own;
-    for (const x of parent.children) {
-      if (x.kind === "Table") continue;
-      if (place && x.kind.endsWith("Field") && (x.TitleLocation || "Auto") === "Auto") x.TitleLocation = place;
-      inheritTitles(x, place);
-    }
-  }
-  inheritTitles(root, "");
+  formSizing.inheritTitles(root, modern);
   function compose(list, inMenu = false, inline = false) {
     return list
       .filter(visible)
@@ -151,7 +147,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     const glyphBox = make("glyph");
     if (glyph === "arrow-up" || glyph === "arrow-down") {
       glyphBox.classList.add("moveArrow", glyph);
-      glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8 8 2.5 13 8H10V13.5H6V8Z" fill="#43b5ed" stroke="#307bb4" stroke-linejoin="round"/><path d="M5 7.5 8 4.2 11 7.5M7 8V13" fill="none" stroke="#88d6fb"/></svg>';
+      if (modern) glyphBox.innerHTML = icon("arrow-up");
+      else glyphBox.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8 8 2.5 13 8H10V13.5H6V8Z" fill="#43b5ed" stroke="#307bb4" stroke-linejoin="round"/><path d="M5 7.5 8 4.2 11 7.5M7 8V13" fill="none" stroke="#88d6fb"/></svg>';
       return glyphBox;
     }
     if (Object.hasOwn(documentPictures, glyph)) {
@@ -248,7 +245,10 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     el.className = "preview-menu" + (more ? " moreCommands" : "");
     const summary = document.createElement("summary");
     summary.className = "cmd";
-    if (more) summary.textContent = "Еще ▾";
+    if (more) {
+      summary.textContent = modern ? "⋮" : "Еще ▾";
+      summary.setAttribute("aria-label", "Ещё");
+    }
     else {
       summary.append(...button(x, inMenu).childNodes);
       paintCaption(summary, x);
@@ -265,10 +265,10 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     }
     return el;
   }
-  function searchBox() {
-    const box = make("input search-placeholder");
-    box.append(make("inputHint", "Поиск (Ctrl+F)"));
-    box.append(make("chooser", "×"));
+  function searchBox(inBar = false) {
+    const box = make(modern && inBar ? "cmd search-placeholder" : "input search-placeholder");
+    if (modern && inBar) box.append(picture({}, "search"), "Поиск");
+    else box.append(make("inputHint", "Поиск (Ctrl+F)"), make("chooser", "×"));
     return box;
   }
   function commandLine(items, source, auto = false, host = {}) {
@@ -304,7 +304,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
         return;
       }
       if (x.kind === "SearchStringAddition") {
-        search = bind(searchBox(), x);
+        search = bind(searchBox(true), x);
         return;
       }
       if (x.kind === "SearchControlAddition") {
@@ -382,8 +382,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       const list = source === "list";
       // 表格的自动命令由自身的 CommandSet 决定，与对象的全局标准命令开关无关。
       const standard = [];
-      if (auto && host.ChangeRowSet !== "false" && !existing.has("Add") && !existing.has("Create"))
-        standard.push(command(list ? "Создать" : "Добавить", documentList ? "file-plus" : null, list && !documentList));
+      if (auto && host.ChangeRowSet !== "false" && !existing.has("Add") && !existing.has("Create")) {
+        const add = command(list ? "Создать" : "Добавить", documentList ? "file-plus" : null, list && !documentList);
+        if (modern && !list) add.prepend(picture({}, "plus"));
+        standard.push(add);
+      }
       const basis = auto && documentList && host.ChoiceMode !== "true" && basisButton(listSource);
       if (basis) {
         if (globalGroup?.parentElement === line) globalGroup.after(basis);
@@ -409,7 +412,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       (host.SearchStringLocation === "CommandBar" ||
         (auto && (host.SearchStringLocation || "Auto") === "Auto"))
     )
-      search ??= bind(searchBox(), host.SearchStringAddition || {});
+      search ??= bind(searchBox(true), host.SearchStringAddition || {});
     if (search) line.append(search);
     if (host.SearchControlLocation === "CommandBar" || (source === "list" && search && host.SearchControlLocation !== "None"))
       searchControl ??= host.SearchControlAddition || (host.SearchControlLocation === "CommandBar" && {});
@@ -421,12 +424,12 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (!line.children.length && !extra.length && !help) return null;
     if (extra.length || auto || source || help) line.append(dropdown({ ref: host.ref && host.ref + "-more" }, extra, true));
     if (help) line.append(help);
-    else if (isForm && auto && !existing.has("Help")) {
+    else if (!modern && isForm && auto && !existing.has("Help")) {
       const hint = command("?");
       hint.classList.add("autoHelp");
       line.append(hint);
     }
-    if (isForm && auto) line.classList.add("autoFormBar");
+    if (isForm && (auto || (modern && host === root))) line.classList.add("autoFormBar");
     return line;
   }
   function toolbar(x, host) {
@@ -445,8 +448,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (!overlay) pane.style.minWidth = "";
     const frames = formSizing.openPages(pane, pageFrames, formWidth);
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
-    formSizing.fitRows(pane);
-    formSizing.fitTables(pane);
+    formSizing.fitRows(pane, metrics);
+    if (!modern) formSizing.fitTables(pane);
     formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
     const room = frames.length && formWidth();
@@ -512,7 +515,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     });
     if (["TabsOnLeftHorizontal", "TabsOnRightHorizontal"].includes(x.PagesRepresentation))
       el.classList.add("sideTabs");
-    if (["TabsOnBottom", "TabsOnRightHorizontal"].includes(x.PagesRepresentation))
+    if (!modern && ["TabsOnBottom", "TabsOnRightHorizontal"].includes(x.PagesRepresentation))
       el.append(body, nav);
     else el.append(nav, body);
     if (autoSize) {
@@ -524,7 +527,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   }
 
   const { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle } = window.formPreviewFields({
-    root, main, attributes, documentForm, catalogForm, controls,
+    root, main, attributes, documentForm, catalogForm, controls, sizes: metrics,
     make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
     textWidth: text => Math.ceil(measure.measureText(text).width),
   });
@@ -541,7 +544,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       }, x.children.filter(visible));
       if (content) container.append(content);
     } else {
-      formSizing.spacing(container, x);
+      formSizing.spacing(container, x, metrics);
       alignChildren(container, x);
       container.append(...compose(x.children));
     }
@@ -561,7 +564,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     const heading = x.ShowTitle !== "false" && x.title;
     if (!items.length && !x.BackColor) return;
     const content = make(horizontal ? "horizontal" : "vertical");
-    formSizing.spacing(content, x);
+    formSizing.spacing(content, x, metrics);
     alignChildren(content, x);
     if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
     // 非联合组保留自己的选择和拖放节点，布局尺寸由父网格统一分配。
@@ -587,6 +590,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (heading) {
       result = make("framed");
       if (["NormalSeparation", "StrongSeparation"].includes(x.Representation)) result.classList.add("separated");
+      if (modern && x.Representation === "WeakSeparation") result.classList.add("weakGroup");
       if (x.Representation === "None") result.classList.add("plainGroup");
       const label = make("legend", x.title);
       if (collapsible) {
@@ -596,7 +600,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
         toggle.textContent = x.title;
         // Returns whether the visibility changed, then the caller fits the form once.
         result.expandSection = (open) => {
-          state.sections[x.ref] = open;
+          if (content.isConnected) state.sections[x.ref] = open;
           toggle.setAttribute("aria-expanded", String(open));
           if (content.hidden !== open) return false;
           content.hidden = !open;
@@ -604,8 +608,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
           return true;
         };
         toggle.onclick = () => result.expandSection(content.hidden) && fitPages();
-        // 设计器默认展示折叠组内的控件，运行时的折叠设置不应遮住设计内容。
-        result.expandSection(state.sections[x.ref] ?? true);
+        // В Такси редактор раскрывает все группы. В 8.5 начальное состояние задаёт форма.
+        result.expandSection(state.sections[x.ref] ?? !(modern && x.Collapsed === "true"));
         label.replaceChildren(toggle);
         result.classList.add("collapsible");
         if (x.ShowLeftMargin !== "false") content.classList.add("indentSection");
@@ -650,9 +654,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       el = make("spreadsheet");
       paintColors(el, x);
       const height = Number(x.Height) || 12;
-      el.style.height = height * 25 + 9 + "px";
+      el.style.height = height * metrics.field + metrics.verticalGap + "px";
       if (Number(x.Width) > 0 && x.HorizontalStretch === "false")
-        el.style.width = Number(x.Width) * 10 + "px";
+        el.style.width = Number(x.Width) * metrics.unit + "px";
       const sheet = make("sheetArea");
       if (x.VerticalScrollBar === "true") sheet.style.height = "125%";
       if (x.HorizontalScrollBar === "true") sheet.style.width = "110%";
@@ -669,9 +673,12 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
           !Number(x.MinWidth) && x.HorizontalStretch !== "true" && x.VerticalStretch !== "true") return;
       el = make("caption");
       paintCaption(el, x);
+      if (modern && x.BackColor) el.classList.add("filledCaption");
+      if (modern && x.HorizontalAlign === "Center") el.style.justifyContent = "center";
       if (kind === "LabelField") {
         if (x.TitleLocation !== "None") {
-          el.textContent = label.replace(/:$/, "") + ":";
+          if (modern && x.TitleLocation === "Top") el.classList.add("valueAbove");
+          el.textContent = label.replace(/:$/, "") + (modern && x.TitleLocation === "Top" ? "" : ":");
           if (["Auto", "Left"].includes(x.TitleLocation || "Auto")) el.classList.add("valueTitle");
         } else {
           el.classList.add("valueOnly");
@@ -679,7 +686,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
           const field = attributes.get(x.data);
           const length = Number(field?.length);
           if (!Number(x.Width) && x.HorizontalStretch !== "true" && (length || x.HorizontalStretch === "false"))
-            el.style.width = formSizing.constrain(length || x.MaxWidth, x.MinWidth, x.MaxWidth) * 10 + "px";
+            el.style.width = formSizing.constrain(length || x.MaxWidth, x.MinWidth, x.MaxWidth) * metrics.unit + "px";
           else if (!Number(x.Width) || x.HorizontalStretch === "true")
             el.classList.add("growAcross");
           if (field?.dataType === "ФорматированнаяСтрока" && x.HorizontalStretch !== "false")
@@ -691,13 +698,13 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       else if (x.formattedTitle) {
         renderFormattedTitle(el, label, cssColor);
         if (Number(x.Width) > 0 && x.HorizontalStretch !== "true")
-          el.style.width = Number(x.Width) * 10 + 4 + "px";
+          el.style.width = Number(x.Width) * metrics.unit + 4 + "px";
       } else el.textContent = label;
     } else if (kind.includes("Picture")) {
       el = make("picture", x.NonselectedPictureText);
       paintColors(el, x);
       if (x.picture || (kind === "PictureDecoration" && state.newPictures?.has(x.name))) el.append(picture(x, "image"));
-      if (Number(x.Width)) el.style.width = Number(x.Width) * 10 + "px";
+      if (Number(x.Width)) el.style.width = Number(x.Width) * metrics.unit + "px";
       if (x.NonselectedPictureText) el.classList.add("photo");
     } else if (kind === "CheckBoxField") {
       el = checkBox(x, label);
@@ -717,8 +724,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       el = inputField(x, label);
     }
     if (!el) return;
-    if (x.font && (kind === "Button" || kind === "LabelDecoration" || kind === "LabelField")) {
+    if (x.font && ((!modern && kind === "Button") || kind === "LabelDecoration" || kind === "LabelField")) {
       const font = x.font;
+      if (modern && font.style) el.dataset.font = font.style;
       if (font.faceName) el.style.fontFamily = font.faceName;
       if (Number(font.height) > 0) el.style.fontSize = Number(font.height) + "pt";
       if (font.bold === "true") el.style.fontWeight = "bold";
@@ -729,16 +737,18 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (kind === "Button" && x.Type === "UsualButton") el.classList.add("usualButton");
     if (hasTip(x) && !el.classList.contains("framed"))
       el.classList.add("withTip");
-    if (x.HorizontalLocation === "Right") el.classList.add("rightDock");
+    if (x.HorizontalLocation === "Right" && !(modern && kind === "CommandBar")) el.classList.add("rightDock");
     if (x.GroupHorizontalAlign === "Right") el.classList.add("alignGroupRight");
     if (x.Hyperlink === "true") el.classList.add("form-link");
-    formSizing.apply(el,x);
+    formSizing.apply(el, x, metrics);
     return bind(el, x);
   }
   const measure = document.createElement("canvas").getContext("2d");
-  measure.font = '13px "Segoe UI", sans-serif';
-  const alignFields = container => formSizing.alignFields(container, measure);
-  const pane = make("paper");
+  measure.font = metrics.font;
+  const alignFields = container => formSizing.alignFields(container, measure, metrics);
+  const pane = make(modern ? "paper modern" : "paper");
+  if (modern) pane.dataset.look = look;
+  if (metrics.compact) pane.classList.add("smallScale");
   paintColors(pane, root);
   pane.fitPages = fitPages;
   const { popupGroup, dismissGroups } = window.formPopupGroups({
@@ -747,15 +757,18 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   const head = bind(make("formHead"), root);
   paintTitle(head, root);
   head.title = root.title || words(owner?.label || n.label);
-  if (root.title) head.textContent = root.title;
+  if (modern) {
+    head.append(make("formTitle", head.title));
+    toolbar(root, head);
+  } else if (root.title) head.textContent = root.title;
   pane.append(head);
-  if (root.CommandBarLocation !== "Bottom") toolbar(root, pane);
+  if (!modern && root.CommandBarLocation !== "Bottom") toolbar(root, pane);
   appendBody(pane, root);
-  if (root.CommandBarLocation === "Bottom") toolbar(root, pane);
+  if (!modern && root.CommandBarLocation === "Bottom") toolbar(root, pane);
   alignFields(pane);
-  if (Number(root.Height)>0) pane.style.minHeight=Number(root.Height)*26+"px";
+  if (Number(root.Height)>0) pane.style.minHeight=Number(root.Height) * (modern ? metrics.field : 26)+"px";
   if (Number(root.Width) > 0)
-    pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * 10 + 35) + "px");
+    pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * metrics.unit + (modern ? 50 : 35)) + "px");
   if (pane.children.length === 1) pane.append(make("caption", "В форме нет видимых элементов."));
   pane.revealControl = (ref, fromOutline) => {
     // A lazy page can itself contain tabs. Activate its ancestors outside-in.
