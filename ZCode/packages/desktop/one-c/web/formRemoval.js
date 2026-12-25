@@ -2,49 +2,71 @@ window.formRemoval = (() => {
   const button = $("removeFormElement");
   const selection = (t) => [...(t.multi || [t.ref])];
 
-  function allowed(t) {
-    if (t.mode !== "form" || !t.doc.canRemoveFormItems || !t.support) return false;
-    return selection(t).every((id) => {
+  // 1C creates these parts together with their owner and restores them if they are missing in the XML.
+  const parts = {
+    AutoCommandBar: "Положение командной панели",
+    SearchStringAddition: "Положение строки поиска",
+    ViewStatusAddition: "Положение состояния просмотра",
+    SearchControlAddition: "Положение управления поиском",
+  };
+  const subtree = (t, id) =>
+    t.doc.nodes.filter((n) => n.orderGroup && (n.id === id || n.id.startsWith(id + "."))).map((n) => n.id);
+
+  /** Why the selection cannot be removed, or an empty string. */
+  function obstacle(t) {
+    if (!t.doc.canRemoveFormItems || !t.support) return "Форма доступна только для чтения";
+    for (const id of selection(t)) {
       const node = t.byId.get(id);
-      return (
-        node?.orderGroup &&
-        node.support &&
-        !t.removed.includes(id) &&
-        !t.doc.nodes.some((child) => child.orderGroup && child.id.startsWith(id + "."))
-      );
-    });
+      const owner = t.byId.get(node?.parent);
+      if (owner && !node.orderGroup && ["Элементы", "Командная панель"].includes(node.group))
+        return (owner.id === "0" ? "Это часть формы" : 'Это часть элемента "' + owner.name + '", она удаляется вместе с ним') +
+          (parts[node.kind] ? '. Чтобы скрыть её, выберите "Нет" в свойстве "' + parts[node.kind] + '"' : "");
+      if (!node?.orderGroup) return "Выберите элемент, размещённый на форме";
+      if (t.removed.includes(id)) return "Элемент уже удалён";
+      const nodes = subtree(t, id).map((ref) => t.byId.get(ref));
+      if (nodes.some((n) => !n.support)) return "Удаление запрещено правилами поддержки";
+      if (nodes.some((n) => n.extensionOrigin === "borrowed")) return "Элемент принадлежит основной форме, удалить его нельзя";
+    }
+    return "";
   }
+  const allowed = (t) => t.mode === "form" && !obstacle(t);
 
   function toolbar(t) {
     attributeRemoval.toolbar(t);
     $("addFormElement").hidden = t.mode !== "form" || t.leftPane === "interface";
     $("addFormElement").disabled = !t.support || !t.doc.formPaths;
     button.hidden = t.mode !== "form" || t.leftPane === "interface";
-    button.disabled = !allowed(t);
+    const reason = t.mode === "form" ? obstacle(t) : "";
+    button.disabled = !!reason;
+    button.title = reason || "Удалить с формы (Delete)";
   }
 
   function history(t, h, redo) {
     t.removed = redo ? h.removed : h.previous;
     if (redo) {
-      t.ref = t.anchor = t.byId.get(h.ref).parent;
+      let ref = h.ref;
+      while (t.removed.includes(ref)) ref = t.byId.get(ref).parent;
+      t.ref = t.anchor = ref;
       t.multi = null;
     }
   }
 
   function remove(t) {
-    if (!t || t !== active || t.saving || !allowed(t)) return;
+    if (!t || t !== active || t.saving || t.mode !== "form") return;
+    const reason = obstacle(t);
+    if (reason) return status(reason, true);
     const h = {
       ref: t.ref,
       selection: t.multi,
       previous: t.removed,
-      removed: [...t.removed, ...selection(t)],
+      removed: [...new Set([...t.removed, ...selection(t).flatMap((id) => subtree(t, id))])],
     };
     t.history.push(h);
     t.redo = [];
     history(t, h, true);
     mark(t);
     paintDocument(t, true);
-    status("Удалено с формы: " + (h.removed.length - h.previous.length) + ". Отменить — Ctrl+Z");
+    status("Удалено элементов с формы: " + (h.removed.length - h.previous.length) + ". Отменить — Ctrl+Z");
   }
   button.onclick = () => remove(active);
 

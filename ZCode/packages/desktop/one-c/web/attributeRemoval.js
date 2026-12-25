@@ -110,7 +110,7 @@ window.attributeRemoval = (() => {
           typeof v === "string" ? v : JSON.stringify(v),
         );
         for (const step of tab.structure?.formSteps || []) {
-          if (step.element) lines.push(step.element.dataPath);
+          if (step.element) lines.push(...(step.element.dataPaths || [step.element.dataPath]));
         }
         for (const item of [
           ...(tab.structure?.add || []),

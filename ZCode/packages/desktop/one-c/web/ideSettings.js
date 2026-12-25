@@ -64,7 +64,7 @@ window.ideSettings = (() => {
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
-    ["locate", "Показать в дереве", "Ctrl+Alt+T", "locate"],
+    ["locate", "Показать в дереве", "Ctrl+T", "locate"],
     ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
     ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
     ["searchTree", "Поиск по метаданным", "Ctrl+P"],
@@ -140,7 +140,9 @@ window.ideSettings = (() => {
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
       commands.find(([id]) => ["save", "locate", "toggleProblems"].includes(id) &&
-        bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+"));
+        bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+")) ||
+      // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
+      commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     if (!command) return;
     const [id] = command;
     if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
@@ -184,10 +186,13 @@ window.ideSettings = (() => {
       applyBslAppearance(saved.editor);
     }, () => {});
     setAutosave(saved.autosave || 0);
-    bindings = { ...defaults, ...saved.bindings };
+    const kept = { ...saved.bindings };
+    // Saved settings repeat the default keys: the previous default gives way to Ctrl+T while that key is free.
+    if (kept.locate === "Ctrl+Alt+T" && !conflict("locate", defaults.locate, kept)) delete kept.locate;
+    bindings = { ...defaults, ...kept };
     // 老配置可能已将新默认键分配给全局命令，保留用户原来的绑定。
     for (const [id] of commands) {
-      if (!(id in saved.bindings) && conflict(id, bindings[id], saved.bindings)) bindings[id] = "";
+      if (!(id in kept) && conflict(id, bindings[id], kept)) bindings[id] = "";
     }
     for (const [id, title, , button] of commands) {
       if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
