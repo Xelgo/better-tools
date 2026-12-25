@@ -14,6 +14,18 @@
 
 [Установка и сборка](docs/starter.md) · [Руководство пользователя](docs/guide.md) · [Настройка MCP](docs/guide.md#рабочая-область-и-mcp-для-агента)
 
+## Синхронизация IDE с базой 1С
+
+Видео о работе с информационной базой можно посмотреть на любой из двух площадок.
+
+[**YouTube**](https://www.youtube.com/watch?v=sTx9H8XTOJs) · [**Rutube**](https://rutube.ru/video/6d55b4a9ae1bfeacba8791f54b440af2/)
+
+## Публикация на Инфостарте
+
+[![Инфостарт](https://infostart.ru/bitrix/templates/sandbox_empty/assets/tpl/abo/img/logo.svg)](https://infostart.ru/1c/articles/2886609/)
+
+[Статья о Better Tools на Инфостарте](https://infostart.ru/1c/articles/2886609/)
+
 ## Как предложить изменения
 
 Внесите изменения в отдельной ветке и откройте Pull Request в `main`. Опишите, что изменили и как проверили результат.
