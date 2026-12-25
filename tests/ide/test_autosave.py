@@ -172,7 +172,9 @@ class Autosave(Browser):
             self.assertTrue(page.evaluate("tabs.find(t => t.mode === 'object').dirty"))
             self.assertEqual(page.evaluate(PLACE), place)
             expect(suggestions).to_be_visible()
-            self.assertEqual([text for text in page.evaluate("said") if "Сохран" in text], [])
+            # The watcher has seen the saved manager module of the catalog, whose card has a draft.
+            page.wait_for_function("tabs.find(t => t.mode === 'object').pendingMetadata")
+            self.assertEqual([text for text in page.evaluate("said") if "Сохран" in text or "состав" in text], [])
             # The history of the draft is there as well.
             page.evaluate("() => { while (active.model.canUndo()) editor.trigger('test', 'undo'); }")
             self.assertEqual(page.evaluate(TEXT), before)
