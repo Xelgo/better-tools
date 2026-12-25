@@ -581,6 +581,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     return documents.map((t) => ({
       path: t.n.path,
       mode: t.mode,
+      module: t.n.deferred?.module,
       pinned: t.pinned,
       active: t === active,
       ref: t.ref,

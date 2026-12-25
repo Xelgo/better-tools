@@ -71,9 +71,8 @@ window.createTabBar = function createTabBar(closeOwners) {
   window.flushTabs = () => flush();
 
   async function restoreSession(session) {
-    if (session.pins) return session.pins.length > 0 && restorePins(session.pins);
     let target, distance = Infinity;
-    session.tabs.forEach((record, index) => {
+    session.tabs?.forEach((record, index) => {
       if (!record) return;
       const { path, mode, kind, pinned } = record;
       const project = projects.forPath(path);
@@ -81,30 +80,30 @@ window.createTabBar = function createTabBar(closeOwners) {
       // Keep only the label and locator until the user asks for the metadata branch.
       const t = getDraft({ path, kind, workspaceId: project.workspaceId, deferred: record }, mode);
       if (!t) return;
-      t.pinned = pinned;
+      t.pinned = !session.pins && pinned;
       const delta = Math.abs(index - session.active);
       if (delta < distance) {
         target = t;
         distance = delta;
       }
     });
+    if (session.pins) await restorePins(session.pins);
+    target ??= documents()[0];
     if (!target) return false;
-    if (!active) await activate(target, true, true);
-    else draw();
+    draw();
+    if (!active) await activate(target.lastView || target, true, true);
     return true;
   }
-  async function resolve({ path, module, mode }, t) {
-    const request = treeRequest;
+  async function resolve({ path, module, mode }, stale) {
     const n = await resolveFileNode(path);
     if (!n) return;
     if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await expand(n);
     // Two clicks can share the same branch request. Only the last may bind the tab.
-    if (t && (treeRequest !== request || !tabs.includes(t))) return;
+    if (stale?.()) return;
     if (mode === "form" && !n.children?.some(c => c.kind === "xml")) return;
     if (module) {
       const code = n.children?.find(c => c.kind === "bsl" && c.path === module);
       if (code && (isObjectModule(code) || isForm(n))) return getDraft(code, "bsl");
-      return;
     }
     return getDraft(n, mode);
   }
@@ -115,22 +114,21 @@ window.createTabBar = function createTabBar(closeOwners) {
     closeOwners([t], next);
   }
   async function restorePins(pins) {
+    let index = 0;
     for (const pin of pins) {
       try {
-        const draft = await resolve(pin);
+        const draft = tabs.find(t => t.key === pin.mode + ":" + pin.path) || await resolve(pin);
         if (draft) {
           const owner = ownerTab(draft);
-          if (!owner.pinned && draft.objectTab) owner.lastView = draft;
+          if (owner.pinned) continue;
+          if (draft.objectTab) owner.lastView = draft;
           owner.pinned = true;
+          move(owner, index++);
         }
-      } catch {
-        /* A file or its parent may have vanished since the previous export. */
+      } catch (e) {
+        if (e.status !== 404) status(e.message, true);
       }
     }
-    if (!documents().length) return false;
-    if (!active) await activate(documents()[0].lastView || documents()[0], true, true);
-    else draw();
-    return true;
   }
   function dismiss(restoreFocus = false) {
     menu.hidden = list.hidden = true;

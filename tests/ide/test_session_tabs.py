@@ -8,6 +8,7 @@ from check_forms import open_document
 
 FILLING = "CommonModules/ЗаполнениеДокументов/Ext/Module.bsl"
 FORM_PATH = f"Documents/{DOCUMENT}/Forms/{FORM}"
+CATALOG_PATH = MANAGER.split("/Ext/")[0] + ".xml"
 EMPTY = "Выберите объект в навигаторе"
 
 
@@ -132,22 +133,156 @@ class SessionTabs(Browser):
             missing = dict(first, path="@" + "f" * 32 + "/" + COMMON)
             data.update(tabs=[first, None, missing, dict(first, mode="bad"), middle, last], active=4)
             self.file().write_text(json.dumps(data), "utf8")
-            (self.root / MANAGER).rename(self.folder / "moved.bsl")
+            (self.root / CATALOG_PATH).rename(self.folder / "moved.xml")
             self.reload(page)
             self.assertEqual(page.evaluate("tabs.map(t => t.path)"), [COMMON, FILLING])
             self.assertEqual(page.evaluate("active.path"), FILLING)
             self.assertFalse(page.evaluate("document.querySelector('#status').classList.contains('error')"))
 
-    def test_unreadable_document_does_not_cover_its_neighbour(self):
+    def test_empty_modules_and_invalid_view(self):
+        (self.root / MANAGER).rename(self.folder / "moved.bsl")
+        (self.root / COMMON).rename(self.folder / "empty.bsl")
+        with self.session() as page:
+            for path in (MANAGER, COMMON):
+                page.evaluate("path => openReference(path)", path)
+                for pinned in (False, True):
+                    if pinned:
+                        page.click("#tabs .tab.active .tabPin")
+                    page.evaluate("flushTabs()")
+                    self.reload(page)
+                    self.assertEqual(page.evaluate("active.path"), path)
+                    self.assertTrue(page.evaluate("active.revision.startsWith('missing:')"))
+                    self.assertEqual(page.locator("#tabs .tab.active.pinned").count(), int(pinned))
+            data = json.loads(self.file().read_text("utf8"))
+            data.update(active=0)
+            for invalid in ("absent.bsl", COMMON):
+                data["tabs"][0]["module"] = invalid
+                self.file().write_text(json.dumps(data), "utf8")
+                self.reload(page)
+                self.assertEqual(page.evaluate("active.path"), CATALOG_PATH)
+                expect(page.locator("#tabs .tab.pinned")).to_have_count(2)
+
+    def test_pins_changed_in_older_version(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.click("#tabs .tabPin")
+            open_module(page, MANAGER)
+            page.evaluate("flushTabs()")
+            pins = [dict(path=FILLING, mode="bsl"), dict(path=CATALOG_PATH, mode="object")]
+            self.file("tabs.json").write_text(json.dumps(pins), "utf8")
+            self.reload(page)
+            self.assertEqual(page.evaluate("active.path"), MANAGER)
+            self.assertEqual(page.locator("#tabs .tab.pinned").evaluate_all("els => els.map(e => e.doc.n.path)"),
+                             [FILLING, CATALOG_PATH])
+            page.locator("#tabs .tab").last.click()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
+            page.evaluate("flushTabs()")
+            self.assertEqual(json.loads(self.file("tabs.json").read_text("utf8")), pins)
+            self.file("tabs.json").write_text("[]", "utf8")
+            self.reload(page)
+            expect(page.locator("#tabs .tab.pinned")).to_have_count(0)
+
+    def test_expand_during_restore_and_pin_during_switch(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, FILLING)
+            page.evaluate("flushTabs()")
+            held = []
+            page.route("**/api/branch?*", lambda route: held.append(route))
+            with page.expect_request("**/api/branch?*"):
+                page.reload()
+            tabs = page.locator("#tabs .tab")
+            expect(tabs).to_have_count(2)
+            group = page.locator('#tree .projectSection[aria-expanded="false"]').first
+            group.click()
+            held.pop().continue_()
+            wait_for_ide(page)
+            self.assertEqual(page.evaluate("active.path"), FILLING)
+            with page.expect_request("**/api/branch?*"):
+                tabs.first.click()
+            tabs.last.locator(".tabPin").click()
+            page.evaluate("flushTabs()")
+            page.unroute("**/api/branch?*")
+            held.pop().continue_()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
+            page.evaluate("flushTabs()")
+            self.reload(page)
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+
+    def test_server_errors_keep_tabs_and_allow_retry(self):
+        def fail(route):
+            route.fulfill(status=500, json={"error": "Ошибка чтения"})
+
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, FILLING)
+            page.click("#tabs .tab.active .tabPin")
+            page.evaluate("flushTabs()")
+            page.route("**/api/branch?*", fail)
+            page.reload()
+            expect(page.locator("#status.error")).to_have_text("Ошибка чтения")
+            expect(page.locator("#tabs .tab.pinned")).to_have_count(1)
+            page.unroute("**/api/branch?*")
+            page.click("#tabs .tab.pinned")
+            wait_for_ide(page)
+            page.route("**/api/document?*", fail)
+            page.click("#tabs .tab:not(.pinned)")
+            expect(page.locator("#notice")).to_have_text("Ошибка чтения")
+            expect(page.locator("#tabs .tab")).to_have_count(2)
+            page.unroute("**/api/document?*")
+            page.click("#tabs .tab:not(.pinned)")
+            wait_for_ide(page)
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+
+    def test_broken_xml_stays_open_until_removed(self):
         with self.session() as page:
             open_module(page, COMMON)
             self.open_form(page)
             page.evaluate("flushTabs()")
-            write(self.root, FORM_PATH + "/Ext/Form.xml", "<Form>")
+            path = FORM_PATH + "/Ext/Form.xml"
+            write(self.root, path, "<Form>")
+            page.reload()
+            expect(page.locator("#status.error")).to_be_visible()
+            expect(page.locator("#tabs .tab")).to_have_count(2)
+            expect(page.locator("#notice")).to_be_visible()
+
+            def vanish(route):
+                (self.root / path).rename(self.folder / "moved.xml")
+                route.continue_()
+
+            page.route("**/api/document?*", vanish, times=1)
             self.reload(page)
             self.assertEqual(page.evaluate("active.path"), COMMON)
             expect(page.locator("#tabs .tab")).to_have_count(1)
             expect(page.locator("#notice")).to_be_hidden()
+
+    def test_merge_restores_unread_module_after_switch_to_another_project(self):
+        other = self.folder / "other"
+        write(other, "Configuration.xml", descriptor("Configuration", "Другая"))
+        with self.session() as page:
+            workspace = page.request.get(page.url + "api/workspace").json()
+            response = page.request.post(
+                page.url + "api/workspace", headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"},
+                data=dict(op="project", path=str(other), revision=workspace["revision"], kind="configuration"))
+            self.assertTrue(response.ok, response.text())
+            open_module(page, MANAGER)
+            open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            self.reload(page)
+            page.evaluate("""async () => {
+                const merge = createMerge({refreshProjects: async ([id]) => {
+                    tabBar.forgetProject(id, true);
+                    await show(projects.nodes.find(p => p.workspaceId !== id).cfg, "xml");
+                    await flushTabs();
+                }});
+                await merge.refreshMerged({mergedProjects: ["main"], started: 1});
+                await flushTabs();
+            }""")
+            self.reload(page)
+            expect(page.locator("#tabs .tab")).to_have_count(3)
+            self.assertEqual(page.evaluate("active.mode"), "xml")
+            page.locator("#tabs .tab").nth(1).click()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=MANAGER)
 
     def test_fast_switches_one_write_and_no_writes_on_typing(self):
         with self.session() as page:

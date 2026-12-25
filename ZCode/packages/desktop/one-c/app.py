@@ -103,6 +103,8 @@ def valid_pin(rel,workspace):
     try:
         dump,rel,_=workspace.resolve(rel)
         path = dump.path(rel)
+        if rel.endswith(".bsl") and not path.exists():
+            return bool(module_slots.missing(dump, rel))
         return path.is_file() or any(
             module.matches(path) and dump.path(module.owner_path(rel)).is_file()
             for module in (rights, predefined, exchange)
@@ -124,13 +126,13 @@ def pin_record(entry):
     return {"path": rel, "mode": entry["mode"]}
 
 
-def read_pins(workspace):
+def read_pins(workspace, fallback=()):
     try:
         records = json.loads(checked(workspace.file.with_name("tabs.json")).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
-        return []
+        return list(fallback)
     if not isinstance(records, list):
-        return []
+        return list(fallback)
     pins = []
     # 单条损坏的记录不能让其余已固定的标签页消失，恢复时逐条校验且不回写。
     for entry in records[:MAX_PINS]:
@@ -151,7 +153,7 @@ def write_pins(workspace, records):
     return {"count": len(pins)}
 
 
-def session_tab(entry):
+def session_tab(entry, workspace=None):
     tab = pin_record(entry)
     for key in ("title", "kind"):
         if not isinstance(entry.get(key), str) or not entry[key]:
@@ -159,7 +161,11 @@ def session_tab(entry):
         tab[key] = entry[key]
     if entry.get("pinned") is True:
         tab["pinned"] = True
-    if "module" in entry:
+    if workspace is not None:
+        module = entry.get("module")
+        if isinstance(module, str) and module.endswith(".bsl") and valid_pin(module, workspace):
+            tab["module"] = module
+    elif "module" in entry:
         tab["module"] = pin_record(dict(path=entry["module"], mode="bsl"))["path"]
     return tab
 
@@ -176,17 +182,21 @@ def read_session(workspace):
         # Preserve distances from the selection even when several neighbours disappeared.
         tabs.append(None)
         try:
-            tab = session_tab(entry)
+            tab = session_tab(entry, workspace)
         except ValueError:
             continue
         paths = [tab["path"]]
         if tab["mode"] == "form":
             paths.append(tab["path"][:-4] + "/Ext/Form.xml")
-        if "module" in tab:
-            paths.append(tab["module"])
         if all(valid_pin(path, workspace) for path in paths):
             tabs[-1] = tab
-    return {"tabs": tabs, "active": data["active"]}
+    result = {"tabs": tabs, "active": data["active"]}
+    # Older versions update only tabs.json. An explicit empty list unpins all tabs.
+    saved = [pin_record(t) for t in tabs if t and t.get("pinned")]
+    pins = read_pins(workspace, saved)
+    if pins != saved:
+        result["pins"] = pins
+    return result
 
 
 def write_session(workspace, body):
@@ -1025,6 +1035,8 @@ class Handler(BaseHTTPRequestHandler):
                 if file == WEB/'index.html':
                     content = ide_settings.page(self.server.workspace, content)
                 self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
+        except FileNotFoundError as exc:
+            self.failure(exc, 404 if path in ("/api/branch", "/api/document", "/api/text") else 400)
         except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:

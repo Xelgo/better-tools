@@ -13,7 +13,7 @@ const esc = (v) =>
 async function api(op, path = "") {
   const r = await fetch("/api/" + op + "?path=" + encodeURIComponent(path));
   const data = await r.json();
-  if (!r.ok) throw Error(data.error);
+  if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });
   return data;
 }
 const treeSearch = createTreeSearch();
@@ -201,7 +201,7 @@ async function resolveFileNode(path) {
   }
   return node;
 }
-let treeRequest = 0;
+let treeRequest = 0, activationRequest = 0;
 async function choose(n, arrow = false, raw = false) {
   const serial = ++treeRequest;
   selected = n;
@@ -512,13 +512,24 @@ function refreshDocumentAccess(t) {
   else if (t.doc) paintDocument(t);
 }
 async function activate(t, jump = false, restoring = false) {
-  const request = ++treeRequest;
+  ++treeRequest;
+  const request = ++activationRequest;
   if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
   const deferred = t.n.deferred;
   if (deferred) {
     if (!restoring) tabBar.persist(t);
-    const view = await tabBar.resolve(deferred, t).catch(() => null);
-    if (request !== treeRequest || !tabs.includes(t)) return;
+    const stale = () => request !== activationRequest || !tabs.includes(t);
+    let view;
+    try {
+      view = await tabBar.resolve(deferred, stale);
+    } catch (e) {
+      if (stale()) return;
+      if (e.status !== 404) {
+        if (!active) notice(e.message);
+        return status(e.message, true);
+      }
+    }
+    if (stale()) return;
     if (!view) return tabBar.discard(t);
     t = view;
   }
@@ -534,7 +545,7 @@ async function activate(t, jump = false, restoring = false) {
   bslContext.showServer();
   const parent = ownerTab(t);
   parent.lastView = t;
-  if (!restoring && !deferred) tabBar.persist();
+  if (!restoring) tabBar.persist();
   if (editor && editor.getModel() !== t.model) editor.setModel(null);
   const { mode, n } = t,
     form = mode === "form",
@@ -629,7 +640,7 @@ async function activate(t, jump = false, restoring = false) {
     return t;
   } catch (e) {
     if (active === t) {
-      if (restoring || deferred) return tabBar.discard(parent);
+      if ((restoring || deferred) && e.status === 404) return tabBar.discard(parent);
       notice(e.message);
       status(e.message, true);
     }
