@@ -968,8 +968,8 @@ class Incremental(unittest.TestCase):
              {picture + "/Ext/Picture.xml": b"<P>svg</P>", picture + "/Ext/Picture/Picture.svg": b"svg"}),
             ({"CommonTemplate.Page": "p", "CommonTemplate.Page.Template": "p.0"}, page + ".xml", page + "/Ext/Template/Thumbs.db",
              {page + ".xml": descriptor("CommonTemplate", "Page"), page + "/Ext/Template.xml": b"<P/>",
-              page + "/Ext/Template/ru.html": b"1", page + "/Ext/Template/ru_files/b.png": b"b"},
-             {page + "/Ext/Template/ru_files/a.png": b"a"}, {page + "/Ext/Template/ru.html": b"2"}),
+              page + "/Ext/Template/ru.html": b"1", page + "/Ext/Template/_files/b.png": b"b"},
+             {page + "/Ext/Template/_files/a.png": b"a"}, {page + "/Ext/Template/ru.html": b"2"}),
         ]
         agent = SimpleNamespace(autonomous=False, label="Designer")
         for records, owner, foreign, kept, gone, changed in cases:
@@ -1449,6 +1449,84 @@ class Incremental(unittest.TestCase):
             added = f'<{part} uuid="extra"><Properties><Name>Новое</Name></Properties></{part}></ChildObjects>'
             self.put(DESCRIPTOR, XML.replace("</ChildObjects>", added))
             self.assertEqual(self.index.plan(self.root, {DESCRIPTOR: "old"}, {DESCRIPTOR: "new"}).files, [DESCRIPTOR], part)
+
+    def test_copied_identifiers_need_full_load(self):
+        def types(name, first, second):
+            return (f'<InternalInfo><GeneratedType name="{name}"><TypeId>{first}</TypeId><ValueId>{second}</ValueId>'
+                    "</GeneratedType></InternalInfo>")
+
+        def part(kind, uid, name, inside=""):
+            return f'<{kind} uuid="{uid}">{inside}<Properties><Name>{name}</Name></Properties></{kind}>'
+
+        def described(kind, uid, name, *parts, inside=""):
+            return "<MetaDataObject>" + part(kind, uid, name, inside).replace(
+                f"</{kind}>", f"<ChildObjects>{''.join(parts)}</ChildObjects></{kind}>") + "</MetaDataObject>"
+
+        def section(uid, owner, name="Строки", ids=("t3", "t4"), inner="column2"):
+            return part("TabularSection", uid, name, types(f"CatalogTabularSection.{owner}.{name}", *ids)).replace(
+                "</TabularSection>", f"<ChildObjects>{part('Attribute', inner, 'Вес')}</ChildObjects></TabularSection>")
+
+        root, second, third = "Configuration.xml", "Catalogs/Второй.xml", "Catalogs/Третий.xml"
+        rows = ('<Metadata name="Configuration.Демо" id="cfg" configVersion="1"/><Metadata name="Catalog.Второй" id="two" configVersion="1">'
+                '<Metadata name="Catalog.Второй.TabularSection.Строки" id="rows"/>'
+                '<Metadata name="Catalog.Второй.TabularSection.Строки.Attribute.Вес" id="column"/></Metadata>'
+                '<Metadata name="Catalog.Второй.Template.Макет" id="text" configVersion="1"/>')
+        index = VersionIndex(INDEX.replace("</ConfigVersions>", rows + "</ConfigVersions>"))
+        self.put("Catalogs/Второй/Templates/Макет.xml", described("Template", "text", "Макет"))
+        original = [section("rows", "Второй", ids=("t1", "t2"), inner="column"), "<Template>Макет</Template>"]
+        head = types("CatalogRef.Третий", "t5", "t6")
+        catalogs = [f"<Catalog>{name}</Catalog>" for name in ("Тест", "Второй")]
+
+        def plan(parts=(), others=(), new=None, inside=head, touched=False):
+            """New parts of two existing objects and a new object with its parts."""
+            self.put(DESCRIPTOR, XML.replace("</ChildObjects>", "".join(parts) + "</ChildObjects>"))
+            self.put(second, described("Catalog", "two", "Второй", *original, *others))
+            before = dict.fromkeys([root, DESCRIPTOR, second, MODULE], "old")
+            after = {**before, **({DESCRIPTOR: "new"} if parts else {}), **({second: "new"} if others or touched else {})}
+            if new is not None:
+                self.put(root, described("Configuration", "cfg", "Демо", *catalogs, "<Catalog>Третий</Catalog>"))
+                self.put(third, described("Catalog", new[0], "Третий", *new[1:], inside=inside))
+                after |= {root: "new", third: "new"}
+            return index.plan(self.root, before, after)
+
+        good = {
+            "own identifiers": dict(parts=[section("rows2", "Тест")]),
+            "list type of the object": dict(new=["three"], inside=types("CatalogList.Третий", "three", "three")),
+            "new object": dict(new=["three", section("rows2", "Третий")]),
+            "two objects": dict(parts=[section("rows2", "Тест")], others=[part("Attribute", "extra", "Код")]),
+        }
+        for name, edit in good.items():
+            self.assertIsInstance(plan(**edit), PartialPlan, name)
+        copies = {
+            "section": dict(parts=[section("rows", "Тест")]),
+            "attribute in a section": dict(parts=[section("rows2", "Тест", inner="column")]),
+            "upper case": dict(parts=[part("Attribute", "COLUMN", "Код")]),
+            "two new parts": dict(parts=[part("Attribute", "extra", "Код")], others=[part("Attribute", "extra", "Код")]),
+            "names of types": dict(parts=[section("rows2", "Второй")]),
+            "types inside one object": dict(others=[section("rows2", "Второй", "Новые", ("t1", "t7"))]),
+            "types of a changed object": dict(parts=[section("rows2", "Тест", ids=("t7", "t2"))], touched=True),
+            "part of a new object": dict(new=["three", section("rows", "Третий")]),
+            "new object is a part elsewhere": dict(new=["column"]),
+            "part of a new object is a template elsewhere": dict(new=["three", part("Attribute", "text", "Код")]),
+            "new object and its part": dict(new=["three", part("Attribute", "three", "Код")]),
+            "types of a new object": dict(new=["three", section("rows2", "Третий", ids=("t5", "t7"))]),
+            "type names of a new object": dict(new=["three"], inside=types("CatalogRef.Второй", "t5", "t6")),
+        }
+        for kind in ("Attribute", "TabularSection", "Dimension", "Resource", "EnumValue", "Command"):
+            copies[kind] = dict(parts=[part(kind, "column", "Новое")])
+        for name, edit in copies.items():
+            result = plan(**edit)
+            self.assertIsInstance(result, FullPlan, name)
+            self.assertIn("повторяются идентификаторы", result.reason, name)
+        # A template with the identifier of the original one, then of a part of another object.
+        self.put(DESCRIPTOR, XML.replace("</ChildObjects>", "<Template>Копия</Template></ChildObjects>"))
+        copy, content = "Catalogs/Тест/Templates/Копия.xml", "Catalogs/Тест/Templates/Копия/Ext/Template.txt"
+        self.put(copy, described("Template", "text", "Копия"))
+        before = dict.fromkeys([DESCRIPTOR, second, MODULE], "old")
+        self.assertIsInstance(index.plan(self.root, before, {**before, DESCRIPTOR: "new", copy: "new", content: "new"}), FullPlan)
+        self.put(copy, described("Template", "column", "Копия"))
+        self.assertIn("повторяются идентификаторы", index.plan(
+            self.root, before, {**before, DESCRIPTOR: "new", copy: "new", content: "new"}).reason)
 
     def test_resources_with_their_own_versions(self):
         rights, command = "Roles/Чтение/Ext/Rights.xml", "Catalogs/Тест/Commands/Печать/Ext/CommandModule.bsl"

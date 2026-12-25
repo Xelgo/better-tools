@@ -548,7 +548,8 @@ class Update:
             if not generation:
                 continue
             if previous:
-                if previous.configuration != current.configuration or previous.removed_from(current):
+                # Удалённые в базе записи видны только при полном сравнении, частичная выгрузка о них молчит.
+                if previous.configuration != current.configuration or paths and previous.removed_from(current):
                     continue
             elif saved and (not current.configuration or saved.get("sourceUuid") != current.configuration[0].lower()):
                 continue
@@ -621,7 +622,8 @@ class Update:
                     self.review_files[name] = {rel: value for rel, value in saved["files"].items() if rel not in paths} | {
                         rel: file_digest(source / rel, activity.control.stopped) for rel in paths if (source / rel).is_file()
                     }
-                elif not saved and self.generations.get(name):
+                elif self.mode == "auto" and self.generations.get(name):
+                    # Если полное сравнение не найдёт отличий, проект с этими суммами равен базе.
                     compared[name] = self.file_hashes(name, activity)
                 activity.step("Сравнение файлов · " + project["label"])
                 review.compare(project, source, baseline=saved.get("files") if prior else None,
