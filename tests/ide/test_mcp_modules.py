@@ -1,0 +1,276 @@
+"""MCP reads and edits the modules of extensions and external objects, and shows whose module it is."""
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from test_mcp_debug import TOOLS, ZOD
+import app
+import check_forms
+from check_forms import descriptor, expect, sync_playwright, write
+from storage import root_key
+
+COMMON = "CommonModules/Общий/Ext/Module.bsl"
+EMPTY = "Catalogs/Товары/Ext/ObjectModule.bsl"
+OUTER = "Обмен/Ext/ObjectModule.bsl"
+PURPOSE = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
+
+
+def method(name, text=""):
+    return f"Процедура {name}() Экспорт\n{text}КонецПроцедуры\n"
+
+
+@unittest.skipUnless(shutil.which("node") and ZOD.is_file(), "The MCP adapter needs Node.js and the packages of ci")
+class McpModules(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
+        area = self.folder / "Область"
+        area.mkdir()
+        self.ws = ws = app.Workspace(app.Dump(area))
+        self.addCleanup(ws.close)
+        server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
+        self.addCleanup(server.server_close)
+        server.workspace, server.writer = ws, ws.writer
+        server.workspace_key, server.mcp_enabled = root_key(area), True
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.origin, self.key = f"http://127.0.0.1:{server.server_port}", server.workspace_key
+
+        self.main = self.folder / "Учёт"
+        check_forms.project(self.main, extra="<CommonModule>Общий</CommonModule>")
+        write(self.main, "CommonModules/Общий.xml", descriptor("CommonModule", "Общий"))
+        write(self.main, COMMON, method("Основной"))
+        self.attach("configuration", self.main)
+        self.extension = self.extend("Дополнение")
+
+    def attach(self, kind, path, **values):
+        self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
+        return self.ws.state["projects"][-1]["id"]
+
+    def extend(self, name):
+        root = self.folder / name
+        write(root, "Configuration.xml", descriptor(
+            "Configuration", root.name, "<CommonModule>Общий</CommonModule><Catalog>Товары</Catalog>", PURPOSE))
+        write(root, "CommonModules/Общий.xml", descriptor("CommonModule", "Общий"))
+        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        write(root, COMMON, method("Свой"))
+        self.attach("extension", root, owner="main")
+        return root
+
+    def external(self, root="Обработки", name="Обмен"):
+        root = self.folder / root
+        write(root, name + ".xml", descriptor("ExternalDataProcessor", "Обмен"))
+        write(root, name + "/Ext/ObjectModule.bsl", method("Выгрузить"))
+        self.attach("external", root / (name + ".xml"), owner="main")
+        return root
+
+    def call(self, *calls):
+        """The tools of mcp.mjs with their schemas."""
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", TOOLS, (app.WEB.parent / "mcpReader.mjs").as_uri(), self.origin,
+             self.key, json.dumps(dict(calls=calls, zod=ZOD.as_uri()))],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def ask(self, tool, project="Дополнение", **args):
+        return self.call((tool, dict(projectName=project, **args)))[0]
+
+    def revision(self, project="Дополнение", path=COMMON):
+        return self.ask("read_module_source", project, modulePath=path)["revision"]
+
+    def text(self, root, path=COMMON):
+        return (root / path).read_text("utf-8-sig")
+
+    def test_same_path_in_configuration_and_extension(self):
+        for project, kind, name in (("Учёт", "configuration", "Основной"), ("Дополнение", "extension", "Свой")):
+            with self.subTest(project):
+                own = dict(projectName=project)
+                module = dict(own, modulePath=COMMON)
+                source, structure, found, modules = self.call(
+                    ("read_module_source", module), ("get_module_structure", module),
+                    ("search_in_code", dict(own, query="общий")), ("list_modules", dict(own, nameFilter="общий")))
+                self.assertEqual((source["project"], source["modulePath"]), (kind, COMMON))
+                self.assertEqual(source["source"], method(name))
+                self.assertEqual((structure["project"], [m["name"] for m in structure["methods"]]), (kind, [name]))
+                self.assertEqual((found["project"], found["results"]), (kind, []))
+                self.assertEqual((modules["project"], modules["total"], modules["objects"]), (kind, 1, [COMMON]))
+                found = self.ask("search_in_code", project, query="процедура " + name)
+                self.assertEqual([(row["modulePath"], row["line"]) for row in found["results"]], [(COMMON, 1)])
+        self.assertEqual(self.ask("search_in_code", query="Основной")["results"], [])
+
+    def test_write_changes_only_its_project(self):
+        roots = {"Учёт": self.main, "Дополнение": self.extension}
+        for project, root in roots.items():
+            with self.subTest(project):
+                other = next(r for r in roots.values() if r != root)
+                before, old = self.text(other), self.revision(project)
+                saved = self.ask("write_module_source", project, modulePath=COMMON, revision=old, source=method("Новый"))
+                self.assertEqual(saved["project"], "extension" if root == self.extension else "configuration")
+                self.assertEqual(saved["revision"], self.revision(project))
+                self.assertEqual((self.text(root), self.text(other)), (method("Новый"), before))
+                for tool, args in (("write_module_source", dict(source="")),
+                                   ("edit_module_method", dict(action="delete", name="Новый"))):
+                    reply = self.ask(tool, project, modulePath=COMMON, revision=old, **args)
+                    self.assertIn("изменён на диске", reply["error"])
+                self.assertEqual(self.text(root), method("Новый"))
+
+    def test_method_and_empty_module(self):
+        reply = self.ask("edit_module_method", modulePath=COMMON, revision=self.revision(), action="add",
+                         name="Второй", source=method("Второй"))
+        self.assertEqual((reply["project"], reply["modulePath"]), ("extension", COMMON))
+        self.assertIn("startLine", reply)
+        self.assertEqual([m["name"] for m in self.ask("get_module_structure", modulePath=COMMON)["methods"]],
+                         ["Свой", "Второй"])
+        self.assertEqual(self.text(self.main), method("Основной"))
+        # The module has no file yet, and the configuration has no such object.
+        self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=EMPTY))
+        saved = self.ask("write_module_source", modulePath=EMPTY, revision=self.revision(path=EMPTY),
+                         source=method("Записать"))
+        self.assertEqual(saved["project"], "extension")
+        self.assertEqual(self.text(self.extension, EMPTY), method("Записать"))
+        self.assertFalse((self.main / EMPTY).exists())
+
+    def test_module_closed_by_support_rules(self):
+        with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
+            for project in ("Учёт", "Дополнение"):
+                self.assertEqual(self.ask("read_module_source", project, modulePath=COMMON)["error"], "Модуль недоступен")
+
+    def test_external_object(self):
+        root = self.external()
+        self.assertEqual(self.ask("list_modules", "Обмен")["objects"], [OUTER])
+        saved = self.ask("edit_module_method", "Обмен", modulePath=OUTER, revision=self.revision("Обмен", OUTER),
+                         action="add", name="Загрузить", source=method("Загрузить"))
+        self.assertEqual(saved["project"], "external")
+        self.assertIn("Процедура Загрузить", self.text(root, OUTER))
+        self.assertEqual(self.ask("search_in_code", "Обмен", query="Загрузить")["results"][0]["modulePath"], OUTER)
+
+    def test_names_of_external_files(self):
+        for name in ("Отчёт-продажи", "Отчёт за 2026 год", "Обмен v1.2 (копия)"):
+            with self.subTest(name):
+                root = self.external(name=name)
+                path = self.ask("list_modules", name)["objects"][0]
+                self.assertEqual(path, name + "/Ext/ObjectModule.bsl")
+                self.ask("edit_module_method", name, modulePath=path, revision=self.revision(name, path),
+                         action="add", name="Загрузить", source=method("Загрузить"))
+                self.assertIn("Процедура Загрузить", self.text(root, path))
+                saved = self.ask("write_module_source", name, modulePath=path, revision=self.revision(name, path),
+                                 source=method("Новый"))
+                self.assertEqual(saved["revision"], self.revision(name, path))
+                structure = self.ask("get_module_structure", name, modulePath=path)
+                self.assertEqual([m["name"] for m in structure["methods"]], ["Новый"])
+                # The analyzer is off here, the path itself is accepted.
+                self.assertEqual(self.ask("check_module", name, modulePath=path)["state"], "missing")
+
+    def test_path_stays_in_the_project(self):
+        extension = self.ws.state["projects"][-1]["id"]
+        self.external()
+        for path in (f"../Дополнение/{COMMON}", f"CommonModules/../../Дополнение/{COMMON}", f"@{extension}/{COMMON}",
+                     f"/{COMMON}", str(self.extension / COMMON), COMMON.replace("/", "\\")):
+            for project in ("Учёт", "Обмен"):
+                with self.subTest(path, project=project):
+                    for tool, args in (("read_module_source", {}),
+                                       ("write_module_source", dict(source="", revision=self.revision()))):
+                        reply = self.ask(tool, project, modulePath=path, **args)
+                        self.assertTrue("error" in reply or reply.get("refused") == ["modulePath"], reply)
+        self.assertEqual(self.text(self.extension), method("Свой"))
+
+    def test_projects_inside_another_project(self):
+        """Their modules belong only to them."""
+        inner = self.extend("Учёт/Расширения/Вложенное")
+        self.external("Учёт/Обработки")
+        self.assertEqual([m for m in self.ask("list_modules", "Учёт")["objects"] if m.startswith(("Расш", "Обр"))], [])
+        for word in ("Свой", "Выгрузить"):
+            self.assertEqual(self.ask("search_in_code", "Учёт", query=word)["results"], [])
+        outer = "Расширения/Вложенное/" + COMMON
+        revision = self.revision("Вложенное")
+        self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=outer))
+        self.assertIn("error", self.ask("write_module_source", "Учёт", modulePath=outer, revision=revision, source=""))
+        self.assertEqual(self.text(inner), method("Свой"))
+        self.assertIn(COMMON, self.ask("list_modules", "Вложенное")["objects"])
+        self.assertEqual(self.ask("list_modules", "Обмен")["objects"], [OUTER])
+        saved = self.ask("write_module_source", "Вложенное", modulePath=COMMON, revision=revision, source=method("Новый"))
+        self.assertEqual(saved["project"], "extension")
+
+    def test_first_project_is_an_extension(self):
+        """It has the identifier "main" too, but no preference over an extension of the same name."""
+        with patch.dict(self.ws.state["projects"][0], kind="extension", label="Дополнение"):
+            self.assertIn("у нескольких проектов", self.ask("list_modules")["error"])
+
+    def test_project_names(self):
+        self.extend("Второе/Дополнение")
+        module = dict(modulePath=COMMON)
+        for tool, args in (("list_modules", {}), ("read_module_source", module), ("get_module_structure", module),
+                           ("write_module_source", dict(module, source="", revision="0")),
+                           ("edit_module_method", dict(module, revision="0", action="delete", name="Свой")),
+                           ("search_in_code", dict(query="Свой"))):
+            with self.subTest(tool):
+                self.assertIn("у нескольких проектов", self.ask(tool, **args)["error"])
+                self.assertIn("Проекты: Учёт", self.ask(tool, "Нет", **args)["error"])
+        self.assertEqual(self.text(self.extension), method("Свой"))
+        self.assertEqual(self.ask("read_module_source", "Учёт", **module)["project"], "configuration")
+
+    def test_other_tools_name_the_main_configuration(self):
+        for tool, args in (("get_metadata_objects", {}), ("create_metadata", dict(fqn="Catalog.Новый"))):
+            with self.subTest(tool):
+                self.assertIn('только с основной конфигурацией "Учёт"', self.ask(tool, **args)["error"])
+                self.assertEqual(self.ask(tool, "Нет", **args)["error"], "Проверьте projectName в list_projects.")
+        self.assertNotIn("error", self.ask("get_metadata_objects", "Учёт"))
+
+    def test_list_projects(self):
+        self.external()
+        alone = self.folder / "Отдельное"
+        write(alone, "Configuration.xml", descriptor("Configuration", "Отдельное", "", PURPOSE))
+        self.attach("extension", alone)
+        self.ws.change(dict(op="bind", revision=self.ws.state["revision"], owner="main",
+                            base=dict(kind="file", folder=str(self.folder / "База"), name="Рабочая")))
+        main, *others = self.call(("list_projects", {}))[0]["projects"]
+        self.assertEqual({key: main[key] for key in ("id", "name", "kind")},
+                         dict(id="main", name="Учёт", kind="configuration"))
+        self.assertNotIn("configuration", main)
+        self.assertEqual([(a["name"], a["default"], a["updates"]) for a in main["applications"]],
+                         [("Рабочая", True, ["Учёт", "Дополнение"])])
+        self.assertEqual([(p["name"], p["kind"], p["configuration"], p["applications"]) for p in others],
+                         [("Дополнение", "extension", "Учёт", []), ("Обмен", "external", "Учёт", []),
+                          ("Отдельное", "extension", None, [])])
+        # The base belongs to the configuration, the name of an extension does not start an update.
+        self.assertIn("проект конфигурации", self.ask("update_database", confirm=True)["error"])
+
+    def test_draft_in_the_editor_is_kept(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        if not self.ws.sources:
+            self.ws.start_guard()
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1500, "height": 900})
+                page.set_default_timeout(20000)
+                page.goto(self.origin)
+                # With several projects no document opens by itself.
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", path)
+                page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model",
+                                       arg=path)
+                page.evaluate("editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: '// Черновик\\n'}])")
+                page.wait_for_function("active.dirty")
+                self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
+                page.click("#save")
+                expect(page.locator("#status")).to_contain_text("изменён", timeout=8000)
+                self.assertTrue(page.evaluate("active.dirty"))
+                self.assertIn("// Черновик", page.evaluate("active.model.getValue()"))
+                self.assertEqual(self.text(self.extension), method("Агент"))
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

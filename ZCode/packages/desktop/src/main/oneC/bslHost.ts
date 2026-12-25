@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { availableParallelism } from "node:os";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 type Analyzer = ChildProcessByStdio<Writable, Readable, null>;
@@ -52,6 +52,8 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
         TEMP: temp,
         TMP: temp,
         TMPDIR: temp,
+        // The same folder as in bsl_service.py, which reads it.
+        BSL_PLATFORM_HELP_CACHE_DIR: join(dirname(temp), "platform-help"),
         ...(embedded && { ELECTRON_RUN_AS_NODE: "1" }),
         BSL_VFS_READERS: process.env.BSL_VFS_READERS || "2",
         BSL_LSP_WORKERS: process.env.BSL_LSP_WORKERS || workers,
