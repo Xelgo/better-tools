@@ -481,6 +481,113 @@ def compare_modern(page, report=print):
     return errors
 
 
+SAMPLES = json.loads(Path(__file__).with_name("form_samples.json").read_text("utf-8"))
+
+
+def sample_form(sample):
+    """Items hold [kind, name, properties, *children]. Types use the same notation as show()."""
+    types = {}
+
+    def build(row):
+        kind, key, props, *kids = row
+        values = dict(props)
+        if "type" in values:
+            types[key] = values.pop("type")
+        children = [build(kid) for kid in kids]
+        if kind == "Table":
+            return table(key, *children, **values)
+        return item(kind, key, *children, **values)
+
+    options = {"ScaleVariant": sample.get("scale", "Normal")}
+    if "bar" in sample:
+        options.update(CommandBarLocation="Auto", barRef="bar", bar=[build(x) for x in sample["bar"]], autofill=False)
+    return [build(row) for row in sample["items"]], types, options
+
+
+SAMPLE_BOXES = """([keys, height]) => {
+    const pane = document.querySelector(".paper"), {left,top} = (%s)();
+    const style = getComputedStyle(pane);
+    const edge = top - pane.getBoundingClientRect().y + parseFloat(style.paddingBottom) + 1;
+    pane.parentElement.style.cssText = "padding:0;height:" + (height + edge) + "px";
+    pane.fitPages();
+    return keys.map(key => {
+        const el = pane.querySelector('[data-control="' + key + '"]');
+        if (!el) throw Error("Missing control " + key);
+        if (el.matches("th")) {
+            const mark = el.previousElementSibling?.matches(".rowMark");
+            const width = el.getBoundingClientRect().width || el.closest("table").querySelectorAll("col")[el.cellIndex]?.getBoundingClientRect().width;
+            return [(width || 0) + (mark ? parseFloat(style.getPropertyValue("--select-width")) : 0)];
+        }
+        const body = el.querySelector(":scope>.input,:scope>.inputLine>.input,:scope>.cells") || el;
+        const {x,y,width,height} = body.getBoundingClientRect();
+        if (el.matches(".check")) {
+            const mark = getComputedStyle(el, "::before"), w = parseFloat(mark.width), h = parseFloat(mark.height);
+            return [x-left+(mark.order==="1" ? width-w : 0),y-top+(height-h)/2,w,h];
+        }
+        if (el.matches(".valueTitle")) {
+            const inset = parseFloat(style.getPropertyValue("--label-gap")) + parseFloat(getComputedStyle(el).getPropertyValue("--label"));
+            return [x-left+inset,y-top,width-inset,height];
+        }
+        if (el.matches(".valueAbove")) return [x-left,y-top+height-24,width,24];
+        return [x-left,y-top,width,height];
+    });
+}""".replace("%s", CORNER)
+
+
+def compare_samples(page, look, report=None, capture=None):
+    """Body rectangles from the two window sizes. A single number is the width of one column.
+    A table partly covered by cells in 8.5 has only a reliable bottom edge (null y).
+    Omit clipped controls, unreliable captions, the 8.5 settings form and incomplete table backgrounds.
+    """
+    errors = {}
+    width, height = (1767, 886) if look == "taxi" else (1704, 804)
+    for name, sample in SAMPLES.items():
+        children, types, options = sample_form(sample)
+        for size, room, high in (("wide", width, height), ("narrow", width - 900, height - 360)):
+            show(page, name, children, types, room, look, **options)
+            wanted = sample[look][size]
+            actual = page.evaluate(SAMPLE_BOXES, [list(wanted), high])
+            if capture:
+                capture(page, name, size)
+            # Compare neighbours on the same line so rounding the letters cannot shift every later column.
+            before = {}
+            for (key, target), got in zip(wanted.items(), actual, strict=True):
+                want = list(target)
+                if len(want) == 4:
+                    if want[1] is None:
+                        got[3] += got[1]
+                    else:
+                        previous, start = before.get(want[1], (0, 0))
+                        before[want[1]] = got[0], want[0]
+                        got[0] -= previous
+                        want[0] -= start
+                error = max(abs(a - b) for a, b in zip(got, want, strict=True) if b is not None)
+                errors[name, size, key] = error
+                if report and error > 1:
+                    report(look, name, size, key, [round(v, 1) for v in got], want)
+    return errors
+
+
+class MeasuredForms(unittest.TestCase):
+    def test_samples(self):
+        self.assertEqual(len(SAMPLES), 60)
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            for look in ("taxi", "light"):
+                page = browser.new_page(viewport={"width": 1900, "height": 1100})
+                preview(page)
+                errors = compare_samples(page, look)
+                share(look + " 60", list(errors.values()))
+                share(look + " 5", [e for (name, _, _), e in errors.items() if name.startswith("Типов")])
+                for size in ("wide", "narrow"):
+                    for key in ("Д6", "Д8", "Д10"):
+                        self.assertLessEqual(errors["ДлинаСтроки", size, key], 1)
+                    for key in ("С5", "С20", "С50", "Ч5"):
+                        self.assertLessEqual(errors["КолонкиПоТипу", size, key], 1)
+                page.close()
+            browser.close()
+
+
 class Taxi(unittest.TestCase):
     def test_column_types(self):
         sys.path.insert(0, str(WEB.parent))
