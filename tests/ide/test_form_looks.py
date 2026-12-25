@@ -1,4 +1,8 @@
-"""Taxi at 100%. Compare body sizes and relative offsets, independent of the window and text metrics."""
+"""Taxi at 100%. Compare body sizes and relative offsets with the measured forms.
+
+"columns" of taxi.json hold the place of an element: [x, y, width, height, letters in x, letters in width].
+The fonts differ between machines, so x and width are counted from the widest title of the column on this page.
+"""
 
 import json
 import sys
@@ -6,7 +10,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check_forms import expect, project, reader, sync_playwright
 
 WEB = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c/web"
 EXPECTED = json.loads(Path(__file__).with_name("taxi.json").read_text("utf-8"))
@@ -98,13 +103,81 @@ def forms():
         item("LabelDecoration", "Надпись-гиперссылка", Hyperlink="true"),
         item("LabelDecoration", "Ширина 20 и высота 2", Width="20", Height="2"),
         item("LabelDecoration", "По центру", HorizontalAlign="Center", HorizontalStretch="true"),
-        item("LabelField", "Поле надписи"), item("LabelField", "БезЗаголовка", TitleLocation="None"), field("ДляСравнения")]
+        item("LabelField", "СЗаголовком", title="Поле надписи"), item("LabelField", "БезЗаголовка", TitleLocation="None"), field("ДляСравнения")]
     yield "Картинки", [item("PictureDecoration", "Своя", picture="StdPicture.Refresh"),
         item("PictureDecoration", "Размер", Width="10", Height="3", picture="StdPicture.Refresh"), field("Ниже")]
     yield "СтраницыСверху", [field("Выше"), item("Pages", "Страницы",
         item("Page", "Первая", field("НаПервой")),
         item("Page", "Вторая страница", *(field("НаВторой" + str(i)) for i in range(4))),
         item("Page", "3", field("НаТретьей")), PagesRepresentation="TabsOnTop"), field("Ниже")]
+
+
+def across(name, *children, **options):
+    return group(name, *children, way=options.pop("way", "AlwaysHorizontal"), **options)
+
+
+def column_forms():
+    """The forms of the columns: name, elements, types of the values that are not strings of 50 characters."""
+    known = dict(forms())
+    for name in ("ВложенныеГруппы", "ПоведениеГрупп", "Флажки", "Надписи", "ТаблицаСПодвалом", "СтраницыСверху"):
+        yield name, known[name], {}
+    yield "ШиринаЗаголовков", [
+        field("Код"), field("Средний", title="Заголовок средней длины"),
+        field("Длинный", title="Очень длинный заголовок поля, который занимает заметную часть ширины узкого окна"),
+        field("ДвеСтроки", title="Заголовок в две строки с достаточно длинным текстом", TitleHeight="2")], {}
+    yield "ПоложениеЗаголовков", [field("Поле" + p, title="Заголовок " + p, TitleLocation=p)
+                                  for p in ("None", "Auto", "Left", "Top", "Right", "Bottom")], {}
+    yield "ЗаголовкиПодчиненных", [
+        group("Группа" + p, field(p + "1", title="Имя"), field(p + "2", title="Полное имя"), ChildItemsTitleLocation=p)
+        for p in ("Auto", "Left", "LeftIfPossible", "Top")], {}
+    yield "ВыравниваниеЗаголовков", [
+        group("Группа" + p, field(p + "1", title="Имя"),
+              field(p + "2", title="Название подлиннее", Width="10", HorizontalStretch="false"), ChildrenAlign=p)
+        for p in ("None", "ItemsLeftTitlesLeft", "ItemsRightTitlesLeft", "ItemsLeftTitlesRight", "ItemsRightTitlesRight")], {}
+    yield "СквозноеВыравнивание", [field("Общее", title="Заголовок поля формы"), *(
+        group("Группа" + p, field("Поле" + p, title="Имя"), ThroughAlign=p, title="Группа " + p)
+        for p in ("Auto", "Use", "DontUse"))], {}
+    yield "ДвеКолонки", [across(
+        "Колонки", group("Левая", field("Л1", title="Имя"), field("Л2", title="Полное имя"), field("Л3")),
+        group("Правая", field("П1", title="Город"), field("П2", title="Улица и дом"), field("П3")))], dict(Л3="date", П3=10)
+    yield "ШиринаПодчиненных", [
+        across("Группа" + w, *(field(w + i, TitleLocation="None") for i in "01"), ChildItemsWidth=w)
+        for w in ("Auto", "Equal", "LeftWide", "LeftWidest", "LeftNarrow", "LeftNarrowest")], {}
+    yield "ЕслиВозможно", [
+        across(p, *(field(f"{p}{i}", title=f"Поле {i}", Width="20", HorizontalStretch="false") for i in range(count)), way=way)
+        for p, count, way in (("П2", 2, "HorizontalIfPossible"), ("П3", 3, "HorizontalIfPossible"),
+                              ("П4", 4, "HorizontalIfPossible"), ("П5", 5, "HorizontalIfPossible"),
+                              ("В", 5, "AlwaysHorizontal"))], {}
+    yield "РастягиваниеГрупп", [
+        group("Авто", field("ВАвто"), title="Авто"),
+        group("Растянута", field("ВРастянутой"), title="Да", HorizontalStretch="true"),
+        group("Сжата", field("ВСжатой"), title="Нет", HorizontalStretch="false"),
+        group("Задана", field("ВЗаданной"), title="Ширина 30", Width="30", HorizontalStretch="false")], {}
+    yield "ШиринаПоТипу", [
+        *(field("Тип" + t) for t in ("s5", "s20", "s50", "s200", "n5", "n15", "date")),
+        field("Максимум", AutoMaxWidth="false", MaxWidth="30"), field("БезМаксимума", AutoMaxWidth="false"),
+        field("Растянутое", HorizontalStretch="true"), field("НеРастянутое", HorizontalStretch="false")], dict(
+        Типs5="s5", Типs20="s20", Типs200="s200", Типn5=5, Типn15=15, Типdate="date", Максимум="s200",
+        БезМаксимума="s200", Растянутое="s20", НеРастянутое="s200")
+    widths = ("1", "5", "10", "20", "40", "80")
+    yield "ЗаданнаяШирина", [field("Ш" + w, Width=w, HorizontalStretch="false") for w in widths], {
+        "Ш" + w: "s200" for w in widths}
+    yield "КнопкиВПоле", [
+        field("Выбор", ChoiceButton="true"), field("Очистка", ClearButton="true"), field("Список", DropListButton="true"),
+        field("Регулирование", SpinButton="true"), field("Открытие", OpenButton="true"),
+        field("Все", ChoiceButton="true", ClearButton="true", DropListButton="true", OpenButton="true"),
+        field("Календарь"), field("Просмотр", ReadOnly="true")], dict(Регулирование=10, Календарь="date")
+    yield "ЦветаСтиля", [group("СФоном", field("ВФоне"), BackColor="style:ToolTipBackColor"),
+                         group("БезФона", field("НеВФоне"))], {}
+    yield "ОбъединенныеГруппы", [
+        across("Ряд" + u, group("Флажки" + u, *(item("CheckBoxField", f"Флаг{i}{u}") for i in "12"), United=u),
+               group("Поля" + u, field("Поле1" + u, MultiLine="true", Height="3"), field("Поле2" + u), United=u))
+        for u in ("false", "true")], dict(Поле1false="s50", Поле1true="s50")
+    yield "ФормаВОкне", [field("Имя"), field("Адрес"), across("Низ", button("Готово"), button("Отмена"))], {}
+    yield "ВидыСтраниц", [
+        item("Pages", "Страницы" + r, item("Page", "А" + r, field("ПолеА" + r), title="Первая"),
+             item("Page", "Б" + r, field("ПолеБ" + r), title="Вторая"), PagesRepresentation=r)
+        for r in ("TabsOnBottom", "TabsOnLeftHorizontal", "TabsOnRightHorizontal", "None")], {}
 
 
 def preview(page):
@@ -115,15 +188,92 @@ def preview(page):
         page.add_script_tag(path=WEB / (name + ".js"))
 
 
-def show(page, name, children):
-    page.evaluate("""root => {
+def show(page, name, children, types=(), room=0, **options):
+    """Draw the form. `room` is the width between the edges of its contents, 0 - the width of the preview."""
+    values = [dict(name="Дата", dataType="Дата"), dict(name="Количество", dataType="Число", digits=10)]
+    for key, kind in dict(types).items():
+        values.append(dict(name=key, **(dict(dataType="Дата") if kind == "date" else dict(
+            dataType="Число", digits=kind) if isinstance(kind, int) else dict(dataType="Строка", length=int(kind[1:])))))
+    page.evaluate("""([root, values, room]) => {
         window.active = null;
-        const fields = [...root.children.map(x => ({name:x.name, dataType:"Строка", length:50})),
-            {name:"Дата", dataType:"Дата"}, {name:"Количество", dataType:"Число", digits:10}];
+        const fields = [...root.children.map(x => ({name:x.name, dataType:"Строка", length:50})), ...values];
         const pane = renderForm(root, {label:root.title}, {sections:{"Закрытая":false}}, fields);
         document.getElementById("preview").replaceChildren(pane);
+        const style = getComputedStyle(pane);
+        if (room) pane.style.width = room + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 2 + "px";
         pane.fitPages();
-    }""", item("Form", name, *children, Group="Vertical", CommandBarLocation="None"))
+    }""", [item("Form", name, *children, **dict(dict(Group="Vertical", CommandBarLocation="None"), **options)), values, room])
+
+
+# The place of every named element and the end of the letters of its title.
+PLACES = """names => {
+    const pane = document.querySelector(".paper"), style = getComputedStyle(pane);
+    const left = pane.getBoundingClientRect().left + 1 + parseFloat(style.paddingLeft);
+    const pen = document.createElement("canvas").getContext("2d");
+    pen.font = '13px "Segoe UI", sans-serif';
+    const places = {}, letters = {};
+    for (const el of pane.querySelectorAll("[data-control]")) {
+        const name = el.dataset.control, check = el.classList.contains("check");
+        const title = check ? el : el.querySelector(":scope>.fieldLabel") || (el.matches(".caption") && el);
+        if (title) letters[name] = pen.measureText(title.textContent.replace(/:$/, "") + ":").actualBoundingBoxRight;
+        if (!names.includes(name)) continue;
+        const body = check ? el : el.querySelector(":scope>.input,:scope>.cells");
+        const box = body.getBoundingClientRect();
+        let [x, y, width, height] = [box.left, box.top, box.width, box.height];
+        if (check) {
+            const mark = getComputedStyle(el, "::before");
+            width = parseFloat(mark.width);
+            if (mark.order === "1") x = box.right - width;
+            height = parseFloat(mark.height);
+            y += (box.height - Math.max(height, 16)) / 2;  // The measured box of a check mark is 16.
+        }
+        places[name] = [x - left, y, width, height];
+    }
+    return [places, letters];
+}"""
+
+
+def compare_columns(page, report=print):
+    """The largest error of every element of the column forms in the wide and in the narrow window."""
+    errors = []
+    for name, children, types in column_forms():
+        expected = EXPECTED["columns"].get(name)
+        if not expected:
+            continue
+        for size, room in (("wide", 1767), ("narrow", 867)):
+            wanted = {**expected.get("both", {}), **expected.get(size, {})}
+            if not wanted or size == "narrow" and set(expected) == {"wide"}:
+                continue
+            show(page, name, children, types, room)
+            places, letters = page.evaluate(PLACES, list(wanted))
+            top = None
+
+            def widest(terms):
+                return sum(k * max(letters.get(n, 0) for n in names.split()) for names, k in terms.items())
+
+            for key, (x, y, width, height, *terms) in wanted.items():
+                got = places[key]
+                pairs = [(got[2], width + widest(terms[1] if len(terms) > 1 else {}))]
+                if isinstance(x, list):
+                    pairs.append((got[0] + got[2], room + x[1]))
+                else:
+                    pairs.append((got[0], x + widest(terms[0] if terms else {})))
+                if height is not None:
+                    pairs.append((got[3], height))
+                if y is not None:
+                    top = got[1] - y if top is None else top
+                    pairs.append((got[1] - top, y))
+                error = max(abs(a - b) for a, b in pairs)
+                errors.append(error)
+                if error > 1:
+                    report(name, size, key, [tuple(round(v, 1) for v in pair) for pair in pairs])
+    return errors
+
+
+def share(name, errors):
+    for limit in (1, 3):
+        count = sum(e <= limit for e in errors)
+        print(f"{name} <= {limit} px: {count}/{len(errors)} ({count / len(errors):.1%})")
 
 
 # One vector per element. Omit damaged titles, clipped boxes, text widths, automatic stretch
@@ -155,7 +305,7 @@ MEASURE = """name => {
         case "МногострочныеПоля":
             return steps(inputs.slice(0,-1));
         case "Флажки":
-            return all(".check:not(.switcher)").slice(0,5).map(mark);
+            return all(".check:not(.switcher,.leftTitle)").map(mark);
         case "Переключатели":
             return all(".options:not(.tumbler) .radio").map(mark);
         case "Кнопки":
@@ -268,7 +418,114 @@ class Taxi(unittest.TestCase):
             self.assertEqual(widths[0], widths[1])
             self.assertGreater(widths[0], 0)
             browser.close()
-        for limit in (1, 3):
-            count = sum(e <= limit for e in errors)
-            print(f"Taxi <= {limit} px: {count}/{len(errors)} ({count / len(errors):.1%})")
+        share("Taxi", errors)
         self.assertLessEqual(max(errors), 1)
+
+    def test_columns(self):
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+            errors = compare_columns(page)
+            share("Columns", errors)
+
+            def boxes(selector):
+                return [item.bounding_box() for item in page.locator(".paper " + selector).all()]
+
+            known = {name: children for name, children, _ in column_forms()}
+            # A long title is wrapped at 300, its longest line sets the common line of the fields.
+            show(page, "Заголовки", known["ШиринаЗаголовков"], room=867)
+            titles, inputs = boxes(".fieldLabel"), boxes(".input")
+            self.assertEqual([round(box["height"] / 16) for box in titles], [1, 1, 2, 2])
+            self.assertEqual({box["x"] for box in inputs}, {inputs[0]["x"]})
+            self.assertTrue(270 < inputs[0]["x"] - titles[0]["x"] <= 304, inputs[0])
+            known = dict(forms())
+            show(page, "Ряды", known["ПоложениеПодчиненных"], room=1767)
+            rows, buttons = boxes(".horizontal"), boxes(".cmd")
+            for i, side in enumerate(("left", "center", "right")):
+                first, last = buttons[2 * i], buttons[2 * i + 1]
+                before, after = first["x"] - rows[i]["x"], rows[i]["x"] + rows[i]["width"] - last["x"] - last["width"]
+                with self.subTest(align=side):
+                    self.assertLessEqual(abs({"left": before, "center": before - after, "right": after}[side]), 1)
+            show(page, "Подвал", known["ТаблицаСПодвалом"], room=867)
+            self.assertEqual(page.locator("tfoot td").all_inner_texts(), ["Итого", "12", "", ""])
+            foot, cells = boxes("tfoot tr")[0], boxes(".cells")[0]
+            self.assertEqual(foot["height"], 31)
+            self.assertLessEqual(abs(foot["y"] + foot["height"] + 1 - cells["y"] - cells["height"]), 1)
+            show(page, "Варианты", known["Переключатели"], room=867)
+            titles, options = boxes(".fieldLabel"), boxes(".options")
+            self.assertEqual(options[0]["y"] - titles[0]["y"], 20)
+            self.assertGreater(options[1]["x"], titles[1]["x"] + titles[1]["width"])
+            self.assertEqual(options[1]["x"], options[2]["x"])
+            # A table takes the room that the fields beside it leave.
+            show(page, "Таблица рядом", [across("Ряд", group("Поля", field("Имя")), group("Таблица", table("Строки", field("А"))))],
+                 room=1767)
+            row, inputs, cells = boxes(".horizontal")[0], boxes(".input"), boxes(".cells")[0]
+            self.assertEqual(inputs[0]["width"], 411)
+            self.assertLessEqual(abs(cells["x"] + cells["width"] - row["x"] - row["width"]), 1)
+            self.assertGreater(cells["width"], 1000)
+            # Commands that went to the menu come back when the preview becomes wider.
+            bar = [button("Команда" + str(i), Type="CommandBarButton") for i in range(9)]
+            show(page, "Панель", [field("Имя")], room=500, CommandBarLocation="Auto", barRef="bar", bar=bar, autofill=True)
+            line = page.locator(".autoFormBar")
+            self.assertGreater(line.locator(".moreCommands .cmd[data-control]").count(), 0)
+            page.locator(".paper").evaluate("e => {e.style.width = '1800px'; e.fitPages();}")
+            self.assertEqual(line.locator(":scope > .cmd[data-control]").all_inner_texts(), [b["name"] for b in bar])
+            # Columns that must not stretch keep their width, the others share the room.
+            show(page, "Колонки", [table("Строки", field("А", Width="20"), field("Б", Width="8", HorizontalStretch="false"),
+                                         field("В", Width="20"))], room=1767)
+            widths = [box["width"] for box in boxes("th")]
+            self.assertEqual(widths[1], 97)
+            self.assertLessEqual(abs(widths[0] - widths[2]), 1)
+            self.assertGreater(widths[0], 800)
+            browser.close()
+        # Up to 1 px comes from the rounding of the letters here and as much from the measured pictures.
+        self.assertLessEqual(max(errors), 2)
+
+    def test_drop_and_resize(self):
+        column = '<UsualGroup name="{0}" id="{1}"><Group>Vertical</Group><ShowTitle>false</ShowTitle><ChildItems>{2}</ChildItems></UsualGroup>'
+        item_xml = '<InputField name="{0}" id="{1}"><Title>{2}</Title></InputField>'
+        controls = ('<UsualGroup name="Ряд" id="20"><Group>AlwaysHorizontal</Group><ShowTitle>false</ShowTitle><ChildItems>' +
+                    column.format("Левая", 21, item_xml.format("Имя", 22, "Полное имя")) +
+                    column.format("Правая", 23, item_xml.format("Город", 24, "Город")) + "</ChildItems></UsualGroup>" +
+                    item_xml.format("Адрес", 25, "Адрес") + item_xml.format("Место", 26, "Место"))
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root, controls)
+            with reader(root) as url, sync_playwright() as tools:
+                browser = tools.chromium.launch()
+                page = browser.new_page(viewport={"width": 1900, "height": 1000})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+
+                def element(name):
+                    return page.locator(f'#preview [data-control][title^="{name}"]')
+
+                def children(parent, names):
+                    page.wait_for_function("""([parent, names]) => {
+                        const id = active.doc.nodes.find(n => n.name === parent)?.id;
+                        return !active.previewing && JSON.stringify(ordered(active, active.doc.nodes, "id")
+                            .filter(n => n.parent === id && n.orderGroup).map(n => n.name)) === JSON.stringify(names);
+                    }""", arg=[parent, names], timeout=10000)
+
+                expect(element("Город")).to_be_visible()
+                # The lower half of a title: after its field.
+                title = element("Имя").locator(".fieldLabel")
+                element("Адрес").drag_to(title, target_position={"x": 5, "y": title.bounding_box()["height"] - 2})
+                children("Левая", ["Имя", "Адрес"])
+                # The room to the right of the last column belongs to the row.
+                row = element("Ряд").bounding_box()
+                last = element("Правая").bounding_box()
+                self.assertGreater(row["x"] + row["width"], last["x"] + last["width"] + 20)
+                element("Место").drag_to(element("Ряд"), target_position={"x": row["width"] - 5, "y": row["height"] / 2})
+                children("Ряд", ["Левая", "Правая", "Место"])
+                widths = """expected => {
+                    const all = [...document.querySelectorAll("#preview .boundedField>.input")].map(e => e.offsetWidth);
+                    return all.length === 4 && all.every(w => Math.abs(w - all[0]) <= 1) && (all[0] < 411) === expected;
+                }"""
+                page.evaluate("document.querySelector('#preview').style.width = '760px'")
+                page.wait_for_function(widths, arg=True, timeout=5000)
+                page.evaluate("document.querySelector('#preview').style.width = '1700px'")
+                page.wait_for_function(widths, arg=False, timeout=5000)
+                browser.close()
