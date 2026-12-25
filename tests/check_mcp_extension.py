@@ -4,6 +4,7 @@ python -B tests/check_mcp_extension.py [VERSION]
 """
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -44,7 +45,8 @@ def attributes(root, path):
 
 def sources(root):
     return {path.relative_to(root): path.read_bytes() for path in root.rglob("*")
-            if path.is_file() and path.suffix in (".xml", ".bsl") and path.name != "ConfigDumpInfo.xml"}
+            if path.is_file() and path.suffix in (".xml", ".bsl") and path.name != "ConfigDumpInfo.xml"
+            and ".metadata" not in path.parts}
 
 
 def exercise(root, version, folder):
@@ -53,6 +55,15 @@ def exercise(root, version, folder):
     standalone.run(folder, base, "infobase", "create")
     standalone.run(folder, base, "extension", "create", "--name=" + EXTENSION, "--name-prefix=Расш_")
     standalone.export(folder, base, src)
+    # ibcmd of 1C 8.3.27 and 8.5.1 ignores --name-prefix, so the base gets it from the files.
+    seed = root / "seed"
+    standalone.export(folder, base, seed, extension=EXTENSION)
+    text, count = re.subn(r"<NamePrefix(?:/>|>[^<]*</NamePrefix>)", "<NamePrefix>Расш_</NamePrefix>",
+                          (seed / "Configuration.xml").read_bytes().decode("utf-8-sig"))
+    assert count == 1
+    (seed / "Configuration.xml").write_bytes(text.encode("utf-8-sig"))
+    for _, args in standalone.load_steps(seed, EXTENSION):
+        standalone.run(folder, base, *args)
     standalone.export(folder, base, addon, extension=EXTENSION)
     os.environ["ZCODE_DATA_BASE_DIR"] = str(root / "profile")
     ws = Workspace(Dump(src))
