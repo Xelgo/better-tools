@@ -114,12 +114,9 @@ window.projects = (() => {
       if (subsystemPaths) window.clearSubsystems();
       if (!$("problems").hidden) $("closeProblems").click();
       current = owner = configuration = null;
-      $("version").textContent = "";
-      $("supportButton").hidden = true;
       apps();
       showPanel(false);
       if (!nodes.length) assistant.navigator();
-      $("name").textContent = data.workspacePath;
       $("total").textContent = nodes.length ? "Проекты недоступны" : "Нет проектов";
       document.title = product + " — " + data.workspacePath;
       status(nodes.length ? "Проверьте пути к исходникам" : "Пустая рабочая область");
@@ -148,10 +145,7 @@ window.projects = (() => {
     configuration = p.cfg;
     const external = p.project.kind === "external";
     $("createObject").disabled = $("subsystems").disabled = external;
-    $("supportButton").hidden = !isConfiguration(p);
     $("applications").disabled = !owner;
-    $("name").textContent = p.data.title;
-    $("version").textContent = p.data.version || "";
     $("total").textContent = external ? externalName(p) : configuration.count.toLocaleString("ru") + " объектов метаданных";
     document.title = product + " — " + p.project.label;
     metadataTools.init(p.schema);

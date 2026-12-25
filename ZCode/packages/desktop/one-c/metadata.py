@@ -543,7 +543,7 @@ class Dump:
         children=[node('Общие','group',type='General',children=common),*sections]
         self.mark_tree(children,data,(mode,uid))
         return dict(name=props.findtext('Name'),title=localized(props,'Synonym') or props.findtext('Name'),
-                    version=props.findtext('Version'),count=count,
+                    version=props.findtext('Version'),vendor=props.findtext('Vendor'),count=count,
                     children=children,support=mode,supportId=uid,delivery=data.summary())
 
     def subsystem_synonyms(self, writer):
