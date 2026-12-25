@@ -147,6 +147,24 @@ def digest(raw):
     return sha256(raw).digest() if raw is not None else None
 
 
+def line_endings(fragment, target):
+    """The text in the prevailing line ending of the project file."""
+    fragment = fragment.replace(b"\r\n", b"\n")
+    if target.count(b"\r\n") * 2 > target.count(b"\n"):
+        fragment = fragment.replace(b"\n", b"\r\n")
+    return fragment
+
+
+# An element with nothing but spaces inside comes first and stays: they can be its value.
+XML_GAPS = re.compile(rb"<([\w:.]+)(?:\s[^<>]*)?(?<!/)>\s*</\1>|(?:^|(?<=>))\s+(?=<|$)")
+
+
+def xml_endings(fragment, target):
+    """Only the line breaks between the tags. 1C keeps those inside of values as they are,
+    so another ending there would be a change of the value."""
+    return XML_GAPS.sub(lambda gap: gap[0] if gap[1] else line_endings(gap[0], target), fragment)
+
+
 def normalized(el):
     return (
         el.tag,
@@ -816,9 +834,8 @@ class Comparison:
             elif (project, rel) in results:
                 original = b if a is None else a
                 text = results[project, rel].replace("\r\n", "\n").replace("\r", "\n")
-                if b"\r\n" in original:
-                    text = text.replace("\n", "\r\n")
-                updated = text.encode("utf-8-sig" if original.startswith(BOM_UTF8) else "utf-8")
+                updated = line_endings(
+                    text.encode("utf-8-sig" if original.startswith(BOM_UTF8) else "utf-8"), original)
                 if len(updated) > 8 * 1024 * 1024:
                     raise ValueError("Результат объединения модуля больше 8 МБ")
             elif any(c.position == DESCRIPTION for c in changes):
@@ -829,10 +846,11 @@ class Comparison:
                 if refs:
                     contents = merge_references(a, b, pos, old, {rel for _, rel in refs})
                 elif any(c.position == pos for c in changes):
-                    contents = b[start:end]
+                    contents = xml_endings(b[start:end], a)
                 else:
                     contents = a[slice(*old)]
-                updated = b[:start] + contents + b[end:]
+                # Everything around the composition is the transferred description.
+                updated = xml_endings(b[:start], a) + contents + xml_endings(b[end:], a)
                 identities[project] = xml(b)[0].get("uuid").lower()
             elif first.position:
                 wanted = {c.position for c in changes if isinstance(c.position, str)}
@@ -843,7 +861,7 @@ class Comparison:
                 updated = a
                 for pos in sorted(wanted, key=left.get, reverse=True):
                     start, end = left[pos]
-                    value = b[slice(*right[pos])]
+                    value = xml_endings(b[slice(*right[pos])], a)
                     if refs and pos == refs[0][0]:
                         value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs})
                     updated = updated[:start] + value + updated[end:]
@@ -896,7 +914,7 @@ def merge_references(a, b, pos, span, chosen):
     parts.update(chunks(a, old))
     element = a[slice(*span)]
     opening = element[: element.index(b">") + 1].replace(b"/>", b">")
-    newline = b"\r\n" if b"\r\n" in a else b"\n"
+    newline = line_endings(b"\n", a)
     return (
         opening
         + b"".join(newline + b"\t\t\t" + parts[item] for item in result)

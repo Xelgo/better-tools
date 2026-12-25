@@ -15,6 +15,7 @@ from form_elements import data_paths, place
 from managed_forms import place_fields
 from metadata import xml
 from properties import inspect_xml, patch_xml
+from tree_properties import fields
 
 TABLE = ('<TabularSection uuid="1"><Properties><Name>Товары</Name><LineNumberLength>5</LineNumberLength></Properties>'
          '<ChildObjects><Attribute uuid="2"><Properties><Name>Цена</Name></Properties></Attribute></ChildObjects>'
@@ -71,6 +72,13 @@ class StandardAttributes(unittest.TestCase):
                 self.assertEqual(shown(raw), names.split())
                 # The form tree and the object data follow the same rules.
                 self.assertEqual([n["dataName"] for n in standards(xml(raw)[0], "")], names.split())
+
+    def test_catalog_fields_in_tree_properties(self):
+        for hierarchy in ("HierarchyOfItems", "HierarchyFoldersAndItems"):
+            catalog = xml(described("Catalog", TREE.format(hierarchy)))[0]
+            names = fields(catalog)
+            self.assertIn("Parent", names)
+            self.assertEqual("IsFolder" in names, hierarchy == "HierarchyFoldersAndItems")
 
     def test_tabular_section(self):
         for length, names in (("5", ["LineNumber"]), ("0", [])):
@@ -144,6 +152,7 @@ class StandardAttributes(unittest.TestCase):
                     errors = []
                     page.on("pageerror", lambda exc: errors.append(str(exc)))
                     self.form(page, url, data, file)
+                    self.double_click(page)
                     self.object_data(page, data)
                     self.assertEqual(errors, [])
                 finally:
@@ -168,6 +177,18 @@ class StandardAttributes(unittest.TestCase):
         items = xml(file.read_bytes()).findall("ChildItems/UsualGroup/ChildItems/InputField")
         self.assertEqual([(e.get("name"), e.findtext("DataPath")) for e in items],
                          [("Номер", data["main"] + ".Number"), ("Дата", data["main"] + ".Date")])
+
+    def double_click(self, page):
+        panel = page.locator("#palette")
+        for selector, name in (("#outline [data-ref]", "Номер"), ("#preview [data-control]", "Дата")):
+            if panel.is_visible():
+                page.dispatch_event("#panelToggle", "click")
+            expect(panel).to_be_hidden()
+            element = page.locator(f'{selector}[title^="{name}"]')
+            for _ in range(2):
+                element.dblclick()
+                expect(panel).to_be_visible()
+                expect(page.locator("#subject")).to_contain_text(name)
 
     def object_data(self, page, data):
         page.evaluate("path => window.openReference(path)", f"Documents/{data['doc']}.xml")

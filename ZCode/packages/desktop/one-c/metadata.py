@@ -10,6 +10,7 @@ import base64
 import zipfile
 import zlib
 import templates
+from metadata_defaults import DESCRIPTORS
 from storage import is_service_path
 from object_kinds import GENERAL, LABELS, object_path, plural, tree_order
 from data_types import ENUM_NAMES, FORM_NAMES, attribute_source
@@ -339,6 +340,7 @@ class Dump:
         self._support_lock=threading.Lock()
         self._stamp=None
         self._preview_commands = {}
+        self._preview_bases = {}
 
     @property
     def support(self):
@@ -872,6 +874,32 @@ class Dump:
                 colors[ref] = props.findtext('Value', '').strip()
         return colors
 
+    def document_bases(self):
+        # BasedOn belongs to the object being created, not to the source document.
+        result = set()
+        cfg = self.path("Configuration.xml")
+        if not cfg.is_file():
+            return result
+        for item in xml(cfg).findall("Configuration/ChildObjects/*"):
+            name = (item.text or "").strip()
+            if "BasedOn" not in DESCRIPTORS.get(item.tag, {}) or not name.isidentifier():
+                continue
+            try:
+                # Every repaint of the form comes here, and the check of a path takes longer than its stamp.
+                file, previous, bases = self._preview_bases.get((item.tag, name), (None, None, None))
+                file = file or self.path(object_path(item.tag, name))
+                stat = file.stat()
+                stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+                if previous != stamp:
+                    raw = file.read_bytes()
+                    refs = xml(raw).findall(item.tag + "/Properties/BasedOn/Item") if b"</BasedOn>" in raw else []
+                    bases = {(ref.text or "").strip() for ref in refs}
+                    self._preview_bases[item.tag, name] = (file, stamp, bases)
+                result.update(bases)
+            except (OSError, ValueError, ET.ParseError, LookupError):
+                continue
+        return result
+
     def important_commands(self):
         # 全局命令既有公共命令也有对象下的命令。索引只用于定位文件，实际属性取自当前配置。
         names = self.support.names
@@ -1134,6 +1162,12 @@ class Dump:
                 if main_type.startswith("cfg:CatalogObject."):
                     layout["catalogMain"] = main_name
                 break
+        if not self.external and (main_type.startswith("cfg:DocumentObject.") or
+                                  any(info["kind"] == "Document" for info in list_sources.values())):
+            bases = reader.document_bases()
+            layout["canCreateBasedOn"] = main_type.replace("cfg:DocumentObject.", "Document.", 1) in bases
+            for info in list_sources.values():
+                info["canCreateBasedOn"] = f"{info['kind']}.{info['source']}" in bases
         # 对象表单的 Form 来源也包含重要命令，独立全局命令组只决定它们的显示位置。
         form_source = 'Object.' in main_type and (layout.get('autofill') or any(
             group.findtext('CommandSource') == 'Form' for group in root.findall('AutoCommandBar//ButtonGroup')))

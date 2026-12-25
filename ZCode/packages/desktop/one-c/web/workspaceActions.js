@@ -199,8 +199,8 @@ window.workspaceActions = ({
     return [n.label, title, config?.version, config?.vendor, supportEditor.label(support),
       config?.delivery.error, n.tip].filter(Boolean).join("\n");
   }
-  function metadataIcon(n, glyph = n) {
-    const image = nodeIcon(glyph);
+  function metadataIcon(n, glyph = n, cls = "") {
+    const image = nodeIcon(glyph, cls);
     return adopted(n) ? borrowedIcon(image, "Заимствовано из основной конфигурации") : image;
   }
   async function openOriginal(n) {
@@ -243,5 +243,6 @@ window.workspaceActions = ({
     if (!e.repeat) borrow(n);
     return true;
   }
-  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
+  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, adopted,
+    originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

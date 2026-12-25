@@ -299,9 +299,10 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     const isForm = source === "Form";
     const listSource = source === "list" && root.listSources?.[host.data];
     const documentList = listSource?.kind === "Document" && !!listSource.source;
-    const extra = [],
-      existing = new Set(host.excluded || []);
+    const extra = [], existing = new Set(host.excluded || []);
     let help, search, searchControl, formGroup, rowGroup, globalGroup;
+    const basisButton = (item) => item.canCreateBasedOn && !existing.has("InputOnBasis") &&
+      !existing.has("CreateBasedOn") && command("Создать на основании ▾");
     const importantButtons = () => {
       const actions = source === "list" ? listSource?.globalCommands : root.globalCommands;
       return (actions || []).filter((action) => !existing.has(action.CommandName)).map((action) => button(action));
@@ -366,9 +367,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       }
       const post = documentForm && (root.posting ?? n.posting);
       const ops = [post ? "PostAndClose" : "WriteAndClose", "Write", ...(post ? ["Post"] : [])];
-      let basis;
-      if (documentForm && !existing.has("InputOnBasis")) {
-        basis = command("Создать на основании ▾");
+      const basis = documentForm && basisButton(root);
+      if (basis) {
         if (dynamicMenu && formTarget === line) {
           if (globalGroup?.parentElement === line) dynamicMenu.before(globalGroup);
           dynamicMenu.before(basis);
@@ -395,13 +395,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
         list.classList.add("commandSection");
         formTarget.prepend(list);
       }
-      formTarget.prepend(
-        ...ops.filter((k) => !existing.has(k)).map((k) => {
-          const action = command(captions[k], null, k === ops[0]);
-          if (k === "Post") action.classList.add("commandSection");
-          return action;
-        }),
-      );
+      formTarget.prepend(...ops.filter((k) => !existing.has(k)).map((k) => {
+        const action = command(captions[k], null, k === ops[0]);
+        if (k === "Post") action.classList.add("commandSection");
+        return action;
+      }));
     }
     if (host.kind === "Table" && host.ReadOnly !== "true") {
       const list = source === "list";
@@ -409,19 +407,16 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       const standard = [];
       if (auto && host.ChangeRowSet !== "false" && !existing.has("Add") && !existing.has("Create"))
         standard.push(command(list ? "Создать" : "Добавить", documentList ? "file-plus" : null, list && !documentList));
-      if (auto && documentList && host.ChoiceMode !== "true" && !existing.has("InputOnBasis") && !existing.has("CreateBasedOn")) {
-        const basis = command("Создать на основании ▾");
+      const basis = auto && documentList && host.ChoiceMode !== "true" && basisButton(listSource);
+      if (basis) {
         if (globalGroup?.parentElement === line) globalGroup.after(basis);
         else standard.push(basis);
       }
       if (!list && host.ChangeRowOrder !== "false" && (auto || rowGroup)) {
         const moves = make("compact");
-        for (const key of ["MoveUp", "MoveDown"])
-          if (!existing.has(key)) moves.append(command(captions[key], commandIcons[key]));
-        if (moves.children.length) {
-          if (rowGroup) rowGroup.prepend(moves);
-          else standard.push(moves);
-        }
+        for (const key of ["MoveUp", "MoveDown"]) if (!existing.has(key)) moves.append(command(captions[key], commandIcons[key]));
+        if (moves.children.length && rowGroup) rowGroup.prepend(moves);
+        else if (moves.children.length) standard.push(moves);
       }
       // 自动填充的标准操作排在用户按钮之前。显式命令源保留其分组位置。
       line.prepend(...standard);
@@ -447,9 +442,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       line.append(bind(control, searchControl));
     }
     if (!line.children.length && !extra.length && !help) return null;
-    if (extra.length || auto || source || help) {
-      line.append(dropdown({ ref: host.ref && host.ref + "-more" }, extra, true));
-    }
+    if (extra.length || auto || source || help) line.append(dropdown({ ref: host.ref && host.ref + "-more" }, extra, true));
     if (help) line.append(help);
     else if (isForm && auto && !existing.has("Help")) {
       const hint = command("?");
@@ -461,12 +454,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   }
   function toolbar(x, host) {
     if (x.CommandBarLocation === "None" || !x.barRef || (!x.bar.length && !x.autofill)) return;
-    const source =
-      x === root
-        ? "Form"
-        : attributes.get(x.data)?.dataType === "ДинамическийСписок"
-          ? "list"
-          : "table";
+    const list = attributes.get(x.data)?.dataType === "ДинамическийСписок";
+    const source = x === root ? "Form" : list ? "list" : "table";
     const tools = commandLine(x.bar, source, x.autofill, x);
     if (tools) host.append(bind(tools, { ref: x.barRef }));
   }

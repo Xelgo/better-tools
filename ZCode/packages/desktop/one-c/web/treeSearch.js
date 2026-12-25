@@ -120,9 +120,13 @@ self.createTreeSearch = function createTreeSearch() {
 
   function link(nodes, parent) {
     const entries = [];
+    // Index loaded paths during the navigator's existing pass, including hidden modules.
+    const project = pathOf(parent)[0];
+    if (parent === project && project.cfg) project.byPath = new Map([[project.cfg.path, project.cfg]]);
     function visit(n, owner) {
       n.parent = owner;
       n.workspaceId = owner?.workspaceId || n.workspaceId || "main";
+      if (n.path) project.byPath?.set(n.path, n);
       if (n.kind !== "group" && !isInlineModule(n)) {
         n.searchId ??= nextId++;
         const top = owner?.type === n.kind && (owner.parent?.project || isSubgroup(owner));
@@ -131,6 +135,7 @@ self.createTreeSearch = function createTreeSearch() {
       n.children?.forEach((child) => visit(child, n));
     }
     nodes.forEach((n) => visit(n, parent));
+    if (project.byPath) tabBar.refreshSigns(project);
     // 只传新增或更新的名称和提示，避免每次输入都复制带父引用和 XML 的整棵树。
     worker.postMessage({ entries });
     if (timer === undefined && resolving !== revision && normalized(filter.value)) void submit();

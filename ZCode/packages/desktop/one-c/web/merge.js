@@ -19,6 +19,43 @@ window.createReadOnlyDiff = (host) => {
   return view;
 };
 
+// The refreshed project has new nodes, and XML positions can change during a merge.
+function rememberNavigator(ids) {
+  const roots = projects.nodes.filter(n => ids.includes(n.workspaceId));
+  const picked = treeSelection();
+  const lineage = new Set(pathOf(picked));
+  const key = n => n.kind + "#" + (n.path || n.type || n.label);
+  return async () => {
+    const request = treeRequest;
+    let target;
+    async function restore(old, node) {
+      if (!node || node.error || request !== treeRequest) return;
+      if (old === picked) target = node;
+      if (!old.open && !lineage.has(old)) return;
+      if (old.children && !node.children && branch(node)) {
+        try {
+          await bslContext.expandMetadata(node);
+        } catch (e) {
+          status(e.message, true);
+          return;
+        }
+      }
+      if (request !== treeRequest) return;
+      if (old.open) node.open = true;
+      if (old.cfg === picked && picked) target = node.cfg;
+      const children = new Map((node.children || []).map(child => [key(child), child]));
+      for (const child of old.children || []) {
+        if (child.open || lineage.has(child)) await restore(child, children.get(key(child)));
+      }
+    }
+    for (const root of roots) await restore(root, projects.nodes.find(n => n.workspaceId === root.workspaceId));
+    if (request !== treeRequest) return;
+    if (target && ids.includes(selected?.workspaceId)) selected = target;
+    paint();
+    reveal();
+  };
+}
+
 window.createMerge = ({ post, modal, field, select, note, val, progress, refreshProjects, openCommand }) => {
   const dialog = $("mergeDialog"),
     list = $("mergeRows"),
@@ -609,6 +646,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       (id) => !tabs.some((t) => t.n.workspaceId === id && (t.dirty || t.saving)),
     );
     if (!ids.length || supportEditor.dirty()) return;
+    const restoreNavigator = rememberNavigator(ids);
     const views = captureViews(tabs.filter((t) => ids.includes(t.n.workspaceId)));
     for (const id of ids) refreshing.add(id);
     try {
@@ -617,6 +655,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       for (const id of ids) refreshing.delete(id);
     }
     if (views.length) await supportEditor.restore({ views });
+    await restoreNavigator();
   }
   function captureViews(documents) {
     return documents.map((t) => ({

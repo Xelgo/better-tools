@@ -257,7 +257,10 @@ def check(page, url, data, colors, label, rich, popup_title):
 
 def check_dynamic_list(browser, root):
     source, key, catalog, number_type, command, label, override, dataset = (name() for _ in range(8))
-    data = project(root, extra=f"<Document>{source}</Document><CommonCommand>{command}</CommonCommand>")
+    target = name()
+    data = project(root, extra=f"<Document>{source}</Document><Document>{target}</Document><CommonCommand>{command}</CommonCommand>")
+    write(root, f"Documents/{target}.xml", descriptor("Document", target, properties=
+          f'<BasedOn><xr:Item xsi:type="xr:MDObjectRef">Document.{source}</xr:Item></BasedOn>'))
     write(root, f"Documents/{source}.xml", descriptor("Document", source,
           f"<Attribute><Properties><Name>{key}</Name><Synonym>{label}</Synonym>"
           f"<Type><TypeSet>cfg:DefinedType.{number_type}</TypeSet></Type></Properties></Attribute>",
