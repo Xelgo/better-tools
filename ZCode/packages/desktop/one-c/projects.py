@@ -313,6 +313,21 @@ class Workspace:
                  for p in self.state["projects"])
         return {str(root) for root in roots if root != dump.source_root and root.is_relative_to(dump.source_root)}
 
+    def check_removal(self, dump, rel):
+        folder = dump.root / rel.removesuffix(".xml")
+        if any(Path(root).is_relative_to(folder) for root in self.nested(dump)):
+            raise ValueError("Удалить объект нельзя: в его каталоге находится другой проект рабочей области. "
+                             "Сначала перенесите этот проект в другую папку.")
+
+    def check_kind(self, key):
+        """A folder can be connected as the wrong kind. Its metadata must not be changed by the rules of that kind."""
+        project = self.require(self.state["projects"], key)
+        extension = project["kind"] == "extension"
+        if project["kind"] != "external" and configuration_source(project["path"])[1] != extension:
+            kinds = ("конфигурация", "расширение")
+            raise ValueError(f'Проект "{project["label"]}" подключён как {kinds[extension]}, а в его папке '
+                             f'{kinds[not extension]}. Отключите проект и подключите его с верным видом.')
+
     def default_application(self, owner, state=None):
         state = state or self.state
         default = state["defaults"].get(owner)

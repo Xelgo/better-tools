@@ -820,6 +820,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path in ('/api/attribute-usage', '/api/object-usage'):
                 dump, body["path"], scope = workspace.resolve(body["path"])
+                if self.path == '/api/object-usage' and body.get("searchOnly") is not True:
+                    workspace.check_removal(dump, body["path"])
                 payload = attribute_removal.review(dump, body, creation.project,
                                                    object_removal.ObjectTarget if self.path == '/api/object-usage' else None)
                 self.reply(qualify(payload, scope))
@@ -895,6 +897,9 @@ class Handler(BaseHTTPRequestHandler):
                     project=scope[1:-1] if scope else 'main'
                     if self.path!='/api/preview' and workspace.busy(project):
                         raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
+                    if self.path in ('/api/create', '/api/remove-object') or (
+                            self.path == '/api/save' and body["path"].endswith(".xml")):
+                        workspace.check_kind(project)
                     if self.path == '/api/convert-xml':
                         if scope or dump.external or body['path'] != 'Configuration.xml' or not any(
                                 p["id"] == "main" and p["kind"] == "configuration" for p in workspace.state["projects"]):
@@ -907,6 +912,7 @@ class Handler(BaseHTTPRequestHandler):
                         folder = workspace.platform.version_folder(body.get("version", ""))
                         payload = standalone.validate(folder, dump.root)
                     elif self.path == '/api/remove-object':
+                        workspace.check_removal(dump, body["path"])
                         payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/create':
                         if dump.external:
