@@ -140,6 +140,23 @@ window.formSizing = (() => {
     }
     return start;
   }
+  // A title without a location of its own follows ChildItemsTitleLocation of the nearest group that sets it.
+  function inheritTitles(parent, modern, outer = "") {
+    const own = parent.ChildItemsTitleLocation || "Auto";
+    const place = own === "Auto" ? outer : own === "LeftIfPossible" ? "Left" : own;
+    for (const x of parent.children) {
+      if (x.kind === "Table") continue;
+      if ((place || modern) && x.kind.endsWith("Field")) {
+        if (place && (x.TitleLocation || "Auto") === "Auto") x.TitleLocation = place;
+        if (modern && x.TitleLocation !== "None") {
+          const check = x.kind === "CheckBoxField" && x.CheckBoxType !== "Tumbler";
+          if (["Left", "LeftIfPossible"].includes(x.TitleLocation)) x.TitleLocation = "Left";
+          else x.TitleLocation = check ? "Right" : "Top";
+        }
+      }
+      inheritTitles(x, modern, place);
+    }
+  }
   function alignFields(container, measure, sizes) {
     equalButtons(container, measure, sizes);
     if (sizes.modern) {
@@ -246,7 +263,7 @@ window.formSizing = (() => {
     const groups = [];
     const containers = new Map();
     const levels = [];
-    for (const row of pane.querySelectorAll(".horizontal:not(.equalColumns,.weightedColumns,.alignGroupRight,.columnRow)")) {
+    for (const row of pane.querySelectorAll(".horizontal:not(.equalColumns,.weightedColumns,.alignGroupRight,.columnRow,.stackGroup)")) {
       const items = [...row.children];
       const adaptive = row.classList.contains("canWrap");
       if (items.length < 2 || (!adaptive && !items.some(el => el.matches(".sizedField")))) continue;
@@ -337,19 +354,30 @@ window.formSizing = (() => {
     }
   }
   // Tables and unlimited fields take all the room, and so do the groups around them.
+  // An element with a width of its own does not, and a collapsed group needs no room for its contents.
   function markWide(pane) {
     for (const el of pane.querySelectorAll(".wideContent")) el.classList.remove("wideContent");
-    for (const wide of pane.querySelectorAll(".grid,.spreadsheet,.wideField,.growAcross,.stretchRow,.fieldsRight,.widePages")) {
+    for (const wide of pane.querySelectorAll(":is(.grid,.spreadsheet,.wideField,.growAcross,.stretchRow,.fieldsRight,.widePages):not([hidden] *)")) {
       for (let el = wide; el !== pane && !el.matches(".wideContent,.groupOverlay"); el = el.parentElement) {
-        if (el !== wide && el.style.width) break;
+        if (el.style.width && !(el === wide && el.matches(".growAcross,.stretchRow"))) break;
         el.classList.add("wideContent");
       }
     }
   }
   const boxes = ".vertical,.horizontal,.framed,.pages,.sheet,.commandbar";
+  // "300px" or "min(300px, 100%)".
+  function leastWidth(el) {
+    return parseFloat(getComputedStyle(el).minWidth.match(/[\d.]+(?=px)/)?.[0]) || 0;
+  }
+  // A wide element keeps its own smallest width and the smallest widths of the fields directly in it.
+  function leastWide(el) {
+    const { left } = el.getBoundingClientRect();
+    const inputs = [...el.querySelectorAll(":scope.sizedField>:is(.input,.inputLine),:scope>.sizedField>:is(.input,.inputLine)")];
+    return Math.max(leastWidth(el), ...inputs.map(input => input.getBoundingClientRect().left - left + leastWidth(input)));
+  }
   // The width of an element as a function of the common width of the fields in all columns of a row.
   function measureNode(el) {
-    if (el.classList.contains("wideContent")) return { wide: true };
+    if (el.classList.contains("wideContent")) return { wide: true, least: leastWide(el) };
     if (el.matches(boxes) && !el.style.width && !el.lastElementChild?.hidden) return measureGroup(el);
     const box = el.getBoundingClientRect();
     const body = el.classList.contains("field") && el.querySelector(":scope>.input,:scope>.inputLine,:scope>.options");
@@ -358,7 +386,8 @@ window.formSizing = (() => {
     const inner = body.getBoundingClientRect();
     const after = el.matches(".trailingLabel:not(.stacked)") ? el.firstElementChild.offsetWidth + taxi.titleGap : 0;
     const rest = inner.left - box.left + after + (el.classList.contains("withTip") ? taxi.tip : 0);
-    return el.classList.contains("boundedField") ? { rest, field: inner.width } : { rest: rest + inner.width, field: 0 };
+    if (!el.classList.contains("boundedField")) return { rest: rest + inner.width, field: 0 };
+    return { rest, field: inner.width, least: el.classList.contains("sizedField") ? leastWidth(body) : 0 };
   }
   // Borders, paddings and the gaps between the elements of a row.
   function frameWidth(el, count) {
@@ -371,19 +400,25 @@ window.formSizing = (() => {
     const row = el.matches(".horizontal:not(.stackGroup),.commandbar");
     let rest = frameWidth(el, row ? parts.length : 1);
     if (el.classList.contains("sideTabs")) rest += el.querySelector(":scope>.pagebar").offsetWidth;
-    return { rest, row, equal: el.classList.contains("equalColumns"), parts: parts.map(measureNode) };
+    return { el, rest, row, equal: el.classList.contains("equalColumns"), parts: parts.map(measureNode),
+      least: el.style.minWidth ? leastWidth(el) : 0,
+      adaptive: row && parts.length > 1 && el.matches(".canWrap:not(.equalColumns,.weightedColumns,.alignGroupRight)") };
   }
   function widthAt(node, level) {
-    if (node.wide) return level;
-    if (!node.parts) return node.rest + Math.min(node.field, level);
+    if (node.wide) return Math.max(level, node.least);
+    if (!node.parts) return node.rest + Math.min(node.field, Math.max(level, node.least || 0));
     let widest = 0, total = 0;
     for (const part of node.parts) {
       const size = widthAt(part, level);
       widest = Math.max(widest, size);
       total += size;
     }
-    if (!node.row) return node.rest + widest;
-    return node.rest + (node.equal ? widest * node.parts.length : total);
+    const width = !node.row ? widest : node.equal ? widest * node.parts.length : total;
+    return Math.max(node.least, node.rest + width);
+  }
+  // The rows "horizontal if possible" of a measured row, the outer ones first.
+  function adaptiveRows(node) {
+    return [...(node.adaptive ? [node] : []), ...(node.parts || []).flatMap(adaptiveRows)];
   }
   function fitColumns(pane, sizes) {
     // Every column is as wide as its content. When a row has not enough room, its fields get one common width.
@@ -406,15 +441,26 @@ window.formSizing = (() => {
     // The outer rows first: a narrower column changes the room of the rows inside it.
     for (const level of depths) {
       const tight = level.filter(({ row, items }) => {
+        if (!row.classList.contains("columnRow")) return false;
         const wide = items.filter(el => el.classList.contains("wideContent"));
-        if (wide.length) return wide.some(el => el.offsetWidth < sizes.fieldLimit);
+        if (wide.length) return wide.some(el => el.offsetWidth < sizes.fieldLimit || el.offsetWidth < leastWide(el));
         const width = items.reduce((sum, el) => sum + el.getBoundingClientRect().width, frameWidth(row, items.length));
         return width > row.getBoundingClientRect().width + 0.5;
       });
       for (const item of tight) {
         const room = item.row.getBoundingClientRect().width;
-        const node = measureGroup(item.row);
+        item.stacked = [];
         if (!room) continue;
+        const node = measureGroup(item.row);
+        // Even the narrowest fields do not fit: put the rows that allow it in a column until they do.
+        for (const part of adaptiveRows(node)) {
+          if (widthAt(node, sizes.leastField) <= room + 0.5) break;
+          part.row = false;
+          part.rest = frameWidth(part.el, 1);
+          item.stacked.push(part.el);
+          if (part === node) break;
+        }
+        if (item.stacked[0] === item.row) continue;
         let low = sizes.leastField, high = Math.max(low, room);
         while (high - low > 0.1) {
           const middle = (low + high) / 2;
@@ -423,8 +469,33 @@ window.formSizing = (() => {
         }
         item.level = low.toFixed(2) + "px";
       }
-      for (const { row, level: width } of tight) if (width) row.style.setProperty("--level", width);
+      for (const { row, stacked, level: width } of tight) {
+        for (const el of stacked) {
+          el.classList.remove("columnRow");
+          el.classList.add("stackGroup");
+        }
+        if (width) row.style.setProperty("--level", width);
+      }
     }
+  }
+  // Show all pages of a frame at once when it is visible and its width is new. The outer frames hold the inner ones.
+  function openPages(pane, frames, formWidth) {
+    const room = frames.some(frame => frame.room) && formWidth();
+    const opened = [];
+    for (const frame of [...frames].reverse()) {
+      const { el, sheets } = frame;
+      if ((frame.room && frame.room === room) || !pane.contains(el) || el.closest("[hidden]")) continue;
+      frame.least ??= el.style.minWidth;
+      el.style.minWidth = frame.least;
+      el.classList.remove("widePages");
+      el.classList.add("measuringPages");
+      for (const sheet of sheets) {
+        sheet.style.minHeight = "";
+        if (sheet.parentElement !== el) el.append(sheet);
+      }
+      opened.push(frame);
+    }
+    return opened;
   }
   function fitTables(pane) {
     // Without a column of its natural width a browser stretches all columns. Give the room to the stretching ones.
@@ -490,5 +561,5 @@ window.formSizing = (() => {
       if (hidden.length) menu.prepend(...hidden);
     }
   }
-  return { taxi, modern, compact, constrain, apply, spacing, alignFields, fitRows, alignRows, fitTables, fitCommands };
+  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignFields, fitRows, alignRows, openPages, fitTables, fitCommands };
 })();

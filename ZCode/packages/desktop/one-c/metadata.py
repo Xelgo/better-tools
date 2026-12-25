@@ -493,6 +493,7 @@ class Dump:
 
     def mark_adoption(self, entry):
         # 仅读扩展对象自身的属性头，不能把后代的 ObjectBelonging 当成父对象的标记。
+        entry["extensionOrigin"] = "unknown"
         try:
             with self.path(entry["path"]).open("rb") as stream:
                 depth = 0
@@ -503,9 +504,11 @@ class Dump:
                             return
                         continue
                     if depth == 3 and item.tag.rpartition("}")[2] == "Properties":
-                        if (item.findtext("{*}ObjectBelonging") == "Adopted"
-                                and item.findtext("{*}Name") == entry["label"]):
-                            entry["extensionOrigin"] = "borrowed"
+                        if item.findtext("{*}Name") == entry["label"]:
+                            if item.findtext("{*}ObjectBelonging") == "Adopted":
+                                entry["extensionOrigin"] = "borrowed"
+                            else:
+                                del entry["extensionOrigin"]
                         return
                     depth -= 1
         except (OSError, ValueError, ET.ParseError, LookupError):

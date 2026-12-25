@@ -125,24 +125,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     return words(key || x.name);
   }
   const visible = (x) => x.Visible !== "false";
-  // A title without a location of its own follows ChildItemsTitleLocation of the nearest group that sets it.
-  function inheritTitles(parent, outer) {
-    const own = parent.ChildItemsTitleLocation || "Auto";
-    const place = own === "Auto" ? outer : own === "LeftIfPossible" ? "Left" : own;
-    for (const x of parent.children) {
-      if (x.kind === "Table") continue;
-      if ((place || modern) && x.kind.endsWith("Field")) {
-        if (place && (x.TitleLocation || "Auto") === "Auto") x.TitleLocation = place;
-        if (modern && x.TitleLocation !== "None") {
-          const check = x.kind === "CheckBoxField" && x.CheckBoxType !== "Tumbler";
-          if (["Left", "LeftIfPossible"].includes(x.TitleLocation)) x.TitleLocation = "Left";
-          else x.TitleLocation = check ? "Right" : "Top";
-        }
-      }
-      inheritTitles(x, place);
-    }
-  }
-  inheritTitles(root, "");
+  formSizing.inheritTitles(root, modern);
   function compose(list, inMenu = false, inline = false) {
     return list
       .filter(visible)
@@ -456,24 +439,31 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const tools = commandLine(x.bar, source, x.autofill, x);
     if (tools) host.append(bind(tools, { ref: x.barRef }));
   }
-  const pendingPages = [];
+  // Pages sized by the largest of them. `room` is the width of the form at the last measurement, 0 - not measured.
+  const pageFrames = [];
+  let paperWidth = 0;
+  const formWidth = () => pane.style.minWidth ? paperWidth : (paperWidth = pane.clientWidth);
   function fitPages() {
     const overlay = pane.querySelector(".groupOverlay,details[open]");
     if (!overlay) pane.style.minWidth = "";
+    const frames = formSizing.openPages(pane, pageFrames, formWidth);
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
     formSizing.fitRows(pane, metrics);
     if (!modern) formSizing.fitTables(pane);
     formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
-    const sizes = pendingPages.splice(0).map(({ el, body, sheets }) =>
-      ({ el, body, sheets, width: el.offsetWidth, height: body.offsetHeight }));
-    for (const { el, body, sheets, width, height } of sizes) {
+    const room = frames.length && formWidth();
+    const sizes = frames.map(frame =>
+      ({ frame, body: frame.body(), width: frame.el.offsetWidth, height: frame.body().offsetHeight }));
+    for (const { frame, body, width, height } of sizes) {
+      const { el, sheets } = frame;
+      frame.room = width ? room : 0;
       // The frame has the size of the largest page, not of the open one.
       if (el.classList.contains("wideContent")) el.classList.add("widePages");
       else if (width) el.style.minWidth = "min(" + width + "px,100%)";
       el.classList.remove("measuringPages");
       for (const sheet of sheets) {
-        sheet.style.minHeight = height + "px";
+        if (width) sheet.style.minHeight = height + "px";
         if (sheet !== body) sheet.remove();
       }
     }
@@ -510,17 +500,17 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         state.pages[x.ref] = p.ref;
       }
       const select = () => {
-        if (tab.classList.contains("current")) return;
+        if (tab.classList.contains("current")) return false;
         nav.querySelector(".current")?.classList.remove("current");
         tab.classList.add("current");
         state.pages[x.ref] = p.ref;
         if (!autoSize && !sheet.hasChildNodes()) fill();
         body.replaceWith(sheet);
         body = sheet;
-        fitPages();
+        return true;
       };
       pageSelectors.set(p.ref, select);
-      tab.onclick = select;
+      tab.onclick = () => select() && fitPages();
       nav.append(tab);
     });
     if (["TabsOnLeftHorizontal", "TabsOnRightHorizontal"].includes(x.PagesRepresentation))
@@ -531,7 +521,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     if (autoSize) {
       el.classList.add("measuringPages");
       for (const sheet of sheets) if (sheet !== body) el.append(sheet);
-      pendingPages.push({ el, body, sheets });
+      pageFrames.push({ el, sheets, body: () => body, room: 0 });
     }
     return el;
   }
@@ -608,13 +598,16 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         paintTitle(toggle, x);
         toggle.className = "sectionToggle";
         toggle.textContent = x.title;
+        // Returns whether the visibility changed, then the caller fits the form once.
         result.expandSection = (open) => {
           if (content.isConnected) state.sections[x.ref] = open;
-          content.hidden = !open;
-          if (open && content.isConnected) fitPages();
           toggle.setAttribute("aria-expanded", String(open));
+          if (content.hidden !== open) return false;
+          content.hidden = !open;
+          for (const frame of pageFrames) frame.room = 0;
+          return true;
         };
-        toggle.onclick = () => result.expandSection(content.hidden);
+        toggle.onclick = () => result.expandSection(content.hidden) && fitPages();
         // В Такси редактор раскрывает все группы. В 8.5 начальное состояние задаёт форма.
         result.expandSection(state.sections[x.ref] ?? !(modern && x.Collapsed === "true"));
         label.replaceChildren(toggle);
@@ -779,15 +772,20 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   if (pane.children.length === 1) pane.append(make("caption", "В форме нет видимых элементов."));
   pane.revealControl = (ref, fromOutline) => {
     // A lazy page can itself contain tabs. Activate its ancestors outside-in.
-    let key = "";
+    let key = "", changed = false;
     for (const index of String(ref).split(".")) {
       key += (key ? "." : "") + index;
-      pageSelectors.get(key)?.();
+      if (pageSelectors.get(key)?.()) changed = true;
       const ancestor = controls.get(key);
-      if (ancestor?.showGroup && pane.contains(ancestor) && (key !== ref || fromOutline))
+      if (ancestor?.showGroup && pane.contains(ancestor) && (key !== ref || fromOutline)) {
+        // The place of the popup is counted from its title.
+        if (changed) fitPages();
+        changed = false;
         ancestor.showGroup();
-      if (key !== ref && ancestor?.expandSection) ancestor.expandSection(true);
+      }
+      if (key !== ref && ancestor?.expandSection?.(true)) changed = true;
     }
+    if (changed) fitPages();
     const match = controls.get(ref);
     dismissGroups(match);
     if (!match || !pane.contains(match)) return null;

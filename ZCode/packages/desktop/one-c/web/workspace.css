@@ -894,6 +894,7 @@ footer:has(.error) {
 .paper .horizontal.columnRow {flex-wrap:nowrap}
 .paper .horizontal.columnRow>:not(.wideContent) {flex:none!important}
 .paper .horizontal.columnRow>.wideContent {min-width:min(100%,160px)}
+.paper .horizontal.columnRow>.wideContent.sizedField {min-width:min-content}
 .paper .columnRow .vertical>:is(.caption,.options):not(.growAcross) {align-self:flex-start}
 .paper .horizontal>.fixed-size {flex:0 1 auto}
 .paper .fixed-size>.input {min-width:21px}
@@ -935,7 +936,7 @@ footer:has(.error) {
 .paper .horizontal>.pages:has(>.sheet.tabless:empty) {display:none}
 .paper .horizontal>.pages:has(>.sheet.tabless>.fixed-size:only-child) {flex:0 0 auto}
 .paper .horizontal>.rightDock {margin-left:auto}
-.paper .commandbar.rightDock {justify-content:flex-end}
+.paper .commandbar.rightDock {justify-content:safe flex-end}
 .paper .vertical>.alignGroupRight {align-self:flex-end}
 .paper .horizontal>.alignGroupRight {flex:0 1 auto;margin-left:auto}
 .paper .alignGroupRight.horizontal>.vertical:not(:only-child) {flex:0 1 auto}
@@ -1086,8 +1087,9 @@ footer:has(.error) {
 .paper .tinted .input.readonly {background:transparent}
 .paper .inputHint {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#b8bfca}
 .paper .zero {margin-left:auto;padding-right:4px;color:#333}
-.paper .alignEnd {justify-content:flex-end}
-.paper .alignCenter {justify-content:center}
+/* A row that does not fit starts at the left edge, otherwise its beginning cannot be scrolled to. */
+.paper .alignEnd {justify-content:safe flex-end}
+.paper .alignCenter {justify-content:safe center}
 .paper .tinted {padding:5px}
 /* The background ends with the content of the group. */
 .paper .tinted:not(.wideContent) {align-self:flex-start;max-width:100%}
@@ -1185,7 +1187,7 @@ footer:has(.error) {
   content:"";position:absolute;inset:-5px 0 auto;border-top:1px dashed #d6d6d6;
 }
 .paper .cells.listViewport {display:flex;flex-direction:column}
-.paper .cells.listViewport table {flex:none}
+.paper .cells.listViewport:not(.withFooter) table {flex:none}
 .paper .listNavigation {position:sticky;left:0;margin-top:auto;display:flex;justify-content:flex-end}
 .paper .listNavigation .glyph {width:24px;height:20px;color:#aaa;border-left:1px solid var(--line);border-top:1px solid var(--line)}
 .paper .listNavigation .glyph svg {width:13px;height:13px}

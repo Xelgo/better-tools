@@ -14,14 +14,17 @@ const MESSAGES = {
     "Модуль открыт в редакторе с другим текстом: есть несохранённые правки или вкладка ещё не обновилась. Модуль не проверен. Повторите вызов через несколько секунд или попросите сохранить правки.",
 };
 
-export async function findProject(api, projectName) {
+const KINDS = { configuration: "конфигурация", extension: "расширение", external: "внешний объект" };
+
+/** The main configuration wins over a project of the same name, but not when metadata is changed. */
+export async function findProject(api, projectName, change = false) {
   const { projects } = await api("workspace");
   const named = projects.filter((p) => p.label === projectName);
   const main = named.find((p) => p.id === "main" && p.kind === "configuration");
   const owner = main ?? named[0];
-  if (named.length > 1 && !main)
+  if (named.length > 1 && (change || !main))
     throw Error(
-      `Название "${projectName}" есть у нескольких проектов. Уточните у пользователя, какой нужен, и попросите переименовать его в IDE: "Настроить проект…", поле "Название".`,
+      `Название "${projectName}" есть у нескольких проектов: ${named.map((p) => `${KINDS[p.kind]} (id=${p.id})`).join(", ")}. Уточните у пользователя, какой нужен, и попросите переименовать его в IDE: "Настроить проект…", поле "Название".`,
     );
   if (!owner)
     throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
