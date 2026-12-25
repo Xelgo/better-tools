@@ -207,7 +207,7 @@ function formElements(t, groups, lineage, focus) {
       if (t.collapsed.has(fold)) t.collapsed.delete(fold);
       else t.collapsed.add(fold);
       paintOutline(t);
-    } else if (ref) selectItem(t,ref,true,false,e);
+    } else if (ref) selectItem(t,ref,true,e.detail === 2,e);
   };
   if (focus) outline.querySelector(".picked")?.scrollIntoView({block:"nearest"});
 }
@@ -353,11 +353,11 @@ function formDataRows(t, groups, focus) {
         subs.push(...formObjectFields(source, true));
       }
     }
-    const open = !!q || t.openFields.has(id);
+    const open = !!q || t.openFields.has(path);
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
     if (t.changedFormOnly && !inner && !changedFormNode(t,n)) return "";
     if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
-    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(id)+'" aria-expanded="'+open+'" title="'+(open?"Свернуть":"Развернуть")+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
+    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?"Свернуть":"Развернуть")+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
     const text = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g,"");
     const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))

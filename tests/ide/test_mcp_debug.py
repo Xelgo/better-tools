@@ -281,9 +281,13 @@ class Release(Debugger):
 
     def test_the_end_of_the_ide(self):
         self.two_stops()
+        self.session1c.client = client = Mock()
+        client.poll.return_value = None
         with patch.object(app.reader_processes, "stop_batches", side_effect=self.released) as stop:
             app.stop_processes(self.ws)
         stop.assert_called_once_with()
+        client.terminate.assert_not_called()
+        client.kill.assert_not_called()
 
     def test_the_code_does_not_go_on_after_termination(self):
         """The stopped code can be in a process of the 1C server, which outlives the client."""

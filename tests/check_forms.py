@@ -68,6 +68,14 @@ def project(root, controls="", extra="", column_count=3):
     return dict(doc=doc, form=form, main=main, attr=attr, table=table, columns=columns, command=command, path=path)
 
 
+def basis_project(root):
+    target = name()
+    data = project(root, extra=f"<Document>{target}</Document>")
+    write(root, f"Documents/{target}.xml", descriptor("Document", target, properties=
+          f'<BasedOn><xr:Item xsi:type="xr:MDObjectRef">Document.{data["doc"]}</xr:Item></BasedOn>'))
+    return data
+
+
 def open_document(page, data):
     """Open the two tabs used by the document and form scenarios."""
     from clean_dump import open_module
@@ -127,7 +135,7 @@ def inspect(page, url, data):
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         root = Path(tmp) / "src"
-        data = project(root)
+        data = basis_project(root)
         with reader(root) as url:
             browser = pw.chromium.launch(channel="msedge")
             inspect(browser.new_page(viewport={"width":1760,"height":1100}), url, data)

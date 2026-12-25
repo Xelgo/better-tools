@@ -103,8 +103,11 @@ window.formElementsDraft = (() => {
       openFields: new Set(before.openFields),
       collapsed: before.collapsed,
     };
-    if (node.kind === "Column") after.openFields.add(node.parent);
-    if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.id);
+    // The first ChildItems section shifts the XML positions of all attributes.
+    if (node.kind === "Column") after.openFields.add(doc.nodes.find(n => n.id === node.parent).name);
+    if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.name);
+    if (renameAttribute && !renameAttribute.table && after.openFields.delete(renameAttribute.name))
+      after.openFields.add(node.name);
     // Вложенные пути прежнего типа убрал сервер. Отметка самого реквизита остаётся только у сохраняемого типа.
     const saved = attributeType && node.props.find(p => p.savedFields);
     if (saved && !canSaveField(node.props.find(p => p.key === "Type").value || "Произвольный")) {

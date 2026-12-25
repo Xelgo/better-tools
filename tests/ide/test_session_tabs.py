@@ -54,8 +54,8 @@ class SessionTabs(Browser):
             expect(page.locator("#notice")).to_have_text(EMPTY)
             expect(page.locator("#tabs .tab")).to_have_count(0)
 
-    def test_twenty_modules_read_only_the_selected_one(self):
-        names = [f"Проверка{i}" for i in range(20)]
+    def test_fifty_modules_read_only_the_selected_one(self):
+        names = [f"Проверка{i}" for i in range(50)]
         write(self.root, "Configuration.xml", descriptor("Configuration", "Проверка",
               "".join(f"<CommonModule>{name}</CommonModule>" for name in names)))
         modules = [f"CommonModules/{name}/Ext/Module.bsl" for name in names]
@@ -72,6 +72,7 @@ class SessionTabs(Browser):
             paths = reads(page)
             self.reload(page)
             expect(page.locator("#tabs .tab")).to_have_text(names)
+            expect(page.locator("#tabs .CommonModule + .supportIcon.rule2")).to_have_count(len(names))
             self.assertEqual(page.evaluate("active.path"), modules[8])
             self.assertEqual(paths, [f"CommonModules/{names[8]}.xml", modules[8]])
             self.assertEqual(page.evaluate("tabs.filter(t => t.model).length"), 1)
@@ -83,7 +84,7 @@ class SessionTabs(Browser):
             # Both clicks arrive before the branch is available.
             page.locator("#tabs .tab").nth(3).evaluate("el => { el.click(); el.click(); }")
             page.wait_for_function("path => active?.ready && active.path === path", arg=modules[3])
-            expect(page.locator("#tabs .tab")).to_have_count(20)
+            expect(page.locator("#tabs .tab")).to_have_count(len(names))
 
     def test_order_pins_form_module_and_rollback(self):
         with self.session() as page:
@@ -258,6 +259,28 @@ class SessionTabs(Browser):
             self.assertEqual(page.evaluate("active.path"), COMMON)
             expect(page.locator("#tabs .tab")).to_have_count(1)
             expect(page.locator("#notice")).to_be_hidden()
+
+    def test_merge_keeps_open_branches_and_selected_field(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("""async ([catalog, document]) => {
+                const other = await resolveFileNode(catalog);
+                await expand(other);
+                other.parent.open = true;
+                const doc = await resolveFileNode(document);
+                await expand(doc);
+                locate(walkTree(doc.children, n => n.label === "Количество"));
+            }""", [CATALOG_PATH, f"Documents/{DOCUMENT}.xml"])
+            picked = page.locator("#tree .row.selected .label")
+            expect(picked).to_have_text("Количество")
+            page.evaluate("""() => {
+                window.previousRoot = projects.nodes[0];
+                projects.progress({state:"idle", message:"", process:{started:1, mergedProjects:["main"]}});
+            }""")
+            page.wait_for_function("projects.nodes[0] !== previousRoot && active?.ready")
+            expect(picked).to_have_text("Количество")
+            self.assertTrue(page.evaluate("path => rows.some(r => r.n.path === path && r.open)", CATALOG_PATH))
+            self.assertEqual(page.evaluate("active.path"), COMMON)
 
     def test_merge_restores_unread_module_after_switch_to_another_project(self):
         other = self.folder / "other"
