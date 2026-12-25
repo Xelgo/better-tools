@@ -1,3 +1,24 @@
+const knownPictures = {
+  MoveUp: "arrow-up",
+  MoveDown: "arrow-down",
+  Write: "save",
+  Post: "file-check",
+  Refresh: "refresh-cw",
+  DataHistory: "data-history",
+  ShowInList: "show-in-list",
+  Print: "printer",
+  OpenFile: "folder-open",
+  InputFieldCalendar: "calendar-days",
+  InputFieldSelect: "ellipsis",
+  SendMessage: "send",
+  ChooseValue: "list-check",
+  CreateFolder: "folder-plus",
+  SaveFile: "save",
+  ReportSettings: "settings",
+  InputOnBasis: "files",
+  Report: "file-chart-column",
+};
+
 window.renderForm = function renderForm(root, n, state = {}, fields = [], look = "taxi") {
   const modern = look === "light" || look === "dark";
   const metrics = !modern ? formSizing.taxi : root.ScaleVariant === "Compact" ? formSizing.compact : formSizing.modern;
@@ -162,26 +183,6 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     "data-history": '<path d="M2 12l1-4 7-7 3 3-7 7Z" fill="#339969" stroke="#236247"/><path d="M2 12l1-4 3 3Z" fill="#ffdc9e"/><circle cx="11.5" cy="11.5" r="3.7" fill="white" stroke="#4c6682"/><path d="M11.5 9v2.5h2" stroke="#4c6682" fill="none"/>',
     save: '<path fill="#76a3d5" stroke="#456d96" d="M1.5 1.5H13L14.5 3v11.5h-13Z"/><path fill="white" d="M4 2h8v5H4zM3 9h10v5H3z"/><path stroke="#a6c1dc" d="M5 3.5h6M5 5.5h6"/><path fill="#536778" d="M9 10h2v4H9z"/>',
     "file-check": '<path fill="#fff" stroke="#8496a4" d="M1.5.5h8l3 3v11h-11Z"/><path stroke="#91b4d1" d="M3 4.5h4M3 6.5h5M3 8.5h4M3 10.5h6"/><path fill="#35c580" stroke="#159857" d="M6 1h4l2 3 2-1-1 5-5-1 2-1Z"/><path fill="#ffd664" stroke="#aa8a42" d="M8.5 11.5h6v3h-6z"/>',
-  };
-  const knownPictures = {
-    MoveUp: "arrow-up",
-    MoveDown: "arrow-down",
-    Write: "save",
-    Post: "file-check",
-    Refresh: "refresh-cw",
-    DataHistory: "data-history",
-    ShowInList: "show-in-list",
-    Print: "printer",
-    OpenFile: "folder-open",
-    InputFieldCalendar: "calendar-days",
-    InputFieldSelect: "ellipsis",
-    SendMessage: "send",
-    ChooseValue: "list-check",
-    CreateFolder: "folder-plus",
-    SaveFile: "save",
-    ReportSettings: "settings",
-    InputOnBasis: "files",
-    Report: "file-chart-column",
   };
   // 自定义命令可能与标准命令同名，只有平台命令使用内置图标。
   const standardCommand = (x) => x.CommandName?.includes(".StandardCommand.");

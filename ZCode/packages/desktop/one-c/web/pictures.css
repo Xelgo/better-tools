@@ -74,3 +74,18 @@
   .picturePage .property label {overflow-wrap: anywhere}
   #pictureTransparent, #pictureVariants {margin-top: 2px}
 }
+.property[data-key="Picture"]:has(.pictureRef) {grid-template-columns: minmax(0, 1fr) clamp(54%, 245px, 76%)}
+.pictureRef {gap: 3px}
+.pictureRef input {text-overflow: ellipsis}
+.pictureRef input:enabled {cursor: pointer}
+.pictureRef input:placeholder-shown ~ button:last-child {display: none}
+.picturePicker header {display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px}
+.picturePicker .subSearchBar {margin-bottom: 10px}
+.pictureOptions {height: min(390px, 60vh); overflow: auto; scrollbar-width: thin; font-size: var(--control)}
+.pictureOptions button {
+  width: 100%; padding: 6px 8px; gap: 8px; text-align: left; justify-content: flex-start;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.pictureOptions button[aria-pressed=true] {color: var(--accent); background: var(--active)}
+.pictureOptions small {color: var(--muted); margin-left: auto; text-align: right}
+.pictureOptions img {object-fit: contain; flex: none}
