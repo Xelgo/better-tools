@@ -44,7 +44,7 @@
   --row-gap:16px;
   --column-gap:16px;
   --cell-padding:10px;
-  --select-width:44px;
+  --select-width:40px;
   --select-size:20px;
   --family:Roboto,Arial,sans-serif;
   --text-font:16px/24px var(--family);
@@ -86,7 +86,7 @@
   --row-gap:12px;
   --column-gap:12px;
   --cell-padding:9px;
-  --select-width:33px;
+  --select-width:32px;
   --select-size:16px;
   --text-font:13px/20px var(--family);
   --small-font:12px/15px var(--family);
@@ -244,6 +244,7 @@
 .modern .cells :is(th,thead td,tfoot td),.modern .cells th[scope=colgroup] {
   background:var(--bg);color:var(--fg);font-weight:500;border:0;
 }
+.modern .cells .rowMark+th {padding-left:calc(var(--cell-padding) + 4px)}
 .modern .cells thead th {vertical-align:middle;padding-top:4px}
 .modern .cells th:not(:last-child),.modern .cells tfoot td:not(:last-child) {border-right:none}
 .modern .cells thead td {height:var(--table-header-height)}

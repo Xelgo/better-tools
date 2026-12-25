@@ -489,7 +489,9 @@ class Taxi(unittest.TestCase):
         xml = b"""<Form><ChildItems><Table name="Rows"><ChildItems>
           <InputField name="Qty"><DataPath>Rows.Qty</DataPath></InputField>
           <InputField name="Date"><DataPath>Rows.Date</DataPath></InputField>
+          <InputField name="Name"><DataPath>Rows.Name</DataPath><AutoWidthInTable>ByData</AutoWidthInTable></InputField>
         </ChildItems></Table></ChildItems><Attributes><Attribute name="Rows"><Columns>
+          <Column name="Name"><Type><Type>xs:string</Type><StringQualifiers><Length>9</Length></StringQualifiers></Type></Column>
           <Column name="Qty"><Type><Type>xs:decimal</Type><NumberQualifiers><Digits>10</Digits>
           <FractionDigits>2</FractionDigits></NumberQualifiers></Type></Column>
           <Column name="Date"><Type><Type>xs:dateTime</Type><DateQualifiers>
@@ -497,7 +499,9 @@ class Taxi(unittest.TestCase):
         </Columns></Attribute></Attributes></Form>"""
         with TemporaryDirectory() as root:
             layout = Dump(Path(root)).form("Form.xml", xml)
-        self.assertEqual(layout["columnTypes"], {"Rows.Qty": {"digits": 10}, "Rows.Date": {"dataType": "Дата"}})
+        self.assertEqual(layout["columnTypes"], {
+            "Rows.Qty": {"digits": 10}, "Rows.Date": {"dataType": "Дата"}, "Rows.Name": {"length": 9}})
+        self.assertEqual(layout["children"][0]["children"][2]["AutoWidthInTable"], "ByData")
 
     def test_preview(self):
         errors = []
@@ -589,8 +593,22 @@ class Taxi(unittest.TestCase):
                                          field("В", Width="20"))], room=1767)
             widths = [box["width"] for box in boxes("th")]
             self.assertEqual(widths[1], 97)
-            self.assertLessEqual(abs(widths[0] - widths[2]), 1)
-            self.assertGreater(widths[0], 800)
+            self.assertAlmostEqual(widths[0], widths[2] * 237 / 217, delta=1)
+            self.assertAlmostEqual(sum(widths), 1765, delta=1)
+            # "КолонкиПоТипу". Compare each width independently, without adding up font errors.
+            types = {"А": "s5", "Б": "s20", "В": "s50", "Г": 5, "Д": 15, "Е": "date"}
+            grid = table("Строки", *(field(key) for key in types), item("CheckBoxField", "Ж"))
+            for look, expected in (("taxi", [88, 424, 812, 89, 189, 129, 34]), ("light", [120, 240, 240, 108, 130, 160, 60])):
+                show(page, "КолонкиПоТипу", [grid], types, 1767 if look == "taxi" else 1704, look)
+                widths = [box["width"] for box in boxes("th")]
+                if look == "light":
+                    widths[0] += boxes(".rowMark")[0]["width"]
+                for actual, target in zip(widths, expected, strict=True):
+                    self.assertAlmostEqual(actual, target, delta=1)
+            grid = table("Строки", *(field(str(i), Width="17") for i in range(9)))
+            show(page, "КолонкиМного", [grid], room=867)
+            self.assertAlmostEqual(boxes("th")[1]["width"], 187 * .75, delta=1)
+            self.assertTrue(page.locator(".cells").evaluate("e => e.scrollWidth > e.clientWidth"))
             browser.close()
         # Up to 1 px comes from the rounding of the letters here and as much from the measured pictures.
         self.assertLessEqual(max(errors), 2)

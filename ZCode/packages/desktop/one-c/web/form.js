@@ -449,7 +449,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const frames = formSizing.openPages(pane, pageFrames, formWidth);
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
     formSizing.fitRows(pane, metrics);
-    if (!modern) formSizing.fitTables(pane);
+    formSizing.fitTables(pane);
     formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
     const room = frames.length && formWidth();
@@ -526,10 +526,12 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     return el;
   }
 
+  const measure = document.createElement("canvas").getContext("2d");
+  measure.font = metrics.font;
   const { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle } = window.formPreviewFields({
     root, main, attributes, documentForm, catalogForm, controls, sizes: metrics,
     make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
-    textWidth: text => Math.ceil(measure.measureText(text).width),
+    measure,
   });
   function hasTip(x) {
     return x.ToolTipRepresentation === "Button" && (x.hasExtendedTooltip || x.ToolTip?.trim());
@@ -743,8 +745,6 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     formSizing.apply(el, x, metrics);
     return bind(el, x);
   }
-  const measure = document.createElement("canvas").getContext("2d");
-  measure.font = metrics.font;
   const alignFields = container => formSizing.alignFields(container, measure, metrics);
   const pane = make(modern ? "paper modern" : "paper");
   if (modern) pane.dataset.look = look;

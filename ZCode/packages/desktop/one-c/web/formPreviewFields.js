@@ -37,7 +37,7 @@ function renderFormattedTitle(caption, text, cssColor) {
 // Preview controls share the current form's bindings, metadata and selection map.
 window.formPreviewFields = function formPreviewFields({
   root, main, attributes, documentForm, catalogForm, controls, sizes,
-  make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox, textWidth,
+  make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox, measure,
 }) {
   const { modern } = sizes;
   function sizeTable(x, el, box, mainList, head) {
@@ -104,18 +104,54 @@ window.formPreviewFields = function formPreviewFields({
     const switches = new Set();
     const showColumn = (c) => visible(c) && !c.kind.endsWith("Addition") &&
       !(dynamic && (c.userHidden || (c.kind.endsWith("Field") && !c.data)));
-    const cellWidth = (c, heading = "") => {
+    const columnsBox = document.createElement("colgroup");
+    tbl.prepend(columnsBox);
+    const mark = sizes.compact ? 32 : 40;
+    const split = !modern || kids.some(c => c.AutoWidthInTable === "None");
+    const font = measure.font;
+    if (modern) measure.font = (sizes.compact ? "500 12px" : "500 15px") + " Roboto, Arial, sans-serif";
+    function column(width, stretch, check) {
+      const col = document.createElement("col");
+      col.style.width = width + "px";
+      if (split) {
+        col.dataset.size = width;
+        if (stretch) col.dataset.stretch = "";
+        if (check) col.dataset.check = "";
+      }
+      columnsBox.append(col);
+    }
+    if (modern) column(mark);
+    function cellWidth(c, heading = "") {
       const attr = attributes.get(c.data);
       const date = attr?.dataType === "Дата";
       const digits = Number(attr?.digits);
-      const precision = Number(root.columnWidths?.[c.data]);
-      const units = n => formSizing.constrain(n, c.MinWidth, c.MaxWidth) * sizes.unit;
-      if (Number(c.Width)) return units(c.Width) + sizes.columnPadding;
-      if (date || digits) return units(date ? 9 : digits) + sizes.typedPadding;
-      if (c.kind === "CheckBoxField" && heading) return textWidth(heading) + sizes.checkPadding;
-      const caption = section && precision && x.Header !== "false" ? textWidth(heading) / sizes.unit : 0;
-      return units(Math.max(precision || 0, caption) || 12) + sizes.columnPadding;
-    };
+      const length = Number(attr?.length);
+      const check = c.kind === "CheckBoxField";
+      const title = x.Header !== "false" && heading ? Math.ceil(measure.measureText(heading).width) : 0;
+      if (modern) {
+        const floor = sizes.compact ? 65 : 80;
+        const byData = c.AutoWidthInTable === "ByData";
+        const skipType = byData || x.Header === "false" || Number(x.HeaderHeight) > 1 || c.FooterText;
+        let width = floor;
+        if (!skipType) {
+          if (date) width = sizes.compact ? 130 : 160;
+          else if (check) width = sizes.compact ? 49 : 60;
+          else if (digits) width = Math.min(digits + 3, 10) * sizes.unit + sizes.columnPadding;
+          else width = Math.max(floor, Math.min(length || 20, 20) * sizes.unit + sizes.columnPadding);
+        }
+        return { width: byData ? width : Math.max(width, title + (sizes.compact ? 19 : 24)), stretch: split };
+      }
+      const max = c.AutoMaxWidth === "false" && Number(c.MaxWidth);
+      const units = Number(c.Width);
+      let width;
+      if (units) width = Math.min(units, max || Infinity) * sizes.unit + sizes.columnPadding;
+      else if (date || digits) width = (date ? 9 : digits) * sizes.unit + sizes.typedPadding;
+      else if (check) width = 34;
+      else width = Math.min(length || 40, max || 40) * sizes.unit + 18;
+      const stretch = !date && !digits && !check && !(length > 0 && length <= 10) &&
+        c.HorizontalStretch !== "false" && (!dynamic || c.HorizontalStretch === "true");
+      return { width: Math.max(width, title + sizes.columnPadding), stretch };
+    }
     function columns(list, level) {
       const row = head.rows[level] || head.insertRow();
       const start = leaves.length;
@@ -131,9 +167,7 @@ window.formPreviewFields = function formPreviewFields({
         paintTitle(cell, c);
         cell.textContent = blank || c.TitleLocation === "None" ? "" : title(c);
         if (blank && !attributes.has(c.data) && !Number(c.Width)) {
-          cell.style.minWidth = "0";
-          cell.style.width = sizes.columnPadding + "px";
-          cell.dataset.size = sizes.columnPadding;
+          column(sizes.columnPadding);
           cell.scope = "col";
           row.append(cell);
           leaves.push(cell);
@@ -160,31 +194,18 @@ window.formPreviewFields = function formPreviewFields({
             cell.remove();
             continue;
           }
-          // 行图标和状态标记占用首个可见列的空间，不属于字段本身的字符宽度。
-          const gutter = !leaves.length && x.RowPictureDataPath ? 50 : 0;
-          const size = (c.kind !== "ColumnGroup" || Number(c.Width) > 0
-            ? cellWidth(c, cell.textContent)
-            : members.reduce((sum, v) => sum + cellWidth(v), 0)) + gutter;
-          const flexible = !modern && (c.HorizontalStretch === "true" ||
-            (!dynamic && Number(c.Width) > 0 && c.HorizontalStretch !== "false" &&
-              !["Left", "Right"].includes(c.FixingInTable) && c.kind !== "LabelField"));
-          if (!flexible) {
-            cell.style.minWidth = size + "px";
-            const attr = attributes.get(c.data);
-            if (!Number(c.Width) && ((section && root.columnWidths?.[c.data]) || attr?.digits ||
-                attr?.dataType === "Дата" || c.kind === "CheckBoxField"))
-              cell.style.width = size + "px";
+          const group = c.kind === "ColumnGroup";
+          const spec = cellWidth(c, cell.textContent);
+          if (group) {
+            if (!Number(c.Width) || modern)
+              spec.width = members.reduce((sum, v) => sum + cellWidth(v).width, 0);
+            spec.stretch = members.some(v => cellWidth(v).stretch);
+            for (const v of members) controls.set(v.ref, cell);
           }
-          else if (Number(c.MinWidth) > 0) cell.style.minWidth = Number(c.MinWidth) * sizes.unit + sizes.columnPadding + gutter + "px";
-          if (Number(c.Width) > 0 || c.kind === "ColumnGroup") cell.style.width = size + "px";
-          if (Number(c.MaxWidth) > 0) cell.style.maxWidth = Number(c.MaxWidth) * sizes.unit + sizes.columnPadding + gutter + "px";
-          if (cell.style.width) cell.dataset.size = size;
-          if (flexible) cell.dataset.stretch = "";
-          if (c.kind === "ColumnGroup") for (const v of c.children) controls.set(v.ref, cell);
-          if (modern) {
-            cell.style.width = size + "px";
-            if (c.kind === "CheckBoxField") switches.add(cell);
-          }
+          const gutter = !leaves.length && !modern ? (x.RowPictureDataPath ? 50 : 20) : 0;
+          const check = c.kind === "CheckBoxField";
+          column(spec.width + gutter, spec.stretch, check);
+          if (modern && check) switches.add(cell);
           cell.scope = "col";
           leaves.push(cell);
           footers.push(members.map(v => v.FooterText).filter(Boolean).join(" "));
@@ -193,6 +214,14 @@ window.formPreviewFields = function formPreviewFields({
       return leaves.length - start;
     }
     columns(kids, 0);
+    measure.font = font;
+    if (leaves.length) {
+      tbl.style.tableLayout = "fixed";
+      if (!split) {
+        columnsBox.append(document.createElement("col"));
+        tbl.style.minWidth = [...columnsBox.children].reduce((sum, col) => sum + parseFloat(col.style.width), 0) + "px";
+      } else tbl.classList.add("fitColumns");
+    } else columnsBox.remove();
     if (!leaves.length) head.rows[0].insertCell().textContent = title(x);
     for (const cell of leaves) cell.rowSpan = head.rows.length - cell.parentElement.rowIndex;
     if (x.Header === "false") head.hidden = true;
@@ -211,20 +240,22 @@ window.formPreviewFields = function formPreviewFields({
         if (switches.has(cell)) value.append(make("switcher"));
       }
       // Свободное место справа не меняет ширину колонок.
-      head.rows[0].insertCell().rowSpan = head.rows.length;
-      empty.parentElement.insertCell();
+      if (!split) {
+        head.rows[0].insertCell().rowSpan = head.rows.length;
+        empty.parentElement.insertCell();
+      }
       if (head.rows.length > 1) box.classList.add("groupedColumns");
     }
     if (x.Footer === "true" && leaves.length) {
       // The empty row takes the height that is left, so the footer stays at the bottom of the table.
       box.classList.add("withFooter");
       const filler = body.insertRow().insertCell();
-      filler.colSpan = leaves.length + (modern ? 2 : 0);
+      filler.colSpan = leaves.length + (modern ? (split ? 1 : 2) : 0);
       const row = tbl.createTFoot().insertRow();
       for (const text of footers) row.insertCell().textContent = text || "";
       if (modern) {
         row.cells[0].colSpan = 2;
-        row.insertCell();
+        if (!split) row.insertCell();
       }
     }
     sizeTable(x, el, box, mainList, head);

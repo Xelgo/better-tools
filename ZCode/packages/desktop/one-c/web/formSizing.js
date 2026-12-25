@@ -6,7 +6,7 @@ window.formSizing = (() => {
     multilineRow: 30, multilineOffset: -5,
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
     tableFrame: 5, formRow: 31, formOffset: -3,
-    columnPadding: 17, typedPadding: 39, checkPadding: 16,
+    columnPadding: 17, typedPadding: 39,
     buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 5, titleLimit: 300, leastField: 40, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
   };
   const modern = {
@@ -21,7 +21,7 @@ window.formSizing = (() => {
   const compact = {
     ...modern, compact: true, font: '13px Roboto, Arial, sans-serif', field: 32,
     unit: 9, horizontalGap: 12, verticalGap: 12, buttonPadding: 16,
-    fieldPadding: 27, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 18,
+    fieldPadding: 27, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 16,
   };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
@@ -503,17 +503,27 @@ window.formSizing = (() => {
     return opened;
   }
   function fitTables(pane) {
-    // Without a column of its natural width a browser stretches all columns. Give the room to the stretching ones.
-    const tables = [];
-    for (const table of pane.querySelectorAll(".cells>table:has(th[data-stretch])")) {
-      const cells = [...table.querySelectorAll("thead th:not([scope=colgroup])")];
-      const wide = cells.filter(cell => "stretch" in cell.dataset);
-      if (wide.length < cells.length && cells.every(cell => cell.dataset.size)) tables.push({ cells, wide, width: table.offsetWidth });
-    }
-    const total = cells => cells.reduce((sum, cell) => sum + Number(cell.dataset.size), 0);
-    for (const { cells, wide, width } of tables) {
-      const ratio = 1 + Math.max(0, width - total(cells)) / total(wide);
-      for (const cell of wide) cell.style.width = cell.dataset.size * ratio + "px";
+    const tables = [...pane.querySelectorAll(".cells>table.fitColumns")].map(table => ({
+      table, room: table.parentElement.clientWidth - (table.parentElement.classList.contains("rowViewport") ? 13 : 0),
+    }));
+    for (const { table, room } of tables) {
+      if (!room) continue;
+      const columns = [...table.firstElementChild.children];
+      let fixed = 0, flexible = 0, last;
+      for (const col of columns) {
+        if ("stretch" in col.dataset) flexible += Number(col.dataset.size);
+        else fixed += Number(col.dataset.size);
+        if (!("check" in col.dataset)) last = col;
+      }
+      const ratio = flexible ? Math.max(0.75, (room - fixed) / flexible) : 1;
+      let total = 0;
+      for (const col of columns) {
+        const width = Number(col.dataset.size) * ("stretch" in col.dataset ? ratio : 1);
+        const extra = !flexible && col === last ? Math.max(0, room - fixed) : 0;
+        col.style.width = width + extra + "px";
+        total += width + extra;
+      }
+      table.style.width = total + "px";
     }
   }
   function fitCommands(pane, helpCaption, borrowed = false) {
