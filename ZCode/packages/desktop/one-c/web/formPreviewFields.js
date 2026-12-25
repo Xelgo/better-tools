@@ -82,7 +82,9 @@ window.formPreviewFields = function formPreviewFields({
     const showSearch = x.SearchStringAddition?.Visible !== "false";
     if (showSearch && x.SearchStringLocation === "Top") el.append(bind(searchBox(), x.SearchStringAddition || {}));
     let status;
-    if (x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
+    // Do not insert an extra row of sample filters when the table has no status control.
+    const showStatus = dynamic || x.ViewStatusAddition || ["Top", "Bottom"].includes(x.ViewStatusLocation);
+    if (showStatus && x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
       status = bind(make("viewStatus"), x.ViewStatusAddition || {});
       for (const i of [1, 2])
         status.append(make("filterTag", "Поле" + i + ": Значение" + i));

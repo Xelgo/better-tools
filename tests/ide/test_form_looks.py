@@ -199,8 +199,14 @@ def check_styles(page, name):
     elif name == "Надписи":
         assert css(".caption", "color") == "rgb(51, 51, 51)"
     elif name == "Флажки":
+        assert css(".check", "color", "::before") == "rgb(0, 150, 70)"
+        assert "✓" in css(".check", "content", "::before")
         assert css(".switcher", "width", "::before") == "34px"
         assert css(".switcher", "height", "::before") == "20px"
+    elif name == "Переключатели":
+        assert "rgb(0, 150, 70)" in css(".radio", "backgroundImage", "::before")
+        assert css(".radio + .radio", "backgroundImage", "::before") == "none"
+        assert css(".options", "rowGap") == "9px"
     elif name == "Кнопки":
         assert css(".primary", "fontSize") == "13px"
         assert css(".primary", "borderColor") == "rgb(170, 150, 0)"
@@ -213,7 +219,10 @@ def check_styles(page, name):
         assert css(".sectionToggle", "content", "::before") == "none"
     elif name == "СтраницыСверху":
         assert css(".sheet", "borderColor") == "rgb(179, 179, 179)"
+    elif name == "ГруппыКолонок":
+        assert css("th", "textAlign") == "left"
     elif name == "ШиринаКолонок":
+        assert css("th", "verticalAlign") == "top"
         assert css("th", "borderRightColor") == "rgb(204, 204, 204)"
         assert css("th", "backgroundColor") == "rgb(242, 242, 242)"
 

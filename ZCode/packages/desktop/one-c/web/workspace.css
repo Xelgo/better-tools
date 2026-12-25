@@ -1016,6 +1016,11 @@ footer:has(.error) {
   color:var(--accent);
   flex:none;
 }
+.paper .check:not(.switcher):before {
+  content:"✓";
+  font:bold 15px/13px sans-serif;
+  text-align:center;
+}
 .paper .switcher {min-height:21px}
 .paper .switcher:before {
   border-radius:12px;
@@ -1023,13 +1028,10 @@ footer:has(.error) {
   height:var(--switch-height);
   background:radial-gradient(circle at 9px 50%, white 7px, var(--line) 8px);
 }
-.paper .options {display:grid;gap:0 var(--column-gap)}
+.paper .options {display:grid;gap:var(--row-gap) var(--column-gap)}
 .paper .radio {display:flex;align-items:center;min-height:17px}
-.paper .radio:before {border-radius:50%;background:radial-gradient(var(--accent) 3px,white 4px)}
-.paper .switcher:before {border-radius:12px;width:31px;height:14px;background:radial-gradient(circle at 7px 50%, white 6px, #aaa 7px)}
-.paper .options {display:grid;gap:6px}
-.paper .radio {display:flex;align-items:center;gap:6px}
-.paper .radio:before {border-radius:50%;background:radial-gradient(#009653 2px,white 3px)}
+.paper .radio:before {border-radius:50%}
+.paper .radio:nth-child(1 of .radio):before {background:radial-gradient(var(--accent) 3px,white 4px)}
 .paper .tumbler {display:flex;gap:0}
 .paper .tumbler .radio {border:1px solid var(--line);padding:3px 8px}
 .paper .tumbler .radio:before {display:none}
@@ -1131,7 +1133,8 @@ footer:has(.error) {
   overflow:hidden;
   text-overflow:ellipsis;
 }
-.paper .cells th[scope="colgroup"] {background:var(--header-fill)}
+.paper .cells th[scope="colgroup"] {background:var(--header-fill);text-align:left}
+.paper .cells thead th {vertical-align:top;padding-top:7px}
 .paper .cells th:not(:last-child),.paper .cells tfoot td:not(:last-child) {border-right:1px solid var(--header-line)}
 .paper .cells tfoot td {height:var(--table-footer-height)}
 .paper .cells tbody td {height:var(--table-row-height);background:white;border:none;border-bottom:1px solid var(--row-line)}
