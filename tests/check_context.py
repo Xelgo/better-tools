@@ -129,6 +129,8 @@ def check(page,url,root):
     page.on('pageerror', lambda exc: errors.append(exc.stack))
     page.route('**/api/save',lambda route:route.abort())
     page.goto(url)
+    from clean_dump import open_module
+    open_module(page)
     page.wait_for_selector('.view-line')
     page.fill('#filter','Валюты')
     tree=page.locator('#tree')

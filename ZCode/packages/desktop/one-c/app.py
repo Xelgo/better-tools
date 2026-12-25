@@ -151,6 +151,61 @@ def write_pins(workspace, records):
     return {"count": len(pins)}
 
 
+def session_tab(entry):
+    tab = pin_record(entry)
+    for key in ("title", "kind"):
+        if not isinstance(entry.get(key), str) or not entry[key]:
+            raise ValueError("Неверная запись вкладки")
+        tab[key] = entry[key]
+    if entry.get("pinned") is True:
+        tab["pinned"] = True
+    if "module" in entry:
+        tab["module"] = pin_record(dict(path=entry["module"], mode="bsl"))["path"]
+    return tab
+
+
+def read_session(workspace):
+    try:
+        data = json.loads(checked(workspace.file.with_name("session.json")).read_text("utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("tabs"), list) or type(data.get("active")) is not int:
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        return {"pins": read_pins(workspace)}
+    tabs = []
+    for entry in data["tabs"][:MAX_PINS]:
+        # Preserve distances from the selection even when several neighbours disappeared.
+        tabs.append(None)
+        try:
+            tab = session_tab(entry)
+        except ValueError:
+            continue
+        paths = [tab["path"]]
+        if tab["mode"] == "form":
+            paths.append(tab["path"][:-4] + "/Ext/Form.xml")
+        if "module" in tab:
+            paths.append(tab["module"])
+        if all(valid_pin(path, workspace) for path in paths):
+            tabs[-1] = tab
+    return {"tabs": tabs, "active": data["active"]}
+
+
+def write_session(workspace, body):
+    records, active, stamp = body.get("tabs"), body.get("active"), body.get("stamp")
+    if (not isinstance(records, list) or len(records) > MAX_PINS
+            or type(active) is not int or type(stamp) is not int):
+        raise ValueError("Недопустимый список вкладок")
+    # A final keepalive request can overtake an earlier save under the writer lock.
+    if stamp < getattr(workspace, "tab_stamp", 0):
+        return {"saved": False}
+    tabs = list(map(session_tab, records))
+    pins = [pin_record(t) for t in tabs if t.get("pinned")]
+    if pins != read_pins(workspace):
+        write_pins(workspace, pins)
+    write_json(workspace.file.with_name("session.json"), dict(tabs=tabs, active=active))
+    workspace.tab_stamp = stamp
+    return {"saved": True}
+
+
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
@@ -598,6 +653,8 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.compare_progress or {}
         if path=='/api/progress':
             return workspace.progress()
+        if path=='/api/session':
+            return read_session(workspace)
         if path=='/api/pins':
             return read_pins(workspace)
         if path=='/api/breakpoints':
@@ -669,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/breakpoints','/api/ide-settings','/api/theme','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -805,6 +862,8 @@ class Handler(BaseHTTPRequestHandler):
                         payload[address] = metadata_stamp(dump, rel)
                 elif self.path == '/api/workspace':
                     payload=workspace.change(body)
+                elif self.path == '/api/session':
+                    payload=write_session(workspace, body)
                 elif self.path == '/api/pins':
                     payload=write_pins(workspace,body.get('pins'))
                 elif self.path == '/api/breakpoints':

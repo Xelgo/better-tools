@@ -39,8 +39,7 @@ def test(root):
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(proc.stdout.readline().strip())
             def open_sheet(path=template):
-                # Let the startup tab finish opening before selecting the template.
-                page.wait_for_function('typeof configuration!=="undefined" && !!configuration && active?.ready')
+                page.wait_for_selector("#tree .row")
                 page.evaluate('async p=>{await choose(await resolveFileNode(p))}',path+'.xml')
                 page.wait_for_selector('#sheet .mxCell',timeout=4000)
                 assert page.evaluate('active.path')==path+'/Ext/Template.xml'

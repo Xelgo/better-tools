@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 from check_forms import descriptor, expect, sync_playwright, write
-from clean_dump import CATALOG, DOCUMENT, FORM, dump, open_module
+from clean_dump import CATALOG, DOCUMENT, FORM, dump, open_module, wait_for_ide
 
 COMMON = "CommonModules/ОбщегоНазначения/Ext/Module.bsl"
 MANAGER = f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl"
@@ -45,7 +45,7 @@ class Browser(unittest.TestCase):
         page.set_default_timeout(20000)
         try:
             page.goto(reader.stdout.readline().strip())
-            page.wait_for_function("() => typeof active === 'object' && active?.ready")
+            wait_for_ide(page)
             yield page
             self.assertEqual(errors, [])
         finally:
@@ -60,7 +60,13 @@ class Browser(unittest.TestCase):
             return page.request.get(url).json()
         return page.request.post(url, data=body, headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"})
 
+    def form_tab(self, page):
+        page.evaluate("""async path => {
+            await show(await resolveFileNode(path), "form", true);
+        }""", f"Documents/{DOCUMENT}/Forms/{FORM}.xml")
+
     def open_form(self, page):
+        self.form_tab(page)
         page.locator("#tabs .tab").filter(has_text=FORM).first.click()
         page.wait_for_function("active?.mode === 'form' && active.ready")
         expect(page.locator("#inspector")).to_be_hidden()
@@ -310,10 +316,12 @@ class CommonModuleTree(Tree):
         with self.session() as page:
             open_module(page, COMMON)
             tab = page.locator("#tabs .tab").filter(has_text="ОбщегоНазначения")
-            with page.expect_response(lambda r: r.url.endswith("/api/pins") and r.request.method == "POST"):
+            with page.expect_response(lambda r: r.url.endswith("/api/session") and
+                                      any(t.get("pinned") for t in r.request.post_data_json["tabs"])):
                 tab.get_by_role("button", name="Закрепить").click()
         with self.session() as page:
             self.assertEqual(page.evaluate("active.path"), COMMON)
+            expect(page.locator("#tabs .tab.pinned")).to_have_count(1)
             page.click("#locate")
             self.leaf(page, "ОбщегоНазначения")
 

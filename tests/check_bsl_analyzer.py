@@ -91,7 +91,8 @@ def run(browser, base, reopen, missing=False):
         page.goto(proc.stdout.readline().strip())
         if reopen:
             expect(page.locator(".projectRow")).to_have_count(2)
-            page.evaluate("async path => { await show(await resolveFileNode(path), 'bsl'); }", module)
+        from clean_dump import open_module
+        open_module(page, module)
         page.wait_for_selector("#editor .view-line")
         page.evaluate("s=>editor.setValue(s)", draft)
         if missing:
