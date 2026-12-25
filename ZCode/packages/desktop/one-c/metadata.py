@@ -551,12 +551,12 @@ class Dump:
                     version=props.findtext('Version'),vendor=props.findtext('Vendor'),count=count,
                     children=children,support=mode,supportId=uid,delivery=data.summary())
 
-    def subsystem_synonyms(self, writer):
+    def subsystem_synonyms(self, writer, kinds=SUBSYSTEM_KINDS):
         """Read just the descriptor headers, yielding the workspace lock between files."""
         with writer:
             cfg = xml(self.path('Configuration.xml')).find('Configuration')
             objects = [(e.tag, e.text.strip()) for e in cfg.findall('ChildObjects/*')
-                       if e.tag in SUBSYSTEM_KINDS and e.text and e.text.strip()]
+                       if e.tag in kinds and e.text and e.text.strip()]
         result = {}
         for kind, name in objects:
             try:
