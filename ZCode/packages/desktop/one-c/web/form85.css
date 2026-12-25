@@ -31,6 +31,7 @@
   --special:#c43d26;
   --radius:8px;
   --field-height:40px;
+  --input-min-width:84px;
   --button-height:var(--field-height);
   --button-padding:12px;
   --mark-size:24px;
@@ -152,7 +153,7 @@
 .modern .field.stacked>:is(.input,.inputLine) {flex:none}
 .modern .field.stacked>.options {align-self:flex-start}
 .modern .inputLine {display:flex;align-items:center;max-width:100%;flex:1}
-.modern .boundedField>.inputLine {flex:0 1 auto;width:min(var(--input-limit),var(--level,9999px))}
+.modern .boundedField>.inputLine {flex:0 1 auto;width:var(--input-limit)}
 .modern .fieldsRight>.field:not(.stacked)>.inputLine {margin-left:auto}
 .modern .inputLine>:is(.openRef,.spin) {
   display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:8px;
@@ -229,7 +230,7 @@
 .modern .sideTabs>.pagebar button {height:44px;text-align:left;padding-left:0;justify-content:flex-start}
 .modern .sideTabs>.pagebar button.current {box-shadow:inset -3px 0 var(--primary-fill)}
 .modern .sideTabs>.sheet {margin-left:24px}
-.modern .sideTabs .boundedField>.input {width:min(calc(var(--input-limit) - 24px),var(--level,9999px))}
+.modern .sideTabs .boundedField>.input {width:calc(var(--input-limit) - 24px)}
 
 /* Таблица и панель таблицы. */
 .modern .grid>.commandbar {min-height:53px;background:var(--surface);padding:6px;border-radius:8px}

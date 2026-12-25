@@ -613,6 +613,36 @@ class Taxi(unittest.TestCase):
         # Up to 1 px comes from the rounding of the letters here and as much from the measured pictures.
         self.assertLessEqual(max(errors), 2)
 
+    def test_field_widths(self):
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+
+            def widths():
+                return page.locator(".input").evaluate_all("items => items.map(el => el.offsetWidth)")
+
+            lengths = {f"Д{n}": f"s{n}" for n in (6, 8, 10, 11)}
+            show(page, "ДлинаСтроки", [field(key) for key in lengths], lengths, 1767)
+            self.assertEqual(widths(), [71, 91, 111, 411])
+            fields = [field(f"Ш{n}", Width=str(n)) for n in (5, 10, 20, 40, 60)]
+            fields += [field("Мин", MinWidth="60"), field("Макс", MaxWidth="5"),
+                       field("Предел", AutoMaxWidth="false", MaxWidth="28")]
+            for look, limit, long, cap in (("taxi", 411, 611, 291), ("light", 451, 671, 319)):
+                show(page, "ШиринаИРастягивание", fields, room=1767, look=look)
+                self.assertEqual(widths(), [limit] * 4 + [long, limit, limit, cap])
+                row = across("Ряд", *(field(str(n), Width=str(n), TitleLocation="None") for n in (30, 0, 10)))
+                show(page, "МинимумВРяду", [row], room=765 if look == "taxi" else 804, look=look)
+                expected = [278, 368, 99] if look == "taxi" else [288, 382, 102]
+                for got, want in zip(widths(), expected, strict=True):
+                    self.assertAlmostEqual(got, want, delta=1)
+                group_row = across("Таблицы", table("Л", field("А")), table("П", field("Б")), ChildItemsWidth="LeftWide")
+                show(page, "ТиповойПодбор", [group_row], room=1767 if look == "taxi" else 1704, look=look)
+                left, right = [box.bounding_box()["width"] for box in page.locator(".cells").all()]
+                self.assertAlmostEqual(left, right, delta=1)
+                self.assertAlmostEqual(left, 879 if look == "taxi" else 844, delta=1)
+            browser.close()
+
     def test_no_room(self):
         """Rows, pages and groups when the room or the visibility changes."""
         def fixed(name, *children, **options):
@@ -643,24 +673,24 @@ class Taxi(unittest.TestCase):
                     inside()
 
             flexible = dict(way="HorizontalIfPossible")
-            with self.subTest("Groups go into a column when their least widths do not fit"):
+            with self.subTest("An 810 px row stays horizontal in a narrow preview"):
                 show(page, "Группы", [across("Ряд", fixed("А"), fixed("Б"), **flexible)], room=600)
                 first, second = boxes(".horizontal>.vertical")
-                self.assertEqual(first["x"], second["x"])
-                self.assertGreater(second["y"], first["y"])
+                self.assertEqual(first["y"], second["y"])
+                self.assertGreater(second["x"], first["x"])
                 inside()
                 resize(1000)
                 first, second = boxes(".horizontal>.vertical")
                 self.assertEqual(first["y"], second["y"])
             with self.subTest("A nested row goes into a column, the outer one stays"):
-                show(page, "Вложенный", [across("Ряд", group("Слева", across("Внутри", fixed("А"), fixed("Б"), **flexible)),
+                show(page, "Вложенный", [across("Ряд", group("Слева", across("Внутри", fixed("А"), fixed("Б"), fixed("В"), fixed("Г"), **flexible)),
                                                 group("Справа", field("Поле", TitleLocation="None")))], room=850)
-                first, second, last = boxes(".input")
+                first, second, _, _, last = boxes(".input")
                 self.assertEqual(first["x"], second["x"])
                 self.assertEqual(first["y"], last["y"])
                 self.assertEqual(last["width"], 411)
                 inside()
-            with self.subTest("Fields shrink before the groups go into a column"):
+            with self.subTest("Fields shrink in a row below the screen threshold"):
                 show(page, "Поля", [across("Ряд", group("А", field("Имя", TitleLocation="None")),
                                            group("Б", field("Адрес", TitleLocation="None")), **flexible)], room=633)
                 first, second = boxes(".input")
@@ -673,12 +703,12 @@ class Taxi(unittest.TestCase):
                 self.assertEqual(boxes(".grid")[0]["width"], 500)
                 self.assertLessEqual(abs(boxes(".field>.input")[0]["width"] - 123), 1)
                 inside()
-            with self.subTest("MinWidth takes its room, the other field gives it"):
+            with self.subTest("MinWidth does not change the share of a field"):
                 show(page, "Наименьшая", [across("Ряд", group("А", field("Имя", TitleLocation="None", MinWidth="35")),
                                                  group("Б", field("Адрес", TitleLocation="None")))], room=633)
                 first, second = boxes(".input")
-                self.assertEqual(first["width"], 361)
-                self.assertLessEqual(abs(second["width"] - 262), 1)
+                self.assertAlmostEqual(first["width"], 311.5, delta=1)
+                self.assertEqual(first["width"], second["width"])
                 inside()
 
             def tabs():
@@ -717,7 +747,7 @@ class Taxi(unittest.TestCase):
                 wide = tabs()
                 resize(700)
                 narrow = tabs()
-                self.assertEqual(narrow, [wide[0] + 34] * 2)
+                self.assertEqual(narrow, wide)
                 resize(1700)
                 self.assertEqual(tabs(), wide)
 
@@ -773,7 +803,7 @@ class Taxi(unittest.TestCase):
                     column.format("Правая", 23, item_xml.format("Город", 24, "Город")) + "</ChildItems></UsualGroup>" +
                     item_xml.format("Адрес", 25, "Адрес") + item_xml.format("Место", 26, "Место") +
                     '<UsualGroup name="Гибкий" id="27"><Group>HorizontalIfPossible</Group><ShowTitle>false</ShowTitle><ChildItems>' +
-                    "".join(f'<InputField name="{key}" id="{i}"><Width>40</Width><HorizontalStretch>false</HorizontalStretch></InputField>'
+                    "".join(f'<InputField name="{key}" id="{i}"><Width>72</Width><HorizontalStretch>false</HorizontalStretch></InputField>'
                             for i, key in enumerate(("Верх", "Низ"), 28)) + "</ChildItems></UsualGroup>")
         commands = "".join(f'<Button name="Команда{i}" id="{40 + i}"><Title>Команда {i}</Title></Button>' for i in range(8))
         with TemporaryDirectory() as temp:

@@ -540,7 +540,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   function appendBody(container, x) {
     if (x.Group?.includes("Horizontal")) {
       const content = group({
-        Group: x.Group, ChildItemsWidth: x.ChildItemsWidth,
+        Group: x.Group,
         HorizontalSpacing: x.HorizontalSpacing, VerticalSpacing: x.VerticalSpacing,
         HorizontalAlign: x.HorizontalAlign, VerticalAlign: x.VerticalAlign, ChildrenAlign: x.ChildrenAlign,
       }, x.children.filter(visible));
@@ -559,7 +559,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   }
   function group(x, kids) {
     if (x.Behavior === "PopUp") return popupGroup(x, kids);
-    const horizontal = (x.Group || "HorizontalIfPossible").includes("Horizontal");
+    const horizontal = x.Group !== "Vertical";
     const items = compose(kids, false, horizontal && kids.length > 1);
     const collapsible = x.Behavior === "Collapsible";
     // Representation 只控制分隔方式，标题可独立显示。空占位组不占布局空间。
@@ -574,13 +574,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       content.classList.add("sharedGrid");
     content.append(...items);
     if (horizontal) {
-      if (x.Group === "HorizontalIfPossible" || !x.Group) content.classList.add("canWrap");
-      if (x.ChildItemsWidth === "Equal") content.classList.add("equalColumns");
-      const weights = { LeftWide: 1.5, LeftWidest: 2, LeftNarrow: 0.67, LeftNarrowest: 0.5 };
-      if (Object.hasOwn(weights, x.ChildItemsWidth) && items.length > 1) {
-        content.classList.add("weightedColumns");
-        items[0].style.flexGrow = weights[x.ChildItemsWidth];
-      }
+      if (x.Group !== "AlwaysHorizontal") content.classList.add("canWrap");
       if (x.HorizontalAlign === "Right") content.classList.add("alignEnd");
       if (x.HorizontalAlign === "Center") content.classList.add("alignCenter");
       // 静态文字与按钮先按内容排版，避免旁边的弹性间隔把它们压成多行。
@@ -678,6 +672,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       if (modern && x.BackColor) el.classList.add("filledCaption");
       if (modern && x.HorizontalAlign === "Center") el.style.justifyContent = "center";
       if (kind === "LabelField") {
+        const digits = Number(attributes.get(x.data)?.digits);
+        if (digits && !Number(x.Width)) {
+          el.style.setProperty("--value-width", digits * metrics.unit + (modern ? 11 : 2) + "px");
+          el.classList.add("numericValue");
+        }
         if (x.TitleLocation !== "None") {
           if (modern && x.TitleLocation === "Top") el.classList.add("valueAbove");
           el.textContent = label.replace(/:$/, "") + (modern && x.TitleLocation === "Top" ? "" : ":");
@@ -687,8 +686,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
           // 设计时绑定值为空。定长字符串按字符数占位，引用和可变文本使用剩余宽度。
           const field = attributes.get(x.data);
           const length = Number(field?.length);
-          if (!Number(x.Width) && x.HorizontalStretch !== "true" && (length || x.HorizontalStretch === "false"))
-            el.style.width = formSizing.constrain(length || x.MaxWidth, x.MinWidth, x.MaxWidth) * metrics.unit + "px";
+          if (digits) el.style.width = "var(--value-width)";
+          else if (!Number(x.Width) && x.HorizontalStretch !== "true" && (length || x.HorizontalStretch === "false"))
+            el.style.width = formSizing.constrain(length || x.MaxWidth, 0, x.AutoMaxWidth === "false" && x.MaxWidth) * metrics.unit + "px";
           else if (!Number(x.Width) || x.HorizontalStretch === "true")
             el.classList.add("growAcross");
           if (field?.dataType === "ФорматированнаяСтрока" && x.HorizontalStretch !== "false")

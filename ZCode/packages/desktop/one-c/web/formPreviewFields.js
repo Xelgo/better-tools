@@ -344,49 +344,42 @@ window.formPreviewFields = function formPreviewFields({
       if (x.SpinButton === "true") editor.append(make("spin", "−"), make("spin", "+"));
       if (open) editor.append(make("openRef", "↗"));
     }
-    const characters = (units) => units * sizes.unit + sizes.fieldPadding + "px";
-    const fieldWidth = (units) => modern ? characters(units) : "calc(" + characters(units) + " + " + buttonWidth + ")";
-    const fixedLength = Number(numeric ? attribute?.digits : attribute?.length);
     const autoNumber = documentForm && x.data === main.name + ".Number" && root.autoNumber;
     if (autoNumber) input.classList.add("autoNumber");
-    const referenceWidth = open ? 15 : 10;
-    const string = type.startsWith("Строка");
-    // 字符串的显示宽度小于声明长度时，自动伸缩允许同列较长的值使用剩余空间。
-    const stretch = x.HorizontalStretch === "true" ||
-      (x.HorizontalStretch !== "false" && string && Number(x.Width) > 0 && fixedLength > Number(x.Width));
-    const preferred = modern ? 0 : reference ? referenceWidth : string && fixedLength ? Math.min(fixedLength, 40) : 0;
-    if (preferred)
-      editor.style.setProperty("--natural-width", fieldWidth(formSizing.constrain(preferred, x.MinWidth, x.MaxWidth)));
-    const width =
-      (Number(x.Width)>0 ? formSizing.constrain(x.Width,x.MinWidth,x.MaxWidth) : 0) ||
-      (modern ? 0 : date
-        ? components === "DT" ? 14 : 9
-        : numeric && fixedLength
-          ? fixedLength
-          : x.HorizontalStretch === "false"
-          ? reference
-            ? Math.min(Number(x.presentationLength) || referenceWidth, referenceWidth)
-            : Math.min(fixedLength || 40, 40)
-          : string && fixedLength <= sizes.shortString ? fixedLength || 0 : 0);
-    if (!modern && documentForm && !autoNumber && x.data === main.name + ".Number" && !Number(x.Width) && x.HorizontalStretch !== "true") {
-      editor.style.width = characters(Math.min(fixedLength || 11, 40));
-      editor.style.flex = "none";
-      el.classList.add("fixed-size");
-    } else if (width > 0 && !stretch) {
-      editor.style.flex = stacked ? "none" : "0 1 auto";
-      editor.style.width = fieldWidth(width);
-      el.classList.add("fixed-size");
-    }
-    // 上下标题使用纵向 flex，输入框的 flex-basis 会变成高度。横向尺寸应交给整列。
-    if (width > 0 && stretch) {
-      const basis = fieldWidth(width);
-      if (stacked) el.style.setProperty("--field-basis", basis);
-      else {
-        editor.style.flexBasis = basis;
-        editor.style.setProperty("--natural-width", basis);
+    const length = Number(numeric ? attribute?.digits : attribute?.length);
+    const width = Number(x.Width);
+    const code = !autoNumber && documentForm && x.data === main.name + ".Number" && x.HorizontalStretch !== "true";
+    let fixed = 0;
+    if (!modern) {
+      if (date) fixed = components === "DT" ? 14 : 9;
+      else if (numeric && length) fixed = length;
+      else if (code) fixed = Math.min(length || 11, 40);
+      else if (type.startsWith("Строка") && length <= sizes.shortString) fixed = length;
+      else if (x.HorizontalStretch === "false") {
+        const units = open ? 15 : 10;
+        fixed = reference ? Math.min(Number(x.presentationLength) || units, units) : Math.min(length || 40, 40);
       }
     }
-    if (stretch || Number(x.MinWidth) > 0) el.classList.add("sizedField");
+    if (fixed || x.HorizontalStretch === "false") {
+      const extra = modern ? 0 : buttons.length * sizes.chooser;
+      const pixels = width || fixed ? (width || fixed) * sizes.unit + sizes.fieldPadding + extra : sizes.fieldLimit;
+      el.classList.add("fixed-size");
+      editor.style.flex = "none";
+      editor.style.width = pixels + "px";
+      el.fieldWidth = { fixed: pixels };
+    } else {
+      const free = x.AutoMaxWidth === "false";
+      const maximum = free && Number(x.MaxWidth);
+      const implicit = !modern && free && length ? Math.max(40, Math.min(length, 50)) * sizes.unit + 11 : sizes.fieldLimit;
+      const base = width ? width * sizes.unit + 11 : implicit;
+      const limit = maximum ? maximum * sizes.unit + 11 : free ? Infinity : Math.max(base, sizes.fieldLimit);
+      const natural = maximum && !width ? limit : Math.min(base, limit);
+      const least = Math.min(natural, sizes.leastField);
+      el.fieldWidth = { natural, least, limit };
+      el.classList.add(Number.isFinite(limit) ? "boundedField" : "wideField");
+      if (Number.isFinite(limit)) editor.style.setProperty("--input-limit", limit + "px");
+      if (least !== sizes.leastField) el.style.setProperty("--input-min-width", least + "px");
+    }
     const height = formSizing.constrain(x.Height,0,x.MaxHeight);
     const inputHeight = rows => (rows * sizes.multilineRow + sizes.multilineOffset) + "px";
     if ((multiline && height !== 1) || height > 1) {
@@ -394,30 +387,8 @@ window.formPreviewFields = function formPreviewFields({
       input.style.height = inputHeight(height || 2);
     }
     if (Number(x.MaxHeight) > 0) input.style.maxHeight = inputHeight(Number(x.MaxHeight));
-    if (Number(x.MinWidth) > 0)
-      editor.style.minWidth = fieldWidth(Number(x.MinWidth));
-    else if (stacked && !width && Number(x.inputCodeLength) > 0) {
-      const chars = Math.min(Number(x.inputCodeLength), Number(x.MaxWidth) || Infinity);
-      editor.style.setProperty("--input-code", chars + "ch");
-    }
-    // Without a width of its own a field takes the limit. When a row has not enough room, all its fields shrink alike.
-    const bound = (limit) => {
-      el.classList.add("boundedField");
-      editor.style.setProperty("--input-limit", limit);
-    };
-    if (Number(x.MaxWidth) > 0 && !(reference && x.AutoMaxWidth === "true")) {
-      // 日期的字符上限只约束编辑区，日历按钮另占宽度。
-      const limit = modern ? Number(x.MaxWidth) * sizes.unit + 11 + "px" : components === "D" ? fieldWidth(Number(x.MaxWidth)) : characters(Number(x.MaxWidth));
-      editor.style.maxWidth = limit;
-      if (!width && (modern || x.HorizontalStretch !== "true")) bound(limit);
-    } else if (!el.classList.contains("fixed-size")) {
-      if (x.AutoMaxWidth === "false") el.classList.add("wideField");
-      else {
-        const limit = Math.max(sizes.fieldLimit, width * sizes.unit + sizes.fieldPadding) + "px";
-        if (width) editor.style.maxWidth = limit;
-        else bound(limit);
-      }
-    }
+    if (stacked && !width && Number(x.inputCodeLength) > 0)
+      editor.style.setProperty("--input-code", Number(x.inputCodeLength) + "ch");
     if (
       (attribute?.required ||
         x.AutoMarkIncomplete === "true" ||
