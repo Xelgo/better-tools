@@ -370,7 +370,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     if (!el) return;
     if (e.target.closest(".tabPin")) pinTab(el.doc);
     else if (e.target.closest(".tabClose")) void close([el.doc]);
-    else switchTo(el.doc);
+    else void switchTo(el.doc);
   };
   strip.onmousedown = (e) => {
     if (e.button === 1) e.preventDefault();
@@ -463,7 +463,7 @@ window.createTabBar = function createTabBar(closeOwners) {
           run = () => {
             dismiss();
             if (!$("gitDiff").hidden) {
-              if (current()) switchTo(current());
+              if (current()) void switchTo(current());
             } else if (current()) void close([current()]);
           };
         if (e.shiftKey && e.code === "KeyT")
