@@ -35,6 +35,7 @@ class Base:
         self.trees = trees
         self.loads = []
         self.exports = []
+        self.reads = 0
         self.exported = None
 
     def rows(self, name):
@@ -60,6 +61,7 @@ class Base:
         return sha1(self.index(name).encode()).hexdigest()
 
     def export(self, folder, base, output, *, index=False, extension="", on_return=None):
+        self.reads += 1
         if extension not in self.trees:
             raise PlatformFailure("missing", "", reason="ExtensionNotFound")
         if index:
@@ -73,6 +75,7 @@ class Base:
         on_return(0)
 
     def delta(self, folder, base, output, name, previous, on_return):
+        self.reads += 1
         known = VersionIndex(previous).rows
         output.mkdir()
         for rel, (title, uid, version) in self.rows(name).items():
@@ -174,6 +177,37 @@ class SnapshotOwner(unittest.TestCase):
                 if bind:
                     # У нового проекта свой снимок, и сверка ему не нужна.
                     self.assertEqual(self.update(ws, ws.state["apps"][-1]["id"]), ("done", []))
+                ws.close()
+
+    def test_update_in_another_way_than_the_import(self):
+        ways, generation = [], self.db.generation
+
+        def tracked(folder, base, *args, **options):
+            ways.append(base.get("useStandalone", False))
+            return generation(folder, base, *args, **options)
+
+        for target in ("project_setup.generation_id", "infobase_sync.generation_id"):
+            self.enterContext(patch(target, tracked))
+        for standalone in (False, True):
+            with self.subTest(standalone=standalone):
+                write(self.db.trees[""], MODULE, "// 1")
+                area = self.outside / str(standalone)
+                area.mkdir()
+                ws = self.workspace(area)
+                ways.clear()
+                self.load(ws, bind=True, base=self.base("db", useStandalone=standalone),
+                          application=dict(useStandalone=not standalone, keepConnection=False))
+                self.assertEqual(set(ways), {standalone})
+                key = ws.state["apps"][-1]["id"]
+                ways.clear()
+                self.db.reads = 0
+                # Снимок импорта годится: ни выгрузки, даже только индекса, ни загрузки.
+                self.assertEqual(self.update(ws, key), ("done", []))
+                self.assertEqual((set(ways), self.db.reads), ({not standalone}, 0))
+                write(self.db.trees[""], MODULE, REMOTE)
+                self.assertEqual(self.update(ws, key), ("review", []))
+                self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])
+                self.assertEqual(self.database(), REMOTE)
                 ws.close()
 
     def test_import_of_an_extension(self):

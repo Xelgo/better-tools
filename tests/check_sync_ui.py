@@ -521,7 +521,7 @@ def test(root, version):
             check_database_rules(root, ib, page, open_update)
             open_update("Импортировать конфигурацию/расширение в проект…")
             expect(page.locator("#wsBase")).to_have_value("Демо · " + str(db))
-            expect(page.locator("#wsUseStandalone")).to_be_checked()
+            expect(page.locator("#wsEngine")).to_have_value("ibcmd")
             expect(page.locator("#wsApply")).to_have_text("Импорт")
             expect(page.locator("#wsBack")).to_be_hidden()
             page.fill("#wsPath", str(root))
