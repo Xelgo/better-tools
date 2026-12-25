@@ -35,7 +35,7 @@ window.gitBlame = (() => {
     tip.id = "blameTip";
     tip.hidden = true;
     document.body.append(tip);
-    let timer, request, stamp, lines, hiding;
+    let timer, request, stamp, lines, hoverTimer;
 
     function current() {
       const line = lines?.[editor.getPosition()?.lineNumber];
@@ -46,9 +46,11 @@ window.gitBlame = (() => {
 
     function draw() {
       if (!lines) return;
+      clearTimeout(hoverTimer);
       tip.hidden = true;
       const rows = document.createDocumentFragment();
       const height = editor.getOption(monaco.editor.EditorOption.lineHeight);
+      const narrow = gutter.clientWidth < 130;
       let previous;
       for (const range of editor.getVisibleRanges()) {
         for (let i = range.startLineNumber; i <= range.endLineNumber; i++) {
@@ -59,7 +61,10 @@ window.gitBlame = (() => {
           row.style.top = editor.getTopForLineNumber(i) - editor.getScrollTop() + "px";
           row.style.height = row.style.lineHeight = height + "px";
           row.style.setProperty("--shade", line.shade);
-          if (previous !== line) row.textContent = line.hash ? line.date + "  " + line.name : draft;
+          if (previous !== line) {
+            const label = narrow ? line.date?.slice(0, 5) : line.date;
+            row.textContent = line.hash ? label + "  " + line.name : draft;
+          }
           rows.append(row);
           previous = line;
         }
@@ -67,11 +72,9 @@ window.gitBlame = (() => {
       gutter.replaceChildren(rows);
     }
 
-    function hover(event) {
-      const row = event.target;
+    function hover(row) {
       const line = lines?.[row.dataset.line];
       if (!line) return;
-      clearTimeout(hiding);
       tip.textContent = line.hash
         ? line.name + " <" + line.email + "> · " + line.date + "\n" + line.hash + "\n\n" + line.message
         : draft;
@@ -157,20 +160,27 @@ window.gitBlame = (() => {
       editor.onDidLayoutChange(draw),
       editor.onDidContentSizeChange(draw),
     ];
-    gutter.onmouseover = hover;
-    tip.onmouseenter = () => clearTimeout(hiding);
+    // Cross neighbouring lines on the way to a button without changing its commit.
+    gutter.onmouseover = ({ target }) => {
+      clearTimeout(hoverTimer);
+      if (tip.hidden) hover(target);
+      else hoverTimer = setTimeout(() => hover(target), 180);
+    };
+    tip.onmouseenter = () => clearTimeout(hoverTimer);
     gutter.onmouseleave = tip.onmouseleave = () => {
-      hiding = setTimeout(() => { tip.hidden = true; }, 200);
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => { tip.hidden = true; }, 200);
     };
     gutter.onwheel = e => editor.setScrollTop(editor.getScrollTop() + e.deltaY);
     gutter.hidden = info.hidden = false;
+    info.textContent = info.title = "Чтение истории…";
     timer = setTimeout(() => read(), 0);
     return {
       tab, refresh,
       dispose() {
         request?.abort();
         clearTimeout(timer);
-        clearTimeout(hiding);
+        clearTimeout(hoverTimer);
         for (const listener of subscriptions) listener.dispose();
         gutter.onmouseover = gutter.onmouseleave = gutter.onwheel = null;
         gutter.hidden = info.hidden = true;

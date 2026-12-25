@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from test_git_window import SNAPSHOT
-from test_module_panel import Browser, COMMON, MANAGER, ROOT, expect, open_module, write
+from test_module_panel import Browser, COMMON, DOCUMENT, FORM, MANAGER, ROOT, descriptor, expect, open_module, write
+from test_tab_signs import connect
 from clean_dump import dump
 
 sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
@@ -102,7 +103,11 @@ class Annotations(Browser):
                        if route.request.post_data_json["op"] == "status" else route.continue_())
             open_module(page, COMMON)
             page.locator("#editor .view-line").first.click(button="right")
-            page.get_by_text("Кто менял строки", exact=True).click()
+            command = page.get_by_role("menuitem", name="Кто менял строки")
+            expect(command).to_be_visible()
+            # Monaco ignores clicks just after the context menu opens.
+            page.wait_for_timeout(200)
+            command.click()
             gutter = page.locator("#blame")
             row = gutter.locator('[data-line="2"]')
             expect(row).to_contain_text("Автор & код")
@@ -115,6 +120,7 @@ class Annotations(Browser):
                 page.set_viewport_size(dict(width=width, height=720))
                 page.wait_for_function("""() => $('blame').getBoundingClientRect().right <=
                     $('editor').getBoundingClientRect().left + 1 && editor.getLayoutInfo().contentWidth > 0""")
+                page.wait_for_function("width => $('blame').clientWidth < 130 === (width < 1000)", arg=width)
                 row.hover()
                 tip = page.locator("#blameTip")
                 for part in (self.first, "editor@invalid", "Описание <b>правки</b>"):
@@ -127,6 +133,42 @@ class Annotations(Browser):
             tip.get_by_text("Открыть коммит").click()
             expect(page.locator("#gitPatch")).to_contain_text(self.first)
             expect(gutter).to_be_hidden()
+
+    def test_other_editors_and_folds(self):
+        external = self.folder / "external"
+        write(external, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        module = "Обмен/Ext/ObjectModule.bsl"
+        write(external, module, self.text)
+        git(external, "init", "-q")
+        commit(external, "Обработка")
+        command = "CommonCommands/Проверка/Ext/CommandModule.bsl"
+        write(self.root, "CommonCommands/Проверка.xml", descriptor("CommonCommand", "Проверка"))
+        write(self.root, command, self.text)
+        config = (self.root / "Configuration.xml").read_text("utf-8-sig")
+        write(self.root, "Configuration.xml", config.replace("</ChildObjects>",
+              "<CommonCommand>Проверка</CommonCommand></ChildObjects>"))
+        commit(self.root, "Команда")
+        with self.session() as page:
+            prefix = connect(page, external, "external", "Обмен")
+            for path, subject in ((prefix + module, "Обработка"), (command, "Команда"),
+                                  (f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl", "Начало")):
+                open_module(page, path)
+                page.evaluate('jumpLine(1); editor.getAction("one-c.blame").run()')
+                expect(page.locator("#blameStatus")).to_contain_text(subject)
+            page.evaluate('show(projects.nodes[0].cfg, "xml").then(() => true)')
+            page.evaluate('jumpLine(1); editor.getAction("one-c.blame").run()')
+            expect(page.locator("#blameStatus")).to_contain_text("Команда")
+            open_module(page, COMMON)
+            page.evaluate('jumpLine(3); editor.getAction("debug.toggle").run()')
+            page.evaluate('editor.getAction("one-c.blame").run()')
+            row = page.locator('#blame [data-line="3"]')
+            expect(row).to_be_visible()
+            expect(page.locator("#editor .dbgPlain")).to_be_visible()
+            page.evaluate('jumpLine(2); editor.getAction("one-c.fold").run()')
+            expect(row).to_have_count(0)
+            page.evaluate('editor.getAction("one-c.unfold").run()')
+            expect(row).to_be_visible()
+            expect(page.locator("#editor .dbgPlain")).to_be_visible()
 
     def test_draft_save_commit_checkout_and_switch(self):
         with self.session() as page:
