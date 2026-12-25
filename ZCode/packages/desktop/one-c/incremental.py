@@ -6,9 +6,8 @@ import re
 import subprocess
 from bisect import bisect_left
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
-from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -94,6 +93,18 @@ class PartialPlan:
     new_types: dict[str, str] = field(default_factory=dict)
     types: Counter = field(default_factory=Counter)
     repeated: str = ""
+    # Files that must be in the base before the others: new support rules and what goes with them.
+    rules: set[str] = field(default_factory=set)
+
+    def loads(self):
+        """1C checks a module, a form or a template by the rules that were in the base before the load, see #238.
+        Descriptions of objects alone are accepted together with the new rules."""
+        rest = [rel for rel in self.files if rel not in self.rules]
+        if not self.rules or not any("Ext/" in rel for rel in rest):
+            return [self]
+        parts = {rel for rel in self.dependencies - self.rules if "/Ext/" in rel}
+        return [replace(self, files=[rel for rel in self.files if rel in self.rules], dependencies=self.dependencies - parts),
+                replace(self, files=rest, dependencies=parts)]
 
     def claim(self, item, name):
         """Identifiers and types of a new object or part. A part copied by hand may keep those of the original."""
@@ -127,13 +138,6 @@ def module_descriptor(rel):
     if any(kind in LABELS and plural(kind) == folder and filename[:-4] in slots
            for kind, slots in SLOTS.items()):
         return f"{folder}/{name}.xml"
-
-
-def nearest_descriptor(rel, files):
-    """The object the file belongs to. Objects above it have rules of their own and may stay locked."""
-    if "/Ext/" not in rel:
-        return rel
-    return next((path for folder in PurePosixPath(rel).parents if (path := f"{folder}.xml") in files), None)
 
 
 def record_name(rel, configuration):
@@ -592,10 +596,10 @@ class VersionIndex:
             plan.existing.update((self.configuration[0], rules[0]))
             plan.dependencies.add(delivery)
             changed.remove(RULES)
-            # 1C applies a new rule to a module or another part only together with the description of its object.
-            owners = {owner for rel in added | changed if self.described(owner := nearest_descriptor(rel, previous))}
-            changed |= owners - added
-            selected |= owners | {"Configuration.xml"}
+            selected.add("Configuration.xml")
+            # New objects are registered in Configuration.xml and have no rules yet.
+            plan.rules = {rel for rel in selected if rel in (RULES, "Configuration.xml") or not rel.startswith("Ext/")
+                          and "/".join(rel.split("/")[:2]).removesuffix(".xml") + ".xml" not in previous}
         # 1С 部分加载根模块时也会更新配置本身的版本，不能误判为其他对象被修改。
         roots = (added | changed) & ROOT_MODULES.keys()
         if roots and self.configuration:

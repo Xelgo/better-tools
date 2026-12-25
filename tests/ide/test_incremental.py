@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from event_log import EventLog
-from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan, nearest_descriptor, zip_steps
+from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan, zip_steps
 from incoming import selected_files, selection
 from infobase_sync import Update
 from metadata_merge import Comparison
@@ -1299,14 +1299,23 @@ class Incremental(unittest.TestCase):
             only = index.partial(self.root, {**previous, DESCRIPTOR: files[DESCRIPTOR]}, files)
             self.assertEqual(set(only.files), {RULES, "Configuration.xml"})
             self.assertEqual(only.dependencies, {supplier})
-            # Without the description of the object 1C refuses its module: the old rule is still in force, see #238.
-            before = {**files, RULES: previous[RULES], MODULE: "old"}
-            module = index.partial(self.root, before, files)
-            self.assertEqual(module.files, sorted([RULES, "Configuration.xml", DESCRIPTOR, MODULE]))
-            self.assertEqual(module.dependencies, {supplier, form})
+            # 1C checks the module by the rules that are already in the base, see #238.
+            module = index.plan(self.root, {**files, RULES: previous[RULES], MODULE: "old"}, files)
+            self.assertEqual([(load.files, load.dependencies) for load in module.loads()],
+                             [(["Configuration.xml", RULES], {supplier}), ([MODULE], set())])
             self.assertEqual(module.existing, {"cfg", "rules", "object", "different-id"})
-            other = index.partial(self.root, {**before, RULES: files[RULES]}, files)
-            self.assertEqual(other.files, [MODULE])
+            self.assertEqual((plan.loads(), only.loads()), ([plan], [only]))
+            self.assertEqual(len(index.plan(self.root, {**files, MODULE: "old"}, files).loads()), 1)
+            for execution in (DesignerBatch(), IbcmdBatch(), DesignerAgent(Mock())):
+                target = self.folder / f"{type(execution).__name__}-{mode}.zip"
+                steps, result = execution.upload(self.root, "", "Test", module, files, target, self.activity, index)
+                self.assertEqual(len(steps), 3, "two loads, then one update of the base")
+            first, second = steps[0][1], steps[1][1]
+            # The agent returns the index into the folder of the next load, and the last one is recorded.
+            self.assertEqual([first[-2:], second[-2:]],
+                             [["-UpdateConfigDumpInfo", second[1]], ["-UpdateConfigDumpInfo", result]])
+            self.assertTrue((first[1] / supplier).is_file())
+            self.assertFalse((second[1] / "ConfigDumpInfo.xml").exists() or (second[1] / supplier).exists())
             archive = self.folder / f"support-{mode}.zip"
             steps = zip_steps(self.root, "", "Test", plan, files, True, archive, self.activity)
             self.assertEqual(steps[0][1][-3:], plan.files)
@@ -1329,20 +1338,6 @@ class Incremental(unittest.TestCase):
         self.assertIsNone(index.partial(self.root, previous, files))
         backup.unlink()
         self.assertIsNone(index.partial(self.root, previous, files))
-
-    def test_new_rule_takes_only_the_nearest_description(self):
-        # A locked catalog or subsystem above the edited part must stay out of the list, 1C would refuse it.
-        files = {f"{path}.xml" for path in (
-            "Catalogs/Тест", "Catalogs/Тест/Forms/Список", "Subsystems/А", "Subsystems/А/Subsystems/Б")}
-        for rel, owner in [
-            (MODULE, DESCRIPTOR),
-            ("Catalogs/Тест/Commands/Печать/Ext/CommandModule.bsl", DESCRIPTOR),
-            ("Catalogs/Тест/Forms/Список/Ext/Form/Module.bsl", "Catalogs/Тест/Forms/Список.xml"),
-            ("Subsystems/А/Subsystems/Б/Ext/CommandInterface.xml", "Subsystems/А/Subsystems/Б.xml"),
-            ("Subsystems/А/Subsystems/Б.xml", "Subsystems/А/Subsystems/Б.xml"),
-            ("Ext/ManagedApplicationModule.bsl", None),
-        ]:
-            self.assertEqual(nearest_descriptor(rel, files), owner, rel)
 
     def test_reason_of_a_support_change(self):
         # The files are not on disk: the reason must not read them.
