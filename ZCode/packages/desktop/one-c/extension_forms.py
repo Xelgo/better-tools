@@ -468,6 +468,9 @@ class Preview:
     def preview_colors(self, refs):
         return self.base.preview_colors(refs) | self.dump.preview_colors(refs)
 
+    def document_bases(self):
+        return self.base.document_bases() | self.dump.document_bases()
+
     def important_commands(self):
         extra = {row[0]: row for row in self.dump.important_commands()}
         for row in self.base.important_commands():

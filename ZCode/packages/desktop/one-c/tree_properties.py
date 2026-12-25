@@ -38,7 +38,7 @@ def fields(obj):
     else:
         if props.findtext("Hierarchical") == "true":
             standard += ["Parent"]
-            if props.findtext("HierarchyType") != "HierarchyOfElements":
+            if props.findtext("HierarchyType") != "HierarchyOfItems":
                 standard.append("IsFolder")
         if props.find("Owners/*") is not None:
             standard.append("Owner")

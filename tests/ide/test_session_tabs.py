@@ -259,6 +259,28 @@ class SessionTabs(Browser):
             expect(page.locator("#tabs .tab")).to_have_count(1)
             expect(page.locator("#notice")).to_be_hidden()
 
+    def test_merge_keeps_open_branches_and_selected_field(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("""async ([catalog, document]) => {
+                const other = await resolveFileNode(catalog);
+                await expand(other);
+                other.parent.open = true;
+                const doc = await resolveFileNode(document);
+                await expand(doc);
+                locate(walkTree(doc.children, n => n.label === "Количество"));
+            }""", [CATALOG_PATH, f"Documents/{DOCUMENT}.xml"])
+            picked = page.locator("#tree .row.selected .label")
+            expect(picked).to_have_text("Количество")
+            page.evaluate("""() => {
+                window.previousRoot = projects.nodes[0];
+                projects.progress({state:"idle", message:"", process:{started:1, mergedProjects:["main"]}});
+            }""")
+            page.wait_for_function("projects.nodes[0] !== previousRoot && active?.ready")
+            expect(picked).to_have_text("Количество")
+            self.assertTrue(page.evaluate("path => rows.some(r => r.n.path === path && r.open)", CATALOG_PATH))
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+
     def test_merge_restores_unread_module_after_switch_to_another_project(self):
         other = self.folder / "other"
         write(other, "Configuration.xml", descriptor("Configuration", "Другая"))

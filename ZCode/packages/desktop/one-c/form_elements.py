@@ -121,14 +121,18 @@ def insert(raw, root, parent, before, content, moving=(), section="ChildItems"):
             anchor = items.find("ConditionalAppearance")
         if before and anchor is None:
             raise ValueError("Элемент для вставки не найден в выбранной группе")
+    if not moving:
+        if wrap:
+            content = f"<{section}>{content}</{section}>"
+        path = refs[items]
+        index = list(items).index(anchor) if anchor is not None else None
+        return creation.insert(raw, path, creation.formatted(content, path.count(".") + 1), index, container=items.tag)
     ref = refs[items if anchor is None else anchor]
     # 同一份 XML 的偏移量必须一起计算。倒序修改可避免跨父组时目标位置发生偏移。
     spans = _spans(raw, {ref, *(refs[node] for node in moving)}, whole=True)
     start, end = spans[ref]
     cuts = [spans[refs[node]] for node in moving]
-    fragment = content.encode()
-    if cuts:
-        fragment = b"".join(raw[a:b] for a, b in cuts)
+    fragment = b"".join(raw[a:b] for a, b in cuts)
     if wrap:
         fragment = b"<" + section.encode() + b">" + fragment + b"</" + section.encode() + b">"
     close = b"</" + items.tag.encode() + b">"
