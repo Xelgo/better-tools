@@ -69,7 +69,8 @@ async function check(base, packages, update) {
     const ide = path.join(folder, "better-tools-ide-1.0.0", "Better Tools IDE.exe");
     await fs.access(ide);
     console.log("Installed, selected and retained IDE after destination change");
-    await click("#packages .uninstall");
+    await page.click("#packages .uninstall");
+    await click("#confirm");
     await assert.rejects(fs.access(ide), { code: "ENOENT" });
     await page.click("#done");
     assert.equal(await page.textContent(".ideBadge"), "Нет IDE");
@@ -124,7 +125,8 @@ async function check(base, packages, update) {
       await page.waitForSelector("#starterUpdate strong");
       assert.match(await page.innerText("#starterUpdate"), /1\.0\.1/);
       await page.waitForSelector("#packages .uninstall");
-      await click("#packages .uninstall");
+      await page.click("#packages .uninstall");
+      await click("#confirm");
       await assert.rejects(fs.access(ide), { code: "ENOENT" });
       console.log("Starter update retained IDE and profile, post-launch removal OK");
     }

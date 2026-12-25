@@ -9,6 +9,7 @@ let selected, parentFolder, creating;
 let pathSeparator = "\\";
 let pending = false;
 let savedSettings;
+let deletedVersion;
 let info = { versions: [], releases: [] };
 const manager = $("#versions");
 let analyzer;
@@ -29,6 +30,32 @@ function fillVersions(preferred = "") {
   select.value = preferred;
 }
 
+// A command for the terminal has its own field and button. The output of the IDE is folded when it is not the only hint.
+function showError(node, { error, command, details }) {
+  node.textContent = error;
+  if (command) {
+    const code = document.createElement("code");
+    const copy = document.createElement("button");
+    code.textContent = command;
+    copy.type = "button";
+    copy.textContent = "Скопировать";
+    copy.onclick = async () => {
+      const result = await window.starter.command("copyCommand", { command });
+      copy.textContent = result.error ? "Не удалось скопировать" : "Скопировано";
+      copy.title = result.error || "";
+    };
+    node.append(code, copy);
+  }
+  if (details) {
+    const block = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Подробности";
+    block.open = !command;
+    block.append(summary, details);
+    node.append(block);
+  }
+}
+
 function packageRow(name, status, action, title, kind, version) {
   const row = document.createElement("div");
   row.className = "package";
@@ -41,7 +68,8 @@ function packageRow(name, status, action, title, kind, version) {
     const button = document.createElement("button");
     button.className = action;
     button.textContent = title;
-    button.onclick = () => manage(action, { kind, version });
+    button.onclick = () => action === "uninstall" ? askDeletion("IDE " + version, info.paths[version], version)
+      : manage(action, { kind, version });
     row.append(button);
   }
   return row;
@@ -324,6 +352,7 @@ document.addEventListener("keydown", event => { if (pending && event.key === "Es
 window.starter.onOffer?.(offerPython);
 window.starter.onPython?.(displayPython);
 window.starter.onManage(showManager);
+window.starter.onError?.(result => showError($("#error"), result));
 manager.oncancel = event => { if (pending) event.preventDefault(); };
 $("#done").onclick = () => manager.close();
 for (const action of ["online", "local", "directory"]) $("#" + action).onclick = () => manage(action);
@@ -517,7 +546,7 @@ async function command(action, values = {}) {
     const path = selected;
     const result = await window.starter.command(action, { path, ...values });
     if (result.error) {
-      error.textContent = result.error;
+      showError(error, result);
       return;
     }
     if (result.parent && action === "list") parentFolder = result.parent;
@@ -611,25 +640,38 @@ function openEditor(create) {
   $("#name").select();
 }
 
+// The same question for a workspace and, with `version`, for an installed IDE.
+function askDeletion(name, path, version) {
+  deletedVersion = version;
+  $("#target").textContent = name;
+  $("#targetPath").textContent = path;
+  deleteFolder.checked = false;
+  deleteFolder.parentElement.hidden = !!version;
+  updateDeletion();
+  deletion.showModal();
+}
+
 function updateDeletion() {
+  deletion.querySelector(".error").textContent = "";
+  if (deletedVersion) {
+    $("#question").textContent = "Удалить версию IDE?";
+    $("#deletionHint").textContent = "Рабочие области и проекты сохранятся.";
+    $("#confirm").textContent = "Удалить";
+    return;
+  }
   const permanent = deleteFolder.checked;
   $("#question").textContent = permanent ? "Удалить рабочую область?" : "Удалить из списка?";
   $("#deletionHint").textContent = permanent
     ? "Папка и всё её содержимое будут удалены безвозвратно. Репозитории и исходники вне этой папки сохранятся."
     : "Папка, проекты и настройки IDE сохранятся. Область можно будет добавить снова.";
   $("#confirm").textContent = permanent ? "Удалить навсегда" : "Удалить из списка";
-  deletion.querySelector(".error").textContent = "";
 }
 
 $("#create").onclick = () => showEditor(true);
 $("#settings").onclick = () => showEditor(false);
 $("#remove").onclick = () => {
   const item = entries.find((entry) => entry.path === selected);
-  $("#target").textContent = item.name;
-  $("#targetPath").textContent = item.path;
-  deleteFolder.checked = false;
-  updateDeletion();
-  deletion.showModal();
+  askDeletion(item.name, item.path);
 };
 deleteFolder.onchange = updateDeletion;
 deletion.oncancel = (event) => {
@@ -654,6 +696,10 @@ $("form").onsubmit = (event) => {
   });
 };
 $("#confirm").onclick = async (event) => {
+  if (deletedVersion) {
+    deletion.close();
+    return manage("uninstall", { kind: "ide", version: deletedVersion });
+  }
   const button = event.currentTarget;
   const label = button.textContent;
   const controls = deletion.querySelectorAll("input, button");
@@ -686,7 +732,7 @@ document.addEventListener("keydown", (event) => {
   } else if (active && ["ArrowDown", "ArrowUp"].includes(event.key)) {
     const next = event.key === "ArrowDown" ? active.nextElementSibling : active.previousElementSibling;
     if (next) select(next);
-  } else if (active && event.key === "Enter" && event.target.tagName !== "BUTTON") {
+  } else if (active && event.key === "Enter" && !event.target.closest("button, summary")) {
     void command("launch");
   } else if (active && event.key === "F2") {
     void showEditor(false);
