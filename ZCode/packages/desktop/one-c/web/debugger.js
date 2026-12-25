@@ -460,7 +460,8 @@ window.debugTools = (() => {
       const { refresh } = typing;
       typing = undefined;
       if (condition !== undefined) setCondition(point, condition, field);
-      if (refresh) render("points");
+      // Let the next row receive focus before applying a pending update.
+      if (refresh) requestAnimationFrame(() => render("points"));
     });
   }
 

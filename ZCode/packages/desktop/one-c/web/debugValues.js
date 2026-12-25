@@ -302,6 +302,10 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
         document.activeElement.blur();
       },
     }));
+    // Leave Tab to the browser even when Monaco offers a completion.
+    host.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") e.stopPropagation();
+    }, true);
     host.addEventListener("focusout", (e) => {
       if (host.contains(e.relatedTarget)) return;
       const draft = input.getValue();
