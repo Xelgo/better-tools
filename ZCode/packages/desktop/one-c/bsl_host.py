@@ -77,10 +77,10 @@ class ElectronHost:
             sys.stdout.buffer.write(key + b" " + frame + b"\n")
             sys.stdout.buffer.flush()
 
-    def debug_stopped(self):
+    def debug_stopped(self, *, error_view=False):
         if not self.closed:
             try:
-                self.send(b"debug", b"stopped")
+                self.send(b"debug", b"error" if error_view else b"stopped")
             except OSError:
                 pass
 

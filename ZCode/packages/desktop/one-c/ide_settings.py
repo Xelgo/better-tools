@@ -8,6 +8,7 @@ from storage import checked, write_json
 
 CLIENTS = ("thin", "managed", "ordinary", "attach")
 AUTH = ("application", "prompt", "named")
+EDITOR_COLORS = {"background", "text", "strings", "variables", "functions", "keywords", "comments", "numbers"}
 SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]"
                       r"|Insert|Delete|Enter|ArrowUp|ArrowDown|Minus|Equal|NumpadSubtract|NumpadAdd)"
                       r"|(?:Ctrl\+)?Alt\+(?:Shift\+)?Arrow(?:Left|Right)")
@@ -37,13 +38,35 @@ def validate_profile(profile):
     return profile
 
 
+def validate_editor(data):
+    if not isinstance(data, dict) or set(data) - {"fontFamily", "fontSize", "colors"}:
+        raise ValueError("Проверьте формат настроек редактора")
+    family = data.get("fontFamily", "Consolas")
+    if not isinstance(family, str) or not family.strip() or not re.fullmatch(r"[\w .-]{1,80}", family):
+        raise ValueError("Проверьте имя шрифта редактора")
+    size = data.get("fontSize", 15)
+    if type(size) is not int or not 10 <= size <= 36:
+        raise ValueError("Укажите размер шрифта от 10 до 36 пикселей")
+    colors = data.get("colors", {})
+    if not isinstance(colors, dict) or set(colors) - {"light", "dark"}:
+        raise ValueError("Проверьте темы цветов редактора")
+    for palette in colors.values():
+        if not isinstance(palette, dict) or set(palette) - EDITOR_COLORS or any(
+            not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in palette.values()
+        ):
+            raise ValueError("Проверьте цвета редактора")
+
+
 def validate(data):
-    if not isinstance(data, dict) or set(data) - {"density", "lastLaunched", "minimap"} != {"bindings", "profiles", "selected"}:
+    optional = {"density", "lastLaunched", "minimap", "editor"}
+    if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
     if type(data.get("minimap", False)) is not bool:
         raise ValueError("Проверьте настройку карты кода")
+    if "editor" in data:
+        validate_editor(data["editor"])
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
     if not isinstance(bindings, dict) or len(bindings) > 128:
         raise ValueError("Проверьте список команд")

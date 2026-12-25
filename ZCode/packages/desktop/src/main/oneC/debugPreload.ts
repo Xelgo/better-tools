@@ -3,6 +3,12 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("oneCChooseFolder", () => ipcRenderer.invoke("one-c:choose-folder"));
 contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
   ipcRenderer.invoke("one-c:save-settings", name, text));
+contextBridge.exposeInMainWorld("oneCErrorArrival", {
+  onPending(handler: () => void) {
+    ipcRenderer.on("one-c:debug-error-pending", () => handler());
+  },
+  raise: () => ipcRenderer.invoke("one-c:debug-error-raise"),
+});
 
 if (process.argv.includes("--one-c-debug-menu")) {
   contextBridge.exposeInMainWorld("oneCPanelsMenu", {

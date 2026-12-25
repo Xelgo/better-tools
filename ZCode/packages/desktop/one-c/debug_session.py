@@ -210,7 +210,7 @@ class DebugSession:
             # The target may have ended already, so it is not added to the list.
             self.error_view = error_view(event, self.modules.resolve)
             if self.on_stop:
-                self.on_stop()
+                self.on_stop(error_view=True)
             return
         self.connected.add(uid)
         self.targets[uid] = target

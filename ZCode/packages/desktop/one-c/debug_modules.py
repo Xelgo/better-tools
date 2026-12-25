@@ -26,6 +26,7 @@ class Modules:
         self.roots = {}
         self.paths = {}
         self.indices = {}
+        self.scanned_sources = set()
         for project in projects:
             if project["id"] != owner and not (
                 project["kind"] == "extension" and project.get("owner") == owner
@@ -73,6 +74,7 @@ class Modules:
         for prefix, (dump, name) in self.roots.items():
             if not obj or not slot or name != ext:
                 continue
+            relative = ""
             if dump.owner_id("Configuration.xml") == obj:
                 relative = "Ext/" + slot + ".bsl"
             else:
@@ -82,34 +84,37 @@ class Modules:
                     if file.is_file() and file.resolve() == file:
                         index.index(file)
                     self.indices[prefix] = {uid: key for key, uid in index.names.items()}
-                    if not index.names:
-                        self.index_sources(prefix, dump, ext)
-                if not self.indices[prefix]:
-                    return self.paths.get(key, "")
                 parts = self.indices[prefix].get(obj, "").split(".")
-                if len(parts) not in (2, 4) or not all(re.fullmatch(r"\w+", s) for s in parts):
-                    continue
-                base = "/".join(object_path(*parts[i : i + 2])[:-4] for i in range(0, len(parts), 2))
-                relative = base + "/Ext/" + slot + ".bsl"
-            if dump.path(relative).is_file() and dump.owner_id(relative) == obj:
+                if len(parts) in (2, 4) and all(re.fullmatch(r"\w+", s) for s in parts):
+                    base = "/".join(object_path(*parts[i : i + 2])[:-4] for i in range(0, len(parts), 2))
+                    relative = base + "/Ext/" + slot + ".bsl"
+            if relative and dump.path(relative).is_file() and dump.owner_id(relative) == obj:
                 self.paths[key] = prefix + relative
                 return prefix + relative
+            # 索引可能缺少新对象，只检查相同类型的模块，找到目标 UUID 就结束。
+            scope = (prefix, slot)
+            if scope not in self.scanned_sources:
+                if path := self.find_source(prefix, dump, key, slot):
+                    return path
+                self.scanned_sources.add(scope)
         return ""
 
-    def index_sources(self, prefix, dump, ext):
+    def find_source(self, prefix, dump, key, slot):
         # Git exports can omit ConfigDumpInfo. Use the workspace's link-safe traversal.
         from attribute_removal import files
 
+        ext, obj, prop = key
+        suffix = "Ext/" + slot + ".bsl"
         try:
             for rel, _ in files(dump):
-                if not rel.endswith(".bsl"):
-                    continue
-                prop = PROPERTIES.get(rel.rpartition("Ext/")[2][:-4])
-                if prop and (uid := dump.owner_id(rel)):
+                if (rel == suffix or rel.endswith("/" + suffix)) and (uid := dump.owner_id(rel)):
                     self.paths[(ext, uid, prop)] = prefix + rel
+                    if uid == obj:
+                        return self.paths[key]
         except (OSError, ValueError):
             # Keep already resolved frames available if an unrelated directory is inaccessible.
-            return
+            return ""
+        return ""
 
     def source(self, path, lines):
         if not path:

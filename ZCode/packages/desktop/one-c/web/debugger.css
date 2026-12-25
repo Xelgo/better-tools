@@ -588,6 +588,19 @@
 .monaco-editor .dbgCurrent {
   background: #ffcc3845;
 }
+.monaco-editor .dbgErrorArrival {
+  animation: dbgErrorArrival 300ms ease-out 3;
+}
+@keyframes dbgErrorArrival {
+  0%, 22% { background-color: #ffd43885; }
+  75%, 100% { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .monaco-editor .dbgErrorArrival {
+    animation: none;
+    background-color: #ffd43885;
+  }
+}
 .monaco-editor .dbgArrow {
   border-left: 4px solid #e7a219;
 }

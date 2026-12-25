@@ -94,6 +94,34 @@
 .idePreferences .wsField select {
   width: 100%;
 }
+.ideColors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: var(--ui-gap);
+  margin-block: var(--ui-gap);
+}
+.ideColors label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ideColors input[type="color"] {
+  flex: 0 0 34px;
+  width: 34px;
+  min-height: 24px;
+  padding: 2px;
+  background: var(--sidebg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+#editorColorPreview {
+  margin-block: var(--ui-gap);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
 @media (max-width: 690px) {
   .idePreferences {
     grid-template-columns: 1fr;
