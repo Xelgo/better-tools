@@ -219,6 +219,13 @@
                 <strong id="gitPairTitle"></strong><small id="gitPairSides"></small>
                 <button id="gitPairClose">К сравнению файлов</button>
               </div>
+              <div id="gitRestorePlan" class="gitRow" hidden>
+                <span id="gitRestoreText" role="status"></span>
+                <select id="gitRestoreFile" aria-label="Файлы восстановления"></select>
+                <button id="gitRestoreApply">Восстановить</button>
+                <button id="gitRestoreUndo">Вернуть как было</button>
+                <button id="gitRestoreCancel">Отмена</button>
+              </div>
               <div id="gitPairMessage" role="status"></div>
               <div id="gitPairEditor"></div>
             </div>
@@ -581,7 +588,7 @@
                   <div id="gitRefList"></div>
                 </div>
                 <div id="gitCommitPane">
-                  <div id="gitCommits" role="listbox" aria-label="Коммиты" tabindex="0"></div>
+                  <div id="gitCommits" role="listbox" aria-multiselectable="true" aria-label="Коммиты" tabindex="0"></div>
                   <div id="gitHistoryStatus" role="status"></div>
                 </div>
                 <div id="gitDetails" role="region" aria-label="Коммит">

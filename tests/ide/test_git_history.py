@@ -258,6 +258,49 @@ class HistoryData(Repository):
         with self.assertRaisesRegex(ValueError, "Двоичный"):
             self.ask("pair", hash=self.commit("Картинка"), parent="", old="", path="cf/Roles/Картинка.bin")
 
+    def test_two_commits_and_the_working_copy(self):
+        write(self.root, "Roles/Старая.xml", "1")
+        write(self.root, "Roles/Общая.xml", "один\nдва\n")
+        # The clock of the first computer is ahead, the parent is older all the same.
+        first = self.commit("Первая", day=9)
+        (self.root / "Roles/Старая.xml").unlink()
+        write(self.root, "Roles/Общая.xml", "один\nтри\n")
+        last = self.commit("Вторая", day=2)
+
+        def rows(answer):
+            return {file["path"]: file["status"] for file in answer["files"]}
+
+        for sides in ((first, last), (last, first)):
+            answer = self.ask("compare", **{"from": sides[0], "to": sides[1]})
+            self.assertEqual((answer["parent"], answer["hash"]), (first, last))
+        self.assertEqual([side["subject"] for side in answer["compare"]], ["Первая", "Вторая"])
+        self.assertEqual([(item["name"], item["status"]) for item in answer["objects"]], [("Общая", "M"), ("Старая", "D")])
+        swapped = self.ask("compare", **{"from": last, "to": first, "ordered": True})
+        self.assertEqual(rows(swapped), {"cf/Roles/Общая.xml": "M", "cf/Roles/Старая.xml": "A"})
+        # Commits of separate branches have only their dates.
+        git(self.repo, "checkout", "-q", "-b", "other", first)
+        other = self.commit("Другая ветка", day=5)
+        self.assertEqual(self.ask("compare", **{"from": other, "to": last})["parent"], last)
+        git(self.repo, "checkout", "-q", "main")
+
+        write(self.root, "Roles/Новая.xml", "новая")
+        (self.root / "Roles/Общая.xml").write_bytes("один\r\nчетыре\r\n".encode("utf-8-sig"))
+        answer = self.ask("compare", **{"from": last, "to": "work"})
+        self.assertEqual(rows(answer), {"cf/Roles/Новая.xml": "A", "cf/Roles/Общая.xml": "M"})
+        self.assertEqual(answer["compare"][1], None)
+        self.assertEqual(rows(self.ask("compare", **{"from": "work", "to": last}))["cf/Roles/Новая.xml"], "D")
+        path = "cf/Roles/Общая.xml"
+        self.assertEqual(self.ask("pair", parent=last, hash="work", old=path, path=path),
+                         dict(left="один\nтри\n", right="один\nчетыре\n"))
+        # A file that left only the index has not left the working copy.
+        git(self.repo, "rm", "-q", "--cached", "cf/Roles/Общая.xml")
+        self.assertEqual(rows(self.ask("compare", **{"from": last, "to": "work"}))[path], "M")
+        with self.assertRaises(ValueError):
+            self.ask("compare", **{"from": last, "to": last})
+        for bad in ("../secret.txt", "/etc/hosts", "C:/secret.txt", ".git/config"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.ask("pair", parent="", hash="work", old="", path=bad)
+
     def test_cancelled_request_ends_git(self):
         # The helper never reads its input, which is larger than the pipe.
         for data in (b"", b"x" * 1_000_000):
@@ -358,6 +401,11 @@ class HistoryData(Repository):
             commits.append(git(self.repo, "rev-parse", "HEAD"))
         self.assertEqual(self.ask("pair", hash=commits[1], parent=commits[0], old="cf/lib", path="cf/lib"),
                          dict(left="Подмодуль, коммит " + first, right="Подмодуль, коммит " + second))
+        write(self.root, "lib/file.txt", "1")
+        git(self.root / "lib", "init", "-q")
+        git(self.root / "lib", "commit", "-q", "--allow-empty", "-m", "Своё")
+        self.assertEqual(self.ask("pair", hash="work", parent=commits[0], old="cf/lib", path="cf/lib")["right"],
+                         "Подмодуль, коммит " + git(self.root / "lib", "rev-parse", "HEAD"))
         with self.assertRaises(ValueError):
             self.ask("pair", hash=commits[1], path="cf/нет")
 
@@ -367,8 +415,9 @@ class HistoryData(Repository):
         first = self.commit("Начало")
         file.write_bytes("Ну".encode("cp1251"))
         second = self.commit("Правка")
-        with self.assertRaisesRegex(ValueError, "UTF-8"):
-            self.ask("pair", hash=second, parent=first, old="cf/readme.txt", path="cf/readme.txt")
+        for value in (second, "work"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "UTF-8"):
+                self.ask("pair", hash=value, parent=first, old="cf/readme.txt", path="cf/readme.txt")
 
     def test_patch_of_a_commit(self):
         git(self.repo, "config", "i18n.logOutputEncoding", "windows-1251")
