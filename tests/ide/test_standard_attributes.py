@@ -182,7 +182,7 @@ class StandardAttributes(unittest.TestCase):
         panel = page.locator("#palette")
         for selector, name in (("#outline [data-ref]", "Номер"), ("#preview [data-control]", "Дата")):
             if panel.is_visible():
-                page.click("#panelToggle")
+                page.dispatch_event("#panelToggle", "click")
             expect(panel).to_be_hidden()
             element = page.locator(f'{selector}[title^="{name}"]')
             for _ in range(2):
