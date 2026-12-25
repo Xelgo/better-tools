@@ -22,19 +22,14 @@ button.pressed,
   background: var(--active);
   color: var(--accent);
 }
-#save:not(:disabled),
 #applySub {
   color: white;
   background: #1768b7;
 }
-#save,
 #applySub {
   padding: 6px 11px;
   font-size: var(--control);
   font-weight: 550;
-}
-#name {
-  min-width: 36px;
 }
 header {
   gap: 7px;
@@ -561,7 +556,6 @@ footer:has(.error) {
     --panel: 275px;
     --side: 242px;
   }
-  #version,
   .outlineBar b {
     display: none;
   }

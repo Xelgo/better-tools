@@ -8,6 +8,7 @@ from app import Dump, document, save, save_support, Conflict
 from bsl_service import LanguageServer, project_files
 from metadata import Support
 
+from clean_dump import open_support
 from check_forms import descriptor, name, project, write
 from metadata import xml
 
@@ -226,13 +227,15 @@ def browser_check(root):
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('request',lambda r:calls.append(r.post_data_json) if r.url.endswith('/api/bsl') else None)
             page.goto(url)
+            from clean_dump import open_module
+            open_module(page, initial + mod)
             page.wait_for_selector("#editor .view-line")
             page.wait_for_function('active?.ready && active.mode==="bsl"')
             assert page.evaluate('editor.getOption(monaco.editor.EditorOption.readOnly)')
             # Startup probes the project even when the first module is locked.
             assert all(r["action"] == "status" and r["path"] == "Configuration.xml" for r in calls), calls
             calls.clear()
-            expect(page.locator('#supportButton .supportIcon.rule0 .padlock')).to_be_visible()
+            expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule0 .padlock')).to_be_visible()
             page.locator('#tree').evaluate('tree => tree.scrollTop = 0')
             expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule0')).to_have_attribute(
                 'aria-label', 'Не редактируется')
@@ -273,7 +276,7 @@ def browser_check(root):
             assert page.evaluate('card.dirty')
             row = page.locator('#tree .row').filter(has=page.locator('.label',has_text=Path(base).name))
             expect(row.locator('.supportIcon.rule1')).to_be_visible()
-            page.click('#supportButton')
+            open_support(page)
             page.wait_for_selector('#supportRows select')
             expect(page.locator('#supplierSource')).to_contain_text(supplier+'.cf')
             expect(page.locator('#supplierSource')).to_contain_text('не найден')
@@ -324,7 +327,7 @@ def browser_check(root):
             assert (root/(base+'.xml')).read_bytes()==before
             assert page.evaluate('p=>walkTree(card.n.children,n=>n.path===p).support===1',form+'.xml')
             assert not calls
-            page.click('#supportButton')
+            open_support(page)
             page.wait_for_selector('#supportRows select')
             expect(page.locator('#supportSave')).to_be_disabled()
             page.click('#supportCancel')
@@ -351,7 +354,7 @@ def browser_check(root):
             expect(row.locator('.supportIcon.rule2')).to_be_visible()
             assert page.evaluate('card.dirty && card.doc.support===2 && card.revision===originalRevision')
             set_rule(page.evaluate('configuration.supportId'),1)
-            expect(page.locator('#supportButton .supportIcon.rule1')).to_be_visible()
+            expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule1')).to_be_visible()
             assert page.evaluate('''configuration.support===1 && active===codeTab && active.dirty &&
                 walkTree(configuration.parent.children,n=>n.path==="Ext/SessionModule.bsl").support===1''')
             assert (root/(base+'.xml')).read_bytes()==before
@@ -369,7 +372,7 @@ def browser_check(root):
             page.wait_for_selector("#tree .row")
             page.wait_for_function('active?.ready && supportEditor.blocked()')
             calls.clear()
-            page.click('#supportButton')
+            open_support(page)
             page.wait_for_selector('#supportRows select')
             expect(page.locator('#supplierSource')).to_contain_text('Self')
             expect(page.locator('#supportState')).to_contain_text('Только чтение')
@@ -426,7 +429,7 @@ def platform_check(tmp):
             browser=pw.chromium.launch(channel='msedge',headless=True)
             page=browser.new_page(viewport={'width':1090,'height':890})
             page.goto(proc.stdout.readline().strip())
-            page.click('#supportButton')
+            open_support(page)
             page.wait_for_selector('#supportEnable')
             page.screenshot(path='.tools/support-enable.png')
             with page.expect_response('**/api/support',timeout=120000) as response:
@@ -436,12 +439,12 @@ def platform_check(tmp):
             assert response.value.ok,response.value.text()
             expect(page.locator('#supportDialog')).to_be_hidden()
             page.wait_for_function('configuration && !supportEditor.blocked()')
-            expect(page.locator('#supportButton .supportIcon.rule1')).to_be_visible()
+            expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule1')).to_be_visible()
             assert page.evaluate('''uids=>uids.every(uid=>
                 walkTree(configuration.parent.children,n=>n.supportId===uid)?.support===0)''',list(children.values()))
             page.reload()
-            expect(page.locator('#supportButton .supportIcon.rule1')).to_be_visible()
-            page.click('#supportButton')
+            expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule1')).to_be_visible()
+            open_support(page)
             expect(page.locator('#supplierSource')).to_contain_text('Найден файл')
             expect(page.locator('#supportRows select').first).to_be_enabled()
             expect(page.locator('#supportEnable')).to_be_hidden()

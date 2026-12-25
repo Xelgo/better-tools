@@ -8,6 +8,7 @@ import extension_forms
 import form_controls
 import managed_forms
 from data_types import attribute_source, description, form_object, read_types
+from extension_fields import standards
 from metadata import localized, object_path, xml
 from properties import _spans, inspect_xml, patch_xml
 
@@ -56,6 +57,15 @@ def data_paths(root, owner, dump=None):
         result[path] = dict(kind=kind, title=title or path.split(".")[-1], table=table, member=member,
                             enum=len(types) == 1 and types[0].startswith("cfg:EnumRef."))
 
+    def add_standard(prefix, obj, table=""):
+        # 1С хранит в DataPath английские имена стандартных реквизитов.
+        for field in standards(obj, ""):
+            kind = "CheckBoxField" if field["dataType"] == "Булево" else "LabelField" if table else "InputField"
+            result[prefix + "." + field["dataName"]] = dict(
+                kind=kind, title=field["synonym"], table=table, member=False, enum=False, standard=True,
+                dataType=field["dataType"], controlName=prefix.split(".")[-1][:60] + field["label"] if table else field["label"],
+                alias=prefix + "." + field["label"])
+
     for attr in root.findall("Attributes/Attribute"):
         prefix = attr.get("name")
         if not prefix:
@@ -66,14 +76,7 @@ def data_paths(root, owner, dump=None):
         # 表单所属对象和属性声明的对象可能不同，拖放与预览必须使用同一份类型声明。
         obj_type = resolve(attr)
         if obj_type is not None:
-            if obj_type.tag == "Catalog":
-                for key, name in (("CodeLength", "Код"), ("DescriptionLength", "Наименование")):
-                    if obj_type.findtext("Properties/" + key) != "0":
-                        add(prefix + "." + name)
-            elif obj_type.tag == "Document":
-                add(prefix + ".Дата")
-                if obj_type.findtext("Properties/NumberLength") != "0":
-                    add(prefix + ".Номер")
+            add_standard(prefix, obj_type)
             for obj in obj_type.findall("ChildObjects/*"):
                 if obj.tag not in ("Attribute", "Dimension", "Resource", "TabularSection"):
                     continue
@@ -84,12 +87,19 @@ def data_paths(root, owner, dump=None):
                 add(path, obj.find("Properties"), collection=obj.tag == "TabularSection", member=True)
                 for col in obj.findall("ChildObjects/Attribute/Properties"):
                     add(path + "." + col.findtext("Name", ""), col, table=path, member=True)
+                if obj.tag == "TabularSection":
+                    add_standard(path, obj, path)
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result
+
+
+def data_path(path, available):
+    """Return the stored path for the Russian name of a standard attribute, other paths as they are."""
+    return path if path in available else next((key for key, info in available.items() if info.get("alias") == path), path)
 
 
 def insert(raw, root, parent, before, content, moving=(), section="ChildItems"):
@@ -260,6 +270,35 @@ def update_attribute(raw, spec, remove, support, mode):
     return raw, new_name
 
 
+def value_types(raw, table, name):
+    path = f"Attributes/Attribute[@name='{table or name}']" + (f"/Columns/Column[@name='{name}']" if table else "")
+    return {(e.text or "").strip().split(":")[-1] for e in xml(raw).findall(path + "/Type/*") if not e.tag.endswith("Qualifiers")}
+
+
+def drop_lost_fields(raw, table, name, available):
+    """1C refuses a form whose lists keep fields of an earlier type, so they go with the change of the type."""
+    known = {p.casefold() for key, info in available.items() for p in (key, info.get("alias", key))}
+    prefix = (f"{table}.{name}." if table else name + ".").casefold()
+    root = xml(raw)
+    ids = {root: "0"}
+    for parent in root.iter():
+        ids.update((child, f"{ids[parent]}.{i}") for i, child in enumerate(parent))
+    cuts = set()
+    for attr in root.findall("Attributes/Attribute"):
+        if attr.get("name") != (table or name):
+            continue
+        for box in attr.findall("Save") + attr.findall("UseAlways"):
+            lost = [field for field in box.findall("Field")
+                    if (path := (field.text or "").strip().casefold()).startswith(prefix) and path not in known]
+            # A list without fields leaves no element, as the Designer writes it.
+            if lost:
+                cuts.update(ids[x] for x in ([box] if len(lost) == len(box) else lost))
+    if cuts:
+        for start, end in sorted(_spans(raw, cuts, whole=True).values(), reverse=True):
+            raw = raw[:len(raw[:start].rstrip())] + raw[end:]
+    return raw
+
+
 def attribute_step(raw, spec, cfg, editing, support, mode):
     if not isinstance(spec, dict) or not ("types" in spec or "type" in spec):
         raise ValueError("Выберите тип реквизита формы")
@@ -311,6 +350,8 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
 
 def place(raw, spec, available):
     root = xml(raw)
+    if isinstance(spec, dict) and isinstance(spec.get("dataPath"), str):
+        spec = dict(spec, dataPath=data_path(spec["dataPath"].strip(), available))
     parent, content, name = form_controls.template(root, spec, available)
     return insert(raw, root, parent, spec.get("before", ""), content), name
 
@@ -351,8 +392,14 @@ def project(dump, rel, raw, structure, draft, support, mode):
             if cfg is None and not dump.external:
                 cfg = xml(dump.path("Configuration.xml"))[0]
             editing = "attributeType" in step
+            before = raw
             raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode)
             available = paths(dump, rel, raw, draft)
+            if editing:
+                table = step["attributeType"].get("table")
+                # The IDE does not know all fields of a type: with the same type they all stay.
+                if value_types(before, table, name) != value_types(raw, table, name):
+                    raw = drop_lost_fields(raw, table, name, available)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)

@@ -122,7 +122,7 @@ footer #remove svg { color: var(--error); }
 
 main { position: relative; flex: 1; min-height: 0; }
 #list { height: 100%; overflow: auto; outline: none; padding: 6px; }
-#list, dialog, #packages, .error { scrollbar-width: thin; }
+#list, dialog, #packages { scrollbar-width: thin; }
 .workspace {
   gap: 12px;
   padding: 9px 12px 9px 10px;
@@ -209,10 +209,31 @@ time {
   white-space: pre-line;
   overflow-wrap: anywhere;
   user-select: text;
-  max-height: 76px;
+  max-height: 30vh;
   overflow: auto;
 }
-#error { background: var(--error-bg); padding: 9px 16px; border-top: 1px solid var(--line); }
+#error { max-height: 60vh; background: var(--error-bg); padding: 9px 16px; border-top: 1px solid var(--line); }
+/* The usual scrollbar of GTK and macOS hides itself, and a long text would look complete. */
+.error::-webkit-scrollbar { width: 10px; }
+.error::-webkit-scrollbar-thumb {
+  background: var(--edge);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 5px;
+}
+.error code {
+  display: block;
+  margin: 6px 0 8px;
+  padding: 7px 9px;
+  font: 12px/1.45 ui-monospace, Consolas, monospace;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.error button { display: inline-block; height: 28px; font-size: 13px; color: var(--fg); }
+.error details { margin-top: 6px; }
+.error summary { cursor: pointer; width: fit-content; }
 
 dialog {
   width: min(430px, 94vw);

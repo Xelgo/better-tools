@@ -105,6 +105,12 @@ window.formElementsDraft = (() => {
     };
     if (node.kind === "Column") after.openFields.add(node.parent);
     if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.id);
+    // Вложенные пути прежнего типа убрал сервер. Отметка самого реквизита остаётся только у сохраняемого типа.
+    const saved = attributeType && node.props.find(p => p.savedFields);
+    if (saved && !canSaveField(node.props.find(p => p.key === "Type").value || "Произвольный")) {
+      const fields = saved.value.split("\n");
+      if (fields.includes(node.name)) after.changes[saved.id] = fields.filter(f => f !== node.name).join("\n");
+    }
     t.history.push({ structure: true, before, after });
     t.redo = [];
     metadataTools.restore(t, after);
@@ -285,7 +291,7 @@ window.formElementsDraft = (() => {
           kind.add(new Option("Поле флажка", "CheckBoxField"));
       }
       kind.add(new Option("Обычная группа", "UsualGroup"));
-      $("newElementName").placeholder = entry ? input.value.split(".").at(-1) : "Автоматически";
+      $("newElementName").placeholder = entry ? entry.controlName || input.value.split(".").at(-1) : "Автоматически";
       $("newElementTitle").placeholder = entry?.title || "По реквизиту";
       if (entry?.table) {
         const table = t.doc.nodes.find(

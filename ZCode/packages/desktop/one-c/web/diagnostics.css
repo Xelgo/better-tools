@@ -320,14 +320,16 @@
     padding-left: calc(6px + var(--indent) * 12px);
   }
 }
+@container (max-width: 500px) {
+  .problemTools #projectProgress {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
 @container (max-width: 410px) {
   .problemColumns span {
     text-overflow: ellipsis;
     overflow: hidden;
-  }
-  .problemTools #projectProgress {
-    order: 1;
-    flex-basis: 100%;
   }
   .problemTools #checkProject {
     padding-inline: 0;

@@ -1,6 +1,3 @@
-.dbgPanel .dockTab {
-  flex-shrink: 0;
-}
 .dbgPanel .dockTabs {
   max-width: calc(100% - 58px);
 }
@@ -67,7 +64,7 @@
   cursor: default;
 }
 #toggleDebug {
-  min-width: 0;
+  min-width: 32px; /* The icon with its padding. */
   max-width: 22vw;
 }
 #toggleDebug.paused,

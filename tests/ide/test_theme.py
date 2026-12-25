@@ -4,7 +4,7 @@ import json
 import subprocess
 import unittest
 
-from test_module_panel import Browser, COMMON, ROOT, expect, open_module
+from test_module_panel import Browser, COMMON, ROOT, expect, open_module, wait_for_ide
 
 # The page, the native controls and the editor, whose background comes from the theme of Monaco.
 LOOK = """() => [document.body, document.querySelector("#editor .monaco-editor-background")]
@@ -154,6 +154,7 @@ class Theme(Browser):
                 file.write_text(text, "utf8")
                 self.assertEqual(self.desktop(), "system", text)
                 page.reload()
+                wait_for_ide(page)
                 self.mode(page, "Авто")
                 expect(page.locator("body.dark")).to_have_count(1)
             self.click(page, "Светлая")

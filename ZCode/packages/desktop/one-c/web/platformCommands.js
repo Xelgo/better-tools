@@ -168,9 +168,9 @@ window.platformOperation = (app, command, title, helpers) => {
 // Shared by application properties and the database import assistant.
 window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
   const loginFields = (application) =>
-    '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
-    "Использовать автономный сервер</label>" +
-    (application ? '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
+    (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
+      "Использовать автономный сервер</label>" +
+      '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       "Держать соединение с базой</label>" : "") +
     '<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">Вход Windows (в том числе доменный)</label>' +
     field("Пользователь 1С", "User", "", "", "По умолчанию") +
@@ -179,12 +179,14 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
     '<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">Использовать сохранённый пароль</label>' +
     '<p id="wsLoginHint">Пароль будет зашифрован для текущего пользователя.</p>';
 
-  function loginControls(changed) {
+  // The import assistant has no application checkboxes and passes usesStandalone instead.
+  function loginControls(changed, usesStandalone) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
     const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
+    const standalone = usesStandalone || (() => !engine.closest("label").hidden && engine.checked);
     let savedId, selected;
     function show() {
-      const active = !engine.closest("label").hidden && engine.checked;
+      const active = standalone();
       windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
@@ -200,19 +202,22 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
       show();
       changed();
     }
-    engine.onchange = windows.onchange = keep.onchange = () => {
+    windows.onchange = keep.onchange = () => {
       password.value = "";
       show();
       changed();
     };
+    if (engine) engine.onchange = windows.onchange;
     user.oninput = resetSecret;
     password.oninput = changed;
     return {
       reset(entry, id) {
         selected = !!entry;
-        engine.closest("label").hidden = entry?.kind !== "file";
-        engine.checked = entry?.useStandalone === true;
-        if (connection) connection.checked = entry?.keepConnection === true;
+        if (engine) {
+          engine.closest("label").hidden = entry?.kind !== "file";
+          engine.checked = entry?.useStandalone === true;
+          connection.checked = entry?.keepConnection === true;
+        }
         windows.checked = supportsWindowsAuth() && entry?.windowsAuth === true;
         user.value = entry?.user || "";
         password.value = "";
@@ -221,11 +226,11 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
         show();
       },
       resetSecret,
+      show,
       values() {
-        const useStandalone = !engine.closest("label").hidden && engine.checked;
-        const windowsAuth = !useStandalone && windows.checked;
-        const params = { useStandalone, windowsAuth, user: windowsAuth ? "" : val("User") };
-        params.keepConnection = !!connection?.checked;
+        const windowsAuth = !standalone() && windows.checked;
+        const params = { windowsAuth, user: windowsAuth ? "" : val("User") };
+        if (engine) Object.assign(params, { useStandalone: standalone(), keepConnection: connection.checked });
         if (selected && !windowsAuth) {
           if (keep.checked) params.passwordFrom = savedId;
           else params.password = password.value;

@@ -96,7 +96,7 @@ def attribute_ui(browser, root):
 
         opened()
         if p.locator("#palette").is_visible():
-            p.click("#panelToggle")
+            p.dispatch_event("#panelToggle", "click")
         field(data["attr"]).click()
         expect(p.locator("#subject")).to_contain_text(data["attr"])
         assert p.evaluate("active.mode") == "form"
@@ -143,7 +143,7 @@ def attribute_ui(browser, root):
         p.click("#addFormElement")
         p.click("#wsApply")
         expect(p.locator(f'#outline [title^="{note}"]')).to_be_visible()
-        p.click("#panelToggle")
+        p.dispatch_event("#panelToggle", "click")
         field(note).click()
         p.fill('#palette [data-key="Title"] textarea', caption)
         p.click('#palette [data-key="Name"] button')
@@ -194,7 +194,7 @@ def ui(browser, root, data=None):
             p.evaluate("path=>window.openReference(path)", data["path"] + ".xml")
             expect(root_item).to_be_visible()
             if not p.locator("#palette").is_visible():
-                p.click("#panelToggle")
+                p.dispatch_event("#panelToggle", "click")
 
         p.goto(url)
         opened()

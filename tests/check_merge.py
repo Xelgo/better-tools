@@ -12,6 +12,7 @@ sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from metadata import Dump
 from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import open_support
 from projects import Workspace
 
 
@@ -265,7 +266,7 @@ def exercise(base):
             expect(page.locator(".mergeRow.leaf")).to_have_count(1)
             expect(page.locator(".mergeRow.leaf")).to_contain_text("Версия")
             page.click("#mergeCancel")
-            page.click("#supportButton")
+            open_support(page)
             page.click("#supplierCompare")
             page.fill("#wsCompareFolder", str(other))
             page.click("#wsApply")
@@ -382,6 +383,7 @@ def exercise(base):
             page.click("#moduleOK")
             expect(row).to_contain_text("Удалить")
             page.click("#mergeCancel")
+            page.click("dialog.question .yes")
             assert (root / module).read_bytes() == full.encode()
             (other / module).write_bytes(incoming.encode())
             rules.write_bytes(closed_delivery())

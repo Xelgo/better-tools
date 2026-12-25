@@ -81,6 +81,22 @@ class Reader(unittest.TestCase):
             self.tabs.write_text(data, encoding="utf-8")
             self.assertEqual(app.read_pins(self.workspace), [])
 
+    def test_session_belongs_to_workspace_and_ignores_late_writes(self):
+        outside = self.root.parent / "outside"
+        outside.mkdir()
+        (outside / self.config.name).write_bytes(self.config.read_bytes())
+        project = self.api("workspace", dict(op="project", kind="configuration",
+                                             revision=0, path=str(outside)))["projects"][-1]
+        tab = dict(self.pin, path=project["prefix"] + self.config.name, kind="Configuration", title="Пример")
+        session = dict(tabs=[dict(tab, pinned=True), dict(tab, mode="xml")], active=1)
+        self.api("session", dict(session, stamp=2))
+        self.api("session", dict(tabs=[], active=-1, stamp=1))
+        self.api("session", dict(tabs=[dict(tab, mode="unknown")], active=0, stamp=3), 400)
+        self.assertEqual(self.api("session"), session)
+        self.assertEqual(self.api("pins"), [dict(self.pin, path=tab["path"])])
+        self.assertTrue(self.workspace.file.with_name("session.json").is_file())
+        self.assertFalse(list(outside.rglob("session.json")))
+
     def test_browser_form(self):
         from playwright.sync_api import sync_playwright
 

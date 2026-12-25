@@ -4,7 +4,7 @@ import json
 import sys
 import unittest
 
-from test_module_panel import Browser, COMMON, DOCUMENT, MANAGER, descriptor, expect, open_module, write
+from test_module_panel import Browser, COMMON, DOCUMENT, MANAGER, descriptor, expect, open_module, wait_for_ide, write
 
 FILLING = "CommonModules/ЗаполнениеДокументов/Ext/Module.bsl"
 MAC = sys.platform == "darwin"
@@ -85,7 +85,7 @@ class CodeHistory(Browser):
                                    data={"settings": {"bindings": bindings, "profiles": [], "selected": 0}})
         self.assertEqual(answer.status, 200, answer.text())
         page.reload()
-        page.wait_for_function("() => typeof active === 'object' && active?.ready")
+        wait_for_ide(page)
 
     def test_definition_in_another_module(self):
         with self.session() as page:

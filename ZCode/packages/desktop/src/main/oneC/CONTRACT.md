@@ -59,9 +59,19 @@ renderer only updates the field that initiated the request while its dialog rema
 Browser sessions and file pickers keep using POST /api/browse.
 
 panelList in showPanel.js is the only list of panels. The page sends the quick panels with
-oneCPanelsMenu.update([{ id, title, reason }]), a non-empty reason disables the item. The window
+oneCPanelsMenu.update([{ id, title, reason, icon }]). A non-empty reason disables the item.
+The optional icon is a PNG data URL, rendered and decoded just like debug menu icons. The window
 menu returns the panel ID or "others" through onCommand. The page opens the panel with its existing
 command and ignores the menu while a dialog is open. Without the preload it shows its own menu.
+
+The bar of buttons and its list belong to toolbar.js. A native menu cannot start a drag, so the window menu has one
+item and oneCToolbar.onOpen(handler) asks the page to open its own list. The page ignores it while a dialog is open.
+POST /api/toolbar takes { toolbar: { perspective: [command or "|"] } } and changes only these perspectives in
+toolbar.json, null returns the default set. The import adds replace: true and replaces all the sets. flushTabs()
+also waits for the last change of the bar.
+The reader checks the form of the names, not their meaning: names of a newer version stay in the file. It puts the
+stored sets into data-toolbar of the page. A damaged file means the default sets. ideSettings.run(id) is the only way
+to run a command for its key and its button.
 
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.
@@ -198,7 +208,7 @@ Removal is scoped to a workspace project ID at a revision. Only explicit confirm
 
 The reader admits creation and database exports through the workspace writer. The platform uses fixed commands and installed versions only. Wizard previews never register projects. New sources use new directories, while names, versions and optional bindings belong to the workspace registry.
 
-POST /api/workspace with databaseImport creates new projects only. importConfiguration defaults to true and requires label when selected. extensions contains only checked name/label pairs. A new configuration owns all selected extensions and binds the database by default. For extensions alone, require a nonempty selection. Workspace leaves owner empty when no configuration exists, infers a sole configuration and requires a valid configuration ID in owner when several exist. Reject unrelated owner IDs and do not create or replace application connections for this mode. Reject replacement IDs, missing selections and conflicting project labels (trimmed, case-insensitive) before starting Platform. Platform serializes the export with other commands and builds. The worker prepares a private registry copy outside the workspace lock. Only the workspace writer can publish it at the admitted revision. Progress reports workspaceRevision after publication. The renderer refreshes older workspace views from GET /api/workspace without replaying the import.
+POST /api/workspace with databaseImport creates new projects only. importConfiguration defaults to true and requires label when selected. extensions contains only checked name/label pairs. A new configuration owns all selected extensions and binds the database unless bind is false. base.useStandalone selects the tool of the import. The optional application object holds useStandalone and keepConnection of the saved binding, without it the binding repeats base. Both tools report the same generation, so the snapshot of the import serves either binding. For extensions alone, require a nonempty selection. Workspace leaves owner empty when no configuration exists, infers a sole configuration and requires a valid configuration ID in owner when several exist. Reject unrelated owner IDs and do not create or replace application connections for this mode. Reject replacement IDs, missing selections and conflicting project labels (trimmed, case-insensitive) before starting Platform. Platform serializes the export with other commands and builds. The worker prepares a private registry copy outside the workspace lock. Only the workspace writer can publish it at the admitted revision. Progress reports workspaceRevision after publication. The renderer refreshes older workspace views from GET /api/workspace without replaying the import.
 
 The application menu uses databaseExport on POST /api/workspace. It accepts the saved application id,
 optional one-time engine, revision and targets containing name and absolute path. An empty name denotes

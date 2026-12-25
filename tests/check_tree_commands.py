@@ -28,7 +28,7 @@ def exercise(browser, base, linked):
             page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
         else:
-            page.wait_for_function("active?.ready")
+            page.wait_for_selector("#tree .row")
         tree, menu = page.locator("#tree"), page.locator("#context")
         key = page.keyboard.press
 

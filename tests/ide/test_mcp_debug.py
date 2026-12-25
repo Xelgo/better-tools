@@ -699,7 +699,7 @@ class Window(Debugger):
         page.on("pageerror", lambda exc: self.errors.append(str(exc)))
         page.set_default_timeout(20000)
         page.goto(self.url)
-        page.wait_for_function("() => typeof active === 'object' && active?.ready")
+        test_module_panel.wait_for_ide(page)
         return page
 
     def rows(self, page):
@@ -980,7 +980,7 @@ class Window(Debugger):
                 arg=json.dumps([list(row) for row in expected], ensure_ascii=False, separators=(",", ":")))
 
         page.goto(self.url)
-        page.wait_for_function("() => typeof active === 'object' && active?.ready")
+        test_module_panel.wait_for_ide(page)
         # The module is closed, then it has a draft: the lines of the agent belong to the saved text.
         self.points("set", 7, condition="Истина")
         rows((7, "Истина"))

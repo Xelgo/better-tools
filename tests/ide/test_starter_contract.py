@@ -1,4 +1,4 @@
-"""The helper on Python and the native starter work in turn on one profile and give the same answers."""
+"""The native starter reads and updates an isolated profile across launches."""
 from io import BytesIO
 import json
 import os
@@ -12,11 +12,12 @@ import unicodedata
 import unittest
 from zipfile import ZipFile
 
-from starter import packages
+BASE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BASE / "packaging"))
+import distribution as packages
 
-SCRIPT = Path(packages.__file__).resolve()
+MARKER = ".better-tools-install.json"
 EXE = shutil.which(os.environ.get("BT_STARTER", ""))  # ci/starter.sh builds it.
-SIDES = dict(python=[sys.executable, "-I", "-B", "-X", "utf8", SCRIPT], rust=[EXE, "--cli"])
 
 
 def install(parent, kind="ide", version="1.2.3"):
@@ -26,7 +27,7 @@ def install(parent, kind="ide", version="1.2.3"):
                  app / ("out/main/ide.js" if kind == "ide" else "starter/main.cjs")):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.touch()
-    (root / packages.MARKER).write_text(json.dumps(dict(kind=kind, version=version, files=[])))
+    (root / MARKER).write_text(json.dumps(dict(kind=kind, version=version, files=[])))
     return root
 
 
@@ -110,42 +111,44 @@ class Native(unittest.TestCase):
         self.parent = self.root / "Йога"
         self.parent.mkdir()
 
-
-class StarterContract(Native):
     def write(self, ide, **other):
         self.file.write_text(json.dumps(dict(directory=str(self.parent), ide=ide, **other)), "utf8")
 
-    def call(self, side, *args, code=0, text=None):
-        result = subprocess.run([*SIDES[side], *args], capture_output=True, encoding="utf8", timeout=180, input=text,
+    def call(self, *args, code=0, text=None, command=None):
+        command = command or [EXE, "--cli"]
+        result = subprocess.run([*command, *args], capture_output=True, encoding="utf8", timeout=180, input=text,
                                 env={**os.environ, "ZCODE_DATA_BASE_DIR": str(self.home.parent)})
-        self.assertEqual(result.returncode, code, (side, args, result.stderr))
+        self.assertEqual(result.returncode, code, (args, result.stderr))
         return json.loads(result.stdout) if not code else result.stderr
 
-    def both(self, *args, **options):
-        return [self.call(side, *args, **options) for side in SIDES]
 
+class StarterContract(Native):
     def assert_versions(self, *versions):
-        for state in self.both("list"):
-            self.assertEqual(sorted(state["ide"]), sorted(versions))
+        state = self.call("list")
+        self.assertEqual(sorted(state["ide"]), sorted(versions))
 
     def test_installed_and_missing(self):
         root = install(self.parent)
         starter = install(self.home, "starter", "9.0.0")
         self.write({"1.2.3": str(self.parent), "1.10.0": str(self.parent), "2.0.0": "IDE"}, starter="9.0.0")
-        for state in self.both("list"):
-            self.assertEqual(state, dict(
-                directory=str(self.parent), ide={"1.2.3": str(root / packages.executable("ide"))}, update="9.0.0",
-                starterPath=str(starter / packages.executable("starter"))))
+        state = self.call("list")
+        self.assertEqual(state, dict(
+            directory=str(self.parent), ide={"1.2.3": str(root / packages.executable("ide"))}, update="9.0.0",
+            starterPath=str(starter / packages.executable("starter"))))
+        stub = starter / packages.resources("starter") / "starter/main.cjs"
+        stub.rename(self.home / "stub")
+        self.assertIsNone(self.call("list")["starterPath"])
+        (self.home / "stub").rename(stub)
         starter.rename(self.home / "old")
-        for state in self.both("list"):
-            self.assertIsNone(state["update"])
-            self.assertIsNone(state["starterPath"])
+        state = self.call("list")
+        self.assertIsNone(state["update"])
+        self.assertIsNone(state["starterPath"])
 
     def test_damaged_installation(self):
         self.write({"1.2.3": str(self.parent)})
         root = install(self.parent)
         app = root / packages.resources("ide")
-        marker = root / packages.MARKER
+        marker = root / MARKER
         self.assert_versions("1.2.3")
         for file in (root / packages.executable("ide"), app / "package.json", app / "out/main/ide.js", marker):
             content = file.read_bytes()
@@ -186,13 +189,13 @@ class StarterContract(Native):
             self.write({"1.2.3": str(name)})
             self.assert_versions("1.2.3")
         if os.name == "nt":
-            for state in self.both("directory", names[1]):
-                self.assertEqual(state["directory"].lower(), str(names[1]).lower())
-                self.assert_versions("1.2.3")
+            state = self.call("directory", names[1])
+            self.assertEqual(state["directory"].lower(), str(names[1]).lower())
+            self.assert_versions("1.2.3")
 
     def test_state_file(self):
-        for state in self.both("list"):
-            self.assertEqual(state, dict(directory=str(self.home / "IDE"), ide={}, update=None, starterPath=None))
+        state = self.call("list")
+        self.assertEqual(state, dict(directory=str(self.home / "IDE"), ide={}, update=None, starterPath=None))
         self.assertFalse(self.file.exists())
         install(self.parent)
         # The first versions had no key for the starter. An editor could add the mark.
@@ -202,13 +205,12 @@ class StarterContract(Native):
         for text in ("", "{", '{"directory": "IDE", "ide": {'):
             self.file.write_text(text)
             for args in (["list"], ["directory", self.parent]):
-                for error in self.both(*args, code=1):
-                    self.assertTrue(error.strip())
-                    self.assertEqual(self.file.read_text(), text)
+                error = self.call(*args, code=1)
+                self.assertTrue(error.strip())
+                self.assertEqual(self.file.read_text(), text)
         for text in ("{}", "[]", '{"directory": "IDE", "ide": {"../1.2.3": "IDE"}}'):
             self.file.write_text(text)
-            for error in self.both("list", code=1):
-                self.assertTrue(error.strip())
+            self.assertTrue(self.call("list", code=1).strip())
 
     def test_directory(self):
         install(self.parent)
@@ -217,32 +219,42 @@ class StarterContract(Native):
         target = self.root / "Новая папка"
         target.mkdir()
         link(self.root / "link", target)
-        for number, side in enumerate([*SIDES, *SIDES]):
-            with self.subTest(side=side, number=number):
+        for number in range(4):
+            with self.subTest(number=number):
                 folder = self.parent if number % 2 else target
                 # The old file must stay whole until the new one takes its place.
                 before, copy = self.file.read_bytes(), self.root / f"copy{number}"
                 os.link(self.file, copy)
-                state = self.call(side, "directory", self.root / "link" if folder == target else folder)
+                state = self.call("directory", self.root / "link" if folder == target else folder)
                 self.assertEqual((state["directory"], list(state["ide"])), (str(folder), ["1.2.3"]))
                 self.assertEqual(copy.read_bytes(), before)
                 self.assertEqual(json.loads(self.file.read_bytes()),
                                  dict(directory=str(folder), ide={"1.2.3": str(self.parent)}, **extra))
                 self.assertEqual([p.name for p in self.home.iterdir() if p.suffix != ".lock"], [self.file.name])
-                for state in self.both("list"):
-                    self.assertEqual(state["directory"], str(folder))
+                state = self.call("list")
+                self.assertEqual(state["directory"], str(folder))
         before = self.file.read_bytes()
         for folder in (self.file, self.root / "missing"):
-            for error in self.both("directory", folder, code=1):
-                self.assertTrue(error.strip())
-                self.assertEqual(self.file.read_bytes(), before)
+            error = self.call("directory", folder, code=1)
+            self.assertTrue(error.strip())
+            self.assertEqual(self.file.read_bytes(), before)
 
     def test_command_line(self):
-        for error in self.both("unknown", code=1):
-            self.assertIn("Неизвестная команда", error)
+        error = self.call("unknown", code=1)
+        self.assertIn("Неизвестная команда", error)
         # The form of a proxy comes through stdin after any command.
-        self.assertEqual(*self.both("list", "--stdin", text='{"session": ""}'))
-        self.both("list", "--stdin", text="{", code=1)
+        self.assertEqual(self.call("list"), self.call("list", "--stdin", text='{"session": ""}'))
+        self.call("list", "--stdin", text="{", code=1)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Elsewhere a message box would wait for a click")
+    def test_window_without_a_profile(self):
+        taken = self.root / "Занято"
+        taken.write_text("", "utf8")
+        env = {name: value for name, value in os.environ.items() if name not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        result = subprocess.run([EXE], capture_output=True, encoding="utf8", timeout=60,
+                                env=dict(env, ZCODE_DATA_BASE_DIR=str(taken)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(taken / "one-c"), result.stderr)
 
 
 class PythonForIde(Native):
@@ -281,7 +293,7 @@ class PythonForIde(Native):
   const show = "import sys; sys.stdout.buffer.write(sys.executable.encode())";
   require("child_process").spawnSync(m.findPython(env), ["-I", "-c", show], { env, stdio: "inherit" });
 })"""
-        script = SCRIPT.parents[1] / "ZCode/packages/desktop/one-c/python.mjs"
+        script = BASE / "ZCode/packages/desktop/one-c/python.mjs"
         result = subprocess.run([shutil.which("node"), "-e", code, script.as_uri(), self.folder], capture_output=True,
                                 encoding="utf8", timeout=180)
         self.assertEqual(result.stdout, str(file or ""), result.stderr)

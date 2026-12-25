@@ -7,6 +7,26 @@ function icon(name, cls = "", color = "") {
     name + '"/></svg>';
 }
 
+// The system menu takes only raster icons. One gray is readable on its light and dark background.
+async function nativeIcons(items) {
+  const response = await fetch("vendor/lucide-static/sprite.svg");
+  const sprite = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
+  const icons = {};
+  for (const {id, icon} of items) {
+    const symbol = sprite.getElementById(icon);
+    const image = new Image();
+    image.src = "data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" ' +
+      'stroke="#808080" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' + symbol.innerHTML + "</svg>");
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    icons[id] = canvas.toDataURL();
+  }
+  return icons;
+}
+
 window.nodeIcon = (() => {
   const icons = {
     Workspace: ["folder-open"],

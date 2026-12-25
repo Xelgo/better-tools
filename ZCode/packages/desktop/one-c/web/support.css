@@ -1,7 +1,3 @@
-#supportButton {
-  color: var(--accent);
-  font-size: var(--control);
-}
 .supportIcon {
   --top-face: #fff19a;
   --left-face: #ffcf26;

@@ -7,6 +7,7 @@ import sys
 import unittest
 
 from test_module_panel import Browser, CATALOG, COMMON, MANAGER, ROOT, expect, open_module
+from clean_dump import open_support
 from check_forms import write
 
 sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
@@ -175,7 +176,7 @@ class Questions(Browser):
         rules = self.root / "Ext/ParentConfigurations.bin"
         original = rules.read_bytes()
         with self.session() as page:
-            page.click("#supportButton")
+            open_support(page)
             dialog = page.locator("#supportDialog")
             page.locator("#supportRows select:enabled").first.select_option("2")
             expect(page.locator("#supportSave")).to_be_enabled()
@@ -229,7 +230,7 @@ class Questions(Browser):
             rules.write_bytes(closed)
             with self.subTest(mode=mode), self.session() as page:
                 page.route("**/api/support", answer)
-                page.click("#supportButton")
+                open_support(page)
                 expect(page.locator("#supportNote")).to_contain_text("можно выбрать при включении изменений")
                 page.click("#supportEnable")
                 found = self.question(page, "Поддержка конфигурации")
@@ -254,6 +255,7 @@ class Questions(Browser):
         module = self.root / COMMON
         original = module.read_bytes()
         with self.session() as page:
+            open_module(page)
             page.locator(".projectRow").first.click(button="right")
             page.get_by_role("menuitem", name="Сравнить и объединить…").click()
             page.fill("#wsCompareFolder", str(other))
@@ -278,7 +280,105 @@ class Questions(Browser):
             page.click("#mergeApply")
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/workspace")):
                 self.answer(self.question(page, "Объединение с проектом"), "Применить")
+            expect(page.locator("#mergeDialog")).to_be_hidden()
+            expect(page.locator("dialog.question")).to_have_count(0)
             self.assertIn("из другой выгрузки", module.read_text("utf-8-sig"))
+
+    def test_closing_the_comparison(self):
+        other = self.folder / "other"
+        shutil.copytree(self.root, other)
+        write(other, COMMON, "// из другой выгрузки")
+        with self.session() as page:
+            merge, preview = page.locator("#mergeDialog"), page.locator("#mergePreview")
+            row = page.locator(".mergeRow.leaf")
+            box, name = row.locator("input"), row.locator(".mergeLabel button")
+            gear, window = row.locator(".moduleGear"), page.locator("#moduleMerge")
+
+            def compare():
+                page.locator(".projectRow").first.click(button="right")
+                page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+                page.fill("#wsCompareFolder", str(other))
+                page.click("#wsApply")
+                expect(row).to_have_count(1)
+
+            def view():
+                name.click()
+                expect(preview).to_be_visible()
+                page.locator("#mergeDiff .editor.modified .view-lines").click()
+
+            def asked():
+                found = self.question(page, "Закрытие сравнения")
+                expect(found).to_contain_text("Закрыть сравнение? Отметки не сохранятся.")
+                expect(buttons(found)).to_have_text(["Закрыть", "Остаться"])
+                expect(found.get_by_role("button", name="Остаться")).to_be_focused()
+                return found
+
+            compare()
+            box.check()
+            view()
+            # Escape of the search inside the view closes only that search.
+            found = page.locator("#mergeDiff .find-widget.visible")
+            page.keyboard.press("ControlOrMeta+f")
+            expect(found).to_have_count(1)
+            page.keyboard.press("Escape")
+            expect(found).to_have_count(0)
+            expect(preview).to_be_visible()
+            # The next Escape closes only the view.
+            page.keyboard.press("Escape")
+            expect(preview).to_be_hidden()
+            expect(merge).to_be_visible()
+            expect(box).to_be_checked()
+            expect(name).to_be_focused()
+            # A filled search is only cleared.
+            page.fill("#mergeSearch", "Модуль")
+            page.keyboard.press("Escape")
+            expect(page.locator("#mergeSearch")).to_have_value("")
+            expect(page.locator("dialog.question")).to_have_count(0)
+            # Chromium would close the window by itself at the second Escape in a row.
+            box.focus()
+            for _ in range(3):
+                page.keyboard.press("Escape")
+                found = asked()
+                page.keyboard.press("Escape")
+                expect(found).to_have_count(0)
+                expect(merge).to_be_visible()
+                expect(box).to_be_focused()
+            page.click("#mergeCancel")
+            self.answer(asked(), "Остаться")
+            expect(box).to_be_checked()
+            # The key reaches the window when the focus has left it.
+            page.evaluate("document.activeElement.blur()")
+            page.keyboard.press("Escape")
+            self.answer(asked(), "Закрыть")
+            expect(merge).to_be_hidden()
+
+            # Without marks the window closes at once.
+            compare()
+            page.keyboard.press("Escape")
+            expect(merge).to_be_hidden()
+            compare()
+            page.click("#mergeCancel")
+            expect(merge).to_be_hidden()
+
+            compare()
+            gear.click()
+            window.locator("#moduleResult .view-lines").click()
+            page.keyboard.press("Escape")
+            expect(window).to_be_hidden()
+            expect(merge).to_be_visible()
+            # Escape of the module window does not stay in the editor of the view.
+            view()
+            page.keyboard.press("Escape")
+            expect(preview).to_be_hidden()
+            # A merged text outlives its mark, and it is lost with the window too.
+            gear.click()
+            window.locator("#moduleResult .view-lines").click()
+            page.keyboard.type("// ")
+            page.click("#moduleOK")
+            box.uncheck()
+            page.click("#mergeCancel")
+            self.answer(asked(), "Закрыть")
+            expect(merge).to_be_hidden()
 
     def test_git_commit(self):
         # Only the project has to be in a repository. The operations need the built Git module of the desktop.
