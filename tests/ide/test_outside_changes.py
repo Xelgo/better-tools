@@ -256,6 +256,15 @@ class OutsideChanges(Browser):
             self.assertEqual(page.evaluate(state), before)
             expect(outline).not_to_contain_text("ПолеВторая")
 
+    def test_preview_follows_the_object(self):
+        """The title of a field comes from the attribute, the file of the form does not change."""
+        path, name = f"Documents/{DOCUMENT}.xml", "<Name>Комментарий</Name>"
+        with self.watched() as page:
+            self.form(page)
+            self.replace(path, name, name + "<Synonym><v8:item><v8:lang>ru</v8:lang>"
+                         "<v8:content>Особое примечание</v8:content></v8:item></Synonym>")
+            expect(page.locator("#preview")).to_contain_text("Особое примечание", timeout=8000)
+
     def test_change_during_the_first_reading(self):
         with self.watched() as page:
             open_module(page, MANAGER)
