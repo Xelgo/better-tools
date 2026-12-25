@@ -1,6 +1,9 @@
-"""Restoring objects, their parts and files from a commit: only the working copy changes, and all or nothing."""
+"""Restoring objects, modules, forms and templates from a commit: only the working copy changes, and all or nothing."""
 
+import errno
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -13,9 +16,10 @@ sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
 from check_forms import descriptor, write
 from clean_dump import CATALOG, DOCUMENT, FORM, dump
 import git_restore
-import metadata_merge
+import project_writes
 from metadata import Dump, xml
 from projects import Workspace
+from storage import project_data
 
 COMMON = "CommonModules/ОбщегоНазначения"
 FORM_PATH = f"Documents/{DOCUMENT}/Forms/{FORM}"
@@ -37,8 +41,8 @@ class Restore(unittest.TestCase):
         self.git("config", "core.autocrlf", "false")
         self.first = self.commit()
 
-    def attach(self, path, kind="configuration"):
-        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind=kind, path=str(path)))
+    def attach(self, path, kind="configuration", **options):
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind=kind, path=str(path), **options))
         return self.workspace.state["projects"][-1]["id"]
 
     def git(self, *args, data=None):
@@ -51,12 +55,16 @@ class Restore(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "Правка")
         return self.git("rev-parse", "HEAD")
 
-    def plan(self, path, scope="object", commit=None):
-        body = dict(project=self.project, hash=commit or self.first, path=path, scope=scope)
+    def plan(self, path, commit=None):
+        body = dict(op="restorePlan", project=self.project, hash=commit or self.first, path=path)
         return git_restore.plan(self.workspace, dict(body), None), body
 
-    def restore(self, path, scope="object", commit=None):
-        plan, body = self.plan(path, scope, commit)
+    def pair(self, path, name):
+        plan, body = self.plan(path)
+        return git_restore.plan(self.workspace, dict(body, op="restorePair", digest=plan["digest"], name=name), None)
+
+    def restore(self, path, commit=None):
+        plan, body = self.plan(path, commit)
         return git_restore.execute(self.workspace, dict(body, op="restoreCommit", digest=plan["digest"], confirm=True))["token"]
 
     def undo(self, token):
@@ -67,10 +75,32 @@ class Restore(unittest.TestCase):
                 for path in self.repo.rglob("*") if ".git" not in path.parts}
 
     def refused(self, text, *args, **options):
+        """The reason, and nothing is written."""
         before = self.snapshot()
         with self.assertRaisesRegex(ValueError, text):
             self.restore(*args, **options)
         self.assertEqual(self.snapshot(), before)
+
+    def refused_undo(self, text, token):
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, text):
+            self.undo(token)
+        self.assertEqual(self.snapshot(), before)
+
+    def edit(self, rel, old, new):
+        text = (self.root / rel).read_text("utf-8-sig")
+        self.assertIn(old, text)
+        write(self.root, rel, text.replace(old, new, 1))
+
+    def mixed(self):
+        """The restoring replaces, adds and deletes files."""
+        write(self.root, COMMON + "/Ext/Note.txt", "Заметка")
+        commit = self.commit()
+        (self.root / COMMON / "Ext/Note.txt").unlink()
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        write(self.root, COMMON + "/Ext/Help.xml", "<Help/>")
+        self.edit(COMMON + ".xml", "<Comment/>", "<Comment>Правка</Comment>")
+        return commit
 
     def drop(self, path, owner, tag):
         """Remove the object with its line in the composition."""
@@ -129,43 +159,26 @@ class Restore(unittest.TestCase):
 
     def test_deleted_form_returns_to_its_owner(self):
         owner = f"Documents/{DOCUMENT}.xml"
-        self.refused("не отличается", FORM_PATH + "/Ext/Form.xml", "part")
+        self.refused("не отличается", FORM_PATH + "/Ext/Form.xml")
         self.drop(FORM_PATH, owner, f"<Form>{FORM}</Form>")
-        self.refused("Восстановите объект целиком", FORM_PATH + "/Ext/Form.xml", "file")
+        self.refused("восстановите объект целиком", FORM_PATH + "/Ext/Form/Module.bsl")
         write(self.root, f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl", "// Остаётся")
-        self.restore(FORM_PATH + "/Ext/Form.xml", "part")
+        self.restore(FORM_PATH + "/Ext/Form.xml")
         self.assertIn(("Form", FORM), self.names(owner))
         self.assertTrue((self.root / FORM_PATH / "Ext/Form.xml").is_file())
         self.assertIn("Остаётся", (self.root / f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl").read_text("utf-8-sig"))
 
-    def test_error_in_the_middle(self):
-        self.drop(COMMON, "Configuration.xml", "<CommonModule>ОбщегоНазначения</CommonModule>")
-        before = self.snapshot()
-        real, count = metadata_merge.atomic_write, []
-
-        def fail(path, content):
-            if path.is_relative_to(self.root):
-                count.append(path)
-                if len(count) == 3:
-                    raise OSError("Диск заполнен")
-            real(path, content)
-
-        with patch.object(metadata_merge, "atomic_write", fail), self.assertRaisesRegex(OSError, "Диск"):
-            self.restore(COMMON + ".xml")
-        self.assertEqual(len(count), 3)
-        self.assertEqual(self.snapshot(), before)
-
     def test_changes_after_the_question(self):
         module = COMMON + "/Ext/Module.bsl"
         write(self.root, module, "// Правка")
-        plan, body = self.plan(module, "file")
+        plan, body = self.plan(module)
         body.update(op="restoreCommit", digest=plan["digest"], confirm=True)
         with self.assertRaisesRegex(ValueError, "Подтвердите"):
             git_restore.execute(self.workspace, dict(body, confirm=False))
         write(self.root, module, "// Ещё правка")
         with self.assertRaisesRegex(ValueError, "изменились"):
             git_restore.execute(self.workspace, body)
-        token = self.restore(module, "file")
+        token = self.restore(module)
         write(self.root, module, "// Новая работа")
         with self.assertRaisesRegex(ValueError, "изменились"):
             self.undo(token)
@@ -183,7 +196,7 @@ class Restore(unittest.TestCase):
         write(self.root, f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl", "// Правка")
         self.protect(catalog.get("uuid"))
         self.refused("на замке", path)
-        self.refused("на замке", f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl", "file")
+        self.refused("на замке", f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl")
         self.drop(f"Catalogs/{CATALOG}", "Configuration.xml", f"<Catalog>{CATALOG}</Catalog>")
         self.refused("на замке", path)
         # The object may be changed, one of its attributes may not.
@@ -192,19 +205,32 @@ class Restore(unittest.TestCase):
         write(self.root, path, original.replace("ЗагружаетсяИзИнтернета", "Другое"))
         self.refused("на замке", path)
         write(self.root, path, original.replace("<Comment/>", "<Comment>Правка</Comment>", 1))
-        self.restore(path)
-        self.assertEqual(file.read_text("utf-8-sig"), original)
+        self.refused("на замке", path)
+        # Its open modules have nothing to do with the closed attribute.
+        write(self.root, f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl", "// Правка")
+        token = self.restore(f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl")
+        self.protect(catalog.get("uuid"))
+        self.refused_undo("на замке", token)
+        write(self.root, "Ext/ParentConfigurations.bin", "повреждён")
+        self.refused_undo("прочитать правила поддержки", token)
+        self.refused("прочитать правила поддержки", path)
 
     def test_another_object_or_name(self):
-        path = "CommonModules/ОбщегоНазначения.xml"
+        path = COMMON + ".xml"
         original = (self.root / path).read_bytes()
         write(self.root, path, descriptor("CommonModule", "ОбщегоНазначения"))
-        self.refused("другой объект", path)
+        self.refused("создали заново", path)
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        self.refused("другой объект", COMMON + "/Ext/Module.bsl")
         self.drop(COMMON, "Configuration.xml", "<CommonModule>ОбщегоНазначения</CommonModule>")
-        (self.root / "CommonModules/Новое.xml").write_bytes(original.replace("ОбщегоНазначения".encode(), "Новое".encode()))
+        # The identifier may stand far from the beginning and in other quotes.
+        text = original.decode("utf-8-sig").replace("ОбщегоНазначения", "Новое")
+        uid = xml(original)[0].get("uuid")
+        text = "<!--" + " " * 5000 + "-->" + text.replace(f'uuid="{uid}"', f"uuid='{uid}'")
+        write(self.root, "CommonModules/Новое.xml", text)
         self.refused('называется "Новое"', path)
-        self.refused("Конфигурация целиком", "Configuration.xml")
-        self.refused("только файлы объектов", "readme.txt", "file")
+        for other in ("Configuration.xml", "readme.txt", "Ext/Help.xml", COMMON + "/Ext/Help.xml"):
+            self.refused("объект целиком, модуль", other)
 
     def test_line_endings_and_bom_of_a_checkout(self):
         module = COMMON + "/Ext/Module.bsl"
@@ -212,7 +238,7 @@ class Restore(unittest.TestCase):
         (self.repo / ".gitattributes").write_bytes(b"*.bsl text eol=crlf\n")
         commit = self.commit()
         write(self.root, module, "// Правка")
-        self.restore(module, "file", commit)
+        self.restore(module, commit)
         self.assertEqual((self.root / module).read_bytes(), "// один\r\n// два\r\n".encode("utf-8-sig"))
 
     def test_dangerous_paths_from_git(self):
@@ -220,19 +246,24 @@ class Restore(unittest.TestCase):
         blob = self.git("hash-object", "-w", "--stdin", data=b"// text")
         self.git("config", "core.ignorecase", "false")
         self.git("config", "core.protectNTFS", "false")
+        self.git("config", "core.precomposeUnicode", "false")
         write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
         for mode, name, text in (
                 ("120000", "Ext/Link.bsl", "ссылка"), ("100644", "Ext/module.bsl", "регистром"),
                 ("100644", "ext/Help.xml", "регистром"), ("100644", "Ext/C:evil.bsl", "нельзя записать"),
-                ("100644", "Ext/a\\b.bsl", "нельзя записать"), ("100644", "Ext/Точка./x.bsl", "нельзя записать")):
+                ("100644", "Ext/a\\b.bsl", "нельзя записать"), ("100644", "Ext/Точка./x.bsl", "нельзя записать"),
+                ("100644", "Ext/COM1.bsl", "нельзя записать"), ("100644", "Ext/nul/x.bsl", "нельзя записать"),
+                ("100644", "Ext/и\u0306.bsl", "регистром")):
             with self.subTest(name):
                 self.git("reset", "-q", self.first)
+                if "\u0306" in name:
+                    self.git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{folder}/Ext/й.bsl")
                 self.git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{folder}/{name}")
                 self.refused(text, COMMON + ".xml", commit=self.commit(add=False))
         self.git("reset", "-q", self.first)
         for path in ("../secret.xml", "/etc/hosts", "Catalogs/../../x.xml"):
             with self.subTest(path):
-                self.refused("путь", path, "file")
+                self.refused("путь", path)
 
     def test_link_on_the_disk(self):
         outside = self.base / "outside"
@@ -248,19 +279,311 @@ class Restore(unittest.TestCase):
 
     def test_external_processor(self):
         root = self.repo / "external"
-        write(root, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен", "<Form>Форма</Form>"))
-        write(root, "Обмен/Forms/Форма.xml", descriptor("Form", "Форма"))
+        write(root, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
         write(root, "Обмен/Ext/ObjectModule.bsl", "// Начало")
-        write(root, "Другая.xml", descriptor("ExternalDataProcessor", "Другая"))
         commit = self.commit()
         self.project = self.attach(root / "Обмен.xml", "external")
         write(root, "Обмен/Ext/ObjectModule.bsl", "// Правка")
+        self.refused("средствами Git", "Обмен.xml", commit=commit)
+
+    def test_another_repository_or_project_inside(self):
+        folder = self.root / COMMON / "Ext"
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        write(folder, "lib/.git/config", "[core]")
+        self.refused("другой репозиторий", COMMON + ".xml")
+        shutil.rmtree(folder / "lib")
+        inner = dump(folder / "inner")
+        self.refused("другой репозиторий или проект", COMMON + ".xml")
+        self.attach(inner)
+        self.refused("другой проект рабочей области", COMMON + ".xml")
+        # The outer project does not reach into the inner one either.
+        commit = self.commit()
+        path = f"{COMMON}/Ext/inner/{COMMON}/Ext/Module.bsl"
+        write(self.root, path, "// Правка")
+        self.refused("", path, commit=commit)
+
+    def test_submodule_in_the_commit(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.first},src/{COMMON}/Ext/lib")
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        self.refused("подмодуль", COMMON + ".xml", commit=self.commit(add=False))
+
+    def test_filters_and_pointers(self):
+        file = self.root / COMMON / "Ext/Template.bin"
+        file.write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n")
+        commit = self.commit()
+        file.write_bytes(b"\0real")
+        self.refused("указатель LFS", COMMON + ".xml", commit=commit)
+        file.write_bytes(b"\0text")
+        commit = self.commit()
+        file.write_bytes(b"\0real")
+        self.git("config", "filter.test.smudge", "exit 1")
+        (self.repo / ".gitattributes").write_bytes(b"*.bin filter=test\n")
+        self.refused("фильтр Git", COMMON + ".xml", commit=commit)
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        self.restore(COMMON + "/Ext/Module.bsl")
+
+    def test_binary_line_endings_are_a_change(self):
+        file = self.root / COMMON / "Ext/Template.bin"
+        file.write_bytes(b"a\r\nb")
+        commit = self.commit()
+        file.write_bytes(b"a\nb")
+        self.restore(COMMON + ".xml", commit)
+        self.assertEqual(file.read_bytes(), b"a\r\nb")
+
+    def test_another_configuration(self):
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        uid = xml((self.root / "Configuration.xml").read_bytes())[0].get("uuid")
+        self.edit("Configuration.xml", uid, "11111111-1111-1111-1111-111111111111")
+        self.refused("другая конфигурация", COMMON + ".xml")
+        self.refused("другая конфигурация", COMMON + "/Ext/Module.bsl")
+
+    def test_recreated_owner_form_and_attribute(self):
+        document = f"Documents/{DOCUMENT}.xml"
+        uid = xml((self.root / f"{FORM_PATH}.xml").read_bytes())[0].get("uuid")
+        module = FORM_PATH + "/Ext/Form/Module.bsl"
+        write(self.root, module, "// Правка")
+        self.edit(FORM_PATH + ".xml", uid, "22222222-2222-2222-2222-222222222222")
+        self.refused("другой объект", module)
+        self.refused("создали заново", FORM_PATH + ".xml")
+        self.refused("создали заново", document)
+        self.git("checkout", "-q", "--", ".")
+        attribute = xml((self.root / document).read_bytes())[0].find("ChildObjects/Attribute").get("uuid")
+        self.edit(document, attribute, "33333333-3333-3333-3333-333333333333")
+        self.refused("создали заново", document)
+
+    def test_name_with_another_case_in_the_composition(self):
+        self.drop(COMMON, "Configuration.xml", "<CommonModule>ОбщегоНазначения</CommonModule>")
+        self.edit("Configuration.xml", "<Catalog>", "<CommonModule>ОБЩЕГОНАЗНАЧЕНИЯ</CommonModule><Catalog>")
+        self.refused("другим регистром", COMMON + ".xml")
+
+    def test_damaged_content(self):
+        for name, raw in (("Module.bsl", "// Текст".encode("cp1251")), ("Help.xml", b"<Help>")):
+            with self.subTest(name):
+                (self.root / COMMON / "Ext" / name).write_bytes(raw)
+                commit = self.commit()
+                write(self.root, COMMON + "/Ext/" + name, "<Help/>")
+                self.refused("повреждён", COMMON + ".xml", commit=commit)
+        self.git("checkout", "-q", self.first, "--", ".")
+        write(self.root, COMMON + ".xml", "<MetaDataObject>")
+        self.refused("повреждено", COMMON + ".xml")
+
+    def test_form_without_its_picture(self):
+        path = FORM_PATH + "/Ext/Form.xml"
+        picture = "<ChildItems><Button name=\"Кнопка\"><Picture><xr:Abs xmlns:xr=\"xr\">Picture.png</xr:Abs></Picture></Button>"
+        self.edit(path, "<ChildItems>", picture)
+        broken = self.commit()
+        file = self.root / FORM_PATH / "Ext/Form/Items/Кнопка/Picture.png"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"\0png")
+        whole = self.commit()
+        file.unlink()
+        write(self.root, path, "<Form/>")
         before = self.snapshot()
-        token = self.restore("Обмен.xml", commit=commit)
-        self.assertEqual((root / "Обмен/Ext/ObjectModule.bsl").read_text("utf-8-sig"), "// Начало")
+        self.refused("нет картинки", path, commit=broken)
+        token = self.restore(path, commit=whole)
+        self.assertEqual(file.read_bytes(), b"\0png")
         self.undo(token)
-        self.assertEqual(self.snapshot(), before)
-        self.refused("только файлы объектов", "Другая.xml", commit=commit)
+        self.assertEqual({key: raw for key, raw in self.snapshot().items() if raw is not None},
+                         {key: raw for key, raw in before.items() if raw is not None})
+
+    def test_template(self):
+        self.edit(f"Catalogs/{CATALOG}.xml", "</ChildObjects></Catalog>", "<Template>Макет</Template></ChildObjects></Catalog>")
+        base = f"Catalogs/{CATALOG}/Templates/Макет"
+        write(self.root, base + ".xml", descriptor("Template", "Макет"))
+        write(self.root, base + "/Ext/Template.txt", "Текст")
+        commit = self.commit()
+        self.drop(base, f"Catalogs/{CATALOG}.xml", "<Template>Макет</Template>")
+        self.assertEqual(self.plan(base + ".xml", commit)[0]["title"], f"Справочник {CATALOG}: макет Макет")
+        self.restore(base + "/Ext/Template.txt", commit)
+        self.assertEqual((self.root / base / "Ext/Template.txt").read_text("utf-8-sig"), "Текст")
+        self.assertIn(("Template", "Макет"), self.names(f"Catalogs/{CATALOG}.xml"))
+
+    def test_missing_references(self):
+        module = COMMON + "/Ext/Module.bsl"
+        write(self.root, module, "// Правка")
+        self.assertEqual(self.plan(module)[0]["missing"], [])
+        path = f"Documents/{DOCUMENT}.xml"
+        self.drop(f"Documents/{DOCUMENT}", "Configuration.xml", f"<Document>{DOCUMENT}</Document>")
+        # Its own form comes back together with it, the document it is based on never was here.
+        self.assertEqual(self.plan(path)[0]["missing"], ["Документ РеализацияТоваровУслуг"])
+        self.git("checkout", "-q", "--", ".")
+        self.edit(path, "xs:string", f"cfg:CatalogRef.{CATALOG}")
+        commit = self.commit()
+        self.drop(f"Documents/{DOCUMENT}", "Configuration.xml", f"<Document>{DOCUMENT}</Document>")
+        self.drop(f"Catalogs/{CATALOG}", "Configuration.xml", f"<Catalog>{CATALOG}</Catalog>")
+        self.assertEqual(self.plan(path, commit)[0]["missing"], ["Документ РеализацияТоваровУслуг", "Справочник " + CATALOG])
+
+    def test_adopted_object(self):
+        main, extension = self.project, self.repo / "ext"
+        catalog = xml((self.root / f"Catalogs/{CATALOG}.xml").read_bytes())[0].get("uuid")
+        write(extension, "Configuration.xml", descriptor("Configuration", "Доп", f"<Catalog>{CATALOG}</Catalog>",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose><NamePrefix>Доп_</NamePrefix>"))
+        path = f"Catalogs/{CATALOG}.xml"
+        write(extension, path, descriptor("Catalog", CATALOG, "", "<ObjectBelonging>Adopted</ObjectBelonging>"
+              f"<ExtendedConfigurationObject>{catalog}</ExtendedConfigurationObject>"))
+        write(extension, f"Catalogs/{CATALOG}/Ext/ObjectModule.bsl", "// Начало")
+        commit = self.commit()
+        self.project = self.attach(extension, "extension", owner=main)
+        source, self.root = self.root, extension
+        self.drop(f"Catalogs/{CATALOG}", "Configuration.xml", f"<Catalog>{CATALOG}</Catalog>")
+        token = self.restore(path, commit)
+        self.undo(token)
+        write(source, path, descriptor("Catalog", CATALOG))
+        self.refused("основной конфигурации", path, commit=commit)
+
+    def test_new_command_under_support(self):
+        path = f"Catalogs/{CATALOG}.xml"
+        uid = "44444444-4444-4444-4444-444444444444"
+        self.edit(path, "</ChildObjects></Catalog>", f'<Command uuid="{uid}"><Properties><Name>Печать</Name></Properties></Command>'
+                                                     "</ChildObjects></Catalog>")
+        module = f"Catalogs/{CATALOG}/Commands/Печать/Ext/CommandModule.bsl"
+        write(self.root, module, "// Команда")
+        commit = self.commit()
+        self.git("checkout", "-q", self.first, "--", "src/" + path)
+        shutil.rmtree((self.root / module).parents[2])
+        self.protect("55555555-5555-5555-5555-555555555555")
+        self.refused("Команды этого модуля", module, commit=commit)
+        self.restore(path, commit)
+        self.assertEqual((self.root / module).read_text("utf-8-sig"), "// Команда")
+        self.git("checkout", "-q", self.first, "--", "src/" + path)
+        shutil.rmtree((self.root / module).parents[2])
+        self.protect(uid)
+        self.refused("на замке", path, commit=commit)
+
+    def test_read_only_file_and_mode(self):
+        module = self.root / COMMON / "Ext/Module.bsl"
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        module.chmod(0o444)
+        self.addCleanup(module.chmod, 0o644)
+        if os.access(module, os.W_OK):
+            self.skipTest("The administrator may write any file")
+        self.refused("только для чтения", COMMON + ".xml")
+        if os.name != "nt":
+            module.chmod(0o755)
+            self.restore(COMMON + ".xml")
+            self.assertEqual(module.stat().st_mode & 0o777, 0o755)
+
+    def test_size(self):
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        with patch.object(git_restore, "SIZE", 10):
+            self.refused("слишком большой", COMMON + ".xml")
+
+    def test_comparison_shows_what_is_written(self):
+        module = COMMON + "/Ext/Module.bsl"
+        file = self.root / module
+        raw = file.read_bytes()
+        file.write_bytes(raw.removeprefix(b"\xef\xbb\xbf") if raw.startswith(b"\xef") else b"\xef\xbb\xbf" + raw)
+        answer = self.pair(module, module)
+        self.assertEqual((answer["left"], answer["note"]),
+                         (answer["right"], "Меняется только отметка UTF-8 (BOM) в начале файла."))
+        self.drop(COMMON, "Configuration.xml", "<CommonModule>ОбщегоНазначения</CommonModule>")
+        # The former neighbour has gone as well: the comparison shows the real place of the line.
+        self.edit("Configuration.xml", "<CommonModule>ЗаполнениеДокументов</CommonModule>", "")
+        answer = self.pair(COMMON + ".xml", "Configuration.xml")
+        self.assertNotIn("ОбщегоНазначения", answer["left"])
+        self.assertIn("ОбщегоНазначения", answer["right"])
+        self.restore(COMMON + ".xml")
+        self.assertEqual((self.root / "Configuration.xml").read_text("utf-8-sig").replace("\r", ""), answer["right"].replace("\r", ""))
+
+    def test_undo_keeps_a_module_made_later(self):
+        module = self.root / FORM_PATH / "Ext/Form/Module.bsl"
+        module.unlink()
+        commit = self.commit()
+        self.drop(FORM_PATH, f"Documents/{DOCUMENT}.xml", f"<Form>{FORM}</Form>")
+        token = self.restore(FORM_PATH + ".xml", commit)
+        write(self.root, FORM_PATH + "/Ext/Form/Module.bsl", "// Новая работа")
+        self.refused_undo("Остались файлы", token)
+        module.unlink()
+        self.undo(token)
+        self.assertFalse((self.root / f"{FORM_PATH}.xml").exists())
+        self.refused_undo("уже отменено|изменились", token)
+
+    def test_full_disk_at_every_step(self):
+        commit = self.mixed()
+        before = self.snapshot()
+        real = Path.open
+        for lasting in (False, True):
+            for step in range(1, 100):
+                plan, body = self.plan(COMMON + ".xml", commit)
+                count = []
+
+                def full(path, mode="r", *args, **options):
+                    if "r" not in mode:
+                        count.append(path)
+                        if len(count) == step or lasting and len(count) > step:
+                            real(path, mode, *args, **options).close()
+                            raise OSError(errno.ENOSPC, "Диск заполнен")
+                    return real(path, mode, *args, **options)
+
+                with self.subTest(step=step, lasting=lasting), patch.object(Path, "open", full):
+                    try:
+                        git_restore.execute(self.workspace, dict(body, op="restoreCommit", digest=plan["digest"], confirm=True))
+                    except (OSError, ValueError) as error:
+                        self.assertIn("Диск заполнен", str(error))
+                    else:
+                        break
+                rows = project_writes.unfinished(self.workspace)
+                if self.snapshot() != before:
+                    # Only a disk that stays full keeps the copies from returning, and nobody forgets about them.
+                    self.assertTrue(lasting)
+                    self.assertEqual([row["title"] for row in rows], ["Общий модуль ОбщегоНазначения"])
+                    self.finish(rows[0])
+                else:
+                    self.assertEqual(rows, [])
+                self.assertEqual(self.snapshot(), before)
+            else:
+                self.fail("The restoring never succeeds")
+            self.assertGreater(step, 5)
+            shutil.rmtree(self.root / COMMON)
+            self.git("checkout", "-q", "--", ".")
+            (self.root / COMMON / "Ext/Note.txt").unlink()
+            for path, raw in before.items():
+                if raw is not None:
+                    (self.repo / path).write_bytes(raw)
+            self.assertEqual(self.snapshot(), before)
+
+    def finish(self, row, **options):
+        return project_writes.finish(self.workspace, dict(project=row["project"], token=row["token"], **options))
+
+    def test_crash_in_the_middle(self):
+        commit = self.mixed()
+        before = self.snapshot()
+        module = self.root / COMMON / "Ext/Module.bsl"
+        for keep in (False, True):
+            real, count = project_writes.put, []
+
+            def crash(*args):
+                count.append(args)
+                if len(count) == 4:
+                    raise KeyboardInterrupt
+                real(*args)
+
+            with patch.object(project_writes, "put", crash), self.assertRaises(KeyboardInterrupt):
+                self.restore(COMMON + ".xml", commit)
+            after = self.snapshot()
+            self.assertNotEqual(after, before)
+            [row] = project_writes.unfinished(self.workspace)
+            self.assertEqual((row["done"], row["total"]), (3, 4))
+            if keep:
+                self.finish(row, keep=True)
+                self.assertEqual(self.snapshot(), after)
+            else:
+                # What the user has written after the crash stays.
+                write(self.root, COMMON + "/Ext/Module.bsl", "// Новая работа")
+                self.assertIn("Module.bsl", self.finish(row)["message"])
+                self.assertEqual(module.read_text("utf-8-sig"), "// Новая работа")
+                write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+                self.assertEqual(self.snapshot(), before)
+            self.assertEqual(project_writes.unfinished(self.workspace), [])
+
+    def test_damaged_list_of_a_crash(self):
+        folder = project_data(self.root, self.workspace) / "merge" / ("0" * 32)
+        folder.mkdir(parents=True)
+        (folder / project_writes.JOURNAL).write_bytes(b"")
+        [row] = project_writes.unfinished(self.workspace)
+        self.assertEqual((row["total"], row["folder"]), (0, str(folder)))
+        self.finish(row, keep=True)
+        self.assertEqual(project_writes.unfinished(self.workspace), [])
 
 
 if __name__ == "__main__":

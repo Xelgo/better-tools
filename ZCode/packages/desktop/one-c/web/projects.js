@@ -737,6 +737,26 @@ window.projects = (() => {
       alertError(error);
     }
   }
+  /** A crash may leave the files of one operation half written. */
+  async function offerUnfinished() {
+    const [row] = await post({ op: "unfinishedWrites" });
+    if (!row) return;
+    const finish = async (keep) => {
+      const { message } = await post({ op: "finishWrite", project: row.project, token: row.token, keep });
+      $("reload").click();
+      status(message || (keep ? "Файлы проекта оставлены как есть." : "Прежние файлы возвращены."));
+      await offerUnfinished();
+    };
+    const known = row.total > 0;
+    modal("Запись файлов была прервана", "<p>" + esc(known
+      ? 'Проект "' + row.label + '"' + (row.title ? ', операция "' + row.title + '"' : "") + ": записано файлов " + row.done + " из " +
+        row.total + ". Можно вернуть прежние файлы. То, что изменилось позже, останется как есть."
+      : 'Проект "' + row.label + '": список записанных файлов повреждён, вернуть их автоматически нельзя. Проверьте проект.') +
+      "</p><p>Копии прежних файлов: " + esc(row.folder) + "</p>" +
+      (known ? '<button type="button" id="wsKeep">Оставить как есть</button>' : ""),
+      known ? "Вернуть прежние файлы" : "Больше не показывать", () => finish(!known));
+    if (known) $("wsKeep").onclick = () => finish(true).then(() => $("wsKeep") && dialog.close(), (e) => { $("wsError").textContent = e.message; });
+  }
   async function init() {
     showPanel = panelDock.bindApplications(apps);
     await Promise.all([render(await api("workspace")), ideSettings.init({ field, select })]);
@@ -763,6 +783,7 @@ window.projects = (() => {
     }
     progress(await api("progress"));
     await baseStatus.update();
+    await offerUnfinished();
   }
   return {
     init, post,

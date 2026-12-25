@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-import metadata_merge
+import project_writes
 from metadata_merge import Comparison, RULES
 from object_kinds import plural
 from storage import project_data
@@ -227,14 +227,14 @@ class TransferFiles(unittest.TestCase):
         review = self.compare(local, remote)
         ids = [row["id"] for row in review.rows]
         last = local / review.rows[-1]["file"]
-        write = metadata_merge.atomic_write
+        put = project_writes.put
 
-        def fail(path, raw):
-            if path == last and raw == after[review.rows[-1]["file"]]:
+        def fail(path, old, new):
+            if path == last and new == after[review.rows[-1]["file"]]:
                 raise OSError("test")
-            write(path, raw)
+            put(path, old, new)
 
-        with patch.object(metadata_merge, "atomic_write", fail), self.assertRaises(OSError):
+        with patch.object(project_writes, "put", fail), self.assertRaises(OSError):
             review.apply(ids)
         self.assertEqual(self.content(local), before)
         with self.assertRaises(ValueError):

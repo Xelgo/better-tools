@@ -68,6 +68,7 @@ import reader_processes
 import ide_settings
 import git_history
 import git_restore
+import project_writes
 import git_workspace
 import workspace_mcp
 
@@ -769,7 +770,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/git-history':
                 # Reading the history never holds the lock of the editor.
-                read = git_restore.plan if body.get("op") == "restorePlan" else git_history.execute
+                read = git_restore.plan if body.get("op") in ("restorePlan", "restorePair") else git_history.execute
                 try:
                     result = read(workspace, body, self.gone)
                 except git_workspace.Cancelled:
@@ -904,6 +905,10 @@ class Handler(BaseHTTPRequestHandler):
                         stamp = metadata_stamp(dump, rel)
                         payload[address] = stamp if self.path == '/api/metadata-stamps' else dict(
                             subscriptions.execution(dump, rel), stamp=stamp)
+                elif self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
+                    payload = project_writes.unfinished(workspace)
+                elif self.path == '/api/workspace' and body.get('op') == 'finishWrite':
+                    payload = project_writes.finish(workspace, body)
                 elif self.path == '/api/workspace':
                     payload=workspace.change(body)
                 elif self.path == '/api/session':

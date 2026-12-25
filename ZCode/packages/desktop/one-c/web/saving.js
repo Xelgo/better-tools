@@ -133,6 +133,19 @@ async function autosave() {
 const draftName = t => t.formTab ? "Модуль · " + t.formTab.title : t.title;
 /** The documents of these projects with unsaved changes. */
 const unsavedTabs = ids => tabs.filter(t => (t.dirty || t.saving) && ids.includes(t.n.workspaceId));
+// Only a window knows its drafts. The windows of one workspace have the same address and ask each other.
+const draftChannel = new BroadcastChannel("better-tools-drafts");
+const draftPaths = () => tabs.filter(t => t.dirty || t.saving).map(t => t.path);
+draftChannel.onmessage = ({ data }) => data.ask && draftChannel.postMessage({ answer: data.ask, paths: draftPaths() });
+async function allDrafts() {
+  const ask = crypto.randomUUID(), paths = draftPaths();
+  const listen = ({ data }) => data.answer === ask && paths.push(...data.paths);
+  draftChannel.addEventListener("message", listen);
+  draftChannel.postMessage({ ask });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  draftChannel.removeEventListener("message", listen);
+  return paths;
+}
 /** Their list for a window, with the project when several projects are updated. */
 function unsavedList(list, ids) {
   if (!list.length) return "";

@@ -1,0 +1,134 @@
+"""Writing several files of a project, used by the merge with a base, the borrowing and the restoring from a commit."""
+
+import errno
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+import creation
+import project_writes
+from storage import project_data
+
+TOKEN = "0" * 32
+
+
+class Writes(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "src"
+        self.root.mkdir()
+        (self.root / "Configuration.xml").write_bytes(b"old root")
+        self.first, self.gone, self.new, self.last = (
+            self.root / name for name in ("Configuration.xml", "Gone.xml", "Folder/New.xml", "Last.xml"))
+        self.gone.write_bytes(b"old gone")
+        self.last.write_bytes(b"old last")
+        self.writes = {self.first: (b"old root", b"new root"), self.gone: (b"old gone", None), self.new: (None, b"new"),
+                       self.last: (b"old last", b"new last")}
+        self.before = self.content()
+        self.folder = project_data(self.root) / "merge" / TOKEN
+
+    def content(self):
+        return {path.name: path.read_bytes() for path in self.root.rglob("*")
+                if path.is_file() and ".metadata" not in path.relative_to(self.root).parts}
+
+    def commit(self):
+        project_writes.commit(self.writes, TOKEN)
+
+    def between(self, action, step=4):
+        """Another program works just before the given file is written."""
+        real, count = project_writes.put, []
+
+        def put(*args):
+            count.append(args)
+            if len(count) == step:
+                action()
+            real(*args)
+        return patch.object(project_writes, "put", put)
+
+    def test_all_files(self):
+        self.commit()
+        self.assertEqual(self.content(), {"Configuration.xml": b"new root", "New.xml": b"new", "Last.xml": b"new last"})
+        self.assertEqual((self.folder / "Gone.xml").read_bytes(), b"old gone")
+        self.assertFalse((self.folder / project_writes.JOURNAL).exists())
+
+    def test_change_before_the_last_file(self):
+        with self.between(lambda: self.last.write_bytes(b"their")), self.assertRaisesRegex(ValueError, "изменились"):
+            self.commit()
+        self.assertEqual(self.content(), dict(self.before, **{"Last.xml": b"their"}))
+        self.assertFalse(self.new.parent.exists())
+
+    def test_rollback_keeps_what_others_have_changed(self):
+        def change():
+            self.first.write_bytes(b"their root")
+            self.new.write_bytes(b"their new")
+            self.gone.write_bytes(b"their gone")
+            self.last.write_bytes(b"their last")
+        with self.between(change), self.assertRaisesRegex(ValueError, "другая программа.*Прежние версии"):
+            self.commit()
+        self.assertEqual(self.content(), {"Configuration.xml": b"their root", "New.xml": b"their new", "Gone.xml": b"their gone",
+                                          "Last.xml": b"their last"})
+        self.assertEqual((self.folder / "Configuration.xml").read_bytes(), b"old root")
+
+    def test_change_while_the_new_version_is_prepared(self):
+        for path, old in ((self.last, b"old last"), (self.new, None)):
+            with self.subTest(path.name):
+                real = project_writes.publication_dir
+
+                def change(target):
+                    folder = real(target)
+                    target.write_bytes(b"their")
+                    return folder
+                with patch.object(project_writes, "publication_dir", change), self.assertRaises(project_writes.Changed):
+                    project_writes.put(path, old, b"new")
+                self.assertEqual(path.read_bytes(), b"their")
+
+    @unittest.skipIf(os.name == "nt", "Windows does not need links here")
+    def test_disk_without_links(self):
+        with patch("os.link", side_effect=OSError(errno.EPERM, "no links")):
+            project_writes.put(self.new, None, b"new")
+            self.assertEqual(self.new.read_bytes(), b"new")
+            with self.assertRaises(project_writes.Changed):
+                project_writes.put(self.new, None, b"other")
+        self.assertEqual(self.new.read_bytes(), b"new")
+
+    def test_one_locked_file_does_not_stop_the_others(self):
+        real, locked = project_writes.put, []
+
+        def put(path, old, new):
+            if path == self.last and new == b"new last":
+                locked.append(self.gone)
+                raise OSError("Диск заполнен")
+            if path in locked:
+                raise PermissionError("Занят")
+            real(path, old, new)
+        with patch.object(project_writes, "put", put), self.assertRaisesRegex(ValueError, "Диск заполнен. Не удалось вернуть.*Gone.xml"):
+            self.commit()
+        self.assertEqual(self.content(), {key: raw for key, raw in self.before.items() if key != "Gone.xml"})
+        self.assertTrue((self.folder / project_writes.JOURNAL).is_file())
+        # The copies are the only old versions now, the next writing must not replace them.
+        with self.assertRaisesRegex(ValueError, "прервана"):
+            self.commit()
+        self.assertEqual((self.folder / "Gone.xml").read_bytes(), b"old gone")
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows keeps an open file from being replaced")
+    def test_file_open_in_another_program(self):
+        with patch.object(creation.time, "sleep"), self.last.open("rb"), self.assertRaises(PermissionError):
+            self.commit()
+        self.assertEqual(self.content(), self.before)
+        opened = []
+        with patch.object(creation.time, "sleep"), self.between(lambda: opened.append(self.first.open("rb"))), \
+                patch.dict(self.writes, {self.last: (b"other", b"new last")}), \
+                self.assertRaisesRegex(ValueError, "Не удалось вернуть.*Configuration.xml"):
+            self.commit()
+        opened[0].close()
+        self.assertEqual(self.content(), dict(self.before, **{"Configuration.xml": b"new root"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

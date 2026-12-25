@@ -289,13 +289,13 @@ class IncomingSupport(unittest.TestCase):
         self.assertEqual(len(row["linked"]), 2)
         with self.assertRaises(ValueError):
             review.apply([row["id"]])
-        import metadata_merge
-        original = metadata_merge.atomic_write
-        def fail(path, data):
+        import project_writes
+        original = project_writes.put
+        def fail(path, old, data):
             if path == self.local / RULES and data == rules(2):
                 raise OSError("test")
-            original(path, data)
-        with patch.object(metadata_merge, "atomic_write", fail), self.assertRaises(OSError):
+            original(path, old, data)
+        with patch.object(project_writes, "put", fail), self.assertRaises(OSError):
             review.apply(row["linked"])
         self.assertEqual((self.local / MODULE).read_bytes(), b"// original")
         self.assertEqual((self.local / RULES).read_bytes(), rules())
