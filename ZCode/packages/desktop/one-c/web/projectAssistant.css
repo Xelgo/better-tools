@@ -193,7 +193,8 @@
   overflow-wrap: anywhere;
   font-size: var(--control);
 }
-#wsLabelError {
+#wsLabelError,
+#wsFields :is(#wsEngineHint, #wsWorkHint) {
   margin-left: 173px;
 }
 .wsExportBase {
@@ -272,6 +273,7 @@
   }
   .wsWizard .wsCheck,
   #wsLabelError,
+  #wsFields :is(#wsEngineHint, #wsWorkHint),
   .wsWizard #wsDestination {
     margin-left: 0;
   }
