@@ -521,7 +521,8 @@ class SnapshotOwner(unittest.TestCase):
 
         def generation(folder, base, name, *args, **options):
             if name:
-                raise PlatformFailure("missing", "", reason="ExtensionNotFound")
+                # Ответ ibcmd 8.5.1: ни кода причины, ни имени.
+                raise PlatformFailure("missing", "[ERROR] Расширение конфигурации не найдено.")
             return self.db.generation(folder, base, name)
 
         self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("db"), name="Первое"))

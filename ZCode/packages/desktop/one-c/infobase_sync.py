@@ -43,6 +43,8 @@ def missing_extension(name, message):
         f"расширение {name.casefold()} не найдено", f"extension {name.casefold()} not found",
         f"расширение конфигурации {name.casefold()} не найдено",
         f"расширение конфигурации с указанным именем не найдено: {name.casefold()}",
+        # ibcmd 8.5.1 не называет расширение, для которого запущена команда.
+        "расширение конфигурации не найдено",
     ))
 
 
