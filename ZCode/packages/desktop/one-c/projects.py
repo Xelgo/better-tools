@@ -419,10 +419,9 @@ class Workspace:
         threading.Thread(target=in_workspace(warm), name="main-infobase-connection", daemon=True).start()
 
     def finishing_reader(self, base):
-        """A stopped 1C is left to finish. Return the request that started it."""
+        """1C still reads this base for an earlier request. Return that request."""
         address = database_address(base)
-        return next((key for key, control, used in self.extension_queries
-                     if used == address and control.stopped.is_set()), None)
+        return next((key for key, _, used in self.extension_queries if used == address), None)
 
     def check_reader(self, base):
         if self.finishing_reader(base):
@@ -956,14 +955,18 @@ class Workspace:
                 return {}
             if b.get("revision") != self.state["revision"]:
                 raise ValueError("Настройки уже изменены. Перечитайте рабочую область.")
-            if self.busy() or any(not control.stopped.is_set() for _, control, _ in self.extension_queries):
+            if self.busy():
                 raise ValueError("Дождитесь завершения команды платформы")
             if b.get("id"):
                 app = self.require(self.state["apps"], b["id"])
                 base = command_connection(app["base"], dict(b, command="importExtension"))
             else:
                 base = self.requested_base(b["base"])
-            # Вторую 1С рядом с остановленной не запускать. Мастер повторит запрос.
+            # Прежний запрос мог остаться от перезагруженной страницы. Его ответ уже никому не нужен.
+            for _, control, _ in self.extension_queries:
+                if not control.stopped.is_set():
+                    control.stop()
+            # Вторую 1С рядом с прежней не запускать. Мастер повторит запрос.
             if finishing := self.finishing_reader(base):
                 return dict(finishing=finishing)
             self.release_connection(base)

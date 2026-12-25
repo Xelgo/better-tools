@@ -580,16 +580,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       if (!loading) return;
       const { requestId } = loading;
       resetReading();
-      return post({ op: "cancelExtensionList", requestId }, "workspace", true).catch((error) => {
+      return post({ op: "cancelExtensionList", requestId }).catch((error) => {
         if (!loading && box.isConnected && $("wsDialog").open) $("wsError").textContent = error.message;
       });
     }
-    // При перезагрузке страницы окно не получает close, а 1С продолжала бы работать без кнопки "Остановить".
-    window.addEventListener("pagehide", stopReading);
-    $("wsDialog").addEventListener("close", () => {
-      window.removeEventListener("pagehide", stopReading);
-      stopReading();
-    }, { once: true });
+    $("wsDialog").addEventListener("close", stopReading, { once: true });
     function clear() {
       stopReading();
       rows = [];
@@ -695,6 +690,10 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           finishing = undefined;
         }
         if (!current()) return;
+        if (result.stopped) {
+          box.textContent = "Ожидание остановлено.";
+          return;
+        }
         if (!result.extensions.length) {
           box.textContent = "Расширений нет";
           return;
