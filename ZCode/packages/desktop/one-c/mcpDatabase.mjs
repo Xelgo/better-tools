@@ -24,7 +24,7 @@ async function updateResult(action, { waitSeconds, ...args }) {
   }
   if (job.state === "running") job.next = "get_database_update";
   if (job.state === "review")
-    job.next = "Покажите различия пользователю. Согласуйте решение до resolve_database_update.";
+    job.next = "Покажите пользователю предупреждения alerts и различия. Согласуйте решение до resolve_database_update.";
   if (job.state === "question")
     job.next = "Активные сеансы. Решите в IDE или отмените через resolve_database_update.";
   return job;

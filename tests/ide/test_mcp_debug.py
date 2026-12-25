@@ -145,6 +145,8 @@ class Debugger(test_module_panel.Browser):
         self.ws = app.Workspace(app.Dump(self.root))
         self.addCleanup(self.ws.close)
         self.server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
+        # The page is closed while its settings are still being written: server_close waits for these requests.
+        self.server.daemon_threads = False
         self.server.workspace, self.server.writer = self.ws, self.ws.writer
         self.server.workspace_key, self.server.mcp_enabled = root_key(self.root), True
         self.run_server(self.server)

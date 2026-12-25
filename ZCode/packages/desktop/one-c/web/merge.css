@@ -41,13 +41,28 @@
 #mergeMessage {
   color: var(--muted);
 }
+#mergeOther,
 #mergeWarning,
 #mergeMessage:not(:empty) {
   padding: 8px 14px;
   overflow-wrap: anywhere;
 }
+#mergeOther,
 #mergeWarning {
   background: color-mix(in srgb, orange 15%, var(--bg));
+}
+#mergeOther:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+#mergeOther span {
+  font-weight: 600;
+  margin-right: auto;
+}
+#mergeOther button {
+  color: var(--accent);
 }
 #mergeRows {
   flex: 1;

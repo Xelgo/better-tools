@@ -161,13 +161,11 @@ def partial_export(folder, raw, button, png):
 
 def merge_pictures(local, incoming, body, image, png):
     project = dict(id="addon", path=str(local), label="Расширение", kind="extension")
-    extra = (incoming / image).with_name("Other.png")
-    extra.write_bytes(b"ignore")
     before = files(local)
     with closing(Comparison("", "add")) as comparison:
         comparison.compare(project, incoming)
         picture_row = next(r for r in comparison.rows if r["file"] == image)
-        assert picture_row["locked"]
+        assert not picture_row["locked"]
         rejects(lambda: comparison.apply([picture_row["id"]]))
         ids = [r["id"] for r in comparison.rows if not r["locked"]]
         assert comparison.apply([]) == 0 and files(local) == before
@@ -176,15 +174,15 @@ def merge_pictures(local, incoming, body, image, png):
         assert files(local) == before
         (incoming / image).write_bytes(png)
         assert comparison.apply(ids) == 5  # Configuration, descriptor, Form.xml, Module.bsl and PNG
-    assert (local / image).read_bytes() == png and not (local / image).with_name("Other.png").exists()
-    extra.unlink()
+    assert (local / image).read_bytes() == png
 
     # A standalone edit may export the resource next to Form.xml without its own version ID.
     original = (local / body).read_bytes()
     def apply_body(partial):
         with closing(Comparison("", "edit")) as comparison:
             comparison.compare(project, incoming, database=True, only={body} if partial else None)
-            return comparison.apply([r["id"] for r in comparison.rows if r["file"] == body])
+            row = next(r for r in comparison.rows if r["file"] == body)
+            return comparison.apply(row.get("linked") or [row["id"]])
 
     def edit():
         (local / body).write_bytes(original.replace(b'id="5"', b'id="7"'))

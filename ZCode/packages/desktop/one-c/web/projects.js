@@ -383,6 +383,7 @@ window.projects = (() => {
   });
   const merge = window.createMerge({
     post, modal, field, select, note, val, progress, refreshProjects: (ids) => render(data, ids),
+    openCommand: (id, command) => operation(data.apps.find((app) => app.id === id), command),
   });
   const assistant = window.createProjectAssistant({
     state: () => data, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, details,

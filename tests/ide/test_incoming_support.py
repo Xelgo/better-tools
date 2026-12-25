@@ -130,6 +130,143 @@ class IncomingSupport(unittest.TestCase):
         (self.remote / module).write_bytes(b"// changed")
         self.assertTrue(next(row for row in self.compare().rows if row["file"] == module)["locked"])
 
+    def add_object(self, kind, folder, modules, uid):
+        """A new object with a command and a template: every module of the kind, all in the base only."""
+        name = "New" + kind
+        base = f"{folder}/{name}"
+        paths = {f"{base}/Ext/{module}.bsl" for module in modules}
+        config = self.remote / "Configuration.xml"
+        config.write_text(config.read_text().replace("</ChildObjects>", f"<{kind}>{name}</{kind}></ChildObjects>"))
+        children = ""
+        if kind in ("Catalog", "Document", "InformationRegister", "Report", "DataProcessor"):
+            command = uid[:-4] + "cccc"
+            children = (f'<ChildObjects><Command uuid="{command}"><Properties><Name>Run</Name></Properties></Command>'
+                        '<Template>Print</Template></ChildObjects>')
+            paths |= {f"{base}/Commands/Run/Ext/CommandModule.bsl", f"{base}/Templates/Print.xml",
+                      f"{base}/Templates/Print/Ext/Template.xml"}
+        for rel in paths:
+            path = self.remote / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("<document/>" if rel.endswith("Template.xml") else "// incoming")
+        if children:
+            (self.remote / base / "Templates/Print.xml").write_text(
+                f'<MetaDataObject><Template uuid="{uid[:-4]}dddd"><Properties><Name>Print</Name></Properties>'
+                '</Template></MetaDataObject>')
+        descriptor = self.remote / (base + ".xml")
+        descriptor.parent.mkdir(exist_ok=True)
+        descriptor.write_text(f'<MetaDataObject><{kind} uuid="{uid}"><Properties><Name>{name}</Name></Properties>'
+                              f'{children}</{kind}></MetaDataObject>')
+        return paths | {base + ".xml"}
+
+    def set_rules(self, raw):
+        for folder in (self.local, self.remote):
+            (folder / RULES).write_bytes(raw)
+
+    def test_new_own_objects(self):
+        kinds = [
+            ("Catalog", "Catalogs", ["ObjectModule", "ManagerModule"]),
+            ("Document", "Documents", ["ObjectModule", "ManagerModule"]),
+            ("InformationRegister", "InformationRegisters", ["RecordSetModule", "ManagerModule"]),
+            ("AccumulationRegister", "AccumulationRegisters", ["RecordSetModule", "ManagerModule"]),
+            ("Report", "Reports", ["ObjectModule", "ManagerModule"]),
+            ("DataProcessor", "DataProcessors", ["ObjectModule", "ManagerModule"]),
+            ("Constant", "Constants", ["ValueManagerModule", "ManagerModule"]),
+            ("CommonCommand", "CommonCommands", ["CommandModule"]),
+        ]
+        paths = {"Configuration.xml"}
+        for i, (kind, folder, modules) in enumerate(kinds):
+            paths |= self.add_object(kind, folder, modules, f"44444444-4444-4444-4444-44444444{i:04}")
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode):
+                self.set_rules(rules(mode))
+                for database in (True, False):
+                    review = self.compare(database)
+                    self.assertEqual({row["file"] for row in review.rows}, paths)
+                    self.assertEqual([row["file"] for row in review.rows if row["locked"]], [])
+        # The whole configuration is closed by the vendor: nothing of it may change.
+        self.set_rules(rules(1).replace(b"{6,0,", b"{6,1,"))
+        self.assertTrue(Dump(self.local).support.locked)
+        self.assertTrue(all(row["locked"] for row in self.compare(False).rows))
+        self.set_rules(rules())
+        review = self.compare()
+        self.assertEqual(review.apply([row["id"] for row in review.rows]), len(paths))
+        self.assertFalse(self.compare().rows)
+        self.assertEqual((self.local / RULES).read_bytes(), rules())
+
+    def test_owner_is_read_once(self):
+        paths = self.add_object("Catalog", "Catalogs", ["ObjectModule", "ManagerModule"], OTHER)
+        (self.remote / MODULE).write_bytes(b"// incoming")
+        self.set_rules(rules(1, 1))
+        read = Dump.owner_id
+        for database in (True, False):
+            with patch.object(Dump, "owner_id", autospec=True, side_effect=read) as calls:
+                self.assertLessEqual(paths, {row["file"] for row in self.compare(database).rows})
+            owners = [(call.args[0].root, call.args[1].rpartition("/Ext/")[0])
+                      for call in calls.call_args_list if "/Ext/" in call.args[1]]
+            self.assertIn((self.local, "Catalogs/Items"), owners)
+            self.assertEqual(len(owners), len(set(owners)))
+            # A new description is already in memory when its files are compared.
+            self.assertFalse([folder for _, folder in owners if "NewCatalog" in folder])
+
+    def test_unreadable_rules_close_everything(self):
+        paths = self.add_object("Catalog", "Catalogs", ["ObjectModule"], "66666666-6666-6666-6666-666666666666")
+        (self.remote / MODULE).write_bytes(b"// incoming")
+        (self.local / RULES).write_bytes(b"{6,broken}")
+        self.assertTrue(Dump(self.local).support.error)
+        rows = self.compare(False).rows
+        self.assertLessEqual(paths | {MODULE}, {row["file"] for row in rows})
+        self.assertEqual([row["file"] for row in rows if not row["locked"]], [])
+
+    def test_nested_closed_object(self):
+        """An attribute of the vendor closes the description of an own object that comes or goes."""
+        rel = "Catalogs/NewCatalog.xml"
+        self.add_object("Catalog", "Catalogs", [], "66666666-6666-6666-6666-666666666666")
+        path = self.remote / rel
+        path.write_text(path.read_text().replace(
+            "<ChildObjects>", f'<ChildObjects><Attribute uuid="{OTHER}"><Properties><Name>A</Name></Properties></Attribute>'))
+        for sides in ((self.local, self.remote), (self.remote, self.local)):
+            self.local, self.remote = sides
+            self.project["path"] = str(self.local)
+            for mode, closed in ((0, True), (1, False)):
+                self.set_rules(rules(1, mode))
+                row, = (row for row in self.compare(False).rows if row["file"] == rel)
+                self.assertEqual(row["locked"], closed, (row["kind"], mode))
+
+    def test_new_vendor_object_stays_closed(self):
+        self.add_object("Document", "Documents", ["ObjectModule", "ManagerModule"], OTHER)
+        closed = {"Documents/NewDocument.xml", "Documents/NewDocument/Ext/ObjectModule.bsl",
+                  "Documents/NewDocument/Ext/ManagerModule.bsl"}
+        self.assertLessEqual(closed, {row["file"] for row in self.compare(False).rows if row["locked"]})
+        # The base may give such an object only as a whole file.
+        self.assertLessEqual(closed, {row["file"] for row in self.compare().rows if row["exact"]})
+        # An object without a descriptor has no known owner.
+        (self.remote / "Documents/NewDocument.xml").unlink()
+        self.assertTrue(all(row["locked"] for row in self.compare(False).rows
+                            if row["file"].endswith("Module.bsl")))
+
+    def test_new_module_and_command_of_existing_object(self):
+        own = "66666666-6666-6666-6666-666666666666"
+        manager, command = "Catalogs/Items/Ext/ManagerModule.bsl", "Catalogs/Items/Commands/Run/Ext/CommandModule.bsl"
+        descriptor = self.remote / "Catalogs/Items.xml"
+        descriptor.write_text(descriptor.read_text().replace("</Catalog>", '<ChildObjects><Command uuid="'
+            '77777777-7777-7777-7777-777777777777"><Properties><Name>Run</Name></Properties></Command></ChildObjects></Catalog>'))
+        for rel in (manager, command):
+            (self.remote / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.remote / rel).write_bytes(b"// incoming")
+        for mode, closed in ((0, True), (1, False), (2, False)):
+            self.set_rules(rules(mode))
+            rows = {row["file"]: row["locked"] for row in self.compare(False).rows}
+            self.assertEqual((rows[manager], rows[command]), (closed, closed), mode)
+        # The object is not in the delivery at all.
+        self.set_rules(rules())
+        for folder in (self.local, self.remote):
+            path = folder / "Catalogs/Items.xml"
+            path.write_text(path.read_text().replace(OBJ, own))
+        review = self.compare()
+        self.assertFalse(any(row["locked"] for row in review.rows))
+        self.assertEqual(review.apply([row["id"] for row in review.rows]), 3)
+        self.assertFalse(self.compare().rows)
+
     def test_exact_copy_only(self):
         (self.remote / MODULE).write_bytes(b"// incoming")
         self.assertTrue(self.compare(False).rows[0]["locked"])

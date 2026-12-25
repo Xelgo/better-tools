@@ -19,7 +19,7 @@ window.createReadOnlyDiff = (host) => {
   return view;
 };
 
-window.createMerge = ({ post, modal, field, select, note, val, progress, refreshProjects }) => {
+window.createMerge = ({ post, modal, field, select, note, val, progress, refreshProjects, openCommand }) => {
   const dialog = $("mergeDialog"),
     list = $("mergeRows"),
     search = $("mergeSearch"),
@@ -431,6 +431,9 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     collapsed.clear();
     search.value = filter.value = "";
     $("mergeSource").textContent = $("mergeSource").title = value.title;
+    $("mergeOther").hidden = !value.other;
+    $("mergeOther").firstElementChild.textContent = value.other?.text || "";
+    $("mergeExport").hidden = $("mergeImport").hidden = !value.other?.name;
     $("mergeWarning").hidden = !value.database;
     $("mergeWarning").textContent = [
       ...value.alerts,
@@ -470,7 +473,10 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       const accepted = await ask(
         (selected.size ? summary + "\n" : "") +
           (resume
-            ? "Обновить «" + current.title + "» из проекта? Неотмеченные изменения базы будут потеряны."
+            ? "Обновить «" + current.title + "» из проекта? " +
+              (current.other
+                ? "Конфигурация " + current.other.name + " в базе будет заменена, данные её объектов могут быть потеряны."
+                : "Неотмеченные изменения базы будут потеряны.")
             : "База останется без изменений."),
         {
           title: resume ? "Обновление базы" : "Объединение с проектом",
@@ -538,6 +544,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
   $("mergeApply").onclick = () => finish("apply");
   $("mergeResume").onclick = () => finish("resume");
   $("mergeCancel").onclick = () => finish("cancel");
+  // An open comparison holds the base, so it is closed first.
+  for (const [id, command] of [["mergeExport", "exportXml"], ["mergeImport", "importProject"]])
+    $(id).onclick = async () => {
+      const { application } = current.other;
+      await finish("cancel");
+      if (!dialog.open) openCommand(application, command);
+    };
   dialog.oncancel = (e) => {
     e.preventDefault();
     return finish("cancel");
