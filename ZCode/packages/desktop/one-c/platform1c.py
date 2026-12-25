@@ -377,12 +377,13 @@ class Platform:
         self.active = activity.control
         return activity
 
-    def stop_operation(self, token):
+    def stop_operation(self, token, force=False):
         with self.guard:
             if self.progress["state"] != "running" or not self.active or self.active.token != token:
                 raise ValueError("Операция уже завершена или сменилась")
-            self.active.stop()
-            self.progress = dict(self.progress, stopping=True, message="Остановка операции…")
+            finishing = self.active.stop(force)
+            self.progress = dict(self.progress, stopping=True, finishing=finishing,
+                                 message="1С заканчивает чтение базы…" if finishing else "Остановка операции…")
             return self.progress
 
     @staticmethod
@@ -541,7 +542,8 @@ class Platform:
                 else:
                     result = dict(state="done", message=title + " · Импорт завершён", workspaceRevision=revision)
             except Exception as exc:
-                result = (self._cancelled(activity) if activity.control.stopped.is_set()
+                result = (dict(state="cancelled", message=title + " · Операция остановлена. Она только читала базу.")
+                          if activity.control.stopped.is_set()
                           else {"state": "error", "message": title + " · " + str(exc)})
             result["process"] = activity.finish(result["state"])
             self.drain_builds(result)

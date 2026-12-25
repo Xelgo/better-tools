@@ -49,3 +49,9 @@ window.ask = (() => {
   // The next question waits for the answer to the previous one.
   return (text, options) => (last = last.then(() => show(text, options)));
 })();
+// 1C that only reads finishes by itself after a stop. Only the user may end it by force.
+window.askForcedEnd = () => ask(
+  "Завершайте 1С принудительно, только если она зависла. Она читает базу, но обрыв может повредить " +
+    "локальный кеш базы на этом компьютере. Тогда 1С покажет \"Ошибка формата потока\", и кеш придётся очистить.",
+  { title: "Завершить 1С принудительно?", yes: "Завершить", no: "Подождать", danger: true },
+);

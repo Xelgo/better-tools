@@ -55,6 +55,16 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     }
   }
 
+  async function forceEnd(job) {
+    if (!await askForcedEnd()) return;
+    try {
+      await post({ op: "stopOperation", token: job.process.stopToken, force: true });
+      await refreshProgress();
+    } catch (error) {
+      status(error.message, true);
+    }
+  }
+
   function items(value) {
     return value.chains || (value.state === "idle" ? [] : [value]);
   }
@@ -134,7 +144,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       state.id = chosen ? "processState" : "";
       title.textContent = item.operation ? item.operation + " · " + name : name;
       select.title = title.textContent;
-      state.textContent = waiting ? "Остановка…" : states[item.state];
+      state.textContent = item.finishing ? "1С заканчивает чтение…" : waiting ? "Остановка…" : states[item.state];
       if (item.bsl && item.state === "running") {
         state.textContent = item.message;
         const percent = run?.steps.at(-1)?.percent;
@@ -142,10 +152,13 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       }
       if (item.missing) state.textContent = "Не установлен";
       time.textContent = run ? duration(run.started, run.ended) : "";
-      cancel.disabled = !request || waiting;
-      cancel.setAttribute("aria-label", "Остановить операцию · " + title.textContent);
-      cancel.title = item.cache ? "Остановить расчёт кеша" : "Остановить принудительно. Возможна частичная запись изменений.";
-      cancel.onclick = () => stop(item);
+      cancel.disabled = !request || (waiting && !item.finishing);
+      cancel.setAttribute("aria-label",
+        (item.finishing ? "Завершить 1С принудительно · " : "Остановить операцию · ") + title.textContent);
+      cancel.title = item.finishing ? "Завершить 1С принудительно"
+        : item.cache ? "Остановить расчёт кеша"
+        : "Остановить. Если идёт запись, она прервётся и изменения могут записаться частично.";
+      cancel.onclick = () => item.finishing ? forceEnd(item) : stop(item);
       select.onclick = () => render(snapshot, item);
       row.oncontextmenu = finished(item) ? event => projects.menuAt(event, [["Очистить", "trash-2", () => {
         cleared.add(runKey(item));

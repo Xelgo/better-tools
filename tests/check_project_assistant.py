@@ -34,7 +34,7 @@ def check_extension_list(page):
         with temporary_directory() as tmp:
             started.set()
             try:
-                reader_processes.run_batch([sys.executable, "-I", "-c", "import time; time.sleep(15)"], cwd=tmp)
+                reader_processes.run_reader([sys.executable, "-I", "-c", "import time; time.sleep(3)"], cwd=tmp)
             finally:
                 finished.set()
         return ["ПозднийОтвет"]
@@ -51,8 +51,9 @@ def check_extension_list(page):
             expect(page.locator("#wsExtensions")).to_contain_text("1 с")
             assert page.request.get(page.url + "api/workspace", timeout=2000).ok
             stop()
-            assert finished.wait(3)
             expect(read).to_have_text("Обновить список")
+            assert not finished.is_set()
+            assert finished.wait(10)
             expect(page.locator("#wsApply")).to_be_enabled()
     page.fill("#wsUser", "")
     with patch("project_setup.export", side_effect=AssertionError("Выгрузка при чтении списка")):
@@ -103,6 +104,8 @@ def first_import(area, browser, env):
                 page.click("#wsApply")
                 expect(page.locator("#processSteps")).to_contain_text("/DumpConfigToFiles", timeout=45000)
                 page.get_by_role("button", name="Остановить операцию").click()
+                page.get_by_role("button", name="Завершить 1С принудительно").click()
+                page.locator("dialog.question .yes").click()
                 expect(page.locator("#processState")).to_have_text("Отменено")
             assert timeouts == [None], timeouts
             assert not (area / "Первый").exists() and not server.workspace.view()["projects"]

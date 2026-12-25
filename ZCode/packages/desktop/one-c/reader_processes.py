@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import tempfile
 import threading
 from contextvars import ContextVar
 from pathlib import Path
@@ -27,6 +28,7 @@ class BatchControl:
         self.token = uuid4().hex
         self.stopped = threading.Event()
         self.process = None
+        self.reading = False
         self.committed = False
 
     def run(self, action, *args, **kwargs):
@@ -47,13 +49,18 @@ class BatchControl:
             self.check()
             self.committed = True
 
-    def stop(self):
+    def stop(self, force=False):
+        """Return True when 1C is left to finish reading. Killing it may damage the local cache of the base."""
         with _guard:
             if self.committed:
                 raise ValueError("Операция уже завершена")
             self.stopped.set()
-            if self.process is not None:
-                self.process.kill()
+            if self.process is None:
+                return False
+            if self.reading and not force:
+                return True
+            self.process.kill()
+            return False
 
 
 def bind_reader_lifetime():
@@ -108,11 +115,12 @@ def _bind_windows_job():
     # On success the OS owns the handle until reader exit. Never inherit it.
 
 
-def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None):
-    # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
+def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None,
+              reader_output=None):
+    # 批处理必须继承工作区的 Job。用户打开的交互窗口和只读的配置器（run_reader）可以脱离它。
     if _job_error is not None:
         raise OSError("Не удалось привязать процессы 1С к сеансу IDE. " + str(_job_error))
-    output = subprocess.PIPE if capture_output else subprocess.DEVNULL
+    output = reader_output or (subprocess.PIPE if capture_output else subprocess.DEVNULL)
     ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
     if (ibcmd_user or password is not None) and not ibcmd:
         raise ValueError("Пароль разрешён только для ibcmd")
@@ -128,11 +136,14 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
             stdin=subprocess.PIPE if ibcmd_user or password is not None else subprocess.DEVNULL,
             stdout=output,
             stderr=output,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            | (getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0) if reader_output else 0),
         )
-        _active.add(process)
+        if not reader_output:
+            _active.add(process)
         if control:
             control.process = process
+            control.reading = reader_output is not None
     try:
         with process:
             try:
@@ -147,10 +158,19 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
             return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
     finally:
         with _guard:
-            _active.remove(process)
+            _active.discard(process)
             if control:
                 control.process = None
                 control.check()
+
+
+def run_reader(args, *, cwd, timeout=None, client_base=None):
+    """Designer that only reads the base. After a stop or the end of the IDE it finishes by itself."""
+    # Вывод идёт в файл: канал оборвался бы вместе с IDE, и запись в него завершила бы 1С.
+    with tempfile.TemporaryFile(dir=cwd) as output:
+        result = run_batch(args, cwd=cwd, timeout=timeout, client_base=client_base, reader_output=output)
+        output.seek(0)
+        return subprocess.CompletedProcess(args, result.returncode, output.read(), b"")
 
 
 def stop_batches():

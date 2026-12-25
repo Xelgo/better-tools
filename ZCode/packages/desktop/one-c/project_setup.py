@@ -62,7 +62,10 @@ def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
             on_return(0)
         return
     try:
-        result = reader_processes.run_batch(args, cwd=cwd, capture_output=True, timeout=timeout, client_base=base)
+        if base:
+            result = reader_processes.run_reader(args, cwd=cwd, timeout=timeout, client_base=base)
+        else:
+            result = reader_processes.run_batch(args, cwd=cwd, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Превышено время ожидания платформы 1С ({timeout} с). Запрос остановлен.") from None
     if on_return:

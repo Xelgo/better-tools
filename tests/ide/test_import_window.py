@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +20,7 @@ from check_forms import expect, sync_playwright
 from clean_dump import wait_for_ide
 from platform_execution import DesignerBatch
 from process_log import PlatformFailure
-from storage import root_key
+from storage import root_key, temporary_directory
 
 WAY, WORK = "Забрать из базы через", "Работать с базой через"
 BIND, KEEP = "Начать разработку на этой информационной базе", "Держать соединение с базой"
@@ -272,15 +273,34 @@ class ImportWindow(unittest.TestCase):
         expect(self.page.locator("#wsEngine")).to_be_visible()
         expect(self.page.locator("#wsBind, #wsWorkEngine, #wsKeepConnection, #wsWorkHint")).to_have_count(0)
 
-    def test_slow_list_of_extensions(self):
-        started, finished = [], []
+    def reader(self):
+        """1C that reads until the gate opens. It is a real process, so a forced end is visible."""
+        gate, started, finished = self.folder / "gate", [], []
+        self.addCleanup(gate.touch)
+        wait = "import pathlib, sys, time\nwhile not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.05)"
+
+        def read(name):
+            started.append(name)
+            try:
+                with temporary_directory() as tmp:
+                    reader_processes.run_reader([sys.executable, "-I", "-c", wait, str(gate)], cwd=tmp)
+            finally:
+                finished.append(name)
+
+        return gate, started, finished, read
+
+    def force_end(self, button):
+        button.click()
+        question = self.page.locator("dialog.question")
+        expect(question).to_contain_text("кеш")
+        question.get_by_role("button", name="Завершить", exact=True).click()
+
+    def test_stopped_list_of_extensions(self):
+        gate, started, finished, wait = self.reader()
 
         def slow(platform, base):
-            started.append(base["name"])
-            try:
-                reader_processes.run_batch([sys.executable, "-I", "-c", "import time; time.sleep(60)"])
-            finally:
-                finished.append(base["name"])
+            wait(base["name"])
+            return [snapshots.ADDON]
 
         read, rows = self.page.locator("#wsReadExtensions"), self.page.locator("#wsExtensions")
         with patch("projects.list_extensions", slow):
@@ -291,49 +311,82 @@ class ImportWindow(unittest.TestCase):
             self.page.evaluate("() => { const now = Date.now; Date.now = () => now() + 61000; }")
             expect(rows).to_contain_text("1С ещё работает")
             expect(read).to_have_text("Остановить")
-            self.assertEqual(finished, [])
-            for number, (name, stop) in enumerate((
-                ("Файловая", read.click),
-                ("Файловая", lambda: self.choose("Вторая")),
-                ("Вторая", self.page.reload),
-            ), 1):
-                with self.subTest(number=number):
-                    if number > 1:
-                        read.click()
-                    self.until(lambda: len(started) == number)
-                    stop()
-                    self.until(lambda: len(finished) == number)
-                    self.assertEqual(finished[-1], name)
+            read.click()
+            expect(read).to_have_text("Обновить список")
+            expect(rows).to_contain_text("1С закончит чтение сама")
+            # Ни список, ни импорт не запускают вторую 1С рядом с первой.
+            self.page.click("#wsApply")
+            expect(self.page.locator("#wsError")).to_contain_text("1С ещё заканчивает прошлый запрос")
+            read.click()
+            expect(rows).to_contain_text("1С ещё заканчивает прошлый запрос")
+            self.assertEqual((started, finished), (["Файловая"], []))
+            gate.touch()
+            expect(self.page.locator("#wsAllExtensions")).to_be_visible()
+            self.assertEqual(started, ["Файловая"] * 2)
+            # После перезагрузки страницы зависшую 1С всё ещё можно завершить.
+            gate.unlink()
+            read.click()
+            self.until(lambda: len(started) == 3)
+            self.window("Файловая")
+            read.click()
+            expect(rows).to_contain_text("1С ещё заканчивает прошлый запрос")
+            self.assertEqual(len(finished), 2)
+            self.force_end(rows.get_by_role("button"))
+            self.until(lambda: len(finished) == 3 and len(started) == 4)
+            # Смена базы не завершает 1С, а другую базу можно читать сразу.
+            self.choose("Вторая")
+            read.click()
+            self.until(lambda: started[4:] == ["Вторая"])
+            self.assertEqual(len(finished), 3)
+            gate.touch()
+            expect(self.page.locator("#wsAllExtensions")).to_be_visible()
 
-    def test_one_reader_at_a_time(self):
+    def test_stopped_import(self):
+        _, started, finished, wait = self.reader()
+        with patch("project_setup.export", lambda folder, base, *args, **options: wait(base["name"])):
+            self.window("Файловая")
+            self.page.click("#wsApply")
+            self.until(lambda: started)
+            self.page.get_by_role("button", name="Остановить операцию").click()
+            state = self.page.locator("#processState")
+            expect(state).to_have_text("1С заканчивает чтение…")
+            self.assertTrue(self.ws.busy())
+            self.assertEqual(finished, [])
+            self.force_end(self.page.get_by_role("button", name="Завершить 1С принудительно"))
+            expect(state).to_have_text("Отменено")
+            self.assertEqual(finished, ["Файловая"])
+            self.assertIn("только читала базу", self.ws.platform.progress["message"])
+
+    def test_one_reader_per_base(self):
         started, release = [], threading.Event()
-        self.addCleanup(release.set)
 
         def stubborn(platform, base):
             """The first 1C is still running for a while after the stop."""
             started.append(base["name"])
             if len(started) == 1:
-                release.wait(10)
+                release.wait(20)
             return []
 
         def ask(number, name):
-            thread = threading.Thread(target=self.change, args=(self.ws,), kwargs=dict(
-                op="listExtensions", requestId=number, base=self.base(name, version="")))
-            thread.start()
-            self.addCleanup(thread.join)
-            return thread
+            return self.change(self.ws, op="listExtensions", requestId=number, base=self.base(name, version=""))
 
+        key = self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"],
+                          base=self.base("Файловая"))["apps"][0]["id"]
         with patch("projects.list_extensions", stubborn):
-            first = ask("1", "Файловая")
+            first = threading.Thread(target=ask, args=("1", "Файловая"))
+            first.start()
+            self.addCleanup(first.join)
+            self.addCleanup(release.set)
             self.until(lambda: started)
             self.change(self.ws, op="cancelExtensionList", requestId="1")
-            second = ask("2", "Вторая")
-            second.join(0.5)
-            self.assertEqual(started, ["Файловая"])
+            self.assertEqual(ask("2", "Файловая"), dict(finishing="1"))
+            with self.assertRaisesRegex(ValueError, "ещё заканчивает"):
+                self.change(self.ws, op="run", id=key, command="update", confirm=key)
+            self.assertEqual(ask("3", "Вторая"), dict(extensions=[]))
             release.set()
-            first.join(10)
-            second.join(10)
-            self.assertEqual(started, ["Файловая", "Вторая"])
+            first.join(20)
+            self.assertEqual(ask("4", "Файловая"), dict(extensions=[]))
+        self.assertEqual(started, ["Файловая", "Вторая", "Файловая"])
 
 
 class ReadCommands(unittest.TestCase):
@@ -390,6 +443,31 @@ class ReadCommands(unittest.TestCase):
                 names = project_setup.list_extensions(self.platform, dict(self.base, useStandalone=standalone))
                 self.assertEqual(names, ["Дополнение"])
         self.assertEqual(self.timeouts, [None, None])
+
+    def test_reader_outlives_the_ide(self):
+        started, done = self.folder / "started", self.folder / "done"
+        child = ("import pathlib, sys, time\npathlib.Path(sys.argv[1]).touch()\ntime.sleep(3)\n"
+                 "print('x' * 100000, flush=True)\npathlib.Path(sys.argv[2]).touch()")
+        ide = """if True:
+            import pathlib, sys, threading, time
+            module, child, folder, started, done = sys.argv[1:]
+            sys.path.insert(0, module)
+            import reader_processes
+            reader_processes.bind_reader_lifetime()
+            command = [sys.executable, "-I", "-c", child, started, done]
+            threading.Thread(target=reader_processes.run_reader, args=(command,), kwargs=dict(cwd=folder),
+                             daemon=True).start()
+            while not pathlib.Path(started).exists():
+                time.sleep(0.02)
+            reader_processes.stop_batches()
+        """
+        subprocess.run([sys.executable, "-c", ide, str(Path(project_setup.__file__).parent), child,
+                        str(self.folder), str(started), str(done)], check=True, timeout=30)
+        self.assertFalse(done.exists(), "The IDE waited for 1C")
+        deadline = time.monotonic() + 20
+        while not done.exists():
+            self.assertLess(time.monotonic(), deadline, "1C ended together with the IDE")
+            time.sleep(0.05)
 
 
 if __name__ == "__main__":

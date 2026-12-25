@@ -645,6 +645,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     read.onclick = async () => {
       if (loading) {
         clear();
+        if (engine() !== "ibcmd") box.textContent = "Ожидание остановлено. 1С закончит чтение сама.";
         return;
       }
       requested = true;
@@ -655,8 +656,24 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       const requestId = crypto.randomUUID();
       const current = () => box.isConnected && $("wsDialog").open && loading?.requestId === requestId;
       const started = Date.now();
+      let finishing;
+      const forceEnd = async (previous) => {
+        if (!await askForcedEnd()) return;
+        await post({ op: "cancelExtensionList", requestId: previous, force: true }).catch((error) => {
+          if (current()) $("wsError").textContent = error.message;
+        });
+      };
       const progress = () => {
         const seconds = Math.floor((Date.now() - started) / 1000);
+        if (finishing) {
+          if (!box.querySelector("button")) {
+            box.innerHTML = '<span></span> <button type="button">Завершить 1С…</button>';
+            box.querySelector("button").onclick = forceEnd.bind(null, finishing);
+          }
+          box.firstChild.textContent =
+            "1С ещё заканчивает прошлый запрос к этой базе. Список появится после него. " + seconds + " с";
+          return;
+        }
         box.textContent = seconds < 60 ? "Получение списка расширений… " + seconds + " с"
           : '1С ещё работает. Чтение большой базы может быть долгим. Подождите или нажмите "Остановить". Прошло ' +
             seconds + " с";
@@ -668,7 +685,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         validate();
         progress();
         const source = app ? { id: app.id, engine: engine() } : { base: base() };
-        const result = await post({ op: "listExtensions", requestId, ...source });
+        let result;
+        while ((result = await post({ op: "listExtensions", requestId, ...source })).finishing) {
+          if (!current()) return;
+          finishing = result.finishing;
+          progress();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          if (!current()) return;
+          finishing = undefined;
+        }
         if (!current()) return;
         if (!result.extensions.length) {
           box.textContent = "Расширений нет";

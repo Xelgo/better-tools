@@ -105,8 +105,7 @@ class Workspace:
         self.home = self.index.parent.parent
         self.guard = threading.RLock()
         self.writer = threading.Lock()
-        self.extension_query = None
-        self.extension_reader = threading.Lock()
+        self.extension_queries = []  # request id, control, address of the base
         self.compare_progress = None
         self.git_transfer = None
         self.dumps = {}
@@ -201,6 +200,7 @@ class Workspace:
     def start_sync(self, app, projects, body):
         # 以真实连接地址互斥，同一项目可以向不同的库并行发送。
         address = database_address(app["base"])
+        self.check_reader(app["base"])
         update = Update(self, app, projects, body)
         debug = self.platform.debug_session
         if debug and database_address(debug.base) == address:
@@ -249,10 +249,10 @@ class Workspace:
             self.parallel.append(worker)
         return self.progress(worker)
 
-    def stop_operation(self, token):
+    def stop_operation(self, token, force=False):
         for worker in self.platforms():
             if worker.active and worker.active.token == token:
-                worker.stop_operation(token)
+                worker.stop_operation(token, force)
                 return self.progress()
         if self.sources and self.sources.stop_cache(token):
             return self.progress()
@@ -418,7 +418,19 @@ class Workspace:
 
         threading.Thread(target=in_workspace(warm), name="main-infobase-connection", daemon=True).start()
 
+    def finishing_reader(self, base):
+        """A stopped 1C is left to finish. Return the request that started it."""
+        address = database_address(base)
+        return next((key for key, control, used in self.extension_queries
+                     if used == address and control.stopped.is_set()), None)
+
+    def check_reader(self, base):
+        if self.finishing_reader(base):
+            raise ValueError('1С ещё заканчивает прошлый запрос к этой базе. Дождитесь окончания и повторите. '
+                             'Если 1С зависла, её можно завершить в мастере импорта: нажмите "Обновить список".')
+
     def release_connection(self, base):
+        self.check_reader(base)
         held = self.main_connection.base
         if held and database_address(held) == database_address(base):
             self.main_connection.pause()
@@ -510,8 +522,8 @@ class Workspace:
 
     def close(self):
         with self.guard:
-            if self.extension_query:
-                self.extension_query[1].stop()
+            for _, control, _ in self.extension_queries:
+                control.stop()
         if self.base_status:
             self.base_status.close()
         if self.sources:
@@ -938,32 +950,34 @@ class Workspace:
         with self.guard:
             request_id = b.get("requestId")
             if b["op"] == "cancelExtensionList":
-                if request_id and self.extension_query and self.extension_query[0] == request_id:
-                    self.extension_query[1].stop()
+                for key, control, _ in self.extension_queries:
+                    if key == request_id:
+                        control.stop(b.get("force") is True)
                 return {}
             if b.get("revision") != self.state["revision"]:
                 raise ValueError("Настройки уже изменены. Перечитайте рабочую область.")
-            if self.busy() or (self.extension_query and not self.extension_query[1].stopped.is_set()):
+            if self.busy() or any(not control.stopped.is_set() for _, control, _ in self.extension_queries):
                 raise ValueError("Дождитесь завершения команды платформы")
             if b.get("id"):
                 app = self.require(self.state["apps"], b["id"])
                 base = command_connection(app["base"], dict(b, command="importExtension"))
             else:
                 base = self.requested_base(b["base"])
+            # Вторую 1С рядом с остановленной не запускать. Мастер повторит запрос.
+            if finishing := self.finishing_reader(base):
+                return dict(finishing=finishing)
             self.release_connection(base)
             control = BatchControl()
-            self.extension_query = request_id, control
+            query = request_id or control.token, control, database_address(base)
+            self.extension_queries.append(query)
         # 连接期间释放工作区锁，允许取消和读取状态。旧请求结束时不能清理新的请求。
         try:
-            # Остановленная 1С завершается не сразу. Вторую рядом с ней не запускать.
-            with self.extension_reader:
-                return dict(extensions=control.run(list_extensions, self.platform, base))
+            return dict(extensions=control.run(list_extensions, self.platform, base))
         except OperationStopped:
             return dict(extensions=[], stopped=True)
         finally:
             with self.guard:
-                if self.extension_query and self.extension_query[1] is control:
-                    self.extension_query = None
+                self.extension_queries.remove(query)
 
     @workspace_method
     def change(self, b):
@@ -982,7 +996,7 @@ class Workspace:
                 result = original_location(extension, rel, b)
                 return qualify(dict(result, project=target["owner"]), prefix(target["owner"]))
             if b.get("op") == "stopOperation":
-                return self.stop_operation(b.get("token"))
+                return self.stop_operation(b.get("token"), b.get("force") is True)
             if b.get("op") == "sessionDecision":
                 for worker in self.platforms():
                     if worker.question and worker.question.data["token"] == b.get("token"):
