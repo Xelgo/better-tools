@@ -175,7 +175,6 @@ window.projects = (() => {
   }
   async function post(body, route = "workspace", signal) {
     const r = await fetch("/api/" + route, {
-      signal,
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify({ revision: data.revision, ...body }),
