@@ -102,6 +102,12 @@ class Update(Browser):
                      "Дополнительный addon")
             page.keyboard.press("F7")
             self.listed(page, *names, button="Сохранить и обновить")
+            # A long list scrolls by itself, and the buttons stay in the window.
+            page.set_viewport_size(dict(width=1500, height=200))
+            self.assertTrue(page.locator("#wsFields .wsUnsaved").evaluate(
+                "e => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto'"))
+            expect(page.locator("#wsApply")).to_be_in_viewport()
+            page.set_viewport_size(dict(width=1500, height=900))
             page.click("#wsCancel")
             self.assertEqual(self.runs, [])
             self.assertEqual(len(self.dirty(page)), 4)

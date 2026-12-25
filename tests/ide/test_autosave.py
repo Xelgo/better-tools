@@ -144,13 +144,15 @@ class Autosave(Browser):
             comment.fill("Черновик карточки")
             open_module(page, COMMON)
             page.evaluate("jumpLine(150)")
+            before = page.evaluate("editor.getValue()")
             page.keyboard.press("End")
             page.keyboard.press("Enter")
             page.keyboard.type("Сообщ")
             page.evaluate("editor.trigger('test', 'editor.action.triggerSuggest')")
             suggestions = page.locator(".suggest-widget.visible")
             expect(suggestions).to_be_visible()
-            place = page.evaluate(PLACE)
+            place, typed = page.evaluate(PLACE), page.evaluate("editor.getValue()")
+            self.assertNotEqual(typed, before)
             page.evaluate("""() => {
                 window.said = [];
                 new MutationObserver(() => said.push($('status').textContent))
@@ -160,7 +162,7 @@ class Autosave(Browser):
             self.saved(page)
             self.assertIn("// менеджер", self.source(MANAGER))
             self.assertIn("// форма", self.source(FORM_MODULE))
-            self.assertIn("Сообщ", self.source(COMMON))
+            self.assertEqual(self.source(COMMON), typed)
             # Forms and objects wait for the command.
             self.assertNotIn("Черновик карточки", self.source(CARD))
             self.assertTrue(page.evaluate("tabs.find(t => t.mode === 'object').dirty"))
@@ -170,7 +172,7 @@ class Autosave(Browser):
             # The history of the draft is there as well.
             page.keyboard.press("Escape")
             page.evaluate("() => { while (active.model.canUndo()) editor.trigger('test', 'undo'); }")
-            self.assertNotIn("Сообщ", page.evaluate("editor.getValue()"))
+            self.assertEqual(page.evaluate("editor.getValue()"), before)
             self.assertTrue(page.evaluate("active.dirty"))
 
     def test_one_save_at_a_time_and_typing_goes_on(self):
