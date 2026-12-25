@@ -7,6 +7,7 @@ import re
 from storage import checked, write_json
 
 
+FORM_LOOKS = ("auto", "taxi", "light", "dark")
 CLIENTS = ("thin", "managed", "ordinary", "attach")
 AUTH = ("application", "prompt", "named")
 EDITOR_COLORS = {"background", "text", "strings", "variables", "functions", "keywords", "comments", "numbers"}
@@ -129,6 +130,9 @@ def page(workspace, html):
     theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
     if theme in ("light", "dark"):
         attributes += f'data-theme="{theme}" '
+    look = stored(workspace, "formLook")
+    if look in FORM_LOOKS:
+        attributes += f'data-form-look="{look}" '
     if toolbar:
         attributes += f'data-toolbar="{escape(json.dumps(toolbar))}" '
     return html.replace(b"<html ", f"<html {attributes}".encode(), 1)
@@ -155,6 +159,15 @@ def save_theme(workspace, theme):
     # Not in ide-settings.json: IDE 1.0.20 and older refuse the whole file, with the debug profiles, for an unknown key.
     write_json(workspace.file.with_name("theme.json"), {"theme": theme})
     return {"theme": theme}
+
+
+def save_form_look(workspace, look):
+    if look not in FORM_LOOKS:
+        raise ValueError("Выберите вид формы")
+    # Как и тему IDE, вид формы храним отдельно для совместимости со старыми версиями.
+    data = {"formLook": look}
+    write_json(workspace.file.with_name("formLook.json"), data)
+    return data
 
 
 def save_toolbar(workspace, sets, replace=False):

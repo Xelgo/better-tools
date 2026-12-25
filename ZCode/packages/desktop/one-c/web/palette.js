@@ -217,7 +217,7 @@ function paintForm(t, focus = false) {
     if (parent?.kind==="Attribute" && title && title.id in t.changes)
       layout.columnTitles[parent.name+"."+column.name] = valueOfProp(t,title);
   }
-  const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t));
+  const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t), previewLook(layout));
   $("preview").replaceChildren(pane);
   pane.fitPages();
   highlightControl(t, focus);

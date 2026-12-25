@@ -477,6 +477,25 @@ $("dataFilter").oninput = () => {
   active.dataQuery=$("dataFilter").value;
   paintOutline(active);
 };
+const formLook = $("formLook");
+formLook.value = document.documentElement.dataset.formLook || "auto";
+let savingLook = Promise.resolve();
+formLook.onchange = () => {
+  const value = formLook.value;
+  if (active?.mode === "form") paintForm(active);
+  savingLook = savingLook.then(() => projects.post({ formLook: value }, "form-look"))
+    .catch(error => status("Не удалось сохранить вид формы. " + error.message, true));
+};
+function previewLook(layout) {
+  const legacy = layout.previewInterface === "legacy";
+  const auto = legacy ? "taxi" : layout.previewInterface || "taxi";
+  const choice = formLook.querySelector('[value="' + auto + '"]');
+  formLook.options[0].text = "Авто: " + choice.text;
+  formLook.title = legacy && formLook.value === "auto"
+    ? "Вместо интерфейса 8.2 показано Такси" : "Вид формы для всей рабочей области";
+  return formLook.value === "auto" ? auto : formLook.value;
+}
+
 // 打开属性面板会缩小预览区，浮层必须跟随可用空间调整。
 let previewWidth = 0;
 new ResizeObserver(() => {

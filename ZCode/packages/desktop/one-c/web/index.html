@@ -25,6 +25,7 @@
     <link href="merge.css" rel="stylesheet" />
     <link href="moduleMerge.css" rel="stylesheet" />
     <link href="metadata.css" rel="stylesheet" />
+    <link href="form85.css" rel="stylesheet" />
     <link href="formElementKinds.css" rel="stylesheet" />
     <link href="dataTypes.css" rel="stylesheet" />
     <link href="attributeRemoval.css" rel="stylesheet" />
@@ -378,9 +379,17 @@
               <select id="objectSections" aria-label="Все разделы объекта"></select>
             </label>
           </div>
-          <div id="formModes" class="formStrip" role="tablist" aria-label="Режим формы" hidden>
-            <button id="formDesign" role="tab"><span data-kind-icon="Form"></span>Форма</button>
-            <button id="formModule" role="tab"><span data-kind-icon="bsl"></span>Модуль</button>
+          <div id="formModes" class="formStrip" hidden>
+            <div role="tablist" aria-label="Режим формы">
+              <button id="formDesign" role="tab"><span data-kind-icon="Form"></span>Форма</button>
+              <button id="formModule" role="tab"><span data-kind-icon="bsl"></span>Модуль</button>
+            </div>
+            <select id="formLook" aria-label="Вид формы">
+              <option value="auto">Авто</option>
+              <option value="taxi">Такси</option>
+              <option value="light">8.5 светлая</option>
+              <option value="dark">8.5 тёмная</option>
+            </select>
           </div>
         </section>
         <div data-dock-edge="right">

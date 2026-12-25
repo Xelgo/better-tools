@@ -31,6 +31,18 @@ window.oneCColors = (() => {
     ["AuxiliaryNavigationColor", "Цвет дополнительной навигации", "#FFFFD9"],
     ["ImportantColor", "Цвет важного", "#FFE100"],
   ];
+  // Только для предпросмотра 8.5. Значения образцов в свойствах остаются прежними.
+  const preview = {
+    FormBackColor: "bg", FormTextColor: "fg", ButtonBackColor: "surface", ButtonTextColor: "fg",
+    FieldBackColor: "bg", FieldTextColor: "title", FieldSelectionBackColor: "accent", FieldSelectedTextColor: "bg",
+    FieldAlternativeBackColor: "stripe", ToolTipBackColor: "tooltip", ToolTipTextColor: "fg",
+    SpecialTextColor: "special", NegativeTextColor: "special", BorderColor: "line", ButtonBorderColor: "line",
+    TableHeaderBackColor: "table-style", TableHeaderTextColor: "title",
+    TableFooterBackColor: "table-style", TableFooterTextColor: "title",
+    ReportHeaderBackColor: "surface", ReportGroup1BackColor: "stripe", ReportGroup2BackColor: "surface",
+    ReportLineColor: "row-line", ActivityColor: "focus-line", AccentColor: "accent",
+    NavigationColor: "surface", AuxiliaryNavigationColor: "stripe", ImportantColor: "primary-fill",
+  };
   const web = [
     ["White", "Белый", "#FFFFFF"],
     ["Snow", "Белоснежный", "#FFFAFA"],
@@ -205,6 +217,11 @@ window.oneCColors = (() => {
     if (web) return webNames.get(key.slice(web[0].length));
     return styleNames.get(key) || webNames.get(key);
   }
-  const css = (value, custom) => resolve(value, custom)?.hex || "";
+  const previewColors = new Map(styles.map(([name]) => [styleNames.get(normalize(name)), preview[name]]));
+  function css(value, custom, modern = false) {
+    const color = resolve(value, custom);
+    const variable = modern && previewColors.get(color);
+    return variable ? "var(--" + variable + ")" : color?.hex || "";
+  }
   return { resolve, css };
 })();

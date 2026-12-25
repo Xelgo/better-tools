@@ -1,7 +1,7 @@
 // The preview uses character widths and row heights, not CSS pixels from the XML.
 window.formSizing = (() => {
   const taxi = {
-    unit: 10, horizontalGap: 10, verticalGap: 9,
+    font: '13px "Segoe UI", sans-serif', field: 25, unit: 10, horizontalGap: 10, verticalGap: 9,
     label: 18, picture: 24, doubleButton: 41,
     multilineRow: 30, multilineOffset: -5,
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
@@ -9,35 +9,49 @@ window.formSizing = (() => {
     columnPadding: 17, typedPadding: 39, checkPadding: 16,
     buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 5, titleLimit: 300, leastField: 40, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
   };
+  const modern = {
+    ...taxi, modern: true, font: '16px Roboto, Arial, sans-serif', field: 40,
+    unit: 11, horizontalGap: 16, verticalGap: 16, label: 24, picture: 40,
+    multilineRow: 57, multilineOffset: -17,
+    tableRow: 40, header: 42, extraHeader: 23, footer: 42,
+    tableFrame: 8, formRow: 42, formOffset: 2, columnPadding: 20,
+    buttonPadding: 24, buttonPicture: 32, fieldPadding: 29, fieldLimit: 451,
+    titleGap: 8, tintPadding: 16, strongPadding: 0,
+  };
+  const compact = {
+    ...modern, compact: true, font: '13px Roboto, Arial, sans-serif', field: 32,
+    unit: 9, horizontalGap: 12, verticalGap: 12, buttonPadding: 16,
+    fieldPadding: 27, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 18,
+  };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
     return Math.max(positive(min), Math.min(positive(value), positive(max) || Infinity));
   }
-  function spacing(el, x) {
+  function spacing(el, x, sizes) {
     const factors = { None: 0, Half: 0.5, Single: 1, OneAndHalf: 1.5, Double: 2 };
     if (Object.hasOwn(factors, x.HorizontalSpacing))
-      el.style.columnGap = Math.round(taxi.horizontalGap * factors[x.HorizontalSpacing]) + "px";
+      el.style.columnGap = Math.round(sizes.horizontalGap * factors[x.HorizontalSpacing]) + "px";
     if (Object.hasOwn(factors, x.VerticalSpacing)) {
-      const gap = Math.round(taxi.verticalGap * factors[x.VerticalSpacing]);
+      const gap = Math.round(sizes.verticalGap * factors[x.VerticalSpacing]);
       el.style.rowGap = gap + "px";
       if (el.classList.contains("paper")) el.style.setProperty("--body-gap", gap + "px");
     }
   }
-  function apply(el, x) {
+  function apply(el, x, sizes) {
     if (el.classList.contains("field") || x.kind === "CalendarField") return;
     if (el.classList.contains("sharedGrid")) return;
     const width = positive(x.Width),
       min = positive(x.MinWidth),
       max = positive(x.MaxWidth);
     const horizontal = x.HorizontalStretch === "true";
-    const height = positive(x.Height);
     const cmd = el.classList.contains("cmd");
     const button = el.classList.contains("usualButton");
+    const height = button && sizes.modern ? 0 : positive(x.Height);
     if (button && !width && !height && !horizontal && x.VerticalStretch !== "true")
       el.classList.add("equalButton");
     const offset = cmd && !button ? 12 : 0;
     if (width || min || max || (horizontal && (cmd || x.kind === "LabelDecoration"))) {
-      const pixels = (units) => units * taxi.unit + offset + "px";
+      const pixels = (units) => units * sizes.unit + offset + "px";
       if (min) el.style.minWidth = pixels(min);
       if (max) el.style.maxWidth = pixels(max);
       else if (width || min || horizontal) el.style.maxWidth = "none";
@@ -50,11 +64,11 @@ window.formSizing = (() => {
       }
     }
     if (x.kind === "Table") return;
-    const maxHeight = positive(x.MaxHeight);
+    const maxHeight = button && sizes.modern ? 0 : positive(x.MaxHeight);
     function heightPixels(rows) {
-      if (x.kind === "LabelDecoration") return rows * taxi.label;
-      if (x.kind?.includes("Picture")) return rows * taxi.picture;
-      if (button && !positive(x.font?.height) && rows === 2) return taxi.doubleButton;
+      if (x.kind === "LabelDecoration") return rows * sizes.label;
+      if (x.kind?.includes("Picture")) return rows * sizes.picture;
+      if (button && !positive(x.font?.height) && rows === 2) return sizes.doubleButton;
       const row = button && positive(x.font?.height) ? Math.round(26 * x.font.height / 9) : 26;
       return rows * row;
     }
@@ -66,11 +80,12 @@ window.formSizing = (() => {
     if (x.VerticalStretch === "true") el.classList.add("growDown");
   }
   // Usual buttons of one group are as wide as the widest of them. The letters are measured without a layout.
-  function equalButtons(container, measure) {
+  function equalButtons(container, measure, sizes) {
     const groups = new Map();
     for (const button of container.querySelectorAll(".equalButton")) {
       if (button.closest(".commandbar,.preview-menu")) continue;
       const parent = button.parentElement;
+      if (sizes.modern && parent.classList.contains("horizontal")) continue;
       if (!groups.has(parent)) groups.set(parent, []);
       groups.get(parent).push(button);
     }
@@ -80,9 +95,9 @@ window.formSizing = (() => {
       const widths = buttons.map(button => {
         const { fontStyle, fontWeight, fontSize, fontFamily } = button.style;
         const weight = fontWeight || (button.classList.contains("primary") ? "600" : "normal");
-        measure.font = [fontStyle, weight, fontSize || "13px", fontFamily || '"Segoe UI", sans-serif'].join(" ");
-        return Math.ceil(measure.measureText(button.textContent).width) + taxi.buttonPadding +
-          (button.querySelector("img,.glyph") ? taxi.buttonPicture : 0);
+        measure.font = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || '"Segoe UI", sans-serif'].join(" ");
+        return Math.ceil(measure.measureText(button.textContent).width) + sizes.buttonPadding +
+          (button.querySelector("img,.glyph") ? sizes.buttonPicture : 0);
       });
       const width = Math.max(...widths) + "px";
       for (const button of buttons) button.style.width = width;
@@ -123,8 +138,17 @@ window.formSizing = (() => {
     }
     return start;
   }
-  function alignFields(container, measure) {
-    equalButtons(container, measure);
+  function alignFields(container, measure, sizes) {
+    equalButtons(container, measure, sizes);
+    if (sizes.modern) {
+      const font = measure.font;
+      measure.font = (sizes.compact ? "12px" : "15px") + " Roboto, Arial, sans-serif";
+      for (const label of container.querySelectorAll(".stacked>.fieldLabel[data-lines]")) {
+        const width = captionWidth(label.textContent, Number(label.dataset.lines), measure);
+        label.style.setProperty("--title-width", width + "px");
+      }
+      measure.font = font;
+    }
     // One pass down the groups. A group without a visible title continues the column of titles of its parent,
     // later elements of a row, pages, collapsible and titled groups start their own columns.
     const columns = [];
@@ -154,8 +178,8 @@ window.formSizing = (() => {
         if (el.matches(".vertical,.horizontal,.framed")) {
           const joins = !own && !el.matches(".independentLabels,.collapsible") &&
             el.matches(".throughAlign,:not(.framed)");
-          const padding = (el.classList.contains("tinted") ? taxi.tintPadding : 0) +
-            (el.classList.contains("strongGroup") ? taxi.strongPadding : 0);
+          const padding = (el.classList.contains("tinted") ? sizes.tintPadding : 0) +
+            (el.classList.contains("strongGroup") ? sizes.strongPadding : 0);
           const next = joins ? column : start(el);
           // The padding of a group is taken from its titles, the fields stay on the common line.
           if (joins && padding) next.shifted.push({ el, left: left + padding });
@@ -181,7 +205,7 @@ window.formSizing = (() => {
   // 测量输入区和标题所占的实际空间。固定字段、复选框和按钮不会参与压缩。
   function fieldRange(item) {
     const width = item.getBoundingClientRect().width;
-    const input = item.querySelector(":scope > .input");
+    const input = item.querySelector(":scope > .input,:scope > .inputLine");
     if (!input || item.classList.contains("fixed-size")) return { width, min: width, max: width, weight: 0 };
     const style = getComputedStyle(input);
     const editor = input.getBoundingClientRect().width;
@@ -214,9 +238,9 @@ window.formSizing = (() => {
     }
     return sizes;
   }
-  function fitRows(pane) {
+  function fitRows(pane, sizes) {
     markWide(pane);
-    fitColumns(pane);
+    fitColumns(pane, sizes);
     const groups = [];
     const containers = new Map();
     const levels = [];
@@ -326,7 +350,7 @@ window.formSizing = (() => {
     if (el.classList.contains("wideContent")) return { wide: true };
     if (el.matches(boxes) && !el.style.width && !el.lastElementChild?.hidden) return measureGroup(el);
     const box = el.getBoundingClientRect();
-    const body = el.classList.contains("field") && el.querySelector(":scope>.input,:scope>.options");
+    const body = el.classList.contains("field") && el.querySelector(":scope>.input,:scope>.inputLine,:scope>.options");
     if (!body) return { rest: box.width, field: 0 };
     // Elements are stretched to their column, so the parts are added up.
     const inner = body.getBoundingClientRect();
@@ -355,7 +379,7 @@ window.formSizing = (() => {
     if (!node.row) return node.rest + widest;
     return node.rest + (node.equal ? widest * sizes.length : sizes.reduce((sum, size) => sum + size, 0));
   }
-  function fitColumns(pane) {
+  function fitColumns(pane, sizes) {
     // Every column is as wide as its content. When a row has not enough room, its fields get one common width.
     const rows = new Map();
     for (const row of pane.querySelectorAll(".horizontal")) {
@@ -364,7 +388,8 @@ window.formSizing = (() => {
       const items = [...row.children];
       if (items.length < 2 || row.matches(".equalColumns,.weightedColumns.wideContent")) continue;
       if (items.some(el => el.matches(".growAcross"))) continue;
-      if (!items.some(el => el.matches(".vertical,.horizontal,.framed,.pages,.grid,.spreadsheet")) &&
+      if (!(sizes.modern && items.some(el => el.matches(".stacked.boundedField"))) &&
+          !items.some(el => el.matches(".vertical,.horizontal,.framed,.pages,.grid,.spreadsheet")) &&
           (row.matches(".canWrap") || items.some(el => el.matches(".sizedField")))) continue;
       const outer = rows.get(row.parentElement.closest(".columnRow"));
       row.classList.add("columnRow");
@@ -376,7 +401,7 @@ window.formSizing = (() => {
     for (const level of depths) {
       const tight = level.filter(({ row, items }) => {
         const wide = items.filter(el => el.classList.contains("wideContent"));
-        if (wide.length) return wide.some(el => el.offsetWidth < taxi.fieldLimit);
+        if (wide.length) return wide.some(el => el.offsetWidth < sizes.fieldLimit);
         const width = items.reduce((sum, el) => sum + el.getBoundingClientRect().width, frameWidth(row, items.length));
         return width > row.getBoundingClientRect().width + 0.5;
       });
@@ -384,7 +409,7 @@ window.formSizing = (() => {
         const room = item.row.getBoundingClientRect().width;
         const node = measureGroup(item.row);
         if (!room) continue;
-        let low = taxi.leastField, high = Math.max(low, room);
+        let low = sizes.leastField, high = Math.max(low, room);
         while (high - low > 0.1) {
           const middle = (low + high) / 2;
           if (widthAt(node, middle) <= room) low = middle;
@@ -427,7 +452,7 @@ window.formSizing = (() => {
       const priority = el => el.dataset.importance === "Main" ? 1 : el.dataset.importance === "Supplementary" ? -1 : 0;
       const gap = parent => parseFloat(getComputedStyle(parent).columnGap) || 0;
       const extent = el => el.getBoundingClientRect().width + gap(el.parentElement) +
-        (el.matches(".commandSection") || (borrowed && el.matches(".buttonGroup"))
+        (line.parentElement.classList.contains("formHead") || el.matches(".commandSection") || (borrowed && el.matches(".buttonGroup"))
           ? parseFloat(getComputedStyle(el).marginLeft) : 0);
       const measure = () => [...line.children].reduce((sum, el) => sum + extent(el), -gap(line)) - line.clientWidth;
       let excess = measure();
@@ -459,5 +484,5 @@ window.formSizing = (() => {
       if (hidden.length) menu.prepend(...hidden);
     }
   }
-  return { taxi, constrain, apply, spacing, alignFields, fitRows, alignRows, fitTables, fitCommands };
+  return { taxi, modern, compact, constrain, apply, spacing, alignFields, fitRows, alignRows, fitTables, fitCommands };
 })();
