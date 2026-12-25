@@ -53,6 +53,16 @@ class TabSigns(Browser):
                 expect(tab.locator(f".Catalog + .rule{mode}")).to_be_visible()
                 expect(tab.locator(".padlock")).to_have_count(int(mode == 0))
                 self.assertIn("Не редактируется" if not mode else "Без поддержки", tab.get_attribute("aria-label"))
+            # The window opened again at once keeps its rows when the event of the closing arrives.
+            page.evaluate("""async () => {
+                const dialog = $("supportDialog");
+                await supportEditor.open(active.supportId);
+                const closed = new Promise(done => dialog.addEventListener("close", done, {once: true}));
+                dialog.close();
+                await Promise.all([supportEditor.open(active.supportId), closed]);
+            }""")
+            expect(page.locator("#supportRows select")).to_have_count(1)
+            page.click("#supportCancel")
             page.click("#tabListButton")
             expect(page.locator("#tabResults .Catalog + .rule2")).to_be_visible()
             page.keyboard.press("Escape")

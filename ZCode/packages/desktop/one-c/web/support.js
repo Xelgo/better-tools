@@ -308,6 +308,8 @@ window.supportEditor = (() => {
   $("supportClose").onclick=$("supportCancel").onclick=cancel;
   dialog.oncancel=e=>{e.preventDefault();void cancel();};
   dialog.onclose=()=>{
+    // The event comes later than the closing: the window may be open again by now.
+    if (dialog.open) return;
     clearTimeout(timer);
     target=rows=groups=shown=matching=history=pending=null;
     list.replaceChildren();

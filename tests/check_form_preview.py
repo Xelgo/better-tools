@@ -506,6 +506,9 @@ def check_parallel_fields(browser, root):
         paper = page.locator("#preview .paper")
         inputs = paper.locator(".input")
         expect(inputs).to_have_count(8)
+        # The click opens the properties. The form follows the width of the preview, so measure after it.
+        paper.locator(".pagebar button").first.click()
+        page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
         boxes = [e.bounding_box() for e in inputs.all()]
         assert boxes[1]["y"] == boxes[4]["y"] == boxes[5]["y"], boxes
         assert boxes[2]["y"] == boxes[6]["y"] and boxes[3]["y"] == boxes[7]["y"], boxes
@@ -662,7 +665,7 @@ def check_document_layout(browser, root):
         expect(inputs.last.locator(".zero")).to_have_text("0")
         expect(paper.locator(".input.required")).to_have_count(1)
         assert inputs.first.bounding_box()["width"] == 13 * 10 + 11 + 21
-        assert inputs.last.bounding_box()["width"] == 4 * 10 + 11
+        assert inputs.last.bounding_box()["width"] == 4 * 10 + 11 + 21
         assert paper.locator(".vertical>.cmd").bounding_box()["height"] > 26
         expect(paper.locator(".cells.required")).to_have_count(1)
         row_bar = paper.locator(".grid .commandbar")
@@ -730,7 +733,7 @@ def check_bound_sections(browser, root):
     strings = [name() for _ in range(3)]
     attrs = "".join(f'<Attribute name="{key}" id="{i}"><Type><Type>xs:string</Type>'
                     f'<StringQualifiers><Length>{length}</Length></StringQualifiers></Type></Attribute>'
-                    for i, (key, length) in enumerate(zip(strings, (28, 14, 7)), 2))
+                    for i, (key, length) in enumerate(zip(strings, (28, 14, 4)), 2))
     xml = xml.replace("</Attributes>", attrs + "</Attributes>")
     lead = item("UsualGroup", col, item("InputField", f"<DataPath>{strings[0]}</DataPath><Width>16</Width>"),
                 item("InputField", f"<DataPath>{strings[0]}</DataPath>"))
@@ -757,9 +760,9 @@ def check_bound_sections(browser, root):
         columns = paper.locator(".horizontal>.vertical")
         first, center, last = [c.bounding_box() for c in columns.all()]
         assert first["y"] == center["y"] == last["y"]
-        assert first["width"] > center["width"] > last["width"], (first, center, last)
+        assert min(first["width"], center["width"]) > last["width"], (first, center, last)
         inputs = columns.locator(".input").evaluate_all("els=>els.map(e=>e.offsetWidth)")
-        assert inputs[0] == inputs[1] > inputs[2] > inputs[3], inputs
+        assert inputs == [411, 411, 411, 4 * 10 + 11, 8 * 10 + 11], inputs
         grids = paper.locator(".grid")
         expect(grids.first.locator(".search-placeholder")).to_be_visible()
         expect(grids.first.locator('[aria-label="Управление поиском"]')).to_have_count(0)
@@ -774,7 +777,7 @@ def check_bound_sections(browser, root):
           return box.scrollLeft > 0 && Math.abs(before - strip.getBoundingClientRect().right) < 1;
         }""")
         heights = boxes.evaluate_all("els=>els.map(e=>e.offsetHeight)")
-        row_height = boxes.first.locator("th").first.evaluate("e=>e.offsetHeight")
+        row_height = boxes.first.locator("tbody td").first.evaluate("e=>e.offsetHeight")
         assert heights[1] - heights[0] == 2 * row_height, heights
         tabs = paper.locator(".pagebar button")
         tabs.last.click()
