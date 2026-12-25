@@ -7,7 +7,7 @@ window.formSizing = (() => {
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
     tableFrame: 5, formRow: 30, formOffset: 3,
     columnPadding: 17, typedPadding: 39,
-    buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 10, chooser: 21, titleLimit: 300, leastField: 71, labelGap: 3, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
+    buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 10, chooser: 21, leastField: 71, labelGap: 3, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
   };
   const modern = {
     ...taxi, modern: true, font: '16px Roboto, Arial, sans-serif', field: 40,
@@ -21,7 +21,8 @@ window.formSizing = (() => {
   const compact = {
     ...modern, compact: true, font: '13px Roboto, Arial, sans-serif', field: 32,
     unit: 9, horizontalGap: 12, verticalGap: 12, buttonPadding: 16,
-    fieldPadding: 27, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 16,
+    multilineRow: 51, multilineOffset: -19, labelGap: 5, titleGap: 6,
+    fieldPadding: 23, fieldLimit: 369, tableRow: 31, header: 34, footer: 34, columnPadding: 16,
   };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
@@ -110,10 +111,11 @@ window.formSizing = (() => {
   }
   function captionWidth(text, count, measure) {
     // 按显式换行分段。TitleHeight 允许自动换行时，查找能容纳完整单词的最小列宽。
+    if (!(count > 1) && !/[\r\n]/.test(text)) return Math.ceil(measure.measureText(text).width);
     const lines = text.split(/\r\n?|\n/);
     const width = text => Math.ceil(measure.measureText(text).width);
     let end = Math.max(...lines.map(width));
-    if (end <= taxi.titleLimit && !(count > lines.length)) return end;
+    if (!(count > lines.length)) return end;
     const parts = lines.map(line => line.split(/ +/));
     function wrap(limit) {
       let rows = lines.length, widest = 0;
@@ -132,9 +134,6 @@ window.formSizing = (() => {
       }
       return { rows, widest };
     }
-    // A longer title is wrapped, its longest line sets the column.
-    if (end > taxi.titleLimit) end = Math.min(taxi.titleLimit, wrap(taxi.titleLimit).widest);
-    if (!(count > lines.length)) return end;
     let start = Math.max(...parts.flat().map(width));
     while (start < end) {
       const mid = Math.floor((start + end) / 2);
@@ -175,7 +174,7 @@ window.formSizing = (() => {
     // later elements of a row, pages, collapsible and titled groups start their own columns.
     const columns = [];
     function start(owner) {
-      const column = { owner, title: 0, option: 0, shifted: [] };
+      const column = { owner, title: 0, second: 0, option: 0, shifted: [] };
       columns.push(column);
       return column;
     }
@@ -189,7 +188,13 @@ window.formSizing = (() => {
       const field = el.matches(".field:not(.stacked,.trailingLabel)");
       const label = field ? el.firstElementChild : el;
       if (!label?.matches(".fieldLabel,.leftTitle,.valueTitle")) return;
-      column.title = Math.max(column.title, captionWidth(label.textContent, Number(label.dataset.lines), measure) + 1 + left);
+      const width = captionWidth(label.textContent, Number(label.dataset.lines), measure) + 1 + left;
+      if (width > column.title) {
+        column.second = column.title;
+        column.title = width;
+        column.widest = label;
+        column.left = left;
+      } else column.second = Math.max(column.second, width);
       if (field) {
         label.classList.add("aligned");
         el.titleColumn = column;
@@ -203,7 +208,7 @@ window.formSizing = (() => {
         const own = row && i > 0;
         if (el.matches(".vertical,.horizontal,.framed")) {
           const joins = !own && !el.matches(".independentLabels,.collapsible") &&
-            el.matches(".throughAlign,:not(.framed)");
+            el.matches(".throughAlign,.plainGroup,:not(.framed)");
           const padding = (el.classList.contains("tinted") ? sizes.tintPadding : 0) +
             (el.classList.contains("strongGroup") ? sizes.strongPadding : 0);
           const next = joins ? column : start(el);
@@ -215,7 +220,14 @@ window.formSizing = (() => {
       }
     }
     visit(container, start(container), 0);
-    for (const { owner, title, option, shifted } of columns) {
+    for (const column of columns) {
+      // A single long caption may stay on one line. In a shared column compare it to the next longest.
+      if (column.second && column.title - column.second > 20 * sizes.unit) {
+        const wrapped = captionWidth(column.widest.textContent, 2, measure);
+        column.title = Math.max(column.second, wrapped + 1 + column.left);
+        column.widest.classList.add("wrappedTitle");
+      }
+      const { owner, title, option, shifted } = column;
       if (option) owner.style.setProperty("--option-width", option + "px");
       if (!title) continue;
       owner.style.setProperty("--label", title + "px");
@@ -223,9 +235,13 @@ window.formSizing = (() => {
     }
   }
   function alignRows(pane) {
-    // 无标题的纵向子组共享行序。遇到独立布局、表格或带边框的组时保留原来的排版。
+    // A visible group heading occupies the first track of a shared grid.
     function collect(column, rows) {
       if (column.matches(".independentLabels,.alignBottom,.growDown")) return false;
+      if (column.matches(".framed")) {
+        rows.push(column.firstElementChild);
+        return collect(column.lastElementChild, rows);
+      }
       for (const child of column.children) {
         if (child.matches(".vertical")) {
           if (!collect(child, rows)) return false;
@@ -239,7 +255,7 @@ window.formSizing = (() => {
     }
     const tracks = [];
     for (const group of pane.querySelectorAll(".horizontal:not(.independentLabels,.stackGroup,.alignMiddle)")) {
-      const columns = [...group.children].filter(el => el.matches(".vertical:is(.sharedGrid,.throughAlign)"));
+      const columns = [...group.children].filter(el => el.matches(".vertical:is(.sharedGrid,.throughAlign),.framed:has(>.vertical.sharedGrid)"));
       if (columns.length < 2) continue;
       const lists = columns.map(() => []);
       if (!columns.every((column, i) => collect(column, lists[i]))) continue;
@@ -253,14 +269,17 @@ window.formSizing = (() => {
     for (const row of tracks) for (const [el] of row) el.style.marginBlock = "";
     const measured = tracks.map(row => row.map(([el, next]) => {
       const rect = el.getBoundingClientRect();
-      return { el, height: rect.height, gap: next ? next.getBoundingClientRect().top - rect.bottom : null };
+      const title = el.matches(".stacked:not(.multiLineField)") && el.querySelector(":scope>.fieldLabel");
+      const inset = title ? title.nextElementSibling.getBoundingClientRect().top - rect.top : 0;
+      return { el, inset, height: rect.height, gap: next ? next.getBoundingClientRect().top - rect.bottom : null };
     }));
     for (const row of measured) {
       const height = Math.max(...row.map(cell => cell.height));
       const spacing = Math.max(...row.map(cell => cell.gap ?? 0));
+      const inset = Math.max(...row.map(cell => cell.inset));
       for (const cell of row) {
         const extra = height - cell.height;
-        const top = cell.el.matches(".check,.horizontal:has(>.check):not(:has(>.field))") ? extra / 2 : 0;
+        const top = cell.el.matches(".check,.horizontal:has(>.check):not(:has(>.field))") ? Math.min(extra, (extra + inset) / 2) : 0;
         const bottom = extra - top + spacing - (cell.gap ?? spacing);
         if (top || bottom) cell.el.style.marginBlock = top + "px " + bottom + "px";
       }

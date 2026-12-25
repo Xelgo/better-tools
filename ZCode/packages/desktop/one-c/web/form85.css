@@ -91,6 +91,14 @@
   --select-size:16px;
   --text-font:13px/20px var(--family);
   --small-font:12px/15px var(--family);
+  --legend-font:500 13px/20px var(--family);
+  --legend-height:32px;
+  --plain-height:28px;
+  --toggle-height:32px;
+  --mark-gap:10px;
+  --label-gap:5px;
+  --switch-width:33px;
+  --switch-height:20px;
 }
 
 /* Заголовок и команды формы занимают одну строку. */
@@ -132,7 +140,7 @@
 .modern .commandbar .cmd:has(.glyph,img) {padding-inline:8px}
 .modern .cmd :is(svg,img,.glyph),.modern .cmd .glyph svg {width:24px;height:24px;color:inherit}
 .modern .commandbar>.compact .cmd:has(.moveArrow):is(:first-child,:last-child) {
-  width:40px;height:40px;border-radius:var(--radius);margin:0;
+  width:var(--button-height);height:var(--button-height);border-radius:var(--radius);margin:0;
 }
 .modern .moreCommands>summary {font-size:21px;width:var(--button-height)}
 .modern .formHead .moreCommands {margin-left:0}
@@ -148,7 +156,11 @@
 .modern .cmd.form-link {min-height:26px;font-weight:400;padding:0}
 
 /* Поля, подписи и кнопки за рамкой поля. */
-.modern .horizontal:not(.alignMiddle) {align-items:flex-start}
+/* Центр ряда проходит через само поле. Заголовок сверху остаётся над этой линией. */
+.modern .horizontal:not(.stackGroup):has(>.stacked:not(.multiLineField)>.fieldLabel)>
+  :is(.usualButton,.check,.caption:not(.valueAbove),.field:not(.stacked),.horizontal:not(:has(>.valueAbove))) {margin-top:25px}
+.modern.smallScale .horizontal:not(.stackGroup):has(>.stacked:not(.multiLineField)>.fieldLabel)>
+  :is(.usualButton,.check,.caption:not(.valueAbove),.field:not(.stacked),.horizontal:not(:has(>.valueAbove))) {margin-top:19px}
 .modern .field.stacked>.fieldLabel,.modern .caption.valueAbove {font:var(--small-font);max-width:min(100%,var(--title-width,451px))}
 .modern .field.stacked>:is(.input,.inputLine) {flex:none}
 .modern .field.stacked>.options {align-self:flex-start}
@@ -234,6 +246,16 @@
 
 /* Таблица и панель таблицы. */
 .modern .grid>.commandbar {min-height:53px;background:var(--surface);padding:6px;border-radius:8px}
+.modern.smallScale .grid>.commandbar {min-height:40px;padding:4px}
+.modern.smallScale .commandbar .cmd:has(.glyph,img) {padding-inline:4px}
+.modern.smallScale .inputLine>:is(.openRef,.spin) {width:26px;height:26px;margin-left:6px}
+.modern.smallScale .inputLine>.spin+.spin {margin-left:3px}
+.modern.smallScale :is(.plainGroup,.weakGroup)>.legend {font-size:12px;line-height:16px;min-height:28px}
+.modern.smallScale .strongGroup>.legend {font:16px/24px var(--family);min-height:38px}
+.modern.smallScale .indentSection {padding-left:22px}
+.modern.smallScale .collapsible>.legend:has(.sectionToggle[aria-expanded=false]) {min-height:20px}
+.modern.smallScale :is(.sectionToggle,.popupTrigger.form-link) {font:var(--text-font)}
+.modern.smallScale .pages:not(.sideTabs)>.pagebar button {height:26px;padding:0 9px;font:var(--text-font)}
 .modern .grid>.commandbar .cmd:not(.primary) {background:transparent}
 .modern .grid>.commandbar .cmd.search-placeholder {flex:none;min-width:0;padding-inline:0;margin-left:auto}
 .modern .grid>.commandbar .compact:has(.moveArrow) {gap:4px}

@@ -887,8 +887,10 @@ footer:has(.error) {
 .paper .horizontal>.wideContent:not(.growAcross,.stretchRow) {flex:1 1 0}
 .paper .horizontal>.vertical:has(>.calendar) {flex:none}
 .paper .horizontal>.field {flex:0 1 auto}
+.paper .horizontal:not(.stackGroup):has(>.field:not(.multiLineField))>:is(.usualButton,.horizontal) {align-self:center}
+.paper .horizontal:not(.stackGroup):has(>.multiLineField,>.vertical,>.framed,>.grid,>.pages) {align-items:flex-start}
 .paper .horizontal:not(.stackGroup)>* {flex:0 0 auto}
-.paper .horizontal .vertical>:is(.caption,.options):not(.growAcross) {align-self:flex-start}
+.paper .horizontal .vertical>:is(.caption,.options,.check):not(.growAcross) {align-self:flex-start}
 .paper .fixed-size>.input {min-width:21px}
 .paper .boundedField>.input {flex:0 1 auto;width:var(--input-limit)}
 .paper .horizontal.stackGroup {display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:row;align-items:start}
@@ -993,7 +995,7 @@ footer:has(.error) {
 .paper .horizontal>.options:has(.aligned) {flex:0 0 var(--option-width,auto)}
 .paper .fieldLabel {color:var(--title);white-space:pre-wrap}
 .paper .caption:not(.form-link) {color:var(--fg)}
-.paper .field.tallCaption>.fieldLabel {line-height:16px}
+.paper .field.tallCaption>.fieldLabel,.paper:not(.modern) .fieldLabel.wrappedTitle {line-height:16px}
 .paper .field.tallCaption:not(.stacked) {align-items:flex-start}
 .paper .horizontal:has(>.tallCaption)>.field {align-self:flex-start}
 .paper .numericValue.valueTitle {width:calc(var(--label) + var(--label-gap) + var(--value-width));min-height:20px}

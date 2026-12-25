@@ -563,6 +563,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const horizontal = x.Group !== "Vertical";
     const items = compose(kids, false, horizontal && kids.length > 1);
     const collapsible = x.Behavior === "Collapsible";
+    const strong = ["StrongSeparation", "GroupBox"].includes(x.Representation);
     // Representation 只控制分隔方式，标题可独立显示。空占位组不占布局空间。
     const heading = x.ShowTitle !== "false" && x.title;
     if (!items.length && !x.BackColor) return;
@@ -571,7 +572,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     alignChildren(content, x);
     if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
     // 非联合组保留自己的选择和拖放节点，布局尺寸由父网格统一分配。
-    if (x.United === "false" && !heading && !collapsible && x.Representation !== "StrongSeparation")
+    if (x.United === "false" && !collapsible && !strong)
       content.classList.add("sharedGrid");
     content.append(...items);
     if (horizontal) {
@@ -586,8 +587,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     let result = content;
     if (heading) {
       result = make("framed");
-      if (["NormalSeparation", "StrongSeparation"].includes(x.Representation)) result.classList.add("separated");
-      if (modern && x.Representation === "WeakSeparation") result.classList.add("weakGroup");
+      if (["NormalSeparation", "StrongSeparation", "Line", "Margin"].includes(x.Representation)) result.classList.add("separated");
+      if (modern && ["WeakSeparation", "Line"].includes(x.Representation)) result.classList.add("weakGroup");
       if (x.Representation === "None") result.classList.add("plainGroup");
       const label = make("legend", x.title);
       if (collapsible) {
@@ -599,6 +600,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         result.expandSection = (open) => {
           if (content.isConnected) state.sections[x.ref] = open;
           toggle.setAttribute("aria-expanded", String(open));
+          result.classList.toggle("separated", open);
           if (content.hidden !== open) return false;
           content.hidden = !open;
           for (const frame of pageFrames) frame.room = 0;
@@ -617,7 +619,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     }
     if (x.BackColor) result.classList.add("tinted");
     paintColors(result, x);
-    if (x.Representation === "StrongSeparation") result.classList.add("strongGroup");
+    if (strong) result.classList.add("strongGroup");
     if (x.ThroughAlign === "DontUse") result.classList.add("independentLabels");
     if (x.ThroughAlign === "Use") result.classList.add("throughAlign");
     if (x.VerticalAlign === "Bottom" && !horizontal) content.classList.add("alignBottom");

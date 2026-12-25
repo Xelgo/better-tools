@@ -590,6 +590,22 @@ class MeasuredForms(unittest.TestCase):
                     self.assertLessEqual(errors[name, "wide", key], 1)
                 self.assertLessEqual(errors["ВысотаРастянуть", "wide", "Предел"], 1)
                 self.assertLessEqual(errors["ВысотаСтраниц", "wide", "Т"], 1)
+                for key in ("Товар", "Остаток", "ПКоличество"):
+                    self.assertLessEqual(errors["ТиповойПодбор", "wide", key], 1)
+                if look == "light":
+                    for name, keys in (
+                        ("ТиповойДокумент", ("Дата", "Контрагент", "Организация")),
+                        ("РядСПолем", ("Ф2", "Ф4")),
+                        ("СтрокиСЗаголовками", ("А1", "А2", "Б1", "Б2", "В2")),
+                        ("КомпактГруппы", ("ПолеNone", "ПолеStrongSeparation", "ВОткрытой", "Ниже")),
+                        ("КомпактПоля", ("М2", "М4", "Авто", "Ш10")),
+                        ("КомпактСтраницы", ("Открытие", "Регулирование")),
+                        ("ДругиеОтображения", ("ПолеGroupBox", "ПолеLine", "ПолеMargin")),
+                    ):
+                        for key in keys:
+                            with self.subTest(name=name, key=key):
+                                self.assertLessEqual(errors[name, "wide", key], 1)
+                    self.assertLessEqual(errors["ТиповойДокумент", "narrow", "Дата"], 1)
                 page.close()
             browser.close()
 
@@ -658,7 +674,11 @@ class Taxi(unittest.TestCase):
                 return [item.bounding_box() for item in page.locator(".paper " + selector).all()]
 
             known = {name: children for name, children, _ in column_forms()}
-            # A long title is wrapped at 300, its longest line sets the common line of the fields.
+            # An isolated caption can be wider than 300. A much shorter neighbour triggers wrapping.
+            longest = known["ШиринаЗаголовков"][2]
+            show(page, "Один", [longest], room=1767)
+            self.assertGreater(boxes(".fieldLabel")[0]["width"], 300)
+            self.assertLess(boxes(".fieldLabel")[0]["height"], 25)
             show(page, "Заголовки", known["ШиринаЗаголовков"], room=867)
             titles, inputs = boxes(".fieldLabel"), boxes(".input")
             self.assertEqual([round(box["height"] / 16) for box in titles], [1, 1, 2, 2])
