@@ -218,10 +218,11 @@ window.ideSettings = (() => {
     const prefs = draft.editor || {};
     host.innerHTML = `<div class="ideSectionHead"><strong>Редактор</strong>
       <button type="button" id="resetEditorSettings">Восстановить по умолчанию</button></div>
-      <label class="wsField"><span>Семейство шрифта</span><input type="text" id="wsEditorFont"
-        list="editorFonts" maxlength="80" placeholder="Consolas"></label>
-      <datalist id="editorFonts"><option value="Consolas"><option value="Cascadia Mono"><option value="JetBrains Mono">
-        <option value="Fira Code"><option value="Menlo"><option value="DejaVu Sans Mono"></datalist>
+      <div class="wsField"><label for="wsEditorFont">Семейство шрифта</label><div class="ideFont">
+        <input type="text" id="wsEditorFont" maxlength="80">
+        <select id="wsEditorFonts" aria-label="Выбрать шрифт из списка">${bslFonts.map(name =>
+          `<option value="${name}">${name}${hasFont(name) ? "" : " · нет в системе"}</option>`).join("")}</select></div></div>
+      <p id="editorFontNote" role="status" hidden></p>
       <label class="wsField"><span>Размер шрифта, пкс</span><input type="number" id="wsEditorFontSize"
         min="10" max="36" step="1" placeholder="15"></label>` +
       controls.select("Палитра", "EditorPalette", [["light", "Светлая"], ["dark", "Тёмная"]],
@@ -235,7 +236,9 @@ window.ideSettings = (() => {
 <span data-preview="keywords">КонецПроцедуры</span></pre>`;
     const family = $("wsEditorFont"), size = $("wsEditorFontSize"), theme = $("wsEditorPalette");
     const inputs = [...host.querySelectorAll("[data-editor-color]")];
-    const preview = $("editorColorPreview");
+    const preview = $("editorColorPreview"), note = $("editorFontNote"), list = $("wsEditorFonts");
+    list.selectedIndex = -1;
+    family.placeholder = actingFont(bslFontOptions().fontFamily) || "Моноширинный шрифт системы";
     family.value = prefs.fontFamily || "";
     size.value = prefs.fontSize ?? "";
     const color = group => prefs.colors?.[theme.value]?.[group] || bslDefaultColor(group, theme.value);
@@ -249,6 +252,11 @@ window.ideSettings = (() => {
       preview.style.fontFamily = options.fontFamily;
       preview.style.fontSize = options.fontSize + "px";
       preview.style.lineHeight = options.lineHeight + "px";
+      // The name stays in the settings: the workspace may be opened on another system.
+      const missing = fontName.test(prefs.fontFamily || "") && !hasFont(prefs.fontFamily);
+      note.hidden = !missing;
+      note.textContent = missing ? `Шрифта "${prefs.fontFamily}" в системе нет. Код выводится шрифтом ` +
+        (actingFont("monospace") || "системы") + "." : "";
     }
     function update() {
       if (Object.keys(prefs).length) draft.editor = prefs;
@@ -260,6 +268,11 @@ window.ideSettings = (() => {
       if (name) prefs.fontFamily = name;
       else delete prefs.fontFamily;
       update();
+    };
+    list.onchange = () => {
+      family.value = list.value;
+      list.selectedIndex = -1;
+      family.oninput();
     };
     size.oninput = () => {
       if (size.value) prefs.fontSize = Number(size.value);
