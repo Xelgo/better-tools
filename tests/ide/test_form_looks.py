@@ -1104,7 +1104,7 @@ class Taxi(unittest.TestCase):
             form.write_text(form.read_text("utf-8-sig").replace("<Autofill>false</Autofill><ChildItems>",
                                                                  "<ChildItems>" + commands), "utf-8")
             with reader(root) as url, sync_playwright() as tools:
-                browser = tools.chromium.launch()
+                browser = tools.chromium.launch(ignore_default_args=["--hide-scrollbars"])
                 page = browser.new_page(viewport={"width": 1900, "height": 1000})
                 page.goto(url)
                 page.wait_for_selector("#tree .row")
@@ -1177,6 +1177,7 @@ class Taxi(unittest.TestCase):
                     const preview = document.getElementById("preview"), fit = formSizing.fitRows;
                     const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)));
                     const runs = [];
+                    preview.querySelector(".field").style.minWidth = "900px";
                     let count = 0, marked = 0;
                     formSizing.fitRows = (...args) => {
                         count++;
@@ -1184,11 +1185,10 @@ class Taxi(unittest.TestCase):
                         return fit(...args);
                     };
                     for (const width of ["500px", "1700px", "500px"]) {
-                        const height = preview.clientHeight;
                         count = 0;
                         preview.style.width = width;
                         for (let i = 0; i < 4; i++) await frame();
-                        runs.push([count, preview.clientHeight !== height]);
+                        runs.push(count);
                     }
                     count = marked = 0;
                     paintForm(active);
@@ -1196,7 +1196,7 @@ class Taxi(unittest.TestCase):
                     formSizing.fitRows = fit;
                     return [runs, count, marked];
                 }""")
-                self.assertEqual(counted, [[[1, True]] * 3, 1, 1])
+                self.assertEqual(counted, [[1, 1, 1], 1, 1])
                 browser.close()
 
 

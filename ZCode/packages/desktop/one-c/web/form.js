@@ -451,6 +451,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const least = pane.style.minWidth;
     if (!overlay) pane.style.minWidth = "";
     if (resized && !overlay && formRoom() === fitted) {
+      // A table wider than its new room had scroll bars of its own, and they took a part of that room.
+      formSizing.fitTables(pane);
       pane.style.minWidth = least;
       return;
     }
