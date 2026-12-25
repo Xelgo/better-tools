@@ -919,6 +919,7 @@ class Taxi(unittest.TestCase):
                 height = page.locator(".paper").bounding_box()["height"]
                 self.assertGreater(boxes(".input")[0]["height"], 500)
                 for _ in range(3):
+                    self.assertAlmostEqual(boxes(".check")[0]["y"], boxes(".input")[0]["y"], delta=1)
                     mark, line = boxes(".check")[1], boxes(".input")[1]
                     self.assertAlmostEqual(mark["y"] + mark["height"] / 2, line["y"] + line["height"] / 2, delta=1)
                     self.assertEqual(page.locator(".paper").bounding_box()["height"], height)

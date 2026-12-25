@@ -287,9 +287,11 @@ window.formSizing = (() => {
       const height = Math.max(...row.map(cell => cell.height));
       const spacing = Math.max(...row.map(cell => cell.gap ?? 0));
       const inset = Math.max(...row.map(cell => cell.inset));
+      // A check mark is in the middle of an ordinary field and at the top of a multiline one.
+      const middle = !row.some(cell => cell.el.matches(".multiLineField"));
       for (const cell of row) {
         const extra = height - cell.height;
-        const top = cell.el.matches(".check,.horizontal:has(>.check):not(:has(>.field))") ? Math.min(extra, (extra + inset) / 2) : 0;
+        const top = middle && cell.el.matches(".check,.horizontal:has(>.check):not(:has(>.field))") ? Math.min(extra, (extra + inset) / 2) : 0;
         const bottom = extra - top + spacing - (cell.gap ?? spacing);
         if (top || bottom) cell.el.style.marginBlock = top + "px " + bottom + "px";
       }
