@@ -104,7 +104,7 @@ class EditorAppearance(Browser):
                 page.click("#ideSettings")
                 page.click('[data-section="editor"]')
                 widths = page.locator("[data-editor-color]").evaluate_all("all => all.map(el => el.offsetWidth)")
-                self.assertEqual(widths, [34] * 9)
+                self.assertEqual(widths, [34] * 10)
                 self.assertEqual(page.locator("#wsEditorFonts").evaluate(
                     "el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).colorScheme]"),
                     [background, "dark" if theme == "dark" else "normal"])

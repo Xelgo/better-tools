@@ -27,7 +27,7 @@ from platform_execution import current_execution, execution_for
 from snapshot_cleanup import SnapshotCleanup
 from source_guard import SourceGuard
 from incremental import VersionIndex
-from git_connection import project_folder, repository
+from git_connection import project_folder, repository_paths
 from source_git import export_commit, history
 from sources import configuration_descriptor, configuration_source, directory, discover, external_source, identify, selected_source
 from platform1c import Platform, command_connection, connections, connection
@@ -113,6 +113,7 @@ class Workspace:
         self.extension_query = None
         self.compare_progress = None
         self.git_transfer = None
+        self.git_paths = {}
         self.dumps = {}
         self.languages = {}
         self.file = self.index
@@ -547,12 +548,15 @@ class Workspace:
             folder = project_folder(p)
             try:
                 if folder not in roots:
-                    roots[folder] = repository(folder)
-                p["gitRoot"] = str(roots[folder] or "")
+                    roots[folder] = repository_paths(folder)
+                p["gitRoot"] = str(roots[folder][0] or "")
             except (OSError, ValueError):
                 p["gitRoot"] = ""
             p["prefix"] = prefix(p["id"])
             p["entry"] = Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml"
+        with self.guard:
+            if self.state["revision"] == data["revision"]:
+                self.git_paths = roots
         bindings = {}
         for app in data["apps"]:
             bindings.setdefault(database_address(app["base"]), []).append(app["id"])

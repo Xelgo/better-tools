@@ -134,11 +134,11 @@ def stored_toolbar(workspace):
 
 def stored_server_calls(workspace):
     calls = stored(workspace, "serverCalls")
-    return calls if valid_server_calls(calls) else {}
+    return calls if valid_colors(calls) else {}
 
 
-def valid_server_calls(calls):
-    """The own colors of the calls to the server by theme. The key "off" turns the highlight off."""
+def valid_colors(calls):
+    """Optional colors by theme. The key "off" turns the highlight off."""
     return isinstance(calls, dict) and not set(calls) - {"off", "light", "dark"} and all(
         value is True if key == "off" else isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
         for key, value in calls.items())
@@ -158,6 +158,9 @@ def page(workspace, html):
     calls = stored_server_calls(workspace)
     if calls:
         attributes += f'data-server-calls="{escape(json.dumps(calls))}" '
+    colors = stored(workspace, "gitColors")
+    if colors and valid_colors(colors):
+        attributes += f'data-git-colors="{escape(json.dumps(colors))}" '
     return html.replace(b"<html ", f"<html {attributes}".encode(), 1)
 
 
@@ -199,11 +202,19 @@ def save_form_look(workspace, look):
 
 
 def save_server_calls(workspace, calls):
-    if not valid_server_calls(calls):
+    if not valid_colors(calls):
         raise ValueError("Проверьте цвет вызовов сервера")
     # A file of its own for the same reason as the theme.
     write_json(workspace.file.with_name("serverCalls.json"), {"serverCalls": calls})
     return {"serverCalls": calls}
+
+
+def save_git_colors(workspace, colors):
+    if not valid_colors(colors):
+        raise ValueError("Проверьте цвет изменений Git")
+    data = {"gitColors": colors}
+    write_json(workspace.file.with_name("gitColors.json"), data)
+    return data
 
 
 def save_toolbar(workspace, sets, replace=False):
