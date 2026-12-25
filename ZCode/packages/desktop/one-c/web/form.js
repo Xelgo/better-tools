@@ -609,13 +609,13 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         toggle.className = "sectionToggle";
         toggle.textContent = x.title;
         result.expandSection = (open) => {
-          state.sections[x.ref] = open;
+          if (content.isConnected) state.sections[x.ref] = open;
           content.hidden = !open;
           if (open && content.isConnected) fitPages();
           toggle.setAttribute("aria-expanded", String(open));
         };
         toggle.onclick = () => result.expandSection(content.hidden);
-        // 设计器默认展示折叠组内的控件，运行时的折叠设置不应遮住设计内容。
+        // В Такси редактор раскрывает все группы. В 8.5 начальное состояние задаёт форма.
         result.expandSection(state.sections[x.ref] ?? !(modern && x.Collapsed === "true"));
         label.replaceChildren(toggle);
         result.classList.add("collapsible");

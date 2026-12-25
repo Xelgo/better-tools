@@ -116,7 +116,7 @@
 .modern .formHead .commandbar>.commandSection:not(:first-child) {margin-left:16px}
 .modern .commandbar>:is(.buttonGroup,.compact) {position:relative}
 .modern .commandbar>:is(.buttonGroup,.compact):not(:first-child)::before,
-.modern .commandbar>:is(.buttonGroup,.compact):not(:last-child)::after {
+.modern .commandbar>:is(.buttonGroup,.compact):not(:last-child,:has(+.search-placeholder))::after {
   content:"";position:absolute;inset-block:0;left:-12px;border-left:1px solid var(--readonly-line);
 }
 .modern .commandbar>:is(.buttonGroup,.compact):not(:last-child)::after {left:auto;right:-12px}
@@ -224,7 +224,7 @@
 /* Таблица и панель таблицы. */
 .modern .grid>.commandbar {min-height:53px;background:var(--surface);padding:6px;border-radius:8px}
 .modern .grid>.commandbar .cmd:not(.primary) {background:transparent}
-.modern .grid>.commandbar .cmd.search-placeholder {flex:none;min-width:0;padding-inline:0}
+.modern .grid>.commandbar .cmd.search-placeholder {flex:none;min-width:0;padding-inline:0;margin-left:auto}
 .modern .grid>.commandbar .compact:has(.moveArrow) {gap:4px}
 .modern .grid>.commandbar .cmd:has(.moveArrow) {color:var(--muted)}
 .modern .grid>.commandbar .cmd .glyph svg {width:20px;height:20px}

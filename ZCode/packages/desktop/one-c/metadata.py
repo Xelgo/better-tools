@@ -1123,7 +1123,7 @@ class Dump:
                 'United','HorizontalSpacing','VerticalSpacing','ButtonImportance',
                 'VerticalAlign','ThroughAlign','GroupVerticalAlign','TitleDataPath',
                 'PagesRepresentation','VerticalStretch','MaxWidth','AutoMaxWidth','TitleHeight','OpenButton','Autofill',
-                'MinWidth','MaxHeight','Behavior','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
+                'MinWidth','MaxHeight','Behavior','Collapsed','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
                 'SpinButton','ClearButton','ToolTipRepresentation','SearchStringLocation','ViewStatusLocation',
                 'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar',
                 'SearchControlLocation','HeightControlVariant','HeightInTableRows','MaxRowsCount','HeaderHeight',

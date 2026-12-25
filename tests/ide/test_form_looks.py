@@ -741,7 +741,9 @@ class Interface85(unittest.TestCase):
         self.assertEqual(style(".grid>.commandbar", "height"), "53px")
         self.assertEqual(style(".grid .moveArrow svg", "width"), "20px")
         self.assertEqual(style(".grid .compact .cmd", "backgroundColor"), "rgba(0, 0, 0, 0)")
-        expect(page.locator(".grid .cmd.search-placeholder").first).to_have_text("Поиск")
+        search = page.locator(".grid .cmd.search-placeholder").first
+        expect(search).to_have_text("Поиск")
+        self.assertGreater(search.bounding_box()["x"], page.locator(".grid>.commandbar").first.bounding_box()["width"] / 2)
         draw("МасштабКомпактный")
         self.assertEqual(style(".check", "width", "::before"), "20px")
         self.assertEqual(style("th", "height"), "34px")
@@ -783,8 +785,15 @@ class Interface85(unittest.TestCase):
                 self.assertEqual(file.read_bytes(), original)
                 self.assertFalse((root / ".build/BetterTools").exists())
                 other = root.parent / "Второй"
-                second = project(other, '<UsualGroup name="Группа" id="21"><Title>Место</Title>'
-                    '<ChildItems><InputField name="Город" id="22"/></ChildItems></UsualGroup>')
+                second = project(other, """
+                    <UsualGroup name="Группа" id="21"><Title>Место</Title>
+                      <ChildItems><InputField name="Город" id="22"/></ChildItems></UsualGroup>
+                    <UsualGroup name="Детали" id="23"><Title>Адрес</Title>
+                      <Behavior>Collapsible</Behavior><Collapsed>true</Collapsed>
+                      <ChildItems><InputField name="Улица" id="24"/></ChildItems></UsualGroup>
+                    <Pages name="Страницы" id="25"><PagesRepresentation>TabsOnRightHorizontal</PagesRepresentation>
+                      <ChildItems><Page name="Первая" id="26"><ChildItems/></Page>
+                      <Page name="Вторая" id="27"><ChildItems/></Page></ChildItems></Pages>""")
                 write(other, "Configuration.xml", descriptor("Configuration", "Второй",
                     f"<Document>{second['doc']}</Document>", "<CompatibilityMode>DontUse</CompatibilityMode>"
                     "<InterfaceCompatibilityMode>Version8_5</InterfaceCompatibilityMode><ClientApplicationTheme>Dark</ClientApplicationTheme>"))
@@ -800,7 +809,15 @@ class Interface85(unittest.TestCase):
                 with page.expect_response("**/api/form-look"):
                     choice.select_option("auto")
                 expect(page.locator(".paper")).to_have_attribute("data-look", "dark")
-                expect(page.locator("#preview .legend")).to_have_css("min-height", "40px")
+                expect(page.locator("#preview .legend").first).to_have_css("min-height", "40px")
+                toggle = page.locator("#preview .sectionToggle")
+                expect(toggle).to_have_attribute("aria-expanded", "false")
+                toggle.press("Space")
+                expect(page.locator('#preview [title="Улица"]')).to_be_visible()
+                tabs = page.locator("#preview .sideTabs .pagebar button")
+                expect(tabs.first).to_have_attribute("title", "Первая")
+                tabs.last.drag_to(tabs.first, target_position={"x": 8, "y": 3})
+                expect(tabs.first).to_have_attribute("title", "Вторая")
                 self.assertFalse(list(other.rglob("formLook.json")))
                 self.assertFalse((other / ".build/BetterTools").exists())
             browser.close()
