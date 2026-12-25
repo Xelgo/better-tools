@@ -1,10 +1,11 @@
 """Own checks of BSL modules for what BSL Analyzer does not report. In doubt a rule stays silent."""
 import re
 from bisect import bisect_left, bisect_right
-from module_methods import EOL, Module
+from module_methods import ENDINGS, ENDS, EOL, Module
 
-CODES = ("QueryParameterNotSet",)
+CODES = ("QueryParameterNotSet", "AwaitOutsideAsync")
 HAS_QUERY = re.compile(r"\b(?:Новый|New)\s+(?:Запрос|Query)\b", re.I)
+HAS_AWAIT = re.compile(r"\b(?:Ждать|Await)\b", re.I)
 # The text of a query as it stands in the module: its quotes are doubled. A brace starts the report extension.
 QUERY_TEXT = re.compile(r'//[^\r\n]*|""(?:[^"]|"""")*""|&(?P<name>[^\W\d]\w*)|(?P<unknown>["{])')
 NEW, QUERY = {"новый", "new"}, {"запрос", "query"}
@@ -16,6 +17,11 @@ DYNAMIC = {"выполнить", "execute", "вычислить", "eval"}
 LOOP, LOOP_END = {"цикл", "do"}, {"конеццикла", "enddo"}
 # What stands before a statement. After anything else "Запрос.Текст = ..." is a comparison.
 BEFORE = set("; ) : # экспорт export тогда then иначе else попытка try исключение except".split())
+
+ASYNC, AWAIT = {"асинх", "async"}, {"ждать", "await"}
+# "Ждать" is not a reserved word. Before these it is a name, before any other word only the operator.
+AFTER_NAME = ENDS | set("""и and или or тогда then цикл do по to из in экспорт export иначеесли elsif иначе else
+    конецесли endif конеццикла enddo исключение except конецпопытки endtry""".split())
 
 
 class Query:
@@ -90,9 +96,26 @@ def unset_parameters(module):
             yield from query.missing(text)
 
 
+def awaits_outside_async(module):
+    """The operator in ordinary methods. "Ждать(А)" may also call a method of that name, so it is not reported."""
+    ordinary = False
+    for i, token in enumerate(module.tokens):
+        word = module.word(i)
+        if word in ENDINGS:
+            ordinary = module.word(i - 1) not in ASYNC
+        elif word in ENDS:
+            ordinary = False
+        elif ordinary and word in AWAIT:
+            operand = module.word(i + 1)
+            if (operand.isidentifier() and operand not in AFTER_NAME
+                    and not any(block.kind == "delete" for block in token.blocks)):
+                yield token
+
+
 def check(text):
     """Diagnostics in the form of LSP. A module with a broken structure is left to the analyzer."""
-    if not HAS_QUERY.search(text):
+    query, wait = HAS_QUERY.search(text), HAS_AWAIT.search(text)
+    if not query and not wait:
         return []
     try:
         module = Module(text)
@@ -104,7 +127,13 @@ def check(text):
         line = bisect_right(lines, pos) - 1
         return dict(line=line, character=len(text[lines[line]:pos].encode("utf-16-le", "surrogatepass")) // 2)
 
-    return [dict(range=dict(start=place(match.start()), end=place(match.end())), severity=2,
-                 code="QueryParameterNotSet",
-                 message=f'Параметру запроса "{match["name"]}" не задано значение через УстановитьПараметр.')
-            for match in unset_parameters(module)]
+    def item(start, end, severity, code, message):
+        return dict(range=dict(start=place(start), end=place(end)), severity=severity, code=code, message=message)
+
+    items = [item(match.start(), match.end(), 2, "QueryParameterNotSet",
+                  f'Параметру запроса "{match["name"]}" не задано значение через УстановитьПараметр.')
+             for match in (unset_parameters(module) if query else ())]
+    # 1C does not compile such a module.
+    return items + [item(token.start, token.end, 1, "AwaitOutsideAsync",
+                         'Оператор "Ждать" допустим только в процедуре или функции с "Асинх".')
+                    for token in (awaits_outside_async(module) if wait else ())]

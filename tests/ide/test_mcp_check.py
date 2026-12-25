@@ -155,6 +155,11 @@ class McpCheck(unittest.TestCase):
         self.assertEqual([reply["diagnostics"][0][k] for k in ("line", "column", "severity")], [2, 32, "warning"])
         self.assertEqual(self.draft(text), ["ВНИМАНИЕ", "QueryParameterNotSet"])
         self.assertEqual(self.draft(text + "\nПроцедура"), ["ВНИМАНИЕ"])
+        self.write("Процедура А()\n\tЖдать Б();\nКонецПроцедуры")
+        self.language.assist(dict(action="close", path=self.module))
+        reply = self.check()
+        self.assertEqual([[d[k] for k in ("code", "line", "column", "severity")] for d in reply["diagnostics"]],
+                         [["AwaitOutsideAsync", 2, 2, "error"]])
 
     def test_draft_is_kept(self):
         self.serve()
@@ -310,20 +315,18 @@ class McpCheck(unittest.TestCase):
         self.serve()
         self.write("ОШИБКА")
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
-        # Without a full version there is nothing to tell the analyzer.
+        # A short version would give false reports, so the analyzer does not get it.
         for version in ("", "8.3"):
-            self.assertEqual(self.start(version), (self.root, None))
+            settings = self.start(version)[1]
+            self.assertNotIn("min_platform_version", settings)
+            self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
         for version in ("8.3.27.1786", "8.3.17"):
             root, settings = self.start(version)
             self.assertEqual(settings["min_platform_version"], version)
             self.assertEqual(settings["source"]["root"], self.root.as_posix())
             self.assertEqual({(root / path).resolve() for path in settings["source"]["exclude"]},
                              {self.root / name for name in (".git", "build", ".vscode")})
-            self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=False))
-        with patch.object(bsl_service, "UNRESOLVED_NAME", True):
-            settings = self.start()[1]
-        self.assertNotIn("min_platform_version", settings)
-        self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
+            self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
         self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
 
     def test_own_settings_stay_in_force(self):

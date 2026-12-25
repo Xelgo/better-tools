@@ -100,10 +100,10 @@ window.problemRules = (() => {
     `
     CognitiveComplexity CyclomaticComplexity FieldsFromJoinsWithoutIsNull MultilineStringInQuery
     NestedStatements ParseError ScheduledJobHandler ServerCallsInFormEvents SeveralCompilerDirectives
-    UseLessForEach WrongHttpServiceHandler WrongWebServiceHandler`,
+    UnresolvedBareCall UnresolvedName UseLessForEach WrongHttpServiceHandler WrongWebServiceHandler`,
   );
   // Our own rules, see module_rules.py.
-  add("CRITICAL", "warning", "QueryParameterNotSet");
+  add("CRITICAL", "warning", "AwaitOutsideAsync QueryParameterNotSet");
   add(
     "INFO",
     "coding",

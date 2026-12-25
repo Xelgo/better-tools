@@ -21,7 +21,7 @@ EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.bett
 # The files that the analyzer reads itself, the first one found wins.
 SETTINGS = ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.json")
 # Report undeclared names in projects without their own settings (#38).
-UNRESOLVED_NAME = False
+UNRESOLVED_NAME = True
 # What the pinned release knows without the help of an installed platform.
 BUILTIN_PLATFORM = "8.3.27.2214"
 

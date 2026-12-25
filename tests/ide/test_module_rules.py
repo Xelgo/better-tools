@@ -1,4 +1,4 @@
-"""Own rules of module_rules.py: what they report, where they stay silent and what they cost."""
+"""Own rules of module_rules.py and the filter of the analyzer: what is reported, what is not and what it costs."""
 
 import json
 import re
@@ -10,6 +10,7 @@ from pathlib import Path
 IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 import module_rules
+from module_slots import filter_diagnostics
 
 # One parameter without a value. Every case of silence changes one thing in it.
 CREATE = "Запрос = Новый Запрос;"
@@ -145,6 +146,7 @@ class QueryParameterNotSet(unittest.TestCase):
         for title, text in {
             "methods": "\n".join(method(*lines(n), name=f"Метод{n}") for n in range(2000)),
             "one method": method(*(line for n in range(2500) for line in lines(n))),
+            "one method with Await": method(*(line for n in range(2500) for line in lines(n)), "Ждать();"),
         }.items():
             with self.subTest(title):
                 started = time.monotonic()
@@ -163,6 +165,93 @@ class QueryParameterNotSet(unittest.TestCase):
         shown = (IDE / "web/problemRules.js").read_text("utf-8")
         for code in module_rules.CODES:
             self.assertRegex(shown, rf"\b{code}\b")
+
+
+class AwaitOutsideAsync(unittest.TestCase):
+    def places(self, text):
+        items = module_rules.check(text)
+        self.assertLessEqual({(item["severity"], item["code"]) for item in items}, {(1, "AwaitOutsideAsync")})
+        for item in items:
+            start, end = item["range"]["start"], item["range"]["end"]
+            self.assertEqual((end["line"], end["character"] - start["character"]), (start["line"], 5))
+        return [(item["range"]["start"]["line"], item["range"]["start"]["character"]) for item in items]
+
+    def test_reported(self):
+        for title, line, column in (
+            ("statement", "Ждать ПаузаАсинх(1);", 0),
+            ("value", "Ответ = Ждать ВопросАсинх(1);", 8),
+            ("condition", "Если Ждать ВопросАсинх(1) Тогда КонецЕсли;", 5),
+            ("argument", "Сообщить(Ждать Обещание);", 9),
+            ("new object", "Ждать Новый Обещание(1);", 0),
+            ("other case", "ЖДАТЬ Обещание;", 0),
+            ("English", "Await Promise;", 0),
+            ("after a string", 'А = "😀"; Ждать Обещание;', 10),
+            ("comment between", "Ждать // пауза\n Обещание;", 0),
+        ):
+            with self.subTest(title):
+                self.assertEqual(self.places(method(line)), [(1, column)])
+        body = "Ждать Обещание;"
+        self.assertEqual(self.places(f"Функция Ф()\n{body}\nКонецФункции"), [(1, 0)])
+        self.assertEqual(self.places(f"Procedure F()\n{body}\nEndProcedure"), [(1, 0)])
+        self.assertEqual(self.places(f"&НаКлиенте\n{method(body)}"), [(2, 0)])
+        self.assertEqual(self.places(method("#Если Клиент Тогда", body, "#КонецЕсли")), [(2, 0)])
+        for eol in ("\r\n", "\r"):
+            self.assertEqual(self.places(method("А = 1;", "\t" + body, body).replace("\n", eol)), [(2, 1), (3, 0)])
+
+    def test_methods_are_separate(self):
+        ordinary = method("Ждать Обещание;")
+        self.assertEqual(self.places(f"Асинх {ordinary}\n{ordinary}\nАсинх {ordinary}"), [(4, 0)])
+
+    def test_silent(self):
+        body = "Ждать Обещание;"
+        for title, text in {
+            "async": "Асинх " + method(body),
+            "async function": f"&НаКлиенте\nАСИНХ Функция Ф()\n{body}\nКонецФункции",
+            "English async": f"Async Procedure F()\n{body}\nEndProcedure",
+            "body of the module": body,
+            "body after a method": method("А = 1;") + "\n" + body,
+            "assigned variable": method("Ждать = 1;", "А = Ждать;", "Ждать.Поле = 1;", "А = Ждать + 1;"),
+            "variable before a keyword": method("Если Ждать И Ждать Или Ждать Тогда КонецЕсли;", "Пока Ждать Цикл",
+                                                "КонецЦикла;", "Для Каждого Ждать Из Условие Цикл КонецЦикла;",
+                                                "Для А = Ждать По 5 Цикл Б = Ждать КонецЦикла;"),
+            "variable at the end": method("Возврат Ждать"),
+            "declared": "Перем Ждать Экспорт;\n" + method("Перем Ждать;"),
+            "parameter": method("А = 1;").replace("(Условие)", "(Ждать, Await = 1)"),
+            "call or operator": method("Ждать(5);", "Ждать (Обещание);"),
+            "method of that name": method("А = 1;", name="Ждать"),
+            "property": method("Условие.Ждать = 1;", "Условие.Ждать(5);", "Если Условие.Ждать Тогда КонецЕсли;"),
+            "part of a name": method("ЖдатьОтвет Обещание;"),
+            "string": method('А = "Ждать Обещание', '|Ждать Обещание";'),
+            "comment": method("// " + body),
+            "region": method("#Область Ждать", "#КонецОбласти"),
+            "deleted by an extension": method("#Удаление", body, "#КонецУдаления"),
+            "broken structure": method(body) + "\nПроцедура Лишняя(",
+        }.items():
+            with self.subTest(title):
+                self.assertEqual(self.places(text), [])
+
+    def test_both_rules(self):
+        items = module_rules.check(method(CREATE, TEXT, SET, RUN, "Ждать Обещание;"))
+        self.assertEqual([item["code"] for item in items], list(module_rules.CODES))
+
+
+class ThisObject(unittest.TestCase):
+    def left(self, name, rel="CommonModules/Общий/Ext/Module.bsl", code="UnresolvedName", form="Имя '{}' не определено"):
+        place = dict(line=0, character=0)
+        item = dict(code=code, message=form.format(name), range=dict(start=place, end=place), severity=1)
+        return filter_diagnostics(rel, "", [item], None) == [item]
+
+    def test_allowed_in_a_common_module(self):
+        for name in ("ЭтотОбъект", "этотобъект", "ThisObject", "THISOBJECT"):
+            for form in ("Имя '{}' не определено", "Name '{}' is not defined"):
+                self.assertFalse(self.left(name, form=form), name)
+
+    def test_everything_else_stays(self):
+        for name in ("ЭтотОбьект", "ЭтотОбъектт", "МойЭтотОбъект", "ЭтаФорма"):
+            self.assertTrue(self.left(name), name)
+        self.assertTrue(self.left("ЭтотОбъект", "CommonForms/Общая/Ext/Form/Module.bsl"))
+        self.assertTrue(self.left("ЭтотОбъект", "Catalogs/Товары/Ext/ManagerModule.bsl"))
+        self.assertTrue(self.left("ЭтотОбъект", code="UnresolvedBareCall"))
 
 
 if __name__ == "__main__":

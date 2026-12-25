@@ -86,6 +86,10 @@ def events(rel):
 def filter_diagnostics(rel, text, items, dump):
     import re
     from metadata import xml
+    if Path(rel).parts[-4:-3]==("CommonModules",):
+        # 1C allows ThisObject in a common module, BSL Analyzer 0.4.10 does not know it there.
+        items=[d for d in items if d.get("code")!="UnresolvedName"
+               or not re.search("'(?:ЭтотОбъект|ThisObject)'",d.get("message",""),re.I)]
     if not any(d.get("code")=="UnusedLocalMethod" for d in items):
         return items
     callbacks={name.casefold():len(row["args"].split(",")) if row["args"] else 0
