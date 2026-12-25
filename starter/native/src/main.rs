@@ -242,9 +242,11 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
             areas::settings(&home, Path::new(folder), &areas::Options::parse(options)?)
         }
         ["config", folder] => app::App::new(home)?.config(Path::new(folder)),
-        ["analyzer", folder] => analyzer::status(&home, Path::new(folder)),
+        ["analyzer"] => analyzer::status(&home, None),
+        ["analyzer", "--install"] => analyzer::install(&home, None, session, &report),
+        ["analyzer", folder] => analyzer::status(&home, Some(Path::new(folder))),
         ["analyzer", folder, "--install"] => {
-            analyzer::install(&home, Path::new(folder), session, &report)
+            analyzer::install(&home, Some(Path::new(folder)), session, &report)
         }
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),

@@ -111,6 +111,17 @@ pub fn refusal(e: &Error) -> Value {
 }
 
 /// Without a file manager the program of the system stops with an error, which only a terminal would show.
+fn show_folder(folder: &Path) -> Result<()> {
+    let open = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    open_folder(open, &directory(folder)?)
+}
+
 fn open_folder(program: &str, folder: &Path) -> Result<()> {
     let failed = || apps::at("Не удалось открыть папку", folder);
     #[allow(unused_mut, unused_variables)]
@@ -352,12 +363,14 @@ impl App {
                 } else {
                     text(&d["picked"])
                 };
+                self.releases.clear();
+                self.source.clear();
                 let feed = apps::catalog(&Source::new(&self.cat.home, source, &self.password)?)?;
                 self.releases = feed
                     .as_array()
                     .context("Некорректный каталог")?
                     .iter()
-                    .filter(|r| self.offers(r))
+                    .filter(|r| r["kind"] == "ide" || self.release.is_some())
                     .cloned()
                     .collect();
                 self.releases
@@ -370,15 +383,38 @@ impl App {
                     .releases
                     .iter()
                     .find(|r| r["kind"] == d["kind"] && r["version"] == d["version"])
+                    .filter(|r| self.offers(r))
                     .context("Обновите список версий.")?;
                 let [kind, version, digest] =
                     ["kind", "version", "digest"].map(|key| text(&r[key]));
                 let source = Source::new(&self.cat.home, &self.source, &self.password)?;
                 self.apps =
                     apps::install(&self.cat.home, &source, &[kind, version, digest], report)?;
-                if r["kind"] == "starter" {
-                    self.releases.retain(|r| r["kind"] == "ide");
+            }
+            "ideFolder" | "useVersion" => {
+                let version = text(&d["version"]);
+                let exe = self.apps["ide"][version]
+                    .as_str()
+                    .context("IDE не установлена.")?;
+                if action == "ideFolder" {
+                    show_folder(Path::new(exe).parent().context("Нет папки IDE")?)?;
+                    return Ok(json!({}));
                 }
+                let index = self.cat.index(path).context("Выберите рабочую область.")?;
+                let mut next = self.cat.entries.clone();
+                next[index]["ideVersion"] = json!(version);
+                self.cat.save(next, || Ok(()))?;
+                return Ok(self.list(Some(path)));
+            }
+            "analyzer" | "analyzerInstall" => {
+                // The disk of a workspace can be absent, and the analyzer does not need it.
+                let root = self.cat.index(path).map(|_| path).filter(|p| p.is_dir());
+                let status = if action == "analyzer" {
+                    analyzer::status(&self.cat.home, root)?
+                } else {
+                    analyzer::install(&self.cat.home, root, &self.password, report)?
+                };
+                return Ok(json!({"analyzer":status}));
             }
             "uninstall" => self.apps = apps::remove(&self.cat.home, text(&d["version"]))?,
             "restart" => {
@@ -454,15 +490,6 @@ impl App {
                         let settings = areas::settings(&self.cat.home, path, &options)?;
                         return Ok(json!({"settings":settings}));
                     }
-                    "analyzer" => {
-                        let status = analyzer::status(&self.cat.home, path)?;
-                        return Ok(json!({"analyzer":status}));
-                    }
-                    "analyzerInstall" => {
-                        let status =
-                            analyzer::install(&self.cat.home, path, &self.password, report)?;
-                        return Ok(json!({"analyzer":status}));
-                    }
                     "settings" => {
                         let options = areas::Options::parse(&[
                             "--port",
@@ -488,14 +515,7 @@ impl App {
                         return self.copy(serde_json::to_string_pretty(&config)?);
                     }
                     "folder" => {
-                        let open = if cfg!(windows) {
-                            "explorer.exe"
-                        } else if cfg!(target_os = "macos") {
-                            "open"
-                        } else {
-                            "xdg-open"
-                        };
-                        open_folder(open, &directory(path)?)?;
+                        show_folder(path)?;
                         return Ok(json!({}));
                     }
                     "remove" => {
@@ -549,6 +569,23 @@ mod tests {
         assert!(!app.offers(&json!({"kind":"starter","version":"1.2.0"})));
     }
     #[test]
+    fn choice_changes_only_one_preference() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(folder.path()).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        app.cat.add(&home, "").unwrap();
+        app.apps["ide"]["1.2.3"] = json!(home.join("ide"));
+        let mut form = json!({"path":home,"version":"1.0.0"});
+        for action in ["ideFolder", "useVersion"] {
+            assert!(app.run(action, &form, &|_| ()).is_err());
+        }
+        form["version"] = json!("1.2.3");
+        let result = app.run("useVersion", &form, &|_| ()).unwrap();
+        assert_eq!(result["info"]["resolved"]["1.2.3"], "1.2.3");
+        let expected = catalog::entry(&home, "1.2.3");
+        assert_eq!(Catalog::load(home).unwrap().entries, vec![expected]);
+    }
+    #[test]
     fn fallback() {
         let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
         for (requested, want) in [
@@ -575,6 +612,9 @@ mod tests {
         let root = home.join("Project");
         std::fs::create_dir(&root).unwrap();
         let mut app = App::new(home.clone()).unwrap();
+        let status = app.run("analyzer", &json!({}), &|_| ()).unwrap();
+        assert!(status["analyzer"]["state"].is_string());
+        assert!(app.cat.entries.is_empty());
         app.cat.add(&root, "").unwrap();
         assert!(app.python_folder().unwrap().is_dir());
         let mut run = |action, data| app.run(action, &data, &|_| ());
@@ -597,6 +637,8 @@ mod tests {
         assert!(error.to_string().contains("не установлена"), "{error}");
         let status = run("analyzer", json!({"path":root})).unwrap();
         assert!(status["analyzer"]["state"].is_string());
+        std::fs::remove_dir(&root).unwrap();
+        assert_eq!(run("analyzer", json!({"path":root})).unwrap(), status);
         run("remove", json!({"path":root})).unwrap();
         assert!(App::new(home).unwrap().cat.entries.is_empty());
     }

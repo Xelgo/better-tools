@@ -122,7 +122,7 @@ footer #remove svg { color: var(--error); }
 
 main { position: relative; flex: 1; min-height: 0; }
 #list { height: 100%; overflow: auto; outline: none; padding: 6px; }
-#list, dialog, #packages { scrollbar-width: thin; }
+#list, dialog, #catalog, #options { scrollbar-width: thin; }
 .workspace {
   gap: 12px;
   padding: 9px 12px 9px 10px;
@@ -277,27 +277,42 @@ p { line-height: 1.5; margin: 8px 0 0; user-select: text; }
 dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #copyMcp { margin-top: 10px; }
 
-#versions { width: min(540px, 95vw); }
-#versions :is(button, select) { font-size: 13px; height: 30px; }
+#versions, #updates { width: min(560px, 96vw); max-width: 96vw; overflow: hidden; }
+:is(#versions, #updates)[open] { display: flex; flex-direction: column; }
+:is(#versions, #updates) :is(button, select) { font-size: 13px; height: 30px; }
 #versions .picker button { height: 34px; }
-#versions[aria-busy=true] { cursor: progress; }
+dialog[aria-busy=true] { cursor: progress; }
+.dialogTitle { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.dialogTitle h2 { margin: 0; }
+#theme { margin-left: 6px; }
+#options, #catalog { overflow: auto; margin-inline: -6px; padding: 2px 6px; }
+#options .versionHeading { margin: 0; min-height: 48px; }
+#options .picker { flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+#options .picker label { width: 100%; }
+#options #installPath { margin: 0; flex: 1; }
+#analyzer strong { white-space: nowrap; }
+#latest .package { gap: 12px; }
+#summary { white-space: pre-line; font-size: 13px; line-height: 1.6; }
 .versionHeading > :first-child, .package strong { margin-right: auto; }
-#source:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzer:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
-#packages {
-  max-height: 30vh;
-  min-height: 43px;
-  overflow-y: auto;
-  margin-top: 8px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-#packages p { padding: 11px 0; margin: 0; }
-.package { min-height: 42px; border-top: 1px solid var(--line); padding: 5px 0; }
-#packages .package:first-child, #analyzer { border-top: 0; }
-#starterUpdate { margin-top: 10px; border-top: 0; }
+#source:empty, #choice:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
+#source { overflow: auto; max-height: 38px; margin: 0; }
+#updates { height: min(560px, 94vh); }
+#latest { border-bottom: 1px solid var(--line); }
+#latest strong { font-weight: 600; }
+#latest button { min-width: 115px; }
+#catalog { flex: 1; }
+#choice { margin: 0; font-size: 13px; color: var(--muted); }
+#catalog h3, #older summary { font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
+#older summary { color: var(--accent); cursor: pointer; padding-block: 4px; }
+#history, #packages { font-size: 13px; color: var(--muted); }
+#history { margin-top: 8px; }
+.package { min-height: 44px; padding: 6px 0; color: var(--fg); }
+.package + .package, #analyzer, #python { border-top: 1px solid var(--line); }
 .package strong { font-weight: 500; }
 .package span { font-size: 13px; color: var(--green); }
+.package button, .versionHeading button { flex-shrink: 0; }
+#packages button { padding: 0 7px; }
+#history span, #latest span { color: var(--muted); }
 .package .uninstall { color: var(--error); border-color: transparent; background: none; }
 .package .uninstall:hover { background: var(--error-bg); }
 #analyzer:not([data-state="installed"]) span, #python[data-state=""] span { color: var(--muted); }
@@ -337,7 +352,20 @@ progress:not([value]) {
 
 @media (max-width: 555px) {
   nav, footer { padding-inline: 10px; }
+  #versions, #updates { padding: 10px 12px 0; }
+  :is(#versions, #updates) .foot { margin: 8px -12px 0; padding: 8px 12px; }
+  .package { gap: 5px; }
   nav button, #versions button { padding: 0 8px; }
   nav button svg { display: none; }
   #launch { padding: 0 12px; }
+}
+@media (max-height: 450px) {
+  #options .versionHeading, .package { min-height: 38px; padding-block: 4px; }
+  #options .versionHeading { padding-block: 2px; }
+  #options .picker { margin-top: 4px; }
+  #options #python { min-height: 32px; }
+  #options .picker label { width: auto; font-size: 13px; }
+  #pythonNote { margin-bottom: 2px; }
+  .dialogTitle { margin-bottom: 5px; }
+  #updates .error { max-height: 16vh; }
 }

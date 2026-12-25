@@ -12,11 +12,15 @@ let savedSettings;
 let deletedVersion;
 let info = { versions: [], releases: [] };
 const manager = $("#versions");
+const updates = $("#updates");
+const foot = $("#versions .foot");
+const errorText = foot.querySelector(".error");
+const filter = $("#filter");
 let analyzer;
 const analyzerStates = {
-  installed: "Установлен", missing: "Не установлен", damaged: "Файл не прошёл проверку",
+  installed: "Установлен", missing: "Не установлен", damaged: "Файл повреждён",
   disabled: "Отключён", override: "Задан отдельный файл", unsupported: "Нет готовой сборки",
-  error: "Не удалось проверить",
+  error: "Не удалось проверить", running: "Идёт установка",
 };
 
 function fillVersions(preferred = "") {
@@ -75,33 +79,145 @@ function packageRow(name, status, action, title, kind, version) {
   return row;
 }
 
-function displayPackages() {
-  $("#installPath").value = $("#installPath").title = info.directory;
-  $("#source").textContent = info.source;
-  const container = $("#packages");
-  container.replaceChildren();
-  for (const v of info.versions) {
-    const row = packageRow("IDE " + v, "Установлена", "uninstall", "Удалить", "ide", v);
-    row.title = info.paths[v];
-    container.append(row);
+// Rust sorts each product by its three version numbers.
+function newer(version, current) {
+  if (!current) return true;
+  const parts = current.split(".");
+  for (const [index, value] of version.split(".").entries()) {
+    const difference = Number(value) - Number(parts[index]);
+    if (difference) return difference > 0;
   }
-  const local = info.source !== "";
-  for (const { kind, version } of info.releases) {
-    if (kind === "ide" && !info.versions.includes(version))
-      container.append(packageRow("IDE " + version, "", "install", local ? "Установить" : "Скачать", kind, version));
-  }
-  if (!container.children.length) {
-    const hint = document.createElement("p");
-    hint.textContent = "IDE не установлена. Проверьте обновления или выберите папку с пакетами.";
-    container.append(hint);
-  }
-  const next = info.releases.find(r => r.kind === "starter");
-  const name = "Стартер " + info.starterVersion;
-  const row = info.update
-    ? packageRow(name, "Готова " + info.update, "restart", "Перезапустить")
-    : packageRow(name, "", next && "install", "Обновить до " + next?.version, "starter", next?.version);
-  $("#starterUpdate").replaceChildren(...row.childNodes);
+  return false;
 }
+
+function activeIDE() {
+  const choice = edit.open ? $("#ideVersion").value : entries.find(e => e.path === selected)?.ideVersion;
+  if (info.versions.includes(choice)) return choice;
+  return info.resolved[choice] || info.versions[0];
+}
+
+function displaySummary() {
+  $("#installPath").value = $("#installPath").title = info.directory;
+  const ide = activeIDE();
+  const summary = (label, current, kind) => {
+    const next = info.releases.find(r => r.kind === kind);
+    if (kind === "starter" && info.update) return label + " · готова " + info.update;
+    if (!next) return label;
+    if (!newer(next.version, current)) return label + " · нет обновлений";
+    return label + " · доступна " + next.version;
+  };
+  $("#summary").textContent = summary(ide ? "IDE " + ide : "IDE не установлена", ide, "ide") + "\n"
+    + summary("Стартер " + info.starterVersion, info.starterVersion, "starter");
+}
+
+function chooseVersion(version) {
+  if (!edit.open) return manage("useVersion", { version, path: selected });
+  $("#ideVersion").value = version;
+  updates.close();
+  manager.close();
+}
+
+function installedRow(version) {
+  const active = (selected || edit.open) && activeIDE() === version;
+  const row = packageRow("IDE " + version, active ? "Выбрана" : "Установлена", "uninstall", "Удалить", "ide", version);
+  const remove = row.lastElementChild;
+  const folder = document.createElement("button");
+  folder.textContent = "Открыть папку";
+  folder.title = info.paths[version];
+  folder.onclick = () => manage("ideFolder", { version });
+  if (!active && (selected || edit.open)) {
+    const choose = document.createElement("button");
+    choose.textContent = "Выбрать";
+    choose.title = edit.open ? "Для рабочей области в настройках" : "Для " + selected;
+    choose.onclick = () => chooseVersion(version);
+    row.insertBefore(choose, remove);
+  }
+  row.insertBefore(folder, remove);
+  return row;
+}
+
+function releaseRow({ kind, version, date }, latest) {
+  const ide = kind === "ide";
+  const current = ide ? activeIDE() : info.starterVersion;
+  const name = (ide ? "IDE " : "Стартер ") + version;
+  const present = ide ? info.versions.includes(version) : !newer(version, info.update || current);
+  const label = current && newer(version, current) && (latest || !ide) ? "Обновить" : "Установить";
+  let status = date ? date.split("-").reverse().join(".") : "";
+  if (latest) status = current ? "Сейчас " + current : "Не установлена";
+  if (latest && version === current) status = ide ? "Установлена" : "Установлен";
+  else if (ide && present) status += " · установлена";
+  const row = packageRow(name, status, !present && "install", label, kind, version);
+  if (latest && !present) row.lastElementChild.classList.add("primary");
+  return row;
+}
+
+function displayHistory() {
+  const history = $("#history");
+  const term = filter.value.trim().toLowerCase();
+  history.replaceChildren();
+  for (const kind of ["ide", "starter"]) {
+    const group = info.releases.filter(r => r.kind === kind);
+    for (const release of group.slice(1)) {
+      if (kind === "ide" ? info.versions.includes(release.version)
+        : [info.starterVersion, info.update].includes(release.version)) continue;
+      const row = releaseRow(release, false);
+      if (row.textContent.toLowerCase().includes(term)) history.append(row);
+    }
+  }
+  $("#older").hidden = !term && !history.childElementCount;
+  if (!history.childElementCount) history.textContent = "Ничего не найдено";
+}
+
+function displayPackages() {
+  $("#source").textContent = info.source;
+  const latest = $("#latest");
+  latest.replaceChildren();
+  for (const kind of ["ide", "starter"]) {
+    const next = info.releases.find(r => r.kind === kind);
+    const current = kind === "ide" ? activeIDE() : info.starterVersion;
+    if (kind === "starter" && info.update)
+      latest.append(packageRow("Стартер " + info.update, "Сейчас " + current, "restart", "Перезапустить"));
+    else if (next) latest.append(releaseRow(next, true));
+    else latest.append(packageRow(kind === "ide" ? "IDE" : "Стартер", current || "Не установлена"));
+  }
+  const packages = $("#packages");
+  packages.replaceChildren(...info.versions.map(installedRow));
+  if (!info.versions.length) packages.textContent = "IDE не установлена.";
+  const area = !edit.open && info.versions.length > 1 && entries.find(e => e.path === selected);
+  $("#choice").textContent = area ? 'Кнопка "Выбрать" меняет версию для области "' + area.name + '".' : "";
+  displayHistory();
+}
+
+filter.oninput = displayHistory;
+
+async function openUpdates(action) {
+  if (pending) return;
+  const before = info;
+  filter.value = "";
+  $("#older").open = false;
+  info = { ...info, releases: [], source: "" };
+  displaySummary();
+  displayPackages();
+  updates.querySelector(".dialogTitle").append(theme.parentElement);
+  updates.append(foot);
+  updates.showModal();
+  updates.dataset.source = action;
+  $("#catalog").scrollTop = 0;
+  if (await manage(action) !== false) return;
+  info = before;
+  displaySummary();
+  updates.close();
+}
+
+updates.onclose = () => {
+  manager.querySelector(".dialogTitle").append(theme.parentElement);
+  manager.append(foot);
+  errorText.textContent = $("#progress").textContent = "";
+  if (manager.open) {
+    displayAnalyzer();
+    $("#" + updates.dataset.source).focus();
+  }
+};
 
 function displayPython({ state = "", status = "Проверяем…", note = "", install } = {}) {
   const row = $("#python");
@@ -116,28 +232,26 @@ function displayPython({ state = "", status = "Проверяем…", note = ""
   $("#pythonNote").textContent = note;
 }
 
-function displayAnalyzer() {
+function displayAnalyzer(retry = false) {
   const row = $("#analyzer");
   const note = $("#analyzerNote");
   row.replaceChildren();
   row.dataset.state = analyzer?.state || "";
   note.textContent = "";
-  if (!selected) {
-    note.textContent = "Для временных файлов загрузки выберите рабочую область. Анализатор будет доступен во всех областях.";
-    return;
-  }
-  if (!analyzer) return;
-  const { path, state, version, size, message } = analyzer;
-  const status = [analyzerStates[state], version, size && Math.round(size / 1048576) + " МБ"].filter(Boolean).join(" · ");
-  const action = { missing: "analyzerInstall", damaged: "analyzerInstall", error: "analyzer" }[state];
-  row.append(...packageRow("Для всех рабочих областей", status, action, state === "error" ? "Повторить" : "Скачать").childNodes);
-  note.textContent = message || "";
+  const { path, state, version, size, message } = analyzer || {};
+  const available = ["installed", "missing", "damaged", "running"].includes(state);
+  const status = [analyzerStates[state] || "Проверяем…", available && version,
+    available && size && Math.round(size / 1048576) + " МБ"].filter(Boolean).join(" · ");
+  const action = { missing: "analyzerInstall", damaged: "analyzerInstall", error: "analyzer", running: "analyzer" }[state];
+  const title = { error: "Повторить", damaged: "Повторить", running: "Проверить" }[state] || "Скачать";
+  row.append(...packageRow("BSL Analyzer", status, action, retry ? "Повторить" : title).childNodes);
+  note.textContent = state === "running" ? "" : message || "";
   if (action) row.querySelector("button").onclick = () => manage(action, { path });
 }
 
 // The selection can change while another command is running, so check it after every command.
 function readAnalyzer() {
-  if (pending || !manager.open || !selected || analyzer?.path === selected) return;
+  if (pending || !manager.open || (analyzer && analyzer.path === selected)) return;
   analyzer = { path: selected };
   void manage("analyzer", { path: selected });
 }
@@ -150,12 +264,12 @@ function showManager(result) {
     render(result.selected);
   }
   if (!result.entries) render();
-  displayPackages();
+  displaySummary();
   displayPython();
   analyzer = undefined;
   displayAnalyzer();
   $("#progress").textContent = "";
-  $("#versions .error").textContent = "";
+  errorText.textContent = "";
   if (!manager.open) manager.showModal();
   readAnalyzer();
 }
@@ -163,9 +277,15 @@ function showManager(result) {
 async function manage(action, data) {
   if (pending) return;
   pending = true;
-  $("#versions .error").textContent = "";
+  errorText.textContent = "";
   const progress = $("#progress");
   analyzerRuns = action === "analyzerInstall";
+  const dialog = updates.open ? updates : manager;
+  $("#cancel").textContent = analyzerRuns ? "Остановить" : "Отменить";
+  if (analyzerRuns) {
+    $("#analyzer").dataset.state = "running";
+    $("#analyzer span").textContent = analyzerStates.running;
+  }
   let outcome = "";
   progress.textContent = ({
     online: "Проверяем выпуски на GitHub…", uninstall: "Удаляем IDE…",
@@ -173,8 +293,8 @@ async function manage(action, data) {
     analyzer: "Проверяем BSL Analyzer…", analyzerInstall: "Скачиваем BSL Analyzer…",
   })[action] || "";
   const focused = document.activeElement;
-  manager.ariaBusy = "true";
-  for (const b of manager.querySelectorAll("button")) b.disabled = true;
+  dialog.ariaBusy = "true";
+  for (const b of dialog.querySelectorAll("button, input")) b.disabled = true;
   try {
     const result = await window.starter.command(action, data);
     if (result.cancelled) {
@@ -182,33 +302,40 @@ async function manage(action, data) {
       return;
     }
     if (result.error) throw Error(result.error);
+    // The user has closed the choice of the folder.
+    if (action === "local" && !result.info) return false;
     if (result.analyzer) {
       analyzer = { path: data.path, ...result.analyzer };
       displayAnalyzer();
     }
     if (result.info) {
       info = result.info;
+      if (result.entries) entries = result.entries;
       render();
-      displayPackages();
+      displaySummary();
+      if (updates.open) displayPackages();
       if (edit.open) fillVersions($("#ideVersion").value);
       if (result.refreshed && !info.releases.length) outcome = "Доступных выпусков нет.";
       if (action === "directory") outcome = "Установленные версии остались на прежних местах.";
     }
   } catch (error) {
-    $("#versions .error").textContent = error.message;
+    errorText.textContent = error.message;
+    if (analyzerRuns) displayAnalyzer(true);
     if (action === "analyzer") {
       analyzer = { path: data.path, state: "error" };
       displayAnalyzer();
     }
   } finally {
     pending = false;
-    manager.ariaBusy = "false";
+    dialog.ariaBusy = "false";
+    if (analyzerRuns && $("#analyzer").dataset.state === "running") displayAnalyzer();
     meter.hide();
     $("#cancel").hidden = true;
     progress.textContent = outcome;
-    for (const b of manager.querySelectorAll("button")) b.disabled = false;
-    // A disabled button loses the focus, and the retry needs it.
-    (focused.isConnected ? focused : $("#done")).focus();
+    for (const b of dialog.querySelectorAll("button, input")) b.disabled = false;
+    const main = ["online", "local"].includes(action) && ($("#latest button") || $("#done"));
+    const retry = (analyzerRuns || action === "analyzer" && analyzer?.state === "error") && $("#analyzer button");
+    (main || retry || (focused.isConnected && dialog.contains(focused) ? focused : $("#done"))).focus();
     readAnalyzer();
   }
 }
@@ -353,8 +480,9 @@ window.starter.onPython(displayPython);
 window.starter.onManage(showManager);
 window.starter.onError(result => showError($("#error"), result));
 manager.oncancel = event => { if (pending) event.preventDefault(); };
-$("#done").onclick = () => manager.close();
-for (const action of ["online", "local", "directory"]) $("#" + action).onclick = () => manage(action);
+$("#done").onclick = () => (updates.open ? updates : manager).close();
+for (const action of ["online", "local"]) $("#" + action).onclick = () => openUpdates(action);
+$("#directory").onclick = () => manage("directory");
 $("#manager").onclick = $("#editVersions").onclick = () => command("manager");
 
 const theme = $("#theme");
@@ -369,9 +497,8 @@ function showTheme(name) {
 
 // Works during a download too: the window answers by itself.
 theme.onchange = async () => {
-  const error = manager.querySelector(".error");
   const result = await window.starter.command("theme", { theme: theme.value });
-  error.textContent = result.error || "";
+  errorText.textContent = result.error || "";
   showTheme(result.theme || savedTheme);
 };
 
