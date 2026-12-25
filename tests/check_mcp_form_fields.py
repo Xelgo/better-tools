@@ -36,7 +36,7 @@ def exercise(client):
     assert [c["name"] for c in details[1]["children"] if c["kind"]=="EnumValue"] == [v[0] for v in VALUES]
     snap=client.call("get_form_layout_snapshot",formPath=FORM)
     assert [(n["kind"], n["name"], n["data"]) for n in snap["children"]] == [
-        ("InputField", name, "Объект." + name) for name in FIELDS
+        ("InputField", name, "Объект." + {"Код": "Code", "Наименование": "Description"}.get(name, name)) for name in FIELDS
     ]
     assert snap["children"][-1]["DropListButton"] == "true"
     assert snap["children"][-1]["title"] == "Степень прожарки"
@@ -49,7 +49,7 @@ def exercise(client):
     client.call("add_form_fields",formPath=other,fields=[ATTR])
     client.call("add_form_fields",True,formPath=other,fields=[ATTR])
     controls=client.call("get_form_layout_snapshot",formPath=other)["children"]
-    assert [n["data"] for n in controls] == ["Объект.Наименование","Объект."+ATTR]
+    assert [n["data"] for n in controls] == ["Объект.Description","Объект."+ATTR]
     common_properties(client, FORM)
     commands(client, other)
     common_properties(client, other, mixed_kinds=True)
