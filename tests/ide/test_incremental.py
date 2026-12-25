@@ -1800,6 +1800,16 @@ class Incremental(unittest.TestCase):
                 self.put(owner, files[owner])
                 self.assertEqual(index.plan(self.root, before, current), full)
                 self.assertEqual(index.plan(self.root, before, {**current, owner: "old"}), full)
+        # Another name with the same UUID is not a deletion, with a new one it is.
+        owner, mark, own, _, _ = cases["object"]
+        current = {**{rel: "old" for rel in files if rel not in own}, owner: "new", "Catalogs/Иной.xml": "new"}
+        self.put(owner, files[owner].replace(mark, "<Catalog>Иной</Catalog>"))
+        text = files["Catalogs/Лишний.xml"].replace("Лишний", "Иной").replace("<Form>Своя</Form>", "")
+        self.put("Catalogs/Иной.xml", text)
+        self.assertEqual(index.plan(self.root, previous, current), FullPlan("удалён файл Catalogs/Лишний.xml"))
+        self.put("Catalogs/Иной.xml", text.replace('"extra"', '"other"'))
+        plan = index.plan(self.root, previous, current)
+        self.assertEqual((plan.files, plan.deleted), (["Catalogs/Иной.xml", owner], {"Catalog.Лишний"}))
 
     def test_object_deleted_here_and_changed_in_the_base(self):
         root, extra = "Configuration.xml", "Catalogs/Лишний.xml"
