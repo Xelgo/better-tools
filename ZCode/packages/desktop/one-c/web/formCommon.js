@@ -34,3 +34,21 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   }
   return result;
 };
+
+// The same suggested procedure name in the editor and MCP. The reader supplies the target and its events.
+globalThis.formHandler = (() => {
+  const calls = {before:"Перед", after:"После", instead:"Вместо"};
+  const contexts = {client:"НаКлиенте", serverNoContext:"НаСервереБезКонтекста", server:"НаСервере"};
+  function generated(info, { elementRef = "0", event, generation = "client", callType }) {
+    const target = info.eventTargets[elementRef];
+    const rows = elementRef === "0" ? info.events : info.eventTypes[target?.type];
+    const row = rows?.find((e) => e.event === event);
+    if (!row) throw Error("Событие недоступно для этой формы");
+    const borrowed = elementRef === "0" ? info.borrowed : target.borrowed;
+    const suffix = row.name + (borrowed ? calls[callType ?? "after"] : "");
+    const prefix = (borrowed ? info.extensionPrefix || "" : "") + (target?.name || "");
+    const reserve = row.context === contexts.client && generation !== "client" ? contexts[generation].length : 0;
+    return prefix.slice(0, Math.max(0, 80 - reserve - suffix.length)) + suffix;
+  }
+  return { calls, contexts, generated };
+})();

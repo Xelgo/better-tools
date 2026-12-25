@@ -68,6 +68,7 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
       name: found.node.name,
       ref: found.node.parent ? found.node.id : "",
       sourceRevision: found.revision,
+      mainAttribute: ["Form", "CommonForm"].includes(found.kind) ? "Form" : "",
     };
   }
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });

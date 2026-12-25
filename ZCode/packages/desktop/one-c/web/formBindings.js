@@ -82,8 +82,7 @@ window.formBindings = (() => {
     }
   }
 
-  const calls = {before:"Перед", after:"После", instead:"Вместо"};
-  const contexts = {client:"НаКлиенте", serverNoContext:"НаСервереБезКонтекста", server:"НаСервере"};
+  const { calls, contexts } = formHandler;
   function radio(group, key, title, initial = false, disabled = false) {
     return '<label><input type="radio" name="'+group+'" value="'+key+'"'+
       (initial ? " checked" : "")+(disabled ? " disabled" : "")+'>'+esc(title)+'</label>';
@@ -153,10 +152,7 @@ window.formBindings = (() => {
     const client = () => row.context === contexts.client;
     const current = () => borrowed ? row.bindings?.find(b => b.callType === selectedOption("callType"))?.handler : row.handler;
     function generated(generation, callType) {
-      const suffix = row.name + (calls[callType] || "");
-      const prefix = (borrowed ? info.extensionPrefix || "" : "") + (target?.name || "");
-      const reserve = client() && generation !== "client" ? contexts[generation].length : 0;
-      return prefix.slice(0, Math.max(0, 80 - reserve - suffix.length)) + suffix;
+      return formHandler.generated(info, { elementRef, event: row.event, generation, callType });
     }
     function apply() {
       const options = {event: row.event, elementRef, createHandler: helper || $("bindCreate").checked};

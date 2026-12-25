@@ -345,6 +345,29 @@ def _project_links(nodes, original, base):
             prop.update(kind="readonly", value=field["value"], inheritedLink=True)
 
 
+def borrowed_items(root):
+    base = root.find("BaseForm")
+    if base is None:
+        return set()
+    keys = {(item.tag, item.get("id")) for item in base.iter() if item.get("id")}
+    return {root} | {item for item in root.iter() if (item.tag, item.get("id")) in keys}
+
+
+def check_items(raw, removed, moved):
+    """The source of a move matters. Inserting an own item shifts its neighbours too."""
+    if b"<BaseForm" not in raw:
+        return
+    root = xml(raw)
+    inherited = borrowed_items(root)
+    refs = {root: "0"}
+    selected = set(removed)
+    for parent in root.iter():
+        for i, item in enumerate(parent):
+            ref = refs[item] = f"{refs[parent]}.{i}"
+            if item in inherited and (ref in selected or ref == moved):
+                raise ValueError(f'Элемент "{item.get("name")}" принадлежит основной форме. Удалять и перемещать его нельзя.')
+
+
 def describe(dump, rel, raw, doc):
     if b"<BaseForm" not in raw:
         return
@@ -357,7 +380,7 @@ def describe(dump, rel, raw, doc):
     fields = inspect_xml(source[1])["nodes"] if source else []
     doc["baseFormAttributes"] = base_attributes(dump, rel, root, source, fields)
     doc["baseFormMembers"] = _inherited_members(root, fields, {"Command": "Commands", "Parameter": "Parameters"})
-    inherited = {(e.tag, e.get("id")) for e in base.iter() if e.get("id")}
+    inherited = borrowed_items(root)
     for node in doc["nodes"]:
         item = root
         for pos in node["id"].split(".")[1:]:
@@ -365,8 +388,8 @@ def describe(dump, rel, raw, doc):
         if item is root:
             node["extensionOrigin"] = "extension"
         elif item.get("id"):
-            node["extensionOrigin"] = "borrowed" if (item.tag, item.get("id")) in inherited else "own"
-    if source is not None or adopted(dump, rel):
+            node["extensionOrigin"] = "borrowed" if item in inherited else "own"
+    if source is not None or hasattr(dump, "project_prefix") or adopted(dump, rel):
         from extension_form_merge import describe_changes
         doc["extensionForm"] = describe_changes(raw, source[1] if source else None, doc["nodes"])
         if fields:

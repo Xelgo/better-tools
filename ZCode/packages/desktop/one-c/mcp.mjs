@@ -251,7 +251,7 @@ async function change(
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
 tool(
   "list_projects",
-  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, объекты - в конфигурациях и расширениях, формы - только в id=main.",
+  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, объекты и формы - в конфигурациях и расширениях.",
   {},
   () => listProjects(api),
   false,
@@ -383,7 +383,7 @@ tool(
 );
 tool(
   "borrow_metadata",
-  "Добавить в расширение projectName объект связанной конфигурации: fqn объекта, реквизита, табличной части или формы (Catalog.Товары.Attribute.Артикул) либо modulePath модуля. Нужно до правки объекта, до добавления в него своих реквизитов и для типа CatalogRef.Имя. Для перехвата метода добавьте модуль, затем через edit_module_method свой метод с &Перед, &После, &Вместо или &ИзменениеИКонтроль, имя начните с namePrefix. Повтор ничего не меняет.",
+  "Добавить в расширение projectName объект связанной конфигурации: fqn объекта, реквизита, табличной части или формы (Catalog.Товары.Attribute.Артикул) либо modulePath модуля. Нужно до правки объекта, до добавления в него своих реквизитов и для типа CatalogRef.Имя. Для перехвата метода добавьте модуль, затем через edit_module_method свой метод с &Перед, &После, &Вместо или &ИзменениеИКонтроль, имя начните с namePrefix. Форма включает поля, которые она использует. Повтор ничего не меняет.",
   { projectName: z.string(), fqn: fqn.optional(), modulePath: modulePath.optional() },
   (args) => borrowMetadata(api, resolve, args),
   false,
@@ -487,7 +487,7 @@ tool(
   },
   changedProject,
 );
-registerFormTools(tool, { fqn, properties, fieldNames, resolve });
+registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
   "read_dcs",

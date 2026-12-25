@@ -7,7 +7,7 @@ from creation import owner_chain, validate_name
 from metadata import xml
 from properties import _spans
 from form_events import CALL_TYPES, available, target as event_target, describe_events
-from extension_forms import original
+from extension_forms import borrowed_items, original
 
 
 DECL = re.compile(r"(?im)^[ \t]*(?:(?:Асинх|Async)\s+)?(Процедура|Procedure|Функция|Function)\s+(\w+)\s*\(")
@@ -45,14 +45,6 @@ def module(dump, rel):
 
 def buttons(root):
     return (n for section in root if section.tag in ("AutoCommandBar", "ChildItems") for n in section.iter("Button"))
-
-
-def borrowed_items(root):
-    base = root.find("BaseForm")
-    if base is None:
-        return set()
-    keys = {(item.tag, item.get("id")) for item in base.iter() if item.get("id")}
-    return {root} | {item for item in root.iter() if (item.tag, item.get("id")) in keys}
 
 
 def describe(dump, rel, raw, revision, original_form=None):
@@ -301,6 +293,11 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
         if call_type:
             raise ValueError("Режим перехвата недоступен для действия команды")
         command = validate_name(binding.get("command"))
+        if b"<BaseForm" in raw:
+            source = original(dump, rel)
+            if source and any(c.get("name", "").casefold() == command.casefold()
+                              for c in xml(source[1]).findall("Commands/Command")):
+                raise ValueError(f'Команда "{command}" принадлежит основной форме. Укажите другое имя.')
         if "button" in binding:
             button = validate_name(binding["button"])
     title = binding.get("title", "")
