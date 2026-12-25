@@ -401,7 +401,7 @@ class BaseConnection(unittest.TestCase):
             capture_output=True, encoding="utf8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("keepMainConnection", json.loads(result.stdout))
-        for name in ("index.html", "window.js", "main.cjs", "native/src/app.rs"):
+        for name in ("index.html", "window.js", "native/src/app.rs"):
             text = (BASE / "starter" / name).read_text("utf8")
             self.assertIsNone(re.search("keep-?main-?connection|Держать соединение", text, re.I), name)
 

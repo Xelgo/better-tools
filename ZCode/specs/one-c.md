@@ -377,17 +377,15 @@ Workspace, без дубликатов и без изменения дерева
 
 The workspace picker, desktop shortcut, editor, integrated tools and system dialogs share the lowercase name “better tools” and the blue and mint BT mark. The mark and its native icon exports live under one-c/web/brand. Use graphite and cool accents in both themes, including default form previews, without changing authored content, source colors, file names or protocol identifiers. Retain existing profile paths and the desktop host's independent identity outside the workspace.
 
-For the Windows source launcher, Task Manager should show “better tools” and the BT icon. The launcher prepares a separate `better tools.exe` next to the original Electron runtime. Reuse the prepared file for subsequent launches and refresh it when the runtime or icon changes. The workspace starter, IDE and embedded analyzer processes use the same executable. Leave the original Electron binary and 1C binaries unchanged.
+Стартер запускается из исходников командой `cargo run` в `starter/native` и открывает установленную IDE. Команда `starter/workspace.py start` открывает IDE из исходников напрямую и ждёт готовности MCP.
 
-    starter/Start.cmd → starter/launcher.pyw → better tools.exe (starter) → better tools.exe (workspace)
-
-Verify the running image name, Windows version strings, embedded icon sizes and starter handoff with a disposable profile.
+В Windows IDE из исходников и встроенный анализатор используют `better tools.exe` со значком BT. Копия лежит рядом с исходным Electron и обновляется при смене среды или значка. Исходный файл Electron и файлы 1С остаются без изменений. На временном профиле проверяйте имя процесса, сведения о версии, размеры значка и передачу рабочей области.
 
 Verify the starter and the empty and connected workspaces with disposable profiles. Check the native title, mark, taskbar icon, title changes on project selection, and both themes at minimum and normal window sizes.
 
 Local desktop users can open a Designer XML dump in better tools from the host's File menu or with Ctrl+Alt+1. A local launcher can supply ZCODE_1C_ROOT on startup. No automatic import into conversations, uploads, remote connections or background writes.
 
-The desktop shortcut and starter/Start.cmd open a standalone workspace starter. Closing it exits before starting the IDE. An explicit directory argument bypasses the picker. A directory containing Configuration.xml still opens directly with its existing profile. A new directory without that file starts empty and offers to attach a configuration, extension or external data processor. Until then, project actions are unavailable. The workspace directory remains the identity for projects, pins and layout, and may be separate from all source directories.
+Ярлык открывает окно стартера. Если закрыть его до выбора области, IDE не запустится. Если передать путь к папке, стартер сразу откроет её. Для выгрузки с `Configuration.xml` сохраняется прежний профиль. В пустой папке IDE предлагает подключить конфигурацию, расширение или внешнюю обработку. До подключения действия с проектом недоступны. Проекты, закреплённые элементы и расположение окон привязаны к рабочей области. Исходники могут лежать в других папках.
 
 The starter main process owns the local list in one-c/launcher.json under the profile. On first use, seed it from the saved workspace roots (legacy profiles use the first project). Adding a directory reuses its canonical path. Creating an area makes a new subdirectory without replacing an existing one. Renaming and pinning affect only the list. Filter by name or path, show pinned entries first, then recent launches. A missing directory stays removable and cannot launch. Opening the folder uses the system file manager.
 

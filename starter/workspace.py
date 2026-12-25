@@ -13,6 +13,7 @@ from types import SimpleNamespace
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
 import proxy
+from storage import profile, root_key
 from workspace_mcp import client_config, reader_lock, settings
 
 
@@ -159,7 +160,16 @@ def main():
     if not running:
         with reader_lock(root):
             pass
-        subprocess.run([sys.executable, "-I", BASE / "starter/launcher.pyw", root], check=True)
+        sys.path.insert(0, str(BASE / "packaging"))
+        from desktop import desktop_executable
+        repo = BASE / "ZCode"
+        user_data = profile() / "windows" / root_key(root)[:24]
+        subprocess.Popen(
+            [desktop_executable(repo), repo / "packages/desktop"], cwd=repo,
+            env=dict(os.environ, ZCODE_1C_ROOT=str(root), ZCODE_DESKTOP_USER_DATA_DIR=str(user_data)),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
         deadline = time.monotonic() + 60
         while not ready(config, port):
             if time.monotonic() >= deadline:

@@ -1,7 +1,5 @@
 """Packages: links, runtime, application bundle, program information, search for Python. No Electron is started."""
-from hashlib import sha256
 from io import BytesIO
-import errno
 import json
 import os
 from pathlib import Path
@@ -18,12 +16,12 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BASE / "packaging"), str(BASE / "starter")]
+sys.path.insert(0, str(BASE / "packaging"))
 import build
 import electron
 import macos
 import native
-import packages
+import distribution as packages
 import windows
 
 POSIX = unittest.skipIf(os.name == "nt", "Windows packages have no links")
@@ -35,23 +33,6 @@ def link(package, name, target):
     entry.create_system = 3
     entry.external_attr = (stat.S_IFLNK | 0o755) << 16
     package.writestr(entry, target)
-
-
-def ide(folder, version="1.2.3", links=()):
-    """A minimal IDE package for this system in the folder of an offline installation."""
-    file = folder / f"better-tools-ide-{version}-{packages.TARGET}.zip"
-    app = packages.resources("ide")
-    with ZipFile(file, "w") as package:
-        package.writestr(packages.executable("ide"), b"program")
-        package.writestr(app + "/out/main/ide.js", b"")
-        package.writestr(app + "/package.json", json.dumps(dict(
-            name="better-tools-ide", version=version, main="out/main/ide.js")))
-        package.writestr("Versions/A/lib", b"library")
-        for name, target in links:
-            link(package, name, target)
-    digest = sha256(file.read_bytes()).hexdigest()
-    file.with_suffix(".zip.sha256").write_text(digest, encoding="ascii")
-    return digest
 
 
 class Folder(unittest.TestCase):
@@ -112,59 +93,6 @@ class Links(Folder):
         with patch.object(packages.os, "name", "nt"), self.assertRaisesRegex(ValueError, "Недопустимое"):
             packages.extract(archive, dest)
 
-    @POSIX
-    def test_install_and_remove(self):
-        links = [("Versions/Current", "A"), ("lib", "Versions/Current/lib")]
-        digest = ide(self.root, links=links)
-        store = packages.Store(self.root / "profile")
-        store.install(self.root, "ide", "1.2.3", digest)
-        exe = Path(store.snapshot()["ide"]["1.2.3"])
-        self.assertTrue(os.access(exe, os.X_OK))
-        app = packages.location(store.state["directory"], "ide", "1.2.3")
-        self.assertEqual((app / "lib").read_bytes(), b"library")
-        foreign = app / "foreign"
-        foreign.symlink_to("Versions/A")
-        with self.assertRaisesRegex(ValueError, "посторонние"):
-            store.remove("1.2.3")
-        foreign.rename(self.root / "foreign")
-        real = Path.open
-
-        def busy(path, mode="r", *args, **options):
-            if mode == "r+b":
-                raise OSError(errno.ETXTBSY, "busy")
-            return real(path, mode, *args, **options)
-
-        with patch.object(Path, "open", busy), self.assertRaisesRegex(ValueError, "Закройте"):
-            store.remove("1.2.3")
-        store.remove("1.2.3")
-        self.assertFalse(app.exists())
-        self.assertEqual(store.snapshot()["ide"], {})
-
-    @POSIX
-    def test_finder_files(self):
-        for system in ("mac", "linux"):
-            with self.subTest(system), patch.object(packages, "SYSTEM", system):
-                root = self.root / system
-                root.mkdir()
-                digest = ide(root)
-                store = packages.Store(root / "profile")
-                store.install(root, "ide", "1.2.3", digest)
-                app = packages.location(store.state["directory"], "ide", "1.2.3")
-                for folder in (app, app / "Versions/A"):
-                    (folder / ".DS_Store").write_bytes(b"Finder")
-                if system == "mac":
-                    foreign = app / "Versions/.DS_Store.txt"
-                    foreign.write_bytes(b"mine")
-                    with self.assertRaisesRegex(ValueError, "посторонние"):
-                        store.remove("1.2.3")
-                    foreign.rename(root / "mine")
-                    store.remove("1.2.3")
-                    self.assertFalse(app.exists())
-                else:
-                    with self.assertRaisesRegex(ValueError, "посторонние"):
-                        store.remove("1.2.3")
-                    self.assertTrue(app.exists())
-
 
 class Archive(Folder):
     @POSIX
@@ -186,11 +114,14 @@ class Archive(Folder):
         self.assertTrue(os.access(dest / "Versions/Current/program", os.X_OK))
         self.assertFalse(os.access(dest / "data", os.X_OK))
 
-    def test_starter_has_no_scripts(self):
+    def test_starter_has_only_legacy_entry(self):
         app = self.root / "app"
         build.build_app(app, "starter", "1.2.3")
         self.assertEqual({p.relative_to(app).as_posix() for p in app.rglob("*") if p.is_file()},
                          {"package.json", "starter/main.cjs"})
+        self.assertEqual(json.loads((app / "package.json").read_bytes()),
+                         dict(name="better-tools-starter", version="1.2.3", main="starter/main.cjs", type="module"))
+        self.assertEqual((app / "starter/main.cjs").read_bytes(), (BASE / "starter/native/legacy.cjs").read_bytes())
 
 
 class Runtime(Folder):
@@ -303,37 +234,14 @@ class Programs(Folder):
 
 
 class Releases(Folder):
-    """Archives of all systems lie in one release. Each starter must see only its own."""
-    TARGETS = ("win-x64", "linux-x64", "mac-arm64")
-
-    def release(self, kind, version, targets=TARGETS):
-        assets = []
-        for index, target in enumerate(targets):
-            name = f"better-tools-{kind}-{version}-{target}.zip"
-            assets += [dict(id=index, name=name, digest="sha256:" + sha256(name.encode()).hexdigest()),
-                       dict(id=index + 10, name=name + ".sha256", digest="sha256:" + "0" * 64)]
-        return dict(draft=False, prerelease=False, assets=assets)
-
     def test_each_system_sees_its_own_archives(self):
-        feed = [self.release("ide", "1.0.18"), self.release("starter", "1.1.9"),
-                self.release("ide", "1.0.17", ["win-x64"]), self.release("starter", "1.2.0", ["mac-arm64"])]
-        expected = {
-            "win-x64": {("ide", "1.0.18"), ("starter", "1.1.9"), ("ide", "1.0.17")},
-            "linux-x64": {("ide", "1.0.18"), ("starter", "1.1.9")},
-            "mac-arm64": {("ide", "1.0.18"), ("starter", "1.1.9"), ("starter", "1.2.0")},
-        }
-        self.assertIn(packages.TARGET, packages.PACKAGE.pattern)
-        for index, target in enumerate(self.TARGETS):
+        targets = ("win-x64", "linux-x64", "mac-arm64")
+        for target in targets:
             pattern = re.compile(packages.PACKAGE.pattern.replace(packages.TARGET, target))
-            with self.subTest(target), patch.object(packages, "github", return_value=feed), \
-                    patch.object(packages, "PACKAGE", pattern):
-                found = packages.catalog("")
-                self.assertEqual(set(found), expected[target])
-                for (kind, version), (digest, origin) in found.items():
-                    name = f"better-tools-{kind}-{version}-{target}.zip"
-                    self.assertEqual(digest, sha256(name.encode()).hexdigest())
-                    if version in ("1.0.18", "1.1.9"):
-                        self.assertEqual(origin, index)
+            for system in targets:
+                name = f"better-tools-ide-1.0.18-{system}.zip"
+                self.assertEqual(bool(pattern.fullmatch(name)), system == target)
+                self.assertIsNone(pattern.fullmatch(name + ".sha256"))
 
 
 FIND = """

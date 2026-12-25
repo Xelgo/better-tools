@@ -234,7 +234,7 @@ class Native(Command):
         asset = self.asset.return_value
         table = {asset.target: dict(size=asset.size, sha256=asset.sha256)} if asset else {}
         env = dict(os.environ, BT_TEST_ANALYZER=json.dumps(dict(version=bsl_install.VERSION, assets=table)))
-        result = subprocess.run([*contract.SIDES["rust"], "analyzer", *args], env=env, capture_output=True, encoding="utf8")
+        result = subprocess.run([contract.EXE, "--cli", "analyzer", *args], env=env, capture_output=True, encoding="utf8")
         if result.returncode:
             raise ValueError(result.stderr.strip())
         return json.loads(result.stdout)
@@ -256,7 +256,7 @@ class Native(Command):
 
     def test_same_release(self):
         asset = bsl_install.ASSETS.get(ASSET.target)
-        result = subprocess.run([*contract.SIDES["rust"], "analyzer", self.root], capture_output=True, encoding="utf8")
+        result = subprocess.run([contract.EXE, "--cli", "analyzer", self.root], capture_output=True, encoding="utf8")
         status = json.loads(result.stdout)
         self.assertEqual((status["version"], status["size"]), (bsl_install.VERSION, asset.size if asset else 0))
 
@@ -449,13 +449,6 @@ class Dialog(Window):
         expect(self.page.locator("#percent")).to_be_hidden()
         expect(self.page.locator("#packages")).to_contain_text("IDE 1.0.9Установлена")
         expect(self.page.get_by_role("button", name="Скачать")).to_be_focused()
-
-    def test_no_cancel_without_the_native_starter(self):
-        self.start_install()
-        self.page.evaluate("delete starter.cancel")
-        self.reply(0, progress=dict(step="Скачиваем", percent=5))
-        expect(self.page.locator("#percent")).to_be_visible()
-        expect(self.page.get_by_role("button", name="Отменить")).to_have_count(0)
 
     def test_failed_status_and_retry(self):
         self.open(AREAS)

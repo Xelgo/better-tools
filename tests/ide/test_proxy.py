@@ -24,11 +24,12 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import quote
+from urllib.request import Request
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BASE), str(BASE / "tests/ide")]
-from starter import packages
+sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests/ide")]
 import test_starter_contract as contract
+from test_starter_contract import packages
 from test_starter_downloads import archive
 import bsl_install
 import proxy
@@ -37,6 +38,7 @@ from storage import prepare_private_dir, runtime, workspace_scope
 LOGIN, PASSWORD = "TEST\\user", 'p"a\\s s#пр:1'
 USER = "Юзер"  # A real account on the Windows machine of CI.
 API = "https://api.github.com/"
+RELEASES = "repos/Xelgo/better-tools/releases"
 
 
 def relay(first, second):
@@ -223,10 +225,9 @@ class Proxies(unittest.TestCase):
     def check(form, timeout=None):
         return proxy.test(form) if timeout is None else proxy.urlopen(API, timeout, proxy.prepare(form))
 
-    def install(self, digest):
-        store = packages.Store(self.root / "one-c")
-        store.install("", "ide", "1.2.3", digest)
-        return store.snapshot()
+    @staticmethod
+    def load_settings():
+        proxy.load()
 
     @classmethod
     def setUpClass(cls):
@@ -394,43 +395,11 @@ class Proxies(unittest.TestCase):
         self.assertIsNotNone(created.call_args.args[4])
         self.assertEqual((error.exception.code, error.exception.headers["X-RateLimit-Remaining"]), (403, "0"))
         error.exception.close()
-        with self.assertRaisesRegex(ValueError, "лимит"):
-            packages.github("limit")
 
-    @staticmethod
-    def publish():
-        """Only the second page has a finished release."""
-        data = archive("ide")
-        digest = sha256(data).hexdigest()
-        asset = dict(id=42, name=f"better-tools-ide-1.2.3-{packages.TARGET}.zip", digest="sha256:" + digest)
-        release = dict(draft=False, prerelease=False, assets=[asset])
-        for page, releases in ((1, [dict(release, draft=True), dict(release, prerelease=True)] * 50), (2, [release])):
-            GitHub.answers[f"/{packages.RELEASES}?per_page=100&page={page}"] = (200, {}, json.dumps(releases).encode())
-        GitHub.answers[f"/{packages.RELEASES}/assets/42"] = (302, {"Location": "https://github.com/file"}, b"")
-        GitHub.answers["/file"] = (200, {}, data)
-        return data, digest
-
-    def test_install_through_proxy(self):
-        data, digest = self.publish()
-        server = self.proxy(auth="basic")
-        proxy.save(self.form(server, login=LOGIN, password=PASSWORD))
-        proxy.session = PASSWORD
-        with self.assertRaisesRegex(ValueError, "изменился"):
-            self.install("0" * 64)
-        for headers, body, error in (({"X-Broken": 1}, data, "через прокси"), ({}, data[:-1] + b"?", "Контрольная сумма")):
-            GitHub.answers["/file"] = (200, headers, body)
-            with self.assertRaisesRegex((proxy.ProxyError, ValueError), error):
-                self.install(digest)
-            files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
-            self.assertEqual(files, ["proxy.json"])
-        GitHub.answers["/file"] = (200, {}, data)
-        self.assertIn("1.2.3", self.install(digest)["ide"])
-        self.assertIn(("github.com:443", "Basic"), server.seen)
-        paths = [path for path, _ in GitHub.requests]
-        self.assertEqual(paths[-4:], [*(path for path in GitHub.answers if path != "/rate_limit")])
-        self.assertEqual(GitHub.requests[-2][1]["Accept"], "application/octet-stream")
-        for _, headers in GitHub.requests:
-            self.assertFalse({"authorization", "proxy-authorization", "cookie"} & {name.lower() for name in headers})
+    def test_redirect_must_keep_https(self):
+        req = Request("https://api.github.com/example")
+        with self.assertRaisesRegex(ValueError, "небезопасную"):
+            proxy.HttpsRedirect().redirect_request(req, None, 302, "", {}, "http://example.org/archive")
 
     def test_analyzer_through_proxy(self):
         data = b"analyzer" * 400_000
@@ -518,7 +487,7 @@ class Proxies(unittest.TestCase):
             with self.subTest(text):
                 file.write_text(text, "utf8")
                 with self.assertRaisesRegex(proxy.ProxyError, "повреждены"):
-                    self.install("")
+                    self.load_settings()
                 self.assertEqual(self.show()["mode"], "system")
         self.save(self.form(3128))
         self.assertEqual(proxy.load()["port"], "3128")
@@ -567,8 +536,44 @@ class Proxies(unittest.TestCase):
         for host in ("::1", "[::1]"):
             self.assertEqual(self.save({**good, "host": host})["host"], "[::1]")
 
+
+class StarterError(proxy.SignInError, ValueError):
+    """The starter gives only a text."""
+
+
+class NativeProxies(Proxies):
+    """The same settings and proxies for the native starter."""
+    side = "rust"
+    # These tests are about the code in Python.
+    test_system_address = test_errors_have_a_text = test_curl_without_ntlm = None
+    test_older_secret_in_the_ide = test_redirect_must_keep_https = None
+
+    @classmethod
+    def setUpClass(cls):
+        contract.Native.setUpClass()
+        super().setUpClass()
+        if os.name == "nt":  # There only the certificates of the system are trusted.
+            if not os.environ.get("CI"):
+                raise unittest.SkipTest("The test does not change the certificates of a developer")
+            subprocess.run(["certutil", "-addstore", "Root", cls.certificate], check=True, capture_output=True)
+            cls.addClassCleanup(subprocess.run, ["certutil", "-delstore", "Root", "api.github.com"], capture_output=True)
+            subprocess.run(["net", "user", USER, PASSWORD, "/add"], check=True, capture_output=True)
+            cls.addClassCleanup(subprocess.run, ["net", "user", USER, "/delete"], capture_output=True)
+
+    def setUp(self):
+        super().setUp()
+        if os.name != "nt":
+            # Record what other programs could see. CONNECT leads a direct connection to the server of the test.
+            self.log, file = self.root / "curl.txt", self.root / "bin/curl"
+            file.parent.mkdir()
+            file.write_text(f'#!/bin/sh\n{{ printf "%s\\n" "$@"; env; }} >>"{self.log}"\n'
+                            f'exec "{shutil.which("curl")}" "$@" $CONNECT\n')
+            file.chmod(0o755)
+            self.enterContext(patch.dict(os.environ, CURL_CA_BUNDLE=str(self.certificate),
+                                         PATH=f"{file.parent}{os.pathsep}{os.environ['PATH']}"))
+
     def command(self, *args, **data):
-        result = subprocess.run([*contract.SIDES[self.side], *args, "--stdin"],
+        result = subprocess.run([contract.EXE, "--cli", *args, "--stdin"],
                                 input=json.dumps(data), capture_output=True, encoding="utf8")
         self.assert_hidden(result.stdout + result.stderr)
         return result
@@ -603,41 +608,76 @@ class Proxies(unittest.TestCase):
         result = self.command("proxyTest", **dead)
         self.assertRegex(result.stderr, "^Прокси недоступен")
 
+    def load_settings(self):
+        self.starter("catalog", "")
 
-class StarterError(proxy.SignInError, ValueError):
-    """The starter gives only a text."""
+    @staticmethod
+    def publish(kind="ide"):
+        """Only the second page has a finished release."""
+        data = archive(kind)
+        digest = sha256(data).hexdigest()
+        asset = dict(id=42, name=f"better-tools-{kind}-1.2.3-{packages.TARGET}.zip", digest="sha256:" + digest)
+        release = dict(draft=False, prerelease=False, assets=[asset])
+        for page, releases in ((1, [dict(release, draft=True), dict(release, prerelease=True)] * 50), (2, [release])):
+            GitHub.answers[f"/{RELEASES}?per_page=100&page={page}"] = (200, {}, json.dumps(releases).encode())
+        GitHub.answers[f"/{RELEASES}/assets/42"] = (302, {"Location": "https://github.com/file"}, b"")
+        GitHub.answers["/file"] = (200, {}, data)
+        return data, digest
 
+    def test_release_for_this_system(self):
+        self.save(self.form(self.proxy()))
+        assets, expected = [], []
+        systems = ("win-x64", "linux-x64", "mac-arm64")
+        for kind, version, targets in (("ide", "1.0.18", systems), ("starter", "1.1.9", systems),
+                                       ("ide", "1.0.17", ["win-x64"]), ("starter", "1.2.0", ["mac-arm64"])):
+            for index, target in enumerate(targets):
+                name = f"better-tools-{kind}-{version}-{target}.zip"
+                digest = sha256(name.encode()).hexdigest()
+                assets.append(dict(id=index, name=name, digest="sha256:" + digest))
+                assets.append(dict(id=index + 10, name=name + ".sha256", digest="sha256:" + "0" * 64))
+                if target == packages.TARGET:
+                    expected.append(dict(kind=kind, version=version, digest=digest))
+        release = dict(draft=False, prerelease=False, assets=assets)
+        GitHub.answers[f"/{RELEASES}?per_page=100&page=1"] = (200, {}, json.dumps([release]).encode())
+        self.assertEqual(self.starter("catalog", ""), expected)
 
-class NativeProxies(Proxies):
-    """The same settings and proxies for the native starter."""
-    side = "rust"
-    # These tests are about the code in Python.
-    test_system_address = test_errors_have_a_text = test_curl_without_ntlm = None
-    test_older_secret_in_the_ide = None
+    def test_anonymous_install(self):
+        self.save(self.form(self.proxy()))
+        for kind in ("ide", "starter"):
+            with self.subTest(kind):
+                _, digest = self.publish(kind)
+                GitHub.requests.clear()
+                state = self.starter("install", "", kind, "1.2.3", digest)
+                path = state["starterPath"] if kind == "starter" else state["ide"]["1.2.3"]
+                self.assertTrue(Path(path).is_file())
+                self.assertEqual([path for path, _ in GitHub.requests], [
+                    f"/{RELEASES}?per_page=100&page=1", f"/{RELEASES}?per_page=100&page=2",
+                    f"/{RELEASES}/assets/42", "/file"])
+                self.assertEqual(GitHub.requests[-2][1]["Accept"], "application/octet-stream")
+                for _, headers in GitHub.requests:
+                    self.assertNotIn("authorization", {name.lower() for name in headers})
 
-    @classmethod
-    def setUpClass(cls):
-        contract.Native.setUpClass()
-        super().setUpClass()
-        if os.name == "nt":  # There only the certificates of the system are trusted.
-            if not os.environ.get("CI"):
-                raise unittest.SkipTest("The test does not change the certificates of a developer")
-            subprocess.run(["certutil", "-addstore", "Root", cls.certificate], check=True, capture_output=True)
-            cls.addClassCleanup(subprocess.run, ["certutil", "-delstore", "Root", "api.github.com"], capture_output=True)
-            subprocess.run(["net", "user", USER, PASSWORD, "/add"], check=True, capture_output=True)
-            cls.addClassCleanup(subprocess.run, ["net", "user", USER, "/delete"], capture_output=True)
-
-    def setUp(self):
-        super().setUp()
-        if os.name != "nt":
-            # Record what other programs could see. CONNECT leads a direct connection to the server of the test.
-            self.log, file = self.root / "curl.txt", self.root / "bin/curl"
-            file.parent.mkdir()
-            file.write_text(f'#!/bin/sh\n{{ printf "%s\\n" "$@"; env; }} >>"{self.log}"\n'
-                            f'exec "{shutil.which("curl")}" "$@" $CONNECT\n')
-            file.chmod(0o755)
-            self.enterContext(patch.dict(os.environ, CURL_CA_BUNDLE=str(self.certificate),
-                                         PATH=f"{file.parent}{os.pathsep}{os.environ['PATH']}"))
+    def test_install_through_proxy(self):
+        data, digest = self.publish()
+        server = self.proxy(auth="basic")
+        proxy.save(self.form(server, login=LOGIN, password=PASSWORD))
+        proxy.session = PASSWORD
+        with self.assertRaisesRegex(ValueError, "изменился"):
+            self.install("0" * 64)
+        for headers, body, error in (({"X-Broken": 1}, data, "через прокси"), ({}, data[:-1] + b"?", "Контрольная сумма")):
+            GitHub.answers["/file"] = (200, headers, body)
+            with self.assertRaisesRegex((proxy.ProxyError, ValueError), error):
+                self.install(digest)
+            files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
+            self.assertEqual(files, ["proxy.json"])
+        GitHub.answers["/file"] = (200, {}, data)
+        self.assertIn("1.2.3", self.install(digest)["ide"])
+        self.assertIn(("github.com:443", "Basic"), server.seen)
+        paths = [path for path, _ in GitHub.requests]
+        self.assertEqual(paths[-4:], [*(path for path in GitHub.answers if path != "/rate_limit")])
+        self.assertEqual(GitHub.requests[-2][1]["Accept"], "application/octet-stream")
+        for _, headers in GitHub.requests:
+            self.assertFalse({"authorization", "proxy-authorization", "cookie"} & {name.lower() for name in headers})
 
     def starter(self, *args, **data):
         result = self.command(*args, **data)
@@ -667,7 +707,7 @@ class NativeProxies(Proxies):
                 (403, {"X-RateLimit-Remaining": "0"}, b"{}", "лимит"), (429, {}, b"", "лимит"),
                 (403, {}, b"", "HTTP 403"), (404, {}, b"", "HTTP 404"), (200, {}, b"{}", "неверный список"),
                 (200, {"X-Broken": 1}, b"[]", "через прокси")):
-            GitHub.answers[f"/{packages.RELEASES}?per_page=100&page=1"] = (status, headers, body)
+            GitHub.answers[f"/{RELEASES}?per_page=100&page=1"] = (status, headers, body)
             with self.subTest(message), self.assertRaisesRegex(StarterError, message):
                 self.starter("catalog", "")
         GitHub.answers["/rate_limit"] = (500, {}, b"")
@@ -678,7 +718,7 @@ class NativeProxies(Proxies):
         """Runs an installation like the window: its events, the exit code, the errors and the seconds after the cancel.
         In Windows the output ends only when its curl has stopped too."""
         process = self.enterContext(subprocess.Popen(
-            [*contract.SIDES["rust"], *args, "--stdin", "--progress"],
+            [contract.EXE, "--cli", *args, "--stdin", "--progress"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf8"))
         process.stdin.write(json.dumps(dict(session=PASSWORD)) + "\n")
         process.stdin.flush()
@@ -727,7 +767,7 @@ class NativeProxies(Proxies):
 
     def test_cancel(self):
         data, digest = self.publish()
-        list_url = f"/{packages.RELEASES}?per_page=100&page=1"
+        list_url = f"/{RELEASES}?per_page=100&page=1"
         releases = GitHub.answers[list_url]
         for kind in self.progress_ways():
             # The server is silent: before the list, before the file and in the middle of it.
@@ -824,7 +864,7 @@ class NativeProxies(Proxies):
         digest = sha256(data).hexdigest()
         asset = dict(id=42, name=f"better-tools-ide-1.2.4-{packages.TARGET}.zip", digest="sha256:" + digest)
         releases = [dict(draft=False, prerelease=False, assets=[asset])]
-        GitHub.answers[f"/{packages.RELEASES}?per_page=100&page=1"] = (200, {}, json.dumps(releases).encode())
+        GitHub.answers[f"/{RELEASES}?per_page=100&page=1"] = (200, {}, json.dumps(releases).encode())
         GitHub.answers["/file"] = (200, {"X-Broken": 1}, data)
         with self.assertRaisesRegex(StarterError, "через прокси"):
             self.starter("install", "", "ide", "1.2.4", digest)
@@ -1063,7 +1103,7 @@ class NativeProxies(Proxies):
         shutil.copy2(contract.EXE, exe)
         for app in ("MacOS/resources/app", "Resources/app"):
             (self.root / "App" / app).mkdir(parents=True, exist_ok=True)
-        with patch.dict(contract.SIDES, rust=[str(exe), "--cli"]), patch.dict(
+        with patch.object(contract, "EXE", str(exe)), patch.dict(
                 os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""):
             for args in (["catalog", ""], ["install", "", "ide", "1.2.3", digest], ["proxyTest"],
                          ["analyzer", str(self.root), "--install"]):

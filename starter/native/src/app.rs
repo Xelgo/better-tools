@@ -528,6 +528,9 @@ mod tests {
         let vs = ["2.0.0", "1.11.0", "1.10.0", "1.2.0"];
         for (requested, want) in [
             ("1.2.0", "1.2.0"),
+            ("1.2.1", "1.10.0"),
+            ("1.9.0", "1.10.0"),
+            ("2.0.1", "2.0.0"),
             ("1.3.0", "1.10.0"),
             ("3.0.0", "2.0.0"),
             ("", "2.0.0"),
@@ -535,6 +538,9 @@ mod tests {
             assert_eq!(choose(requested, &vs), Some(want));
         }
         assert_eq!(choose("1.2.0", &[]), None);
+        assert_eq!(choose("2.0.1", &[]), None);
+        assert!(parse("../1.2.3").is_none());
+        assert!(parse("1.01.1").is_none());
         assert!(parse("01.2.3").is_none());
     }
     #[test]

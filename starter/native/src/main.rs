@@ -186,8 +186,7 @@ fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
     Ok([window, command])
 }
 
-/// `--cli <action> [--stdin]` for tests: the arguments and JSON of packages.py and workspace.py, no window.
-/// Only `python`, `pythonInstall`, `launch` and `open` do not exist there.
+/// `--cli <action> [--stdin]` runs a command without opening a window and prints JSON for tests.
 /// `--progress` prints the events of the window. Then the form is one line, and any next line cancels the command.
 fn cli(mut args: Vec<OsString>) -> Result<Value> {
     let mut form = Value::Null;

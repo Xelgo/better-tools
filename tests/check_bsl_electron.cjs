@@ -20,6 +20,35 @@ async function processes() {
   return JSON.parse(result.stdout);
 }
 
+async function checkExecutable() {
+  const prepare = () =>
+    require("node:child_process").execFileSync("py", ["-I", "-X", "utf8", "packaging/desktop.py"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+  const executable = prepare();
+  assert.equal(path.basename(executable), "better tools.exe");
+  const before = await fs.stat(executable);
+  assert.equal(prepare(), executable);
+  assert.equal((await fs.stat(executable)).mtimeMs, before.mtimeMs);
+
+  const { Data, NtExecutable, NtExecutableResource, Resource } = require("../ZCode/node_modules/resedit");
+  const exe = NtExecutable.from(await fs.readFile(executable));
+  const { entries } = NtExecutableResource.from(exe);
+  const [info] = Resource.VersionInfo.fromEntries(entries);
+  const strings = info.getStringValues(info.getAllLanguagesForStringValues()[0]);
+  assert.equal(strings.FileDescription, "better tools");
+  assert.equal(strings.ProductName, "better tools");
+  assert.equal(strings.OriginalFilename, "better tools.exe");
+  const icon = Data.IconFile.from(await fs.readFile("ZCode/packages/desktop/one-c/web/brand/better-tools.ico"));
+  const [group] = Resource.IconGroupEntry.fromEntries(entries);
+  assert.deepEqual(
+    group.getIconItemsFromEntries(entries).map((item) => Buffer.from(item.bin)),
+    icon.icons.map(({ data }) => Buffer.from(data.bin)),
+  );
+  return executable;
+}
+
 async function check(tmp) {
   const roots = ["Первый", "Второй"].map(name => path.join(tmp, name));
   for (const root of roots) {
@@ -30,9 +59,7 @@ async function check(tmp) {
       await fs.copyFile(path.join(process.argv[2] || "E:/ForZCode/cf", file), target);
     }
   }
-  const prepared = await execFile("py", ["-I", "-X", "utf8", "starter/launcher.pyw", "--prepare"], { windowsHide: true });
-  const executablePath = prepared.stdout.trim();
-  assert.equal(path.basename(executablePath), "better tools.exe");
+  const executablePath = await checkExecutable();
   const app = await _electron.launch({
     executablePath,
     args: [path.resolve("ZCode/packages/desktop")],

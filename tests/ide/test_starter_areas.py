@@ -11,27 +11,28 @@ import tempfile
 import time
 import unicodedata
 import unittest
-from unittest.mock import patch
 from urllib.request import urlopen
 
-from starter import packages
 import test_starter_contract as contract
-from test_starter_contract import SIDES, link
+from test_starter_contract import link, packages
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
 from storage import root_key
 
 SCRIPT = [sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/workspace.py"]
+SIDES = dict(python=SCRIPT, rust=[contract.EXE, "--cli"])
 
 
 class StarterAreas(contract.Native):
-    call = contract.StarterContract.call
-    both = contract.StarterContract.both
+    def call(self, side, *args, **options):
+        return super().call(*args, command=SIDES[side], **options)
+
+    def both(self, *args, **options):
+        return [self.call(side, *args, **options) for side in SIDES]
 
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.dict(SIDES, python=SCRIPT))
         self.db = self.home / "workspace-mcp.sqlite3"
         self.area = self.parent / "Область"
         self.area.mkdir()
