@@ -64,6 +64,13 @@ The optional icon is a PNG data URL, rendered and decoded just like debug menu i
 menu returns the panel ID or "others" through onCommand. The page opens the panel with its existing
 command and ignores the menu while a dialog is open. Without the preload it shows its own menu.
 
+The bar of buttons and its list belong to toolbar.js. A native menu cannot start a drag, so the window menu has one
+item and oneCToolbar.onOpen(handler) asks the page to open its own list. The page ignores it while a dialog is open.
+POST /api/toolbar takes { toolbar: { perspective: [command or "|"] } } with the changed sets only and writes toolbar.json.
+The reader checks the form of the names, not their meaning: names of a newer version stay in the file. It puts the
+stored sets into data-toolbar of the page. A damaged file means the default sets. ideSettings.run(id) is the only way
+to run a command for its key and its button.
+
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.
 The preload exposes oneCDebugMenu.look({ keys, icons }) next to update(). The page sends the

@@ -683,4 +683,5 @@ window.initPanels = function initPanels(saved) {
       () => $(name === "standard" ? "commonArea" : "standardArea"));
   }
   initPanelChoice();
+  buttonBar.refresh();
 };

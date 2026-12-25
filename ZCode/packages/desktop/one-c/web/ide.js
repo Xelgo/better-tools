@@ -737,8 +737,6 @@ async function saveActive() {
   }
 }
 $("save").onclick = saveActive;
-$("undoDraft").onclick = () => window.historyStep(false);
-$("redoDraft").onclick = () => window.historyStep(true);
 $("config").onclick = () => show(configuration, "object");
 function locateActive() {
   if (!active) return;
@@ -793,7 +791,6 @@ async function init() {
   ]);
   initPanels(layout);
   debugTools.init(breakpoints);
-  buttonBar.refresh();
   window.watchMetadata();
   paint();
   if (!projects.nodes.length) return notice("");

@@ -239,11 +239,14 @@ window.buttonBar = (() => {
     const title = $("perspective").querySelector('[value="' + perspective + '"]').title;
     const note = document.createElement("p");
     note.textContent = 'Перспектива "' + title + '". Отметьте кнопку или перетащите её на панель.';
-    menu.replaceChildren(note, ...Object.entries(groups).map(([group, list]) => {
-      const host = document.createElement("div");
+    const scroll = document.createElement("div");
+    scroll.className = "toolScroll";
+    scroll.append(...Object.entries(groups).map(([group, list]) => {
+      const host = document.createElement("div"), caption = document.createElement("small");
       host.setAttribute("role", "group");
       host.setAttribute("aria-label", group);
-      host.append(...Object.keys(list).map(id => {
+      caption.textContent = group;
+      host.append(caption, ...Object.keys(list).map(id => {
         const row = rowOf(id, "menuitemcheckbox");
         row.insertAdjacentHTML("afterbegin", icon("check", "toolCheck"));
         row.setAttribute("aria-checked", String(current().includes(id)));
@@ -251,14 +254,14 @@ window.buttonBar = (() => {
         return row;
       }));
       return host;
-    }), action("Сбросить панель", () => commit()), action("Настройка…", () => {
+    }));
+    menu.replaceChildren(note, scroll, action("Сбросить панель", () => commit()), action("Настройка…", () => {
       menu.hidePopover();
       ideSettings.open("keys");
     }));
     place(menu, left);
     menu.showPopover();
     menu.querySelector("button").focus({ preventScroll: true });
-    menu.scrollTop = 0;
   }
 
   overflow.onbeforetoggle = e => {

@@ -9,8 +9,8 @@ body[data-density="large"] { --bar-height: 60px; }
   align-self: stretch;
   min-width: 0;
   overflow: hidden;
-  padding-inline: 2px;
-  border-left: 1px solid var(--line);
+  padding-inline: 5px 2px;
+  background: linear-gradient(var(--line), var(--line)) left / 1px 26px no-repeat;
   touch-action: none;
   user-select: none;
 }
@@ -81,6 +81,7 @@ body[data-density="large"] { --bar-height: 60px; }
 }
 .toolMenu kbd {
   margin-left: auto;
+  padding-block: 0;
   background: none;
 }
 .toolMenu p {
@@ -98,10 +99,30 @@ body[data-density="large"] { --bar-height: 60px; }
 #toolList {
   width: 340px;
 }
-#toolList [role="group"] {
-  padding-bottom: 3px;
-  margin-bottom: 3px;
+/* The commands scroll, the note and the last two lines are always in sight. */
+#toolList:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.toolScroll {
+  min-height: 0;
+  margin-bottom: 4px;
+  overflow: auto;
+  scrollbar-width: thin;
   border-bottom: 1px solid var(--line);
+}
+.toolScroll small {
+  display: block;
+  padding: 5px 6px 2px;
+  color: var(--muted);
+}
+#toolOverflow [data-tool] + .toolAction {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+#toolOverflow .toolAction {
+  padding-left: 30px;
 }
 .toolCheck {
   color: var(--accent);

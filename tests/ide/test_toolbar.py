@@ -343,14 +343,15 @@ class Toolbar(Browser):
                 self.row(page, "launch").click()
             asked = []
             page.on("request", lambda request: asked.append(request.url) if "/api/toolbar" in request.url else None)
-            held = []
-            page.route("**/api/workspace*", lambda route: held.append(route))
+            held, holding = [], True
+            page.route("**/api/workspace*", lambda route: held.append(route) if holding else route.continue_())
             page.reload(wait_until="domcontentloaded")
             expected = [item for item in DEVELOPMENT if item != "launch"]
             self.assertEqual(self.shown(page), expected)
             expect(self.tool(page, "update")).to_be_disabled()
             places = page.evaluate(OFFSETS)
-            page.unroute("**/api/workspace*")
+            self.assertTrue(held)
+            holding = False
             for route in held:
                 route.continue_()
             open_module(page, COMMON)
