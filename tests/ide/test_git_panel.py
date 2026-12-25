@@ -1,0 +1,202 @@
+"""The panel with the history of Git: graph, objects of a commit, filters and changes made outside."""
+
+from contextlib import contextmanager
+import os
+import subprocess
+import unittest
+
+from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, expect, write
+
+
+class GitPanel(Tree):
+    def setUp(self):
+        super().setUp()
+        self.day = 0
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args, **options):
+        self.day += 1
+        date = f"2026-12-{1 + self.day // 24:02}T{self.day % 24:02}:00:00Z"
+        env = dict(os.environ, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+        return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Анна \"А\" & Ко", "-c", "user.email=anna@example.org",
+                               *args], check=True, stdout=subprocess.PIPE, encoding="utf8", env=env, **options).stdout.strip()
+
+    def commit(self, message, path=None, text=""):
+        if path:
+            write(self.root, path, text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    @contextmanager
+    def panel(self, width=1500):
+        with self.session(width) as page:
+            page.wait_for_function("() => projects.nodes.length")
+            page.click("#perspective button[value=git]")
+            yield page
+
+    def subjects(self, page):
+        return page.locator("#gitCommits .gitSubject > span:last-child")
+
+    def choose(self, page, subject):
+        page.locator("#gitCommits [data-hash]").filter(has_text=subject).click()
+        expect(page.locator("#gitCommitInfo h3")).to_have_text(subject)
+
+    def item(self, page, text):
+        return page.locator("#gitComposition [data-row]").filter(has_text=text)
+
+    def history(self):
+        """Two branches with a merge."""
+        self.commit("Начало")
+        self.git("checkout", "-qb", "topic")
+        self.commit("Скидки в товарах", MANAGER, "// Скидки")
+        self.git("tag", "v1")
+        self.git("checkout", "-q", "main")
+        self.commit("Правка <b>модуля</b>", COMMON, "// Правка")
+        self.git("merge", "-q", "--no-ff", "-m", "Слияние", "topic")
+
+    def test_graph_objects_and_comparison(self):
+        self.history()
+        with self.panel() as page:
+            expect(self.subjects(page)).to_have_text(["Слияние", "Скидки в товарах", "Правка <b>модуля</b>", "Начало"])
+            first = page.locator("#gitCommits [data-hash]").first
+            expect(first.locator(".gitLabel")).to_have_text(["HEAD", "main"])
+            expect(first.locator(".gitAuthorName")).to_have_text('Анна "А" & Ко')
+            # The merge starts two lines, they come together at the first commit.
+            self.assertEqual(page.locator("#gitCommits svg").evaluate_all("list => list.map(e => e.querySelectorAll('path').length)"),
+                             [2, 4, 4, 2])
+            # The graph fills the whole row, otherwise the lines of the neighbours do not meet.
+            self.assertEqual(page.locator("#gitCommits svg").evaluate_all("list => list.map(e => e.getBoundingClientRect().height)"),
+                             [24] * 4)
+            self.choose(page, "Правка <b>модуля</b>")
+            expect(self.item(page, "ОбщегоНазначения")).to_contain_text("модуль")
+            self.item(page, "ОбщегоНазначения").click()
+            expect(page.locator("#gitPairTitle")).to_have_text("Общий модуль ОбщегоНазначения: модуль")
+            sides = page.locator("#gitPairEditor .editor")
+            expect(sides.first).to_contain_text("Служебные методы")
+            expect(sides.last).to_contain_text("Правка")
+            page.click("#gitPairClose")
+            expect(page.locator("#gitPath")).to_be_visible()
+            # Every parent of a merge shows its own changes.
+            self.choose(page, "Слияние")
+            expect(self.item(page, CATALOG)).to_have_count(1)
+            page.select_option("#gitAgainst", index=1)
+            expect(self.item(page, "ОбщегоНазначения")).to_have_count(1)
+            expect(self.item(page, CATALOG)).to_have_count(0)
+            page.click('#gitCommitInfo [data-files="1"]')
+            expect(self.item(page, COMMON)).to_have_count(1)
+            page.evaluate("navigator.clipboard.writeText = async text => { window.copied = text; }")
+            page.click('[data-copy="message"]')
+            page.wait_for_function("window.copied === 'Слияние'")
+            page.click("#gitCommitInfo .gitParent >> nth=1")
+            expect(page.locator("#gitCommitInfo h3")).to_have_text("Скидки в товарах")
+            expect(page.locator('#gitCommits [aria-selected="true"]')).to_contain_text("Скидки в товарах")
+            page.locator("#gitCommits").press("ArrowUp")
+            expect(page.locator("#gitCommitInfo h3")).to_have_text("Слияние")
+
+    def test_branches_and_filters(self):
+        self.history()
+        with self.panel() as page:
+            branches = page.locator("#gitRefList [data-ref]")
+            expect(branches).to_have_text(["Все ветки", "main" + "текущая", "topic", "v1"])
+            branches.filter(has_text="topic").click()
+            expect(self.subjects(page)).to_have_text(["Скидки в товарах", "Начало"])
+            page.click('#gitChips [data-clear="ref"]')
+            expect(self.subjects(page)).to_have_count(4)
+            page.locator("#gitSearch").press_sequentially("СКИДКИ ")
+            expect(self.subjects(page)).to_have_text(["Скидки в товарах"])
+            # The search and an outside change do not touch the text that is being typed.
+            self.git("branch", "later")
+            expect(page.locator('[data-ref="refs/heads/later"]')).to_be_visible()
+            expect(page.locator("#gitSearch")).to_have_value("СКИДКИ ")
+            expect(page.locator("#gitCommits path")).to_have_count(0)
+            page.fill("#gitAuthor", "никто")
+            expect(page.locator("#gitHistoryStatus")).to_have_text("По этому отбору ничего не найдено")
+            page.click("#gitResetFilter")
+            expect(self.subjects(page)).to_have_count(4)
+            expect(page.locator("#gitSearch")).to_have_value("")
+            expect(page.locator("#gitResetFilter")).to_be_hidden()
+            page.fill("#gitHistoryPath", "CommonModules")
+            expect(self.subjects(page)).to_have_text(["Правка <b>модуля</b>", "Начало"])
+
+    def test_history_of_an_object(self):
+        self.history()
+        self.commit("Форма", f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl", "// Форма")
+        self.commit("Документ", f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl", "// Документ")
+        with self.session() as page:
+            page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
+            self.row(page, "Справочники").locator(".arrow").click()
+            self.menu(page, CATALOG).get_by_text("Показать историю", exact=True).click()
+            expect(page.locator("#gitChips")).to_have_text("Справочник " + CATALOG)
+            expect(self.subjects(page)).to_have_text(["Скидки в товарах", "Начало"])
+            page.click("#gitChips button")
+            expect(self.subjects(page)).to_have_count(6)
+            page.click("#perspective button[value=development]")
+            # A tab shows the history of its object, the tree also that of the form alone.
+            self.form_tab(page)
+            page.locator("#tabs .tab").filter(has_text=FORM).first.click(button="right")
+            page.click('#tabMenu [data-command="history"]')
+            expect(self.subjects(page)).to_have_text(["Документ", "Форма", "Начало"])
+            page.evaluate("path => gitTools.showHistory('main', path, true)", f"Documents/{DOCUMENT}/Forms/{FORM}.xml")
+            expect(self.subjects(page)).to_have_text(["Форма", "Начало"])
+            self.choose(page, "Форма")
+            page.locator("#gitComposition .gitItem").filter(has_text=DOCUMENT).hover()
+            page.click("#gitComposition [data-locate]")
+            expect(page.locator("#tree .row.selected")).to_contain_text(DOCUMENT)
+
+    def test_changes_made_outside(self):
+        with self.panel() as page:
+            status = page.locator("#gitHistoryStatus")
+            expect(status).to_have_text("Коммитов ещё нет")
+            first = self.commit("Начало")
+            expect(self.subjects(page)).to_have_text(["Начало"])
+            self.choose(page, "Начало")
+            self.commit("Вторая")
+            expect(self.subjects(page)).to_have_text(["Вторая", "Начало"])
+            expect(page.locator("#gitCommitInfo h3")).to_have_text("Начало")
+            self.git("branch", "feature")
+            expect(page.locator('[data-ref="refs/heads/feature"]')).to_be_visible()
+            self.git("checkout", "-q", "--detach", first)
+            expect(page.locator('[data-ref="HEAD"]')).to_contain_text(first[:8])
+            expect(page.locator("#gitCommits [data-hash]").last.locator(".gitLabel")).to_have_text("HEAD")
+
+    def test_long_history_loads_while_scrolling(self):
+        stream = "".join(f"commit refs/heads/main\ncommitter A <a@b> {1700000000 + i} +0000\ndata <<END\nПравка {i}\nEND\n\n"
+                         for i in range(700))
+        self.git("fast-import", "--quiet", input=stream)
+        with self.panel() as page:
+            rows = page.locator("#gitCommits [data-hash]")
+            expect(rows.first).to_contain_text("Правка 699")
+            self.assertLess(rows.count(), 60)
+            page.wait_for_function("""() => {
+                const list = $("gitCommits");
+                list.scrollTop = list.scrollHeight;
+                return list.textContent.includes("Правка 0");
+            }""")
+            self.assertLess(rows.count(), 60)
+            expect(page.locator("#gitHistoryStatus")).to_have_text("Всего 700")
+            # The line has no break at the borders of the pages: only its two ends are half as long.
+            page.evaluate("$('gitCommits').scrollTop = 500 * 24 - 100")
+            expect(rows.filter(has_text="Правка 199")).to_have_count(1)
+            self.assertEqual(rows.evaluate_all("list => list.map(e => e.querySelectorAll('path').length)"), [2] * rows.count())
+
+    def test_no_repository(self):
+        (self.root / ".git").rename(self.folder / "git")
+        with self.panel() as page:
+            expect(page.locator("#gitHistoryStatus")).to_have_text("Проект ещё не подключён к Git")
+
+    def test_narrow_panel(self):
+        self.history()
+        with self.panel(width=900) as page:
+            self.choose(page, "Начало")
+            boxes = page.locator("#gitHistoryPanes > div").evaluate_all("list => list.map(e => e.getBoundingClientRect().toJSON())")
+            for above, below in zip(boxes, boxes[1:]):
+                self.assertLessEqual(above["bottom"], below["top"])
+                self.assertEqual(above["left"], below["left"])
+
+
+# The tests of the base class run in their own file.
+del Tree
+
+if __name__ == "__main__":
+    unittest.main()

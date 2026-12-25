@@ -123,7 +123,7 @@ window.initPanels = function initPanels(saved) {
       {bottom: 210, right: 415}, [["dbgWatchPanel"], ["dbgCollections"]],
       {dbgStack: 1410, dbgTargets: 540, dbgLocals: 1050},
     ),
-    git: preset([["gitChanges"]], [["gitHistory"]], {left: 355, bottom: 230}),
+    git: preset([["gitChanges"]], [["gitHistory"]], {left: 355, bottom: 340}),
   };
   function restoreDebug(saved) {
     if (!saved) return structuredClone(presets.debug);

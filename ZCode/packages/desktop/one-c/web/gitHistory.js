@@ -1,0 +1,537 @@
+// The history of the repository: branches, the graph of commits and the objects that a commit has changed.
+window.gitHistory = (() => {
+  const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, ITEM = 24;
+  const marks = { A: "добавлен", M: "изменён", D: "удалён", R: "переименован" };
+  const stamp = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
+  const date = (seconds) => stamp.format(seconds * 1000).replace(",", "");
+  const short = (hash) => hash.slice(0, 8);
+  const empty = () => ({ ref: "", title: "", paths: [], text: "", author: "", since: "", until: "", path: "" });
+  const fields = { text: "gitSearch", author: "gitAuthor", since: "gitSince", until: "gitUntil", path: "gitHistoryPath" };
+  const running = {};
+  let project, info, filter = empty(), wanted;
+  let commits = [], graph = [], lanes, width = 1, more = false, next = 0, loading = false, tips = [];
+  let labels = new Map(), hash = "", details, byFiles = false, narrow = false, diff;
+  let closed = new Set(), opened = new Set(), rows = [], typing;
+
+  /** A new request of the same kind replaces the previous one, and the server stops its Git. */
+  async function ask(kind, op, data = {}) {
+    running[kind]?.abort();
+    const control = running[kind] = new AbortController();
+    try {
+      const result = await projects.post({ project, op, ...data }, "git-history", control.signal);
+      control.signal.throwIfAborted();
+      return result;
+    } finally {
+      if (running[kind] === control) delete running[kind];
+    }
+  }
+  const failed = (error) => error.name !== "AbortError" && error;
+
+  /** Only the visible rows are in the document. `host` may be a part of a longer scrolled pane. */
+  function virtual(scroller, host, height, count, html) {
+    host.innerHTML = "<div><div></div></div>";
+    const [area] = host.children, [slice] = area.children;
+    let frame;
+    function draw() {
+      const size = height(), total = count();
+      area.style.height = total * size + "px";
+      const top = scroller.getBoundingClientRect().top + scroller.clientTop - area.getBoundingClientRect().top;
+      const first = Math.max(0, Math.min(total, Math.floor(top / size) - 8));
+      const last = Math.min(total, Math.ceil((top + scroller.clientHeight) / size) + 8);
+      slice.style.transform = "translateY(" + first * size + "px)";
+      let text = "";
+      for (let i = first; i < last; i++) text += html(i);
+      slice.innerHTML = text;
+    }
+    scroller.addEventListener("scroll", () => {
+      frame ??= requestAnimationFrame(() => {
+        frame = null;
+        draw();
+      });
+    });
+    return {
+      draw,
+      reveal(i) {
+        const size = height();
+        const top = area.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop + i * size;
+        if (top < 0) scroller.scrollTop += top;
+        else if (top + size > scroller.clientHeight) scroller.scrollTop += top + size - scroller.clientHeight;
+        draw();
+      },
+    };
+  }
+
+  const refName = (name) => name.replace(/^refs\/(heads|remotes|tags)\//, "");
+  const refKind = (name) => name.split("/")[1];
+  const badge = (kind, text, title) =>
+    '<span class="gitLabel ' + kind + '" title="' + esc(title + " " + text) + '">' + esc(text) + "</span>";
+  function badges(value, limit) {
+    const list = labels.get(value) || [];
+    return list.slice(0, limit).join("") + (list.length > limit ? badge("more", "+" + (list.length - limit), "Ещё меток:") : "");
+  }
+
+  function drawing(row, height) {
+    const most = narrow ? 6 : 16;
+    const x = (column) => Math.min(column, most - 1) * LANE + LANE / 2 + 1;
+    const middle = height / 2;
+    const line = ([edge, column, color], end) => {
+      const a = x(edge), b = x(column);
+      const path = a === b ? "M" + a + " " + end + "V" + middle
+        : "M" + a + " " + end + "C" + a + " " + (end + middle) / 2 + " " + b + " " + (end + middle) / 2 + " " + b + " " + middle;
+      return '<path stroke="var(--lane-' + color + ')" d="' + path + '"/>';
+    };
+    const size = Math.min(width, most) * LANE + 2;
+    return '<svg class="gitGraph" style="width:' + size + "px;height:" + height + 'px" aria-hidden="true">' +
+      row.top.map((item) => line(item, 0)).join("") + row.bottom.map((item) => line(item, height)).join("") +
+      '<circle cx="' + x(row.column) + '" cy="' + middle + '" r="4" stroke="var(--lane-' + row.color + ')" fill="' +
+      (row.head ? "var(--bg)" : "var(--lane-" + row.color + ")") + '"/></svg>';
+  }
+
+  const rowHeight = () => narrow ? 40 : 24;
+  const list = virtual($("gitCommits"), $("gitCommits"), rowHeight, () => commits.length, (i) => {
+    const c = commits[i];
+    return '<div role="option" class="gitCommitRow" id="gitCommit' + i + '" data-hash="' + c.hash + '" aria-selected="' +
+      (c.hash === hash) + '" style="height:' + rowHeight() + 'px" title="' +
+      esc([c.subject, c.author + " · " + date(c.time), c.hash].join("\n")) + '">' + drawing(graph[i], rowHeight()) +
+      '<div class="gitCommitText"><span class="gitSubject">' + badges(c.hash, narrow ? 2 : 4) +
+      "<span>" + esc(c.subject || "Без сообщения") + '</span></span><small class="gitAuthorName">' + esc(c.author) +
+      '</small><small class="gitDate">' + date(c.time) + "</small><code>" + short(c.hash) + "</code></div></div>";
+  });
+
+  function note(text, error = false) {
+    $("gitHistoryStatus").textContent = text;
+    $("gitHistoryStatus").classList.toggle("warning", error);
+  }
+
+  const flat = () => !!(filter.text || filter.author || filter.since || filter.until);
+
+  function append(page) {
+    more = page.more;
+    next = page.next;
+    commits = commits.concat(page.commits);
+    if (flat()) {
+      // Commits between the found ones are absent, lines would connect wrong commits.
+      graph = commits.map(() => ({ column: 0, color: 0, top: [], bottom: [] }));
+      width = 1;
+    } else {
+      const { rows: added, state } = gitGraph.layout(page.commits, lanes);
+      lanes = state;
+      for (const row of added)
+        for (const [edge] of [...row.top, ...row.bottom, [row.column]]) width = Math.max(width, edge + 1);
+      graph = graph.concat(added);
+    }
+    graph.forEach((row, i) => { row.head = commits[i].hash === info.head; });
+    $("gitAuthors").innerHTML = [...new Set(commits.map((c) => c.author))].slice(0, 200)
+      .map((name) => "<option>" + esc(name) + "</option>").join("");
+    list.draw();
+    const count = commits.length.toLocaleString("ru");
+    if (commits.length) note((more ? "Загружено " : "Всего ") + count + (more ? ", при прокрутке загрузятся следующие" : "") +
+      (info.shallow && !more ? ". Копия неполная: более старых коммитов на этом компьютере нет" : ""));
+    else note(filtered() ? "По этому отбору ничего не найдено" : "Коммитов ещё нет");
+  }
+
+  const query = () => ({
+    tips, text: filter.text, author: filter.author, since: filter.since, until: filter.until,
+    paths: [...filter.paths, ...(filter.path ? [filter.path.replaceAll("\\", "/").replace(/^\/|\/$/g, "")] : [])],
+  });
+
+  /** `keep` reads the same commits again after an outside change, without moving the list. */
+  async function load(keep = false) {
+    const pane = $("gitCommits"), top = pane.scrollTop;
+    const limit = keep ? Math.min(MAX, Math.max(PAGE, commits.length)) : PAGE;
+    if (!keep) note("Чтение истории…");
+    running.pages?.abort();
+    loading = true;
+    try {
+      info = await ask("list", "refs");
+      if (filter.ref && filter.ref !== "HEAD" && !info.refs.some((ref) => ref.name === filter.ref)) filter.ref = "";
+      drawRefs();
+      drawFilter();
+      const hashes = filter.ref === "HEAD" ? [info.head]
+        : filter.ref ? [info.refs.find((ref) => ref.name === filter.ref).hash]
+          : [info.head, ...info.refs.map((ref) => ref.hash)];
+      tips = [...new Set(hashes.filter(Boolean))];
+      const page = await ask("list", "log", { ...query(), limit });
+      clear();
+      append(page);
+      pane.scrollTop = keep ? top : 0;
+      loading = false;
+      void loadNext();
+    } catch (error) {
+      if (!failed(error)) return;
+      loading = false;
+      if (!keep) {
+        clear();
+        list.draw();
+      }
+      note(error.message, true);
+    }
+  }
+
+  function clear() {
+    commits = [];
+    graph = [];
+    lanes = undefined;
+    width = 1;
+    more = false;
+  }
+
+  async function loadNext() {
+    const pane = $("gitCommits");
+    if (!more || loading || running.pages || !pane.clientHeight ||
+        pane.scrollTop + pane.clientHeight < commits.length * rowHeight() - 1500) return;
+    try {
+      append(await ask("pages", "log", { ...query(), skip: next }));
+      void loadNext();
+    } catch (error) {
+      if (!failed(error)) return;
+      more = false;
+      note(error.message, true);
+    }
+  }
+
+  function drawRefs() {
+    const current = "refs/heads/" + info.branch;
+    labels = new Map();
+    const label = (value, html) => labels.set(value, [...(labels.get(value) || []), html]);
+    if (info.head) label(info.head, badge("head", "HEAD", "Рабочая копия"));
+    const order = (ref) => ref.name === current ? 0 : { heads: 1, remotes: 2, tags: 3 }[refKind(ref.name)];
+    const names = { heads: "Ветка", remotes: "Удалённая ветка", tags: "Метка" };
+    for (const ref of [...info.refs].sort((a, b) => order(a) - order(b)))
+      label(ref.hash, badge(refKind(ref.name) + (ref.name === current ? " current" : ""), refName(ref.name), names[refKind(ref.name)]));
+    const term = $("gitRefSearch").value.trim().toLowerCase();
+    const button = (name, text, extra = "") => '<button data-ref="' + esc(name) + '" aria-pressed="' + (filter.ref === name) +
+      '" title="' + esc(text) + '"><span>' + esc(text) + "</span>" + extra + "</button>";
+    let html = button("", "Все ветки");
+    if (info.head && !info.branch) html += button("HEAD", "HEAD вне ветки · " + short(info.head));
+    for (const [kind, title] of [["heads", "Локальные"], ["remotes", "Удалённые"], ["tags", "Метки"]]) {
+      const all = info.refs.filter((ref) => refKind(ref.name) === kind);
+      const found = all.filter((ref) => refName(ref.name).toLowerCase().includes(term));
+      if (!found.length) continue;
+      const pane = $("gitRefList").querySelector('[data-kind="' + kind + '"]');
+      const open = term || (pane ? pane.open : kind !== "tags" || all.length <= 10);
+      html += '<details data-kind="' + kind + '"' + (open ? " open" : "") + "><summary>" + title + " <small>" + found.length +
+        "</small></summary>" + found.slice(0, REFS).map((ref) => button(ref.name, refName(ref.name), ref.name !== current ? "" :
+          '<small class="gitCurrent" title="' + esc(!info.upstream ? "Текущая ветка" : "Текущая ветка. К отправке: " + info.ahead +
+            ", к получению: " + info.behind + " (" + refName(info.upstream) + ")") + '">' +
+          (info.upstream ? "↑" + info.ahead + " ↓" + info.behind : "текущая") + "</small>")).join("") +
+        (found.length > REFS ? "<p>Ещё " + (found.length - REFS) + ". Уточните поиск.</p>" : "") + "</details>";
+    }
+    $("gitRefList").innerHTML = html;
+  }
+
+  const filtered = () => !!(flat() || filter.ref || filter.title || filter.path);
+
+  /** Only a new filter changes the fields: the user may be typing in one of them. */
+  function replaceFilter(values) {
+    filter = { ...empty(), ...values };
+    for (const [key, id] of Object.entries(fields)) $(id).value = filter[key];
+    clearTimeout(typing);
+    drawFilter();
+  }
+
+  function drawFilter() {
+    const chip = (key, text) => '<button data-clear="' + key + '" title="Убрать отбор"><span>' + esc(text) + "</span>" + icon("x") + "</button>";
+    $("gitChips").innerHTML = (filter.title ? chip("title", filter.title) : "") +
+      (filter.ref ? chip("ref", "Ветка: " + refName(filter.ref)) : "");
+    $("gitResetFilter").hidden = !filtered();
+  }
+
+  function change(values) {
+    Object.assign(filter, values);
+    drawFilter();
+    if (info) drawRefs();
+    void load();
+  }
+
+  function choose(value) {
+    hash = value;
+    const index = commits.findIndex((c) => c.hash === value);
+    if (index < 0) list.draw();
+    else {
+      list.reveal(index);
+      $("gitCommits").setAttribute("aria-activedescendant", "gitCommit" + index);
+    }
+    void readCommit();
+  }
+
+  async function readCommit(parent = "") {
+    const value = hash;
+    running.details?.abort();
+    // Holding an arrow key passes many commits. Only the one where it stops is read.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    if (hash !== value) return;
+    try {
+      details = await ask("details", "commit", { hash: value, parent });
+      closed = new Set();
+      opened = new Set();
+      drawCommit();
+      $("gitDetails").scrollTop = 0;
+      composition.draw();
+    } catch (error) {
+      if (!failed(error)) return;
+      forget();
+      $("gitCommitInfo").textContent = error.message;
+    }
+  }
+
+  function forget() {
+    running.details?.abort();
+    details = null;
+    rows = [];
+    $("gitCommitInfo").innerHTML = '<p class="gitDetailsHint">Выберите коммит, чтобы увидеть изменённые объекты</p>';
+    composition.draw();
+  }
+
+  function drawCommit() {
+    const d = details, [subject, ...rest] = d.message.split("\n");
+    const person = (name, email, time) => esc(name) + " &lt;" + esc(email) + "&gt; · " + date(time);
+    const text = rest.join("\n").trim();
+    const parent = (p) => '<button class="gitParent" data-commit="' + p.hash + '" title="Перейти к родителю"><code>' + short(p.hash) +
+      "</code> " + esc(p.subject) + "</button>";
+    const action = (data, title, glyph) => "<button " + data + ' title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
+    $("gitCommitInfo").innerHTML = "<h3>" + esc(subject || "Без сообщения") + "</h3>" + (text ? "<pre>" + esc(text) + "</pre>" : "") +
+      '<dl><dt>Хеш</dt><dd><code class="gitHash">' + d.hash + "</code></dd><dt>Автор</dt><dd>" + person(d.author, d.email, d.time) + "</dd>" +
+      (d.committer !== d.author || d.committed !== d.time
+        ? "<dt>Записал</dt><dd>" + person(d.committer, d.committerEmail, d.committed) + "</dd>" : "") +
+      (d.parents.length ? "<dt>" + (d.parents.length > 1 ? "Родители" : "Родитель") + "</dt><dd>" + d.parents.map(parent).join("") + "</dd>" : "") +
+      "</dl>" +
+      (d.parents.length > 1 ? '<label class="gitAgainst">Сравнить с родителем <select id="gitAgainst">' + d.parents.map((p) =>
+        '<option value="' + p.hash + '"' + (p.hash === d.parent ? " selected" : "") + ">" + esc(short(p.hash) + " " + p.subject) + "</option>").join("") +
+        "</select></label>" : "") +
+      '<div class="gitRow gitViews">' + (d.cut ? "" : '<button data-files="" aria-pressed="' + !byFiles +
+        '">Объекты</button><button data-files="1" aria-pressed="' + byFiles + '">Файлы</button><small>' +
+        (d.total > d.files.length ? "Показаны первые " + d.files.length.toLocaleString("ru") + " файлов из " : "Файлов: ") +
+        d.total.toLocaleString("ru") + "</small>") + '<span class="fill"></span>' + action("data-copy=hash", "Копировать хеш", "hash") +
+      action("data-copy=message", "Копировать сообщение", "copy") + action("data-patch", "Весь патч", "file-diff") + "</div>" +
+      (d.cut ? "<p>Копия репозитория неполная: предыдущего коммита на этом компьютере нет, поэтому изменения неизвестны.</p>"
+        : d.total ? "" : "<p>Изменений файлов нет</p>");
+    layout();
+  }
+
+  /** The rows of the composition: kinds, their objects and the files of the opened ones. */
+  function layout() {
+    rows = [];
+    if (!details) return;
+    const file = (index, label, depth) => rows.push({ index, label, depth, status: details.files[index].status });
+    if (byFiles) return details.files.forEach((item, index) => file(index, item.path, 0));
+    const groups = Map.groupBy(details.objects, (item) => item.group);
+    const add = (label, count, draw, kind) => {
+      rows.push({ group: label, label, count, kind, depth: 0, open: !closed.has(label) });
+      if (!closed.has(label)) draw();
+    };
+    for (const [label, items] of groups)
+      add(label, items.length, () => {
+        for (const item of items) {
+          const open = opened.has(item.path);
+          rows.push({ item, label: item.name, depth: 1, status: item.status, open });
+          if (open) for (const { index, label } of item.files) file(index, label, 2);
+        }
+      }, items[0].kind);
+    for (const [label, indexes] of [["Прочие файлы проекта", details.other], ["Вне проекта 1С", details.outside]])
+      if (indexes.length) add(label, indexes.length, () => indexes.forEach((index) => file(index, details.files[index].path, 1)));
+  }
+
+  const composition = virtual($("gitDetails"), $("gitComposition"), () => ITEM, () => rows.length, (i) => {
+    const row = rows[i], { item } = row;
+    const was = item ? item.was : details.files[row.index]?.old;
+    const twisty = row.group || item?.files.length > 1 ? icon(row.open ? "chevron-down" : "chevron-right") : "";
+    const button = (name, title, glyph) => "<button data-" + name + '="' + i + '" title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
+    return '<div class="gitItem" style="--depth:' + row.depth + '"><button data-row="' + i + '"' +
+      (twisty ? ' aria-expanded="' + row.open + '"' : "") + ' title="' + esc([item ? item.title + " " + row.label : row.label,
+        row.status && marks[row.status], was && "было: " + was, item?.parts.join(", ")].filter(Boolean).join("\n")) + '">' +
+      '<span class="gitTwisty">' + twisty + "</span>" +
+      (row.status ? '<b class="gitMark ' + row.status + '" aria-label="' + marks[row.status] + '">' + row.status + "</b>" : "") +
+      (row.group && row.kind && row.kind !== "External" ? icon({ kind: row.kind }) : "") + "<span>" + esc(row.label) + "</span>" +
+      "<small>" + (row.group ? row.count : esc([was && "← " + was, item?.parts.join(", ")].filter(Boolean).join(" · "))) + "</small></button>" +
+      (item ? button("history", "Показать историю", "history") : "") +
+      (item?.exists ? button("locate", "Показать в навигаторе", "locate-fixed") : "") + "</div>";
+  });
+
+  function toggle(set, key, i) {
+    if (!set.delete(key)) set.add(key);
+    layout();
+    composition.draw();
+    $("gitComposition").querySelector('[data-row="' + i + '"]')?.focus({ preventScroll: true });
+  }
+
+  function closePair() {
+    running.pair?.abort();
+    $("gitPair").hidden = true;
+  }
+
+  async function compare(index, title) {
+    const file = details.files[index], { hash: value, parent } = details;
+    gitTools.showComparison();
+    $("gitPair").hidden = false;
+    $("gitPairTitle").textContent = title;
+    $("gitPairTitle").title = file.path;
+    $("gitPairSides").textContent = (parent ? "родитель " + short(parent) : "пусто") + " → " + short(value);
+    $("gitPairMessage").textContent = "Чтение различий…";
+    $("gitPairEditor").hidden = true;
+    try {
+      const [pair] = await Promise.all([ask("pair", "pair", {
+        hash: value, parent, path: file.status === "D" ? "" : file.path, old: file.status === "A" ? "" : file.old || file.path,
+      }), window.editorReady]);
+      $("gitPairMessage").textContent = pair.left === pair.right ? "Содержимое файла не изменилось" : "";
+      $("gitPairEditor").hidden = false;
+      diff ??= window.createReadOnlyDiff($("gitPairEditor"));
+      const before = diff.getModel();
+      const language = file.path.endsWith(".bsl") ? "bsl" : file.path.endsWith(".xml") ? "xml" : "plaintext";
+      diff.setModel({
+        original: monaco.editor.createModel(pair.left, language), modified: monaco.editor.createModel(pair.right, language),
+      });
+      before?.original.dispose();
+      before?.modified.dispose();
+    } catch (error) {
+      if (failed(error)) $("gitPairMessage").textContent = error.message;
+    }
+  }
+
+  function press(i) {
+    const row = rows[i], { item } = row;
+    if (row.group) toggle(closed, row.group, i);
+    else if (item?.files.length > 1) toggle(opened, item.path, i);
+    else if (item) void compare(item.files[0].index, item.title + " " + item.name + ": " + item.files[0].label);
+    else {
+      const owner = details.objects.find((o) => o.files.some((f) => f.index === row.index));
+      const label = owner?.files.find((f) => f.index === row.index).label;
+      void compare(row.index, owner ? owner.title + " " + owner.name + ": " + label : row.label);
+    }
+  }
+
+  async function showInNavigator(item) {
+    const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
+    const node = await resolveFileNode(prefix + item.path).catch(() => null);
+    if (node) locate(node);
+    else status("Объекта нет в навигаторе", true);
+  }
+
+  function copy(text) {
+    navigator.clipboard.writeText(text).then(() => status("Скопировано"), () => status("Не удалось скопировать", true));
+  }
+
+  async function open(id) {
+    const node = projects.nodes.find((n) => n.workspaceId === id);
+    const same = project === id && commits.length > 0;
+    if (project !== id) {
+      for (const control of Object.values(running)) control.abort();
+      project = id;
+      replaceFilter();
+      info = null;
+      hash = "";
+      loading = false;
+      $("gitRefList").replaceChildren();
+      clear();
+      list.draw();
+      forget();
+      closePair();
+    }
+    const target = wanted?.id === id ? wanted : null;
+    wanted = null;
+    if (!node) return note("Откройте проект 1С");
+    if (!node.project.gitRoot) return note("Проект ещё не подключён к Git");
+    if (target?.path) {
+      note("Чтение истории…");
+      try {
+        const { title, paths } = await ask("list", "object", { path: target.path, exact: target.exact });
+        replaceFilter({ title: paths.length ? title : "", paths });
+      } catch (error) {
+        if (failed(error)) note(error.message, true);
+        return;
+      }
+    }
+    if (target?.hash) choose(target.hash);
+    await load(same && !target?.path);
+    if (target?.hash && hash === target.hash) choose(hash);
+  }
+
+  $("gitCommits").addEventListener("scroll", () => void loadNext());
+  $("gitCommits").onclick = (e) => {
+    const value = e.target.closest("[data-hash]")?.dataset.hash;
+    if (value) choose(value);
+  };
+  $("gitCommits").onkeydown = (e) => {
+    const page = Math.max(1, Math.floor($("gitCommits").clientHeight / rowHeight()) - 1);
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -Infinity, End: Infinity }[e.key];
+    if (!step || !commits.length || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    const index = commits.findIndex((c) => c.hash === hash);
+    choose(commits[index < 0 ? 0 : Math.max(0, Math.min(commits.length - 1, index + step))].hash);
+  };
+  $("gitRefList").onclick = (e) => {
+    const button = e.target.closest("[data-ref]");
+    if (button) change({ ref: button.dataset.ref });
+  };
+  $("gitRefSearch").oninput = () => info && drawRefs();
+  $("gitChips").onclick = (e) => {
+    const key = e.target.closest("[data-clear]")?.dataset.clear;
+    if (key) change(key === "title" ? { title: "", paths: [] } : { ref: "" });
+  };
+  $("gitResetFilter").onclick = () => {
+    replaceFilter();
+    change();
+  };
+  for (const [key, id] of Object.entries(fields)) {
+    const apply = () => {
+      clearTimeout(typing);
+      if (filter[key] !== $(id).value.trim()) change({ [key]: $(id).value.trim() });
+    };
+    $(id).onchange = apply;
+    // The fields of the dates report every complete date themselves.
+    if (!["since", "until"].includes(key)) $(id).oninput = () => {
+      clearTimeout(typing);
+      typing = setTimeout(apply, 400);
+    };
+  }
+  $("gitCommitInfo").onclick = (e) => {
+    const { dataset } = e.target.closest("button") || {};
+    if (!dataset) return;
+    if (dataset.commit) choose(dataset.commit);
+    else if (dataset.copy) copy(details[dataset.copy]);
+    else if (dataset.patch !== undefined) gitTools.showPatch(details.hash);
+    else if (dataset.files !== undefined) {
+      byFiles = !!dataset.files;
+      drawCommit();
+      composition.draw();
+    }
+  };
+  $("gitCommitInfo").onchange = (e) => {
+    if (e.target.id === "gitAgainst") void readCommit(e.target.value);
+  };
+  $("gitComposition").onclick = (e) => {
+    const { dataset } = e.target.closest("button") || {};
+    if (!dataset) return;
+    if (dataset.row) press(+dataset.row);
+    else if (dataset.locate) void showInNavigator(rows[dataset.locate].item);
+    else gitTools.showHistory(project, rows[dataset.history].item.path);
+  };
+  $("gitPairClose").onclick = closePair;
+  $("gitBranchesToggle").onclick = () => {
+    const hidden = $("gitBranches").hidden = !$("gitBranches").hidden;
+    $("gitBranchesToggle").setAttribute("aria-pressed", String(!hidden));
+  };
+  new ResizeObserver(() => {
+    const panes = $("gitHistoryPanes");
+    if (!panes.clientWidth) return;
+    narrow = panes.clientWidth < 900;
+    panes.classList.toggle("narrow", narrow);
+    list.draw();
+    composition.draw();
+    void loadNext();
+  }).observe($("gitHistoryPanes"));
+  forget();
+
+  return {
+    open, closePair,
+    /** The next opening of the project shows the history of an object ({id, path, exact}) or a commit ({id, hash}). */
+    request: (target) => { wanted = target; },
+    /** The project whose references the watcher of the sources has to look at. */
+    watched: () => info && $("gitHistoryPanes").clientWidth ? project : "",
+    follow(value) {
+      if (value === undefined || !info || loading || info.stamp === value) return;
+      info.stamp = value;
+      void load(true);
+    },
+  };
+})();
