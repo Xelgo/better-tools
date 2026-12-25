@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -193,6 +193,7 @@ async function main() {
   else if (win) run("tar", ["-xf", join(packages, zip)], { cwd: starterFolder });
   else run("unzip", ["-q", join(packages, zip), "-d", starterFolder]);
   signature(starter);
+  assert.deepEqual(readdirSync(starterFolder, { recursive: true }).filter((name) => /\.pyw?$/.test(name)), []);
 
   // Without an IDE the starter opens "Версии" by itself. The line about Python comes a little later.
   const area = join(base, "Область");
@@ -206,6 +207,12 @@ async function main() {
   const { version, digest } = manage("catalog", packages).find((item) => item.kind === "ide");
   const exe = manage("install", packages, "ide", version, digest).ide[version];
   signature(exe);
+  const fresh = join(base, "Новая область");
+  const settings = manage("create", fresh, "--hash-threads", "4");
+  assert.equal(manage("config", fresh).mcpServers["better-tools"].command, "node");
+  assert.deepEqual(manage("settings", fresh, "--disable"), { ...settings, enabled: false });
+  assert.equal(manage("analyzer", fresh).state, "missing");
+  assert.equal(manage("proxy").mode, "system");
   console.log(`Installed IDE ${version}. It will work with ${run(python, ["--version"]).trim()} (${python})`);
 
   const native = join(dirname(exe), mac ? "../Resources/app" : "resources/app", `one-c/native/bt_reader.${win ? "pyd" : "so"}`);

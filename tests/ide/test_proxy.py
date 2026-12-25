@@ -612,7 +612,7 @@ class NativeProxies(Proxies):
     """The same settings and proxies for the native starter."""
     side = "rust"
     # These tests are about the code in Python.
-    test_analyzer_through_proxy = test_system_address = test_errors_have_a_text = test_curl_without_ntlm = None
+    test_system_address = test_errors_have_a_text = test_curl_without_ntlm = None
     test_older_secret_in_the_ide = None
 
     @classmethod
@@ -674,11 +674,11 @@ class NativeProxies(Proxies):
         with self.assertRaisesRegex(StarterError, "HTTP 500"):
             self.check(self.form(self.proxy()))
 
-    def watch(self, digest, cancel=lambda event: False):
-        """Installs the IDE like the window: its events, the exit code, the errors and the seconds after the cancel.
+    def watch(self, *args, cancel=lambda event: False):
+        """Runs an installation like the window: its events, the exit code, the errors and the seconds after the cancel.
         In Windows the output ends only when its curl has stopped too."""
         process = self.enterContext(subprocess.Popen(
-            [*contract.SIDES["rust"], "install", "", "ide", "1.2.3", digest, "--stdin", "--progress"],
+            [*contract.SIDES["rust"], *args, "--stdin", "--progress"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf8"))
         process.stdin.write(json.dumps(dict(session=PASSWORD)) + "\n")
         process.stdin.flush()
@@ -711,7 +711,7 @@ class NativeProxies(Proxies):
             for headers, total in (({"X-Slow": 1}, len(data)), ({"X-Slow": 1, "X-No-Length": 1}, 0)):
                 GitHub.answers["/file"] = (200, headers, data)
                 begin = time.monotonic()
-                events, code, error, _ = self.watch(digest)
+                events, code, error, _ = self.watch("install", "", "ide", "1.2.3", digest)
                 self.assertEqual((code, error), (0, ""), (kind, headers))
                 self.assertLess(len(events), (time.monotonic() - begin) * 4 + 9)
                 steps = list(dict.fromkeys(event["step"] for event in events))
@@ -736,13 +736,85 @@ class NativeProxies(Proxies):
                     ("/file", (200, {"X-Stuck": 1}, data * 9), lambda event: "Скачиваем" in event["step"])):
                 GitHub.answers.update({list_url: releases, "/file": (200, {}, data), path: answer})
                 before = self.files()
-                events, code, error, seconds = self.watch(digest, ready)
+                events, code, error, seconds = self.watch("install", "", "ide", "1.2.3", digest, cancel=ready)
                 self.assertEqual((code, error.strip()), (1, "Установка отменена."), (kind, path, events))
                 self.assertLess(seconds, 5)
                 self.assertEqual(self.files(), before)
             GitHub.answers["/file"] = (200, {}, data)
             self.assertIn("1.2.3", self.install(digest)["ide"])
             self.starter("remove", "1.2.3")
+
+    def analyzer(self, data):
+        """The release has this file. Python and the starter get it from the same address."""
+        asset = bsl_install.Asset(bsl_install.current_target(), len(data), sha256(data).hexdigest())
+        table = dict(version=bsl_install.VERSION, assets={asset.target: dict(size=asset.size, sha256=asset.sha256)})
+        self.enterContext(patch.object(bsl_install, "current_asset", return_value=asset))
+        self.enterContext(patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER="", BT_TEST_ANALYZER=json.dumps(table)))
+        path = "/" + (bsl_install.RELEASE + asset.name).split("/", 3)[3]
+        GitHub.answers[path] = (200, {}, data)
+        return path, bsl_install.AnalyzerInstall(runtime(self.root))
+
+    def test_analyzer_through_proxy(self):
+        data = b"analyzer" * 9000
+        path, installer = self.analyzer(data)
+        for kind in self.progress_ways():
+            # With curl the profile is on another disk than the workspace.
+            place = contract.other_disk(self.root) if kind == "socks5" else self.root
+            area = Path(self.enterContext(TemporaryDirectory(dir=place))).resolve()
+            if os.name == "nt":
+                contract.share(area)
+            # A killed starter has left it.
+            dead = runtime(area) / "tmp/bsl-install-dead"
+            dead.mkdir(parents=True)
+            (dead / "starter.lock").touch()
+            install = "analyzer", str(area), "--install"
+            for answer, message in (((200, {}, data[:-1] + b"?"), "SHA-256 файла"), ((200, {}, data + b"?"), "Размер файла"),
+                                    ((200, {}, data[:-1]), "Размер файла"), ((200, {"X-Broken": 1}, data), "GitHub недоступен"),
+                                    ((404, {}, b""), "HTTP 404"), ((200, {"X-Stuck": 1}, data), "^Установка отменена"),
+                                    ((200, {"X-Silent": 1}, data), "^Установка отменена")):
+                GitHub.answers[path] = answer
+                stage = "Скачивание" if "X-Stuck" in answer[1] else "Соединение" if "X-Silent" in answer[1] else None
+                events, code, error, seconds = self.watch(*install, cancel=lambda event: stage and stage in event["step"])
+                with self.subTest(kind=kind, message=message):
+                    self.assertEqual(code, 1, events)
+                    self.assertRegex(error, message)
+                    self.assertLess(seconds or 0, 5)
+                    self.assertFalse(installer.path.exists())
+                    self.assertEqual(sorted(p.name for p in area.rglob("*")), [".gitignore", ".metadata", "BetterTools", "tmp"])
+            GitHub.answers[path] = (200, {}, data)
+            events, code, error, _ = self.watch(*install)
+            self.assertEqual((code, error), (0, ""))
+            self.assertEqual(list(dict.fromkeys(event["step"] for event in events)), [
+                "Соединение с GitHub", "Скачивание с GitHub", "Проверка SHA-256", "Установка для всех рабочих областей"])
+            self.assertIn(dict(step="Скачивание с GitHub", done=len(data), total=len(data)), events)
+            self.assertFalse(events[-1]["cancel"])
+            self.assertEqual(list((area / ".metadata/BetterTools/tmp").iterdir()), [])
+            self.assertEqual([p.name for p in installer.path.parent.iterdir()], [installer.path.name])
+            self.assertTrue(os.access(installer.path, os.X_OK))
+            self.assertFalse(os.name == "nt" and contract.shared(installer.path))
+            # The IDE takes this file, and nobody downloads it again.
+            GitHub.requests.clear()
+            self.assertTrue(installer.installed())
+            installer.install()
+            self.assertEqual(self.starter(*install)["state"], "installed")
+            self.assertEqual(GitHub.requests, [])
+            installer.path.unlink()
+
+    def test_analyzer_in_the_ide_at_the_same_time(self):
+        data = b"analyzer" * 200
+        path, installer = self.analyzer(data)
+        GitHub.answers[path] = (200, {"X-Slow": 1}, data)
+        self.save(self.form(self.proxy()))
+        refused = []
+
+        def other(event):
+            if "Скачивание" in event["step"] and not refused:
+                with self.assertRaisesRegex(ValueError, "уже выполняется"):
+                    installer.install()
+                refused.append(event)
+        _, code, error, _ = self.watch("analyzer", str(self.root), "--install", cancel=other)
+        self.assertEqual((code, error, len(refused)), (0, "", 1))
+        self.assertTrue(installer.installed())
 
     def test_failure_keeps_the_installed_version(self):
         _, digest = self.publish()
@@ -960,11 +1032,8 @@ class NativeProxies(Proxies):
             for variables in (dict(ALL_PROXY="http://127.0.0.1:1", NO_PROXY="*"), {}):
                 with self.subTest(variables), patch.dict(os.environ, variables), self.assertRaisesRegex(StarterError, "Проверьте сеть"):
                     self.check({"mode": "system"})
-        if os.name == "nt":
-            return
-        self.assertEqual(self.log.read_text().splitlines()[:3], ["--disable", "--config", "-"])
-        with patch.dict(os.environ, PATH=str(self.root), ONEC_PYTHON=str(self.root / "missing")), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):
-            self.starter("catalog", "")
+        if os.name != "nt":
+            self.assertEqual(self.log.read_text().splitlines()[:3], ["--disable", "--config", "-"])
 
     def test_exceptions_for_redirects(self):
         digest = self.publish()[1]
@@ -980,25 +1049,27 @@ class NativeProxies(Proxies):
                 self.starter("remove", "1.2.3")
 
     @unittest.skipIf(os.name == "nt", "Windows needs curl only for SOCKS")
-    def test_python_replaces_curl(self):
-        # The starter takes its scripts from its own package.
-        mac = sys.platform == "darwin"
-        exe = self.root / ("App/MacOS/starter" if mac else "App/starter")
-        scripts = self.root / ("App/Resources/app" if mac else "App/resources/app")
+    def test_without_curl(self):
+        data, digest = self.publish()
+        form = self.form(self.proxy())
+        folder = self.root / "Пакеты"
+        folder.mkdir()
+        file = folder / f"better-tools-ide-1.2.3-{packages.TARGET}.zip"
+        file.write_bytes(data)
+        file.with_suffix(".zip.sha256").write_text(digest, "ascii")
+        # A package and Python are here, but the starter must not look for their help.
+        exe = self.root / "App/MacOS/starter"
         exe.parent.mkdir(parents=True)
         shutil.copy2(contract.EXE, exe)
-        scripts.parent.mkdir()
-        scripts.symlink_to(BASE)
-        server, digest = self.proxy(), self.publish()[1]
+        for app in ("MacOS/resources/app", "Resources/app"):
+            (self.root / "App" / app).mkdir(parents=True, exist_ok=True)
         with patch.dict(contract.SIDES, rust=[str(exe), "--cli"]), patch.dict(
-                os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, SSL_CERT_FILE=str(self.certificate),
-                https_proxy="http://127.0.0.1:%d" % server.server_address[1]):
-            self.assertEqual(self.starter("catalog", "")[0]["version"], "1.2.3")
-            self.assertIn("1.2.3", self.install(digest)["ide"])
-            self.check({"mode": "system"})
-            self.assertIn(("github.com:443", ""), server.seen)
-            with self.assertRaisesRegex(StarterError, "нужна программа curl"):
-                self.check(self.form(server))
+                os.environ, PATH=str(self.root), ONEC_PYTHON=sys.executable, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=""):
+            for args in (["catalog", ""], ["install", "", "ide", "1.2.3", digest], ["proxyTest"],
+                         ["analyzer", str(self.root), "--install"]):
+                with self.subTest(args[0]), self.assertRaisesRegex(StarterError, "Не найдена программа curl"):
+                    self.starter(*args, **form)
+            self.assertIn("1.2.3", self.starter("install", str(folder), "ide", "1.2.3", digest)["ide"])
 
     def test_password_of_python(self):
         form = self.form(3128, "http", LOGIN, PASSWORD)

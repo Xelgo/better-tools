@@ -310,8 +310,6 @@ async function installPython() {
   }
   if (ready) pythonSetup.close();
   if (ready && pythonArea) return void command("launch", { path: pythonArea });
-  // Its check has failed without Python.
-  if (ready) analyzer = undefined;
   readAnalyzer();
 }
 

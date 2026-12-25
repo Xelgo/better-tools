@@ -115,6 +115,12 @@ fn text(root: HKEY, key: &str, name: &str) -> Option<String> {
     found.then(|| String::from_utf16_lossy(&data[..size]))
 }
 
+/// Of the computer. Windows on ARM tells a program for x64 that the processor is x64 too.
+pub fn processor() -> Option<String> {
+    let key = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+    text(HKEY_LOCAL_MACHINE, key, "PROCESSOR_ARCHITECTURE")
+}
+
 /// Windows Installer refuses programs for one user. Without a policy only Windows Server does it.
 fn refuses(policy: Option<u32>, server: bool, administrator: bool) -> bool {
     match policy {

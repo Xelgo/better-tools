@@ -9,7 +9,7 @@ use std::io::Read;
 
 const RELEASES: &str = "https://api.github.com/repos/Xelgo/better-tools/releases";
 
-fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Reply> {
+pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Reply> {
     let reply = curl::open(url, accept, timeout, route)?;
     ensure!(
         !reply.limited,
