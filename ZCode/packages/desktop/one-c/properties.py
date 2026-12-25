@@ -510,6 +510,21 @@ def _saved_fields(field):
     return "\n".join(x.text for x in field)
 
 
+def _picture_ref(field):
+    # Только ссылка. Встроенные файлы и незнакомую разметку нельзя терять при очистке.
+    if field.attrib or (field.text or "").strip() or any(len(x) or (x.tail or "").strip() for x in field):
+        return None
+    if not len(field):
+        return ""
+    if [x.tag for x in field] not in (["Ref"], ["Ref", "LoadTransparent"],
+                                      ["Ref", "LoadTransparent", "TransparentPixel"]):
+        return None
+    if any(x.attrib for x in field[:2]) or (len(field) == 3 and (
+            set(field[2].attrib) != {"x", "y"} or (field[2].text or "").strip())):
+        return None
+    return field.findtext("Ref", "")
+
+
 def _project(raw, changes=()):
     # Element indices are shared with Expat's start/end events during patching.
     if b"<!DOCTYPE" in raw or b"\x00" in raw:
@@ -528,11 +543,12 @@ def _project(raw, changes=()):
 
     value_tables = set()
     marked = set()
-    if form and (b"<!" in raw or raw.count(b"<?") > 1):
-        # ElementTree отбрасывает комментарии и инструкции, поэтому они ищутся в исходном тексте списка.
-        saved_lists = {ids[x] for x in root.iterfind(".//Attribute/Save")}
-        marked = {ref for ref, (start, end) in _spans(raw, saved_lists, whole=True).items()
-                  if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
+    if b"<!" in raw or b"<?" in raw.removeprefix(b"\xef\xbb\xbf").removeprefix(b"<?xml"):
+        # ElementTree отбрасывает комментарии и инструкции. Проверяем исходную разметку.
+        containers = {ids[x] for x in root.iterfind(".//Attribute/Save" if form else ".//Properties/Picture")}
+        if containers:
+            marked = {ref for ref, (start, end) in _spans(raw, containers, whole=True).items()
+                      if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
 
     def visit(el, parent, group, order_group=None):
         prop_root = el.find("Properties")
@@ -547,6 +563,7 @@ def _project(raw, changes=()):
         root_fields = configuration.fields(el, version) if el.tag == "Configuration" and parent is None else {}
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
+        picture = metadata_settings and el.tag in ("Subsystem", "CommonCommand", "Command") and prop_root is not el
         object_settings = parent is None and el.tag in ("Document", "Catalog")
         caption = _STANDARD_NAMES.get(name, name) if standard else name
         nodes.append(dict(id=node_id, parent=parent, kind=el.tag, name=caption, group=group, props=fields))
@@ -623,7 +640,7 @@ def _project(raw, changes=()):
             if kind == "number" and mapping and mapping.limit:
                 field["max"] = mapping.limit
             fields.append(field)
-            if ident in changes and kind in {"text", "multiline", "bool", "number", "choice"}:
+            if ident in changes and kind in {"text", "multiline", "bool", "number", "choice", "picture"}:
                 editable[ident] = (ids[element], kind, value, insert_locale)
                 if mapping and mapping.default is not None and (element is el or reset is not None):
                     sparse[ident] = (key, mapping, schema, el, reset)
@@ -707,6 +724,11 @@ def _project(raw, changes=()):
                     add(field, key, selection.initial, "choice", mapping=selection)
                     fields[-1]["items"] = [dict(name=x.text, target=_target(x.text)) for x in field]
                     editable[ids[field]] = (ids[field], "Field", selection.initial, key)
+                    continue
+            if picture and key == "Picture" and ids[field] not in marked:
+                ref = _picture_ref(field)
+                if ref is not None:
+                    add(field, key, ref, "picture")
                     continue
             if key == "Save" and el.tag == "Attribute" and mapping and ids[field] not in marked:
                 saved = _saved_fields(field)
@@ -822,6 +844,15 @@ def _project(raw, changes=()):
                 insert_locale=insert_locale,
                 target=_target(value) if kind == "readonly" else None, mapping=mapping,
                 reset=ids[field] if not field.attrib or field.attrib == {"formatted": "false"} else None)
+
+        if picture and prop_root.find("Picture") is None:
+            # В заимствованной подсистеме остаётся только Content. До выбора XML не меняется.
+            add(prop_root, "Picture", "", "picture", suffix="@Picture")
+            fields[-1]["implicit"] = True
+            if fields[-1]["id"] in changes:
+                order = ("ObjectBelonging", "Name", "Synonym", "Comment", "ExtendedConfigurationObject",
+                         *initial_fields(el.tag, name, None))
+                sparse[fields[-1]["id"]] = ("Picture", Field(), order, prop_root, None)
 
         block = configuration.BLOCK_MODE
         if (block in root_fields and root_fields[block][2].kind == "choice" and prop_root.find(block) is None
@@ -1070,6 +1101,23 @@ def _apply_values(raw, editable, changes, sparse):
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
+        if kind == "picture":
+            if not value:
+                collections[path] = b"<Picture/>"
+                continue
+            if not re.fullmatch(r"(?:CommonPicture|StdPicture)\.[^\W\d]\w{0,79}", value):
+                raise ValueError("Выберите общую или стандартную картинку")
+            owner = path + ".0" if key in sparse else path
+            ns = "" if b"xmlns:xr=" in raw else ' xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"'
+            # Конфигуратор 8.5.1 при выборе картинки пишет true.
+            content = _children_xml(raw, owner, [f"<xr:Ref>{value}</xr:Ref>",
+                                                 "<xr:LoadTransparent>true</xr:LoadTransparent>"])
+            fragment = f"<Picture{ns}>{content}</Picture>".encode()
+            if key in sparse:
+                added.setdefault(path, (schema, element, {}))[2][tag] = fragment
+            else:
+                collections[path] = fragment
+            continue
         if kind in web_service.TYPES:
             _spans(raw, {path})
             collections[path] = web_service.encode_type(kind, value)
@@ -1232,6 +1280,38 @@ def _apply_order(raw, nodes, orders):
     return bytes(result)
 
 
+# Properties that name another element of the form.
+_ITEM_REFERENCES = {"AdditionSource", "AssociatedTableElementId", "UserSettingsGroup", "CustomSettingsFolder", "GroupList"}
+
+
+def _release_items(raw, names):
+    """1C does not load a form with commands or data of a missing element, so the references go with the removed ones."""
+    root = xml(raw)
+    ids, resets, cuts = {root: "0"}, set(), set()
+    if root.find("BaseForm") is not None:
+        root.remove(root.find("BaseForm"))
+    for parent in root.iter():
+        for i, node in enumerate(parent):
+            ids[node] = f"{ids[parent]}.{i}"
+            value = (node.findtext("Item") if node.tag == "AdditionSource" else node.text or "") or ""
+            parts = value.strip().split(".")
+            if node.tag == "CommandName" and parts[:2] == ["Form", "Item"] and parts[2:3] and parts[2] in names:
+                resets.add(ids[node])
+            elif node.tag.endswith("DataPath") and parts[0] in ("Items", "Элементы") and parts[1:2] and parts[1] in names:
+                # A link of choice parameters or of a type has no sense without its path.
+                cuts.add(ids[parent if parent.tag in ("Link", "TypeLink") else node])
+            elif (node.tag == "CommandSource" and parts[0] == "Item" and parts[1:2] and parts[1] in names
+                  or node.tag in _ITEM_REFERENCES and value.strip() in names):
+                cuts.add(ids[node])
+    spans = _spans(raw, resets | cuts, whole=True) if resets or cuts else {}
+    for ref, (start, end) in sorted(spans.items(), key=lambda item: item[1], reverse=True):
+        if ref in resets:
+            raw = raw[:start] + b"<CommandName>0</CommandName>" + raw[end:]
+        else:
+            raw = raw[:start].rstrip() + raw[end:]
+    return raw
+
+
 def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None = None, remove_items=()) -> bytes:
     if not isinstance(changes, dict) or (orders is not None and not isinstance(orders, dict)):
         raise ValueError("Некорректный набор изменений")
@@ -1242,11 +1322,13 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
         if nodes[0]["kind"] != "Form" or not set(remove_items) <= controls:
             raise ValueError("Удалить можно только размещённые элементы формы")
         prefixes = tuple(ref + "." for ref in remove_items)
-        if any(ref.startswith(prefixes) for ref in controls):
-            raise ValueError("Сначала удалите вложенные элементы")
+        # A nested element leaves together with its container.
+        remove_items = [ref for ref in remove_items if not ref.startswith(prefixes)]
         changes = dict(changes)
+        gone = set()
         for node in nodes:
             if node["id"] in remove_items or node["id"].startswith(prefixes):
+                gone.add(node["name"])
                 for prop in node["props"]:
                     changes.pop(prop["id"], None)
     _validate_types(nodes, changes)
@@ -1258,5 +1340,7 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
         data = _apply_order(data, nodes, orders)
     if added or removed:
         data = _patch_sparse(data, added, removed, orders or {})
+    if remove_items:
+        data = _release_items(data, gone)
     ET.fromstring(data)
     return data

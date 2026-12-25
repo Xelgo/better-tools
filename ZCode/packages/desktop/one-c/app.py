@@ -610,6 +610,8 @@ def save(dump, body, preview=False):
                                                   data, mode, removals)
         if isinstance(body.get("structure"), dict):
             updated = creation.attribute_order(updated, body["structure"])
+    if path.suffix.lower() == '.xml':
+        creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated)
     if method_lines:
@@ -1038,10 +1040,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(content, 200 if image else 204, mime, headers)
                     return
                 # Windows 读取描述文件时禁止替换。读写同一份元数据须在同一个锁内完成。
-                if path == '/api/subsystem-synonyms':
+                if path in ('/api/subsystem-synonyms', '/api/picture-synonyms'):
                     with self.server.writer:
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
-                    payload = dump.subsystem_synonyms(self.server.writer)
+                    payload = (dump.subsystem_synonyms(self.server.writer, ('CommonPicture',))
+                               if path == '/api/picture-synonyms' else dump.subsystem_synonyms(self.server.writer))
                 elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/modules'):
                     payload = self.api(path,rel)
                 else:
