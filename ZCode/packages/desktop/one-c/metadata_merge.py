@@ -15,8 +15,8 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from form_resources import picture_paths, safe_file, valid_form
-from metadata import EXTRAS, GENERAL, LABELS, MODULES, Dump, object_path, plural, xml
-from merge_support import DatabaseRules, RULES, link_choices
+from metadata import EXTRAS, GENERAL, LABELS, MODULES, object_path, plural, xml
+from merge_support import ComparedDump, DatabaseRules, RULES, link_choices
 from properties import _LABELS, _spans
 from reader_core import core
 from sources import METADATA_DIRS, configuration_descriptor, inventory
@@ -30,10 +30,16 @@ DESCRIPTION = "configuration-description"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+def foreign(rel):
+    """Files of the file manager. Inventories already skip names with a leading dot."""
+    return rel.rpartition("/")[2].lower() in {"thumbs.db", "desktop.ini"}
+
+
 def accepted(rel):
     parts = rel.split("/")
     return rel == CONFIG or (
         len(parts) > 1
+        and not foreign(rel)
         and parts[0].lower() in METADATA_DIRS
         and not any(
             not p
@@ -349,6 +355,40 @@ def added_object_files(names, local, incoming):
     return owners
 
 
+def descriptor_path(rel):
+    """The descriptor that an Ext file belongs to. A command is described inside its object."""
+    base = rel.rpartition("/Ext/")[0]
+    if not base:
+        return CONFIG if rel.startswith("Ext/") else rel
+    parts = base.rsplit("/", 2)
+    return (parts[0] if len(parts) == 3 and parts[1] == "Commands" else base) + ".xml"
+
+
+def other_owner(dump, source, rel):
+    """A descriptor moves only together with the composition of its owner, which has another UUID here."""
+    path = Path(rel)
+    if "Ext" in path.parts:
+        return False
+    owner = CONFIG if len(path.parts) == 2 else path.parent.parent.as_posix() + ".xml"
+    return dump.owner_id(owner) != source.owner_id(owner)
+
+
+def writable(dump, source, rel, left, right, rules):
+    """Files of an object or a command that the project does not have yet follow the incoming descriptor."""
+    if left is None and not rel.startswith("Ext/"):
+        owner = descriptor_path(rel)
+        if owner == rel:
+            uid = source.learn(rel, right)
+            return bool(uid and rules.mode(uid))
+        command = not rel.startswith(owner[:-4] + "/Ext/")
+        # A new command also needs a writable object in the project.
+        if not dump.has(owner) or (
+                command and not dump.owner_id(rel) and dump.permission(owner, support=rules)[0]):
+            uid = source.owner_id(rel)
+            return bool(uid and rules.mode(uid))
+    return bool(dump.permission(rel, left if left is not None else right, rules)[0])
+
+
 def valid_added_owner(rel, raw):
     obj = xml(raw)
     kind = {"CommonModules": "CommonModule", "CommonForms": "CommonForm", "Forms": "Form"}[Path(rel).parent.name]
@@ -386,6 +426,7 @@ class Comparison:
         self.update = None
         self.database_rules = {}
         self.form_pictures = {}
+        self.other = None
 
     @property
     def can_resume(self):
@@ -404,7 +445,17 @@ class Comparison:
             database=self.can_resume,
             application=self.update.app["id"] if self.can_resume else "",
             alerts=self.alerts,
+            other=dict(self.other, application=self.update.app["id"]) if self.other and self.update else None,
         )
+
+    def show_other(self, project, base):
+        """The base holds another configuration. Names may repeat, the UUID of the root may not."""
+        names = [f'"{cfg.findtext("Properties/Name")}" {cfg.findtext("Properties/Version", "")}'.strip()
+                 for cfg in (project, base)]
+        text = f"В базе другая конфигурация: {names[1]}. В проекте {names[0]}."
+        if names[0] == names[1]:
+            text += " Имя и версия совпадают, но идентификаторы разные."
+        self.other = dict(name=names[1], text=text + " Проект и база не изменены.")
 
     def show_outgoing(self, project, baseline, files, incoming):
         # 增量导出只包含数据库变更。未导出的本地改动没有可合并的右侧文本，
@@ -431,7 +482,7 @@ class Comparison:
             ref, other_ext = configuration_descriptor(other)
         if ext != other_ext or ext != (project["kind"] == "extension"):
             raise ValueError("Вид исходников не совпадает с видом проекта")
-        dump = Dump(root)
+        dump, source = ComparedDump(root), ComparedDump(other)
         rules = dump.support
         replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
                             and not (other / RULES).exists()
@@ -451,11 +502,14 @@ class Comparison:
             self.title = "Типовая · " + f"{name} {version} {vendor}".strip()
         key = project["id"]
         support = None
-        if database and not supplier and not ext and _cfg.get("uuid") and (
-            (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower()
-        ):
-            support = DatabaseRules(dump, other, only, baseline)
-            self.database_rules[key] = support
+        replaced = False
+        if database and not supplier and not ext and _cfg.get("uuid"):
+            if (only is not None and CONFIG not in only) or _cfg.get("uuid").lower() == ref.get("uuid", "").lower():
+                support = DatabaseRules(dump, source, only, baseline)
+                self.database_rules[key] = support
+            else:
+                replaced = True
+                self.show_other(_cfg, ref)
         if progress:
             progress(0, 0)
         if only is None:
@@ -472,6 +526,8 @@ class Comparison:
         groups = defaultdict(list)
         members, entries = defaultdict(list), set()
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
+            if foreign(rel):
+                continue
             if ext and right and rel.endswith("/Ext/Form.xml") and valid_form(rel):
                 # Partial database exports can place Items beside the selected XML without separate version IDs.
                 try:
@@ -498,25 +554,31 @@ class Comparison:
                 if support.modes and support.rewrite(support.modes) == right:
                     continue
                 path = [project["label"], "Настройки поставки"]
-            locked = rules.locked or bool(rules.error) or rel.lower() == RULES.lower()
             is_xml = rel.lower().endswith(".xml")
             is_bsl = rel.lower().endswith(".bsl")
-            if not (is_xml or is_bsl):
-                locked = True
-            owner = owners.get(rel)
-            invalid_owner = owner == rel and not valid_added_owner(rel, right)
-            if invalid_owner:
-                locked = True
-            if rules.rules and (is_xml or is_bsl):
-                # 新对象的描述文件尚未写入本地。仅同组新增文件继承已校验的描述文件权限，
-                # 已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
-                if not owner or owner == rel:
-                    locked |= not dump.permission(rel, left if left is not None else right, rules)[0]
-                if is_xml and (left is None or right is None):
-                    locked |= has_lock(ET.fromstring(left or right), rules)
+            # Pictures, help, templates and packages are opaque: any file inside Ext is taken byte for byte.
+            resource = not (is_xml or is_bsl) and rel.lower() != RULES.lower() and "Ext" in rel.split("/")[:-1]
             kind = "add" if left is None else "remove" if right is None else "edit"
-            resource = (rel.lower() != RULES.lower() and "Ext" in rel.split("/") and accepted(rel)
-                        and rel.lower().endswith((".bin", ".mxl", ".png", ".jpg", ".gif", ".bmp", ".html")))
+            invalid_owner = owners.get(rel) == rel and not valid_added_owner(rel, right)
+            reason = ""
+            if rel.lower() == RULES.lower():
+                reason = ("Смена поставки или общих настроек требует отдельной проверки. "
+                          "Правила других объектов останутся без изменений."
+                          if support else "Настройки поставки нельзя перенести из этого источника.")
+            elif not (is_xml or is_bsl or resource):
+                reason = "Файл лежит вне папки Ext, IDE не знает, к чему он относится."
+            elif replaced and is_xml and kind != "edit" and other_owner(dump, source, rel):
+                reason = "Добавить или удалить объект нельзя: его владелец из другой конфигурации."
+            elif rules.error:
+                reason = "Не удалось прочитать правила поддержки проекта."
+            elif rules.locked:
+                reason = "Изменение конфигурации запрещено правилами поддержки."
+            elif invalid_owner:
+                reason = "В описании нового объекта неверный вид, имя или идентификатор."
+            # 新对象的描述文件尚未写入本地，已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
+            elif rules.rules and (not writable(dump, source, rel, left, right, rules)
+                                  or is_xml and kind != "edit" and has_lock(ET.fromstring(left or right), rules)):
+                reason = "Объект закрыт правилами поддержки или его описание не найдено."
             modes = support.file(rel, left, right) if support and (is_xml or is_bsl or resource) else None
             exact = bool(modes and (modes.exact or resource) and not invalid_owner)
             if is_xml and kind == "edit" and not exact:
@@ -529,7 +591,7 @@ class Comparison:
                     exact = any(item[-1] for item in items) and has_lock(ET.fromstring(left), rules)
             if exact or not is_xml or kind != "edit":
                 if exact:
-                    locked = False
+                    reason = ""
 
                 def value(raw):
                     return "—" if raw is None else f"{len(raw):,} Б".replace(",", " ")
@@ -547,7 +609,12 @@ class Comparison:
             for trail, pos, a, b, protected in items:
                 if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
                     trail = ["Описание"]
-                change = Change(key, rel, pos, *hashes, bool(locked or protected), exact=exact)
+                closed = reason
+                if protected and not reason:
+                    closed = ("Это описание из другой конфигурации."
+                              if replaced and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
+                              "Изменение закрыто правилами поддержки или описание принадлежит другому объекту.")
+                change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
                 full = path + trail
                 index = len(self.changes)
                 if isinstance(pos, tuple):
@@ -559,8 +626,19 @@ class Comparison:
                     target = pos[1] if rel == CONFIG else rel[:-4] + "/" + pos[1]
                     if target in owners:
                         groups[target].append(index)
-                elif owner:
-                    groups[owner].append(index)
+                elif kind != "edit":
+                    # An object that is new or removed as a whole never moves without some of its files.
+                    descriptor = descriptor_path(rel)
+                    if descriptor in (incoming if left is None else local) and descriptor not in (
+                            local if left is None else incoming):
+                        groups[descriptor].append(index)
+                if "Ext" in rel.split("/"):
+                    # Picture.xml names the file in Picture/, Help.xml the pages in Help/, Form.xml its pictures.
+                    folder = re.match(r"(?:.*/)?Ext/[^/]+(?=/)", rel) if resource and kind != "edit" else None
+                    if folder:
+                        groups[folder[0] + ".xml"].append(index)
+                    elif is_xml:
+                        groups[rel].append(index)
                 if rel == CONFIG and replace_identity and trail == ["Состав и порядок"]:
                     before, after = (set(references(xml(raw)[0].find("ChildObjects"))) for raw in (left, right))
                     for member in before ^ after:
@@ -586,9 +664,7 @@ class Comparison:
                         origin=origin,
                         modes=modes.labels if modes else None,
                         exact=exact,
-                        reason=("Смена поставки или общих настроек требует отдельной проверки. "
-                                "Правила других объектов останутся без изменений."
-                                if support and rel == RULES else ""),
+                        reason=closed,
                     )
                 )
                 self.changes.append(change)
@@ -666,7 +742,7 @@ class Comparison:
         for i in selected:
             c = self.changes[i]
             if c.locked:
-                raise ValueError("Изменение недоступно · " + c.rel)
+                raise ValueError(f"Изменение недоступно · {c.rel} · {self.rows[i]['reason']}")
             if not selected.issuperset(self.rows[i].get("linked", ())):
                 raise ValueError("Выберите все связанные изменения · " + c.rel)
             groups[c.project, c.rel].append(c)
@@ -695,12 +771,14 @@ class Comparison:
                 raise ValueError(pictures)
             for item in sorted(required):
                 target = safe_file(dump.root, item)
+                if target in writes:
+                    continue
                 if item not in pictures:
                     if not target.is_file():
                         raise ValueError(STALE)
                     continue
                 expected = pictures[item]
-                if target.exists() or target in writes:
+                if target.exists():
                     raise ValueError(STALE)
                 safe_file(other, item)
                 payload = read(other, item)
@@ -877,8 +955,9 @@ def validate_structure(root, writes):
                 owners[parent] = refs(parent, owner)
             if (path in owners[parent]) != (new is not None):
                 raise ValueError("Выберите также изменение состава · " + parent.name)
-            if new is None and any(exists(p) for p in path.with_suffix("").rglob("*") if p.is_file()):
-                raise ValueError("Остались файлы объекта · " + path.name)
+            rest = path.with_suffix("").rglob("*") if new is None else ()
+            if left := next((p for p in rest if p.is_file() and exists(p)), None):
+                raise ValueError(f"Остались файлы объекта · {path.name} · {left.relative_to(root).as_posix()}")
 
 
 def commit(writes, token, activity=None, update_identities=None, identities=None):

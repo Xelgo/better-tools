@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from event_log import EventLog
-from incremental import VersionIndex, zip_steps
+from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan, zip_steps
 from incoming import selected_files, selection
 from infobase_sync import Update
 from metadata_merge import Comparison
@@ -42,6 +42,13 @@ XML = """<MetaDataObject><Catalog uuid="object"><Properties><Name>Тест</Name
 </ChildObjects></Catalog></MetaDataObject>"""
 MODULE = "Catalogs/Тест/Ext/ObjectModule.bsl"
 DESCRIPTOR = "Catalogs/Тест.xml"
+FORM_DESCRIPTOR = "Catalogs/Тест/Forms/Выбор.xml"
+FORM_LAYOUT = "Catalogs/Тест/Forms/Выбор/Ext/Form.xml"
+FORM_MODULE = "Catalogs/Тест/Forms/Выбор/Ext/Form/Module.bsl"
+FORM_FILES = {
+    FORM_DESCRIPTOR: '<MetaDataObject><Form uuid="form"><Properties><Name>Выбор</Name></Properties></Form></MetaDataObject>'.encode(),
+    FORM_LAYOUT: b"<Form/>",
+}
 
 
 class ExecutionModes(unittest.TestCase):
@@ -863,6 +870,134 @@ class Incremental(unittest.TestCase):
                             self.assertEqual((self.root / rel).read_bytes(), expected)
                             self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
 
+    def emptied_module_review(self, engine, agent, returned, module_text=b"// code", edit=None):
+        """The base has the same form with an empty module, so the platform exports only the returned files."""
+        return self.partial_review(engine, agent, {"Catalog.Тест.Form.Выбор": "form", "Catalog.Тест.Form.Выбор.Form": "form.0"},
+                                   {**FORM_FILES, FORM_MODULE: module_text}, returned, edit)
+
+    def partial_review(self, engine, agent, records, project, returned, edit=None):
+        """These {name: id} changed in the base, and the platform exports only the returned files."""
+        self.configure_source()
+        entries = "".join(f'<Metadata name="{name}" id="{uid}" configVersion="old"/>' for name, uid in records.items())
+        previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entries + "</ConfigVersions>"))
+        for rel, data in project.items():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_bytes(data)
+        update = Update(self.workspace, self.app, self.projects, dict(command="update", engine=engine))
+        update.generations[""] = "a" * 40
+        update.record("", previous)
+        if edit:
+            edit()
+
+        def delta(folder, base, output, name, baseline, callback):
+            for rel, data in returned.items():
+                (output / rel).parent.mkdir(parents=True, exist_ok=True)
+                (output / rel).write_bytes(data)
+            (output / "ConfigDumpInfo.xml").write_text(previous.text.replace('"old"', '"new"'), "utf8")
+
+        for target, value in {"platform_execution.active_session": dict(return_value=agent),
+                              "infobase_sync.generation_id": dict(return_value="b" * 40),
+                              "infobase_sync.configuration_changes": dict(return_value="Modified: " + next(iter(records))),
+                              "infobase_sync.export_delta": dict(side_effect=delta),
+                              "infobase_sync.export_objects": dict(side_effect=AssertionError("extra export")),
+                              "infobase_sync.export": dict(side_effect=AssertionError("full export"))}.items():
+            self.enterContext(patch(target, **value))
+        return update, update.before(self.folder, update.base, self.activity)
+
+    def test_emptied_form_module_is_removed_by_a_whole_form(self):
+        layout = {**FORM_FILES, FORM_LAYOUT: b'<Form id="2"/>'}
+        engines = [("ibcmd", None), ("designer", None), ("designer", SimpleNamespace(autonomous=False, label="Designer")),
+                   ("ibcmd", SimpleNamespace(autonomous=True, label="ibsrv"))]
+        for engine, agent in engines:
+            for returned, files in ((FORM_FILES, {FORM_MODULE}), (layout, {FORM_MODULE, FORM_LAYOUT})):
+                with self.subTest(engine=engine, agent=agent, files=files):
+                    update, review = self.emptied_module_review(engine, agent, returned)
+                    with closing(review):
+                        self.assertEqual({row["file"] for row in review.rows}, files)
+                        row, = (row for row in review.rows if row["file"] == FORM_MODULE)
+                        self.assertEqual((row["kind"], row["origin"], row["locked"]), ("remove", "База", False))
+                        # Без переноса код проекта считается правкой и вернётся в базу, как и предупреждает окно сравнения.
+                        update.accept_review()
+                        update.prepare([("", self.root)], Path(self.enterContext(TemporaryDirectory())).resolve(), self.activity)
+                        self.assertIn(FORM_MODULE, update.partial[""].files)
+                        review.apply([row["id"] for row in review.rows])
+                    self.assertFalse((self.root / FORM_MODULE).exists())
+                    self.assertEqual((self.root / FORM_LAYOUT).read_bytes(), returned[FORM_LAYOUT])
+                    self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
+
+    def test_missing_form_module_without_proof_is_kept(self):
+        changed = {FORM_LAYOUT: b'<Form id="2"/>'}
+        # В ответе только изменённые файлы: он может быть неполным, и о модуле ничего не известно.
+        for returned in (changed, {**changed, FORM_DESCRIPTOR: FORM_FILES[FORM_DESCRIPTOR] + b"\n"}):
+            with self.subTest(returned=returned):
+                update, review = self.emptied_module_review("designer", None, returned)
+                with closing(review):
+                    self.assertEqual({row["file"] for row in review.rows}, {FORM_LAYOUT})
+                    review.apply([row["id"] for row in review.rows])
+                self.assertEqual((self.root / FORM_MODULE).read_bytes(), b"// code")
+                self.assertIn(FORM_MODULE, update.review_files[""])
+        # Разметку изменили, сохранили, вернули и снова сохранили: она равна снимку, но модуль не очищен.
+        same = {FORM_LAYOUT: FORM_FILES[FORM_LAYOUT]}
+        for returned in (same, {**same, FORM_DESCRIPTOR: FORM_FILES[FORM_DESCRIPTOR] + b" "}):
+            with self.subTest(returned=returned):
+                update, review = self.emptied_module_review("designer", None, returned)
+                if review:
+                    with closing(review):
+                        self.assertNotIn(FORM_MODULE, {row["file"] for row in review.rows})
+                self.assertEqual(update.review_files[""][FORM_MODULE], sha256(b"// code").hexdigest())
+
+    def test_module_removed_on_both_sides_beside_a_local_edit(self):
+        def edit():
+            (self.root / FORM_MODULE).unlink()
+            (self.root / MODULE).write_bytes(b"// local edit")
+
+        update, review = self.emptied_module_review("designer", None, FORM_FILES, edit=edit)
+        self.assertIsNone(review)
+        update.prepare([("", self.root)], self.folder, self.activity)
+        self.assertEqual(update.partial[""].files, [MODULE])
+
+    def test_missing_picture_is_removed_by_a_whole_object(self):
+        def descriptor(kind, name):
+            return f'<MetaDataObject><{kind} uuid="p"><Properties><Name>{name}</Name></Properties></{kind}></MetaDataObject>'.encode()
+
+        picture, page = "CommonPictures/Logo", "CommonTemplates/Page"
+        cases = [
+            ({"CommonPicture.Logo": "p", "CommonPicture.Logo.Picture": "p.0"}, picture + ".xml", picture + "/Ext/Picture/Thumbs.db",
+             {picture + ".xml": descriptor("CommonPicture", "Logo"), picture + "/Ext/Picture.xml": b"<P>png</P>"},
+             {picture + "/Ext/Picture/Picture.png": b"png"},
+             {picture + "/Ext/Picture.xml": b"<P>svg</P>", picture + "/Ext/Picture/Picture.svg": b"svg"}),
+            ({"CommonTemplate.Page": "p", "CommonTemplate.Page.Template": "p.0"}, page + ".xml", page + "/Ext/Template/Thumbs.db",
+             {page + ".xml": descriptor("CommonTemplate", "Page"), page + "/Ext/Template.xml": b"<P/>",
+              page + "/Ext/Template/ru.html": b"1", page + "/Ext/Template/_files/b.png": b"b"},
+             {page + "/Ext/Template/_files/a.png": b"a"}, {page + "/Ext/Template/ru.html": b"2"}),
+        ]
+        agent = SimpleNamespace(autonomous=False, label="Designer")
+        for records, owner, foreign, kept, gone, changed in cases:
+            for engine in (None, agent):
+                for proof in (kept[owner], kept[owner] + b" "):
+                    with self.subTest(owner=owner, engine=engine, proof=proof):
+                        for rel in changed:
+                            (self.root / rel).unlink(missing_ok=True)
+                        returned = kept | changed | {owner: proof}
+                        update, review = self.partial_review(
+                            "designer", engine, records, kept | gone | {foreign: b"windows"}, returned)
+                        whole = proof == kept[owner]
+                        with closing(review):
+                            rows = {row["file"]: row for row in review.rows}
+                            self.assertEqual(rows.keys(), changed.keys() | (gone.keys() if whole else set()))
+                            for rel in gone if whole else ():
+                                self.assertEqual((rows[rel]["kind"], rows[rel]["locked"]), ("remove", False))
+                            update.accept_review()
+                            review.apply([row["id"] for row in review.rows])
+                        for rel in gone:
+                            self.assertEqual((self.root / rel).exists(), not whole)
+                        if whole:
+                            self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
+
+    def test_module_empty_on_both_sides_is_not_a_change(self):
+        for empty in (b"", b"\xef\xbb\xbf"):
+            self.assertIsNone(self.emptied_module_review("designer", None, FORM_FILES, empty)[1])
+
     def test_incoming_indexes_and_form_use_existing_delta(self):
         update = self.sync_fixture()
         form = "Catalogs/Тест/Forms/Элемент"
@@ -1125,7 +1260,7 @@ class Incremental(unittest.TestCase):
         previous = {DESCRIPTOR: "old"}
         current = {DESCRIPTOR: "new"}
         self.assertEqual(self.index.partial(self.root, previous, current).files, [DESCRIPTOR])
-        for before, after in [('uuid="object"', 'uuid="other"'), ("Attribute", "Dimension"), ("Тест", "Пример")]:
+        for before, after in [('uuid="object"', 'uuid="other"'), ("Attribute", "Recalculation"), ("Тест", "Пример")]:
             (self.root / DESCRIPTOR).write_text(XML.replace(before, after), encoding="utf-8")
             self.assertIsNone(self.index.partial(self.root, previous, current))
         self.assertIsNone(self.index.partial(self.root, previous, {}))
@@ -1148,7 +1283,7 @@ class Incremental(unittest.TestCase):
         index = VersionIndex(INDEX.replace("</ConfigVersions>", cfg + support + linked + "</ConfigVersions>"))
         files = {}
         for path, raw in [(RULES, original), (supplier, b"cf"), (form, b"form"), (DESCRIPTOR, owner.encode()),
-                          ("Configuration.xml", b"root"), (MODULE, b"unchanged")]:
+                          ("Configuration.xml", b"<Configuration/>"), (MODULE, b"unchanged")]:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_bytes(raw)
             files[path] = sha256(raw).hexdigest()
@@ -1227,6 +1362,406 @@ class Incremental(unittest.TestCase):
         (self.root / path).write_text(descriptor.replace('uuid="new"', 'uuid="object"'), encoding="utf-8")
         self.assertIsNone(before.partial(self.root, previous, current))
 
+    def index_with(self, *rows):
+        text = "".join(f'<Metadata name="{name}" id="{uid}" configVersion="{version}"/>' for name, uid, version in rows)
+        return VersionIndex(INDEX.replace("</ConfigVersions>", text + "</ConfigVersions>"))
+
+    def put(self, rel, body):
+        (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / rel).write_text(body, encoding="utf-8")
+
+    def subsystem(self, rel, uid, *children, content=""):
+        links = "".join(f"<Subsystem>{name}</Subsystem>" for name in children)
+        self.put(rel, f'<MetaDataObject><Subsystem uuid="{uid}"><Properties><Name>{Path(rel).stem}</Name>'
+                      f'<Content>{content}</Content></Properties><ChildObjects>{links}</ChildObjects></Subsystem></MetaDataObject>')
+
+    def test_subsystem_with_nested_ones(self):
+        top, middle, low = ("Subsystems/Верх.xml", "Subsystems/Верх/Subsystems/Середина.xml",
+                            "Subsystems/Верх/Subsystems/Середина/Subsystems/Низ.xml")
+        self.subsystem(top, "top", "Середина", content="Catalog.Тест")
+        self.subsystem(middle, "middle", "Низ")
+        self.subsystem(low, "low")
+        rows = [("Configuration.Демо", "cfg", 1), ("Subsystem.Верх", "top", 2),
+                ("Subsystem.Верх.Subsystem.Середина", "middle", 3),
+                ("Subsystem.Верх.Subsystem.Середина.Subsystem.Низ", "low", 4)]
+        index = self.index_with(*rows)
+        previous = dict.fromkeys([top, middle, low, DESCRIPTOR, "Configuration.xml"], "old")
+        for rel, uid in ((top, "top"), (middle, "middle"), (low, "low")):
+            plan = index.plan(self.root, previous, {**previous, rel: "new"})
+            self.assertEqual((plan.files, plan.existing, plan.dependencies), ([rel], {uid}, set()))
+        index.verify_partial(plan, VersionIndex(index.text.replace('id="low" configVersion="4"', 'id="low" configVersion="9"')))
+        with self.assertRaises(ValueError):
+            index.verify_partial(plan, VersionIndex(index.text.replace('configVersion="3"', 'configVersion="9"')))
+        # The root in the same package makes 1C read the descriptions below the listed subsystem.
+        self.put("Configuration.xml", '<MetaDataObject><Configuration uuid="cfg"><Properties><Name>Демо</Name></Properties>'
+                 "<ChildObjects><Subsystem>Верх</Subsystem><Catalog>Тест</Catalog></ChildObjects></Configuration></MetaDataObject>")
+        plan = index.plan(self.root, previous, {**previous, top: "new", "Configuration.xml": "new"})
+        self.assertEqual((plan.files, plan.dependencies), (["Configuration.xml", top], {middle, low}))
+        index.verify_partial(plan, VersionIndex(index.text.replace('configVersion="4"', 'configVersion="9"')))
+        # A new nested subsystem goes with its registered owner.
+        extra = "Subsystems/Верх/Subsystems/Новая.xml"
+        self.subsystem(extra, "extra")
+        current = {**previous, top: "new", extra: "new"}
+        self.assertIsInstance(index.plan(self.root, previous, current), FullPlan)
+        self.subsystem(top, "top", "Середина", "Новая")
+        plan = index.plan(self.root, previous, current)
+        self.assertEqual((plan.files, plan.added), (sorted([top, extra]), {"extra": "Subsystem.Верх.Subsystem.Новая"}))
+        index.verify_partial(plan, self.index_with(*rows, ("Subsystem.Верх.Subsystem.Новая", "extra", 5)))
+        self.assertIsInstance(index.plan(self.root, previous, {**current, top: "old"}), FullPlan)
+        # Nothing is guessed when the description does not match the base. The files of "Середина" and "Новая" stay.
+        previous[extra] = "old"
+        for uid, children in (("other", ["Середина"]), ("top", ["Нет"]), ("top", []), ("top", ["Середина", "Новая"])):
+            self.subsystem(top, uid, *children)
+            self.assertIsInstance(index.plan(self.root, previous, {**previous, top: "new"}), FullPlan, children)
+        self.subsystem(top, "top", "Новая", "Середина")
+        both = self.index_with(*rows, ("Subsystem.Верх.Subsystem.Новая", "extra", 5))
+        self.assertEqual(both.plan(self.root, previous, {**previous, top: "new"}).files, [top])
+
+    def test_new_parts_of_an_object_only_need_owner(self):
+        for part in ("TabularSection", "Dimension", "Resource", "EnumValue", "Command"):
+            added = f'<{part} uuid="extra"><Properties><Name>Новое</Name></Properties></{part}></ChildObjects>'
+            self.put(DESCRIPTOR, XML.replace("</ChildObjects>", added))
+            self.assertEqual(self.index.plan(self.root, {DESCRIPTOR: "old"}, {DESCRIPTOR: "new"}).files, [DESCRIPTOR], part)
+
+    def test_copied_identifiers_need_full_load(self):
+        def types(name, first, second):
+            return (f'<InternalInfo><GeneratedType name="{name}"><TypeId>{first}</TypeId><ValueId>{second}</ValueId>'
+                    "</GeneratedType></InternalInfo>")
+
+        def part(kind, uid, name, inside=""):
+            return f'<{kind} uuid="{uid}">{inside}<Properties><Name>{name}</Name></Properties></{kind}>'
+
+        def described(kind, uid, name, *parts, inside=""):
+            return "<MetaDataObject>" + part(kind, uid, name, inside).replace(
+                f"</{kind}>", f"<ChildObjects>{''.join(parts)}</ChildObjects></{kind}>") + "</MetaDataObject>"
+
+        def section(uid, owner, name="Строки", ids=("t3", "t4"), inner="column2"):
+            return part("TabularSection", uid, name, types(f"CatalogTabularSection.{owner}.{name}", *ids)).replace(
+                "</TabularSection>", f"<ChildObjects>{part('Attribute', inner, 'Вес')}</ChildObjects></TabularSection>")
+
+        root, second, third = "Configuration.xml", "Catalogs/Второй.xml", "Catalogs/Третий.xml"
+        rows = ('<Metadata name="Configuration.Демо" id="cfg" configVersion="1"/><Metadata name="Catalog.Второй" id="two" configVersion="1">'
+                '<Metadata name="Catalog.Второй.TabularSection.Строки" id="rows"/>'
+                '<Metadata name="Catalog.Второй.TabularSection.Строки.Attribute.Вес" id="column"/></Metadata>'
+                '<Metadata name="Catalog.Второй.Template.Макет" id="text" configVersion="1"/>')
+        index = VersionIndex(INDEX.replace("</ConfigVersions>", rows + "</ConfigVersions>"))
+        self.put("Catalogs/Второй/Templates/Макет.xml", described("Template", "text", "Макет"))
+        original = [section("rows", "Второй", ids=("t1", "t2"), inner="column"), "<Template>Макет</Template>"]
+        head = types("CatalogRef.Третий", "t5", "t6")
+        catalogs = [f"<Catalog>{name}</Catalog>" for name in ("Тест", "Второй")]
+
+        def plan(parts=(), others=(), new=None, inside=head, touched=False):
+            """New parts of two existing objects and a new object with its parts."""
+            self.put(DESCRIPTOR, XML.replace("</ChildObjects>", "".join(parts) + "</ChildObjects>"))
+            self.put(second, described("Catalog", "two", "Второй", *original, *others))
+            before = dict.fromkeys([root, DESCRIPTOR, second, MODULE], "old")
+            after = {**before, **({DESCRIPTOR: "new"} if parts else {}), **({second: "new"} if others or touched else {})}
+            if new is not None:
+                self.put(root, described("Configuration", "cfg", "Демо", *catalogs, "<Catalog>Третий</Catalog>"))
+                self.put(third, described("Catalog", new[0], "Третий", *new[1:], inside=inside))
+                after |= {root: "new", third: "new"}
+            return index.plan(self.root, before, after)
+
+        good = {
+            "own identifiers": dict(parts=[section("rows2", "Тест")]),
+            "list type of the object": dict(new=["three"], inside=types("CatalogList.Третий", "three", "three")),
+            "new object": dict(new=["three", section("rows2", "Третий")]),
+            "two objects": dict(parts=[section("rows2", "Тест")], others=[part("Attribute", "extra", "Код")]),
+        }
+        for name, edit in good.items():
+            self.assertIsInstance(plan(**edit), PartialPlan, name)
+        copies = {
+            "section": dict(parts=[section("rows", "Тест")]),
+            "attribute in a section": dict(parts=[section("rows2", "Тест", inner="column")]),
+            "upper case": dict(parts=[part("Attribute", "COLUMN", "Код")]),
+            "two new parts": dict(parts=[part("Attribute", "extra", "Код")], others=[part("Attribute", "extra", "Код")]),
+            "names of types": dict(parts=[section("rows2", "Второй")]),
+            "types inside one object": dict(others=[section("rows2", "Второй", "Новые", ("t1", "t7"))]),
+            "types of a changed object": dict(parts=[section("rows2", "Тест", ids=("t7", "t2"))], touched=True),
+            "part of a new object": dict(new=["three", section("rows", "Третий")]),
+            "new object is a part elsewhere": dict(new=["column"]),
+            "part of a new object is a template elsewhere": dict(new=["three", part("Attribute", "text", "Код")]),
+            "new object and its part": dict(new=["three", part("Attribute", "three", "Код")]),
+            "types of a new object": dict(new=["three", section("rows2", "Третий", ids=("t5", "t7"))]),
+            "type names of a new object": dict(new=["three"], inside=types("CatalogRef.Второй", "t5", "t6")),
+        }
+        for kind in ("Attribute", "TabularSection", "Dimension", "Resource", "EnumValue", "Command"):
+            copies[kind] = dict(parts=[part(kind, "column", "Новое")])
+        for name, edit in copies.items():
+            result = plan(**edit)
+            self.assertIsInstance(result, FullPlan, name)
+            self.assertIn("повторяются идентификаторы", result.reason, name)
+        # A template with the identifier of the original one, then of a part of another object.
+        self.put(DESCRIPTOR, XML.replace("</ChildObjects>", "<Template>Копия</Template></ChildObjects>"))
+        copy, content = "Catalogs/Тест/Templates/Копия.xml", "Catalogs/Тест/Templates/Копия/Ext/Template.txt"
+        self.put(copy, described("Template", "text", "Копия"))
+        before = dict.fromkeys([DESCRIPTOR, second, MODULE], "old")
+        self.assertIsInstance(index.plan(self.root, before, {**before, DESCRIPTOR: "new", copy: "new", content: "new"}), FullPlan)
+        self.put(copy, described("Template", "column", "Копия"))
+        self.assertIn("повторяются идентификаторы", index.plan(
+            self.root, before, {**before, DESCRIPTOR: "new", copy: "new", content: "new"}).reason)
+
+    def test_resources_with_their_own_versions(self):
+        rights, command = "Roles/Чтение/Ext/Rights.xml", "Catalogs/Тест/Commands/Печать/Ext/CommandModule.bsl"
+        page, image = "Catalogs/Тест/Ext/Help/ru.html", "CommonPictures/Знак/Ext/Picture/Picture.png"
+        nested = "Subsystems/Верх/Subsystems/Низ/Ext/CommandInterface.xml"
+        index = self.index_with(("Role.Чтение", "role", 1), ("Role.Чтение.Rights", "role.0", 1),
+                                ("Catalog.Тест.Command.Печать.CommandModule", "command.2", 1), ("Catalog.Тест.Help", "help", 1),
+                                ("CommonPicture.Знак", "sign", 1), ("CommonPicture.Знак.Picture", "sign.0", 1),
+                                ("Subsystem.Верх", "top", 1), ("Subsystem.Верх.Subsystem.Низ", "low", 1),
+                                ("Subsystem.Верх.Subsystem.Низ.CommandInterface", "low.1", 1))
+        help_xml, picture = "Catalogs/Тест/Ext/Help.xml", "CommonPictures/Знак/Ext/Picture.xml"
+        previous = dict.fromkeys([DESCRIPTOR, MODULE, rights, command, page, help_xml, image, picture, nested], "old")
+        for rel in (rights, help_xml, picture, nested):
+            self.put(rel, "<Content><Item>1</Item></Content>")
+        for rel, files, existing, companions in (
+                (rights, [rights], {"role", "role.0"}, set()), (command, [command], {"object", "command.2"}, set()),
+                (nested, [nested], {"low", "low.1"}, set()), (page, [help_xml], {"object", "help"}, {page}),
+                (image, [picture], {"sign", "sign.0"}, {image})):
+            plan = index.plan(self.root, previous, {**previous, rel: "new"})
+            self.assertEqual((plan.files, plan.existing, plan.dependencies), (files, existing, companions), rel)
+            own = (existing - {"role", "object", "low", "sign"}).pop()
+            changed = index.text.replace(f'id="{own}" configVersion="1"', 'id="x" configVersion="1"')
+            with self.assertRaises(ValueError):
+                index.verify_partial(plan, VersionIndex(changed))
+        lost = {rel: "old" for rel in previous if rel != help_xml}
+        self.assertIn("нет основного файла", index.plan(self.root, lost, {**lost, page: "new"}).reason)
+        # The first content of a resource has no version in the base yet.
+        first = "Catalogs/Тест/Ext/Predefined.xml"
+        self.put(first, "<PredefinedData><Item>1</Item></PredefinedData>")
+        plan = index.plan(self.root, previous, {**previous, first: "new"})
+        self.assertEqual((plan.files, plan.new_resources), ([first], {"Catalog.Тест.Predefined"}))
+        with self.assertRaises(ValueError):
+            index.verify_partial(plan, index)
+        row = '<Metadata name="Catalog.Тест.Predefined" id="object.7" configVersion="1"/></ConfigVersions>'
+        index.verify_partial(plan, VersionIndex(index.text.replace("</ConfigVersions>", row)))
+        foreign = '<Metadata name="Catalog.Чужой" id="foreign" configVersion="1"/>'
+        with self.assertRaises(ValueError):
+            index.verify_partial(plan, VersionIndex(index.text.replace("</ConfigVersions>", foreign + row)))
+        for stray in ("Catalogs/Тест/Commands/Нет/Ext/CommandModule.bsl", "Catalogs/Нет/Ext/Help.xml", "Catalogs/Тест/Ext/Other.xml",
+                      first + ".orig", "CommonPictures/Знак/Ext/Picture.bak"):
+            self.assertIsInstance(index.plan(self.root, previous, {**previous, stray: "new"}), FullPlan, stray)
+        self.put(DESCRIPTOR, XML.replace('uuid="object"', 'uuid="other"'))
+        self.assertIsInstance(index.plan(self.root, previous, {**previous, first: "new"}), FullPlan)
+
+    def test_resource_kinds_outside_objects(self):
+        records = {"XDTOPackages/Пакет/Ext/Package.bin": "XDTOPackage.Пакет.Package",
+                   "CommonTemplates/Макет/Ext/Template.txt": "CommonTemplate.Макет.Template"}
+        for kind in ("HomePageWorkArea", "MainSectionCommandInterface", "ClientApplicationInterface"):
+            records[f"Ext/{kind}.xml"] = "Configuration.Демо." + kind
+        index = self.index_with(("Configuration.Демо", "cfg", 1), ("XDTOPackage.Пакет", "package", 1), ("CommonTemplate.Макет", "text", 1),
+                                *((name, rel, 1) for rel, name in records.items()))
+        previous = dict.fromkeys(records, "old")
+        for rel in records:
+            self.put(rel, "<Content><Item>1</Item></Content>")
+            plan = index.plan(self.root, previous, {**previous, rel: "new"})
+            self.assertIsInstance(plan, PartialPlan, rel)
+            self.assertEqual(plan.files, [rel])
+            self.assertIn(rel, plan.existing)
+
+    def with_command(self):
+        command = '<Command uuid="command"><Properties><Name>Печать</Name></Properties></Command></ChildObjects>'
+        self.put(DESCRIPTOR, XML.replace("</ChildObjects>", command))
+        return "Catalogs/Тест/Commands/Печать/Ext/CommandModule.bsl", "Catalog.Тест.Command.Печать.CommandModule"
+
+    def test_file_without_content_may_have_no_record(self):
+        first, (module, record) = "Catalogs/Тест/Ext/Predefined.xml", self.with_command()
+        page, manager = "Catalogs/Тест/Ext/Help/ru.html", "Catalogs/Тест/Ext/ManagerModule.bsl"
+        self.put("Catalogs/Тест/Ext/Help.xml", "<Help><Page>ru</Page></Help>")
+        rows = [("Catalog.Тест.Predefined", "object.7", 1), (record, "command.2", 1), ("Catalog.Тест.Help", "object.5", 1),
+                ("Catalog.Тест.ManagerModule", "object.3", 1)]
+        owner = {DESCRIPTOR: "old", MODULE: "old"}
+        files = {first: "old", module: "old", page: "old", "Catalogs/Тест/Ext/Help.xml": "old", manager: "old"}
+        empty, child = sha256(b"").hexdigest(), '<Metadata name="Catalog.Тест.Command.Печать" id="command"/></Metadata>'
+
+        def index_with(items):
+            return VersionIndex(self.index_with(*items).text.replace("</Metadata>", child))
+
+        cases = [(first, "new", rows[0], body, blank) for body, blank in (
+            ("", True), ("<Section/>\n<Section> <Part/></Section>", True), ("<Item>1</Item>", False), ('<Item id="1"/>', False))]
+        cases += [(rel, digest, row, "", digest == empty) for rel, row in ((module, rows[1]), (manager, rows[3])) for digest in (empty, "new")]
+        cases += [(page, empty, rows[2], "", False)]
+        for rel, digest, row, body, blank in cases:
+            self.put(first, f'<PredefinedData version="2">{body}</PredefinedData>')
+            without, full = index_with(item for item in rows if item != row), index_with(rows)
+            for before, previous in ((full, owner | files), (without, {key: value for key, value in (owner | files).items() if key != rel})):
+                with self.subTest(rel=rel, body=body, digest=digest, first=before is without):
+                    plan = before.plan(self.root, previous, {**previous, rel: digest, DESCRIPTOR: "new"})
+                    before.verify_partial(plan, full)
+                    if blank:
+                        before.verify_partial(plan, without)
+                    else:
+                        with self.assertRaises(ValueError):
+                            before.verify_partial(plan, without)
+        lost = VersionIndex(full.text.replace('<Metadata name="Catalog.Тест.ObjectModule" id="different-id" configVersion="v2"/>', ""))
+        plan = full.plan(self.root, owner | files, {**owner, **files, module: empty})
+        with self.assertRaises(ValueError):
+            full.verify_partial(plan, lost)
+        self.put(first, "<PredefinedData>")
+        with self.assertRaisesRegex(ValueError, "Predefined.xml"):
+            full.plan(self.root, owner | files, {**owner, **files, first: "new"})
+
+    def test_files_older_than_their_registration(self):
+        def described(kind, uid, name, children=""):
+            return (f'<MetaDataObject><{kind} uuid="{uid}"><Properties><Name>{name}</Name></Properties>'
+                    f"<ChildObjects>{children}</ChildObjects></{kind}></MetaDataObject>")
+
+        def links(*items):
+            return described("Configuration", "cfg", "Демо", "<Catalog>Тест</Catalog><Subsystem>Верх</Subsystem>" + "".join(items))
+
+        root, top, item = "Configuration.xml", "Subsystems/Верх.xml", "Catalogs/Тест/"
+        nested = "Subsystems/Верх/Subsystems/Новая"
+        command = '<Command uuid="command"><Properties><Name>Печать</Name></Properties></Command>'
+        base = [("Configuration.Демо", "cfg", 1), ("Subsystem.Верх", "top", 1)]
+        form = {item + "Forms/Старая.xml": described("Form", "form", "Старая"), item + "Forms/Старая/Ext/Form.xml": "<Form/>"}
+        template = {item + "Templates/Старый.xml": described("Template", "text", "Старый"), item + "Templates/Старый/Ext/Template.txt": "1"}
+        form_module = {item + "Forms/Старая/Ext/Form/Module.bsl": "// code"}
+        module = {item + "Commands/Печать/Ext/CommandModule.bsl": "// code"}
+        new, added = {"Catalogs/Новый.xml": described("Catalog", "new", "Новый")}, {"Catalogs/Новый/Ext/ObjectModule.bsl": "// code"}
+        middle = {nested + ".xml": described("Subsystem", "nested", "Новая", "<Subsystem>Низ</Subsystem>")}
+        low = {nested + "/Subsystems/Низ.xml": described("Subsystem", "low", "Низ")}
+        # The owner that is edited, files that may have been in the project before, files that come with the edit.
+        cases = {
+            "object": (root, links("<Catalog>Новый</Catalog>"), added, new),
+            "form": (DESCRIPTOR, XML.replace("</ChildObjects>", "<Form>Старая</Form></ChildObjects>"), form, {}),
+            "form module": (DESCRIPTOR, XML.replace("</ChildObjects>", "<Form>Старая</Form></ChildObjects>"), form_module, form),
+            "template": (DESCRIPTOR, XML.replace("</ChildObjects>", "<Template>Старый</Template></ChildObjects>"), template, {}),
+            "command": (DESCRIPTOR, XML.replace("</ChildObjects>", command + "</ChildObjects>"), module, {}),
+            "nested": (top, described("Subsystem", "top", "Верх", "<Subsystem>Новая</Subsystem>"), low, middle),
+        }
+        index = self.index_with(*base)
+        for name, (owner, text, early, late) in cases.items():
+            with self.subTest(name):
+                self.put(top, described("Subsystem", "top", "Верх"))
+                self.put(DESCRIPTOR, XML)
+                for rel, body in {**early, **late, owner: text}.items():
+                    self.put(rel, body)
+                before = dict.fromkeys([root, top, DESCRIPTOR, MODULE], "old")
+                current = {**before, owner: "new", **dict.fromkeys([*early, *late], "file")}
+                self.assertEqual(set(index.plan(self.root, before, current).files), {owner, *early, *late})
+                for rel in early:
+                    plan = index.plan(self.root, {**before, rel: "file"}, current)
+                    self.assertIsInstance(plan, FullPlan, rel)
+                self.assertIn("до регистрации", index.plan(self.root, {**before, **dict.fromkeys(early, "file")}, current).reason)
+        # The owner does not name the part any more, but its files are still in the project.
+        self.put(DESCRIPTOR, XML)
+        known = {"form": [("Catalog.Тест.Form.Старая", "form", 1), ("Catalog.Тест.Form.Старая.Form", "form.0", 1)],
+                 "template": [("Catalog.Тест.Template.Старый", "text", 1), ("Catalog.Тест.Template.Старый.Template", "text.0", 1)]}
+        for name, rows in known.items():
+            before = {DESCRIPTOR: "old", MODULE: "old", **dict.fromkeys(cases[name][2], "file")}
+            self.assertIsInstance(self.index_with(*rows).plan(self.root, before, {**before, DESCRIPTOR: "new"}), FullPlan, name)
+        # One name twice, and an owner that is not edited itself but names a form the base does not have.
+        self.put(DESCRIPTOR, XML.replace("</ChildObjects>", "<Form>Старая</Form><Form>Старая</Form></ChildObjects>"))
+        before = {DESCRIPTOR: "old", MODULE: "old", **dict.fromkeys(form, "file")}
+        self.assertIsInstance(self.index_with(*known["form"]).plan(self.root, before, {**before, DESCRIPTOR: "new"}), FullPlan)
+        self.put(DESCRIPTOR, cases["form"][1])
+        manager = {**before, "Catalogs/Тест/Ext/ManagerModule.bsl": "new"}
+        self.assertIsInstance(index.plan(self.root, before, manager), FullPlan)
+        plan = self.index_with(*known["form"]).plan(self.root, before, manager)
+        self.assertEqual(plan.files, ["Catalogs/Тест/Ext/ManagerModule.bsl"])
+        with self.assertRaises(ValueError):
+            # The record of another module has got the name of the new one.
+            self.index_with(*known["form"]).verify_partial(plan, VersionIndex(
+                self.index_with(*known["form"]).text.replace("Тест.ObjectModule", "Тест.ManagerModule")))
+        self.put(DESCRIPTOR, XML)
+        child = '<Metadata name="Catalog.Тест.Command.Печать" id="command"/>'
+        with_command = VersionIndex(INDEX.replace("</Metadata>", child + "</Metadata>"))
+        before = {DESCRIPTOR: "old", MODULE: "old"}
+        self.assertEqual(with_command.plan(self.root, before, {**before, DESCRIPTOR: "new"}).files, [DESCRIPTOR])
+        before |= dict.fromkeys(module, "file")
+        self.assertIsInstance(with_command.plan(self.root, before, {**before, DESCRIPTOR: "new"}), FullPlan)
+        # The files of an unknown kind cannot be found, so the base has to know the object already.
+        self.put(root, links("<Unknown>Новый</Unknown>"))
+        before = dict.fromkeys([root, top, DESCRIPTOR, MODULE], "old")
+        self.assertIsInstance(index.plan(self.root, before, {**before, root: "new"}), FullPlan)
+        index = self.index_with(*base, ("Unknown.Новый", "unknown", 1))
+        self.assertEqual(index.plan(self.root, before, {**before, root: "new"}).files, [root])
+
+    def test_agent_index_confirms_new_parts(self):
+        update = self.generation_fixture()
+        module, record = self.with_command()
+        self.put(module, "// new")
+        self.assertIsNone(update.before(self.folder, update.base, self.activity))
+        update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder)
+        self.assertEqual(update.partial[""].files, sorted([DESCRIPTOR, module]))
+        original = update.state_file("").read_bytes()
+        self.agent.generations[""] = "b" * 40
+        answer = update.load_indexes[""] / "ConfigDumpInfo.xml"
+        answer.write_text(self.index.text, "utf8")
+        with self.assertRaisesRegex(ValueError, record):
+            update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.state_file("").read_bytes(), original)
+        row = f'<Metadata name="{record}" id="command.2" configVersion="1"/></ConfigVersions>'
+        answer.write_text(self.index.text.replace("</ConfigVersions>", row), "utf8")
+        update.after(self.folder, update.base, self.activity)
+        self.assertEqual(update.saved("")["generationId"], "b" * 40)
+
+    def test_agent_index_confirms_new_modules(self):
+        manager, record = "Catalogs/Тест/Ext/ManagerModule.bsl", "Catalog.Тест.ManagerModule"
+        # Without the edited owner the files are chosen before the index of the base is read.
+        for owner in ("", DESCRIPTOR):
+            for text, lost in (("// new", True), ("", False)):
+                with self.subTest(owner=owner, text=text):
+                    self.put(DESCRIPTOR, XML)
+                    (self.root / manager).unlink(missing_ok=True)
+                    update = self.generation_fixture()
+                    self.put(manager, text)
+                    if owner:
+                        self.put(owner, XML + "\n")
+                    self.assertIsNone(update.before(self.folder, update.base, self.activity))
+                    folder = Path(self.enterContext(TemporaryDirectory())).resolve()
+                    update.prepare([("", self.root)], folder, self.activity, folder=self.folder)
+                    self.assertEqual(update.partial[""].files, sorted(filter(None, [owner, manager])))
+                    self.assertEqual(self.read_index.called, bool(owner))
+                    self.agent.generations[""] = "b" * 40
+                    answer = update.load_indexes[""] / "ConfigDumpInfo.xml"
+                    answer.write_text(self.index.text, "utf8")
+                    if lost:
+                        with self.assertRaisesRegex(ValueError, manager):
+                            update.after(self.folder, update.base, self.activity)
+                        row = f'<Metadata name="{record}" id="object.3" configVersion="1"/></ConfigVersions>'
+                        answer.write_text(self.index.text.replace("</ConfigVersions>", row), "utf8")
+                    update.after(self.folder, update.base, self.activity)
+                    self.assertEqual(update.saved("")["generationId"], "b" * 40)
+
+    def test_configuration_properties(self):
+        self.configure_source()
+        previous = dict.fromkeys(["Configuration.xml", DESCRIPTOR, MODULE], "old")
+        plan = self.index.plan(self.root, previous, {**previous, "Configuration.xml": "new"})
+        self.assertEqual((plan.files, plan.existing), (["Configuration.xml"], {"cfg"}))
+        self.index.verify_partial(plan, VersionIndex(self.index.text.replace('configVersion="01"', 'configVersion="02"')))
+        text = (self.root / "Configuration.xml").read_text("utf-8")
+        for before, after in [("cfg", "other"), ("Демо", "Другая"), ("<Catalog>Тест</Catalog>", "")]:
+            self.put("Configuration.xml", text.replace(before, after))
+            self.assertIsInstance(self.index.plan(self.root, previous, {**previous, "Configuration.xml": "new"}), FullPlan)
+        # An object is new when the base does not have it, even if its file has been in the project for a long time.
+        extra = "Catalogs/Второй.xml"
+        self.put(extra, '<MetaDataObject><Catalog uuid="second"><Properties><Name>Второй</Name></Properties></Catalog></MetaDataObject>')
+        self.put("Configuration.xml", text.replace("</ChildObjects>", "<Catalog>Второй</Catalog></ChildObjects>"))
+        current = {**previous, "Configuration.xml": "new", extra: "file"}
+        self.assertEqual(self.index.plan(self.root, previous, current).files, [extra, "Configuration.xml"])
+        self.assertIsInstance(self.index.plan(self.root, {**previous, extra: "file"}, current), FullPlan)
+
+    def test_long_list_of_files_limits_only_the_command_line(self):
+        rels = [f"CommonModules/Модуль{number:04}/Ext/Module.bsl" for number in range(700)]
+        previous = {**dict.fromkeys(rels, "old"), **{rel.replace("/Ext/Module.bsl", ".xml"): "same" for rel in rels}}
+        current = {**previous, **dict.fromkeys(rels, "new")}
+        index = self.index_with(*((f"CommonModule.Модуль{number:04}.Module", f"m{number}", 1) for number in range(700)))
+        for plan in (index.plan(self.root, previous, current), module_plan(previous, current)):
+            self.assertEqual(plan.files, rels)
+            self.assertIn("24 000", command_line_plan(plan).reason)
+        few = index.plan(self.root, previous, {**previous, rels[0]: "new"})
+        self.assertIs(command_line_plan(few), few)
+        for rel in rels:
+            self.put(rel, "// new")
+        first, _ = self.prepare("auto", "ibcmd")
+        self.index = index
+        first.record("", index, {**first.inputs[""], **dict.fromkeys(rels, "old")})
+        for engine, partial in (("designer", True), ("ibcmd", False)):
+            (self.folder / "project-0.zip").unlink()
+            update, _ = self.prepare("auto", engine)
+            self.assertEqual("" in update.partial, partial, engine)
+
     def test_version_check(self):
         next_index = VersionIndex(INDEX.replace("v2", "v3"))
         self.assertEqual(self.index.differences(next_index), {"different-id"})
@@ -1248,6 +1783,7 @@ class Incremental(unittest.TestCase):
             (self.root / rel).write_text(body, encoding="utf-8")
         hashes = {rel: sha256((self.root / rel).read_bytes()).hexdigest()
                   for rel in (DESCRIPTOR, template, form, layout, extra, MODULE)}
+        self.index = self.index_with(("Catalog.Тест.Form.Элемент", "form", 1), ("Catalog.Тест.Template.Печать", "template", 1))
         single = self.index.partial(self.root, {**hashes, DESCRIPTOR: "old"}, hashes)
         self.assertEqual(single.files, [DESCRIPTOR])
         self.assertFalse(single.dependencies)
@@ -1255,7 +1791,7 @@ class Incremental(unittest.TestCase):
         self.assertEqual(module_only.files, [MODULE])
         self.assertFalse(module_only.dependencies)
         config = '<Metadata name="Configuration.Демо" id="cfg" configVersion="01"/>'
-        before = VersionIndex(INDEX.replace("</ConfigVersions>", config + "</ConfigVersions>"))
+        before = VersionIndex(self.index.text.replace("</ConfigVersions>", config + "</ConfigVersions>"))
         extra_object = "Catalogs/Второй.xml"
         (self.root / extra_object).write_text(XML.replace("Тест", "Второй").replace("object", "new")
                                              .replace("child", "second"), encoding="utf-8")

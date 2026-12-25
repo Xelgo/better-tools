@@ -31,6 +31,10 @@ def binding(state, body):
     return project, apps[0]
 
 
+OTHER = (' Получить её целиком можно в IDE, в меню базы: "Выгрузить конфигурацию/расширение в XML…" или '
+         '"Импортировать конфигурацию/расширение в проект…". Решение update заменит её проектом.')
+
+
 def page(view, body):
     offset, limit = body.get("offset", 0), body.get("limit", 20)
     if (
@@ -60,7 +64,7 @@ def page(view, body):
             budget -= 2 * width
     return {
         "reviewToken": view.token,
-        "alerts": view.alerts,
+        "alerts": [view.other["text"] + OTHER, *view.alerts] if view.other else view.alerts,
         "diffs": rows,
         "diffCount": count,
         "outgoing": view.outgoing[max(0, offset - count) : max(0, end - count)],

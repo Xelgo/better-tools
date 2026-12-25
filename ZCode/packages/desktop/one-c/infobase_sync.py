@@ -7,8 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from incremental import FullPlan, PartialPlan, VersionIndex, module_plan
-from incoming import selected_files, selection
+from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan
+from incoming import emptied_modules, missing_files, selected_files, selection
 from merge_support import RULES, matches_snapshot
 from metadata_merge import Comparison, read
 from platform1c import command_connection, extension_name, update_targets
@@ -412,6 +412,8 @@ class Update:
                 archive = FullPlan("версии базы и сохранённого снимка различаются")
             else:
                 archive = current.plan(path, previous["files"], files)
+            if execution.ibcmd:
+                archive = command_line_plan(archive)
             if isinstance(archive, PartialPlan):
                 if not archive.files:
                     activity.step(label + " · Нет изменений")
@@ -474,6 +476,9 @@ class Update:
             activity.step("Сравнение файлов · " + project["label"])
             review.compare(project, source, baseline=self.saved(name).get("files"), progress=activity.files,
                            database=True, stop=activity.control.stopped)
+            if review.other and versions(source) == "empty":
+                # 1С выдаёт пустой конфигурации новый UUID при каждой выгрузке.
+                review.other = dict(name="", text="Конфигурация в базе пуста. Проект и база не изменены.")
             if review.rows:
                 review.update = self
                 return review
@@ -516,6 +521,8 @@ class Update:
                         or not matches_snapshot(raw, self.baselines[name].get("files"))):
                     paths = None
             if paths:
+                proof = partial, paths, self.baselines[name]["files"], activity.control.stopped
+                paths = paths | emptied_modules(*proof) | missing_files(*proof)
                 activity.step(self.projects[name]["label"] + " · Входящие изменения · файлов " + str(len(paths)))
                 return partial, paths
         if not source.is_dir():
@@ -536,14 +543,15 @@ class Update:
             if not generation:
                 continue
             if previous:
-                if previous.configuration != current.configuration or previous.removed_from(current):
+                # Удалённые в базе записи видны только при полном сравнении, частичная выгрузка о них молчит.
+                if previous.configuration != current.configuration or paths and previous.removed_from(current):
                     continue
             elif saved and (not current.configuration or saved.get("sourceUuid") != current.configuration[0].lower()):
                 continue
             files = self.file_hashes(name, activity)
             received = self.review_files.get(name, compared.get(name))
             same = files == saved.get("files") or files == received
-            if not same and not (paths and all(files.get(rel) == received[rel] for rel in paths)):
+            if not same and not (paths and all(files.get(rel) == received.get(rel) for rel in paths)):
                 continue
             label = "Проверка совпадения · " + self.projects[name]["label"]
             if generation_id(folder, base, name, activity, label) != generation:
@@ -606,10 +614,11 @@ class Update:
                 scopes[name] = paths
                 if paths:
                     # 确认后只在内存中合成数据库一侧的基线，不能提前提交合并结果。
-                    self.review_files[name] = saved["files"] | {
-                        rel: file_digest(source / rel, activity.control.stopped) for rel in paths
+                    self.review_files[name] = {rel: value for rel, value in saved["files"].items() if rel not in paths} | {
+                        rel: file_digest(source / rel, activity.control.stopped) for rel in paths if (source / rel).is_file()
                     }
-                elif not saved and self.generations.get(name):
+                elif self.mode == "auto" and self.generations.get(name):
+                    # Если полное сравнение не найдёт отличий, проект с этими суммами равен базе.
                     compared[name] = self.file_hashes(name, activity)
                 activity.step("Сравнение файлов · " + project["label"])
                 review.compare(project, source, baseline=saved.get("files") if prior else None,
@@ -644,15 +653,18 @@ class Update:
                 if state[name] == "missing" or (state[name] == "empty" and
                         (name in self.inputs or indexes[name] is not self.baselines[name].get("index"))):
                     raise ValueError("Платформа не подтвердила обновление конфигурации")
-                if name in self.partial and name not in self.load_indexes and indexes[name] is not None:
+                if name in self.partial and name in self.load_indexes:
+                    # Агент уже вернул индекс этой загрузки, новых запросов к базе нет.
+                    self.partial[name].verify_added(indexes[name])
+                elif name in self.partial and indexes[name] is not None:
                     if self.indexes[name] is not None:
                         self.indexes[name].verify_partial(self.partial[name], indexes[name])
                     else:
                         # 提交前只有代次。若提交后读不到代次，用新索引确认根和所有独立模块。
                         current = indexes[name]
-                        if (not current.configuration or current.configuration[0].lower() != self.source_uuids[name]
-                                or any(rel not in current.modules for rel in self.partial[name].files)):
+                        if not current.configuration or current.configuration[0].lower() != self.source_uuids[name]:
                             raise ValueError("Платформа не подтвердила загрузку модулей. Повторите сравнение.")
+                        self.partial[name].verify_added(current)
                 if name not in self.inputs:
                     previous = self.indexes[name]
                     expected = previous.version if previous is not None else self.baselines[name]["version"]
