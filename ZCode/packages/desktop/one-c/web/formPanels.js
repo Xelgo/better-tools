@@ -508,7 +508,7 @@ new ResizeObserver(() => {
     const menu = selected?.closest(".moreCommands");
     const open = menu?.open;
     if (menu) menu.open = false;
-    pane.fitPages();
+    pane.fitPages(true);
     const next = selected && pane.querySelector(".controlSelected").parentElement.closest(".moreCommands");
     if (next) next.open = open ?? true;
   }
