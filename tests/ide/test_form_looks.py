@@ -1177,6 +1177,7 @@ class Taxi(unittest.TestCase):
                     const preview = document.getElementById("preview"), fit = formSizing.fitRows;
                     const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)));
                     const runs = [];
+                    for (const menu of preview.querySelectorAll("details[open]")) menu.open = false;
                     preview.querySelector(".field").style.minWidth = "900px";
                     let count = 0, marked = 0;
                     formSizing.fitRows = (...args) => {
