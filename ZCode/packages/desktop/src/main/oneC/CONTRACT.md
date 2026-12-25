@@ -59,9 +59,19 @@ renderer only updates the field that initiated the request while its dialog rema
 Browser sessions and file pickers keep using POST /api/browse.
 
 panelList in showPanel.js is the only list of panels. The page sends the quick panels with
-oneCPanelsMenu.update([{ id, title, reason }]), a non-empty reason disables the item. The window
+oneCPanelsMenu.update([{ id, title, reason, icon }]). A non-empty reason disables the item.
+The optional icon is a PNG data URL, rendered and decoded just like debug menu icons. The window
 menu returns the panel ID or "others" through onCommand. The page opens the panel with its existing
 command and ignores the menu while a dialog is open. Without the preload it shows its own menu.
+
+The bar of buttons and its list belong to toolbar.js. A native menu cannot start a drag, so the window menu has one
+item and oneCToolbar.onOpen(handler) asks the page to open its own list. The page ignores it while a dialog is open.
+POST /api/toolbar takes { toolbar: { perspective: [command or "|"] } } and changes only these perspectives in
+toolbar.json, null returns the default set. The import adds replace: true and replaces all the sets. flushTabs()
+also waits for the last change of the bar.
+The reader checks the form of the names, not their meaning: names of a newer version stay in the file. It puts the
+stored sets into data-toolbar of the page. A damaged file means the default sets. ideSettings.run(id) is the only way
+to run a command for its key and its button.
 
 The reader validates GET/POST /api/ide-settings snapshots next to the layout. The renderer
 owns command bindings, profile editing and any continuation of a debug request.

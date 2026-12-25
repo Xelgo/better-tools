@@ -15,7 +15,7 @@ def capture(page,name):
 def geometry(page):
     page.locator("#outline [data-ref]").get_by_text("КнопкаПроба", exact=True).first.click()
     if not page.locator("#palette").is_visible():
-        page.click("#panelToggle")
+        page.dispatch_event("#panelToggle", "click")
     button=page.locator('#preview .cmd[data-control][title="КнопкаПроба"]').first
     expect(button).to_be_visible()
     def size(key,num):
@@ -264,7 +264,7 @@ def palette(page,client,data):
     page.wait_for_function("active?.mode==='object' && active.ready && active.n.label==='ММ_Палитра'")
     page.evaluate("choose(walkTree(active.n.children,n=>n.kind==='Form'))")
     page.wait_for_function("active?.mode==='form' && active.ready")
-    if not page.locator("#palette").is_visible():page.click("#panelToggle")
+    if not page.locator("#palette").is_visible():page.dispatch_event("#panelToggle", "click")
     def field(key):
         return page.locator('#palette [data-key="'+key+'"]')
     expect(field("UseForFoldersAndItems")).to_have_count(1)

@@ -193,6 +193,12 @@ window.workspaceActions = ({
     return n?.extensionOrigin === "borrowed" && n.kind !== "group" && !!(n.owner || n.path) &&
       forPath(n.owner || n.path)?.project.kind === "extension";
   }
+  function metadataTitle(n, support) {
+    const config = n.kind === "Configuration" ? n.parent.data : null;
+    const title = config && config.title !== n.label ? config.title : "";
+    return [n.label, title, config?.version, config?.vendor, supportEditor.label(support),
+      config?.delivery.error, n.tip].filter(Boolean).join("\n");
+  }
   function metadataIcon(n, glyph = n) {
     const image = nodeIcon(glyph);
     return adopted(n) ? borrowedIcon(image, "Заимствовано из основной конфигурации") : image;
@@ -237,5 +243,5 @@ window.workspaceActions = ({
     if (!e.repeat) borrow(n);
     return true;
   }
-  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
+  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

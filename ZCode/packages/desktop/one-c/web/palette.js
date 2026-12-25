@@ -135,6 +135,8 @@ function valueOfProp(t, p) {
 }
 $("moveUp").onclick = () => moveAdjacent(-1);
 $("moveDown").onclick = () => moveAdjacent(1);
+$("undoDraft").onclick = () => window.historyStep(false);
+$("redoDraft").onclick = () => window.historyStep(true);
 window.historyStep = function historyStep(redo) {
   const t = active;
   if (!t || t.saving || t.support === 0) return;

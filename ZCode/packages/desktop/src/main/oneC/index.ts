@@ -20,7 +20,7 @@ export function isOneCWindow(win: BrowserWindow) {
 }
 
 // The page owns the list of panels. A reason is set while the panel cannot be opened.
-let quickPanels: { id: string; title: string; reason: string }[] = [];
+let quickPanels: { id: string; title: string; reason: string; icon?: string }[] = [];
 
 export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
   const show = (id: string) => () => current?.webContents.send("one-c:show-panel", id);
@@ -28,8 +28,9 @@ export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
     label: "Показать панель",
     enabled: quickPanels.length > 0,
     submenu: [
-      ...quickPanels.map(({ id, title, reason }) => ({
+      ...quickPanels.map(({ id, title, reason, icon }) => ({
         label: title,
+        icon: menuIcon(icon),
         enabled: !reason,
         toolTip: reason,
         click: show(id),
@@ -37,6 +38,15 @@ export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
       { type: "separator" },
       { label: "Другие…", click: show("others") },
     ],
+  };
+}
+
+// The page owns the buttons. A native menu cannot be dragged from, so the item opens the list of the page.
+export function oneCToolbarMenu(): Electron.MenuItemConstructorOptions {
+  return {
+    label: "Кнопки панели…",
+    enabled: !!current,
+    click: () => current?.webContents.send("one-c:toolbar"),
   };
 }
 
@@ -57,9 +67,8 @@ function debugMenuText(kind: keyof DebugMenuLook, id: string, limit: number) {
   return typeof value === "string" && value.length <= limit ? value : undefined;
 }
 
-function debugMenuIcon(id: string) {
-  const data = debugMenuText("icons", id, 16_384);
-  if (!data) return undefined;
+function menuIcon(data: unknown) {
+  if (typeof data !== "string" || data.length > 16_384 || !data.startsWith("data:image/png;base64,")) return undefined;
   const image = nativeImage.createFromBuffer(Buffer.from(data.split(",")[1] ?? "", "base64"), {
     scaleFactor: 2,
   });
@@ -73,7 +82,7 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
   const command = (id: string, label: string, enabled = true) => ({
     label,
     enabled: !!debugMenuState && enabled,
-    icon: debugMenuIcon(id),
+    icon: menuIcon(debugMenuLook.icons?.[id]),
     // The menu only shows the combination. The page handles the keyboard itself: macOS ignores
     // registerAccelerator, but gives the menu only the keys that the page has not handled.
     accelerator: debugMenuText("keys", id, 40),

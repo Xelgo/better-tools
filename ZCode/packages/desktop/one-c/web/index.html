@@ -37,16 +37,23 @@
     <link href="ideSettings.css" rel="stylesheet" />
     <link href="treeProperties.css" rel="stylesheet" />
     <link href="syntaxHelp.css" rel="stylesheet" />
+    <link href="toolbar.css" rel="stylesheet" />
   </head>
   <body>
     <script src="theme.js"></script>
     <header>
       <button id="sidebar" title="Панель метаданных (Ctrl+B)" data-icon="panel-left"></button>
       <b class="brand"><img src="brand/better-tools.svg" width="28" height="28" alt="" />better <span>tools</span></b>
-      <span class="sep"></span><span id="name">Открытие рабочей области…</span
-      ><span id="version"></span>
-      <button id="supportButton" disabled title="Настроить поддержку конфигурации"></button>
-      <div class="fill"></div>
+      <div id="toolbar" role="toolbar" aria-label="Кнопки панели">
+        <button id="toolMore" popovertarget="toolOverflow" title="Другие кнопки" aria-label="Другие кнопки" aria-haspopup="menu" data-icon="ellipsis"></button>
+      </div>
+      <div id="toolStore" hidden>
+        <button id="save" disabled></button>
+        <button id="undoDraft" disabled></button>
+        <button id="redoDraft" disabled></button>
+        <button id="panelToggle" disabled></button>
+        <button id="syntaxButton"></button>
+      </div>
       <button id="dbgMenuButton" popovertarget="dbgMenu" hidden>Отладка</button>
       <button id="panelChoiceButton" popovertarget="panelChoice" title="Показать панель" hidden>Панели</button>
       <div id="perspective" role="group" aria-label="Перспектива">
@@ -71,18 +78,6 @@
           </svg>
         </button>
       </div>
-      <button id="undoDraft" disabled title="Отменить правку" data-icon="undo-2"></button>
-      <button id="redoDraft" disabled title="Повторить" data-icon="redo-2"></button>
-      <button id="save" disabled title="Сохранить текущую вкладку (Ctrl+S)">
-        <span data-icon="save"></span>Сохранить
-      </button>
-      <button
-        id="panelToggle"
-        disabled
-        title="Свойства или структура модуля (F4)"
-        data-icon="panel-right"
-      ></button>
-      <button id="syntaxButton" data-icon="book-open" title="Синтакс-помощник (Ctrl+F1)" aria-label="Синтакс-помощник"></button>
       <button id="ideSettings" title="Настройки IDE" aria-label="Настройки IDE" data-icon="settings"></button>
       <button id="theme"></button>
     </header>
@@ -375,7 +370,7 @@
             </div>
             <div id="splitter" hidden></div>
             <div id="preview" hidden></div>
-            <div id="notice" hidden></div>
+            <div id="notice">Открытие рабочей области…</div>
           </div>
           <div id="objectModes" hidden>
             <div id="objectTabs" class="formStrip" role="tablist" aria-label="Разделы объекта"></div>
@@ -630,6 +625,10 @@
       <hr>
       <button id="dbgSettings"><span data-icon="settings"></span><span>Настройки отладки…</span></button>
     </div>
+    <div id="toolOverflow" class="toolMenu" role="menu" aria-label="Другие кнопки" popover></div>
+    <div id="toolList" class="toolMenu" role="menu" aria-label="Кнопки панели" popover></div>
+    <div id="toolMark" hidden></div>
+    <div id="toolGhost" popover="manual"></div>
     <div id="panelMenu" class="panelMenu" popover></div>
     <div id="panelPreview" hidden></div>
     <div id="panelChoice" class="panelMenu" popover></div>
@@ -753,7 +752,7 @@
     </dialog>
     <footer>
       <button id="applications" aria-controls="wsPanel wsBasesPanel" aria-expanded="false"><span data-icon="database"></span>Приложения</button>
-      <button id="toggleDebug" aria-controls="dbgTargets" aria-expanded="false" title="Предметы отладки"><span data-icon="bug"></span><span id="dbgStatus" role="status">Нет подключения</span></button>
+      <button id="toggleDebug" aria-controls="dbgTargets" aria-expanded="false" title="Предметы отладки"><i data-icon="bug"></i><span id="dbgStatus" role="status">Нет подключения</span></button>
       <button id="toggleProcesses" aria-controls="processes" aria-expanded="false" title="Показать процессы">
         <i data-icon="list-checks"></i>Процессы<span id="wsProgress" hidden></span>
       </button>
@@ -1219,6 +1218,8 @@
       </div>
     </dialog>
     <script src="icons.js"></script>
+    <script src="ideSettings.js"></script>
+    <script src="toolbar.js"></script>
     <script src="ask.js"></script>
     <script src="syntaxHelpIndex.js"></script>
     <script src="syntaxHelp.js"></script>
@@ -1289,7 +1290,6 @@
     <script src="dataEditors.js"></script>
     <script src="basePicker.js"></script>
     <script src="projectAssistant.js"></script>
-    <script src="ideSettings.js"></script>
     <script src="debugLaunch.js"></script>
     <script src="platformCommands.js"></script>
     <script src="gitIndex.js"></script>

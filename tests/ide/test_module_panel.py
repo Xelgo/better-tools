@@ -83,6 +83,71 @@ class Browser(unittest.TestCase):
         self.fail("The layout is not saved")
 
 
+class WindowTop(Browser):
+    def test_opening_and_failure(self):
+        with self.session() as page:
+            expect(page.locator("header :is(#name, #version, #supportButton)")).to_have_count(0)
+            pending = []
+            page.route("**/api/workspace?*", lambda route: pending.append(route))
+            page.reload()
+            notice = page.locator("#notice")
+            expect(notice).to_be_visible()
+            expect(notice).to_have_text("Открытие рабочей области…")
+            pending[0].fulfill(status=400, json={"error": "Не удалось прочитать проекты"})
+            expect(notice).to_have_text("Не удалось прочитать проекты")
+            expect(notice).to_be_visible()
+
+    def test_versions_and_project_titles(self):
+        name = "УправлениеЗапасамиИПоставкамиПредприятия"
+        version = "3.1.4.159265358979323846"
+        write(self.root, "Configuration.xml", descriptor("Configuration", name, properties=(
+            "<Synonym><item><lang>ru</lang><content>Учёт запасов</content></item></Synonym>"
+            f"<Vendor>Склад &amp; Сбыт</Vendor><Version>{version}</Version>")))
+        addon = self.folder / "addon"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение", properties=(
+            "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"
+            "<Vendor>Поставка</Vendor><Version>1.2</Version>")))
+        with self.session(width=850) as page:
+            expect(page).to_have_title("better tools — src")
+            page.evaluate("""path => projects.post({op: "project", path, kind: "extension",
+                label: "Поправки", owner: "main"})""", str(addon))
+            page.reload()
+            wait_for_ide(page)
+            roots = page.locator("#tree .row:has(.Configuration)")
+            expect(roots.locator(".configVersion")).to_have_text([version, "1.2"])
+            self.assertIn(f"{name}\nУчёт запасов\n{version}\nСклад & Сбыт", roots.first.get_attribute("title"))
+            self.assertIn("Дополнение\n1.2\nПоставка", roots.last.get_attribute("title"))
+            for selector in (".label", ".configVersion"):
+                self.assertTrue(roots.first.locator(selector).evaluate("""el =>
+                    el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'"""))
+            roots.last.locator(".label").click()
+            expect(page).to_have_title("better tools — Поправки")
+            page.fill('#objectPage [data-key="Vendor"] input', "Новый поставщик")
+            page.fill('#objectPage [data-key="Version"] input', "2.0")
+            page.click("#save")
+            expect(roots.locator(".configVersion")).to_have_text([version, "2.0"])
+            self.assertIn("2.0\nНовый поставщик", roots.last.get_attribute("title"))
+            write(self.root, "Configuration.xml", descriptor("Configuration", "Обновлено"))
+            page.click("#reload")
+            expect(roots.first.locator(".label")).to_have_text("Обновлено")
+            expect(roots.first.locator("small")).to_have_count(0)
+            expect(roots.last.locator(".configVersion")).to_have_text("2.0")
+
+    def test_support_from_root(self):
+        with self.session() as page:
+            root = page.locator("#tree .row:has(.Configuration)")
+            expect(root.locator("small")).to_have_count(0)
+            root.locator(".supportIcon").click()
+            expect(page.locator("#objectPage")).to_be_visible()
+            page.focus("#tree")
+            page.keyboard.press("Shift+F10")
+            page.keyboard.press("ArrowUp")
+            expect(page.get_by_role("menuitem", name="Настроить поддержку…")).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(page.locator("#supportDialog")).to_be_visible()
+            expect(page.locator("#supportNote")).to_contain_text("В выгрузке нет поставки")
+
+
 class ModulePanel(Browser):
     def shown(self, page, path):
         open_module(page, path)
@@ -146,7 +211,7 @@ class ModulePanel(Browser):
 
     def test_closing_survives_restart_and_other_tabs(self):
         for close in (lambda page: page.keyboard.press("F4"), lambda page: page.click("#closePanel"),
-                      lambda page: page.click("#panelToggle")):
+                      lambda page: page.dispatch_event("#panelToggle", "click")):
             with self.session() as page:
                 self.shown(page, COMMON)
                 close(page)

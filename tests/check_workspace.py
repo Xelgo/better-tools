@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         try:
             add_project(first, base / "addon" if first == "extension" else external.parent)
             expect(page.locator("#tree .supportIcon")).to_have_count(0)
-            expect(page.locator("#supportButton")).to_be_hidden()
+            expect(page.locator("#supportButton")).to_have_count(0)
             expect(page.locator("#wsAdd")).to_be_disabled()
             expect(page.locator("#wsApps button")).to_have_count(0)
             reject(op="bind", owner="main", base=dict(kind="server", name="Test", server="test", ref="test"))

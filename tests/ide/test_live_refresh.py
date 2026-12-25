@@ -133,7 +133,7 @@ class LiveRefresh(unittest.TestCase):
     def draft(self, page):
         page.locator("#outline [data-ref]").get_by_text("ПервоеПоле", exact=True).click()
         if not page.locator("#palette").is_visible():
-            page.click("#panelToggle")
+            page.dispatch_event("#panelToggle", "click")
         width = page.locator('#palette [data-key="Width"] input')
         width.fill("37")
         page.wait_for_function("active.dirty")

@@ -89,6 +89,13 @@ window.installTreeActions = function installTreeActions() {
     );
     const n = rows[focusIndex].n;
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return;
+    if (n.kind === "Configuration" && (e.key === "ContextMenu" || e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      projects.focus(n);
+      const rect = (tree.querySelector('[data-i="' + focusIndex + '"]') || tree).getBoundingClientRect();
+      showTreeMenu(n, {clientX: rect.left, clientY: rect.bottom});
+      return;
+    }
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       choose(n);
@@ -254,7 +261,9 @@ function treeMenu(n) {
     extra.push(command("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path)));
   if (layout && projects.forPath(layout.path)?.project?.gitRoot)
     extra.push(command("Сравнить или заменить описание формы из Git…", "git-compare", () => gitTools.select(n.workspaceId, layout.path)));
-  if (n.supportId) extra.push(command("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId)));
+  if (n.kind === "Configuration" && projects.isConfiguration(n))
+    extra.push(command("Настроить поддержку…", "shield-check", () => supportEditor.open()));
+  else if (n.supportId) extra.push(command("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId)));
   if (classic && extra.length) line();
   items.push(...extra);
   return items;

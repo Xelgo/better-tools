@@ -7,6 +7,7 @@ import sys
 import unittest
 
 from test_module_panel import Browser, CATALOG, COMMON, MANAGER, ROOT, expect, open_module
+from clean_dump import open_support
 from check_forms import write
 
 sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
@@ -175,7 +176,7 @@ class Questions(Browser):
         rules = self.root / "Ext/ParentConfigurations.bin"
         original = rules.read_bytes()
         with self.session() as page:
-            page.click("#supportButton")
+            open_support(page)
             dialog = page.locator("#supportDialog")
             page.locator("#supportRows select:enabled").first.select_option("2")
             expect(page.locator("#supportSave")).to_be_enabled()
@@ -229,7 +230,7 @@ class Questions(Browser):
             rules.write_bytes(closed)
             with self.subTest(mode=mode), self.session() as page:
                 page.route("**/api/support", answer)
-                page.click("#supportButton")
+                open_support(page)
                 expect(page.locator("#supportNote")).to_contain_text("можно выбрать при включении изменений")
                 page.click("#supportEnable")
                 found = self.question(page, "Поддержка конфигурации")

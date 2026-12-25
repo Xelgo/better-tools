@@ -89,6 +89,7 @@ function renderTreeRows(force = false) {
     const group = n.kind === "group";
     const detail = treeSearch.detailHtml(n);
     const support = projects.isConfiguration(n) ? n.support : undefined;
+    const version = n.kind === "Configuration" && n.parent.data.version;
     return (
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
@@ -102,7 +103,7 @@ function renderTreeRows(force = false) {
       '" style="--depth:' +
       depth +
       '" title="' +
-      esc([n.label, supportEditor.label(support), n.tip].filter(Boolean).join("\n")) +
+      esc(projects.metadataTitle(n, support)) +
       '"><span class="arrow">' +
       (branch(n) ? icon(open ? "chevron-down" : "chevron-right") : "") +
       "</span>" +
@@ -111,6 +112,7 @@ function renderTreeRows(force = false) {
       '<span class="label">' +
       treeSearch.labelHtml(n) +
       "</span>" +
+      (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + groupCount(n) + "</small>"
         : detail
@@ -421,6 +423,7 @@ function refreshActions() {
   $("undoDraft").disabled = !t || t.saving || t.support === 0 || !(t.pendingQuery || t.model?.canUndo() || t.history.length);
   $("redoDraft").disabled = !t || t.saving || t.support === 0 || !(t.model?.canRedo() || t.redo.length);
   $("panelToggle").disabled = !t || t.mode === "xml" || templateModes.includes(t.mode) || visualFiles.includes(t.mode);
+  buttonBar.refresh();
 }
 function mark(t) {
   const dirty =
@@ -443,10 +446,10 @@ function mark(t) {
     refreshActions();
   }
 }
-window.jumpLine = function jumpLine(line, column = 1) {
+window.jumpLine = function jumpLine(line, column = 1, focus = true) {
   editor.setPosition({ lineNumber: line, column });
   editor.revealLineInCenter(line);
-  editor.focus();
+  if (focus) editor.focus();
 };
 function updateMethods(t) {
   if (active !== t || t.mode !== "bsl") return;
@@ -734,8 +737,6 @@ async function saveActive() {
   }
 }
 $("save").onclick = saveActive;
-$("undoDraft").onclick = () => window.historyStep(false);
-$("redoDraft").onclick = () => window.historyStep(true);
 $("config").onclick = () => show(configuration, "object");
 function locateActive() {
   if (!active) return;
@@ -792,7 +793,7 @@ async function init() {
   debugTools.init(breakpoints);
   window.watchMetadata();
   paint();
-  if (!projects.nodes.length) return;
+  if (!projects.nodes.length) return notice("");
   // 在恢复标签前异步启动语言服务，启动本身不能发起全项目诊断。
   const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
   if (first) void bslContext.ensureStarted(first.cfg.path);
