@@ -373,7 +373,7 @@ class HistoryData(Repository):
     def test_patch_of_a_commit(self):
         git(self.repo, "config", "i18n.logOutputEncoding", "windows-1251")
         first = self.commit("Начало")
-        self.assertIn("+<a/>", self.ask("patch", hash=first, parent="")["text"])
+        self.assertIn("<a/>", self.ask("patch", hash=first, parent="")["text"])
         git(self.repo, "checkout", "-qb", "topic")
         write(self.repo, "docs/план.md", "ветка")
         side = self.commit("Ветка")

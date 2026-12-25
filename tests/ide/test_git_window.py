@@ -103,6 +103,8 @@ class GitWindow(Browser):
 
     def test_height_of_the_panel_is_kept(self):
         with self.session() as page:
+            # The page saves the layout after the first change of it.
+            page.evaluate("panelDock.rememberInspector(!panelDock.bslInspector())")
             for _ in range(300):
                 layout = self.layout(page)
                 if layout and "git" in layout.get("perspectives", {}):
