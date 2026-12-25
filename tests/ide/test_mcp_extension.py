@@ -237,6 +237,18 @@ class McpExtension(McpArea):
         self.assertIn("недоступна", offline["extensionForm"]["reason"])
         self.refused("нет связанной", "refresh_form", formPath=form, revision=offline["revision"], stamp=offline["stamp"])
 
+    def test_open_borrowed_form_follows_the_original(self):
+        path = "Catalogs/Товары/Forms/Карточка.xml"
+        self.borrow(fqn="Catalog.Товары.Form.Карточка")
+        with self.page() as page:
+            page.evaluate("async path => { await show(await resolveFileNode(path), 'form'); }", f"@{self.target}/{path}")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            self.assertFalse(page.evaluate("active.doc.extensionForm.outdated"))
+            state = check_form(partial(self.ok, project="Учёт"), "Catalog.Товары.Form.Карточка")
+            self.ok("add_form_element", project="Учёт", formPath="Catalog.Товары.Form.Карточка", revision=state["revision"],
+                    kind="LabelDecoration", name="Условия")
+            page.wait_for_function("active.doc.extensionForm.outdated", timeout=8000)
+
     def test_own_handlers_and_paths_in_borrowed_form(self):
         form = "Catalog.Товары.Form.Карточка"
         self.borrow(fqn=form)

@@ -468,6 +468,8 @@ window.debugTools = (() => {
     decorations = editor.createDecorationsCollection();
     errorDecoration = editor.createDecorationsCollection();
     editor.onDidChangeModel(decorate);
+    // A text read again from the disk has no marks.
+    editor.onDidChangeModelContent((e) => e.isFlush && decorate());
     editor.onMouseDown((e) => {
       if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position)
         return;

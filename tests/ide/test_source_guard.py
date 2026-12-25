@@ -369,6 +369,13 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(self.index.accepts("Configuration.xml"))
         self.assertEqual(self.index.hashes[self.rel], sha256(b"old").hexdigest())
 
+    @unittest.skipIf(sys.platform == "win32" or not shutil.which("node"), "Windows has its own watcher")
+    def test_program_of_the_package_works_as_node(self):
+        with patch.dict(os.environ, ONEC_NODE=shutil.which("node"), PATH=""):
+            self.start()
+        self.assertTrue(self.index.native)
+        self.assertFalse(self.logs)
+
     def test_blocked_watcher_is_replaced_once(self):
         fallback = [sys.executable, "-c", WATCHER]
         silent = [sys.executable, "-c", "raise SystemExit(3)"]

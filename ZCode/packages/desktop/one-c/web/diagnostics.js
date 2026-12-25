@@ -315,6 +315,11 @@ window.bslDiagnostics = (() => {
       if (projects.forPath(path)?.workspaceId === id && !(keepLive && live.has(path))) replace(path);
     if (keepLive) refresh();
   }
+  /** The rows of closed modules from the last check of the project follow their files. */
+  async function filesChanged(paths) {
+    for (const path of paths)
+      if (checked.has(path) && !live.has(path)) await checkDisk(checked.get(path), path);
+  }
   function recheckProject(id) {
     forgetProject(id);
     for (const entry of live.values()) {
@@ -328,5 +333,5 @@ window.bslDiagnostics = (() => {
     context.state = "failed";
     tools();
   }
-  return { scanProcess, attach, detach, selectionChanged, forgetProject, recheckProject, serverFailed };
+  return { scanProcess, attach, detach, selectionChanged, forgetProject, recheckProject, filesChanged, serverFailed };
 })();

@@ -82,8 +82,8 @@ def revision(data):
 
 def metadata_stamp(dump, rel):
     file = dump.path(rel)
-    if file.suffix.lower() not in (".xml", ".bsl"):
-        raise ValueError("Ожидается описание метаданных XML или модуль BSL")
+    if file.suffix.lower() not in (".xml", ".bsl", ".bin", ".txt", ".html"):
+        raise ValueError("Ожидается файл, который открывается в редакторе")
     try:
         info = file.stat()
     except FileNotFoundError:
