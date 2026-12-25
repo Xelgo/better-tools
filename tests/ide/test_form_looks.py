@@ -6,11 +6,13 @@ All places are counted from the corner where the contents of the form begin, not
 """
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
@@ -1176,6 +1178,7 @@ class Taxi(unittest.TestCase):
 class Interface85(unittest.TestCase):
     def test_auto(self):
         sys.path.insert(0, str(WEB.parent))
+        import metadata
         from extension_borrow import form_stamp
         from metadata import Dump
 
@@ -1187,12 +1190,16 @@ class Interface85(unittest.TestCase):
             extension = Dump(other)
             extension.base_dump = main
             rel = "CommonForms/Окно/Ext/Form.xml"
+            times = iter(range(10**18, 2 * 10**18, 10**9))
 
             def look(mode, form="Any", version="DontUse", theme="Dark", dump=main):
                 write(root, "Configuration.xml", descriptor("Configuration", "Учёт", properties=(
                     f"<CompatibilityMode>{version}</CompatibilityMode>"
                     f"<InterfaceCompatibilityMode>{mode}</InterfaceCompatibilityMode>"
                     f"<ClientApplicationTheme>{theme}</ClientApplicationTheme>")))
+                # Two writes in a row can get the same time.
+                time = next(times)
+                os.utime(root / "Configuration.xml", ns=(time, time))
                 write(dump.root, "CommonForms/Окно.xml", descriptor("CommonForm", "Окно", properties=(
                     f"<UseInInterfaceCompatibilityMode>{form}</UseInInterfaceCompatibilityMode>")))
                 return dump.preview_interface(rel)
@@ -1217,6 +1224,13 @@ class Interface85(unittest.TestCase):
             for mode in ("Version8_2", "Version8_2EnableTaxi"):
                 self.assertEqual(look(mode), "legacy")
             self.assertEqual(look("Version8_5", dump=extension), "dark")
+            # An unchanged configuration is read once for all its forms and extensions, but not for another project.
+            with patch("metadata.xml", wraps=metadata.xml) as read:
+                self.assertEqual([main.preview_interface(rel), extension.preview_interface(rel)], ["dark", "dark"])
+                read.assert_not_called()
+                self.assertEqual(look("Version8_5", theme="Auto"), "light")
+                read.assert_called_once()
+                self.assertEqual(Dump(other).preview_interface(rel), "taxi")
             # Without a native watcher the open forms are updated by their stamps.
             before = form_stamp(main, rel), form_stamp(extension, rel)
             write(root, "Configuration.xml", descriptor("Configuration", "Другая"))

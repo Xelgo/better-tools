@@ -341,6 +341,7 @@ class Dump:
         self._stamp=None
         self._preview_commands = {}
         self._preview_bases = {}
+        self._preview_config = None, None
 
     @property
     def support(self):
@@ -963,7 +964,14 @@ class Dump:
         if self.external or base is None:
             return "taxi"
         try:
-            props = xml(base.path("Configuration.xml")).find("Configuration/Properties")
+            # Every repaint of the form comes here, and this file lists all the objects of the configuration.
+            file = base.path("Configuration.xml")
+            stat = file.stat()
+            stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            previous, props = base._preview_config
+            if previous != stamp:
+                props = xml(file).find("Configuration/Properties")
+                base._preview_config = stamp, props
         except (OSError, ValueError, ET.ParseError, LookupError):
             return "taxi"
         if props is None or props.find("ConfigurationExtensionPurpose") is not None:
