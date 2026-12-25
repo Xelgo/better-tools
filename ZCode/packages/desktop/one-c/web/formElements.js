@@ -285,7 +285,7 @@ window.formElementsDraft = (() => {
           kind.add(new Option("Поле флажка", "CheckBoxField"));
       }
       kind.add(new Option("Обычная группа", "UsualGroup"));
-      $("newElementName").placeholder = entry ? input.value.split(".").at(-1) : "Автоматически";
+      $("newElementName").placeholder = entry ? entry.controlName || input.value.split(".").at(-1) : "Автоматически";
       $("newElementTitle").placeholder = entry?.title || "По реквизиту";
       if (entry?.table) {
         const table = t.doc.nodes.find(

@@ -6,34 +6,10 @@ from xml.etree.ElementTree import ParseError
 from data_types import attribute_source
 from metadata import TYPE_NAMES, group, indexed, localized, node, object_path, type_summary, xml
 from properties import _STANDARD_NAMES
+from standard_attributes import DEFAULTS, available, data_type
 
 MEMBERS = {"Attribute", "Dimension", "Resource", "TabularSection", "AddressingAttribute", "AccountingFlag",
            "ExtDimensionAccountingFlag"}
-DEFAULTS = {
-    "Catalog": ("Ref", "Code", "Description", "Owner", "Parent", "IsFolder", "DeletionMark", "Predefined",
-                "PredefinedDataName"),
-    "Document": ("Ref", "Number", "Date", "Posted", "DeletionMark"),
-    "TabularSection": ("LineNumber",),
-}
-
-
-def standard_type(owner, props, key):
-    if key in ("Ref", "Parent"):
-        return TYPE_NAMES.get(owner.tag + "Ref", owner.tag) + "." + props.findtext("Name", "")
-    if key == "Owner":
-        return ", ".join(TYPE_NAMES.get(item.text.partition(".")[0] + "Ref", "") + "." + item.text.partition(".")[2]
-                         for item in props.findall("Owners/Item") if item.text)
-    if key in ("Code", "Number"):
-        return "Число" if props.findtext(key + "Type") == "Number" else "Строка"
-    if key in ("LineNumber", "Order", "PeriodAdjustment"):
-        return "Число"
-    if key in ("Description", "PredefinedDataName", "DataVersion"):
-        return "Строка"
-    if key in ("Date", "Period", "BegOfPeriod", "EndOfPeriod"):
-        return "Дата"
-    if key in ("Posted", "DeletionMark", "IsFolder", "Predefined", "Active", "Executed", "OffBalance", "TurnoversOnly"):
-        return "Булево"
-    return {"Recorder": "ДокументСсылка", "RecordType": "ВидДвиженияНакопления"}.get(key, "")
 
 
 def standards(obj, owner):
@@ -44,21 +20,13 @@ def standards(obj, owner):
     items.update({e.get("name"): e for e in props.findall("StandardAttributes/StandardAttribute") if e.get("name")})
     rows = []
     for key, item in items.items():
-        if key in ("Parent", "IsFolder") and props.findtext("Hierarchical") != "true":
-            continue
-        if key == "IsFolder" and props.findtext("HierarchyType") == "HierarchyOfItems":
-            continue
-        if key == "Owner" and props.find("Owners/Item") is None:
-            continue
-        if key in ("Code", "Description", "Number", "LineNumber") and props.findtext(key + "Length") == "0":
-            continue
-        if key == "Period" and props.findtext("InformationRegisterPeriodicity") == "Nonperiodical":
+        if not available(obj, key):
             continue
         label = _STANDARD_NAMES.get(key, key)
         identifier = "".join(w[:1].upper() + w[1:] for w in label.split()).replace("ё", "е")
         rows.append(node(identifier, "StandardAttribute", standard=True, dataName=key, owner=owner,
                          ref="standard-" + key, synonym=(localized(item, "Synonym") if item is not None else "") or label,
-                         dataType=standard_type(obj, props, key), length=props.findtext(key + "Length", ""),
+                         dataType=data_type(obj, key), length=props.findtext(key + "Length", ""),
                          required=item is not None and item.findtext("FillChecking") == "ShowError",
                          extensionOrigin="source", extensionChanged=False))
     return rows

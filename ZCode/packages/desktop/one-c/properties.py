@@ -8,6 +8,7 @@ from itertools import permutations
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 from xml.sax.saxutils import escape
+import standard_attributes
 import web_service
 import configuration_fields as configuration
 from subscriptions import source_tag
@@ -348,6 +349,7 @@ BusinessProcess Бизнес-процесс
 Started Стартован
 HeadTask Головная задача
 Completed Завершён
+ValueType Тип значения
 ExchangeDate Дата обмена
 ThisNode Этот узел
 ReceivedNo Номер принятого сообщения
@@ -893,20 +895,20 @@ def _project(raw, changes=()):
         standards = prop_root.findall("StandardAttributes/StandardAttribute")
         for child in standards:
             visit(child, node_id, "Стандартные реквизиты")
-        # При стандартных настройках платформа может не выгрузить сам узел НомерСтроки.
-        length = prop_root.findtext("LineNumberLength", "")
-        if (el.tag == "TabularSection" and length.isdecimal() and int(length) > 0
-                and not any(child.get("name") == "LineNumber" for child in standards)):
-            line_id = node_id + "@line"
-            nodes.append(dict(id=line_id, parent=node_id, kind="StandardAttribute",
-                              name=_STANDARD_NAMES["LineNumber"], sourceName="LineNumber",
-                              group="Стандартные реквизиты", props=[
-                                  dict(id=line_id+"@name", key="Name", label="Имя", value="НомерСтроки",
-                                       kind="readonly", group="Основные"),
-                                  dict(id=line_id+"@length", key="LineNumberLength",
-                                       label=_LABELS["LineNumberLength"], value=length,
-                                       kind="readonly", group="Данные"),
-                              ]))
+        # Со значениями по умолчанию платформа не выгружает эти узлы. Порядок обратный, как в её XML.
+        for key in () if standards or form else reversed(standard_attributes.defaults(el)):
+            standard_id = node_id + "@standard-" + key
+            size = key + "Length"
+            rows = [("Name", "Имя", _STANDARD_NAMES[key], "Основные"),
+                    ("Default", "Изменение", "Недоступно. В XML нет узла StandardAttributes, действуют значения "
+                                             "по умолчанию.", "Основные"),
+                    ("Type", "Тип", standard_attributes.data_type(el, key), "Данные"),
+                    (size, _LABELS.get(size), prop_root.findtext(size), "Данные")]
+            nodes.append(dict(id=standard_id, parent=node_id, kind="StandardAttribute", name=_STANDARD_NAMES[key],
+                              sourceName=key, group="Стандартные реквизиты", implicit=True, props=[
+                                  dict(id=standard_id + "@" + field, key=field, label=label, value=value,
+                                       kind="readonly", group=category)
+                                  for field, label, value, category in rows if value]))
         for child in el:
             if child.tag == "ChildObjects":
                 for obj in child:

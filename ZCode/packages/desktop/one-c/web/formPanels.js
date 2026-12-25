@@ -20,6 +20,13 @@ function formObjectFields(obj, standard = false) {
     (standard && g.type === "StandardAttribute") ||
     ["Attribute","TabularSection","Dimension","Resource","AddressingAttribute"].includes(g.type)).flatMap(g => g.children);
 }
+// Стандартных реквизитов нет в дереве метаданных, их состав приходит вместе с путями к данным.
+function formStandardFields(t, prefix, owner) {
+  return Object.entries(t.doc.formPaths || {})
+    .filter(([path, info]) => info.standard && path.slice(0, path.lastIndexOf(".")) === prefix)
+    .map(([path, info]) => ({ label: info.alias.split(".").at(-1), dataName: path.split(".").at(-1),
+      kind: "StandardAttribute", synonym: info.title, dataType: info.dataType, owner, ref: "standard-" + path }));
+}
 async function openFormSource(target) {
   if (!target.parent && (target.owner || target.path)) {
     const owner = await resolveFileNode(target.owner || target.path);
@@ -330,7 +337,8 @@ function formDataRows(t, groups, focus) {
     const title = get("Title") || n.synonym || "";
     const primary = !fromOwner && main(n);
     const inherited = n.extensionOrigin === "source";
-    const subs = fromOwner ? formObjectFields(n, true) : [...(groups.get(n.id)?.get("Колонки")||[])];
+    const standard = owner => root.objectSource ? [] : formStandardFields(t, path, owner);
+    const subs = fromOwner ? [...(n.kind === "TabularSection" ? standard(n.owner) : []), ...formObjectFields(n, true)] : [...(groups.get(n.id)?.get("Колонки")||[])];
     if (fromOwner) {
       const props = [["Name", "Имя", name], ["Title", "Заголовок", title], ["Type", "Тип", type]]
         .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:"Основные" }));
@@ -341,6 +349,7 @@ function formDataRows(t, groups, focus) {
       if (attr && !depth) {
         const source = formAttributeSource(t,n);
         if (source && !source.children) loading.add(source);
+        if (source) subs.push(...standard(source.path));
         subs.push(...formObjectFields(source, true));
       }
     }
