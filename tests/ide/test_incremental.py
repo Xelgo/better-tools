@@ -1480,6 +1480,7 @@ class Incremental(unittest.TestCase):
             "types of a changed object": dict(parts=[section("rows2", "Тест", ids=("t7", "t2"))], touched=True),
             "part of a new object": dict(new=["three", section("rows", "Третий")]),
             "new object is a part elsewhere": dict(new=["column"]),
+            "part of a new object is a template elsewhere": dict(new=["three", part("Attribute", "text", "Код")]),
             "new object and its part": dict(new=["three", part("Attribute", "three", "Код")]),
             "types of a new object": dict(new=["three", section("rows2", "Третий", ids=("t5", "t7"))]),
             "type names of a new object": dict(new=["three"], inside=types("CatalogRef.Второй", "t5", "t6")),
