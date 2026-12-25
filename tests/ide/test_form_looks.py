@@ -499,6 +499,8 @@ def sample_form(sample):
         return item(kind, key, *children, **values)
 
     options = {"ScaleVariant": sample.get("scale", "Normal")}
+    if "ChildrenAlign" in sample:
+        options["ChildrenAlign"] = sample["ChildrenAlign"]
     if "bar" in sample:
         options.update(CommandBarLocation="Auto", barRef="bar", bar=[build(x) for x in sample["bar"]], autofill=False)
     return [build(row) for row in sample["items"]], types, options
@@ -679,6 +681,11 @@ class Taxi(unittest.TestCase):
             show(page, "Один", [longest], room=1767)
             self.assertGreater(boxes(".fieldLabel")[0]["width"], 300)
             self.assertLess(boxes(".fieldLabel")[0]["height"], 25)
+            items, types, options = sample_form(SAMPLES["ПределЗаголовка"])
+            show(page, "Заголовки по отдельности", items, types, 1767, **options)
+            labels = boxes(".fieldLabel")
+            self.assertGreater(labels[-1]["width"], 1000)
+            self.assertLess(labels[0]["width"], 200)
             show(page, "Заголовки", known["ШиринаЗаголовков"], room=867)
             titles, inputs = boxes(".fieldLabel"), boxes(".input")
             self.assertEqual([round(box["height"] / 16) for box in titles], [1, 1, 2, 2])
