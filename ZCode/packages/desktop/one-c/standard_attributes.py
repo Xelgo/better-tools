@@ -45,13 +45,13 @@ def available(obj, key):
             return False
     if key == "Owner":
         return props.find("Owners/Item") is not None
-    if key in ("Code", "Description", "Number", "LineNumber"):
-        return props.findtext(key + "Length") != "0"
     if obj.tag == "InformationRegister":
         if key == "Period":
             return props.findtext("InformationRegisterPeriodicity") != "Nonperiodical"
         if key in ("Recorder", "LineNumber", "Active"):
             return props.findtext("WriteMode") == "RecorderSubordinate"
+    if key in ("Code", "Description", "Number", "LineNumber"):
+        return props.findtext(key + "Length") != "0"
     return key != "RecordType" or props.findtext("RegisterType") != "Turnovers"
 
 
