@@ -171,3 +171,116 @@ class FormElements(unittest.TestCase):
                     expect(field).to_be_visible()
                 finally:
                     browser.close()
+
+
+class AttributeSelection(unittest.TestCase):
+    def open_form(self, count=0):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve() / "Проект"
+        data = project(root, '<InputField name="Дата" id="1"/>')
+        if count:
+            owner = root / f'Documents/{data["doc"]}.xml'
+            extra = "".join(f"<Attribute><Properties><Name>Поле{i}</Name></Properties></Attribute>" for i in range(count))
+            owner.write_bytes(owner.read_bytes().replace(b"<Form>", extra.encode() + b"<Form>"))
+        self.file = root / data["path"] / "Ext/Form.xml"
+        self.main = data["main"]
+        self.table = data["table"]
+        self.columns = data["columns"]
+        url = self.enterContext(reader(root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1600, "height": 1050})
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+        page.locator("#formData .mainAttribute [data-expand]").click()
+        expect(self.row(page, self.table)).to_be_visible()
+        self.root = page.locator('#outline [data-ref="0"]')
+        self.picked = page.locator("#outline .part.picked")
+        return page
+
+    def row(self, page, field):
+        return page.locator(f'#formData [data-form-path="{self.main}.{field}"]')
+
+    def test_visible_selection_and_focus(self):
+        page = self.open_form()
+        picked = page.locator("#formData .picked")
+        number, date, mark = (self.row(page, key) for key in ("Number", "Date", "DeletionMark"))
+        date.click()
+        number.click(modifiers=["ControlOrMeta"])
+        expect(picked).to_have_count(2)
+        expect(page.locator("#subject")).to_contain_text("Номер")
+        date.click(modifiers=["ControlOrMeta"])
+        expect(picked).to_have_count(1)
+        expect(page.locator("#subject")).to_contain_text("Дата")
+        number.click()
+        mark.click(modifiers=["Shift"])
+        expect(picked).to_have_count(3)
+        page.keyboard.press("Shift+ArrowUp")
+        expect(picked).to_have_count(2)
+        expect(date.locator("[data-field]")).to_be_focused()
+        page.keyboard.press("Shift+ArrowDown")
+        expect(picked).to_have_count(3)
+        page.keyboard.press("ControlOrMeta+a")
+        expect(picked).to_have_count(page.locator("#formData [data-field]").count())
+        date.click()
+        page.locator("#dataFilter").press("ControlOrMeta+a")
+        expect(picked).to_have_count(1)
+        page.locator("#formData .mainAttribute [data-field]").click(modifiers=["ControlOrMeta"])
+        page.locator("#formData .mainAttribute").drag_to(self.root)
+        expect(self.picked).to_have_text(["Дата1"])
+        expect(page.locator("#status")).to_contain_text(self.main)
+
+    def test_drag_order_marker_and_undo(self):
+        page = self.open_form()
+        date, number = (self.row(page, key) for key in ("Date", "Number"))
+        date.click()
+        number.click(modifiers=["ControlOrMeta"])
+        date.drag_to(page.locator('#outline [title^="Дата"]'), target_position={"x": 8, "y": 3})
+        expect(self.picked).to_have_text(["Номер", "Дата1"])
+        self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Номер", "Дата1", "Дата"])
+        page.evaluate("historyStep(false)")
+        self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Дата"])
+        expect(page.locator("#formData .picked")).to_have_count(2)
+        self.row(page, "Posted").drag_to(self.root)
+        expect(self.picked).to_have_text(["Проведен"])
+        self.assertEqual(page.evaluate("active.doc.layout.children.length"), 2)
+
+    def test_table_columns_and_partial_drop(self):
+        page = self.open_form()
+        table = self.row(page, self.table)
+        table.locator("[data-expand]").click()
+        column = self.table + "." + self.columns[0]
+        cell = self.row(page, column)
+        cell.click()
+        self.row(page, "Date").click(modifiers=["ControlOrMeta"])
+        cell.drag_to(self.root)
+        expect(self.picked).to_have_text(["Дата1"])
+        expect(page.locator("#status")).to_contain_text(column)
+        table.locator("[data-field]").click()
+        cell.click(modifiers=["ControlOrMeta"])
+        self.row(page, "Number").click(modifiers=["ControlOrMeta"])
+        page.click("#addFormElement")
+        expect(self.picked).to_have_text(["Номер", self.table])
+        page.evaluate("saveActive()")
+        items = xml(self.file.read_bytes()).find("ChildItems")
+        self.assertEqual([n.get("name") for n in items], ["Дата", "Дата1", "Номер", self.table])
+        self.assertEqual([n.get("name") for n in items.find("Table/ChildItems")], self.columns)
+        cell.click()
+        self.row(page, self.table + "." + self.columns[1]).click(modifiers=["ControlOrMeta"])
+        page.click("#addFormElement")
+        expect(self.picked).to_have_text([name + "1" for name in self.columns[:2]])
+
+    def test_large_drag_renders_once(self):
+        page = self.open_form(300)
+        page.fill("#dataFilter", "Поле")
+        first = self.row(page, "Поле0")
+        first.click()
+        page.keyboard.press("ControlOrMeta+a")
+        page.evaluate("""() => {
+            const render = window.renderForm;
+            window.renders = 0;
+            window.renderForm = (...args) => { window.renders++; return render(...args); };
+        }""")
+        first.drag_to(self.root)
+        expect(self.picked).to_have_count(300)
+        self.assertEqual(page.evaluate("[renders, active.structure.formSteps.length, active.history.length]"), [1, 1, 1])
