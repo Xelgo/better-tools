@@ -34,4 +34,6 @@
 
 Better Tools использует [ZCode](https://github.com/zai-org/ZCode) от Z.AI ([Apache-2.0](ZCode/LICENSE)). Подсказки и диагностику кода предоставляет [BSL Analyzer 0.4.10](https://github.com/itrous/bsl-analyzer/tree/v0.4.10) ([MIT](licenses/BSL-Analyzer/LICENSE-MIT)).
 
+Благодарим [alonehobo](https://github.com/alonehobo), автора [BslEdit](https://github.com/alonehobo/BslEdit), за разрешение использовать отдельные фрагменты кода BslEdit в Better Tools.
+
 [Исходные проекты, изменения и лицензии](licenses/README.md)
