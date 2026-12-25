@@ -148,6 +148,8 @@ class Breakpoints(test_module_panel.Browser):
                 row.locator("[data-condition]").click()
                 expect(page.locator("#dbgPoints .monaco-editor")).to_have_count(1)
                 page.keyboard.press("ControlOrMeta+Space")
+                page.wait_for_timeout(650)
+                page.screenshot(path=f"reports/{theme}.png", clip=dict(x=0, y=340, width=1500, height=560))
                 expect(popup.locator(".monaco-list-row").first).to_contain_text("Текст")
                 self.assertEqual(row.bounding_box()["height"], height)
                 self.assertTrue(popup.evaluate("""el => {
