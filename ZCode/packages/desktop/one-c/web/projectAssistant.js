@@ -494,15 +494,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let entry = app?.base, loading = null, rows = [];
     const base = () => {
       if (!entry) throw Error("Выберите информационную базу из списка");
-      return { ...entry, version: val("Version"), ...login.values() };
+      return { ...entry, version: val("Version"), useStandalone: engine() === "ibcmd", ...login.values() };
     };
     const engine = () => $("wsEngine")?.value;
+    const engines = [["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер (ibcmd)"]];
     const connection = app
       ? '<div class="wsField"><span>Информационная база</span><div class="wsExportBase"><strong>' +
         esc(app.base.name) + '</strong><small>' + esc(details(app.base)) + '</small></div></div>' +
-        (app.base.kind === "file" ? select("Выполнить через", "Engine", [
-          ["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер (ibcmd)"],
-        ], app.base.useStandalone ? "ibcmd" : "designer") : "") +
+        (app.base.kind === "file" ? select("Выполнить через", "Engine", engines,
+          app.base.useStandalone ? "ibcmd" : "designer") : "") +
         note("Для каждого объекта выберите новую или пустую папку. Проекты в рабочую область не добавятся.")
       : '<div class="wsField"><label for="wsBase">Информационная база</label><div class="wsInput wsBasePicker">' +
         '<input id="wsBase" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="wsBaseOptions" autocomplete="off" placeholder="Название или адрес базы">' +
@@ -510,6 +510,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         '<div id="wsBaseOptions" role="listbox" aria-label="Информационные базы" hidden></div></div></div>' +
         (bases.length ? "" : note("Добавьте базу в список запуска 1С и обновите рабочую область.")) +
         field("Папка для проектов", "Path", state().workspacePath, "folder") +
+        select("Забрать из базы через", "Engine", engines) +
+        '<p id="wsEngineHint" role="status" hidden>Для серверной базы доступен только Конфигуратор: ' +
+        '1С не разрешает ibcmd, пока база работает под кластером.</p>' +
         '<details id="wsConnection"><summary>Параметры подключения <span id="wsConnectionInfo"></span></summary>' +
         versions() + loginFields() + '</details>';
     modal(
@@ -517,7 +520,12 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       '<div class="wsWizard wsDatabase' + (app ? ' wsExport' : '') + '">' + connection + '<hr>' +
         check("ImportConfiguration", app ? "Выгрузить основную конфигурацию" : "Импортировать основную конфигурацию", true) +
         (app ? field("Папка XML", "Target", "", "folder") : field("Имя проекта", "Label")) +
-        '<div id="wsLabelError" class="warning" role="alert"></div><hr>' +
+        '<div id="wsLabelError" class="warning" role="alert"></div>' +
+        (app ? "" : check("Bind", "Начать разработку на этой информационной базе") +
+          '<div id="wsWork">' +
+          select("Работать с базой через", "WorkEngine", [["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер"]]) +
+          check("KeepConnection", "Держать соединение с базой", false) +
+          '</div><p id="wsWorkHint" role="status"></p>') + '<hr>' +
         '<div class="wsSelectionBar"><strong>Расширения базы</strong><span id="wsCount"></span>' +
         '<button id="wsReadExtensions" type="button">Обновить список</button></div>' +
         '<div id="wsExtensions"></div>' +
@@ -548,6 +556,10 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           base: base(),
           importConfiguration: main.checked,
           label: main.checked ? val("Label") : "",
+          bind: binds(),
+          application: binds()
+            ? { useStandalone: work.value === "ibcmd", keepConnection: $("wsKeepConnection").checked }
+            : undefined,
           path: val("Path"),
           extensions: rows.filter((r) => r.box.checked).map(({ box, input }) => ({
             name: box.value, label: input.value.trim(),
@@ -559,6 +571,31 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const main = $("wsImportConfiguration"), box = $("wsExtensions"), read = $("wsReadExtensions");
     const configuration = { box: main, input: $(app ? "wsTarget" : "wsLabel"), error: $("wsLabelError") };
     configuration.input.setAttribute("aria-describedby", "wsLabelError");
+    const work = $("wsWorkEngine");
+    const modes = {
+      designer: ["Конфигуратор, запускается для каждой операции.", "Агент Конфигуратора, соединение остаётся открытым."],
+      ibcmd: ["ibcmd, запускается для каждой операции.", "Автономный сервер ibsrv, соединение остаётся открытым."],
+    };
+    let workChosen = false;
+    const binds = () => main.checked && $("wsBind").checked;
+    function showWork() {
+      $("wsBind").closest("label").hidden = $("wsWorkHint").hidden = !main.checked;
+      $("wsWork").hidden = !binds();
+      work.closest("label").hidden = entry?.kind === "server";
+      let hint = "Проект появится без приложения. Базу можно привязать позже.";
+      if (binds()) {
+        hint = modes[work.value][Number($("wsKeepConnection").checked)];
+        if (work.value === "ibcmd" && $("wsWindowsAuth").checked)
+          hint += " Вход Windows с ним не работает: укажите пользователя 1С в параметрах подключения.";
+      }
+      $("wsWorkHint").textContent = hint;
+      login.show();
+      $("wsLoginHint").textContent = binds()
+        ? "Пароль будет зашифрован для текущего пользователя." : "Пароль нужен только для импорта и не сохранится.";
+      $("wsConnectionInfo").textContent = [
+        val("Version"), login.values().windowsAuth ? "Windows" : val("User"),
+      ].filter(Boolean).join(" · ");
+    }
     const key = (s) => {
       const text = s.trim().toLowerCase();
       return app ? text.replaceAll("\\", "/").replace(/\/+$/, "") : text;
@@ -601,10 +638,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         $("wsAllExtensions").checked = count === rows.length;
         $("wsAllExtensions").indeterminate = count > 0 && count < rows.length;
       }
-      if (!app) {
-        $("wsLoginHint").hidden = !main.checked || $("wsPassword").closest("label").hidden;
-        $("wsLoginHint").textContent = "При импорте база автоматически привяжется к конфигурации. Пароль будет зашифрован для текущего пользователя.";
-      }
+      if (!app) showWork();
       $("wsImportCount").textContent = !entry ? "Выберите информационную базу из списка."
         : !app && !val("Path") ? "Укажите папку для проектов."
         : !chosen.length ? "Выберите основную конфигурацию или хотя бы одно расширение."
@@ -633,17 +667,19 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       rows = [];
       box.replaceChildren();
       $("wsError").textContent = "";
-      if (!app) $("wsConnectionInfo").textContent = [
-        val("Version"), $("wsUseStandalone").checked ? "ibcmd" : "",
-        $("wsWindowsAuth").checked && !$("wsUseStandalone").checked ? "Windows" : val("User"),
-      ].filter(Boolean).join(" · ");
       validate();
     }
-    const login = app ? null : loginControls(clear);
+    const login = app ? null : loginControls(clear, () => engine() === "ibcmd" || (binds() && work.value === "ibcmd"));
     function selectBase(value) {
       const matches = value ? state().apps.filter((a) => same(value, a.base)) : [];
       const saved = value === importApp?.base ? importApp : matches.length === 1 ? matches[0] : null;
       entry = saved?.base || value;
+      const way = $("wsEngine"), server = entry?.kind === "server";
+      way.querySelector('[value="ibcmd"]').disabled = server;
+      $("wsEngineHint").hidden = !server;
+      way.disabled = work.disabled = !entry;
+      way.value = work.value = entry?.useStandalone ? "ibcmd" : "designer";
+      workChosen = false;
       login.reset(entry, saved?.id);
       const version = state().versions.find(
         (v) => !entry?.version || v === entry.version || v.startsWith(entry.version + "."),
@@ -662,6 +698,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       if (importApp) choose(importApp.base);
       else selectBase(null);
       $("wsVersion").onchange = clear;
+      $("wsEngine").onchange = () => {
+        if (!workChosen) work.value = engine();
+        clear();
+      };
+      work.onchange = () => {
+        workChosen = true;
+        changed();
+      };
+      $("wsBind").onchange = $("wsKeepConnection").onchange = changed;
       $("wsPath").oninput = changed;
     }
     let requested = false;

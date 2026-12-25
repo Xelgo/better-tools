@@ -176,6 +176,36 @@ class SnapshotOwner(unittest.TestCase):
                     self.assertEqual(self.update(ws, ws.state["apps"][-1]["id"]), ("done", []))
                 ws.close()
 
+    def test_update_in_another_way_than_the_import(self):
+        ways, generation = [], self.db.generation
+
+        def tracked(folder, base, *args, **options):
+            ways.append(base.get("useStandalone", False))
+            return generation(folder, base, *args, **options)
+
+        for target in ("project_setup.generation_id", "infobase_sync.generation_id"):
+            self.enterContext(patch(target, tracked))
+        for standalone in (False, True):
+            with self.subTest(standalone=standalone):
+                write(self.db.trees[""], MODULE, "// 1")
+                area = self.outside / str(standalone)
+                area.mkdir()
+                ws = self.workspace(area)
+                ways.clear()
+                self.load(ws, bind=True, base=self.base("db", useStandalone=standalone),
+                          application=dict(useStandalone=not standalone, keepConnection=False))
+                self.assertEqual(set(ways), {standalone})
+                key = ws.state["apps"][-1]["id"]
+                ways.clear()
+                # Снимок импорта годится: ни выгрузки, ни загрузки.
+                self.assertEqual(self.update(ws, key), ("done", []))
+                self.assertEqual((set(ways), self.db.exports), ({not standalone}, []))
+                write(self.db.trees[""], MODULE, REMOTE)
+                self.assertEqual(self.update(ws, key), ("review", []))
+                self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])
+                self.assertEqual(self.database(), REMOTE)
+                ws.close()
+
     def test_import_of_an_extension(self):
         ws = self.workspace(self.outside)
         self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")

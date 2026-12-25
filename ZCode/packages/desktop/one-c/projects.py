@@ -755,6 +755,11 @@ class Workspace:
         base = self.requested_base(body["base"])
         self.release_connection(base)
         bind = main and body.get("bind", True)
+        application = base
+        if bind and (work := body.get("application")):
+            # Дальше с базой можно работать не тем способом, которым её импортировали.
+            application = self.requested_base(dict(body["base"], useStandalone=work.get("useStandalone"),
+                                                   keepConnection=work.get("keepConnection")))
         folder = self.platform.platform_folder(base)
 
         def import_database(activity):
@@ -768,7 +773,7 @@ class Workspace:
             self.import_projects(projects, dict(root=parent, items=items, version=base["version"]))
             if bind:
                 key = projects[index]["id"]
-                app = dict(id=uuid4().hex, owner=key, updates=[key], base=base)
+                app = dict(id=uuid4().hex, owner=key, updates=[key], base=application)
                 state["apps"].append(app)
                 state["defaults"][key] = app["id"]
             return self.publish_import(state, activity, projects[index:], base, generations)
