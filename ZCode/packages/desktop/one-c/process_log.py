@@ -1,8 +1,21 @@
 """One writer in the platform queue. Published snapshots never change during an HTTP read."""
 
+import re
 import time
 
 from reader_processes import BatchControl
+
+
+CACHE_ERROR = re.compile("Ошибка формата потока|Нарушена целостность структуры конфигурации", re.I)
+CACHE_HINT = ('\nЭта команда только читает базу. Возможно, на этом компьютере повреждён локальный кеш базы. '
+              'Закройте все программы 1С, очистите кеш этой базы и откройте её в Конфигураторе. '
+              'Если ошибка повторится, проверяйте копию базы, а не саму базу. '
+              'Подробнее в руководстве, раздел "Ошибка формата потока".')
+
+
+def cache_hint(output):
+    """An explanation for a failed command that only reads the base."""
+    return CACHE_HINT if CACHE_ERROR.search(output) else ""
 
 
 class PlatformFailure(ValueError):

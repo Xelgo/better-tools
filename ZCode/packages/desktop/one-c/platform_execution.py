@@ -8,7 +8,7 @@ from ibcmd_auth import check_windows_login
 from incremental import zip_steps
 from platform_paths import program
 from platform_session import active_session
-from process_log import PlatformFailure
+from process_log import PlatformFailure, cache_hint
 from storage import temporary_directory
 
 
@@ -30,19 +30,27 @@ class Execution:
         return steps, None
 
 
+READ_COMMANDS = {"/DumpConfigToFiles", "/DumpCfg", "/CheckConfig"}
+
+
 class DesignerBatch(Execution):
     def run(self, folder, base, common, title, flags, activity, event):
         with temporary_directory(prefix="zcode-1c-") as tmp:
             log = Path(tmp) / "designer.log"
             args = [folder / program("1cv8"), "DESIGNER", *common, "/DisableStartupDialogs",
                     "/DisableStartupMessages", *flags, "/Out", log]
-            result = reader_processes.run_batch(args, client_base=base)
+            reading = flags[0] in READ_COMMANDS
+            if reading:
+                result = reader_processes.run_reader(args, cwd=tmp, client_base=base)
+            else:
+                result = reader_processes.run_batch(args, client_base=base)
             activity.returned(result.returncode)
             output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
             output = client_auth.redact(base, output)
             if result.returncode:
                 check_windows_login(args, output)
-                raise PlatformFailure(f"{title} · код {result.returncode}. " + output[-2500:], output)
+                hint = cache_hint(output) if reading else ""
+                raise PlatformFailure(f"{title} · код {result.returncode}. " + output[-2500:] + hint, output)
             return [title + (" — " + output[-2500:] if output else "")]
 
 

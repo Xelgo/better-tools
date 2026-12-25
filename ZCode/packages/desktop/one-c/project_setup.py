@@ -8,7 +8,7 @@ from storage import checked, is_service_path, temporary_directory, move_verified
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
-from process_log import PlatformFailure
+from process_log import PlatformFailure, cache_hint
 from ibcmd_auth import check_windows_login
 from creation import validate_name
 from platform1c import arguments
@@ -36,14 +36,6 @@ def destination(parent, name):
     return target
 
 
-# Все команды с базой, которые идут через run, только читают её. Загрузка идёт через DesignerBatch.
-CACHE_ERROR = re.compile("Ошибка формата потока|Нарушена целостность структуры конфигурации", re.I)
-CACHE_HINT = ('\nЭта команда только читает базу. Возможно, на этом компьютере повреждён локальный кеш базы. '
-              'Закройте все программы 1С, очистите кеш этой базы и откройте её в Конфигураторе. '
-              'Если ошибка повторится, проверяйте копию базы, а не саму базу. '
-              'Подробнее в руководстве, раздел "Ошибка формата потока".')
-
-
 # 大型配置导出可能持续数小时。默认等待平台完成或用户取消，短查询单独指定超时。
 def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
     session = current_execution(base).session if base else None
@@ -62,6 +54,7 @@ def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
             on_return(0)
         return
     try:
+        # С base сюда приходят только команды чтения. Загрузка идёт через DesignerBatch.
         if base:
             result = reader_processes.run_reader(args, cwd=cwd, timeout=timeout, client_base=base)
         else:
@@ -74,7 +67,7 @@ def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
         details = log.read_text("utf-8-sig", errors="replace") if log and log.is_file() else standalone.command_output(result)
         details = client_auth.redact(base, details)
         check_windows_login(args, details)
-        hint = CACHE_HINT if base and CACHE_ERROR.search(details) else ""
+        hint = cache_hint(details) if base else ""
         raise PlatformFailure("Ошибка 1С. " + details[-1400:].rstrip() + hint, details)
 
 

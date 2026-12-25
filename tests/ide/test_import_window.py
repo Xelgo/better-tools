@@ -417,7 +417,8 @@ class ReadCommands(unittest.TestCase):
 
     def test_damaged_cache(self):
         ways = ((project_setup.list_extensions, self.platform, self.base),
-                (project_setup.export, self.folder, self.base, self.folder / "out"))
+                (project_setup.export, self.folder, self.base, self.folder / "out"),
+                (DesignerBatch().run, self.folder, self.base, [], "Выгрузка", ["/DumpCfg", "a.cf"], Mock(), Mock()))
         for self.answer in ("Ошибка формата потока", "Нарушена целостность структуры конфигурации"):
             for way in ways:
                 with self.subTest(answer=self.answer, way=way[0].__name__):
