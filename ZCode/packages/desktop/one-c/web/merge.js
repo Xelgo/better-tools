@@ -583,7 +583,8 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     void leave();
   };
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !dialog.open || e.defaultPrevented) return;
+    // Monaco cancels every Escape, and a key that it has used does not come here at all.
+    if (e.key !== "Escape" || !dialog.open) return;
     // A window above this one takes the key itself.
     const over = e.target.closest?.("dialog") ?? document.querySelector("dialog:modal:not(#mergeDialog)");
     if (over && over !== dialog) return;

@@ -314,7 +314,14 @@ class Questions(Browser):
             compare()
             box.check()
             view()
-            # The first Escape closes only the view.
+            # Escape of the search inside the view closes only that search.
+            found = page.locator("#mergeDiff .find-widget.visible")
+            page.keyboard.press("ControlOrMeta+f")
+            expect(found).to_have_count(1)
+            page.keyboard.press("Escape")
+            expect(found).to_have_count(0)
+            expect(preview).to_be_visible()
+            # The next Escape closes only the view.
             page.keyboard.press("Escape")
             expect(preview).to_be_hidden()
             expect(merge).to_be_visible()

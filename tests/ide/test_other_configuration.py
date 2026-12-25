@@ -201,7 +201,10 @@ class OtherConfiguration(unittest.TestCase):
         expect(question).to_have_count(0)
         expect(merge).to_be_visible()
         expect(dialog).to_be_hidden()
-        # The comparison of an update asks as well before the update is cancelled.
+        # The first Escape closes the open view. Then the comparison of an update asks before the update is cancelled.
+        page.keyboard.press("Escape")
+        expect(page.locator("#mergePreview")).to_be_hidden()
+        expect(question).to_have_count(0)
         page.keyboard.press("Escape")
         question.get_by_role("button", name="Остаться").click()
         expect(merge).to_be_visible()
