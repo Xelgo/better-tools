@@ -496,7 +496,7 @@ tool(
 );
 tool(
   "check_module",
-  "Ошибки и предупреждения BSL Analyzer в сохранённом модуле без загрузки в 1С: строка, колонка, код правила. includeAll добавляет info и hint, их число в hidden. Проверка выполнена только при state=checked, иначе следуйте message. Читайте до nextOffset=null. Для расширения укажите его имя в projectName.",
+  "Ошибки и предупреждения BSL Analyzer в сохранённом модуле без загрузки в 1С: строка, колонка, код правила. includeAll добавляет info и hint, их число в hidden. Проверка выполнена только при state=checked, иначе следуйте message. В platform версия и источник сведений о платформе: installed или builtin, null, если источник неизвестен. Читайте до nextOffset=null. Для расширения укажите его имя в projectName.",
   {
     projectName: z.string(),
     modulePath,
