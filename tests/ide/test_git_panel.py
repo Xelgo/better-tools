@@ -19,7 +19,7 @@ class GitPanel(Tree):
         date = f"2026-12-{1 + self.day // 24:02}T{self.day % 24:02}:00:00Z"
         env = dict(os.environ, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
         return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Анна \"А\" & Ко", "-c", "user.email=anna@example.org",
-                               *args], check=True, stdout=subprocess.PIPE, encoding="utf8", env=env, **options).stdout.strip()
+                               *args], check=True, stdout=subprocess.PIPE, env=env, **options).stdout.decode().strip()
 
     def commit(self, message, path=None, text=""):
         if path:
@@ -265,7 +265,7 @@ class GitPanel(Tree):
     def test_long_history_loads_while_scrolling(self):
         stream = "".join(f"commit refs/heads/main\ncommitter A <a@b> {1700000000 + i} +0000\ndata <<END\nПравка {i}\nEND\n\n"
                          for i in range(700))
-        self.git("fast-import", "--quiet", input=stream)
+        self.git("fast-import", "--quiet", input=stream.encode())
         with self.panel() as page:
             rows = page.locator("#gitCommits [data-hash]")
             expect(rows.first).to_contain_text("Правка 699")
