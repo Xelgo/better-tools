@@ -832,6 +832,7 @@ footer:has(.error) {
 .paper .cmd:has(img,.glyph) {padding:4px 6px}
 .paper .usualButton:not(.growAcross) {
   align-self:flex-start;
+  flex:none;
   width:max-content;
   max-width:100%;
   padding-inline:var(--button-padding);

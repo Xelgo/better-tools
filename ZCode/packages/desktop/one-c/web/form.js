@@ -428,7 +428,6 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   const pendingPages = [];
   function fitPages() {
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
-    formSizing.equalButtons(pane);
     formSizing.fitRows(pane);
     formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
@@ -563,7 +562,6 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
         result.expandSection = (open) => {
           state.sections[x.ref] = open;
           content.hidden = !open;
-          if (open && content.isConnected) formSizing.equalButtons(content);
           toggle.setAttribute("aria-expanded", String(open));
         };
         toggle.onclick = () => result.expandSection(content.hidden);

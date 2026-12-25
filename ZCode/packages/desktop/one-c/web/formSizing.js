@@ -7,6 +7,7 @@ window.formSizing = (() => {
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
     tableFrame: 5, formRow: 31, formOffset: -3,
     columnPadding: 17, typedPadding: 39, checkPadding: 16,
+    buttonPadding: 29, buttonPicture: 16,
   };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
@@ -64,24 +65,29 @@ window.formSizing = (() => {
     }
     if (x.VerticalStretch === "true") el.classList.add("growDown");
   }
-  function equalButtons(pane) {
-    // Measure before wrapping the rows. Hidden sections are measured when opened.
+  // Usual buttons of one group are as wide as the widest of them. The letters are measured without a layout.
+  function equalButtons(container, measure) {
     const groups = new Map();
-    for (const button of pane.querySelectorAll(".equalButton")) {
+    for (const button of container.querySelectorAll(".equalButton")) {
       if (button.closest(".commandbar,.preview-menu")) continue;
-      button.style.width = "";
       const parent = button.parentElement;
       if (!groups.has(parent)) groups.set(parent, []);
       groups.get(parent).push(button);
     }
-    const widths = [];
+    const font = measure.font;
     for (const buttons of groups.values()) {
       if (buttons.length < 2) continue;
-      const width = Math.max(...buttons.map(b => b.scrollWidth + b.offsetWidth - b.clientWidth));
-      if (width) widths.push({ buttons, width });
+      const widths = buttons.map(button => {
+        const { fontStyle, fontWeight, fontSize, fontFamily } = button.style;
+        const weight = fontWeight || (button.classList.contains("primary") ? "600" : "normal");
+        measure.font = [fontStyle, weight, fontSize || "13px", fontFamily || '"Segoe UI", sans-serif'].join(" ");
+        return Math.ceil(measure.measureText(button.textContent).width) + taxi.buttonPadding +
+          (button.querySelector("img,.glyph") ? taxi.buttonPicture : 0);
+      });
+      const width = Math.max(...widths) + "px";
+      for (const button of buttons) button.style.width = width;
     }
-    for (const { buttons, width } of widths)
-      for (const button of buttons) button.style.width = width + "px";
+    measure.font = font;
   }
   function captionWidth(label, measure) {
     // 按显式换行分段。TitleHeight 允许自动换行时，查找能容纳完整单词的最小列宽。
@@ -112,6 +118,7 @@ window.formSizing = (() => {
     return start;
   }
   function alignFields(container, measure) {
+    equalButtons(container, measure);
     // 同一列中的字段共享标签宽度，横排中的后续字段使用自己的标签宽度。
     const groups = new Map();
     for (const field of container.querySelectorAll(
@@ -381,5 +388,5 @@ window.formSizing = (() => {
       if (overflow.size) menu.prepend(...actions.filter(el => overflow.has(el)));
     }
   }
-  return { taxi, equalButtons, constrain, apply, spacing, alignFields, fitRows, alignRows, sizeColumns, fitCommands };
+  return { taxi, constrain, apply, spacing, alignFields, fitRows, alignRows, sizeColumns, fitCommands };
 })();
