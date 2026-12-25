@@ -167,6 +167,7 @@
   border: 1px solid var(--line);
   border-radius: 4px;
 }
+.dbgCondition:focus-within,
 #dbgExpression:focus-within,
 #dbgEditExpression:focus-within {
   border-color: var(--accent);
@@ -371,6 +372,9 @@
 #dbgExpression {
   flex: 1;
   min-width: 0;
+}
+#dbgExpression,
+.dbgCondition {
   height: calc(20px + 2 * var(--ui-pad));
   padding: var(--ui-pad) 6px;
   background: var(--bg);
@@ -379,6 +383,7 @@
 }
 .dbgBody [data-condition] {
   width: 100%;
+  height: calc(20px + 2 * var(--ui-pad));
 }
 [data-debug="points"] {
   container-type: inline-size;

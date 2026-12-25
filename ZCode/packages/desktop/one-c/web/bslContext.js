@@ -562,7 +562,7 @@ window.bslContext = (() => {
     const stale = () => model.isDisposed() || model.getVersionId() !== version || token.isCancellationRequested ||
       (t && server !== serverFor(t.path)) ||
       (scope && (!scope.valid() || t?.model?.isDisposed()));
-    if (stale()) return {suggestions:[]};
+    if (stale() || (scope?.requireSource && !t)) return {suggestions:[]};
     const local=bslCompletions(model,position,t?.n).suggestions;
     if (!t && !scope) return {suggestions:local};
     const source = t?.model || model;

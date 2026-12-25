@@ -3,7 +3,8 @@
 import unittest
 
 import test_module_panel
-from test_module_panel import COMMON, MANAGER, expect, open_module
+from test_module_panel import COMMON, MANAGER, descriptor, expect, open_module, write
+from test_tab_signs import connect
 
 CONDITION = 'Текст = "Проба"'
 
@@ -14,17 +15,16 @@ class Breakpoints(test_module_panel.Browser):
         page.keyboard.press("F9")
         page.wait_for_function("line => [...document.querySelectorAll('#dbgPoints [data-point]')]"
                                ".some(tr => tr.dataset.point === String(line))", arg=line)
-        page.evaluate("""([line, condition, enabled]) => {
-            const field = name => [...document.querySelectorAll('#dbgPoints [data-point]')]
-                .find(tr => tr.dataset.point === String(line)).querySelector(`[data-${name}]`);
-            const change = (input, key, value) => {
-                if (input[key] === value) return;
-                input[key] = value;
-                input.dispatchEvent(new Event('change', {bubbles: true}));
-            };
-            change(field('condition'), 'value', condition);
-            change(field('enable'), 'checked', enabled);
-        }""", [line, condition, enabled])
+        if condition or not enabled:
+            page.evaluate("panelDock.show('dbgPoints')")
+            row = page.locator(f"#dbgPoints [data-point='{line}']").first
+            if condition:
+                row.locator("[data-condition]").click()
+                page.keyboard.insert_text(condition)
+                page.keyboard.press("Enter")
+            if not enabled:
+                row.locator("[data-enable]").uncheck()
+            page.evaluate("editor.focus()")
 
     def rows(self, page):
         return sorted(page.evaluate("""() => [...document.querySelectorAll('#dbgPoints [data-point]')].map(tr => [
@@ -71,6 +71,129 @@ class Breakpoints(test_module_panel.Browser):
 
     def source(self, path):
         return (self.root / path).read_text("utf-8-sig")
+
+    def hints(self, page):
+        return page.evaluate("""async () => {
+            const input = monaco.editor.getEditors().find(e => e.hasTextFocus());
+            const list = await bslContext.complete(input.getModel(), input.getPosition(), {}, {});
+            return list.suggestions.map(item => item.label);
+        }""")
+
+    def test_inline_condition(self):
+        self.rewrite(COMMON, "Перем ОбщаяСумма;\nПроцедура Проверка(СуммаЗаказа)\n"
+                     "    СуммаОплаты = 1;\n    Сообщить(СуммаОплаты);\nКонецПроцедуры\n")
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("jumpLine(4); editor.getAction('debug.condition').run()")
+            inline = page.locator("#dbgPoints .monaco-editor")
+            field = page.locator("#dbgPoints [data-condition]")
+            choices = page.locator(".suggest-widget.visible .monaco-list-row")
+            expect(inline).to_have_count(1)
+            self.assertTrue({"ОбщаяСумма", "СуммаЗаказа", "СуммаОплаты", "ЗаполнениеДокументов"}
+                            <= set(self.hints(page)))
+            page.keyboard.insert_text("СуммаОп")
+            expect(choices.first).to_contain_text("СуммаОплаты")
+            page.keyboard.press("Enter")
+            expect(inline.locator(".view-lines")).to_contain_text("СуммаОплаты")
+            page.keyboard.press("Enter")
+            expect(inline).to_have_count(0)
+            self.wait(page, lambda: self.stored(page), [[4, "СуммаОплаты", True]])
+            writes = []
+            page.on("request", lambda r: writes.append(r) if r.method == "POST" and r.url.endswith("/api/breakpoints") else None)
+            field.click()
+            page.keyboard.press("ControlOrMeta+a")
+            page.keyboard.insert_text("ЗаполнениеДокументов")
+            page.keyboard.press(".")
+            expect(choices.first).to_contain_text("Заполнить")
+            page.keyboard.press("Escape")
+            expect(choices).to_have_count(0)
+            expect(inline).to_have_count(1)
+            page.keyboard.press("Escape")
+            expect(field).to_have_value("СуммаОплаты")
+            field.focus()
+            page.keyboard.press("Enter")
+            expect(inline).to_have_count(0)
+            self.assertEqual(writes, [])
+            field.click()
+            page.keyboard.press("ControlOrMeta+a")
+            page.keyboard.insert_text("СуммаЗаказа\r\n> 0")
+            page.keyboard.press("Tab")
+            expect(page.locator("#dbgPoints [data-remove]")).to_be_focused()
+            expect(field).to_have_value("СуммаЗаказа > 0")
+            field.dblclick()
+            expect(page.locator("#dbgEditExpression .monaco-editor")).to_be_visible()
+            page.click("#wsCancel")
+            field.click()
+            page.keyboard.press("ControlOrMeta+a")
+            page.keyboard.press("Backspace")
+            page.click("#dbgPoints th:first-child")
+            expect(field).to_have_value("")
+            expect(field).to_have_attribute("placeholder", "Без условия")
+            self.wait(page, lambda: self.stored(page), [[4, "", True]])
+
+    def test_condition_follows_code_and_fits_panel(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.point(page, 3)
+            self.point(page, 7)
+            self.insert_above(page, 5)
+            page.evaluate("panelDock.show('dbgPoints')")
+            expect(page.locator("#dbgPoints [data-rule] [data-condition]")).to_have_count(0)
+            row = page.locator("#dbgPoints [data-point='8']")
+            popup = page.locator(".suggest-widget.visible")
+            for theme, width in (("light", ""), ("dark", "340px")):
+                page.evaluate("([theme, width]) => { ideTheme.set(theme); $('dbgPoints').style.maxWidth = width }",
+                              [theme, width])
+                height = row.bounding_box()["height"]
+                row.locator("[data-condition]").click()
+                expect(page.locator("#dbgPoints .monaco-editor")).to_have_count(1)
+                page.keyboard.press("ControlOrMeta+Space")
+                expect(popup.locator(".monaco-list-row").first).to_contain_text("Текст")
+                self.assertEqual(row.bounding_box()["height"], height)
+                self.assertTrue(popup.evaluate("""el => {
+                    const r = el.getBoundingClientRect();
+                    return r.top < $('dbgPoints').getBoundingClientRect().top &&
+                        [r.top + 5, r.bottom - 5].every(y => el.contains(document.elementFromPoint(r.left + 8, y)));
+                }"""))
+                page.keyboard.press("Escape")
+                page.locator("#dbgPoints [data-point='12'] [data-condition]").click()
+                self.assertNotIn("Текст", self.hints(page))
+                page.keyboard.press("Escape")
+            page.evaluate("while (active.dirty) editor.trigger('test', 'undo')")
+            self.close(page)
+            open_module(page, MANAGER)
+            field = page.locator("#dbgPoints [data-point='3'] [data-condition]")
+            field.click()
+            names = self.hints(page)
+            self.assertIn("Текст", names)
+            self.assertNotIn("Символ", names)
+            self.assertEqual(page.evaluate("active.path"), MANAGER)
+            page.keyboard.press("Escape")
+            self.rewrite(COMMON, "Процедура Другая(ИноеИмя)\n\n    Возврат;\nКонецПроцедуры")
+            expect(page.locator("#dbgPoints .dbgOff")).to_have_count(2, timeout=15000)
+            field.click()
+            self.assertEqual(self.hints(page), [])
+
+    def test_condition_in_other_projects(self):
+        addon, external = self.folder / "addon", self.folder / "external"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение", "<CommonModule>Доп</CommonModule>"))
+        write(addon, "CommonModules/Доп.xml", descriptor("CommonModule", "Доп"))
+        write(external, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        with self.session() as page:
+            for folder, kind, name, path in (
+                    (addon, "extension", "Дополнение", "CommonModules/Доп/Ext/Module.bsl"),
+                    (external, "external", "Обмен", "Обмен/Ext/ObjectModule.bsl")):
+                parameter = "Параметр" + name
+                write(folder, path, f"Процедура Тест({parameter})\n    Возврат;\nКонецПроцедуры")
+                open_module(page, connect(page, folder, kind, name) + path)
+                self.point(page, 2)
+                open_module(page, COMMON)
+                page.evaluate("panelDock.show('dbgPoints')")
+                page.locator("#dbgPoints [data-condition]").last.click()
+                names = self.hints(page)
+                self.assertIn(parameter, names)
+                self.assertNotIn("Текст", names)
+                page.keyboard.press("Escape")
 
     def test_edit_save_and_reload(self):
         with self.session() as page:
@@ -229,6 +352,10 @@ class Breakpoints(test_module_panel.Browser):
             lost = page.locator("#dbgPoints [data-point='6']")
             expect(lost).to_contain_text("Модуль менеджера [строка 6] · Исходник недоступен")
             expect(lost.locator("[data-go]")).to_have_count(0)
+            page.evaluate("panelDock.show('dbgPoints')")
+            lost.locator("[data-condition]").click()
+            self.assertEqual(self.hints(page), [])
+            page.keyboard.press("Escape")
             self.wait(page, lambda: self.stored(page), both)
             # Nothing is saved over the points that are not loaded.
             page.route("**/api/breakpoints**", lambda route: route.fulfill(status=500, json={"error": "Проба"}))

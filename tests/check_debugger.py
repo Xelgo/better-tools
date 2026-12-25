@@ -474,7 +474,8 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             condition = page.locator("#dbgPoints [data-condition]")
             expect(condition).to_be_visible()
             assert condition.evaluate("e => e.getBoundingClientRect().width / parseFloat(getComputedStyle(e).fontSize) > 13")
-            condition.fill("Номер = 2")
+            condition.click()
+            page.keyboard.insert_text("Номер = 2")
             page.keyboard.press("Enter")
             expect(page.locator(".dbgConditional").first).to_be_visible()
 
