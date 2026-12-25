@@ -153,7 +153,7 @@ class StandardAttributes(unittest.TestCase):
     def form(self, page, url, data, file):
         page.goto(url)
         page.wait_for_selector("#tree .row")
-        page.locator("#tabs .tab").filter(has_text=data["form"]).click()
+        page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
         page.wait_for_function("active?.mode === 'form' && active.ready")
         fields = page.locator("#formData")
         fields.locator(".dataRow").filter(has_text=data["main"]).first.locator("[data-expand]").click()
