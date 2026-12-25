@@ -102,6 +102,8 @@ window.problemRules = (() => {
     NestedStatements ParseError ScheduledJobHandler ServerCallsInFormEvents SeveralCompilerDirectives
     UseLessForEach WrongHttpServiceHandler WrongWebServiceHandler`,
   );
+  // Our own rules, see module_rules.py.
+  add("CRITICAL", "warning", "QueryParameterNotSet");
   add(
     "INFO",
     "coding",

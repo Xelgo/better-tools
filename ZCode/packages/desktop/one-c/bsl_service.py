@@ -524,6 +524,7 @@ class LanguageServer:
         return (d.get('code'), start['line'], start['character'], end['line'], end['character'])
 
     def _diagnose(self, uri, rel, text):
+        from module_rules import check
         from module_slots import filter_diagnostics
         if self.pull:
             report = self._request('textDocument/diagnostic', dict(textDocument=dict(uri=uri)), 60)
@@ -536,8 +537,9 @@ class LanguageServer:
         # Do not send related document URIs or code actions to the renderer.
         items = filter_diagnostics(rel, text, items, self.dump)
         fixes = self._fixable(uri, items)
+        # The analyzer has no quick fixes for our own rules.
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
-                                quickFix=self._key(d) in fixes) for d in items])
+                                quickFix=self._key(d) in fixes) for d in items + check(text)])
 
     def _check_file(self, uri, rel, path, saved=False):
         """Report on the file. A tab with the same text is checked in place for MCP, a draft is never touched."""

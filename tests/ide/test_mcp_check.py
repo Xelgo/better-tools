@@ -144,6 +144,18 @@ class McpCheck(unittest.TestCase):
         self.write("Чисто")
         self.assertEqual(self.codes(self.check()), [])
 
+    def test_own_rules(self):
+        """The editor and MCP show them next to the report of the analyzer, also if the module is broken."""
+        self.serve()
+        text = ('Процедура А()\nЗапрос = Новый Запрос("ВЫБРАТЬ &Б");\nЗапрос.Выполнить();\n'
+                "КонецПроцедуры // ВНИМАНИЕ")
+        self.write(text)
+        reply = self.check()
+        self.assertEqual(self.codes(reply), ["QueryParameterNotSet", "ВНИМАНИЕ"])
+        self.assertEqual([reply["diagnostics"][0][k] for k in ("line", "column", "severity")], [2, 32, "warning"])
+        self.assertEqual(self.draft(text), ["ВНИМАНИЕ", "QueryParameterNotSet"])
+        self.assertEqual(self.draft(text + "\nПроцедура"), ["ВНИМАНИЕ"])
+
     def test_draft_is_kept(self):
         self.serve()
         self.write("ОШИБКА")
