@@ -64,6 +64,7 @@ window.formSizing = (() => {
       }
     }
     if (x.kind === "Table") return;
+    if (sizes.modern && x.PictureSize === "Proportionally" && width && height) el.classList.add("fitPicture");
     const maxHeight = button && sizes.modern ? 0 : positive(x.MaxHeight);
     function heightPixels(rows) {
       if (x.kind === "LabelDecoration") return rows * sizes.label;

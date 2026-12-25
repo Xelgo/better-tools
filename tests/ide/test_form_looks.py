@@ -105,7 +105,7 @@ def forms():
         item("LabelDecoration", "По центру", HorizontalAlign="Center", HorizontalStretch="true"),
         item("LabelField", "СЗаголовком", title="Поле надписи"), item("LabelField", "БезЗаголовка", TitleLocation="None"), field("ДляСравнения")]
     yield "Картинки", [item("PictureDecoration", "Своя", picture="StdPicture.Refresh"),
-        item("PictureDecoration", "Размер", Width="10", Height="3", picture="StdPicture.Refresh"), field("Ниже")]
+        item("PictureDecoration", "Размер", Width="10", Height="3", PictureSize="Proportionally", picture="StdPicture.Refresh"), field("Ниже")]
     yield "СтраницыСверху", [field("Выше"), item("Pages", "Страницы",
         item("Page", "Первая", field("НаПервой")),
         item("Page", "Вторая страница", *(field("НаВторой" + str(i)) for i in range(4))),
@@ -701,6 +701,10 @@ class Interface85(unittest.TestCase):
         self.assertEqual(style(".cmd", "backgroundColor"), "rgb(1, 2, 3)")
         self.assertEqual(style(".cmd", "color"), text)
         self.assertEqual(style(".cmd", "fontSize"), "16px")
+        draw("Картинки")
+        self.assertEqual(style(".picture", "width"), "24px")
+        self.assertEqual(style(".fitPicture svg", "width"), "110px")
+        self.assertEqual(style(".fitPicture svg", "height"), "120px")
         draw("КнопкиВПоле")
         self.assertEqual(style(".readonly", "backgroundColor"), surface)
         self.assertEqual(page.locator(".inputLine>.spin").count(), 2)

@@ -1128,7 +1128,7 @@ class Dump:
                 'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar',
                 'SearchControlLocation','HeightControlVariant','HeightInTableRows','MaxRowsCount','HeaderHeight',
                 'ChoiceButtonRepresentation','CreateButton','ChangeRowSet','ChangeRowOrder','ChoiceMode',
-                'RowPictureDataPath','RepresentationInContextMenu','Footer',
+                'RowPictureDataPath','PictureSize','RepresentationInContextMenu','Footer',
                 'ChildrenAlign','ChildItemsTitleLocation','ScaleVariant') if x.find(k) is not None}
             if localized(x, 'ExtendedTooltip/Title').strip():
                 fields['hasExtendedTooltip'] = True
