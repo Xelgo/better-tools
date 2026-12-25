@@ -281,6 +281,7 @@ function objectMain(t, parent) {
   }
   const composition = t.n.children?.find(n => n.kind === "exchange");
   if (composition) objectLink(left, "Состав", "Объекты и авторегистрация", () => choose(composition), composition);
+  if (t.n.kind === "CommonCommand") fields(right, "Командный интерфейс", "Picture");
   if (t.n.kind === "Subsystem") {
     fields(right, "Командный интерфейс", "IncludeInCommandInterface UseOneCommand Explanation Picture");
     return;

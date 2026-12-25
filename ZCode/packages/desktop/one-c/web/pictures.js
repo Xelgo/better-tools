@@ -266,5 +266,97 @@ window.pictureEditor = (() => {
       change({ variants: next, archive: !!next.length, pixel: null }, 0);
     }, locked || !item);
   }
-  return { render, history, availability };
+  function reference(t, p, field) {
+    const box = document.createElement("div");
+    box.className = "formatProperty pictureRef";
+    field.readOnly = true;
+    field.placeholder = "Не задана";
+    box.append(field);
+    function action(title, glyph, run) {
+      const button = document.createElement("button");
+      button.innerHTML = icon(glyph);
+      button.disabled = field.disabled;
+      button.title = field.title || title;
+      button.setAttribute("aria-label", title);
+      button.onclick = run;
+      box.append(button);
+    }
+    function set(value) {
+      if (active !== t || t.saving || field.disabled || !field.isConnected || t.props.get(p.id) !== p ||
+          valueOfProp(t, p) === value) return;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    }
+    field.onclick = () => chooseReference(t, field.value, set);
+    action("Выбрать картинку", "ellipsis", field.onclick);
+    action("Очистить картинку", "x", () => set(""));
+    return box;
+  }
+
+  function chooseReference(t, current, set) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "preModal picturePicker";
+    dialog.setAttribute("aria-label", "Выбор картинки");
+    dialog.innerHTML = '<header><strong>Выбор картинки</strong><button aria-label="Закрыть">' + icon("x") +
+      '</button></header><div class="subSearchBar">' + icon("search") +
+      '<input type="search" placeholder="Поиск по имени или синониму" aria-label="Поиск по имени или синониму"></div>' +
+      '<div class="pictureOptions"></div>';
+    const search = dialog.querySelector("input"), list = dialog.lastElementChild;
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.onclose = () => {
+      dialog.remove();
+      thumbnails.prune();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    search.focus();
+
+    const common = projects.group("CommonPicture", t.n);
+    const options = [];
+    function group(title, kind, items) {
+      const section = objectGroup(list, title);
+      for (const { label, path } of items) {
+        const ref = kind + "." + label;
+        const option = document.createElement("button");
+        option.title = ref;
+        option.setAttribute("aria-pressed", String(ref === current));
+        option.innerHTML = (path ? nodeIcon("CommonPicture") : "") + esc(label);
+        option.onclick = () => {
+          dialog.close();
+          set(ref);
+        };
+        section.append(option);
+        options.push(option);
+        if (path) thumbnails.observe(option, path);
+      }
+    }
+    group("Общие картинки", "CommonPicture", common);
+    group("Стандартные картинки", "StdPicture", Object.keys(knownPictures).sort().map(label => ({ label })));
+    const empty = objectNote(list, "Ничего не найдено");
+    search.oninput = () => {
+      const q = normalized(search.value);
+      for (const option of options) option.hidden = !normalized(option.textContent).includes(q);
+      for (const section of list.querySelectorAll(".objectGroup"))
+        section.hidden = !section.querySelector("button:not([hidden])");
+      empty.hidden = options.some(option => !option.hidden);
+      list.scrollTop = 0;
+    };
+    search.onkeydown = e => {
+      if (e.key === "Enter") options.find(option => !option.hidden)?.click();
+    };
+    search.oninput();
+    for (const project of new Set(common.map(n => projects.forPath(n.path)))) {
+      api("picture-synonyms", project.cfg.path).then(data => {
+        if (!dialog.open) return;
+        common.forEach((n, i) => {
+          const title = data[options[i].title];
+          if (title && projects.forPath(n.path) === project)
+            options[i].insertAdjacentHTML("beforeend", "<small>" + esc(title) + "</small>");
+        });
+        if (search.value) search.oninput();
+      }).catch(() => { search.placeholder = "Поиск по имени"; });
+    }
+  }
+
+  return { render, history, availability, reference };
 })();

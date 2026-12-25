@@ -604,7 +604,7 @@ function propertyRow(t, node, p, central) {
             ? " · Да / нет"
             : p.kind === "number"
               ? " · Целое число"
-              : p.kind === "choice" ? " · Выбор из списка" : " · Текст");
+              : ["choice", "picture"].includes(p.kind) ? " · Выбор из списка" : " · Текст");
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
@@ -728,7 +728,7 @@ function propertyRow(t, node, p, central) {
         return formSelection.apply(t,p,field,row,session,after);
       }
       const last = t.history.at(-1);
-      if (!bool && p.kind !== "choice" && last?.session === session && !t.redo.length) {
+      if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
         last.after = after;
         if (last.before === after) t.history.pop();
       } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after });
@@ -757,7 +757,9 @@ function propertyRow(t, node, p, central) {
         if (t.mode === "form") paintForm(t);
       });
     };
-    if (p.key === "Format" || p.key === "EditFormat") {
+    if (p.kind === "picture") {
+      row.append(pictureEditor.reference(t, p, field));
+    } else if (p.key === "Format" || p.key === "EditFormat") {
       const box = document.createElement("div");
       box.className = "formatProperty";
       const button = document.createElement("button");

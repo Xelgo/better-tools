@@ -1,15 +1,15 @@
-// Thumbnails of common pictures in the navigator: visible rows only, cached by the file stamp.
+// Thumbnails of common pictures in the navigator and picture chooser: visible rows only, cached by the file stamp.
 window.thumbnails = (() => {
   const box = document.getElementById("tree");
   const parallel = 4;
   const cache = new Map(), loading = new Map(), shown = new Map(), visible = new Set();
   const observer = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
-      if (isIntersecting) visible.add(target);
+      if (isIntersecting && shown.has(target)) visible.add(target);
       else visible.delete(target);
     }
     pump();
-  }, { root: box });
+  });
 
   function show(row, entry) {
     const current = row.querySelector("svg.CommonPicture, img.CommonPicture");
@@ -86,17 +86,29 @@ window.thumbnails = (() => {
     for (const path of paths) if (stamps[path] !== cache.get(path).stamp) stale(path);
   }
 
+  function observe(row, path) {
+    shown.set(row, path);
+    show(row, cache.get(path));
+    observer.observe(row);
+  }
+
+  function prune() {
+    for (const row of shown.keys()) {
+      if (row.isConnected) continue;
+      observer.unobserve(row);
+      visible.delete(row);
+      shown.delete(row);
+    }
+  }
+
   return {
+    observe, prune,
     paint(rows) {
-      observer.disconnect();
-      shown.clear();
-      visible.clear();
+      prune();
       for (const row of box.querySelectorAll(".row[data-i]")) {
         const n = rows[row.dataset.i].n;
         if (n.kind !== "CommonPicture" || !n.path) continue;
-        shown.set(row, n.path);
-        show(row, cache.get(n.path));
-        observer.observe(row);
+        observe(row, n.path);
       }
     },
     async refresh(changes, manual) {
