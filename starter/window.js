@@ -75,10 +75,16 @@ function displayPackages() {
   $("#starterUpdate").replaceChildren(...row.childNodes);
 }
 
-function displayPython({ state = "", status = "Проверяем…", note = "" } = {}) {
+function displayPython({ state = "", status = "Проверяем…", note = "", install } = {}) {
   const row = $("#python");
   row.dataset.state = state;
-  row.replaceChildren(...packageRow("Python для IDE", status).childNodes);
+  row.replaceChildren(...packageRow("Python для IDE", status, install && "install", "Установить…").childNodes);
+  if (install) {
+    const button = row.querySelector("button");
+    // The answer can come during another command, which enables all buttons at its end.
+    button.disabled = manager.ariaBusy === "true";
+    button.onclick = () => askPython({ status, install });
+  }
   $("#pythonNote").textContent = note;
 }
 
@@ -132,6 +138,8 @@ async function manage(action, data) {
   pending = true;
   $("#versions .error").textContent = "";
   const progress = $("#progress");
+  analyzerRuns = action === "analyzerInstall";
+  let outcome = "";
   progress.textContent = ({
     online: "Проверяем выпуски на GitHub…", uninstall: "Удаляем IDE…",
     install: info.source ? "Проверяем и устанавливаем пакет…" : "Скачиваем и проверяем пакет…",
@@ -142,7 +150,10 @@ async function manage(action, data) {
   for (const b of manager.querySelectorAll("button")) b.disabled = true;
   try {
     const result = await window.starter.command(action, data);
-    progress.textContent = "";
+    if (result.cancelled) {
+      outcome = result.error;
+      return;
+    }
     if (result.error) throw Error(result.error);
     if (result.analyzer) {
       analyzer = { path: data.path, ...result.analyzer };
@@ -153,11 +164,10 @@ async function manage(action, data) {
       render();
       displayPackages();
       if (edit.open) fillVersions($("#ideVersion").value);
-      if (result.refreshed && !info.releases.length) progress.textContent = "Доступных выпусков нет.";
-      if (action === "directory") progress.textContent = "Установленные версии остались на прежних местах.";
+      if (result.refreshed && !info.releases.length) outcome = "Доступных выпусков нет.";
+      if (action === "directory") outcome = "Установленные версии остались на прежних местах.";
     }
   } catch (error) {
-    progress.textContent = "";
     $("#versions .error").textContent = error.message;
     if (action === "analyzer") {
       analyzer = { path: data.path, state: "error" };
@@ -166,7 +176,9 @@ async function manage(action, data) {
   } finally {
     pending = false;
     manager.ariaBusy = "false";
-    $("#percent").hidden = true;
+    meter.hide();
+    $("#cancel").hidden = true;
+    progress.textContent = outcome;
     for (const b of manager.querySelectorAll("button")) b.disabled = false;
     // A disabled button loses the focus, and the retry needs it.
     (focused.isConnected ? focused : $("#done")).focus();
@@ -174,14 +186,144 @@ async function manage(action, data) {
   }
 }
 
-window.starter.onProgress(({ step, percent }) => {
-  const text = "BSL Analyzer · " + step;
-  // The status is a live region: announce the steps, not every percent.
-  if ($("#progress").textContent !== text) $("#progress").textContent = text;
-  const bar = $("#percent");
-  bar.hidden = percent === null;
-  bar.value = percent ?? 0;
+const size = bytes => bytes < 1048576 ? Math.ceil(bytes / 1024) + " КБ"
+  : (bytes / 1048576).toLocaleString("ru", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " МБ";
+
+function timeLeft(seconds) {
+  if (seconds < 60) return "осталось " + Math.max(5, Math.ceil(seconds / 5) * 5) + " с";
+  return seconds < 3600 ? "осталось " + Math.ceil(seconds / 60) + " мин" : "осталось больше часа";
+}
+
+/** The stage of an installation, its bar and the numbers of the download. */
+function createMeter(note, bar, cancel) {
+  const numbers = bar.nextElementSibling;
+  let step, last, samples, timer;
+  function count() {
+    const { done = 0, total = 0, percent } = last;
+    const parts = total ? [Math.floor(done / total * 100) + " %", size(done) + " из " + size(total)]
+      : done ? [size(done)] : Number.isFinite(percent) ? [percent + " %"] : [];
+    if (done) {
+      // The speed of the last five seconds does not jump.
+      const now = performance.now();
+      samples.push([now, done]);
+      while (samples.length > 2 && now - samples[1][0] >= 5000) samples.shift();
+      const time = (now - samples[0][0]) / 1000;
+      const speed = (done - samples[0][1]) / time;
+      if (time >= 1 && done !== total) {
+        parts.push(speed ? size(speed) + "/с" : "сервер не отвечает");
+        if (speed && total) parts.push(timeLeft((total - done) / speed));
+      }
+    }
+    numbers.textContent = parts.join(" · ");
+  }
+  return {
+    show(event, prefix = "") {
+      last = event;
+      const { done, total, percent } = event;
+      const value = total ? done / total * 100 : percent;
+      if (Number.isFinite(value)) bar.value = value;
+      else bar.removeAttribute("value");
+      bar.hidden = false;
+      cancel.hidden = !window.starter.cancel;
+      if (step !== event.step) {
+        step = event.step;
+        samples = [];
+        // The status is a live region: announce the steps, not every percent.
+        note.textContent = prefix + step;
+        cancel.disabled = false;
+        count();
+      }
+      if (event.cancel === false) cancel.disabled = true;
+      // The numbers change less often than the bar, so they can be read.
+      timer ??= setInterval(count, 500);
+    },
+    hide() {
+      clearInterval(timer);
+      timer = step = undefined;
+      note.textContent = numbers.textContent = "";
+      bar.hidden = true;
+    },
+    cancel() {
+      cancel.disabled = true;
+      note.textContent = "Отменяем…";
+      void window.starter.cancel();
+    },
+  };
+}
+
+const pythonSetup = $("#pythonSetup");
+const meter = createMeter($("#progress"), $("#percent"), $("#cancel"));
+const pythonMeter = createMeter($("#pythonStep"), $("#pythonPercent"), $("#pythonCancel"));
+let analyzerRuns = false;
+$("#cancel").onclick = meter.cancel;
+window.starter.onProgress(event => {
+  if (pythonSetup.open) pythonMeter.show(event);
+  else meter.show(event, analyzerRuns ? "BSL Analyzer · " : "");
 });
+let pythonArea;
+
+// With an area the IDE opens right after the installation.
+function askPython({ status, install }, area) {
+  if (pending && !area) return;
+  pythonArea = area;
+  $("#pythonTitle").textContent = "Установить Python " + install.version + "?";
+  $("#pythonReason").textContent = status;
+  $("#pythonSize").textContent = Math.round(install.size / 1048576);
+  $("#pythonNext").hidden = !area;
+  pythonSetup.querySelector(".error").textContent = "";
+  if (!pythonSetup.open) pythonSetup.showModal();
+}
+
+function offerPython(result) {
+  info = result.info;
+  entries = result.entries;
+  search.value = "";
+  render(result.selected);
+  askPython(result.offer, result.selected);
+}
+
+async function installPython() {
+  if (pending) return;
+  pending = true;
+  const [button, cancel, error] = ["#pythonInstall", "#pythonCancel", ".error"].map(s => pythonSetup.querySelector(s));
+  let ready = false, outcome = "";
+  error.textContent = "";
+  $("#pythonStep").textContent = "Соединяемся с python.org…";
+  button.disabled = true;
+  try {
+    const result = await window.starter.command("pythonInstall");
+    if (result.cancelled) {
+      outcome = result.error;
+      return;
+    }
+    if (result.error) throw Error(result.error);
+    displayPython(result.python);
+    ready = true;
+  } catch (err) {
+    error.textContent = err.message;
+  } finally {
+    pending = false;
+    pythonMeter.hide();
+    $("#pythonStep").textContent = outcome;
+    button.disabled = cancel.disabled = false;
+    button.focus();
+  }
+  if (ready) pythonSetup.close();
+  if (ready && pythonArea) return void command("launch", { path: pythonArea });
+  // Its check has failed without Python.
+  if (ready) analyzer = undefined;
+  readAnalyzer();
+}
+
+$("#pythonInstall").onclick = installPython;
+$("#pythonCancel").onclick = () => {
+  if (!pending) return pythonSetup.close();
+  pythonMeter.cancel();
+};
+pythonSetup.oncancel = event => { if (pending) event.preventDefault(); };
+// Without a click in between the browser closes the dialog after a few Escapes even if `cancel` is prevented.
+document.addEventListener("keydown", event => { if (pending && event.key === "Escape") event.preventDefault(); });
+window.starter.onOffer?.(offerPython);
 window.starter.onPython?.(displayPython);
 window.starter.onManage(showManager);
 manager.oncancel = event => { if (pending) event.preventDefault(); };
@@ -366,6 +508,7 @@ async function command(action, values = {}) {
     if (result.separator) pathSeparator = result.separator;
     if (result.info) info = result.info;
     if (result.manage) return showManager(result);
+    if (result.offer) return offerPython(result);
     if (action === "readSettings") {
       if (selected !== path) return;
       savedSettings = result.settings;

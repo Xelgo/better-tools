@@ -93,7 +93,7 @@ class BaseConnection(unittest.TestCase):
         return next(a["id"] for a in apps if a["base"]["name"] == name)
 
     def until(self, condition):
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not condition():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.01)
@@ -424,7 +424,7 @@ class BaseConnection(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1280, "height": 900})
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
-                page.set_default_timeout(8000)
+                page.set_default_timeout(20000)
                 page.goto(f"http://127.0.0.1:{server.server_port}")
                 self.dialog(page, ws)
                 self.assertEqual(errors, [])

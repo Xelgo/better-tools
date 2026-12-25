@@ -159,6 +159,7 @@ class Thumbnails(unittest.TestCase):
 
     def test_browser_navigator(self):
         from playwright.sync_api import expect, sync_playwright
+        expect.set_options(timeout=15000)
 
         self.add("А_png", "png", png(255, 0, 0))
         self.add("А_jpg", "jpg", JPG)

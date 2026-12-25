@@ -1,5 +1,10 @@
 //! Installed versions. The same rules, file and JSON as in packages.py.
-use crate::{app::parse, catalog::key, github, package, proxy};
+use crate::{
+    app::parse,
+    catalog::key,
+    download::{aside, check, last_stage, progress, receive},
+    github, package, proxy,
+};
 use anyhow::{anyhow, ensure, Context, Error, Result};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -186,6 +191,7 @@ pub fn directory(home: &Path, folder: &Path) -> Result<Value> {
 }
 
 /// Where new versions come from.
+#[derive(Clone)]
 pub enum Source {
     Folder(PathBuf),
     GitHub(proxy::Route),
@@ -271,34 +277,40 @@ pub fn catalog(source: &Source) -> Result<Value> {
         .collect())
 }
 
+struct Hashing<'a>(&'a File, Sha256);
+impl Write for Hashing<'_> {
+    fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+        let size = self.0.write(part)?;
+        self.1.update(&part[..size]);
+        Ok(size)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// Checks the copy: nobody replaces it between the check and the unpacking.
 /// `failed` explains an error of the source.
 fn checked_copy(
-    mut source: impl Read,
+    source: impl Read + Send + 'static,
     failed: impl Fn(io::Error) -> Error,
     target: &Path,
     digest: &str,
+    stage: (&str, u64),
+    report: &dyn Fn(Value),
 ) -> Result<File> {
     let write = || at("Не удалось записать", target);
     let mut options = File::options();
-    let mut copy = options
+    let copy = options
         .read(true)
         .write(true)
         .create_new(true)
         .open(target)
         .with_context(write)?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        let size = source.read(&mut buffer).map_err(&failed)?;
-        if size == 0 {
-            break;
-        }
-        hash.update(&buffer[..size]);
-        copy.write_all(&buffer[..size]).with_context(write)?;
-    }
+    let mut both = Hashing(&copy, Sha256::new());
+    receive(source, failed, &mut both, stage, report)?;
     ensure!(
-        format!("{:x}", hash.finalize()) == digest,
+        format!("{:x}", both.1.finalize()) == digest,
         "Контрольная сумма пакета не совпала."
     );
     Ok(copy)
@@ -362,7 +374,12 @@ fn reachable(folder: &Path) -> bool {
 }
 
 /// Installs a package. `digest` is the one that the user has seen in the list.
-pub fn install(home: &Path, source: &Source, item: &[&str; 3]) -> Result<Value> {
+pub fn install(
+    home: &Path,
+    source: &Source,
+    item: &[&str; 3],
+    report: &dyn Fn(Value),
+) -> Result<Value> {
     let [kind, version, digest] = *item;
     let old = load(home)?;
     let mut state = old.clone();
@@ -387,7 +404,11 @@ pub fn install(home: &Path, source: &Source, item: &[&str; 3]) -> Result<Value> 
         );
     }
     let wanted = json!({"kind":kind,"version":version,"digest":digest});
-    let (_, file) = packages(source)?
+    if let Source::GitHub(_) = source {
+        report(progress("Соединяемся с GitHub…", 0, 0));
+    }
+    let place = source.clone();
+    let (_, file) = aside(move || packages(&place))??
         .into_iter()
         .find(|(item, _)| *item == wanted)
         .context("Каталог выпусков изменился. Обновите список.")?;
@@ -400,19 +421,32 @@ pub fn install(home: &Path, source: &Source, item: &[&str; 3]) -> Result<Value> 
     let temp = temporary(&parent, ".install-")?;
     let stage = temp.join("app");
     let copy = temp.join(ARCHIVE);
+    let name = if kind == "ide" {
+        "IDE"
+    } else {
+        "стартер"
+    };
     let archive = || match source {
         Source::Folder(_) => {
             let failed = |e: io::Error| Error::from(e).context(at("Не удалось прочитать", &file));
-            checked_copy(File::open(&file).map_err(failed)?, failed, &copy, digest)
+            let archive = File::open(&file).map_err(failed)?;
+            let stage = format!("Копируем {name} {version}…");
+            let stage = (stage.as_str(), archive.metadata().map_err(failed)?.len());
+            checked_copy(archive, failed, &copy, digest, stage, report)
         }
         Source::GitHub(route) => {
-            let id = file.to_string_lossy().parse()?;
-            checked_copy(github::download(route, id)?, Error::from, &copy, digest)
+            let (id, route) = (file.to_string_lossy().parse()?, route.clone());
+            let reply = aside(move || github::download(&route, id))??;
+            let stage = format!("Скачиваем {name} {version}…");
+            let stage = (stage.as_str(), reply.total);
+            checked_copy(reply, Error::from, &copy, digest, stage, report)
         }
     };
     let result = archive().and_then(|archive| {
         fs::create_dir(&stage).with_context(|| at("Не удалось создать папку", &stage))?;
-        package::unpack(archive, &stage, kind, version)?;
+        package::unpack(archive, &stage, kind, version, report)?;
+        check()?;
+        report(last_stage("Завершаем установку…"));
         record(home, &old, &state, || {
             fs::rename(&stage, &dest)
                 .with_context(|| at("Не удалось переместить программу в", &dest))

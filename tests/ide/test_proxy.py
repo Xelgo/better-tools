@@ -64,11 +64,25 @@ class GitHub(BaseHTTPRequestHandler):
     def do_GET(self):
         self.requests.append((self.path, self.headers))
         status, headers, body = self.answers.get(self.path, (404, {}, b""))
+        chunked = "X-No-Length" in headers
+        self.protocol_version = "HTTP/1.1" if chunked else "HTTP/1.0"
         self.send_response(status)
-        for name, value in {**headers, "Content-Length": len(body)}.items():
+        length = {"Transfer-Encoding": "chunked"} if chunked else {"Content-Length": len(body)}
+        for name, value in {**headers, **length}.items():
             self.send_header(name, value)
         self.end_headers()
         if "X-Silent" in headers:
+            time.sleep(45)
+        if "X-Slow" in headers:
+            for start in range(0, len(body), 50):
+                part = body[start:start + 50]
+                self.wfile.write(b"%x\r\n%b\r\n" % (len(part), part) if chunked else part)
+                time.sleep(.1)
+            self.wfile.write(b"0\r\n\r\n" if chunked else b"")
+            self.close_connection = True
+            return
+        if "X-Stuck" in headers:
+            self.wfile.write(body[:1000])
             time.sleep(45)
         self.wfile.write(body[:-1] if "X-Broken" in headers else body)
         self.close_connection = True
@@ -219,7 +233,7 @@ class Proxies(unittest.TestCase):
         folder = Path(cls.enterClassContext(TemporaryDirectory())).resolve()
         cls.certificate = folder / "certificate.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                        "-subj", "/CN=api.github.com", "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com",
+                        "-subj", "/CN=api.github.com", "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com,DNS:www.python.org",
                         "-keyout", folder / "key.pem", "-out", cls.certificate], check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cls.certificate, folder / "key.pem")
@@ -660,6 +674,91 @@ class NativeProxies(Proxies):
         with self.assertRaisesRegex(StarterError, "HTTP 500"):
             self.check(self.form(self.proxy()))
 
+    def watch(self, digest, cancel=lambda event: False):
+        """Installs the IDE like the window: its events, the exit code, the errors and the seconds after the cancel.
+        In Windows the output ends only when its curl has stopped too."""
+        process = self.enterContext(subprocess.Popen(
+            [*contract.SIDES["rust"], "install", "", "ide", "1.2.3", digest, "--stdin", "--progress"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf8"))
+        process.stdin.write(json.dumps(dict(session=PASSWORD)) + "\n")
+        process.stdin.flush()
+        events, pressed = [], None
+        for line in process.stdout:
+            event = json.loads(line).get("progress")
+            if event:
+                events.append(event)
+                if not pressed and cancel(event):
+                    process.stdin.write("cancel\n")
+                    process.stdin.flush()
+                    pressed = time.monotonic()
+        error = process.stderr.read()
+        return events, process.wait(), error, pressed and time.monotonic() - pressed
+
+    def files(self):
+        """Everything but the locks and the folder for versions itself."""
+        return {p: p.is_file() and p.read_bytes() for p in (self.root / "one-c").rglob("*")
+                if p.suffix != ".lock" and p.name != "IDE"}
+
+    def progress_ways(self):
+        """WinHTTP and curl on Windows, curl elsewhere."""
+        for handler, kind in ((HttpProxy, "http"), (SocksProxy, "socks5")):
+            self.save(self.form(self.proxy(handler), kind))
+            yield kind
+
+    def test_progress(self):
+        data, digest = self.publish()
+        for kind in self.progress_ways():
+            for headers, total in (({"X-Slow": 1}, len(data)), ({"X-Slow": 1, "X-No-Length": 1}, 0)):
+                GitHub.answers["/file"] = (200, headers, data)
+                begin = time.monotonic()
+                events, code, error, _ = self.watch(digest)
+                self.assertEqual((code, error), (0, ""), (kind, headers))
+                self.assertLess(len(events), (time.monotonic() - begin) * 4 + 9)
+                steps = list(dict.fromkeys(event["step"] for event in events))
+                self.assertEqual(steps, ["Соединяемся с GitHub…", "Скачиваем IDE 1.2.3…",
+                                         "Проверяем и распаковываем пакет…", "Завершаем установку…"])
+                loaded = [event for event in events if event["step"] == steps[1]]
+                self.assertEqual({event["total"] for event in loaded}, {total})
+                sizes = [event["done"] for event in loaded]
+                self.assertEqual(sizes, sorted(sizes))
+                self.assertEqual((sizes[0], sizes[-1]), (0, len(data)))
+                self.assertFalse(events[-1]["cancel"])
+                self.starter("remove", "1.2.3")
+
+    def test_cancel(self):
+        data, digest = self.publish()
+        list_url = f"/{packages.RELEASES}?per_page=100&page=1"
+        releases = GitHub.answers[list_url]
+        for kind in self.progress_ways():
+            # The server is silent: before the list, before the file and in the middle of it.
+            for path, answer, ready in (
+                    (list_url, (200, {"X-Silent": 1}, releases[2]), lambda event: "Соединяемся" in event["step"]),
+                    ("/file", (200, {"X-Stuck": 1}, data * 9), lambda event: "Скачиваем" in event["step"])):
+                GitHub.answers.update({list_url: releases, "/file": (200, {}, data), path: answer})
+                before = self.files()
+                events, code, error, seconds = self.watch(digest, ready)
+                self.assertEqual((code, error.strip()), (1, "Установка отменена."), (kind, path, events))
+                self.assertLess(seconds, 5)
+                self.assertEqual(self.files(), before)
+            GitHub.answers["/file"] = (200, {}, data)
+            self.assertIn("1.2.3", self.install(digest)["ide"])
+            self.starter("remove", "1.2.3")
+
+    def test_failure_keeps_the_installed_version(self):
+        _, digest = self.publish()
+        self.save(self.form(self.proxy()))
+        before = self.install(digest)
+        data = b"other" * 1000
+        digest = sha256(data).hexdigest()
+        asset = dict(id=42, name=f"better-tools-ide-1.2.4-{packages.TARGET}.zip", digest="sha256:" + digest)
+        releases = [dict(draft=False, prerelease=False, assets=[asset])]
+        GitHub.answers[f"/{packages.RELEASES}?per_page=100&page=1"] = (200, {}, json.dumps(releases).encode())
+        GitHub.answers["/file"] = (200, {"X-Broken": 1}, data)
+        with self.assertRaisesRegex(StarterError, "через прокси"):
+            self.starter("install", "", "ide", "1.2.4", digest)
+        self.assertEqual(self.starter("list"), before)
+        self.assertEqual([p.name for p in (self.root / "one-c/IDE").iterdir()], ["better-tools-ide-1.2.3"])
+
     def test_github_stops_answering(self):
         GitHub.answers["/rate_limit"] = (200, {"X-Silent": 1}, b"{}")
         with self.assertRaisesRegex(StarterError, "вовремя"):
@@ -940,6 +1039,126 @@ class NativeProxies(Proxies):
                 self.assertEqual((proxy.load().get("secret"), proxy.load()["session"]), ("QlQx" if kept else None, True))
         # After a restart the starter asks for the password although the IDE may read its own one.
         self.assertTrue(self.show()["reenter"])
+
+
+    @contextmanager
+    def python_installer(self):
+        """A fake installer behind the address of the official one. It writes its options and does what `plan` says."""
+        ready = contract.fake_python(self.root / "ready/py.exe", (3, 14, 1))
+        self.plan, self.options = self.root / "plan.json", self.root / "options.json"
+        self.launcher = self.root / "Local/Programs/Python/Launcher/py.exe"
+        data = contract.program(self.root / "installer.exe", f"""import json, shutil, sys
+from pathlib import Path
+options, plan = Path({str(self.options)!r}), json.loads(Path({str(self.plan)!r}).read_text())
+options.write_text(json.dumps(sys.argv[1:]))
+Path(sys.argv[sys.argv.index("/log") + 1]).write_text("journal")
+if plan["works"]:
+    target = Path(plan["works"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path({str(ready)!r}).with_name(target.name), target)
+sys.exit(plan["code"])
+""").read_bytes()
+        self.url = "/ftp/python/9.9.9/python-9.9.9-amd64.exe"
+        GitHub.answers[self.url] = (200, {}, data)
+        self.save(self.form(self.proxy()))
+        with patch.dict(os.environ, BT_TEST_PYTHON=f"9.9.9 {len(data)} {sha256(data).hexdigest()}",
+                        LOCALAPPDATA=str(self.root / "Local"), PATH=os.path.expandvars("%SystemRoot%\\System32")):
+            for name in ("PY_PYTHON", "PY_PYTHON3", "PYTHON_MANAGER_DEFAULT"):
+                os.environ.pop(name, None)
+            yield data
+
+    def install_python(self, code=0, works=""):
+        self.options.unlink(missing_ok=True)
+        self.plan.write_text(json.dumps(dict(code=code, works=str(works))))
+        return self.starter("pythonInstall", str(self.root))
+
+    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
+    def test_python_setup(self):
+        temp = Path(os.environ["LOCALAPPDATA"]) / "Temp"
+        folders = lambda: set(temp.glob("better-tools-python-*"))
+        before = folders()
+        with self.python_installer() as data:
+            state = self.starter("python", str(self.root))
+            self.assertEqual(state["install"], dict(version="9.9.9", size=len(data)))
+            self.assertEqual(GitHub.requests, [])
+            for answer, error in (((200, {}, data[:-1] + b"?"), "SHA-256"), ((200, {}, data + b"?"), "SHA-256"),
+                                  ((200, {"X-Broken": 1}, data), "python.org недоступен через прокси"),
+                                  ((404, {}, b""), "HTTP 404"), ((302, {"Location": "http://www.python.org/"}, b""), "небезопасную")):
+                GitHub.answers[self.url] = answer
+                with self.subTest(error), self.assertRaisesRegex(StarterError, f"(?s){error}.*вручную"):
+                    self.install_python(works=self.launcher)
+                self.assertFalse(self.options.exists())
+                self.assertEqual(folders(), before)
+            GitHub.answers[self.url] = (200, {}, data)
+            for code, error in ((1602, "отменена"), (0x80070642 - 2 ** 32, "отменена"), (1625, "администратор"),
+                                (1618, "другую программу"), (3010, "перезагрузите"), (0, "Python установлен, но")):
+                with self.subTest(code), self.assertRaisesRegex(StarterError, error):
+                    self.install_python(code)
+            self.assertEqual(folders(), before)
+            with self.assertRaisesRegex(StarterError, "ошибкой 1603.*install.log"):
+                self.install_python(1603)
+            # The profile of the starter can be in a shared folder, the installer never is.
+            folder, = folders() - before
+            self.addCleanup(shutil.rmtree, folder)
+            before.add(folder)
+            self.assertEqual([p.name for p in folder.iterdir()], ["install.log"])
+            for code in (0, 3010):
+                state = self.install_python(code, self.launcher)
+                self.assertEqual((state["state"], state["status"]), ("installed", "3.14.1"))
+                self.assertEqual(folders(), before)
+                options = json.loads(self.options.read_text())
+                self.assertLessEqual({"/passive", "/norestart", "InstallAllUsers=0", "InstallLauncherAllUsers=0", "AssociateFiles=0",
+                                      "PrependPath=0", "Include_launcher=1"}, set(options))
+                self.launcher.unlink()
+
+    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
+    def test_python_setup_beside_another(self):
+        with self.python_installer():
+            # The same `py` stays, the installer only adds a version for it.
+            contract.old_launcher(self.root / "ready/py.exe", "3.9.13", "3.14.1", default="3.9")
+            for default in ("", "3.9"):
+                with self.subTest(default):
+                    old = contract.old_launcher(self.root / "old/py.exe", "3.9.13", default=default)
+                    os.environ["PATH"] = f"{os.path.expandvars('%SystemRoot%')}\\System32;{old.parent}"
+                    state = self.starter("python", str(self.root))
+                    self.assertEqual(state["status"], "Найден Python 3.9.13, нужен 3.11 или новее.")
+                    self.assertEqual(self.install_python(works=old.with_suffix(".json"))["status"], "3.14.1")
+                    self.assertIn("Include_launcher=0", json.loads(self.options.read_text()))
+            # A suitable Python stays without questions.
+            GitHub.requests.clear()
+            self.assertEqual(self.install_python()["status"], "3.14.1")
+            self.assertEqual(GitHub.requests, [])
+            self.assertFalse(self.options.exists())
+
+    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
+    def test_python_setup_is_impossible(self):
+        import winreg
+
+        @contextmanager
+        def key(root, path, name, kind, value):
+            with winreg.CreateKeyEx(root, path, access=winreg.KEY_ALL_ACCESS) as opened:
+                winreg.SetValueEx(opened, name, 0, kind, value)
+                try:
+                    yield
+                finally:
+                    winreg.DeleteValue(opened, name)
+        policy = r"Software\Policies\Microsoft\Windows\Installer"
+        core = r"Software\Python\PythonCore\9.9\InstallPath"
+        (self.root / "python.exe").touch()
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core[:-12])
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core)
+        with self.python_installer():
+            for args, error in (((winreg.HKEY_LOCAL_MACHINE, policy, "DisableMSI", winreg.REG_DWORD, 2), "администратор"),
+                                ((winreg.HKEY_LOCAL_MACHINE, policy, "DisableUserInstalls", winreg.REG_DWORD, 1), "администратор"),
+                                ((winreg.HKEY_CURRENT_USER, core, "", winreg.REG_SZ, str(self.root)), "Python 9.9 уже установлен")):
+                with self.subTest(args[2:]), key(*args):
+                    state = self.starter("python", str(self.root))
+                    self.assertNotIn("install", state)
+                    self.assertIn(error, state["note"])
+                    with self.assertRaisesRegex(StarterError, error):
+                        self.install_python(works=self.launcher)
+                self.assertIn("install", self.starter("python", str(self.root)))
+            self.assertEqual(GitHub.requests, [])
 
 
 if __name__ == "__main__":

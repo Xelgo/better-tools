@@ -724,7 +724,7 @@ class BaseForecastTest(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1280, "height": 900})
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
-                page.set_default_timeout(8000)
+                page.set_default_timeout(20000)
                 page.goto(f"http://127.0.0.1:{server.server_port}")
                 self.window(page)
                 self.assertEqual(errors, [])

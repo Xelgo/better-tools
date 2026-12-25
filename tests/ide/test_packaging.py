@@ -333,7 +333,7 @@ class Releases(Folder):
 FIND = """
 const { extendPath, findPython } = await import(process.argv[1]);
 const env = JSON.parse(process.argv[2]);
-try { console.log(JSON.stringify([findPython(env, process.argv[3]), env.PATH])); }
+try { console.log(JSON.stringify([findPython(env, process.argv[3]), env.PATH, env.PY_PYTHON, env.VIRTUAL_ENV])); }
 catch (error) { console.log(JSON.stringify([error.message, env.PATH])); }
 """
 
@@ -363,12 +363,27 @@ class Python(Folder):
         self.assertEqual(self.find(f"{path}:{self.root / 'own'}")[0], first)
         self.assertEqual(self.find(path, ONEC_PYTHON="/chosen/python")[0], "/chosen/python")
 
-    def test_windows_keeps_the_launcher(self):
-        self.assertEqual(self.find("C:\\Windows", "win32"), ["py", "C:\\Windows"])
+    @POSIX
+    def test_windows_launcher_chooses_a_suitable_line(self):
+        path, count = str(self.root / "system"), self.root / "count"
+        self.assertIn("Python 3.11", self.find(path, "win32")[0])
+        file = Path(self.fake("system", "py", 0))
+        self.assertEqual(self.find(path, "win32", VIRTUAL_ENV="own"), ["py", path, None, "own"])
+        # An active environment is stronger than PY_PYTHON.
+        file.write_text('#!/bin/sh\n[ "$PY_PYTHON$PYTHON_MANAGER_DEFAULT$VIRTUAL_ENV" = 3.123.12 ]\n')
+        self.assertEqual(self.find(path, "win32", PY_PYTHON="3.9", VIRTUAL_ENV="old"), ["py", path, "3.12", None])
+        # Python must not be downloaded without consent.
+        file.write_text('#!/bin/sh\necho >>"$COUNT"\n[ "$PYTHON_MANAGER_AUTOMATIC_INSTALL$PYLAUNCHER_ALLOW_INSTALL" != false ]\n')
+        self.assertIn("Python 3.11", self.find(path, "win32", COUNT=str(count), PYLAUNCHER_ALLOW_INSTALL="1")[0])
+        self.assertEqual(count.read_text(), "\n" * 5)
+
+    @unittest.skipUnless(os.name == "nt", "The command py exists only in Windows")
+    def test_real_launcher(self):
+        self.assertEqual(self.find(os.environ["PATH"], "win32")[0], "py")
 
     @POSIX
     def test_finder_path(self):
-        python, path = self.find("/usr/bin:/bin:/usr/sbin:/sbin", "darwin")
+        python, path, *_ = self.find("/usr/bin:/bin:/usr/sbin:/sbin", "darwin")
         self.assertTrue(path.startswith("/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:"))
         self.assertNotEqual(python, "/usr/bin/python3")
 
