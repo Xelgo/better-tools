@@ -6,6 +6,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
@@ -155,6 +156,38 @@ class QueryParameterNotSet(unittest.TestCase):
                 print(f"{title}: {text.count(chr(10))} lines, {seconds:.2f} s")
                 self.assertEqual(found, text.count("Новый Запрос"))
                 self.assertLess(seconds, 10)
+
+    def test_reads_only_methods_with_a_query(self):
+        """A module of 40 thousand lines with one query in the middle."""
+        plain = [method(*["А = Б + 1;"] * 18, name=f"Метод{n}") for n in range(2000)]
+        plain[1000] = method(CREATE, TEXT, SET, RUN)
+        text = "Перем Общая;\n" + "\n".join(plain)
+        with patch.object(module_rules, "Module", wraps=module_rules.Module) as read:
+            started = time.monotonic()
+            items = module_rules.check(text)
+            print(f"one query: {text.count(chr(10))} lines, {time.monotonic() - started:.3f} s")
+        self.assertEqual([call.args for call in read.call_args_list], [(plain[1000],)])
+        # The variables, 1000 methods of 20 lines, the header and the creation stand before.
+        self.assertEqual([item["range"]["start"] for item in items], [dict(line=20003, character=28)])
+
+    def test_borders(self):
+        body = method(CREATE, TEXT, SET, RUN)
+        self.cases(["Б"], {
+            "directive on the same line": "&НаСервере " + body,
+            "indent": "\t" + body.replace("\n", "\n\t"),
+            "comment about the variable": "// Перем Запрос;\n" + body,
+            "variable of another method": method("Перем Запрос;") + "\n" + body,
+            "border in a string": method('А = "', '|КонецПроцедуры";') + "\n" + body,
+            "border in a comment": "// Процедура\n//КонецПроцедуры\n" + body,
+        })
+        self.cases([], {
+            "missing end": "Процедура А()\n" + body,
+            "missing beginning": body + "\nКонецПроцедуры",
+            "method on one line": "Процедура А() КонецПроцедуры\n" + body,
+            "two headers": "#Если Сервер Тогда\nПроцедура А()\n#Иначе\n" + body.replace(
+                "\n", "\n#КонецЕсли\n", 1),
+            "other kind of end": body.replace("КонецПроцедуры", "КонецФункции"),
+        })
 
     def test_analyzer_has_no_such_rules(self):
         release = json.loads((IDE / "bsl_analyzer.json").read_text("utf-8"))["version"]

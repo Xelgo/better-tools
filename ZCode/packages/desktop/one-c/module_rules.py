@@ -1,11 +1,14 @@
 """Own checks of BSL modules for what BSL Analyzer does not report. In doubt a rule stays silent."""
 import re
 from bisect import bisect_left, bisect_right
-from module_methods import ENDINGS, ENDS, EOL, Module
+from module_methods import ENDINGS, ENDS, EOL, TOKEN, Module
 
 CODES = ("QueryParameterNotSet", "AwaitOutsideAsync")
-HAS_QUERY = re.compile(r"\b(?:Новый|New)\s+(?:Запрос|Query)\b", re.I)
-HAS_AWAIT = re.compile(r"\b(?:Ждать|Await)\b", re.I)
+# What a method must contain to be worth reading.
+SUBJECT = re.compile(r"\b(?:(?:Новый|New)\s+(?:Запрос|Query)|Ждать|Await)\b", re.I)
+# The first and the last line of a method. A line inside a string starts with "|" and cannot look like them.
+BORDER = re.compile(r"""[\r\n][ \t]*(?:(?P<first>(?:&\w+[ \t]+)?(?:(?:Асинх|Async)\s+)?
+    (?:Процедура|Функция|Procedure|Function))|КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)\b""", re.I | re.X)
 # The text of a query as it stands in the module: its quotes are doubled. A brace starts the report extension.
 QUERY_TEXT = re.compile(r'//[^\r\n]*|""(?:[^"]|"""")*""|&(?P<name>[^\W\d]\w*)|(?P<unknown>["{])')
 NEW, QUERY = {"новый", "new"}, {"запрос", "query"}
@@ -69,10 +72,24 @@ class Query:
         yield from found.values()
 
 
-def unset_parameters(module):
+def methods(text):
+    """Position, tokens and module variables of each method with a subject. Reading all of a huge module takes seconds."""
+    subjects = [match.start() for match in SUBJECT.finditer(text)]
+    # The added line end makes a border out of the first line too, and its position that of the next character in text.
+    borders = [*BORDER.finditer("\n" + text)] if subjects else []
+    # Two methods on one line, a missing end or a header in branches of "#Если": the borders are not certain.
+    if [bool(match["first"]) for match in borders] != [True, False] * (len(borders) // 2):
+        return
+    shared = {match.group().casefold() for match in TOKEN.finditer(text, 0, borders[0].start())} if borders else set()
+    for first, last in zip(borders[::2], borders[1::2]):
+        start, end = first.start(), last.end() - 1
+        if bisect_left(subjects, start) < bisect_left(subjects, end):
+            yield start, Module(text[start:end]), shared
+
+
+def unset_parameters(module, shared):
     """Linear in the size of the module: each method is read once for all its queries."""
     text = module.text
-    shared = {token.word for token in module.tokens if token.end <= module.variables}
     for method in module.methods:
         first, last = (bisect_left(module.tokens, pos, key=lambda t: t.start) for pos in (method.start, method.end))
         tokens = module.tokens[first:last]
@@ -114,12 +131,15 @@ def awaits_outside_async(module):
 
 def check(text):
     """Diagnostics in the form of LSP. A module with a broken structure is left to the analyzer."""
-    query, wait = HAS_QUERY.search(text), HAS_AWAIT.search(text)
-    if not query and not wait:
-        return []
+    unset, awaits = [], []
     try:
-        module = Module(text)
+        for start, module, shared in methods(text):
+            unset += [(start + match.start(), start + match.end(), match["name"])
+                      for match in unset_parameters(module, shared)]
+            awaits += [(start + token.start, start + token.end) for token in awaits_outside_async(module)]
     except ValueError:
+        return []
+    if not unset and not awaits:
         return []
     lines = [0, *(match.end() for match in EOL.finditer(text))]
 
@@ -130,10 +150,10 @@ def check(text):
     def item(start, end, severity, code, message):
         return dict(range=dict(start=place(start), end=place(end)), severity=severity, code=code, message=message)
 
-    items = [item(match.start(), match.end(), 2, "QueryParameterNotSet",
-                  f'Параметру запроса "{match["name"]}" не задано значение через УстановитьПараметр.')
-             for match in (unset_parameters(module) if query else ())]
+    items = [item(start, end, 2, "QueryParameterNotSet",
+                  f'Параметру запроса "{name}" не задано значение через УстановитьПараметр.')
+             for start, end, name in unset]
     # 1C does not compile such a module.
-    return items + [item(token.start, token.end, 1, "AwaitOutsideAsync",
+    return items + [item(start, end, 1, "AwaitOutsideAsync",
                          'Оператор "Ждать" допустим только в процедуре или функции с "Асинх".')
-                    for token in (awaits_outside_async(module) if wait else ())]
+                    for start, end in awaits]
