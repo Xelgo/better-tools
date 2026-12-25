@@ -271,6 +271,7 @@ window.pictureEditor = (() => {
     box.className = "formatProperty pictureRef";
     field.readOnly = true;
     field.placeholder = "Не задана";
+    if (!field.disabled) field.onpointerenter = () => { field.title = field.value; };
     box.append(field);
     function action(title, glyph, run) {
       const button = document.createElement("button");
@@ -342,7 +343,10 @@ window.pictureEditor = (() => {
       list.scrollTop = 0;
     };
     search.onkeydown = e => {
-      if (e.key === "Enter") options.find(option => !option.hidden)?.click();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        dialog.close();
+      } else if (e.key === "Enter") options.find(option => !option.hidden)?.click();
     };
     search.oninput();
     for (const project of new Set(common.map(n => projects.forPath(n.path)))) {

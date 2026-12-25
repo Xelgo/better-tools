@@ -101,6 +101,12 @@ class SubsystemPicture(unittest.TestCase):
         row.get_by_label("Выбрать картинку").click()
         dialog = page.locator(".picturePicker")
         search = dialog.get_by_role("searchbox")
+        search.fill("нет совпадений")
+        expect(dialog).to_contain_text("Ничего не найдено")
+        search.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(field).to_have_value(MISSING)
+        row.get_by_label("Выбрать картинку").click()
         search.fill("отГРУЗ")
         option = dialog.locator("button[title='" + PICTURE + "']")
         expect(option.locator("img")).to_be_visible()
@@ -108,6 +114,7 @@ class SubsystemPicture(unittest.TestCase):
         search.fill("дост")
         option.click()
         expect(field).to_have_value(PICTURE)
+        self.assertTrue(field.evaluate("e => e.scrollWidth <= e.clientWidth"))
         expect(page.locator("#palette .pictureRef input")).to_have_value(PICTURE)
         expect(page.locator("#tabs .tab.active.dirty")).to_have_count(1)
         field.click()
@@ -149,8 +156,15 @@ class SubsystemPicture(unittest.TestCase):
         doc = self.api("document", path=ROOT)
         self.api("save", dict(path=ROOT, revision=doc["revision"], changes={picture(doc)["id"]: STANDARD}), 400)
         for path in ("CommonCommands/Печать.xml", "Catalogs/Товары.xml"):
-            page.evaluate("async path => choose(await resolveFileNode(path))", path)
-            if path.startswith("Catalogs"):
+            if path.startswith("CommonCommands"):
+                # A double click opens the command module. The card is in the context menu.
+                page.fill("#filter", "Печать")
+                page.locator("#tree .row").filter(has=page.get_by_text("Печать", exact=True)).click(button="right")
+                page.locator("#context").get_by_text("Свойства", exact=True).click()
+                page.wait_for_function("path => active?.ready && active.path === path", arg=path)
+                expect(page.locator("#objectPage .pictureRef input")).to_be_enabled()
+            else:
+                page.evaluate("async path => choose(await resolveFileNode(path))", path)
                 page.locator("#objectTabs").get_by_text("Команды", exact=True).click()
                 page.locator("#outline .part").filter(has_text="Этикетка").click()
             if not page.locator("#palette").is_visible():

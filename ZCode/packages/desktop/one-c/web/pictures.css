@@ -74,7 +74,9 @@
   .picturePage .property label {overflow-wrap: anywhere}
   #pictureTransparent, #pictureVariants {margin-top: 2px}
 }
+.property[data-key="Picture"]:has(.pictureRef) {grid-template-columns: minmax(0, 1fr) clamp(54%, 245px, 76%)}
 .pictureRef {gap: 3px}
+.pictureRef input {text-overflow: ellipsis}
 .pictureRef input:enabled {cursor: pointer}
 .pictureRef input:placeholder-shown ~ button:last-child {display: none}
 .picturePicker header {display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px}
