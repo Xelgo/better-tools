@@ -27,6 +27,8 @@ const WAYS: [u32; 4] = [
 ];
 
 struct Handle(*mut c_void);
+// WinHTTP lets any thread use a handle.
+unsafe impl Send for Handle {}
 impl Handle {
     fn new(raw: *mut c_void) -> io::Result<Self> {
         done(!raw.is_null() as i32).map(|()| Self(raw))
@@ -48,7 +50,7 @@ fn done(result: i32) -> io::Result<()> {
     Ok(())
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
@@ -444,7 +446,8 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
             request.left = length.and_then(|value| value.trim().parse().ok());
             let spent = request.header("X-RateLimit-Remaining");
             let spent = spent.is_some_and(|value| value.trim() == "0");
-            return Ok(Reply::new(Box::new(request), status, spent));
+            let total = request.left;
+            return Ok(Reply::new(Box::new(request), status, total, spent));
         }
         // No address or a longer one than any real address.
         let next = request.header("Location");

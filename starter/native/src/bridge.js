@@ -1,6 +1,6 @@
 (() => {
   const replies = new Map();
-  let sequence = 0, manage, progress, python;
+  let sequence = 0, manage, offer, progress, python;
   window.starter = {
     command(action, data = {}) {
       return new Promise(resolve => {
@@ -9,12 +9,15 @@
         window.ipc.postMessage(JSON.stringify({ id, action, data }));
       });
     },
+    cancel() { return this.command("cancel"); },
     onManage(callback) { manage = callback; },
+    onOffer(callback) { offer = callback; },
     onProgress(callback) { progress = callback; },
     onPython(callback) { python = callback; },
     receive(id, result) {
       if (!id) {
         if (result.manage) manage?.(result);
+        if (result.offer) offer?.(result);
         if (result.progress) progress?.(result.progress);
         if (result.python) python?.(result.python);
         if (result.error) document.querySelector("#error").textContent = result.error;

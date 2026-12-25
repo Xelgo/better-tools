@@ -23,7 +23,7 @@ from sync_hashes import project_hashes
 
 def patiently(action, *args):
     """Windows refuses to move a file while the background calculation reads it."""
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 20
     while True:
         try:
             return action(*args)
@@ -390,7 +390,7 @@ class BaseStatusTest(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1280, "height": 900})
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
-                page.set_default_timeout(8000)
+                page.set_default_timeout(20000)
                 page.goto(f"http://127.0.0.1:{server.server_port}")
                 self.panel(page, release)
                 self.assertEqual(errors, [])

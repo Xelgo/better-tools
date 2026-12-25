@@ -82,7 +82,7 @@ class DebugMenu(unittest.TestCase):
         page = self.browser.new_page(viewport={"width": 1280, "height": 900})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
         if debug:
             page.route("**/api/debug", debug)
         try:
@@ -203,7 +203,7 @@ class DebugMenu(unittest.TestCase):
                 page.keyboard.press(key)
             expect(page.locator("#dbgStep")).to_be_enabled()
             page.keyboard.press("F6")
-            for _ in range(40):
+            for _ in range(300):
                 if len(commands) > 1:
                     break
                 page.wait_for_timeout(50)

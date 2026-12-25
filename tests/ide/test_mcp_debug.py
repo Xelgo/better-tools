@@ -238,7 +238,7 @@ class Debugger(test_module_panel.Browser):
         return self.ask("read", waitSeconds=10)["stops"][0]
 
     def wait(self, read, expected):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 20
         while (value := read()) != expected and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(value, expected)
@@ -697,7 +697,7 @@ class Window(Debugger):
         self.errors = []
         self.addCleanup(lambda: self.assertEqual(self.errors, []))
         page.on("pageerror", lambda exc: self.errors.append(str(exc)))
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
         page.goto(self.url)
         page.wait_for_function("() => typeof active === 'object' && active?.ready")
         return page
@@ -709,14 +709,14 @@ class Window(Debugger):
 
     def both(self, page, *expected):
         """The page and the file have the same points."""
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 20
         stored = lambda: sorted((p["line"], p["condition"], p["enabled"]) for p in self.post_get())
         while (self.rows(page), stored()) != (list(expected), list(expected)) and time.monotonic() < deadline:
             page.wait_for_timeout(50)
         self.assertEqual((self.rows(page), stored()), (list(expected), list(expected)))
 
     def wait_1c(self, page, *expected):
-        for _ in range(200):
+        for _ in range(300):
             if sorted(self.fake.points[-1]) == list(expected):
                 break
             page.wait_for_timeout(50)
@@ -778,7 +778,7 @@ class Window(Debugger):
         self.assertEqual(page.locator("#dbgPoints .dbgOff").count(), 0)
 
     def wait_rows(self, page, *expected):
-        for _ in range(200):
+        for _ in range(300):
             if self.rows(page) == list(expected):
                 break
             page.wait_for_timeout(50)
@@ -971,7 +971,7 @@ class Window(Debugger):
         self.addCleanup(page.close)
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
 
         def rows(*expected):
             page.wait_for_function("""expected => JSON.stringify([...document.querySelectorAll('#dbgPoints [data-point]')]

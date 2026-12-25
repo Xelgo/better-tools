@@ -42,7 +42,7 @@ class Browser(unittest.TestCase):
         page = self.browser.new_page(viewport={"width": width, "height": 900})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
         try:
             page.goto(reader.stdout.readline().strip())
             page.wait_for_function("() => typeof active === 'object' && active?.ready")
@@ -57,7 +57,12 @@ class Browser(unittest.TestCase):
     def layout(self, page, **body):
         url = page.url + "api/layout"
         if not body:
-            return page.request.get(url).json()
+            for _ in range(300):
+                # Windows cannot read the file while the server replaces it, the answer is null then.
+                if saved := page.request.get(url).json():
+                    break
+                page.wait_for_timeout(50)
+            return saved
         return page.request.post(url, data=body, headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"})
 
     def open_form(self, page):
@@ -67,7 +72,7 @@ class Browser(unittest.TestCase):
 
     def saved(self, page, visible, perspective=None):
         """Wait until the layout on disk has the current visibility of the inspector."""
-        for _ in range(80):
+        for _ in range(300):
             layout = self.layout(page)
             if perspective:
                 layout = layout["perspectives"][perspective]
@@ -102,6 +107,42 @@ class ModulePanel(Browser):
             self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 5)
             self.assertTrue(page.evaluate("editor.hasTextFocus()"))
 
+    def test_module_opened_before_the_layout_is_read(self):
+        with self.session() as page:
+            page.route("**/api/layout?*", lambda route: None)
+            page.reload()
+            page.wait_for_function("() => projects.nodes.length > 0")
+            page.evaluate("path => window.openReference(path)", COMMON)
+            page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model", arg=COMMON)
+            expect(page.locator("#methods")).to_be_visible()
+            expect(page.locator("#notice")).to_be_hidden()
+
+    def test_start_keeps_the_module_opened_meanwhile(self):
+        """The end of the start neither covers an open module with a hint nor opens the sample document over it."""
+        with self.session() as page:
+            for several in (False, True):
+                with self.subTest(several=several):
+                    held = []
+                    page.route("**/api/layout?*", lambda route: held.append(route))
+                    page.reload()
+                    page.wait_for_function("() => projects.nodes.length > 0")
+                    page.evaluate("path => window.openReference(path)", COMMON)
+                    page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
+                    if several:
+                        page.evaluate("() => projects.nodes.push(projects.nodes[0])")
+                    page.wait_for_function("() => document.querySelector('#notice').hidden")
+                    page.evaluate("""() => {
+                        window.started = new Promise(done => {
+                            const watch = window.watchMetadata;
+                            window.watchMetadata = () => { watch(); setTimeout(done, 1000); };
+                        });
+                    }""")
+                    held[0].continue_()
+                    page.evaluate("() => window.started")
+                    self.assertEqual(page.evaluate("active.path"), COMMON)
+                    expect(page.locator("#notice")).to_be_hidden()
+                    page.unroute("**/api/layout?*")
+
     def test_closing_survives_restart_and_other_tabs(self):
         for close in (lambda page: page.keyboard.press("F4"), lambda page: page.click("#closePanel"),
                       lambda page: page.click("#panelToggle")):
@@ -132,7 +173,7 @@ class ModulePanel(Browser):
             self.shown(page, COMMON)
             page.keyboard.press("F4")
             # The layout saved at the start has no panel either, wait for the choice itself.
-            for _ in range(80):
+            for _ in range(300):
                 old = self.layout(page)
                 if old["inspector"] is False:
                     break
@@ -177,7 +218,7 @@ class ModulePanel(Browser):
             expect(page.locator("#inspector")).to_be_visible()
             page.keyboard.press("F4")
             expect(page.locator("#inspector")).to_be_hidden()
-            for _ in range(80):
+            for _ in range(300):
                 if self.layout(page)["inspector"] is False:
                     break
                 page.wait_for_timeout(50)

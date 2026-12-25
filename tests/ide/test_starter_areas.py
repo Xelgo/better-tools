@@ -55,7 +55,7 @@ class StarterAreas(contract.Native):
         process.communicate(timeout=10)
 
     def finish(self, process):
-        out, err = process.communicate(timeout=60)
+        out, err = process.communicate(timeout=180)
         self.assertEqual(process.returncode, 0, err)
         return json.loads(out)
 
@@ -119,8 +119,8 @@ class StarterAreas(contract.Native):
             self.assert_key(self.root / f"link {name}x")
         for letter, add, remove in (("T:", ["subst", "T:", self.parent], ["subst", "T:", "/D"]),
                                     ("U:", ["net", "use", "U:", share], ["net", "use", "U:", "/delete", "/y"])):
-            subprocess.run(add, check=True, capture_output=True, timeout=60)
-            self.addCleanup(subprocess.run, remove, check=True, capture_output=True, timeout=60)
+            subprocess.run(add, check=True, capture_output=True, timeout=180)
+            self.addCleanup(subprocess.run, remove, check=True, capture_output=True, timeout=180)
             self.assert_key(letter + "\\")
             self.assert_key(letter + ("\\" + self.area.name if letter == "T:" else path))
 

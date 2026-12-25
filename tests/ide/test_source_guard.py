@@ -57,7 +57,7 @@ class GuardTest(unittest.TestCase):
         self.until(lambda: self.index.hashes is not None)
 
     def until(self, predicate):
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not predicate():
             if time.monotonic() >= deadline:
                 self.fail(str(self.logs) or "No source notification")
@@ -293,28 +293,41 @@ class GuardTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("node"), "One watch per directory")
     def test_mass_delete_overflows_system_queue(self):
-        documents = self.root / "Documents"
+        documents, reports = self.root / "Documents", self.root / "Reports"
         for i in range(6000):
             (documents / str(i)).mkdir(parents=True)
+        for i in range(20000):
+            (reports / str(i)).mkdir(parents=True)
         self.start()
         self.until(lambda: self.index.native)
 
         def spent():
-            """Processor time of the watcher does not depend on the load of the machine."""
+            """Processor time of the watcher. Neighbours on the same cores can make it two times longer."""
             fields = Path(f"/proc/{self.guard.process.pid}/stat").read_text().rsplit(")", 1)[1].split()
             return int(fields[11]) + int(fields[12])
 
+        def delete(name, folders):
+            """Return the new module and the time that the watcher has spent."""
+            before = spent()
+            with self.paused():
+                for folder in folders:
+                    shutil.rmtree(folder)
+                created = self.root / "Catalogs" / name / "Ext/ObjectModule.bsl"
+                created.parent.mkdir(parents=True)
+                created.write_bytes(b"new")
+            rel = created.relative_to(self.root).as_posix()
+            self.until(lambda: rel in (self.guard.snapshot(self.project) or ()))
+            return created, spent() - before
+
         setup = spent()
+        # Too few paths to set the watches again. Closing 400 of them took up to 0.12 of setting all of them,
+        # with a pass over all of them for each folder at least 0.47.
+        _, few = delete("Few", [reports / str(i) for i in range(400)])
+        self.assertLess(few, setup / 4)
         # Three events for a folder overflow the queue of 16384, so the new folder is not reported.
-        with self.paused():
-            shutil.rmtree(documents)
-            created = self.root / "Catalogs/New/Ext/ObjectModule.bsl"
-            created.parent.mkdir(parents=True)
-            created.write_bytes(b"new")
-        rel = created.relative_to(self.root).as_posix()
-        self.until(lambda: rel in (self.guard.snapshot(self.project) or ()))
-        # Closing the watches costs about as much as setting them, not a pass over all of them for each folder.
-        self.assertLess(spent() - setup, setup * 2)
+        created, mass = delete("New", [documents])
+        # All watches are closed and set again: up to 1.6 of the first time, with such a pass at least 3.7.
+        self.assertLess(mass, setup * 3)
         self.edits_are_seen(created, self.module)
         self.assertTrue(self.index.native)
         self.assertFalse(self.logs)
