@@ -264,12 +264,14 @@ window.initPanels = function initPanels(saved) {
         if (capture.hasPointerCapture(down.pointerId)) capture.releasePointerCapture(down.pointerId);
         action.end(cancelled);
       }
-      handle.addEventListener("pointermove", e => {
+      // On the window: a list painted again takes the captured row away, and the events go to the element under the pointer.
+      window.addEventListener("pointermove", e => {
         if (e.pointerId === down.pointerId) action.move(e);
       }, options);
-      handle.addEventListener("pointerup", e => {
+      window.addEventListener("pointerup", e => {
         if (e.pointerId === down.pointerId) end(false);
       }, options);
+      window.addEventListener("pointercancel", () => end(true), options);
       capture.addEventListener("lostpointercapture", () => end(true), options);
       window.addEventListener("blur", () => end(true), options);
       window.addEventListener("keydown", e => {
@@ -614,9 +616,10 @@ window.initPanels = function initPanels(saved) {
       rect: target.getBoundingClientRect(),
       label: "Привязать базу",
       apply() {
-        if (!row.isConnected || $("wsPanel").hidden) return;
+        const current = [...$("wsBases").children].find(el => el.dataset.base === row.dataset.base);
+        if (!current?.ondblclick || $("wsPanel").hidden) return;
         if (tab) activate("wsPanel");
-        row.ondblclick();
+        current.ondblclick();
       },
     };
   });
