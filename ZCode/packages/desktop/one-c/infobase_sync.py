@@ -630,6 +630,13 @@ class Update:
                 activity.step("Сравнение файлов · " + project["label"])
                 review.compare(project, source, baseline=saved.get("files") if prior else None,
                                progress=activity.files, only=paths, database=True, stop=activity.control.stopped)
+                if name in compared and saved.get("index") and saved["index"].configuration == self.indexes[name].configuration:
+                    changes = {c.rel: c.right for c in review.changes if c.project == project["id"]}
+                    # Файлы поставщика не сравниваются, поэтому при других правилах поддержки база известна не вся.
+                    if RULES not in changes:
+                        self.review_files[name] = {rel: value for rel, value in compared[name].items() if rel not in changes} | {
+                            rel: value.hex() for rel, value in changes.items() if value is not None
+                        }
             if not review.rows and not alerts:
                 self.match_unchanged(folder, base, scopes, compared, activity)
                 return None

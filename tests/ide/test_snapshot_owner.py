@@ -307,6 +307,42 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertEqual(self.update(ws, key)[0], "done")
         self.assertEqual((self.database(), self.database(OTHER)), ("// 3", LOCAL))
 
+    def test_partial_load_after_a_full_comparison(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+
+        def resume(*taken):
+            self.assertEqual(self.update(ws, key), ("review", []))
+            self.assertEqual(self.db.exports, [""])
+            review = ws.platform.review
+            self.change(ws, op="merge", token=review.token, confirm=True, resume=True, application=key, moduleResults=[],
+                        selected=[row["id"] for row in review.rows if row["file"] in taken])
+            job = self.finish(ws)
+            self.assertEqual(job["state"], "done", job)
+            # Полная выгрузка была одна, а снимок верен: следующее обновление ничего не делает.
+            self.assertEqual(self.db.exports, [""])
+            loads = list(self.db.loads)
+            self.assertEqual(self.update(ws, key), ("done", []))
+            self.assertEqual(self.db.exports, [])
+            return loads
+
+        with patch("infobase_sync.selected_files", return_value=None):
+            write(self.db.trees[""], MODULE, REMOTE)
+            write(self.root, OTHER, LOCAL)
+            self.assertEqual(resume(MODULE), [("", [OTHER])])
+            self.assertEqual((self.database(), self.database(OTHER)), (REMOTE, LOCAL))
+            write(self.db.trees[""], MODULE, "// 3")
+            self.assertEqual(resume(MODULE), [])
+            # Непринятое изменение базы заменяет версия проекта, как и предупреждает окно сравнения.
+            write(self.db.trees[""], MODULE, "// 4")
+            self.assertEqual(resume(), [("", [MODULE])])
+            self.assertEqual(self.database(), "// 3")
+            # Другие правила поддержки: файлы поставщика не сравнивались, нужна полная загрузка.
+            write(self.db.trees[""], MODULE, "// 5")
+            with patch("infobase_sync.RULES", MODULE):
+                (_, files), = resume()
+            self.assertIn("Configuration.xml", files)
+
     def test_removed_object_taken_after_a_full_comparison(self):
         ws = self.workspace(self.outside)
         key, = self.synchronized(ws)
