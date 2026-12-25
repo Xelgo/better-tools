@@ -10,6 +10,7 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import sys
 import tempfile
@@ -52,7 +53,7 @@ import subscriptions
 import standalone
 import stop_rules
 from projects import Workspace, qualify
-from sources import configuration_descriptor
+from sources import configuration_descriptor, encode_text
 from storage import (checked, project_data, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
 import syntax_help
@@ -447,16 +448,6 @@ def commit(dump, rel, path, raw, updated, data, conflict, owner=None, *, resolve
         tmp.unlink(missing_ok=True)
 
 
-def encode_text(raw, text, *, empty_eol="\n"):
-    raw.decode("utf-8-sig")
-    # Monaco uses one EOL per model. Retain the file's existing convention.
-    eol = '\r\n' if b'\r\n' in raw else '\r' if b'\r' in raw and b'\n' not in raw else '\n'
-    if raw in (b"", codecs.BOM_UTF8):
-        eol = empty_eol
-    text = text.replace('\r\n','\n').replace('\r','\n').replace('\n',eol)
-    return (codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b'') + text.encode('utf-8')
-
-
 def module_update(raw, body):
     if "method" in body:
         return module_methods.edit(raw, body["method"])
@@ -767,6 +758,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(git_workspace.navigator(workspace, body))
                 return
             if self.path == '/api/git':
+                if body.get("op") == "blame":
+                    # HTTP/1.0, the entire body is read. Readability here means the client disconnected.
+                    def disconnected():
+                        return bool(select.select([self.connection], [], [], 0)[0])
+
+                    try:
+                        self.reply(git_workspace.execute(workspace, body, cancelled=disconnected))
+                    except InterruptedError:
+                        pass
+                    return
                 if body.get("op") in ("connectProgress", "cancelConnect"):
                     transfer = workspace.git_transfer
                     self.reply(transfer.poll(body) if transfer else {})

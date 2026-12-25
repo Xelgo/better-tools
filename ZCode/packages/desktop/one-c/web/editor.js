@@ -368,6 +368,7 @@ async function createEditor() {
   queryEditor.install(editor);
   formatEditor.install(editor);
   codeFolding.install(editor);
+  gitBlame.install(editor);
   editor.onDidChangeModel(bslContext.clearPreview);
   editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {

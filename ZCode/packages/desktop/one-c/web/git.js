@@ -111,6 +111,7 @@ window.gitTools = (() => {
     const visible = show && !$("gitBar").hidden;
     if ($("gitDiff").hidden === !visible) return;
     $("gitDiff").hidden = !visible;
+    gitBlame.changed();
     $("gitDiffTab").setAttribute("aria-pressed", String(visible));
     refreshActions();
     drawTabs();
@@ -512,7 +513,8 @@ window.gitTools = (() => {
     await refresh();
     if (!target || project !== target.id || $("gitBar").hidden || !snapshot) return;
     if (target.path) void preview();
-    if (target.op === "history") panel("gitHistory");
+    if (target.op === "show") showCommit(target.title);
+    else if (target.op === "history") panel("gitHistory");
     else if (target.op === "commit") {
       panel("gitChanges");
       $("gitMessage").focus();
@@ -630,15 +632,15 @@ window.gitTools = (() => {
     if (op) action(op, title).catch((error) => message(error.message, true));
   };
   $("gitSearch").oninput = history;
-  $("gitCommits").onclick = (e) => {
-    const hash = e.target.closest("[data-hash]")?.dataset.hash;
+  $("gitCommits").onclick = (e) => showCommit(e.target.closest("[data-hash]")?.dataset.hash);
+  function showCommit(hash) {
     if (!hash) return;
     $("gitPath").value = "";
     $("gitSource").value = "custom";
     $("gitRef").value = hash;
     controls();
     void preview(hash);
-  };
+  }
   function clearPreview() {
     if (snapshot) ++sequence;
     $("gitPatch").textContent = "";
