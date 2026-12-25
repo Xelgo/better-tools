@@ -9,6 +9,7 @@
     <link href="projects.css" rel="stylesheet" />
     <link href="processes.css" rel="stylesheet" />
     <link href="git.css" rel="stylesheet" />
+    <link href="gitHistory.css" rel="stylesheet" />
     <link href="debugger.css" rel="stylesheet" />
     <link href="eventLog.css" rel="stylesheet" />
     <link href="projectAssistant.css" rel="stylesheet" />
@@ -213,6 +214,14 @@
               </div>
             </div>
             <pre id="gitPatch" tabindex="0"></pre>
+            <div id="gitPair" hidden>
+              <div class="gitRow">
+                <strong id="gitPairTitle"></strong><small id="gitPairSides"></small>
+                <button id="gitPairClose">К сравнению файлов</button>
+              </div>
+              <div id="gitPairMessage" role="status"></div>
+              <div id="gitPairEditor"></div>
+            </div>
           </div>
           <div id="tools">
             <div id="crumbs"></div>
@@ -552,11 +561,34 @@
           </div>
           <div id="gitHistory" class="wsColumn gitPanel" role="region" aria-label="История Git" hidden>
             <div class="wsBar"><strong>История Git</strong><div class="fill"></div>
+              <button id="gitBranchesToggle" data-icon="git-branch" title="Ветки и метки" aria-label="Ветки и метки" aria-pressed="true"></button>
               <button class="gitClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
             <div class="gitBody">
-              <input id="gitSearch" type="search" placeholder="Найти в последних 100 коммитах" aria-label="Поиск в истории">
-              <div id="gitCommits"></div>
+              <div class="gitRow" id="gitFilters">
+                <input id="gitSearch" type="search" placeholder="Сообщение или хеш" aria-label="Сообщение или хеш">
+                <input id="gitAuthor" type="search" list="gitAuthors" placeholder="Автор" aria-label="Автор">
+                <datalist id="gitAuthors"></datalist>
+                <label>с <input id="gitSince" type="date" aria-label="С даты"></label>
+                <label>по <input id="gitUntil" type="date" aria-label="По дату"></label>
+                <input id="gitHistoryPath" type="search" placeholder="Путь в репозитории" aria-label="Путь в репозитории">
+                <span id="gitChips"></span>
+                <button id="gitResetFilter" hidden>Сбросить отбор</button>
+              </div>
+              <div id="gitHistoryPanes">
+                <div id="gitBranches" role="region" aria-label="Ветки и метки">
+                  <input id="gitRefSearch" type="search" placeholder="Найти ветку" aria-label="Найти ветку или метку">
+                  <div id="gitRefList"></div>
+                </div>
+                <div id="gitCommitPane">
+                  <div id="gitCommits" role="listbox" aria-label="Коммиты" tabindex="0"></div>
+                  <div id="gitHistoryStatus" role="status"></div>
+                </div>
+                <div id="gitDetails" role="region" aria-label="Коммит">
+                  <div id="gitCommitInfo"></div>
+                  <div id="gitComposition"></div>
+                </div>
+              </div>
             </div>
           </div>
           <div id="journal" class="wsColumn" role="region" aria-label="Журнал событий" hidden>
@@ -1307,6 +1339,8 @@
     <script src="platformCommands.js"></script>
     <script src="gitIndex.js"></script>
     <script src="gitPush.js"></script>
+    <script src="gitGraph.js"></script>
+    <script src="gitHistory.js"></script>
     <script src="git.js"></script>
     <script src="gitConnect.js"></script>
     <script src="debugInspector.js"></script>

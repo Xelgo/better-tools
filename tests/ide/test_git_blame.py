@@ -89,8 +89,8 @@ class History(unittest.TestCase):
             child = popen.return_value.__enter__.return_value
             child.communicate.side_effect = subprocess.TimeoutExpired("git", 0.2)
             child.poll.return_value = None
-            with self.assertRaises(InterruptedError):
-                git_workspace.run(self.root, ["blame"], cancelled=iter([False, True]).__next__)
+            with self.assertRaises(git_workspace.Cancelled):
+                git_workspace.run(self.root, ["blame"], gone=lambda: True)
             child.kill.assert_called_once()
 
     def test_unavailable(self):
@@ -155,8 +155,7 @@ class Annotations(Browser):
             self.assertEqual(page.evaluate("window.copied"), self.first)
             row.hover()
             tip.get_by_text("Открыть коммит").click()
-            expect(page.locator("#gitPatch")).to_contain_text(self.first)
-            expect(gutter).to_be_hidden()
+            expect(page.locator(".gitHash")).to_have_text(self.first)
 
     def test_other_editors_and_folds(self):
         external = self.folder / "external"

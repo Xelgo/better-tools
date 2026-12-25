@@ -179,6 +179,7 @@ window.projects = (() => {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify({ revision: data.revision, ...body }),
+      signal,
     });
     const result = await r.json();
     if (!r.ok) throw Error(result.error);

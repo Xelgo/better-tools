@@ -91,7 +91,7 @@ window.gitBlame = (() => {
         const actions = document.createElement("div");
         const open = document.createElement("button"), copy = document.createElement("button");
         open.textContent = "Открыть коммит";
-        open.onclick = () => gitTools.select(project, null, "show", line.hash);
+        open.onclick = () => gitTools.showCommit(project, line.hash);
         copy.textContent = "Скопировать хеш";
         copy.onclick = async () => {
           try {

@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -65,6 +66,7 @@ from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
 import reader_processes
 import ide_settings
+import git_history
 import git_workspace
 import workspace_mcp
 
@@ -640,6 +642,13 @@ class Handler(BaseHTTPRequestHandler):
         return (self.headers.get('Host') == f'127.0.0.1:{self.server.server_port}'
                 and self.headers.get('Sec-Fetch-Site') not in ('cross-site','same-site'))
 
+    def gone(self):
+        """The page has closed the connection, so nobody waits for the answer."""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
     def failure(self, exc, status=400, message=None):
         route = urlsplit(self.path).path
         message = message or str(exc)
@@ -732,7 +741,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -757,15 +766,19 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/git-tree':
                 self.reply(git_workspace.navigator(workspace, body))
                 return
+            if self.path == '/api/git-history':
+                # Reading the history never holds the lock of the editor.
+                try:
+                    result = git_history.execute(workspace, body, self.gone)
+                except git_workspace.Cancelled:
+                    return
+                self.reply(result)
+                return
             if self.path == '/api/git':
                 if body.get("op") == "blame":
-                    # HTTP/1.0, the entire body is read. Readability here means the client disconnected.
-                    def disconnected():
-                        return bool(select.select([self.connection], [], [], 0)[0])
-
                     try:
-                        self.reply(git_workspace.execute(workspace, body, cancelled=disconnected))
-                    except InterruptedError:
+                        self.reply(git_workspace.execute(workspace, body, gone=self.gone))
+                    except git_workspace.Cancelled:
                         pass
                     return
                 if body.get("op") in ("connectProgress", "cancelConnect"):
@@ -992,6 +1005,8 @@ class Handler(BaseHTTPRequestHandler):
                     bases = self.server.workspace.base_status
                     if 'git' in params:
                         changes = dict(changes, git=git_workspace.tree_stamps(self.server.workspace))
+                    if 'history' in params:
+                        changes = dict(changes, history=git_history.stamp(self.server.workspace, params['history'][0]))
                     seen = params.get('points', [''])[0]
                     if seen.isdecimal():
                         changes = dict(changes, points=breakpoints.news(self.server.workspace, int(seen)))

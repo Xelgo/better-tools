@@ -19,34 +19,34 @@ from storage import is_service_path, process_env, workspace_method
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
 READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare", "blame"}
+TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 FOLDERS = {plural(kind): kind for kind in LABELS}
 
 
-def cancellable(args, data, cancelled, **options):
-    if cancelled():
-        raise InterruptedError
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          **options) as process:
-        deadline = monotonic() + 120
-        try:
-            while True:
-                try:
-                    out, err = process.communicate(data, timeout=0.2)
-                    return subprocess.CompletedProcess(args, process.returncode, out, err)
-                except subprocess.TimeoutExpired:
-                    data = None
-                    if cancelled():
-                        raise InterruptedError from None
-                    if monotonic() >= deadline:
-                        raise
-        finally:
-            if process.poll() is None:
-                process.kill()
+class Cancelled(Exception):
+    """The page no longer needs the answer."""
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, cancelled=None):
+def run_until(gone, args, data, options):
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
+        deadline = monotonic() + TIMEOUT
+        while True:
+            try:
+                output, error = process.communicate(data, timeout=0.1)
+                return subprocess.CompletedProcess(args, process.returncode, output, error)
+            except subprocess.TimeoutExpired:
+                data = None  # The next call goes on with the same input.
+                stop = gone()
+                if stop or monotonic() > deadline:
+                    process.kill()
+                    if stop:
+                        raise Cancelled from None
+                    raise
+
+
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
     index = int(env.get("GIT_CONFIG_COUNT", 0))
@@ -62,12 +62,8 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, cancelled=
         args = ["git", "--no-pager", "--literal-pathspecs", *args]
     try:
         options = dict(cwd=root, env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if cancelled:
-            result = cancellable(args, data or b"", cancelled, **options)
-        else:
-            result = subprocess.run(args, input=data or b"", capture_output=True, timeout=120, **options)
-    except InterruptedError:
-        raise
+        result = (run_until(gone, args, data or b"", options) if gone else
+                  subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
     if result.returncode and not (diff and result.returncode == 1):
@@ -82,20 +78,24 @@ def safe_error(text):
     return re.sub(r"(?:https?|ssh)://\S+", "[адрес]", text.strip())[:1200] or "Ошибка Git"
 
 
+def file_stamps(paths):
+    values = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+            values.append(f"{info.st_mtime_ns}.{info.st_ino}.{info.st_size}")
+        except OSError:
+            values.append("-")
+    return " ".join(values)
+
+
 def tree_stamps(workspace):
     """The source watcher skips .git. A checkout or commit need not touch any sources."""
     stamps = {}
     for root, directory in set(workspace.git_paths.values()):
         if root is None:
             continue
-        values = []
-        for name in ("HEAD", "index", "logs/HEAD"):
-            try:
-                stat = (directory / name).stat()
-                values.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
-            except OSError:
-                values.append(None)
-        stamps[str(root)] = str(values)
+        stamps[str(root)] = file_stamps(directory / name for name in ("HEAD", "index", "logs/HEAD"))
     return stamps
 
 
@@ -295,10 +295,10 @@ def push_head(git, body):
     return {}
 
 
-def blame(git, file, path, body, cancelled):
+def blame(git, file, path, body, gone):
     def read(*args, **options):
         try:
-            return git("--no-optional-locks", *args, cancelled=cancelled, **options)
+            return git("--no-optional-locks", *args, gone=gone, **options)
         except ValueError:
             raise ValueError("Не удалось прочитать историю файла в Git.") from None
 
@@ -344,7 +344,7 @@ def blame(git, file, path, body, cancelled):
 
 
 @workspace_method
-def execute(workspace, body, *, cancelled=None):
+def execute(workspace, body, *, gone=None):
     if body.get("revision", workspace.state["revision"]) != workspace.state["revision"]:
         raise ValueError("Состав проектов изменился. Обновите рабочую область.")
     project = workspace.require(workspace.state["projects"], body["project"])
@@ -377,7 +377,7 @@ def execute(workspace, body, *, cancelled=None):
 
     if op == "blame":
         path = scoped_file(body.get("path"), literal=True)
-        return blame(git, root / path, path, body, cancelled)
+        return blame(git, root / path, path, body, gone)
     if op == "connect":
         return connect(workspace, project, body, run)
     if op == "pushInfo":

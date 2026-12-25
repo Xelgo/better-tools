@@ -172,7 +172,6 @@ body.dark #tree .gitChanged {
 #gitSummary {
   flex: none;
 }
-#gitCommits,
 #gitPatch {
   flex: 1 0 80px;
   overflow: auto;
@@ -256,8 +255,7 @@ body.dark #tree .gitChanged {
   flex: 1;
   outline-offset: -1px;
 }
-.gitEntries button,
-#gitCommits button {
+.gitEntries button {
   display: flex;
   width: 100%;
   text-align: left;
@@ -298,32 +296,15 @@ body.dark #tree .gitChanged {
 .gitFolderIcon {
   color: var(--accent);
 }
-.gitFileName,
-#gitCommits button span {
+.gitFileName {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-#gitCommits button {
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
-}
-#gitCommits button span {
-  flex: 1;
-  min-width: 0;
-}
-#gitCommits small {
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
 }
 #gitFiles small {
   margin-left: auto;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-#gitCommits code,
 #gitFiles code {
   color: var(--accent);
 }
