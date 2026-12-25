@@ -400,7 +400,7 @@ def check_page_layout(browser, root):
     text, time = name(), name()
     short = element("Page", "", element("UsualGroup", row, leading, trailing),
                     element("UsualGroup", row, element("LabelField", f"<DataPath>{text}</DataPath><TitleLocation>None</TitleLocation><MaxWidth>12</MaxWidth><Hiperlink>true</Hiperlink>"), link),
-                    field("D", "<MultiLine>true</MultiLine>"))
+                    field("D", "<MultiLine>true</MultiLine><VerticalStretch>false</VerticalStretch>"))
     tall = element("Page", "", field(name(), "<DataPath>MAIN.Date</DataPath>"),
                    field(name(), f"<DataPath>{time}</DataPath>"),
                    field(name(), "<DataPath>MAIN.Date</DataPath><EditFormat>ДФ=dd/MM/yyyy</EditFormat>"),
@@ -514,7 +514,7 @@ def check_parallel_fields(browser, root):
         assert boxes[2]["y"] == boxes[6]["y"] and boxes[3]["y"] == boxes[7]["y"], boxes
         assert boxes[5]["width"] == boxes[6]["width"]
         assert boxes[4]["x"] == boxes[6]["x"] == boxes[7]["x"]
-        assert boxes[7]["width"] == 26 * 10 + 11, boxes
+        assert 71 <= boxes[7]["width"] <= 26 * 10 + 11, boxes
         for i in (4, 6):
             assert paper.locator(".fieldLabel").nth(i).bounding_box()["height"] > boxes[i]["height"]
         expect(paper.locator(".withTip")).to_have_count(1)
@@ -526,6 +526,8 @@ def check_parallel_fields(browser, root):
         assert inputs.nth(1).bounding_box()["y"] > inputs.nth(2).bounding_box()["y"]
         tabs.first.click()
         assert [e.bounding_box() for e in inputs.all()] == boxes
+        page.set_viewport_size({"width": 2200, "height": 1500})
+        assert inputs.nth(7).bounding_box()["width"] == 26 * 10 + 11
         page.close()
         print("Parallel rows, authored caption breaks, TitleHeight and read-only references OK")
 
@@ -741,13 +743,13 @@ def check_bound_sections(browser, root):
     middle = item("UsualGroup", col, *(item("InputField", f"<DataPath>{key}</DataPath>") for key in strings[1:]))
     fixed = item("UsualGroup", col, item("InputField", "<Width>8</Width><HorizontalStretch>false</HorizontalStretch>"))
     extra = item("Table", "<SearchControlLocation>CommandBar</SearchControlLocation>" +
-                 "<HeightInTableRows>5</HeightInTableRows>" + item("AutoCommandBar"), item("InputField"))
+                 "<VerticalStretch>false</VerticalStretch><HeightInTableRows>5</HeightInTableRows>" + item("AutoCommandBar"), item("InputField"))
     xml = xml.replace("<Pages ", spacer + item("UsualGroup", row, lead, middle, fixed) + "<Pages ", 1)
     xml = xml.replace("<DataPath>" + data["main"] + "." + data["table"] + ".LineNumber",
                       "<Width>110</Width><HorizontalStretch>false</HorizontalStretch><DataPath>" +
                       data["main"] + "." + data["table"] + ".LineNumber")
     xml = xml.replace(f"<DataPath>{data['main']}.{data['table']}</DataPath>",
-                      f"<DataPath>{data['main']}.{data['table']}</DataPath><HeightInTableRows>3</HeightInTableRows>")
+                      f"<DataPath>{data['main']}.{data['table']}</DataPath><VerticalStretch>false</VerticalStretch><HeightInTableRows>3</HeightInTableRows>")
     write(root, path, xml.replace("</Pages>", "</Pages>" + extra))
     with reader(root) as url:
         page = browser.new_page(viewport={"width": 1700, "height": 1400})

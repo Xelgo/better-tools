@@ -139,6 +139,7 @@ window.formPreviewFields = function formPreviewFields({
       if (units) width = Math.min(units, max || Infinity) * sizes.unit + sizes.columnPadding;
       else if (date || digits) width = (date ? 9 : digits) * sizes.unit + sizes.typedPadding;
       else if (check) width = 34;
+      else if (!c.data) width = 12 * sizes.unit + sizes.columnPadding;
       else width = Math.min(length || 40, max || 40) * sizes.unit + 18;
       const stretch = !date && !digits && !check && !(length > 0 && length <= 10) &&
         c.HorizontalStretch !== "false" && (!dynamic || c.HorizontalStretch === "true");
