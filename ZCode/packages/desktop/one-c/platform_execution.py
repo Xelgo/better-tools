@@ -5,7 +5,7 @@ from pathlib import Path
 import client_auth
 import reader_processes
 from ibcmd_auth import check_windows_login
-from incremental import zip_steps
+from incremental import PartialPlan, zip_steps
 from platform_paths import program
 from platform_session import active_session
 from process_log import PlatformFailure
@@ -25,8 +25,12 @@ class Execution:
         return address, alias, None
 
     def upload(self, root, name, label, plan, files, path, activity, index):
-        steps = zip_steps(root, name, label, plan, files, self.ibcmd, path, activity,
-                          agent=self.session is not None)
+        steps = []
+        for number, part in enumerate(plan.loads() if isinstance(plan, PartialPlan) else [plan]):
+            # Every load has a package of its own, the base is updated once after the last of them.
+            steps[-1:] = zip_steps(root, name, label, part, files, self.ibcmd,
+                                   path.with_stem(f"{path.stem}-{number}") if number else path, activity,
+                                   agent=self.session is not None)
         return steps, None
 
 
@@ -71,12 +75,14 @@ class AgentExecution(Execution):
     def upload(self, root, name, label, plan, files, path, activity, index):
         steps, _ = super().upload(root, name, label, plan, files, path, activity, index)
         # 服务端配置器也能在导入时返回索引。仅用于本次写入，下次操作仍须查询服务器代次。
-        load = steps[0][1]
-        if "-partial" in load and index is not None:
-            (load[1] / "ConfigDumpInfo.xml").write_text(index.text, encoding="utf-8-sig")
+        loads = [flags for _, flags in steps[:-1]]
+        if "-partial" in loads[0] and index is not None:
+            (loads[0][1] / "ConfigDumpInfo.xml").write_text(index.text, encoding="utf-8-sig")
         result_dir = path.with_suffix(".loaded")
         result_dir.mkdir()
-        load.extend(["-UpdateConfigDumpInfo", result_dir])
+        # The next load continues from the index that the previous one has returned.
+        for load, target in zip(loads, [*(load[1] for load in loads[1:]), result_dir]):
+            load.extend(["-UpdateConfigDumpInfo", target])
         return steps, result_dir
 
     def run(self, folder, base, common, title, flags, activity, event):

@@ -1299,6 +1299,23 @@ class Incremental(unittest.TestCase):
             only = index.partial(self.root, {**previous, DESCRIPTOR: files[DESCRIPTOR]}, files)
             self.assertEqual(set(only.files), {RULES, "Configuration.xml"})
             self.assertEqual(only.dependencies, {supplier})
+            # 1C checks the module by the rules that are already in the base, see #238.
+            module = index.plan(self.root, {**files, RULES: previous[RULES], MODULE: "old"}, files)
+            self.assertEqual([(load.files, load.dependencies) for load in module.loads()],
+                             [(["Configuration.xml", RULES], {supplier}), ([MODULE], set())])
+            self.assertEqual(module.existing, {"cfg", "rules", "object", "different-id"})
+            self.assertEqual((plan.loads(), only.loads()), ([plan], [only]))
+            self.assertEqual(len(index.plan(self.root, {**files, MODULE: "old"}, files).loads()), 1)
+            for execution in (DesignerBatch(), IbcmdBatch(), DesignerAgent(Mock())):
+                target = self.folder / f"{type(execution).__name__}-{mode}.zip"
+                steps, result = execution.upload(self.root, "", "Test", module, files, target, self.activity, index)
+                self.assertEqual(len(steps), 3, "two loads, then one update of the base")
+            first, second = steps[0][1], steps[1][1]
+            # The agent returns the index into the folder of the next load, and the last one is recorded.
+            self.assertEqual([first[-2:], second[-2:]],
+                             [["-UpdateConfigDumpInfo", second[1]], ["-UpdateConfigDumpInfo", result]])
+            self.assertTrue((first[1] / supplier).is_file())
+            self.assertFalse((second[1] / "ConfigDumpInfo.xml").exists() or (second[1] / supplier).exists())
             archive = self.folder / f"support-{mode}.zip"
             steps = zip_steps(self.root, "", "Test", plan, files, True, archive, self.activity)
             self.assertEqual(steps[0][1][-3:], plan.files)
