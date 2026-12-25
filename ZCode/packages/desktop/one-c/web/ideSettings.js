@@ -265,7 +265,6 @@ window.ideSettings = (() => {
     family.value = prefs.fontFamily || "";
     $("wsAutosave").value = draft.autosave || 0;
     $("wsAutosave").oninput = e => {
-      // Like the map, the default is not written for older versions.
       if (Number(e.target.value)) draft.autosave = Number(e.target.value);
       else delete draft.autosave;
     };
