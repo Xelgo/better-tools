@@ -75,7 +75,8 @@ def unset_parameters(module):
                    if word in QUERY and words[i - 1] in NEW and words[i - 2] == "=" and words[i - 3] not in shared}
         loops = 0
         for i, word in enumerate(words if queries else ()):
-            if words[i - 1] == ".":
+            # A property or the type in "Новый Запрос", not the variable.
+            if words[i - 1] == "." or words[i - 1] in NEW:
                 continue
             if word in DYNAMIC:
                 queries.clear()
