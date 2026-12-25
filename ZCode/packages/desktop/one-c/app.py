@@ -810,8 +810,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/breakpoints':
                     payload = breakpoints.write(workspace, body)
                 elif self.path == '/api/ide-settings':
-                    payload = (ide_settings.save_theme(workspace, body['theme']) if 'theme' in body
-                               else ide_settings.save(workspace, body.get('settings')))
+                    payload = ide_settings.save(workspace, body.get('settings'))
+                elif self.path == '/api/theme':
+                    payload = ide_settings.save_theme(workspace, body.get('theme'))
                 elif self.path == '/api/layout':
                     write_json(workspace.file.with_name('layout.json'), validate_layout(body))
                     payload={'saved': True}
