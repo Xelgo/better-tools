@@ -268,6 +268,54 @@ class SnapshotOwner(unittest.TestCase):
         write(self.root, MODULE, LOCAL)
         self.assertEqual(self.update(ws, key), ("done", [("", [MODULE])]))
 
+    def take(self, ws, key):
+        """Take every change of the base into the project only."""
+        self.assertEqual(self.update(ws, key), ("review", []))
+        review = ws.platform.review
+        self.change(ws, op="merge", token=review.token, confirm=True, selected=[row["id"] for row in review.rows],
+                    moduleResults=[], resume=False)
+        job = self.finish(ws)
+        self.assertEqual(job["state"], "done", job)
+
+    def check_taken(self, ws, key):
+        # Равенство доказано полным сравнением: ни загрузки, ни новой выгрузки.
+        for exports in ([""], []):
+            self.assertEqual(self.update(ws, key), ("done", []))
+            self.assertEqual(self.db.exports, exports)
+
+    def test_change_taken_after_a_full_comparison(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        write(self.db.trees[""], MODULE, REMOTE)
+        # Так ibcmd и ibsrv отвечают на правку картинки, справки или макета.
+        with patch("infobase_sync.selected_files", return_value=None):
+            self.take(ws, key)
+            self.check_taken(ws, key)
+            # Правка проекта во время полного сравнения не считается известной базе.
+            write(self.db.trees[""], MODULE, "// 3")
+            self.take(ws, key)
+            compare = Comparison.compare
+
+            def edit(*args, **options):
+                compare(*args, **options)
+                write(self.root, OTHER, LOCAL)
+
+            with patch.object(Comparison, "compare", edit):
+                self.assertEqual(self.update(ws, key)[0], "done")
+        self.assertEqual((self.database(), self.database(OTHER)), ("// 3", LOCAL))
+
+    def test_removed_object_taken_after_a_full_comparison(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        tree = self.db.trees[""]
+        cfg = tree / "Configuration.xml"
+        cfg.write_text(cfg.read_text("utf-8-sig").replace("<Catalog>Склады</Catalog>", ""), "utf-8-sig")
+        (tree / OTHER).unlink()
+        (tree / "Catalogs/Склады.xml").unlink()
+        self.take(ws, key)
+        self.assertFalse((self.root / "Catalogs/Склады.xml").exists())
+        self.check_taken(ws, key)
+
     def test_base_changed_during_the_first_comparison(self):
         ws = self.workspace(self.outside)
         key = self.bind(ws)

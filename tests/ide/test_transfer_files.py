@@ -23,7 +23,7 @@ OBJECTS = {
     ("CommonPicture", "Vector"): {"Ext/Picture.xml": XML, "Ext/Picture/Picture.svg": b"<svg/>\r\n"},
     ("CommonTemplate", "Text"): {"Ext/Template.txt": "Текст\r\n".encode("cp1251")},
     ("CommonTemplate", "Page"): {"Ext/Template.xml": XML, "Ext/Template/ru.html": b"<html/>\r\n",
-                                 "Ext/Template/ru_files/image.jpg": RAW},
+                                 "Ext/Template/_files/image.jpg": RAW},
     ("CommonTemplate", "Data"): {"Ext/Template.bin": RAW},
     ("XDTOPackage", "Package"): {"Ext/Package.bin": b"<package/>\r\n"},
     ("CommonForm", "Ordinary"): {"Ext/Form.bin": RAW},

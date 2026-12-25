@@ -968,8 +968,8 @@ class Incremental(unittest.TestCase):
              {picture + "/Ext/Picture.xml": b"<P>svg</P>", picture + "/Ext/Picture/Picture.svg": b"svg"}),
             ({"CommonTemplate.Page": "p", "CommonTemplate.Page.Template": "p.0"}, page + ".xml", page + "/Ext/Template/Thumbs.db",
              {page + ".xml": descriptor("CommonTemplate", "Page"), page + "/Ext/Template.xml": b"<P/>",
-              page + "/Ext/Template/ru.html": b"1", page + "/Ext/Template/ru_files/b.png": b"b"},
-             {page + "/Ext/Template/ru_files/a.png": b"a"}, {page + "/Ext/Template/ru.html": b"2"}),
+              page + "/Ext/Template/ru.html": b"1", page + "/Ext/Template/_files/b.png": b"b"},
+             {page + "/Ext/Template/_files/a.png": b"a"}, {page + "/Ext/Template/ru.html": b"2"}),
         ]
         agent = SimpleNamespace(autonomous=False, label="Designer")
         for records, owner, foreign, kept, gone, changed in cases:
