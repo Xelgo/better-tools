@@ -147,10 +147,12 @@ class Autosave(Browser):
             open_module(page, COMMON)
             page.evaluate("jumpLine(150)")
             before = page.evaluate(TEXT)
-            page.keyboard.press("End")
-            page.keyboard.press("Enter")
-            page.keyboard.type("Сообщ")
-            page.evaluate("editor.trigger('test', 'editor.action.triggerSuggest')")
+            # Typed by the editor itself: under the substituted clock Monaco fails to measure the delay of real keys.
+            page.evaluate("""() => {
+                editor.trigger('test', 'cursorEnd');
+                editor.trigger('keyboard', 'type', {text: '\\nСообщ'});
+                editor.trigger('test', 'editor.action.triggerSuggest');
+            }""")
             suggestions = page.locator(".suggest-widget.visible")
             expect(suggestions).to_be_visible()
             place, typed = page.evaluate(PLACE), page.evaluate(TEXT)
@@ -172,7 +174,6 @@ class Autosave(Browser):
             expect(suggestions).to_be_visible()
             self.assertEqual([text for text in page.evaluate("said") if "Сохран" in text], [])
             # The history of the draft is there as well.
-            page.keyboard.press("Escape")
             page.evaluate("() => { while (active.model.canUndo()) editor.trigger('test', 'undo'); }")
             self.assertEqual(page.evaluate(TEXT), before)
             self.assertTrue(page.evaluate("active.dirty"))
