@@ -1,11 +1,13 @@
 """MCP creates objects in an extension and adds objects of the main configuration to it by the command of the IDE."""
 
+from functools import partial
 import unittest
 from unittest.mock import patch
 
 from test_mcp_modules import McpArea, PURPOSE, method
 from check_forms import descriptor, write
-from check_mcp_extension import FIELDS, predefine
+from check_mcp_extension import (DOCUMENT_FORM, FIELDS, OWN_FORM, check_form, document_form,
+                                 edit_form, extension_forms, predefine, refresh, verify_forms)
 from designer_xml import namespaces
 from metadata import Dump, xml
 import projects
@@ -157,6 +159,117 @@ class McpExtension(McpArea):
         self.original("Catalogs/Товары/Forms/Карточка.xml")
         self.assertIsNotNone(xml(self.extension / "Catalogs/Товары/Forms/Карточка/Ext/Form.xml").find("BaseForm"))
         self.silent("Catalog.Товары", "Catalog.Товары.Form.Карточка")
+
+    def test_extension_forms(self):
+        main = partial(self.ok, project="Учёт")
+        initial = document_form(main)
+        self.assertNotIn("origin", initial["children"][0])
+        self.before = snapshot(self.main)
+        self.borrow(fqn="Catalog.Товары.Attribute.Артикул")
+        state = extension_forms(self.ok)
+        self.silent(OWN_FORM, DOCUMENT_FORM)
+        self.assertTrue(state["children"][0]["changed"])
+        self.assertEqual(state["buttons"][0]["origin"], "own")
+        self.assertEqual(state["extensionPrefix"], "Расш_")
+        self.original("Documents/Заказ.xml", "ChildObjects/Attribute")
+        form = dict(formPath=DOCUMENT_FORM, revision=state["revision"])
+        bind = dict(form, moduleRevision=state["moduleRevision"], createHandler=True)
+        self.refused("одновременно", "bind_form_event", **bind, event="OnOpen", callType="instead")
+        self.refused("только для заимствованных", "bind_form_event", **bind, event="OnChange",
+                     elementRef=state["children"][1]["ref"], callType="before")
+        self.refused("принадлежит основной форме", "bind_form_command", **bind, command="Печать", handler="Другая")
+        self.refused("уже занято", "add_form_element", **form, kind="Attribute", name="Объект", type="Boolean")
+        self.refused("без параметров размещения", "add_form_element", **form, kind="Attribute", name="Реквизит",
+                     type="Boolean", parent="Группа")
+        self.refused("Модуль формы изменился", "bind_form_event", **dict(bind, moduleRevision="old"), event="OnOpen")
+        self.assertEqual(snapshot(self.main), self.before)
+        edit_form(main, initial, "add_form_element", kind="LabelDecoration", name="Условия")
+        self.before = snapshot(self.main)
+        self.refused("Перечитайте форму", "refresh_form", **form, stamp=state["stamp"])
+        saved = refresh(self.ok)
+        verify_forms(self.extension)
+        self.assertFalse(self.ok("refresh_form", formPath=DOCUMENT_FORM, revision=saved["revision"],
+                                 stamp=saved["stamp"])["updated"])
+        self.silent(DOCUMENT_FORM)
+        own = check_form(self.ok, OWN_FORM)
+        self.refused("только для заимствованной", "refresh_form", formPath=OWN_FORM,
+                     revision=own["revision"], stamp=own["stamp"])
+
+    def test_borrowed_controls(self):
+        form = "Catalog.Товары.Form.Карточка"
+        self.refused("borrow_metadata", "get_form_layout_snapshot", formPath=form)
+        self.borrow(fqn=form)
+        self.original(CATALOG, "ChildObjects/TabularSection/ChildObjects/Attribute")
+        state = check_form(self.ok, form)
+        price = next(n for n in state["children"] if n["name"] == "Цены")
+        self.assertTrue(all(c["origin"] == "borrowed" for c in price["children"]))
+        state = self.ok("add_form_element", formPath=form, revision=state["revision"],
+                        kind="LabelDecoration", name="Свой")
+        args = dict(formPath=form, revision=state["revision"])
+        self.refused("основной форме", "move_form_element", **args, element="Код", target="Свой", position="after")
+        moved = self.ok("move_form_element", **args, element="Свой", target="Код", position="before")
+        self.assertEqual(moved["order"][:2], ["Свой", "Код"])
+        state = check_form(self.ok, form)
+        args["revision"] = state["revision"]
+        own, code = (n["ref"] for n in state["children"][:2])
+        self.refused('Элемент "Код" принадлежит основной форме', "remove_form_elements", **args, refs=[own, code])
+        self.assertEqual(self.ok("remove_form_elements", **args, refs=[own])["removed"], 1)
+        self.assertEqual([n["name"] for n in check_form(self.ok, form)["children"]], FIELDS)
+        self.silent(form)
+
+    def test_refresh_conflict(self):
+        form = "Catalog.Товары.Form.Карточка"
+        self.borrow(fqn=form)
+        for project, width in (("Дополнение", 15), ("Учёт", 20)):
+            state = self.ok("get_form_layout_snapshot", project=project, formPath=form)
+            prop = dict(formPath=form, refs=[state["children"][0]["ref"]], revision=state["revision"])
+            fields = self.ok("form_element_properties", project=project, **prop)["properties"]
+            self.assertIn("Width", {p["key"] for p in fields})
+            self.ok("form_element_properties", project=project, **prop, changes=[dict(name="Width", value=width)])
+        self.before = snapshot(self.main)
+        state = check_form(self.ok, form)
+        self.assertTrue(state["extensionForm"]["outdated"])
+        self.refused("Код · Width", "refresh_form", formPath=form, revision=state["revision"], stamp=state["stamp"])
+        self.assertEqual(snapshot(self.main), self.before)
+        self.bind("")
+        offline = self.ok("get_form_layout_snapshot", formPath=form)
+        self.assertFalse(offline["extensionForm"]["available"])
+        self.assertIn("недоступна", offline["extensionForm"]["reason"])
+        self.refused("нет связанной", "refresh_form", formPath=form, revision=offline["revision"], stamp=offline["stamp"])
+
+    def test_own_handlers_and_paths_in_borrowed_form(self):
+        form = "Catalog.Товары.Form.Карточка"
+        self.borrow(fqn=form)
+        state = check_form(self.ok, form)
+        self.ok("add_form_element", formPath=form, revision=state["revision"], dataPath="Объект.Артикул", name="Свой")
+        state = check_form(self.ok, form)
+        state = self.ok("bind_form_event", formPath=form, revision=state["revision"], moduleRevision=state["moduleRevision"],
+                        elementRef=state["children"][-1]["ref"], event="OnChange", createHandler=True)
+        self.ok("bind_form_command", formPath=form, revision=state["revision"], moduleRevision=state["moduleRevision"],
+                command="Расш_Команда", handler="Расш_Команда", createHandler=True)
+        self.silent(form)
+        path = "Catalogs/Товары/Forms/Карточка/Ext/Form.xml"
+        write(self.extension, path, self.text(self.extension, path).replace("Объект.Артикул", "Объект.Утерян"))
+        write(self.extension, path[:-4] + "/Module.bsl", method("Другой"))
+        findings = self.ok("check_object", fqn=form)["findings"]
+        self.assertCountEqual([item["code"] for item in findings], ["handler", "handler", "data-path"])
+        self.assertEqual(snapshot(self.main), self.before)
+
+    def test_form_project_collision(self):
+        form = dict(projectName="Учёт", formPath="Catalog.Товары.Form.Карточка", revision="0")
+        bind = dict(form, handler="Новый", moduleRevision="0")
+        with patch.dict(self.ws.state["projects"][-1], label="Учёт"):
+            answers = self.call(("add_form_fields", dict(form, fields=["Код"])),
+                                ("add_form_element", dict(form, kind="LabelDecoration")),
+                                ("bind_form_event", dict(bind, event="OnOpen")),
+                                ("bind_form_command", dict(bind, command="Команда")),
+                                ("form_element_properties", dict(form, refs=["0"], changes=[dict(name="Enabled", value=False)])),
+                                ("remove_form_elements", dict(form, refs=["0"])),
+                                ("move_form_element", dict(form, element="Код", target="Артикул", position="after")),
+                                ("refresh_form", dict(form, stamp="0")))
+        for reply in answers:
+            self.assertIn(f"конфигурация (id=main), расширение (id={self.target})", reply["error"])
+        self.assertEqual(snapshot(self.main), self.before)
 
     def test_catalog_with_references_form_and_predefined_item(self):
         """An agent of a user broke such an extension when it copied the catalog by editing XML."""

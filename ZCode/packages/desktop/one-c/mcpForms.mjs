@@ -1,24 +1,60 @@
 // Tools of managed forms for MCP. They are registered in the order of mcp.mjs.
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
+import { changedProject, metadataProject } from "./mcpModules.mjs";
 import "./web/formCommon.js";
 
-export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }) {
+// Keep the reader's distinction between a borrowed member and a read-only member of the original.
+function bindings(doc, project) {
+  const info = doc.bindingInfo;
+  if (!project.extension) return info;
+  const nodes = [...doc.nodes, ...(doc.baseFormAttributes ?? []), ...(doc.baseFormMembers ?? [])];
+  const members = (kind, rows = []) => {
+    const byName = new Map(rows.map((row) => [row.name, row]));
+    return nodes.filter((n) => n.kind === kind && (kind === "Button" || n.parent === "0"))
+      .map((n) => ({ name: n.name, ...byName.get(n.name), origin: n.extensionOrigin ?? "own" }));
+  };
+  return { ...info, attributes: members("Attribute"), commands: members("Command", info.commands),
+    buttons: members("Button", info.buttons), extensionForm: doc.extensionForm, stamp: doc.stamp };
+}
+
+function layout(doc, project) {
+  if (!project.extension) return doc.layout;
+  const nodes = new Map(doc.nodes.map((n) => [n.id, n]));
+  function mark(item) {
+    const node = nodes.get(item.ref);
+    item.origin = node?.extensionOrigin ?? (doc.bindingInfo.borrowed ? "unknown" : "own");
+    if (node?.extensionChanged) item.changed = true;
+    item.children.forEach(mark);
+    item.bar.forEach(mark);
+  }
+  mark(doc.layout);
+  doc.layout.origin = doc.bindingInfo.borrowed ? "borrowed" : "own";
+  return doc.layout;
+}
+
+export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType }) {
+  async function formFile(project, formPath, schema) {
+    const { path, kind } = await resolve(schema ?? await project.api("metadata"), formPath, project);
+    if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
+    return path.slice(0, -4) + "/Ext/Form.xml";
+  }
   tool(
     "add_form_fields",
     "Добавить поля в форму элемента справочника. fields — имена реквизитов, например Наименование, СтепеньПрожарки. Повторы запрещены.",
     { formPath: fqn, fields: fieldNames, revision: z.string().optional() },
-    async ({ formPath, fields, revision }) => {
+    async ({ formPath, fields, revision }, project) => {
+      const { api } = project;
       const schema = await api("metadata");
       if (!schema.catalogFormFields)
         throw Error("Обновите службу Better Tools для добавления полей.");
       if (!/^Catalog\.[^.]+\.Form\.[^.]+$/.test(formPath)) throw Error("Нужна форма справочника");
-      const { path } = await resolve(schema, formPath);
-      const file = path.slice(0, -4) + "/Ext/Form.xml";
+      const file = await formFile(project, formPath, schema);
       const current = revision ?? (await api("document", file)).revision;
       const res = await api("save", file, { revision: current, changes: {}, formFields: fields });
       return { formPath, revision: res.revision, fields };
     },
+    changedProject,
   );
   tool(
     "bind_form_command",
@@ -41,15 +77,16 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       moduleRevision: z.string(),
     },
     saveBinding,
+    changedProject,
   );
   tool(
     "bind_form_event",
-    "Событие формы или элемента. elementRef и допустимые события берите из eventTargets и eventTypes снимка. Пустая строка handler снимает привязку и сохраняет процедуру.",
+    "Событие формы или элемента из events и eventTargets снимка. Для заимствованных укажите callType. При createHandler имя можно пропустить. Пустой handler снимает привязку.",
     {
       formPath: fqn,
       event: z.string().min(1),
       elementRef: z.string().optional(),
-      handler: z.string().max(80),
+      handler: z.string().max(80).optional(),
       generation: z.enum(["client", "serverNoContext", "server"]).optional(),
       callType: z.enum(["before", "after", "instead"]).optional(),
       createHandler: z.boolean().default(false),
@@ -57,14 +94,17 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       moduleRevision: z.string(),
     },
     saveBinding,
+    changedProject,
   );
-  async function saveBinding({ formPath, revision, ...bindCommand }) {
-    const { path, kind } = await resolve(await api("metadata"), formPath);
-    if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
-    const file = path.slice(0, -4) + "/Ext/Form.xml";
-    if (!(await api("document", file)).bindingInfo) throw Error("Обновите службу Better Tools.");
+  async function saveBinding({ formPath, revision, ...bindCommand }, project) {
+    const { api } = project;
+    const file = await formFile(project, formPath);
+    const { bindingInfo } = await api("document", file);
+    if (!bindingInfo) throw Error("Обновите службу Better Tools.");
+    if (bindCommand.createHandler && bindCommand.handler === undefined)
+      bindCommand.handler = globalThis.formHandler.generated(bindingInfo, bindCommand);
     const doc = await api("save", file, { revision, bindCommand });
-    return { formPath, revision: doc.revision, ...doc.bindingInfo };
+    return { formPath, revision: doc.revision, ...bindings(doc, project) };
   }
   tool(
     "form_element_properties",
@@ -75,10 +115,9 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       revision: z.string(),
       changes: properties.optional(),
     },
-    async ({ formPath, refs, revision, changes }) => {
-      const { path, kind } = await resolve(await api("metadata"), formPath);
-      if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
-      const file = path.slice(0, -4) + "/Ext/Form.xml";
+    async ({ formPath, refs, revision, changes }, project) => {
+      const { api } = project;
+      const file = await formFile(project, formPath);
       const doc = await api("document", file);
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
@@ -107,18 +146,20 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       const saved = await api("save", file, { revision, changes: patch });
       return { revision: saved.revision, updated: selected.length };
     },
+    changedProject,
   );
   tool(
     "add_form_element",
-    "Добавить элемент формы по виду или пути к данным. formElementKinds, dataPaths и revision доступны в get_form_layout_snapshot. parent и before — имена контейнера и следующего элемента. У дополнения source задаёт таблицу формы.",
+    "Добавить элемент по kind или dataPath из снимка. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита укажите kind=Attribute, name и type как в create_metadata.",
     {
       formPath: fqn,
       revision: z.string(),
       dataPath: z.string().optional(),
       name: z.string().optional(),
       title: z.string().optional(),
+      type: z.string().min(1).optional(),
       kind: z.enum([
-        "InputField", "LabelField", "CheckBoxField", "Table", "ColumnGroup", "UsualGroup", "InvisibleGroup",
+        "Attribute", "InputField", "LabelField", "CheckBoxField", "Table", "ColumnGroup", "UsualGroup", "InvisibleGroup",
         "Pages", "Page", "CommandBar", "Button", "Popup", "ButtonGroup", "LabelDecoration", "PictureDecoration",
         "FormItemAddition",
       ]).optional(),
@@ -127,33 +168,38 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       parent: z.string().optional(),
       before: z.string().optional(),
     },
-    async ({ formPath, revision, ...element }) => {
-      const { path, kind } = await resolve(await api("metadata"), formPath);
-      if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
-      const file = path.slice(0, -4) + "/Ext/Form.xml";
+    async ({ formPath, revision, ...element }, project) => {
+      const { api } = project;
+      const file = await formFile(project, formPath);
       if (!(await api("document", file)).formPaths)
         throw Error("Перезапустите Better Tools для добавления элемента");
+      const { kind, name, type, ...options } = element;
+      const attribute = kind === "Attribute";
+      if (attribute ? !name || !type || Object.keys(options).length : type !== undefined)
+        throw Error("Для Attribute нужны name и type без параметров размещения. Для других элементов уберите type.");
+      const step = attribute ? { attribute: { name, ...dataType(type) } } : { element };
       const saved = await api("save", file, {
         revision,
         changes: {},
-        structure: { formSteps: [{ element }] },
+        structure: { formSteps: [step] },
       });
       return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath };
     },
+    changedProject,
   );
   tool(
     "remove_form_elements",
     "Убрать поля или кнопки с формы. Укажите ref элементов и revision из get_form_layout_snapshot. Данные и модуль сохраняются.",
     { formPath: fqn, refs: z.array(z.string()).min(1), revision: z.string() },
-    async ({ formPath, refs, revision }) => {
-      const { path, kind } = await resolve(await api("metadata"), formPath);
-      if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
-      const file = path.slice(0, -4) + "/Ext/Form.xml";
+    async ({ formPath, refs, revision }, project) => {
+      const { api } = project;
+      const file = await formFile(project, formPath);
       if (!(await api("document", file)).canRemoveFormItems)
         throw Error("Перезапустите Better Tools для удаления элементов формы");
       const saved = await api("save", file, { revision, changes: {}, removeFormItems: refs });
       return { revision: saved.revision, removed: refs.length };
     },
+    changedProject,
   );
   tool(
     "move_form_element",
@@ -165,10 +211,9 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       position: z.enum(["before", "after"]),
       revision: z.string(),
     },
-    async ({ formPath, element, target, position, revision }) => {
-      const { path, kind } = await resolve(await api("metadata"), formPath);
-      if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
-      const file = path.slice(0, -4) + "/Ext/Form.xml";
+    async ({ formPath, element, target, position, revision }, project) => {
+      const { api } = project;
+      const file = await formFile(project, formPath);
       const doc = await api("document", file);
       const source = doc.nodes.find((n) => n.orderGroup && n.name === element);
       if (!source) throw Error("Нет такого элемента");
@@ -180,23 +225,33 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve }
       const orders = Object.fromEntries(
         list.flatMap((n, i) => (n === siblings[i] ? [] : [[n.id, siblings[i].id]])),
       );
-      const saved = await api("save", file, { revision, changes: {}, orders });
+      const saved = await api("save", file, { revision, changes: {}, orders, moveFormItem: source.id });
       return { revision: saved.revision, order: list.map((n) => n.name) };
     },
+    changedProject,
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы из Ext/Form.xml.",
+    "Дерево формы и версии файлов. В расширении origin показывает источник, extensionForm.outdated — изменилась ли основная форма.",
     { formPath: fqn },
-    async ({ formPath }) => {
-      const { path, kind } = await resolve(
-        await api("metadata"),
-        formPath.replace(".Forms.", ".Form."),
-      );
-      if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
-      const doc = await api("document", path.slice(0, -4) + "/Ext/Form.xml");
-      return { ...doc.layout, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
-        revision: doc.revision, ...doc.bindingInfo };
+    async ({ formPath }, project) => {
+      const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
+      const doc = await project.api("document", file);
+      return { ...layout(doc, project), dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
+        revision: doc.revision, ...bindings(doc, project) };
     },
+    metadataProject,
+  );
+  tool(
+    "refresh_form",
+    "Обновить заимствованную форму по revision и stamp из снимка. При конфликте файлы не меняются.",
+    { formPath: fqn, revision: z.string().min(1), stamp: z.string().min(1) },
+    async ({ formPath, revision: formRevision, stamp }, project) => {
+      const file = await formFile(project, formPath);
+      const { revision } = await api("workspace");
+      const result = await project.api("workspace", file, { op: "refreshForm", revision, formRevision, stamp });
+      return { formPath, updated: result.updated, files: result.paths.map(project.local) };
+    },
+    changedProject,
   );
 }

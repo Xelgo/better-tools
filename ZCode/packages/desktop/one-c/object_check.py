@@ -14,6 +14,7 @@ from xml.parsers import expat
 
 from creation import GENERATED
 from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribute_source
+from extension_forms import borrowed_items
 from form_events import CATALOG, definitions, form_types, table_source
 from metadata import EXTERNAL_FORMATS
 from module_methods import ENDINGS, Module
@@ -545,7 +546,8 @@ class FormCheck:
     def __init__(self, check, rel, root, label):
         self.check, self.rel, self.root, self.label = check, rel, root, label
         # A changed form of an extension keeps a copy of the original in BaseForm.
-        self.borrowed = root.find("BaseForm") is not None
+        self.inherited = borrowed_items(root)
+        self.borrowed = bool(self.inherited)
         self.items, self.attributes, self.commands = {}, {}, {}
 
     def add(self, severity, code, node, element, message):
@@ -640,9 +642,8 @@ class FormCheck:
             self.add(self.check.missing, "command", field, self.name(node), f'"{short(content)}": в форме нет такого элемента.')
 
     def data_paths(self, node, fields):
-        uid = node.get("id") or ""
         # Original items of a borrowed form may show attributes that the extension has not borrowed.
-        if self.borrowed and uid.isdecimal() and int(uid) < 1000000:
+        if node in self.inherited:
             return
         for path in node:
             content = text(path) if path.tag.endswith("DataPath") else ""
@@ -778,8 +779,8 @@ class FormCheck:
         for node in [self.root, *nodes]:
             label = "Form" if node is self.root else self.name(node)
             for event in node.findall("Events/Event"):
-                # The module of an extension has only the handlers with a call type.
-                if self.borrowed and not event.get("callType"):
+                # Own items have ordinary handlers even in a borrowed form.
+                if node in self.inherited and not event.get("callType"):
                     continue
                 key = event.get("name", "")
                 kind = owner if node is self.root else table_source(node, types, paths)
@@ -796,8 +797,8 @@ class FormCheck:
         shown = {node.findtext("CommandName", "").strip().casefold() for node in nodes
                  if node.tag == "Button" and node.findtext("Visible", "").strip() != "false"}
         for command in commands:
-            actions = [a for a in command.findall("Action") if a.get("callType") or not self.borrowed]
-            if not self.borrowed and not any(text(a) for a in actions):
+            actions = [a for a in command.findall("Action") if a.get("callType") or command not in self.inherited]
+            if command not in self.inherited and not any(text(a) for a in actions):
                 # Without a visible button the command is a leftover. The module may set the actions by itself.
                 if "form.command." + command.get("name", "").casefold() in shown and not assigned:
                     self.add("warning", "handler", command, self.name(command), "Команда есть на кнопке, но обработчик не задан.")
