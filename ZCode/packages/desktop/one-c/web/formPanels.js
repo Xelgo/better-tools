@@ -497,12 +497,12 @@ function previewLook(layout) {
 }
 
 // 打开属性面板会缩小预览区，浮层必须跟随可用空间调整。
-let previewWidth = 0;
+let previewWidth = 0, previewHeight = 0;
 new ResizeObserver(() => {
   const pane = $("preview").firstElementChild;
   const width = $("preview").clientWidth;
-  // The form is as wide as the preview, so its columns depend on the room.
-  if (width && width !== previewWidth && pane?.fitPages) {
+  const height = $("preview").clientHeight;
+  if (width && height && (width !== previewWidth || height !== previewHeight) && pane?.fitPages) {
     // The selected command can move to the menu or back: keep it in sight.
     const selected = pane.querySelector(".controlSelected")?.parentElement;
     const menu = selected?.closest(".moreCommands");
@@ -513,6 +513,7 @@ new ResizeObserver(() => {
     if (next) next.open = open ?? true;
   }
   previewWidth = width;
+  previewHeight = height;
   pane?.fitGroups?.();
 }).observe($("preview"));
 $("preview").onclick = (e) => {

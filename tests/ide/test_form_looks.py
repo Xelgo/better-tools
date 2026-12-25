@@ -505,11 +505,12 @@ def sample_form(sample):
 
 
 SAMPLE_BOXES = """([keys, height]) => {
-    const pane = document.querySelector(".paper"), {left,top} = (%s)();
+    const pane = document.querySelector(".paper");
     const style = getComputedStyle(pane);
-    const edge = top - pane.getBoundingClientRect().y + parseFloat(style.paddingBottom) + 1;
+    const edge = (%s)().top - pane.getBoundingClientRect().y + parseFloat(style.paddingBottom) + 1;
     pane.parentElement.style.cssText = "padding:0;height:" + (height + edge) + "px";
     pane.fitPages();
+    const {left,top} = (%s)();
     return keys.map(key => {
         const el = pane.querySelector('[data-control="' + key + '"]');
         if (!el) throw Error("Missing control " + key);
@@ -584,6 +585,11 @@ class MeasuredForms(unittest.TestCase):
                         self.assertLessEqual(errors["ДлинаСтроки", size, key], 1)
                     for key in ("С5", "С20", "С50", "Ч5"):
                         self.assertLessEqual(errors["КолонкиПоТипу", size, key], 1)
+                name = "ВысотаПоровну" if look == "taxi" else "ВысотаСвободно"
+                for key in ("М1", "М2", "Строки"):
+                    self.assertLessEqual(errors[name, "wide", key], 1)
+                self.assertLessEqual(errors["ВысотаРастянуть", "wide", "Предел"], 1)
+                self.assertLessEqual(errors["ВысотаСтраниц", "wide", "Т"], 1)
                 page.close()
             browser.close()
 
@@ -889,10 +895,10 @@ class Taxi(unittest.TestCase):
                 self.assertTrue(page.locator(".input").first.is_visible())
 
             with self.subTest("The footer of a dynamic list is above its navigation"):
-                show(page, "Список", [table("Список", field("А"), Height="20", Footer="true")],
+                show(page, "Список", [table("Список", field("А"), Height="20", Footer="true", VerticalStretch="false")],
                      dict(Список=dict(dataType="ДинамическийСписок", main=True)), room=867)
                 foot, bar, cells = boxes("tfoot tr")[0], boxes(".listNavigation")[0], boxes(".cells")[0]
-                self.assertEqual(cells["height"], 617)
+                self.assertEqual(cells["height"], 603)
                 self.assertLessEqual(abs(foot["y"] + foot["height"] - bar["y"]), 1)
                 self.assertLessEqual(abs(bar["y"] + bar["height"] + 1 - cells["y"] - cells["height"]), 1)
             browser.close()

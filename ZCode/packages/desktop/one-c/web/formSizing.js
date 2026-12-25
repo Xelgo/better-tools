@@ -5,7 +5,7 @@ window.formSizing = (() => {
     label: 18, picture: 24, doubleButton: 41,
     multilineRow: 30, multilineOffset: -5,
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
-    tableFrame: 5, formRow: 31, formOffset: -3,
+    tableFrame: 5, formRow: 30, formOffset: 3,
     columnPadding: 17, typedPadding: 39,
     buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 10, chooser: 21, titleLimit: 300, leastField: 71, labelGap: 3, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
   };
@@ -359,13 +359,70 @@ window.formSizing = (() => {
     const groups = rows.map(el => ({ node: measureNode(el, sizes), room: el.getBoundingClientRect().width }));
     for (const { node, room } of groups) if (room) allocate(node, room);
   }
+  function stretchHeight(body, base, limit) {
+    body.stretch = { base, limit };
+    body.classList.add("stretchHeight");
+  }
+  // Measure the fixed part once. Side-by-side columns and pages share the same vertical space.
+  function fitHeight(pane) {
+    const bodies = [...pane.querySelectorAll(".stretchHeight")].filter(body => !body.closest("[hidden],.groupOverlay"));
+    const groups = [...pane.querySelectorAll(".growDown:not([hidden] *)")];
+    for (const el of pane.querySelectorAll(".heightDivider")) el.classList.remove("heightDivider");
+    if (!bodies.length && !groups.length) return;
+    const containers = new Set();
+    for (const body of bodies) {
+      body.style.height = body.stretch.base + "px";
+      for (let el = body.parentElement; el !== pane && !containers.has(el); el = el.parentElement)
+        containers.add(el);
+    }
+    for (const el of containers) {
+      if (!el.parentElement.matches(".paper,.vertical,.horizontal,.sheet")) continue;
+      if (el.previousElementSibling && !el.previousElementSibling.matches(".formHead,.commandbar"))
+        el.classList.add("heightDivider");
+      const next = el.nextElementSibling;
+      if (next && !next.matches(".check,.radio,.switcher")) next.classList.add("heightDivider");
+    }
+    for (const group of groups) group.style.minHeight = "";
+    const parent = pane.parentElement;
+    const style = getComputedStyle(parent);
+    const room = parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const extra = room - pane.getBoundingClientRect().height;
+    if (extra <= 0) return;
+    function growth(el) {
+      if (el.stretch) {
+        const { base, limit } = el.stretch;
+        return factor => Math.min(limit, base * factor) - base;
+      }
+      const shared = el.matches(".horizontal:not(.stackGroup),.measuringPages");
+      const parts = [];
+      for (const child of el.children) {
+        if (!containers.has(child) && !bodies.includes(child)) continue;
+        const grow = growth(child);
+        const unused = shared && !el.classList.contains("measuringPages") ? Math.max(0, el.clientHeight - child.offsetHeight) : 0;
+        parts.push(factor => Math.max(0, grow(factor) - unused));
+      }
+      return factor => parts.reduce((sum, grow) => shared ? Math.max(sum, grow(factor)) : sum + grow(factor), 0);
+    }
+    const added = growth(pane);
+    let low = 1, high = room;
+    while (high - low > 0.00001) {
+      const mid = (low + high) / 2;
+      if (added(mid) <= extra) low = mid;
+      else high = mid;
+    }
+    const remaining = extra - added(low);
+    const heights = groups.map(group => group.offsetHeight + remaining / groups.length);
+    for (const body of bodies) body.style.height = Math.min(body.stretch.limit, body.stretch.base * low) + "px";
+    if (remaining > 0.5) groups.forEach((group, i) => group.style.minHeight = heights[i] + "px");
+  }
   // Show all pages of a frame at once when it is visible and its width is new. The outer frames hold the inner ones.
   function openPages(pane, frames, formWidth) {
     const room = frames.some(frame => frame.room) && formWidth();
     const opened = [];
     for (const frame of [...frames].reverse()) {
       const { el, sheets } = frame;
-      if ((frame.room && frame.room === room) || !pane.contains(el) || el.closest("[hidden]")) continue;
+      if ((frame.room && frame.room === room && !frame.elastic) || !pane.contains(el) || el.closest("[hidden]")) continue;
+      frame.elastic ??= sheets.some(sheet => sheet.querySelector(".stretchHeight,.growDown"));
       frame.least ??= el.style.minWidth;
       el.style.minWidth = frame.least;
       el.classList.remove("widePages");
@@ -452,5 +509,5 @@ window.formSizing = (() => {
       if (hidden.length) menu.prepend(...hidden);
     }
   }
-  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignFields, fitRows, alignRows, openPages, fitTables, fitCommands };
+  return { taxi, modern, compact, constrain, apply, spacing, inheritTitles, alignFields, fitRows, alignRows, stretchHeight, fitHeight, openPages, fitTables, fitCommands };
 })();

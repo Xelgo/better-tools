@@ -1115,9 +1115,6 @@ footer:has(.error) {
 #preview .popupGroup.controlSelected:has(>.groupOverlay) {outline:none}
 .paper .popupGroup.controlSelected>.groupOverlay {outline:2px solid #2879c9}
 .paper .cells {background:white;scrollbar-width:auto;margin-top:0}
-#preview .paper:has(>.stretchList) {min-height:100%}
-.paper>.stretchList {display:flex;flex-direction:column;flex-grow:1}
-.paper>.stretchList>.cells {flex:1 0 auto}
 .paper .grid>*+.cells,.paper .grid>.commandbar+.viewStatus {margin-top:9px}
 .paper .viewStatus {display:flex;gap:14px;flex-wrap:wrap}
 .paper .filterTag {display:flex;align-items:center;gap:5px;background:#fff4ca;border:1px solid #d6ceb3;border-radius:3px;padding:2px 5px;line-height:16px;color:#63543e}
@@ -1154,10 +1151,16 @@ footer:has(.error) {
 }
 .paper .rowScroll::before {content:"▴"}
 .paper .rowScroll::after {content:"▾"}
-.paper :is(.sheet,.vertical)>.grid+.plainGroup>.legend {position:relative}
-.paper :is(.sheet,.vertical)>.grid+.plainGroup>.legend::before {
-  content:"";position:absolute;inset:-5px 0 auto;border-top:1px dashed #d6d6d6;
+.paper .heightDivider {position:relative}
+.paper .heightDivider::before {
+  content:"";position:absolute;inset:calc(var(--row-gap) / -2) 0 auto;
+  border-top:1px dashed var(--row-line);pointer-events:none;
 }
+.paper .horizontal:not(.stackGroup)>.heightDivider::before {
+  inset:0 auto 0 calc(var(--column-gap) / -2);border:0;border-left:1px dashed var(--row-line);
+}
+.paper.modern .heightDivider::before {border-style:solid;border-width:1px 0 0}
+.paper.modern .horizontal:not(.stackGroup)>.heightDivider::before {border-width:0 0 0 1px}
 .paper .cells.listViewport {display:flex;flex-direction:column}
 .paper .cells.listViewport:not(.withFooter) table {flex:none}
 .paper .listNavigation {position:sticky;left:0;margin-top:auto;display:flex;justify-content:flex-end}

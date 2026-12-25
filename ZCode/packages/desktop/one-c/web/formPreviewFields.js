@@ -40,8 +40,7 @@ window.formPreviewFields = function formPreviewFields({
   make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox, measure,
 }) {
   const { modern } = sizes;
-  function sizeTable(x, el, box, mainList, head) {
-    // 表格行数不含表头。未指定行数时让主列表使用扣除工具栏和筛选区后的剩余高度。
+  function sizeTable(x, box, mainList, head) {
     const byRows = x.HeightControlVariant === "UseHeightInTableRows" ||
       (!Number(x.Height) && x.HeightControlVariant !== "UseHeightInFormRows" && Number(x.HeightInTableRows) > 0);
     const rows = Number(byRows ? x.HeightInTableRows : x.Height);
@@ -53,23 +52,16 @@ window.formPreviewFields = function formPreviewFields({
     box.style.setProperty("--table-header-height", sizes.header + "px");
     box.style.setProperty("--table-footer-height", sizes.footer + "px");
     if (extra) head.style.height = header + "px";
-    const rowViewport = count => header + count * sizes.tableRow + footer + sizes.tableFrame;
-    const formHeight = count => count * sizes.formRow + sizes.formOffset;
+    const rowViewport = count => header + count * sizes.tableRow + footer + (count === 1 ? 3 : sizes.tableFrame);
+    const formHeight = count => count * sizes.formRow + sizes.formOffset - (!modern && head.hidden ? 2 : 0);
     const limit = Number(x.MaxRowsCount) > 0 ? rowViewport(Number(x.MaxRowsCount)) : Infinity;
     const max = Math.min(limit, Number(x.MaxHeight) > 0 ? formHeight(Number(x.MaxHeight)) : Infinity);
     if (Number.isFinite(max)) box.style.maxHeight = max + "px";
     if (x.HeightControlVariant === "UseContentHeight") return;
-    if (rows > 0) {
-      const height = byRows ? rowViewport(rows) : formHeight(rows);
-      box.style.height = height + "px";
-    } else if (mainList && root.children.includes(x) && x.VerticalStretch !== "false") {
-      // 主列表由预览区分配剩余高度，最小尺寸由实际表头、内容和导航栏决定。
-      el.classList.add("stretchList");
-    } else {
-      // 自动高度估算整个视口，表头和滚动条占用视口内部空间。只有显式行数才单独计入表头。
-      const defaultHeight = sizes.header + 7 * sizes.tableRow + sizes.tableFrame;
-      box.style.height = (head.hidden ? 94 : defaultHeight) + footer + "px";
-    }
+    const height = byRows && rows > 0 ? rowViewport(rows) : formHeight(rows || 8);
+    box.style.height = height + "px";
+    if (x.VerticalStretch !== "false" && !(mainList && byRows))
+      formSizing.stretchHeight(box, Math.min(height, max), max);
   }
   function table(x, kids) {
     const el = make("grid");
@@ -258,7 +250,7 @@ window.formPreviewFields = function formPreviewFields({
         if (!split) row.insertCell();
       }
     }
-    sizeTable(x, el, box, mainList, head);
+    sizeTable(x, box, mainList, head);
     if (x.HorizontalScrollBar === "UseAlways") box.style.overflowX = "scroll";
     if (x.HorizontalScrollBar === "DontUse") box.style.overflowX = "hidden";
     box.append(tbl);
@@ -380,13 +372,16 @@ window.formPreviewFields = function formPreviewFields({
       if (Number.isFinite(limit)) editor.style.setProperty("--input-limit", limit + "px");
       if (least !== sizes.leastField) el.style.setProperty("--input-min-width", least + "px");
     }
-    const height = formSizing.constrain(x.Height,0,x.MaxHeight);
-    const inputHeight = rows => (rows * sizes.multilineRow + sizes.multilineOffset) + "px";
+    const maxHeight = x.AutoMaxHeight === "false" && Number(x.MaxHeight);
+    const height = formSizing.constrain(x.Height, 0, maxHeight);
+    const inputHeight = rows => rows * sizes.multilineRow + sizes.multilineOffset;
     if ((multiline && height !== 1) || height > 1) {
       el.classList.add("multiLineField");
-      input.style.height = inputHeight(height || 2);
+      const max = maxHeight ? inputHeight(maxHeight) : Infinity;
+      const base = Math.min(inputHeight(height || (modern ? 3 : 2)), max);
+      input.style.height = base + "px";
+      if (multiline && x.VerticalStretch !== "false") formSizing.stretchHeight(input, base, max);
     }
-    if (Number(x.MaxHeight) > 0) input.style.maxHeight = inputHeight(Number(x.MaxHeight));
     if (stacked && !width && Number(x.inputCodeLength) > 0)
       editor.style.setProperty("--input-code", Number(x.inputCodeLength) + "ch");
     if (
