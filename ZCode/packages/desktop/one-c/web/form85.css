@@ -31,6 +31,7 @@
   --special:#c43d26;
   --radius:8px;
   --field-height:40px;
+  --input-min-width:84px;
   --button-height:var(--field-height);
   --button-padding:12px;
   --mark-size:24px;
@@ -44,7 +45,7 @@
   --row-gap:16px;
   --column-gap:16px;
   --cell-padding:10px;
-  --select-width:44px;
+  --select-width:40px;
   --select-size:20px;
   --family:Roboto,Arial,sans-serif;
   --text-font:16px/24px var(--family);
@@ -86,10 +87,18 @@
   --row-gap:12px;
   --column-gap:12px;
   --cell-padding:9px;
-  --select-width:33px;
+  --select-width:32px;
   --select-size:16px;
   --text-font:13px/20px var(--family);
   --small-font:12px/15px var(--family);
+  --legend-font:500 13px/20px var(--family);
+  --legend-height:32px;
+  --plain-height:28px;
+  --toggle-height:32px;
+  --mark-gap:10px;
+  --label-gap:5px;
+  --switch-width:33px;
+  --switch-height:20px;
 }
 
 /* Заголовок и команды формы занимают одну строку. */
@@ -131,7 +140,7 @@
 .modern .commandbar .cmd:has(.glyph,img) {padding-inline:8px}
 .modern .cmd :is(svg,img,.glyph),.modern .cmd .glyph svg {width:24px;height:24px;color:inherit}
 .modern .commandbar>.compact .cmd:has(.moveArrow):is(:first-child,:last-child) {
-  width:40px;height:40px;border-radius:var(--radius);margin:0;
+  width:var(--button-height);height:var(--button-height);border-radius:var(--radius);margin:0;
 }
 .modern .moreCommands>summary {font-size:21px;width:var(--button-height)}
 .modern .formHead .moreCommands {margin-left:0}
@@ -147,12 +156,16 @@
 .modern .cmd.form-link {min-height:26px;font-weight:400;padding:0}
 
 /* Поля, подписи и кнопки за рамкой поля. */
-.modern .horizontal:not(.alignMiddle) {align-items:flex-start}
+/* Центр ряда проходит через само поле. Заголовок сверху остаётся над этой линией. */
+.modern .horizontal:not(.stackGroup):has(>.stacked:not(.multiLineField)>.fieldLabel)>
+  :is(.usualButton,.check,.caption:not(.valueAbove),.field:not(.stacked),.horizontal:not(:has(>.valueAbove))) {margin-top:25px}
+.modern.smallScale .horizontal:not(.stackGroup):has(>.stacked:not(.multiLineField)>.fieldLabel)>
+  :is(.usualButton,.check,.caption:not(.valueAbove),.field:not(.stacked),.horizontal:not(:has(>.valueAbove))) {margin-top:19px}
 .modern .field.stacked>.fieldLabel,.modern .caption.valueAbove {font:var(--small-font);max-width:min(100%,var(--title-width,451px))}
 .modern .field.stacked>:is(.input,.inputLine) {flex:none}
 .modern .field.stacked>.options {align-self:flex-start}
 .modern .inputLine {display:flex;align-items:center;max-width:100%;flex:1}
-.modern .boundedField>.inputLine {flex:0 1 auto;width:min(var(--input-limit),var(--level,9999px))}
+.modern .boundedField>.inputLine {flex:0 1 auto;width:var(--input-limit)}
 .modern .fieldsRight>.field:not(.stacked)>.inputLine {margin-left:auto}
 .modern .inputLine>:is(.openRef,.spin) {
   display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:8px;
@@ -229,10 +242,20 @@
 .modern .sideTabs>.pagebar button {height:44px;text-align:left;padding-left:0;justify-content:flex-start}
 .modern .sideTabs>.pagebar button.current {box-shadow:inset -3px 0 var(--primary-fill)}
 .modern .sideTabs>.sheet {margin-left:24px}
-.modern .sideTabs .boundedField>.input {width:min(calc(var(--input-limit) - 24px),var(--level,9999px))}
+.modern .sideTabs .boundedField>.input {width:calc(var(--input-limit) - 24px)}
 
 /* Таблица и панель таблицы. */
 .modern .grid>.commandbar {min-height:53px;background:var(--surface);padding:6px;border-radius:8px}
+.modern.smallScale .grid>.commandbar {min-height:40px;padding:4px}
+.modern.smallScale .commandbar .cmd:has(.glyph,img) {padding-inline:4px}
+.modern.smallScale .inputLine>:is(.openRef,.spin) {width:26px;height:26px;margin-left:6px}
+.modern.smallScale .inputLine>.spin+.spin {margin-left:3px}
+.modern.smallScale :is(.plainGroup,.weakGroup)>.legend {font-size:12px;line-height:16px;min-height:28px}
+.modern.smallScale .strongGroup>.legend {font:16px/24px var(--family);min-height:38px}
+.modern.smallScale .indentSection {padding-left:22px}
+.modern.smallScale .collapsible>.legend:has(.sectionToggle[aria-expanded=false]) {min-height:20px}
+.modern.smallScale :is(.sectionToggle,.popupTrigger.form-link) {font:var(--text-font)}
+.modern.smallScale .pages:not(.sideTabs)>.pagebar button {height:26px;padding:0 9px;font:var(--text-font)}
 .modern .grid>.commandbar .cmd:not(.primary) {background:transparent}
 .modern .grid>.commandbar .cmd.search-placeholder {flex:none;min-width:0;padding-inline:0;margin-left:auto}
 .modern .grid>.commandbar .compact:has(.moveArrow) {gap:4px}
@@ -244,6 +267,7 @@
 .modern .cells :is(th,thead td,tfoot td),.modern .cells th[scope=colgroup] {
   background:var(--bg);color:var(--fg);font-weight:500;border:0;
 }
+.modern .cells .rowMark+th {padding-left:calc(var(--cell-padding) + 4px)}
 .modern .cells thead th {vertical-align:middle;padding-top:4px}
 .modern .cells th:not(:last-child),.modern .cells tfoot td:not(:last-child) {border-right:none}
 .modern .cells thead td {height:var(--table-header-height)}
