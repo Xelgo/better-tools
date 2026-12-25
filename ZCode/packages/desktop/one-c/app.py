@@ -758,7 +758,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(qualify(payload, scope))
                 return
             if self.path=='/api/search':
-                dump, _, _ = workspace.resolve('Configuration.xml')
+                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 query = body.get("query")
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:

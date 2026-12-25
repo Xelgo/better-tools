@@ -18,7 +18,11 @@ export async function findProject(api, projectName) {
   const { projects } = await api("workspace");
   const named = projects.filter((p) => p.label === projectName);
   const owner = named.find((p) => p.id === "main") ?? named[0];
-  if (!owner || (owner.id !== "main" && named.length > 1))
+  if (named.length > 1 && owner.id !== "main")
+    throw Error(
+      `Название "${projectName}" есть у нескольких проектов. Уточните у пользователя, какой нужен, и попросите переименовать его в IDE: "Настроить проект…", поле "Название".`,
+    );
+  if (!owner)
     throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
   return owner;
 }
