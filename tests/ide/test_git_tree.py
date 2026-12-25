@@ -5,7 +5,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from test_module_panel import COMMON, DOCUMENT, FORM, MANAGER, ROOT, Tree, descriptor, expect, write
+from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, ROOT, Tree, descriptor, expect, write
 
 sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
 import app
@@ -24,6 +24,29 @@ def start(path):
 
 
 class GitTree(Tree):
+    def test_deleted_object_and_repository_above_workspace(self):
+        # Keep the group in the tree, but remove the changed object itself.
+        self.register(self.root, "<Catalog>Запасной</Catalog>")
+        write(self.root, "Catalogs/Запасной.xml", descriptor("Catalog", "Запасной"))
+        start(self.folder)
+        (self.root / f"Catalogs/{CATALOG}.xml").rename(self.folder / "removed.xml")
+        text = (self.root / "Configuration.xml").read_text("utf-8-sig")
+        write(self.root, "Configuration.xml", text.replace(f"<Catalog>{CATALOG}</Catalog>", ""))
+        lock = self.folder / ".git/index.lock"
+        lock.touch()
+        with self.session() as page:
+            expect(self.row(page, "Справочники")).to_be_visible()
+            expect(page.locator("#tree .gitBranch")).to_have_count(0)
+            lock.rename(self.folder / "released")
+            expect(page.locator("#tree .gitBranch")).to_have_text(f"[{self.folder.name} main]", timeout=15000)
+            row = self.row(page, "Справочники")
+            expect(row.locator(".gitChanged")).to_be_visible()
+            if row.get_attribute("aria-expanded") == "false":
+                row.locator(".arrow").click()
+            expect(self.row(page, "Запасной")).to_be_visible()
+            expect(self.row(page, "Запасной").locator(".gitChanged")).to_have_count(0)
+            expect(self.row(page, CATALOG)).to_have_count(0)
+
     def test_branch_and_unopened_parents(self):
         start(self.root)
         module = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl"
