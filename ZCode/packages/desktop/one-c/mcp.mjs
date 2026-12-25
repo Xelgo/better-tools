@@ -11,10 +11,12 @@ import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
+  borrowMetadata,
   editMethod,
   listModules,
   listProjects,
   mainProject,
+  metadataProject,
   moduleStructure,
   readModule,
   searchCode,
@@ -23,13 +25,16 @@ import {
 
 const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" });
 const guides = new Map();
+// scoped: true - only the main configuration, METADATA - also other configurations and extensions, false - the tool finds its project itself.
+const METADATA = "metadata";
 function tool(name, description, schema, fn, scoped = true) {
   const inputSchema = z.strictObject(scoped ? { projectName: z.string(), ...schema } : schema);
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
   server.registerTool(name, { description, inputSchema }, async (args, context) => {
     try {
-      if (scoped) await mainProject(api, args.projectName);
-      const { imageContent = [], ...data } = await fn(args, context);
+      const project = scoped === METADATA && (await metadataProject(api, args.projectName));
+      if (scoped === true) await mainProject(api, args.projectName);
+      const { imageContent = [], ...data } = await fn(args, project || context);
       return {
         content: [{ type: "text", text: JSON.stringify(data) }, ...imageContent],
         structuredContent: data,
@@ -45,6 +50,7 @@ const fqn = z
   .regex(
     /^(?:[\p{L}_][\p{L}\p{N}_]*\.[\p{L}_][\p{L}\p{N}_]*)(?:\.[\p{L}_][\p{L}\p{N}_]*\.[\p{L}_][\p{L}\p{N}_]*)*$/u,
   );
+const modulePath = z.string().regex(/^(?:[\p{L}\p{N}_]+\/)*[\p{L}\p{N}_]+\.bsl$/u);
 const properties = z
   .array(
     z.strictObject({
@@ -61,7 +67,12 @@ const page = {
 function slice(list, { limit, offset }) {
   return { total: list.length, objects: list.slice(offset, offset + limit) };
 }
-async function resolve(schema, address) {
+// Only an extension has own and borrowed objects. The answers about a configuration stay without the field.
+const origin = (project, node) =>
+  project.extension && {
+    origin: node?.props.some((p) => p.key === "ObjectBelonging" && p.value === "Adopted") ? "borrowed" : "own",
+  };
+async function resolve(schema, address, { api: read, missing } = { api }) {
   if (!address)
     return { path: "Configuration.xml", kind: "Configuration", revision: schema.revision };
   const parts = address.split(".");
@@ -70,12 +81,15 @@ async function resolve(schema, address) {
     const [key, name] = parts.slice(i, i + 2);
     if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
       path = (path ? path.slice(0, -4) + "/" : "") + schema.fileFolders[key] + "/" + name + ".xml";
-      doc = await api("document", path);
+      doc = await read("document", path).catch((error) => {
+        throw missing && /\[(?:Errno|WinError) [23]\]/.test(error.message) ? Error(missing(address)) : error;
+      });
       node = doc.nodes[0];
     } else if (schema.children[kind]?.includes(key)) {
       node = doc.nodes.find((n) => n.parent === node.id && n.kind === key && n.name === name);
     } else throw Error("Недопустимый вид метаданных: " + key);
-    if (node?.kind !== key || node.name !== name) throw Error("Объект не найден: " + address);
+    if (node?.kind !== key || node.name !== name)
+      throw Error(missing ? missing(address) : "Объект не найден: " + address);
     kind = key;
   }
   return { path, doc, node, kind, revision: doc.revision };
@@ -100,11 +114,25 @@ function dataType(raw) {
 async function change(
   { fqn: address, revision, properties: fields = [], formType, formFields, setAsDefault },
   create,
+  project,
 ) {
+  const { api, extension, source } = project;
   const schema = await api("metadata");
   const parts = address.split(".");
-  const [kind, name] = parts.slice(-2);
-  const owner = await resolve(schema, create ? parts.slice(0, -2).join(".") : address);
+  let [kind, name] = parts.slice(-2);
+  // The wizard of the IDE starts the name of a new object with the prefix too. Attributes and forms have none.
+  if (create && extension && parts.length === 2 && !name.toLowerCase().startsWith(schema.prefix.toLowerCase())) {
+    name = schema.prefix + name;
+    address = kind + "." + name;
+  }
+  const ownerFqn = parts.slice(0, -2).join(".");
+  const owner = await resolve(schema, create ? ownerFqn : address, project);
+  const borrowed = origin(project, owner.node)?.origin === "borrowed";
+  if (create && borrowed && source) {
+    const original = await resolve(schema, ownerFqn, source);
+    if (original.doc.nodes.some((n) => n.parent === original.node.id && n.kind === kind && n.name.toLowerCase() === name.toLowerCase()))
+      throw Error(`${address} есть в основной конфигурации. Добавьте его в расширение через borrow_metadata.`);
+  }
   const body = { revision: revision ?? owner.revision, changes: {} };
   if ((formType || setAsDefault) && (!create || kind !== "Form"))
     throw Error("Нужна новая форма объекта");
@@ -123,6 +151,8 @@ async function change(
     if (k === "type") {
       if (!schema.typed.includes(kind)) throw Error("У объекта нет редактируемого типа.");
       if (create) Object.assign(spec, dataType(v));
+      else if (borrowed)
+        throw Error("Тип заимствованного объекта через MCP не меняется: режимы проверки и расширения типа задаёт пользователь в IDE.");
       else body.structure = { ...body.structure, types: { [owner.node.id]: dataType(v) } };
     } else if (create && k === "templatetype" && ["CommonTemplate", "Template"].includes(kind)) {
       spec.templateType = z
@@ -148,7 +178,10 @@ async function change(
       if (create) values[k] = value;
       else {
         const p = owner.node.props.find((p) => p.key.toLowerCase() === k);
-        if (!p) throw Error("Нет свойства " + field.name);
+        if (!p)
+          throw Error(
+            "Нет свойства " + field.name + (borrowed ? ". Объект заимствован, остальные его свойства заданы в основной конфигурации." : ""),
+          );
         body.changes[p.id] = value;
       }
     }
@@ -159,9 +192,10 @@ async function change(
       const res = await api("create", owner.path, { ...spec, revision: body.revision });
       return {
         fqn: address,
-        path: res.item.path,
+        path: project.local(res.item.path),
         ownerRevision: res.revision,
         uuid: res.item.supportId,
+        ...origin(project),
       };
     }
     if (!schema.children[owner.kind]?.includes(kind))
@@ -169,12 +203,12 @@ async function change(
     body.structure = { add: [{ ...spec, parent: owner.node.id }] };
   }
   const res = await api("save", owner.path, body);
-  return { fqn: address, path: owner.path, revision: res.revision };
+  return { fqn: address, path: owner.path, revision: res.revision, ...origin(project, create ? undefined : owner.node) };
 }
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
 tool(
   "list_projects",
-  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, метаданные и формы - только в id=main.",
+  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, объекты - в конфигурациях и расширениях, формы - только в id=main.",
   {},
   () => listProjects(api),
   false,
@@ -214,13 +248,13 @@ tool("get_configuration_properties", "Свойства основной конф
 });
 tool(
   "get_metadata_objects",
-  "Список объектов верхнего уровня с фильтром и страницами.",
+  "Список объектов верхнего уровня с фильтром и страницами. Для расширения origin: own - собственный, borrowed - заимствованный.",
   {
     metadataType: z.string().default("all"),
     nameFilter: z.string().default(""),
     ...page,
   },
-  async (args) => {
+  async (args, project) => {
     const objects = [];
     function collect(nodes) {
       for (const n of nodes) {
@@ -231,12 +265,17 @@ tool(
             n.kind.toLowerCase() === args.metadataType.toLowerCase()) &&
           n.label.toLowerCase().includes(args.nameFilter.toLowerCase())
         )
-          objects.push({ fqn: n.kind + "." + n.label, path: n.path });
+          objects.push({
+            fqn: n.kind + "." + n.label,
+            path: project.local(n.path),
+            ...(project.extension && { origin: n.extensionOrigin ?? "own" }),
+          });
       }
     }
-    collect((await api("tree")).children);
+    collect((await project.api("tree")).children);
     return slice(objects, args);
   },
+  METADATA,
 );
 tool(
   "get_metadata_details",
@@ -245,23 +284,31 @@ tool(
     objectFqns: z.array(fqn).min(1).max(100),
     full: z.boolean().default(false),
   },
-  async ({ objectFqns, full }) => {
+  async ({ objectFqns, full }, project) => {
+    const { api } = project;
     const schema = await api("metadata"),
       objects = [];
     for (const address of objectFqns) {
-      const { node, revision, doc, path } = await resolve(schema, address);
+      const { node, revision, doc, path } = await resolve(schema, address, project);
       const children = node.parent
         ? doc.nodes.filter((n) => n.parent === node.id)
         : (await api("children", path)).flatMap((n) => (n.kind === "group" ? n.children : [n]));
       objects.push({
         fqn: address,
         revision,
+        ...origin(project, node),
         properties: full ? node.props : Object.fromEntries(node.props.map((p) => [p.key, p.value])),
-        children: children.map((n) => ({ kind: n.kind, name: n.name || n.label })),
+        children: children.map((n) => ({
+          kind: n.kind,
+          name: n.name || n.label,
+          // Modules and other files of the object have kinds in lower case.
+          ...(project.extension && /^[A-Z]/.test(n.kind) && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
+        })),
       });
     }
     return { objects };
   },
+  METADATA,
 );
 const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
 const formOptions = {
@@ -286,15 +333,24 @@ const formOptions = {
 };
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены.",
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
   { ...edit, ...formOptions },
-  (args) => change(args, true),
+  (args, project) => change(args, true, project),
+  METADATA,
+);
+tool(
+  "borrow_metadata",
+  "Добавить в расширение projectName объект связанной конфигурации: fqn объекта, реквизита, табличной части или формы (Catalog.Товары.Attribute.Артикул) либо modulePath модуля. Нужно до правки объекта, до добавления в него своих реквизитов и для типа CatalogRef.Имя. Для перехвата метода добавьте модуль, затем через edit_module_method свой метод с &Перед, &После, &Вместо или &ИзменениеИКонтроль, имя начните с namePrefix. Повтор ничего не меняет.",
+  { projectName: z.string(), fqn: fqn.optional(), modulePath: modulePath.optional() },
+  (args) => borrowMetadata(api, resolve, args),
+  false,
 );
 tool(
   "modify_metadata",
   "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
   edit,
-  (args) => change(args, false),
+  (args, project) => change(args, false, project),
+  METADATA,
 );
 tool(
   "apply_metadata_changes",
@@ -305,53 +361,71 @@ tool(
       .min(1)
       .max(500),
   },
-  async ({ operations }) => {
+  async ({ operations }, project) => {
     const completed = [];
+    // The prefix changes the name of a new object. The next operations may still use the requested one.
+    const renamed = new Map();
     for (const op of operations) {
       try {
-        completed.push(await change(op, op.action === "create"));
+        const [kind, name, ...rest] = op.fqn.split(".");
+        const top = kind + "." + name;
+        const create = op.action === "create";
+        const own = (rest.length || !create) && renamed.get(top);
+        const done = await change(own ? { ...op, fqn: [own, ...rest].join(".") } : op, create, project);
+        if (create && !rest.length && done.fqn !== top) renamed.set(top, done.fqn);
+        completed.push(done);
       } catch (e) {
         throw Error("Выполнено: " + completed.length + ". " + op.fqn + " · " + e.message);
       }
     }
     return { completed };
   },
+  METADATA,
 );
+const review = (project, node, report) => ({
+  ...report,
+  ...origin(project, node),
+  results: report.results.map((row) => ({ ...row, path: project.local(row.path) })),
+});
 tool(
   "review_object_removal",
-  "Проверить использование объекта конфигурации, включая типы реквизитов и табличных частей. Перед удалением покажите пользователю список и получите подтверждение.",
+  "Проверить использование объекта в файлах его проекта, включая типы реквизитов и табличных частей. Перед удалением покажите пользователю список и получите подтверждение.",
   { fqn, ...page, reviewToken: z.string().optional() },
-  async ({ fqn: address, limit, offset, reviewToken }) => {
+  async ({ fqn: address, limit, offset, reviewToken }, project) => {
+    const { api } = project;
     if (address.split(".").length !== 2) throw Error("Выберите объект верхнего уровня");
-    const { path, revision } = await resolve(await api("metadata"), address);
+    const { path, revision, node } = await resolve(await api("metadata"), address, project);
     const report = await api("object-usage", path, { revision, limit, offset, reviewToken });
     if (report.fqn !== address) throw Error("Проверьте имя объекта");
-    return report;
+    return review(project, node, report);
   },
+  METADATA,
 );
 tool(
   "remove_metadata_object",
   "Только после подтверждения пользователем. Переместить объект с вложенными файлами в локальный архив и исключить из Configuration.xml, не изменяя зависимости.",
   { fqn, revision: z.string(), reviewToken: z.string().min(1), confirmed: z.literal(true) },
-  async ({ fqn: address, revision, reviewToken, confirmed }) => {
+  async ({ fqn: address, revision, reviewToken, confirmed }, project) => {
+    const { api } = project;
     if (address.split(".").length !== 2) throw Error("Выберите объект верхнего уровня");
-    const { path } = await resolve(await api("metadata"), address);
+    const { path } = await resolve(await api("metadata"), address, project);
     return api("remove-object", path, { revision, reviewToken, confirmed });
   },
+  METADATA,
 );
-async function objectAttribute(address) {
-  const result = await resolve(await api("metadata"), address);
+async function objectAttribute(address, project) {
+  const result = await resolve(await project.api("metadata"), address, project);
   if (result.kind !== "Attribute" || !result.node.support || result.doc.layout)
     throw Error("Нужен изменяемый реквизит объекта");
   return result;
 }
 tool(
   "review_attribute_removal",
-  "Проверить использование реквизита в XML и BSL основной конфигурации. Для следующих страниц передайте reviewToken и offset. Покажите пользователю результаты и запросите явное подтверждение.",
+  "Проверить использование реквизита в XML и BSL его проекта. Для следующих страниц передайте reviewToken и offset. Покажите пользователю результаты и запросите явное подтверждение.",
   { fqn, ...page, reviewToken: z.string().optional() },
-  async ({ fqn: address, limit, offset, reviewToken }) => {
-    const { path, revision, node } = await objectAttribute(address);
-    const report = await api("attribute-usage", path, {
+  async ({ fqn: address, limit, offset, reviewToken }, project) => {
+    const { path, revision, node } = await objectAttribute(address, project);
+    const report = await project.api("attribute-usage", path, {
       revision,
       ref: node.id,
       limit,
@@ -359,22 +433,24 @@ tool(
       reviewToken,
     });
     if (report.fqn !== address) throw Error("Проверьте имя реквизита");
-    return report;
+    return review(project, node, report);
   },
+  METADATA,
 );
 tool(
   "remove_object_attribute",
   "Удалить только реквизит после явного подтверждения пользователем списка использований из review_attribute_removal. Зависимые ссылки сохраняются.",
   { fqn, revision: z.string(), reviewToken: z.string().min(1), confirmed: z.literal(true) },
-  async ({ fqn: address, revision, reviewToken, confirmed }) => {
-    const { path, node } = await objectAttribute(address);
-    const saved = await api("save", path, {
+  async ({ fqn: address, revision, reviewToken, confirmed }, project) => {
+    const { path, node } = await objectAttribute(address, project);
+    const saved = await project.api("save", path, {
       revision,
       changes: {},
       structure: { attributeSteps: [{ ref: node.id, reviewToken, confirmed }] },
     });
     return { fqn: address, revision: saved.revision };
   },
+  METADATA,
 );
 registerFormTools(tool, { fqn, properties, fieldNames, resolve });
 const schemaAddress = { projectName: z.string(), fqn };
@@ -444,7 +520,6 @@ tool(
   ({ version }) => api("validate", "Configuration.xml", { version }),
 );
 
-const modulePath = z.string().regex(/^(?:[\p{L}\p{N}_]+\/)*[\p{L}\p{N}_]+\.bsl$/u);
 const moduleAddress = { projectName: z.string(), modulePath };
 tool(
   "list_modules",

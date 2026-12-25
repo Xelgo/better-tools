@@ -27,7 +27,9 @@ def method(name, text=""):
 
 
 @unittest.skipUnless(shutil.which("node") and ZOD.is_file(), "The MCP adapter needs Node.js and the packages of ci")
-class McpModules(unittest.TestCase):
+class McpArea(unittest.TestCase):
+    """A workspace with the server of the IDE and the tools of mcp.mjs."""
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
@@ -45,16 +47,35 @@ class McpModules(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.origin, self.key = f"http://127.0.0.1:{server.server_port}", server.workspace_key
 
+    def attach(self, kind, path, **values):
+        self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
+        return self.ws.state["projects"][-1]["id"]
+
+    def call(self, *calls):
+        """The tools of mcp.mjs with their schemas."""
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", TOOLS, (app.WEB.parent / "mcpReader.mjs").as_uri(), self.origin,
+             self.key, json.dumps(dict(calls=calls, zod=ZOD.as_uri()))],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def ask(self, tool, project="Дополнение", **args):
+        return self.call((tool, dict(projectName=project, **args)))[0]
+
+    def text(self, root, path=COMMON):
+        return (root / path).read_text("utf-8-sig")
+
+
+class McpModules(McpArea):
+    def setUp(self):
+        super().setUp()
         self.main = self.folder / "Учёт"
         check_forms.project(self.main, extra="<CommonModule>Общий</CommonModule>")
         write(self.main, "CommonModules/Общий.xml", descriptor("CommonModule", "Общий"))
         write(self.main, COMMON, method("Основной"))
         self.attach("configuration", self.main)
         self.extension = self.extend("Дополнение")
-
-    def attach(self, kind, path, **values):
-        self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
-        return self.ws.state["projects"][-1]["id"]
 
     def extend(self, name):
         root = self.folder / name
@@ -73,23 +94,8 @@ class McpModules(unittest.TestCase):
         self.attach("external", root / "Обмен.xml", owner="main")
         return root
 
-    def call(self, *calls):
-        """The tools of mcp.mjs with their schemas."""
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", TOOLS, (app.WEB.parent / "mcpReader.mjs").as_uri(), self.origin,
-             self.key, json.dumps(dict(calls=calls, zod=ZOD.as_uri()))],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
-
-    def ask(self, tool, project="Дополнение", **args):
-        return self.call((tool, dict(projectName=project, **args)))[0]
-
     def revision(self, project="Дополнение", path=COMMON):
         return self.ask("read_module_source", project, modulePath=path)["revision"]
-
-    def text(self, root, path=COMMON):
-        return (root / path).read_text("utf-8-sig")
 
     def test_same_path_in_configuration_and_extension(self):
         for project, kind, name in (("Учёт", "configuration", "Основной"), ("Дополнение", "extension", "Свой")):
@@ -168,11 +174,11 @@ class McpModules(unittest.TestCase):
         self.assertEqual(self.ask("read_module_source", "Учёт", **module)["project"], "configuration")
 
     def test_other_tools_name_the_main_configuration(self):
-        for tool, args in (("get_metadata_objects", {}), ("create_metadata", dict(fqn="Catalog.Новый"))):
+        for tool, args in (("list_subsystems", {}), ("get_configuration_properties", {})):
             with self.subTest(tool):
                 self.assertIn('только с основной конфигурацией "Учёт"', self.ask(tool, **args)["error"])
                 self.assertEqual(self.ask(tool, "Нет", **args)["error"], "Проверьте projectName в list_projects.")
-        self.assertNotIn("error", self.ask("get_metadata_objects", "Учёт"))
+        self.assertNotIn("error", self.ask("list_subsystems", "Учёт"))
 
     def test_list_projects(self):
         self.external()

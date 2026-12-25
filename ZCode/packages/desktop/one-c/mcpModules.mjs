@@ -15,6 +15,56 @@ export async function mainProject(api, projectName) {
   return { name: main.label, kind: main.kind, id: main.id };
 }
 
+/** A configuration or an extension for the metadata tools. Its requests and answers use paths without a prefix. */
+export async function metadataProject(api, projectName) {
+  const project = await findProject(api, projectName);
+  if (project.kind === "external")
+    throw Error("Метаданные внешних отчётов и обработок через MCP не меняются, доступны их модули и СКД.");
+  if (project.kind !== "extension") return scope(api, project);
+  const { projects } = await api("workspace");
+  const source = projects.find((p) => p.id === project.owner);
+  return {
+    ...scope(api, project),
+    extension: true,
+    source: source && scope(api, source),
+    missing: (address) =>
+      `В расширении "${projectName}" нет ${address}. Если это объект основной конфигурации, сначала добавьте его через borrow_metadata. Имена объектов расширения покажет get_metadata_objects.`,
+  };
+}
+
+const scope = (api, { prefix }) => ({
+  api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
+  local: (path) => path.slice(prefix.length),
+});
+
+/** Runs the command "Добавить в расширение" of the IDE. All its rules are in extension_borrow.py. */
+export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath }) {
+  if (!fqn === !modulePath) throw Error("Укажите fqn или modulePath.");
+  const target = await findProject(api, projectName);
+  if (target.kind !== "extension")
+    throw Error(`"${projectName}" - не расширение. Укажите в projectName расширение из list_projects.`);
+  const { projects, revision } = await api("workspace");
+  const owner = projects.find((p) => p.id === target.owner);
+  if (!owner)
+    throw Error(`Расширение "${projectName}" не связано с основной конфигурацией. Попросите пользователя связать их в IDE: "Настроить проект…".`);
+  const source = { ...scope(api, owner), missing: (address) => `В конфигурации "${owner.label}" нет ${address}.` };
+  let path = modulePath;
+  let item = { kind: "bsl" };
+  if (fqn) {
+    const found = await resolve(await source.api("metadata"), fqn, source);
+    path = found.path;
+    item = { kind: found.kind, name: found.node.name, ref: found.node.parent ? found.node.id : "" };
+  }
+  const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
+  return {
+    ...(fqn ? { fqn } : { modulePath, namePrefix: result.prefix }),
+    origin: "borrowed",
+    created: result.created,
+    message: result.created ? "Добавлено в расширение." : "Уже есть в расширении, ничего не изменено.",
+    files: result.paths.map(scope(api, target).local),
+  };
+}
+
 export async function listProjects(api) {
   const { projects, apps, defaults } = await api("workspace");
   const label = (id) => projects.find((p) => p.id === id)?.label;

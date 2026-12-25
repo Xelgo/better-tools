@@ -26,6 +26,8 @@ GATES = {
     "ChartOfCharacteristicTypes": {"CodeLength", "CodeAllowedLength"},
 }
 CONTAINERS = {"Catalog", "ChartOfCharacteristicTypes"}
+SEPARATELY = ("Отдельно можно добавить объект, его форму, реквизит, табличную часть, измерение, ресурс или значение "
+              "перечисления. Команда добавляется вместе с её модулем.")
 STALE = "Состав метаданных изменился. Обновите дерево и повторите заимствование."
 
 
@@ -455,8 +457,10 @@ def borrow(source, extension, rel, body):
     if len(parts) == 2 and (obj.tag not in KINDS or obj.tag == "Language"):
         raise ValueError("Этот вид объекта нельзя добавить в расширение")
     if len(parts) > 2 and obj.tag != "Form":
-        raise ValueError("Выберите форму объекта")
+        raise ValueError(SEPARATELY)
     ref = body.get("ref", "")
+    if ref and body["kind"] not in FIELDS:
+        raise ValueError(SEPARATELY)
     chain = field_chain(obj, ref) if ref else []
     chosen = chain[-1][0] if chain else obj
     if (chosen.tag, object_name(chosen)) != (body["kind"], body["name"]):
