@@ -496,6 +496,7 @@ section,
 }
 footer {
   height: 25px;
+  white-space: nowrap;
   background: var(--sidebg);
   border-top: 1px solid var(--line);
   padding: 0 16px;

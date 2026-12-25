@@ -241,7 +241,7 @@ class Toolbar(Browser):
             for name in commands:
                 self.pale(page, name, "Модуль не загружен")
             page.unroute("**/api/document?*")
-            open_module(page, MANAGER)
+            page.evaluate("path => openReference(path)", MANAGER)
             for name in commands:
                 expect(self.tool(page, name)).to_be_enabled()
 
@@ -647,11 +647,12 @@ class Toolbar(Browser):
                 "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
             write(folder, COMMON.replace("/Ext/Module.bsl", ".xml"), descriptor("CommonModule", "ОбщегоНазначения"))
             write(folder, COMMON, "// " + name)
-            return page.evaluate("""async ([path, label]) => {
-                const result = await projects.post({op: "project", path, kind: "extension", label, owner: "main"});
+            page.evaluate("""async ([path, label]) => {
+                await projects.post({op: "project", path, kind: "extension", label, owner: "main"});
                 $("wsRefresh").click();
-                return result.projects.find(project => project.label === label).id;
             }""", [str(folder), name])
+            return page.wait_for_function("name => projects.nodes.find(node => node.project.label === name)?.workspaceId",
+                                          arg=name).json_value()
 
         def chosen(id):
             expect(page.locator("#perspective button[value=git]")).to_have_attribute("aria-pressed", "true")
@@ -667,7 +668,6 @@ class Toolbar(Browser):
             subprocess.run(["git", "init", "-q", str(folder)], check=True)
         with self.session() as page:
             second, third = project("Второй"), project("Третий")
-            page.wait_for_function("() => projects.nodes.length === 3")
             page.route("**/api/git", answer)
             page.evaluate("buttonBar.replace({development: ['gitStash', 'gitCompare']})")
             open_module(page, COMMON)
