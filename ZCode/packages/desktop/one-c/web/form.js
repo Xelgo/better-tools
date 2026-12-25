@@ -119,6 +119,17 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     return words(key || x.name);
   }
   const visible = (x) => x.Visible !== "false";
+  // A title without a location of its own follows ChildItemsTitleLocation of the nearest group that sets it.
+  function inheritTitles(parent, outer) {
+    const own = parent.ChildItemsTitleLocation || "Auto";
+    const place = own === "Auto" ? outer : own === "LeftIfPossible" ? "Left" : own;
+    for (const x of parent.children) {
+      if (x.kind === "Table") continue;
+      if (place && x.kind.endsWith("Field") && (x.TitleLocation || "Auto") === "Auto") x.TitleLocation = place;
+      inheritTitles(x, place);
+    }
+  }
+  inheritTitles(root, "");
   function compose(list, inMenu = false, inline = false) {
     return list
       .filter(visible)
@@ -427,19 +438,28 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   }
   const pendingPages = [];
   function fitPages() {
+    const overlay = pane.querySelector(".groupOverlay,details[open]");
+    if (!overlay) pane.style.minWidth = "";
     formSizing.fitCommands(pane, captions.Help, !!root.previewAttributes);
     formSizing.fitRows(pane);
+    formSizing.fitTables(pane);
     formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
     const sizes = pendingPages.splice(0).map(({ el, body, sheets }) =>
-      ({ el, body, sheets, height: body.offsetHeight }));
-    for (const { el, body, sheets, height } of sizes) {
+      ({ el, body, sheets, width: el.offsetWidth, height: body.offsetHeight }));
+    for (const { el, body, sheets, width, height } of sizes) {
+      // The frame has the size of the largest page, not of the open one.
+      if (el.classList.contains("wideContent")) el.classList.add("widePages");
+      else if (width) el.style.minWidth = "min(" + width + "px,100%)";
       el.classList.remove("measuringPages");
       for (const sheet of sheets) {
         sheet.style.minHeight = height + "px";
         if (sheet !== body) sheet.remove();
       }
     }
+    // Fields of a fixed width do not shrink: the sheet grows with them and the preview scrolls.
+    const excess = overlay ? 0 : pane.scrollWidth - pane.clientWidth;
+    if (excess > 0) pane.style.minWidth = pane.offsetWidth + excess + parseFloat(getComputedStyle(pane).paddingRight) + "px";
   }
   function pages(x, kids) {
     if (!kids.length) return;
@@ -496,7 +516,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     return el;
   }
 
-  const { table, inputField, calendar, renderFormattedTitle } = window.formPreviewFields({
+  const { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle } = window.formPreviewFields({
     root, main, attributes, documentForm, catalogForm, controls,
     make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
     textWidth: text => Math.ceil(measure.measureText(text).width),
@@ -510,13 +530,20 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       const content = group({
         Group: x.Group, ChildItemsWidth: x.ChildItemsWidth,
         HorizontalSpacing: x.HorizontalSpacing, VerticalSpacing: x.VerticalSpacing,
-        HorizontalAlign: x.HorizontalAlign, VerticalAlign: x.VerticalAlign,
+        HorizontalAlign: x.HorizontalAlign, VerticalAlign: x.VerticalAlign, ChildrenAlign: x.ChildrenAlign,
       }, x.children.filter(visible));
       if (content) container.append(content);
     } else {
       formSizing.spacing(container, x);
+      alignChildren(container, x);
       container.append(...compose(x.children));
     }
+  }
+  function alignChildren(el, x) {
+    const align = x.ChildrenAlign || "Auto";
+    if (align === "None") el.classList.add("looseTitles");
+    if (align.startsWith("ItemsRight")) el.classList.add("fieldsRight");
+    if (align.endsWith("TitlesRight")) el.classList.add("titlesRight");
   }
   function group(x, kids) {
     if (x.Behavior === "PopUp") return popupGroup(x, kids);
@@ -528,6 +555,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (!items.length && !x.BackColor) return;
     const content = make(horizontal ? "horizontal" : "vertical");
     formSizing.spacing(content, x);
+    alignChildren(content, x);
+    if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
     // 非联合组保留自己的选择和拖放节点，布局尺寸由父网格统一分配。
     if (x.United === "false" && !heading && !collapsible && x.Representation !== "StrongSeparation")
       content.classList.add("sharedGrid");
@@ -535,14 +564,13 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
     if (horizontal) {
       if (x.Group === "HorizontalIfPossible" || !x.Group) content.classList.add("canWrap");
       if (x.ChildItemsWidth === "Equal") content.classList.add("equalColumns");
-      formSizing.sizeColumns(x, items);
       const weights = { LeftWide: 1.5, LeftWidest: 2, LeftNarrow: 0.67, LeftNarrowest: 0.5 };
       if (Object.hasOwn(weights, x.ChildItemsWidth) && items.length > 1) {
         content.classList.add("weightedColumns");
         items[0].style.flexGrow = weights[x.ChildItemsWidth];
       }
       if (x.HorizontalAlign === "Right") content.classList.add("alignEnd");
-      if (x.HorizontalStretch === "true") content.classList.add("stretchRow");
+      if (x.HorizontalAlign === "Center") content.classList.add("alignCenter");
       // 静态文字与按钮先按内容排版，避免旁边的弹性间隔把它们压成多行。
       if (x.HorizontalStretch !== "true" && items.every((i) =>
         i.matches(".picture,.caption,.cmd") && !i.classList.contains("growAcross")))
@@ -562,6 +590,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
         result.expandSection = (open) => {
           state.sections[x.ref] = open;
           content.hidden = !open;
+          if (open && content.isConnected) fitPages();
           toggle.setAttribute("aria-expanded", String(open));
         };
         toggle.onclick = () => result.expandSection(content.hidden);
@@ -631,8 +660,10 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       el = make("caption");
       paintCaption(el, x);
       if (kind === "LabelField") {
-        if (x.TitleLocation !== "None") el.textContent = label.replace(/:$/, "") + ":";
-        else {
+        if (x.TitleLocation !== "None") {
+          el.textContent = label.replace(/:$/, "") + ":";
+          if (["Auto", "Left"].includes(x.TitleLocation || "Auto")) el.classList.add("valueTitle");
+        } else {
           el.classList.add("valueOnly");
           // 设计时绑定值为空。定长字符串按字符数占位，引用和可变文本使用剩余宽度。
           const field = attributes.get(x.data);
@@ -659,26 +690,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
       if (Number(x.Width)) el.style.width = Number(x.Width) * 10 + "px";
       if (x.NonselectedPictureText) el.classList.add("photo");
     } else if (kind === "CheckBoxField") {
-      el = make(
-        "check" + (x.CheckBoxType === "Switcher" ? " switcher" : ""),
-        x.TitleLocation === "None" ? "" : label,
-      );
+      el = checkBox(x, label);
       paintCaption(el, x);
-      if (x.TitleLocation === "Left" || x.TitleLocation === "Auto")
-        el.classList.add(x.TitleLocation === "Left" ? "leftCheck" : "autoCheck");
     } else if (kind === "RadioButtonField") {
-      el = make("options");
+      el = radioButtons(x, label);
       paintColors(el, x);
-      const choices = x.choices?.filter(Boolean);
-      if (x.TitleLocation !== "None" && choices?.length) {
-        const caption = make("caption", label + ":");
-        paintTitle(caption, x);
-        el.append(caption);
-      }
-      for (const choice of choices?.length ? choices : [label]) el.append(make("radio", choice));
-      if (Number(x.ColumnsCount) > 1)
-        el.style.gridTemplateColumns = "repeat(" + Number(x.ColumnsCount) + ",auto)";
-      if (x.RadioButtonType === "Tumbler") el.classList.add("tumbler");
     } else if (kind === "SearchStringAddition") {
       el = make("input search-placeholder", "Поиск");
     } else if (kind === "ViewStatusAddition") {
@@ -729,19 +745,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = []) {
   alignFields(pane);
   if (Number(root.Height)>0) pane.style.minHeight=Number(root.Height)*26+"px";
   if (Number(root.Width) > 0)
-    pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * 10 + 22) + "px");
-  else if (documentForm && pane.querySelector(":scope > .horizontal .boundedField") &&
-      !pane.querySelector(".field:not(.boundedField,.fixed-size,.stacked),.pages,.spreadsheet,.calendar"))
-    pane.classList.add("boundedForm");
-  else if (pane.querySelector(":scope > .horizontal:not(.canWrap,.equalColumns) > .stacked"))
-    pane.classList.add("fitFields");
-  else if (
-    !pane.querySelector(".grid,.spreadsheet,.pages,.calendar,.collapsible,.equalColumns") &&
-    pane.querySelectorAll(".field").length <= 10
-  )
-    pane.style.setProperty("--design-width", "668px");
-  else if (pane.querySelector(".horizontal > .commandbar + .stretchRow"))
-    pane.style.setProperty("--design-width", "1080px");
+    pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * 10 + 35) + "px");
   if (pane.children.length === 1) pane.append(make("caption", "В форме нет видимых элементов."));
   pane.revealControl = (ref, fromOutline) => {
     // A lazy page can itself contain tabs. Activate its ancestors outside-in.

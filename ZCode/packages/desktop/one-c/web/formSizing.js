@@ -7,7 +7,7 @@ window.formSizing = (() => {
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
     tableFrame: 5, formRow: 31, formOffset: -3,
     columnPadding: 17, typedPadding: 39, checkPadding: 16,
-    buttonPadding: 29, buttonPicture: 16,
+    buttonPadding: 29, buttonPicture: 16, fieldPadding: 11, fieldLimit: 411, shortString: 5, titleLimit: 300, leastField: 40, titleGap: 5, tip: 16, tintPadding: 5, strongPadding: 10,
   };
   const positive = (value) => (Number.isFinite(+value) && +value > 0 ? +value : 0);
   function constrain(value, min, max) {
@@ -89,88 +89,93 @@ window.formSizing = (() => {
     }
     measure.font = font;
   }
-  function captionWidth(label, measure) {
+  function captionWidth(text, count, measure) {
     // 按显式换行分段。TitleHeight 允许自动换行时，查找能容纳完整单词的最小列宽。
-    const lines = label.textContent.split(/\r\n?|\n/);
-    const count = Number(label.dataset.lines);
+    const lines = text.split(/\r\n?|\n/);
     const width = text => Math.ceil(measure.measureText(text).width);
-    let end = Math.max(...lines.map(width));
-    if (!(count > lines.length)) return end;
     const parts = lines.map(line => line.split(/ +/));
-    let start = Math.max(...parts.flat().map(width));
-    while (start < end) {
-      const mid = Math.floor((start + end) / 2);
-      let rows = lines.length;
+    function wrap(limit) {
+      let rows = lines.length, widest = 0;
       for (const [first, ...words] of parts) {
         let line = first;
         for (const word of words) {
           const next = line + " " + word;
-          if (width(next) <= mid) line = next;
+          if (width(next) <= limit) line = next;
           else {
+            widest = Math.max(widest, width(line));
             rows++;
             line = word;
           }
         }
+        widest = Math.max(widest, width(line));
       }
-      if (rows <= count) end = mid;
+      return { rows, widest };
+    }
+    let end = Math.max(...lines.map(width));
+    // A longer title is wrapped, its longest line sets the column.
+    if (end > taxi.titleLimit) end = Math.min(taxi.titleLimit, wrap(taxi.titleLimit).widest);
+    if (!(count > lines.length)) return end;
+    let start = Math.max(...parts.flat().map(width));
+    while (start < end) {
+      const mid = Math.floor((start + end) / 2);
+      if (wrap(mid).rows <= count) end = mid;
       else start = mid + 1;
     }
     return start;
   }
   function alignFields(container, measure) {
     equalButtons(container, measure);
-    // 同一列中的字段共享标签宽度，横排中的后续字段使用自己的标签宽度。
-    const groups = new Map();
-    for (const field of container.querySelectorAll(
-      ".field:not(.stacked,.trailingLabel),.options,.leftCheck,.throughAlign>.autoCheck",
-    )) {
-      const check = field.classList.contains("check");
-      const label = check ? field : field.querySelector(":scope > .fieldLabel,:scope > .radio");
-      if (!label) continue;
-      let row = field.parentElement;
-      const radio = field.classList.contains("options");
-      if (row.classList.contains("horizontal")) {
-        if (field !== row.firstElementChild || row.matches(".independentLabels,.alignGroupRight")) continue;
-        row = row.parentElement;
+    // One pass down the groups. A group without a visible title continues the column of titles of its parent,
+    // later elements of a row, pages, collapsible and titled groups start their own columns.
+    const columns = [];
+    function start(owner) {
+      const column = { owner, title: 0, option: 0, shifted: [] };
+      columns.push(column);
+      return column;
+    }
+    function align(el, column, left) {
+      if (el.classList.contains("options")) {
+        // Options without a title of their own.
+        el.firstElementChild.classList.add("aligned");
+        column.option = Math.max(column.option, captionWidth(el.firstElementChild.textContent, 1, measure) + 24);
+        return;
       }
-      if (!row.matches(".vertical,.sheet,.paper")) continue;
-      while (!row.classList.contains("independentLabels")) {
-        const parent = row.parentElement?.matches(".plainGroup:not(.independentLabels,.collapsible)")
-          ? row.parentElement.parentElement : row.parentElement;
-        if (!parent?.classList.contains("vertical")) break;
-        row = parent;
-      }
-      // 首列与同一页下方的字段共享起点。独立分组和后续列保留自己的标签宽度。
-      const columns = row.parentElement;
-      if (columns?.matches(".horizontal:not(.independentLabels)") &&
-          columns.firstElementChild === row && !row.classList.contains("independentLabels") &&
-          columns.parentElement?.matches(".sheet,.vertical,.paper"))
-        row = columns.parentElement;
-      const key = radio ? "--option-width" : "--label";
-      if (!groups.has(row)) groups.set(row, {});
-      const widths = groups.get(row);
-      widths[key] = Math.max(
-        widths[key] || 0,
-        captionWidth(label, measure) + (radio ? 24 : 1),
-      );
-      label.classList.add("aligned");
-      // 输入框达到宽度上限后，外层字段也必须停止伸展，否则后面的控件会被空白挤开。
-      if (field.parentElement.classList.contains("horizontal") && !radio && !check) {
-        const max = field.querySelector(":scope>.input")?.style.maxWidth;
-        const help = field.classList.contains("withTip") ? " + var(--tip-space)" : "";
-        if (max) field.style.maxWidth = "calc(var(--label) + var(--label-gap) + " + max + help + ")";
+      const field = el.matches(".field:not(.stacked,.trailingLabel)");
+      const label = field ? el.querySelector(":scope > .fieldLabel") : el.matches(".leftTitle,.valueTitle") && el;
+      if (!label) return;
+      column.title = Math.max(column.title, captionWidth(label.textContent, Number(label.dataset.lines), measure) + 1 + left);
+      if (field) label.classList.add("aligned");
+    }
+    function visit(box, column, left) {
+      const row = box.classList.contains("horizontal");
+      const apart = box.matches(".looseTitles,.alignGroupRight");
+      for (const [i, el] of [...box.children].entries()) {
+        const own = row && i > 0;
+        if (el.matches(".vertical,.horizontal,.framed")) {
+          const joins = !own && !el.matches(".independentLabels,.collapsible") &&
+            el.matches(".throughAlign,:not(.framed)");
+          const padding = (el.classList.contains("tinted") ? taxi.tintPadding : 0) +
+            (el.classList.contains("strongGroup") ? taxi.strongPadding : 0);
+          const next = joins ? column : start(el);
+          // The padding of a group is taken from its titles, the fields stay on the common line.
+          if (joins && padding) next.shifted.push({ el, left: left + padding });
+          visit(el.matches(".framed") ? el.lastElementChild : el, next, joins ? left + padding : 0);
+        } else if (own || apart) align(el, start(el), 0);
+        else align(el, column, left);
+        // 输入框达到宽度上限后，外层字段也必须停止伸展，否则后面的控件会被空白挤开。
+        if (row && el.matches(".sizedField:not(.boundedField):has(>.aligned)")) {
+          const max = el.querySelector(":scope>.input")?.style.maxWidth;
+          const help = el.classList.contains("withTip") ? " + var(--tip-space)" : "";
+          if (max) el.style.maxWidth = "calc(var(--label) + var(--label-gap) + " + max + help + ")";
+        }
       }
     }
-    for (const [row, widths] of groups)
-      for (const [key, width] of Object.entries(widths))
-        row.style.setProperty(key, Math.min(280, width) + "px");
-    // 贯穿对齐的列以标签和字段上限确定宽度，未设上限时继续平分可用空间。
-    for (const column of container.querySelectorAll(".horizontal>.vertical.throughAlign")) {
-      const inputs = [...column.querySelectorAll(":scope>.field>.input")];
-      if (inputs.length && inputs.every((input) => input.style.maxWidth)) {
-        const limits = inputs.map(input => input.style.maxWidth);
-        column.style.maxWidth = "calc(var(--label) + max(" + limits.join(",") + ") + 6px)";
-      }
+    visit(container, start(container), 0);
+    for (const { owner, title, option, shifted } of columns) {
+      if (option) owner.style.setProperty("--option-width", option + "px");
+      if (!title) continue;
+      owner.style.setProperty("--label", title + "px");
+      for (const { el, left } of shifted) el.style.setProperty("--label", title - left + "px");
     }
   }
   // 测量输入区和标题所占的实际空间。固定字段、复选框和按钮不会参与压缩。
@@ -182,7 +187,8 @@ window.formSizing = (() => {
     const editor = input.getBoundingClientRect().width;
     const label = width - editor;
     const buttons = [...input.querySelectorAll(":scope > .chooser")].reduce((sum, el) => sum + el.offsetWidth, 0);
-    const limit = style.maxWidth.endsWith("px") ? parseFloat(style.maxWidth) : Infinity;
+    const limit = item.classList.contains("boundedField") ? editor
+      : style.maxWidth.endsWith("px") ? parseFloat(style.maxWidth) : Infinity;
     const minimum = Math.max(parseFloat(style.minWidth) || 0, buttons + 1);
     const min = Math.min(width, label + minimum);
     return { width, min, max: label + Math.max(minimum, limit), weight: editor };
@@ -209,16 +215,17 @@ window.formSizing = (() => {
     return sizes;
   }
   function fitRows(pane) {
+    markWide(pane);
+    fitColumns(pane);
     const groups = [];
     const containers = new Map();
     const levels = [];
-    for (const row of pane.querySelectorAll(".horizontal:not(.equalColumns,.weightedColumns,.alignGroupRight)")) {
+    for (const row of pane.querySelectorAll(".horizontal:not(.equalColumns,.weightedColumns,.alignGroupRight,.columnRow)")) {
       const items = [...row.children];
       const adaptive = row.classList.contains("canWrap");
       if (items.length < 2 || (!adaptive && !items.some(el => el.matches(".sizedField")))) continue;
       const fields = items.every(el => el.matches(".field:not(.stacked),.check"));
       if (!fields && !adaptive) continue;
-      row.classList.remove("stackGroup", "allocatedRow");
       if (fields) {
         groups.push({ row, items, adaptive });
         continue;
@@ -303,59 +310,120 @@ window.formSizing = (() => {
       }
     }
   }
-  function sizeColumns(group, columns) {
-    // 零基准会把不同上限的列强制等分。仅在各列都有宽度约束时，按输入区上限分配剩余空间。
-    if (group.Group !== "Horizontal" || columns.length < 2 ||
-        (group.ChildItemsWidth && group.ChildItemsWidth !== "Auto")) return;
-    if (!columns.every((column) => column.matches(".vertical"))) return;
-    const flexible = columns.filter((column) => {
-      if (column.style.width || column.style.flex) return false;
-      // 同列字符串长度不一时，短字段的自动上限由绑定类型确定，最长字段仍参与伸缩。
-      const strings = column.querySelectorAll(":scope > .field > .input[data-auto-length]");
-      if (strings.length > 1 && strings.length === column.children.length) {
-        const longest = Math.max(...Array.from(strings, input => Number(input.dataset.autoLength)));
-        for (const input of strings)
-          if (Number(input.dataset.autoLength) < longest)
-            input.style.maxWidth = input.style.getPropertyValue("--natural-width");
+  // Tables and unlimited fields take all the room, and so do the groups around them.
+  function markWide(pane) {
+    for (const el of pane.querySelectorAll(".wideContent")) el.classList.remove("wideContent");
+    for (const wide of pane.querySelectorAll(".grid,.spreadsheet,.wideField,.growAcross,.stretchRow,.fieldsRight,.widePages")) {
+      for (let el = wide; el !== pane && !el.matches(".wideContent,.groupOverlay"); el = el.parentElement) {
+        if (el !== wide && el.style.width) break;
+        el.classList.add("wideContent");
       }
-      if (column.children.length && [...column.children].every((child) => child.matches(".field.fixed-size"))) {
-        column.style.flex = "0 1 max-content";
-        return false;
-      }
-      return true;
-    });
-    if (flexible.length < 2) return;
-    const limits = [];
-    const bounded = [];
-    for (const column of flexible) {
-      const inputs = column.querySelectorAll(
-        ":scope > .field:not(.fixed-size) > .input, :scope > .horizontal > .field:not(.fixed-size):first-child > .input",
-      );
-      const widths = Array.from(inputs, input => {
-        const width = input.style.maxWidth || input.style.getPropertyValue("--natural-width");
-        return width && input.parentElement.classList.contains("withTip")
-          ? "calc(" + width + " + var(--tip-space))" : width;
-      });
-      if (!widths.length || widths.includes("")) return;
-      // 标签对齐在插入父组后完成，保留 CSS 变量以便共享最终标签宽度。
-      const label = column.querySelector(":scope > .field:not(.stacked) > .fieldLabel") ? "var(--label) + " : "";
-      limits.push("calc(" + label + "max(" + widths.join(",") + "))");
-      bounded.push([...inputs].every(input => input.parentElement.classList.contains("boundedField")));
     }
-    flexible.forEach((column, i) => {
-      column.style.flexBasis = limits[i];
-      // 有明确上限的列先保留标签、间隔和输入区，较长的自动字符串列只分配剩余空间。
-      if (bounded[i] && bounded.includes(false)) {
-        column.style.flexGrow = "0";
-        column.style.minWidth = "min(calc(" + limits[i] + " + 6px), " + (100 / columns.length) + "%)";
+  }
+  const boxes = ".vertical,.horizontal,.framed,.pages,.sheet,.commandbar";
+  // The width of an element as a function of the common width of the fields in all columns of a row.
+  function measureNode(el) {
+    if (el.classList.contains("wideContent")) return { wide: true };
+    if (el.matches(boxes) && !el.style.width && !el.lastElementChild?.hidden) return measureGroup(el);
+    const box = el.getBoundingClientRect();
+    const body = el.classList.contains("field") && el.querySelector(":scope>.input,:scope>.options");
+    if (!body) return { rest: box.width, field: 0 };
+    // Elements are stretched to their column, so the parts are added up.
+    const inner = body.getBoundingClientRect();
+    const after = el.matches(".trailingLabel:not(.stacked)") ? el.firstElementChild.offsetWidth + taxi.titleGap : 0;
+    const rest = inner.left - box.left + after + (el.classList.contains("withTip") ? taxi.tip : 0);
+    return el.classList.contains("boundedField") ? { rest, field: inner.width } : { rest: rest + inner.width, field: 0 };
+  }
+  // Borders, paddings and the gaps between the elements of a row.
+  function frameWidth(el, count) {
+    const style = getComputedStyle(el);
+    const sides = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth];
+    return sides.reduce((sum, side) => sum + parseFloat(side), (count - 1) * (parseFloat(style.columnGap) || 0));
+  }
+  function measureGroup(el) {
+    const parts = [...el.children].filter(child => !child.matches(".legend,.pagebar"));
+    const row = el.matches(".horizontal:not(.stackGroup),.commandbar");
+    let rest = frameWidth(el, row ? parts.length : 1);
+    if (el.classList.contains("sideTabs")) rest += el.querySelector(":scope>.pagebar").offsetWidth;
+    return { rest, row, equal: el.classList.contains("equalColumns"), parts: parts.map(measureNode) };
+  }
+  function widthAt(node, level) {
+    if (node.wide) return level;
+    if (!node.parts) return node.rest + Math.min(node.field, level);
+    const sizes = node.parts.map(part => widthAt(part, level));
+    const widest = Math.max(0, ...sizes);
+    if (!node.row) return node.rest + widest;
+    return node.rest + (node.equal ? widest * sizes.length : sizes.reduce((sum, size) => sum + size, 0));
+  }
+  function fitColumns(pane) {
+    // Every column is as wide as its content. When a row has not enough room, its fields get one common width.
+    const rows = new Map();
+    for (const row of pane.querySelectorAll(".horizontal")) {
+      row.style.removeProperty("--level");
+      row.classList.remove("columnRow", "stackGroup", "allocatedRow");
+      const items = [...row.children];
+      if (items.length < 2 || row.matches(".equalColumns,.weightedColumns.wideContent")) continue;
+      if (items.some(el => el.matches(".growAcross"))) continue;
+      if (!items.some(el => el.matches(".vertical,.horizontal,.framed,.pages,.grid,.spreadsheet")) &&
+          (row.matches(".canWrap") || items.some(el => el.matches(".sizedField")))) continue;
+      const outer = rows.get(row.parentElement.closest(".columnRow"));
+      row.classList.add("columnRow");
+      rows.set(row, { row, items, depth: outer ? outer.depth + 1 : 0 });
+    }
+    const depths = [];
+    for (const item of rows.values()) (depths[item.depth] ??= []).push(item);
+    // The outer rows first: a narrower column changes the room of the rows inside it.
+    for (const level of depths) {
+      const tight = level.filter(({ row, items }) => {
+        const wide = items.filter(el => el.classList.contains("wideContent"));
+        if (wide.length) return wide.some(el => el.offsetWidth < taxi.fieldLimit);
+        const width = items.reduce((sum, el) => sum + el.getBoundingClientRect().width, frameWidth(row, items.length));
+        return width > row.getBoundingClientRect().width + 0.5;
+      });
+      for (const item of tight) {
+        const room = item.row.getBoundingClientRect().width;
+        const node = measureGroup(item.row);
+        if (!room) continue;
+        let low = taxi.leastField, high = Math.max(low, room);
+        while (high - low > 0.1) {
+          const middle = (low + high) / 2;
+          if (widthAt(node, middle) <= room) low = middle;
+          else high = middle;
+        }
+        item.level = low.toFixed(2) + "px";
       }
-    });
+      for (const { row, level: width } of tight) if (width) row.style.setProperty("--level", width);
+    }
+  }
+  function fitTables(pane) {
+    // Without a column of its natural width a browser stretches all columns. Give the room to the stretching ones.
+    const tables = [];
+    for (const table of pane.querySelectorAll(".cells>table:has(th[data-stretch])")) {
+      const cells = [...table.querySelectorAll("thead th:not([scope=colgroup])")];
+      const wide = cells.filter(cell => "stretch" in cell.dataset);
+      if (wide.length < cells.length && cells.every(cell => cell.dataset.size)) tables.push({ cells, wide, width: table.offsetWidth });
+    }
+    const total = cells => cells.reduce((sum, cell) => sum + Number(cell.dataset.size), 0);
+    for (const { cells, wide, width } of tables) {
+      const ratio = 1 + Math.max(0, width - total(cells)) / total(wide);
+      for (const cell of wide) cell.style.width = cell.dataset.size * ratio + "px";
+    }
   }
   function fitCommands(pane, helpCaption, borrowed = false) {
     // 按实际按钮宽度把末尾用户命令移入“更多”，保留原节点和树选择映射。
     for (const line of pane.querySelectorAll(".autoFormBar")) {
       const menu = line.querySelector(":scope > .moreCommands > .preview-options");
       if (!menu || !line.clientWidth) continue;
+      // The preview became wider: put the commands back before measuring again.
+      if (menu.moved && line.clientWidth > menu.room) {
+        for (const { el, parent, next } of menu.moved.reverse()) {
+          parent.insertBefore(el, next);
+          if (el.classList.contains("autoHelp")) el.textContent = "?";
+        }
+        line.classList.remove("tightCommands");
+      }
+      if (!menu.moved || line.clientWidth > menu.room) menu.moved = [];
+      menu.room = line.clientWidth;
       const priority = el => el.dataset.importance === "Main" ? 1 : el.dataset.importance === "Supplementary" ? -1 : 0;
       const gap = parent => parseFloat(getComputedStyle(parent).columnGap) || 0;
       const extent = el => el.getBoundingClientRect().width + gap(el.parentElement) +
@@ -381,12 +449,15 @@ window.formSizing = (() => {
         overflow.add(el);
       }
       const hint = line.querySelector(":scope > .autoHelp");
+      const hidden = actions.filter(el => overflow.has(el));
+      for (const el of hidden) menu.moved.push({ el, parent: el.parentElement, next: el.nextSibling });
       if (excess > 0 && hint) {
+        menu.moved.push({ el: hint, parent: line, next: hint.nextSibling });
         hint.textContent = helpCaption;
         menu.append(hint);
       }
-      if (overflow.size) menu.prepend(...actions.filter(el => overflow.has(el)));
+      if (hidden.length) menu.prepend(...hidden);
     }
   }
-  return { taxi, constrain, apply, spacing, alignFields, fitRows, alignRows, sizeColumns, fitCommands };
+  return { taxi, constrain, apply, spacing, alignFields, fitRows, alignRows, fitTables, fitCommands };
 })();

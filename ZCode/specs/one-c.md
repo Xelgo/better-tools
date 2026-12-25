@@ -1571,6 +1571,8 @@ Resolve group backgrounds from literal colors and referenced Color entries in th
 
 For picture archives prefer the 100% PNG, then use the manifest to locate the equivalent density variant. Read bounded entries directly without extraction. Keep command metadata local to the active dump and refresh changed descriptors.
 
+The preview follows the width of its panel, a form with its own Width keeps it. Fields without a width take up to 411 px, strings of up to 5 characters, dates and numbers take the width of their type. Titles to the left form one column with their nested groups; a group with a visible title starts its own column unless ThroughAlign is Use. The columns of a horizontal group are as wide as their content. When there is not enough room, all their stretching fields get one common width, then the preview scrolls. The numbers and their measurements are in tests/ide/taxi.json, test_form_looks.py compares the preview with them.
+
 Use generated controls in tests/check_form_preview.py to verify independent group backgrounds, compact commands and a spreadsheet viewport, aligned options, collapsible sections, pages and grouped columns, headerless tables with hidden tabs, and calendars. Preserve access to overflow on narrow workspaces. No object names or generated identifiers may select a layout rule.
 
 ## Compare and merge Designer metadata

@@ -1093,9 +1093,8 @@ class Dump:
                 'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar',
                 'SearchControlLocation','HeightControlVariant','HeightInTableRows','MaxRowsCount','HeaderHeight',
                 'ChoiceButtonRepresentation','CreateButton','ChangeRowSet','ChangeRowOrder','ChoiceMode',
-                'RowPictureDataPath','RepresentationInContextMenu') if x.find(k) is not None}
-            if 'TitleLocation' in fields:
-                fields['explicitTitleLocation'] = True
+                'RowPictureDataPath','RepresentationInContextMenu','Footer',
+                'ChildrenAlign','ChildItemsTitleLocation') if x.find(k) is not None}
             if localized(x, 'ExtendedTooltip/Title').strip():
                 fields['hasExtendedTooltip'] = True
             if x.findtext('UserVisible/Common') == 'false':
@@ -1133,7 +1132,7 @@ class Dump:
                 if image:
                     fields["picture"] = "Items." + n
                     pictures[fields["picture"]] = image
-            for key in ('InputHint','NonselectedPictureText','EditFormat','Format','ToolTip'):
+            for key in ('InputHint','NonselectedPictureText','EditFormat','Format','ToolTip','FooterText'):
                 if x.find(key) is not None:
                     fields[key]=localized(x,key)
             if x.find('CommandSet') is not None:

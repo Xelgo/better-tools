@@ -193,9 +193,8 @@ function paintForm(t, focus = false) {
       }
       for (const p of node.props) {
         if (layout.previewAttributes && p.implicit && !(p.id in t.changes)) continue;
-        if (p.key === "TitleLocation" && p.id in t.changes) x.explicitTitleLocation = true;
         if (!["bool", "number", "choice"].includes(p.kind) &&
-            !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip"].includes(p.key)) continue;
+            !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) continue;
         x[p.key] = valueOfProp(t, p);
       }
     }
