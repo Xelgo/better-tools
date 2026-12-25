@@ -413,7 +413,8 @@ class Look(starter.Window):
         self.page.set_viewport_size(dict(width=510, height=390))
         self.list(AREAS)
         self.manager()
-        for name in ("#done", "#versions .foot"):
+        self.reply(0, python=dict(state="installed", status="3.14.2", note="/usr/bin/python3"))
+        for name in ("#done", "#versions .foot", "#directory", "#installPath", "#online"):
             expect(self.page.locator(name)).to_be_in_viewport(ratio=.98)
 
 

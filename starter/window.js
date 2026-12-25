@@ -18,7 +18,7 @@ const errorText = foot.querySelector(".error");
 const filter = $("#filter");
 let analyzer;
 const analyzerStates = {
-  installed: "Установлен", missing: "Не установлен", damaged: "Файл не прошёл проверку",
+  installed: "Установлен", missing: "Не установлен", damaged: "Файл повреждён",
   disabled: "Отключён", override: "Задан отдельный файл", unsupported: "Нет готовой сборки",
   error: "Не удалось проверить", running: "Идёт установка",
 };
@@ -207,7 +207,10 @@ updates.onclose = () => {
   manager.querySelector(".dialogTitle").append(theme.parentElement);
   manager.append(foot);
   errorText.textContent = $("#progress").textContent = "";
-  if (manager.open) $("#" + updates.dataset.source).focus();
+  if (manager.open) {
+    displayAnalyzer();
+    $("#" + updates.dataset.source).focus();
+  }
 };
 
 function displayPython({ state = "", status = "Проверяем…", note = "", install } = {}) {
@@ -236,7 +239,7 @@ function displayAnalyzer(retry = false) {
   const action = { missing: "analyzerInstall", damaged: "analyzerInstall", error: "analyzer", running: "analyzer" }[state];
   const title = { error: "Повторить", damaged: "Повторить", running: "Проверить" }[state] || "Скачать";
   row.append(...packageRow("BSL Analyzer", status, action, retry ? "Повторить" : title).childNodes);
-  note.textContent = message || "";
+  note.textContent = state === "running" ? "" : message || "";
   if (action) row.querySelector("button").onclick = () => manage(action, { path });
 }
 

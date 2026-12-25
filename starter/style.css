@@ -287,7 +287,11 @@ dialog[aria-busy=true] { cursor: progress; }
 #theme { margin-left: 6px; }
 #options, #catalog { overflow: auto; margin-inline: -6px; padding: 2px 6px; }
 #options .versionHeading { margin: 0; min-height: 48px; }
-#options > label { display: block; margin-top: 8px; }
+#options .picker { flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+#options .picker label { width: 100%; }
+#options #installPath { margin: 0; flex: 1; }
+#analyzer strong { white-space: nowrap; }
+#latest .package { gap: 12px; }
 #summary { white-space: pre-line; font-size: 13px; line-height: 1.6; }
 .versionHeading > :first-child, .package strong { margin-right: auto; }
 #source:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
@@ -360,6 +364,11 @@ progress:not([value]) {
 }
 @media (max-height: 450px) {
   #options .versionHeading, .package { min-height: 38px; padding-block: 4px; }
+  #options .versionHeading { padding-block: 2px; }
+  #options .picker { margin-top: 4px; }
+  #options #python { min-height: 32px; }
+  #options .picker label { width: auto; font-size: 13px; }
+  #pythonNote { margin-bottom: 2px; }
   .dialogTitle { margin-bottom: 5px; }
   #updates .error { max-height: 16vh; }
 }
