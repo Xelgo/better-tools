@@ -59,14 +59,8 @@ def reserved_names(kind, candidate):
             yield from reserved_names("FormItemAddition", candidate + suffix)
 
 
-def template(root, spec, available):
-    if not isinstance(spec, dict) or not all(isinstance(v, str) for v in spec.values()):
-        raise ValueError("Проверьте параметры элемента формы")
-    working = controls(root)
-    parent = find(working, spec["parent"]) if spec.get("parent") else root
-    path = spec.get("dataPath", "").strip()
+def check_placement(working, parent, available, path, kind):
     info = available.get(path) if path else None
-    kind = spec.get("kind") or (info or {}).get("kind")
     if path and not info:
         raise ValueError("Путь к данным не найден. Проверьте имя и сохраните новые реквизиты объекта.")
     if info:
@@ -86,6 +80,22 @@ def template(root, spec, available):
     placement = "InputField" if info and kind in ("CheckBoxField", "LabelField") else kind
     if placement not in KINDS.get(parent.tag, ()):
         raise ValueError("Элемент этого вида нельзя разместить в выбранном контейнере")
+
+
+def template(root, spec, available):
+    if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k != "dataPaths"):
+        raise ValueError("Проверьте параметры элемента формы")
+    working = controls(root)
+    parent = find(working, spec["parent"]) if spec.get("parent") else root
+    paths = spec.get("dataPaths")
+    if "dataPaths" in spec:
+        if (not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths)
+                or spec.keys() - {"dataPaths", "parent", "before"}):
+            raise ValueError("Проверьте пути к данным")
+    path = spec.get("dataPath", "").strip()
+    kind = spec.get("kind") or available.get(path, {}).get("kind")
+    if not paths:
+        check_placement(working, parent, available, path, kind)
     source = spec.get("source", "")
     addition = spec.get("additionType") or "SearchStringRepresentation"
     if kind == "FormItemAddition":
@@ -165,6 +175,28 @@ def template(root, spec, available):
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
         parts.append(f"</{tag}>")
         return "".join(parts), candidate
+
+    if paths:
+        # One set of names and IDs for the entire insertion, including generated columns.
+        fragments, names, skipped = [], [], []
+        tables = set()
+        for key in dict.fromkeys(paths):
+            field = available.get(key, {})
+            if field.get("table") in tables:
+                continue
+            try:
+                check_placement(working, parent, available, key, field.get("kind"))
+                fragment, name = build(field["kind"], key)
+            except ValueError as error:
+                skipped.append(f"{key} — {error}")
+                continue
+            fragments.append(fragment)
+            names.append(name)
+            if field["kind"] == "Table":
+                tables.add(key)
+        if not names:
+            raise ValueError("Не удалось добавить поля. " + " · ".join(skipped))
+        return parent, "".join(fragments), dict(names=names, skipped=skipped)
 
     content, name = build(kind, path, spec.get("name", ""), spec.get("title", ""))
     return parent, content, name

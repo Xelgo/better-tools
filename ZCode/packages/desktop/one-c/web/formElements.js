@@ -36,6 +36,8 @@ window.formElementsDraft = (() => {
       changes: { ...t.changes },
       orders: t.orders,
       removed: t.removed,
+      formMember: t.formMember,
+      fieldSelection: t.fieldSelection,
       multi: t.multi,
       anchor: t.anchor,
       openFields: new Set(t.openFields),
@@ -43,7 +45,8 @@ window.formElementsDraft = (() => {
     };
   }
   function restore(t, state) {
-    t.formMember = null;
+    t.formMember = state.formMember;
+    t.fieldSelection = state.fieldSelection;
     t.orders = state.orders;
     t.removed = state.removed;
     t.multi = state.multi;
@@ -81,6 +84,7 @@ window.formElementsDraft = (() => {
     const controls = new Map(doc.nodes.filter(n => n.orderGroup).map(n => [n.name, n]));
     let selected;
     if (move) selected = move.names.map(name => controls.get(name));
+    else if (operation.element?.dataPaths) selected = doc.addedElement.names.map(name => controls.get(name));
     else if (attribute || attributeType || renameAttribute || removeAttribute) {
       const table = (attribute || attributeType || renameAttribute)?.table;
       const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
@@ -127,6 +131,7 @@ window.formElementsDraft = (() => {
     mark(t);
     paintDocument(t, true);
     if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
+    else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
     else if (attributeType) {
@@ -184,6 +189,15 @@ window.formElementsDraft = (() => {
 
   function open(t, selected) {
     if (active !== t || button.hidden || button.disabled || t.saving || t.previewing) return;
+    const batch = selectedPaths(t);
+    if (batch) {
+      const choices = paths(t);
+      const table = choices.get(batch.dataPaths[0])?.table;
+      const target = table && batch.dataPaths.every(path => choices.get(path)?.table === table) &&
+        t.doc.nodes.find(n => n.kind === "Table" &&
+        !t.removed.includes(n.id) && formProp(t, n, "DataPath") === table);
+      return drop(t, batch, target, false, !!target);
+    }
     const current = t.byId.get(t.ref);
     const kinds = t.doc.formElementKinds;
     if (!kinds || t.formMember || current?.kind === "Attribute" || current?.kind === "Column")
@@ -369,9 +383,32 @@ window.formElementsDraft = (() => {
     input.focus();
   }
 
-  function drop(t, dataPath, target, after, inside) {
+  function selectedPaths(t) {
+    if (!t.fieldSelection) return;
+    const rows = [...$("formData").querySelectorAll(".dataRow.picked")];
+    if (rows.length === 1 && t.fieldSelection.ids.has(t.formMember?.id || t.ref)) return;
+    const dataPaths = [], skipped = [];
+    for (const { dataset } of rows) {
+      if (dataset.formPath) dataPaths.push(dataset.formPath);
+      else skipped.push(dataset.unavailable);
+    }
+    return { dataPaths, skipped };
+  }
+  async function drop(t, batch, target, after, inside) {
     const position = placement(t, target, after, inside);
-    change(t, { element: { dataPath, ...position } }).catch((err) => status(err.message, true));
+    const { dataPaths, skipped } = batch;
+    if (!dataPaths.length && !skipped.length) return status("Выберите реквизиты формы.", true);
+    try {
+      if (dataPaths.length) {
+        const element = dataPaths.length > 1 || skipped.length ? { dataPaths } : { dataPath: dataPaths[0] };
+        await change(t, { element: { ...element, ...position } });
+        if (element.dataPaths) skipped.push(...t.doc.addedElement.skipped);
+      }
+    } catch (err) {
+      if (!skipped.length) return status(err.message, true);
+      skipped.push(err.message);
+    }
+    if (skipped.length) status("Не добавлены поля · " + skipped.join(" · "), true);
   }
   function move(t, refs, source, target, after, inside) {
     const names = [source.name, ...[...refs].filter(id => id !== source.id).map(id => t.byId.get(id).name)];
@@ -397,7 +434,7 @@ window.formElementsDraft = (() => {
     $("context").hidden = true;
     open(active);
   });
-  return { open, restore, drop, move, paths, changeAttribute, renameAttribute,
+  return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

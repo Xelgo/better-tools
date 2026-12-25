@@ -1,4 +1,20 @@
 window.formSelection = (() => {
+  function extend(ids, ref, anchor, visible, event) {
+    const additive = event.ctrlKey || event.metaKey;
+    if (event.shiftKey) {
+      const a = visible.indexOf(anchor), b = visible.indexOf(ref);
+      if (!additive) ids.clear();
+      if (a >= 0 && b >= 0)
+        for (const id of visible.slice(Math.min(a, b), Math.max(a, b) + 1)) ids.add(id);
+      else ids.add(ref);
+    } else if (additive && ids.has(ref)) ids.delete(ref);
+    else {
+      if (!additive) ids.clear();
+      ids.add(ref);
+    }
+    return ids;
+  }
+
   function pick(t, ref, event) {
     const additive = event?.ctrlKey || event?.metaKey;
     const range = event?.shiftKey;
@@ -9,21 +25,10 @@ window.formSelection = (() => {
       return ref;
     }
     const ids = new Set(t.multi || [t.ref]);
-    if (range) {
-      const visible = Array.from(
-        $("outline").querySelectorAll("[data-ref]"),
-        (b) => b.dataset.ref,
-      ).filter((id) => t.byId.get(id)?.orderGroup);
-      const a = visible.indexOf(t.anchor || t.ref),
-        b = visible.indexOf(ref);
-      if (!additive) ids.clear();
-      if (a >= 0 && b >= 0)
-        for (const id of visible.slice(Math.min(a, b), Math.max(a, b) + 1)) ids.add(id);
-      else ids.add(ref);
-    } else if (ids.has(ref) && ids.size > 1) {
-      ids.delete(ref);
-      ref = [...ids].at(-1);
-    } else ids.add(ref);
+    const visible = range ? Array.from($("outline").querySelectorAll("[data-ref]"),
+      (b) => b.dataset.ref).filter((id) => t.byId.get(id)?.orderGroup) : [];
+    extend(ids, ref, t.anchor || t.ref, visible, event);
+    if (ids.size && !ids.has(ref)) ref = [...ids].at(-1);
     t.multi = ids.size > 1 ? ids : null;
     if (!range) t.anchor = ref;
     return ref;
@@ -92,5 +97,5 @@ window.formSelection = (() => {
     const restored = new Set([...t.multi].map((id) => byKey.get(key(t.byId.get(id)))));
     return restored.has(undefined) || restored.size !== t.multi.size ? null : restored;
   }
-  return { pick, props, initField, apply, history, restore };
+  return { pick, extend, props, initField, apply, history, restore };
 })();
