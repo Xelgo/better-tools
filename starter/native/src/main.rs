@@ -114,6 +114,10 @@ fn pick_folder(win: &Window, title: &str) -> Option<PathBuf> {
         Some("Выбрать"),
         Some("Отмена"),
     );
+    // Otherwise the list of recent files comes first, usually an empty one.
+    if let Some(home) = dirs::home_dir() {
+        dialog.set_current_folder(home);
+    }
     match dialog.run() {
         gtk::ResponseType::Accept => dialog.filename(),
         _ => None,
