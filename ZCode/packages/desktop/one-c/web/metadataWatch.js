@@ -22,12 +22,51 @@ window.refreshProjectTitle = (project, doc) => {
   paint();
 };
 
+/** Show the text that another program has written. The cursor and the scroll position stay at their code. */
+window.reloadText = (t, text) => {
+  const { model } = t;
+  const from = model.getLinesContent(), to = text.split(/\r\n|\r|\n/);
+  // Only the line endings or the BOM have changed: the undo history is still valid.
+  if (from.length === to.length && from.every((line, i) => line === to[i])) return;
+  const shown = active === t && editor.getModel() === model;
+  const view = shown ? editor.saveViewState() : t.view;
+  let start = 0, end = 0;
+  const size = Math.min(from.length, to.length);
+  while (start < size && from[start] === to[start]) start++;
+  while (end < size - start && from.at(-1 - end) === to.at(-1 - end)) end++;
+  const move = p => {
+    if (p && p.lineNumber > from.length - end) p.lineNumber += to.length - from.length;
+  };
+  for (const cursor of view?.cursorState || []) {
+    move(cursor.selectionStart);
+    move(cursor.position);
+  }
+  move(view?.viewState?.firstPosition);
+  model.setValue(text);
+  if (shown) editor.restoreViewState(view);
+};
+
+window.reloadModule = (t, doc) => {
+  t.revision = doc.revision;
+  t.support = doc.support;
+  t.moduleEvents = doc.moduleEvents;
+  window.reloadText(t, doc.text);
+  t.saved = t.model.getAlternativeVersionId();
+  mark(t);
+  if (active === t) {
+    updateEditorAccess(t);
+    updateMethods(t);
+  }
+};
+
 window.watchMetadata = () => {
   let running = false,
     requested = false;
   let token = "", revision = 0;
   const button = $("reload");
   const editing = (t) => t.dirty || t.saving || t.previewing || t.loading;
+  /** The tabs that are not in the tree and are neither forms nor cards. */
+  const watched = (t) => t.ready && (t.model || visualFiles.includes(t.mode));
   function targets() {
     const result = new Map();
     function collect(n) {
@@ -43,6 +82,9 @@ window.watchMetadata = () => {
       if (t.mode === "form" && t.ready) result.set(t.path, t);
       if (t.mode === "object" && t.ready) result.set(t.path, t.n);
     }
+    // Without a native watcher the stamps show the changes of the other documents too.
+    for (const t of tabs)
+      if (watched(t) && /\.(bsl|xml)$/i.test(t.path) && !result.has(t.path)) result.set(t.path, t);
     return result;
   }
 
@@ -86,7 +128,7 @@ window.watchMetadata = () => {
       const source = tabs.find((t) => t.mode === "xml" && t.path === n.path && t.ready);
       if (source) {
         const text = await api("text", n.path);
-        if (tabs.includes(source) && source.model.getValue() !== text) source.model.setValue(text);
+        if (tabs.includes(source)) window.reloadText(source, text);
       }
       return;
     }
@@ -130,8 +172,7 @@ window.watchMetadata = () => {
       if (!card?.structure) refreshChildren({ n }, data.children);
       n.stamp = data.stamp;
     }
-    if (raw && tabs.includes(raw) && raw.model && raw.model.getValue() !== text)
-      raw.model.setValue(text);
+    if (raw && tabs.includes(raw) && raw.model) window.reloadText(raw, text);
     if (!card || !tabs.includes(card)) return;
     if (!doc || editing(card)) {
       // 保留草稿及原始修订号，撤销本地修改后再更新卡片。树和模块补全已使用新字段。
@@ -149,6 +190,14 @@ window.watchMetadata = () => {
       window.renderObjectEditor(card, active.n);
   }
 
+  /** A deleted or broken file is not read for ever: its next change is a new event. */
+  function failed(t) {
+    t.attempts = (t.attempts || 0) + 1;
+    if (t.attempts < 5) return;
+    t.attempts = 0;
+    t.pendingMetadata = false;
+  }
+
   async function updateText(t) {
     t.pendingMetadata = true;
     if (editing(t)) return;
@@ -158,23 +207,44 @@ window.watchMetadata = () => {
     const doc = await api(xml ? "text" : "document", t.path);
     if (!tabs.includes(t) || editing(t) || t.revision !== revision || projects.forPath(t.path) !== project) return;
     t.pendingMetadata = false;
-    if (xml) {
-      if (t.model.getValue() !== doc) t.model.setValue(doc);
-      return;
-    }
+    if (xml) window.reloadText(t, doc);
+    else if (doc.revision !== revision) window.reloadModule(t, doc);
+  }
+
+  /** Schemas, spreadsheets, rights and other documents with their own editors. */
+  async function updateVisual(t) {
+    t.pendingMetadata = true;
+    // A window over the document would write its answer into the new version.
+    const busy = () => editing(t) || (active === t && document.querySelector("dialog[open]"));
+    if (busy()) return;
+    const project = projects.forPath(t.path);
+    const revision = t.revision;
+    const doc = await api("document", t.path);
+    if (!tabs.includes(t) || busy() || t.revision !== revision || projects.forPath(t.path) !== project) return;
+    t.pendingMetadata = false;
     if (doc.revision === revision) return;
-    const view = active === t && editor.getModel() === t.model ? editor.saveViewState() : null;
-    t.revision = doc.revision;
-    t.support = doc.support;
-    t.moduleEvents = doc.moduleEvents;
-    t.model.setValue(doc.text);
-    t.saved = t.model.getAlternativeVersionId();
-    mark(t);
-    if (view) {
-      editor.restoreViewState(view);
-      updateEditorAccess(t);
-      updateMethods(t);
+    if (t.mode === "dcs") {
+      dcsEditor.prepare(t, doc);
+      t.history = [];
+      t.redo = [];
+      dcsEditor.refreshSupport(t);
+    } else {
+      const visual = dataEditors[t.mode] || sheetEditor;
+      if (active === t) visual.remember?.(t);
+      visual.prepare(t, doc);
+      if (active === t) visual.render(t);
     }
+    mark(t);
+  }
+
+  /** The draft stays. Its owner learns about the other version before the save is refused. */
+  async function warnDraft(t) {
+    const { revision } = t;
+    const doc = await api("document", t.path).catch(() => null);
+    if (!doc || !t.dirty || t.saving || t.revision !== revision) return;
+    t.outside = doc.revision !== revision &&
+      "Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.";
+    mark(t);
   }
 
   async function refresh(manual) {
@@ -194,6 +264,9 @@ window.watchMetadata = () => {
       return;
     }
     await window.thumbnails.refresh(changes, manual);
+    // The answer to a request in progress may be older than the change.
+    for (const t of tabs)
+      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}))) t.pendingMetadata = true;
     const loaded = targets();
     const contextChanges = new Set(changes.roots);
     const affected = new Set();
@@ -235,6 +308,11 @@ window.watchMetadata = () => {
         const n = loaded.get(path);
         const project = projects.forPath(path);
         if (!project) continue;
+        if (watched(n)) {
+          if (stamps && stamps[path] !== n.stamp) changed.add(path);
+          if (stamps) n.stamp = stamps[path];
+          continue;
+        }
         const form = n.mode === "form";
         const base = form && project.project.kind === "extension" &&
           projects.nodes.find(p => p.workspaceId === project.project.owner);
@@ -258,22 +336,33 @@ window.watchMetadata = () => {
               project.offline = true;
               contextChanges.add(project.workspaceId);
             }
+            if (form) failed(n);
             if (manual || n === active || active?.n === n) status(error.message, true);
           }
         }
       }
     }
-    const editors = tabs.filter(t => t.ready && t.model);
-    for (const t of editors) {
+    for (const t of tabs.filter(watched)) {
       if (!tabs.includes(t)) continue;
       const project = projects.forPath(t.path);
-      if (!project || !(manual || reset(project) || changed.has(t.path) || t.pendingMetadata)) continue;
-      if (t.mode === "xml" && loaded.has(t.path)) continue;
+      // The model of a package and the predefined items also depend on the description of the object.
+      const described = visualFiles.includes(t.mode) && changed.has(t.n.parent?.path);
+      if (!project || !(manual || reset(project) || changed.has(t.path) || described || t.pendingMetadata)) continue;
+      const other = loaded.get(t.path);
+      if (t.mode === "xml" && other && other !== t && !editing(other)) continue;
       try {
-        await updateText(t);
+        await (t.model ? updateText(t) : updateVisual(t));
       } catch (error) {
+        failed(t);
         if (active === t) status(error.message, true);
       }
+    }
+    for (const t of [...tabs]) {
+      const project = projects.forPath(t.path);
+      if (t.dirty && !t.saving && project && (reset(project) || changed.has(t.path))) await warnDraft(t);
+      if (t.dirty || t.pendingMetadata) continue;
+      t.outside = false;
+      t.attempts = 0;
     }
     await debugTools.sourcesChanged(path => {
       const project = projects.forPath(path);
@@ -288,6 +377,9 @@ window.watchMetadata = () => {
         window.bslDiagnostics?.recheckProject(id);
       }
     }
+    void window.bslDiagnostics?.filesChanged(changed);
+    // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.
+    if ($("metadataDialog").open) return;
     revision = changes.revision;
     token = changes.token;
   }

@@ -438,7 +438,7 @@ function mark(t) {
   if (active === t) {
     status(
       t.dirty
-        ? "Есть изменения · " + ideSettings.saveHint()
+        ? t.outside || "Есть изменения · " + ideSettings.saveHint()
         : t.mode === "xml"
           ? "Исходный XML · только чтение"
           : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || "Локальная выгрузка",

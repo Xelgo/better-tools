@@ -1,5 +1,6 @@
 """MCP reads and edits the modules of extensions and external objects, and shows whose module it is."""
 
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -65,6 +66,26 @@ class McpArea(unittest.TestCase):
 
     def text(self, root, path=COMMON):
         return (root / path).read_text("utf-8-sig")
+
+    @contextmanager
+    def page(self):
+        if not self.ws.sources:
+            self.ws.start_guard()
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1500, "height": 900})
+                page.set_default_timeout(20000)
+                page.goto(self.origin)
+                # With several projects no document opens by itself.
+                page.wait_for_selector("#tree .row")
+                yield page
+            finally:
+                browser.close()
+
+    def open_module(self, page, path):
+        page.evaluate("path => window.openReference(path)", path)
+        page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model", arg=path)
 
 
 class McpModules(McpArea):
@@ -252,30 +273,36 @@ class McpModules(McpArea):
         self.assertIn("проект конфигурации", self.ask("update_database", confirm=True)["error"])
 
     def test_draft_in_the_editor_is_kept(self):
-        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
-        if not self.ws.sources:
-            self.ws.start_guard()
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            try:
-                page = browser.new_page(viewport={"width": 1500, "height": 900})
-                page.set_default_timeout(20000)
-                page.goto(self.origin)
-                # With several projects no document opens by itself.
-                page.wait_for_selector("#tree .row")
-                page.evaluate("path => window.openReference(path)", path)
-                page.wait_for_function("path => active?.ready && active.path === path && editor.getModel() === active.model",
-                                       arg=path)
-                page.evaluate("editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: '// Черновик\\n'}])")
-                page.wait_for_function("active.dirty")
-                self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
-                page.click("#save")
-                expect(page.locator("#status")).to_contain_text("изменён", timeout=8000)
-                self.assertTrue(page.evaluate("active.dirty"))
-                self.assertIn("// Черновик", page.evaluate("active.model.getValue()"))
-                self.assertEqual(self.text(self.extension), method("Агент"))
-            finally:
-                browser.close()
+        with self.page() as page:
+            self.open_module(page, f"@{self.ws.state['projects'][-1]['id']}/{COMMON}")
+            page.evaluate("editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: '// Черновик\\n'}])")
+            page.wait_for_function("active.dirty")
+            self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
+            page.click("#save")
+            expect(page.locator("#status")).to_contain_text("изменён", timeout=8000)
+            self.assertTrue(page.evaluate("active.dirty"))
+            self.assertIn("// Черновик", page.evaluate("active.model.getValue()"))
+            self.assertEqual(self.text(self.extension), method("Агент"))
+
+    def follow(self):
+        """The open modules of an extension and of an external object show what the agent writes."""
+        extension = self.ws.state["projects"][-1]["id"]
+        self.external()
+        outer = self.ws.state["projects"][-1]["id"]
+        with self.page() as page:
+            for project, key, path in (("Дополнение", extension, COMMON), ("Обмен", outer, OUTER)):
+                self.open_module(page, f"@{key}/{path}")
+                for name in ("Первый", "Второй"):
+                    self.ask("write_module_source", project, modulePath=path, revision=self.revision(project, path),
+                             source=method(name))
+                    page.wait_for_function("text => active.model.getValue() === text", arg=method(name), timeout=5000)
+
+    def test_open_modules_follow_the_agent(self):
+        self.follow()
+
+    def test_open_modules_follow_the_agent_without_a_watcher(self):
+        with patch("source_guard.watcher_command", return_value=None):
+            self.follow()
 
 
 if __name__ == "__main__":

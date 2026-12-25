@@ -22,11 +22,7 @@ window.formBindings = (() => {
     const previous = m.revision;
     const doc = await api("document", m.path);
     if (m.dirty || m.saving || !tabs.includes(m) || m.revision !== previous) return;
-    m.revision = doc.revision;
-    m.model.setValue(doc.text);
-    m.saved = m.model.getAlternativeVersionId();
-    mark(m);
-    updateMethods(m);
+    window.reloadModule(m, doc);
   }
 
   function guard(t, allowDraft = false) {

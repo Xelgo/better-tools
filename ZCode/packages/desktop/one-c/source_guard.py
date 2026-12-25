@@ -30,7 +30,8 @@ def watcher_command(rust=True):
             return [str(SOURCE_WATCH)]
         # For sources without a build and a blocked program. Remove it two releases after the Rust program, see #116.
         return [sys.executable, "-I", "-S", "-X", "utf8", str(Path(__file__).with_name("windows_source_watch.py"))]
-    node = shutil.which("node")
+    # The packages have no separate Node.js: their program works as one.
+    node = os.environ.get("ONEC_NODE") or shutil.which("node")
     if node:
         return [node, str(Path(__file__).with_name("sourceGuard.mjs"))]
 
@@ -164,7 +165,8 @@ class SourceGuard:
         heard, proc = False, None
         try:
             with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, encoding="utf8", env=process_env(),
+                                  stderr=subprocess.DEVNULL, encoding="utf8",
+                                  env=process_env(dict(os.environ, ELECTRON_RUN_AS_NODE="1")),
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
                 self.process = proc
                 try:
