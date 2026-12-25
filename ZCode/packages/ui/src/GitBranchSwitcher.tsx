@@ -104,8 +104,7 @@ export function HostedGitBranchSwitcher(
 ) {
   const controller = useContext(BranchActionsContext);
   const modalOpen = Boolean(
-    controller &&
-    (controller.createDialogOpen || controller.switchAssistStep),
+    controller && (controller.createDialogOpen || controller.switchAssistStep),
   );
   const setOpen = controller?.setOpen;
   const onModalOpen = props.onModalOpen;
