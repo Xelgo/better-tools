@@ -257,7 +257,7 @@ dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #copyMcp { margin-top: 10px; }
 
 #versions { width: min(540px, 95vw); }
-#versions button { font-size: 13px; height: 30px; }
+#versions :is(button, select) { font-size: 13px; height: 30px; }
 #versions .picker button { height: 34px; }
 #versions[aria-busy=true] { cursor: progress; }
 .versionHeading > :first-child, .package strong { margin-right: auto; }
