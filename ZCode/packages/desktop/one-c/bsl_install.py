@@ -59,6 +59,9 @@ def verify(path, asset, *, executable=True):
         path.chmod(0o755)
 
 
+LAST_STEP = "Установка для всех рабочих областей"
+
+
 class BslActivity:
     """Process tab snapshots independent of the platform command queue."""
     def __init__(self, key, title, count, notify=None):
@@ -89,7 +92,7 @@ def copy_input(stream, path, size, log):
             if not part:
                 raise ValueError("Файл получен не полностью. Проверка SHA-256 не пройдена.")
             dst.write(part)
-            log.current["percent"] = dst.tell() * 100 // size
+            log.current.update(percent=dst.tell() * 100 // size, received=dst.tell(), size=size)
             log.publish(log.snapshot())
 
 
@@ -229,7 +232,7 @@ class AnalyzerInstall:
                     raise ValueError(f"Не удалось скачать BSL Analyzer с GitHub. {exc}") from exc
             log.step("Проверка SHA-256")
             verify(stage, asset)
-            log.step("Установка для всех рабочих областей")
+            log.step(LAST_STEP)
             checked(target).parent.mkdir(parents=True, exist_ok=True)
             try:
                 publish_new(stage, checked(target), validate_copy=lambda copy: verify(copy, asset))

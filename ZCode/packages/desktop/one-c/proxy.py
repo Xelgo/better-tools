@@ -46,7 +46,7 @@ def receive(args):
     if args[-1:] != ["--stdin"]:
         return {}
     args.pop()
-    data = json.loads(sys.stdin.buffer.read())
+    data = json.loads(sys.stdin.buffer.readline())
     session = data.pop("session", "")
     return data
 

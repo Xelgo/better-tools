@@ -210,17 +210,18 @@ class QueryCheck(Browser):
                         self.assertNotIn("\r", laid)
 
     def test_large_batch(self):
-        # The time grows with the length of the text: a thousand queries took many seconds when it grew faster.
+        # The time grows with the length of the text: up to 2 seconds on a busy machine.
+        # When it grew faster, each part took more than 10 seconds even on a free one.
         layout, check, found = self.model().evaluate("""async () => {
-            const text = Array(1000).fill('ВЫБРАТЬ К.Код КАК Код, К.Нету ИЗ Справочник.Книги КАК К ГДЕ К.Код = 1').join(';\\n');
+            const text = Array(2000).fill('ВЫБРАТЬ К.Код КАК Код, К.Нету ИЗ Справочник.Книги КАК К ГДЕ К.Код = 1').join(';\\n');
             const from = performance.now();
             queryCheck.layout(text);
             const middle = performance.now(), found = await find(text);
             return [middle - from, performance.now() - middle, found.length];
         }""")
-        self.assertEqual(found, 1000)
-        self.assertLess(layout, 2000)
-        self.assertLess(check, 2000)
+        self.assertEqual(found, 2000)
+        self.assertLess(layout, 5000)
+        self.assertLess(check, 5000)
 
     def test_correct_texts_have_no_findings(self):
         page = self.model()
@@ -289,6 +290,15 @@ class QueryCheck(Browser):
             text.press_sequentially(" И Т.Наим")
             expect(page.locator("#queryHints").get_by_role("option", name="НаименованиеПолное", exact=True)).to_be_visible()
             page.keyboard.press("Escape")
+            # The field scrolls to the caret after the letter. The list stays, and leaves together with the caret.
+            text.evaluate("e => e.scrollTop = 0")
+            page.wait_for_timeout(100)
+            text.press_sequentially("е")
+            page.wait_for_function("document.querySelector('#queryText').scrollTop > 0")
+            page.wait_for_timeout(300)
+            expect(page.locator("#queryHints")).to_be_visible()
+            text.evaluate("e => e.scrollTop = 0")
+            expect(page.locator("#queryHints")).to_have_count(0)
             text.fill("ВЫБРАТЬ (1")
             page.click("#queryFormat")
             expect(message).to_have_text(re.compile(r"^Текст не изменён\. Сначала исправьте ошибку\. Не закрыта скобка"))

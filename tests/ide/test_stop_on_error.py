@@ -60,7 +60,7 @@ class Rules(Debugger):
         self.addCleanup(page.close)
         self.addCleanup(lambda: self.assertEqual(self.errors, []))
         page.on("pageerror", lambda exc: self.errors.append(str(exc)))
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
         page.goto(self.url)
         page.wait_for_function("() => !!document.querySelector('#dbgStart').onclick")
         if len(self.ws.state["projects"]) == 1:

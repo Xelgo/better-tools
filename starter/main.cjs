@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } = require("electron");
 const childProcess = require("node:child_process");
 const execFile = require("node:util").promisify(childProcess.execFile);
 const fs = require("node:fs/promises");
@@ -379,6 +379,10 @@ async function start() {
   entries = await loadEntries();
   if (direct && !(await launch(direct))?.manage) return;
 
+  // The colours of the header in style.css.
+  const overlay = () => nativeTheme.shouldUseDarkColors
+    ? { color: "#20232a", symbolColor: "#d8dee6", height: 45 }
+    : { color: "#f6f8fa", symbolColor: "#273443", height: 45 };
   win = new BrowserWindow({
     width: 620,
     height: 600,
@@ -387,7 +391,8 @@ async function start() {
     title: "Рабочие области · better tools",
     icon: path.join(desktop, "one-c/web/brand/better-tools.ico"),
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: "#141820", symbolColor: "#fafbfc", height: 48 },
+    titleBarOverlay: overlay(),
+    backgroundColor: overlay().color,
     autoHideMenuBar: true,
     webPreferences: {
       sandbox: true,
@@ -397,6 +402,8 @@ async function start() {
     },
   });
   win.removeMenu();
+  // macOS draws its window buttons itself and has no such method.
+  nativeTheme.on("updated", () => win.setTitleBarOverlay?.(overlay()));
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   ipcMain.handle("workspace", async (event, action, data = {}) => {

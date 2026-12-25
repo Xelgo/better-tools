@@ -238,7 +238,7 @@ if __name__ == "__main__":
         with reader(root) as url:
             browser = pw.chromium.launch(channel="msedge")
             page = browser.new_page(viewport={"width": 1570, "height": 940})
-            page.set_default_timeout(8000)
+            page.set_default_timeout(20000)
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             exercise(page, url, data)

@@ -1,7 +1,10 @@
 //! The archive of a program and its unpacked folder. The same checks as in packages.py.
-use crate::apps::{at, executable, main, read, resources, MARKER};
+use crate::{
+    apps::{at, executable, main, read, resources, MARKER},
+    download::{check, Pace},
+};
 use anyhow::{anyhow, ensure, Context, Error, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -66,14 +69,28 @@ fn create_links(dest: &Path, links: &[(PathBuf, String)]) -> Result<()> {
 }
 
 /// Returns the names of files and links as they are in the archive.
-fn extract(archive: File, dest: &Path, max_size: u64) -> Result<Vec<String>> {
+fn extract(
+    archive: File,
+    dest: &Path,
+    max_size: u64,
+    report: &dyn Fn(Value),
+) -> Result<Vec<String>> {
     let mut package = ZipArchive::new(archive).map_err(|e| refused(e, dest))?;
     // The crate keeps only the last of the entries with one name.
     ensure!(!package.has_duplicate_names(), REFUSED);
     let mut files = vec![];
     let mut links = vec![];
     let mut total = 0u64;
+    let mut pace = Pace::new();
+    let show = |percent| {
+        report(json!({"progress":{"step":"Проверяем и распаковываем пакет…","percent":percent}}))
+    };
+    show(0);
     for index in 0..package.len() {
+        check()?;
+        if pace.due() {
+            show(index * 100 / package.len());
+        }
         let mut entry = package.by_index(index).map_err(|e| refused(e, dest))?;
         let name = entry.name().map_err(|e| refused(e, dest))?.into_owned();
         let path = name.trim_end_matches('/');
@@ -117,8 +134,14 @@ fn extract(archive: File, dest: &Path, max_size: u64) -> Result<Vec<String>> {
 }
 
 /// Unpacks the program of this version into an empty folder and adds the marker.
-pub fn unpack(archive: File, dest: &Path, kind: &str, version: &str) -> Result<()> {
-    let files = extract(archive, dest, MAX_SIZE)?;
+pub fn unpack(
+    archive: File,
+    dest: &Path,
+    kind: &str,
+    version: &str,
+    report: &dyn Fn(Value),
+) -> Result<()> {
+    let files = extract(archive, dest, MAX_SIZE, report)?;
     let (exe, app) = (executable(kind), resources(kind));
     let metadata = fs::read(dest.join(&app).join("package.json")).unwrap_or_default();
     let metadata = read(&metadata).unwrap_or_default();
@@ -213,7 +236,7 @@ mod tests {
         for (limit, good) in [(19, false), (20, true)] {
             let dest = folder.path().join(limit.to_string());
             fs::create_dir(&dest).unwrap();
-            let result = extract(File::open(&archive).unwrap(), &dest, limit);
+            let result = extract(File::open(&archive).unwrap(), &dest, limit, &|_| ());
             assert_eq!(result.is_ok(), good, "{limit}");
         }
     }
