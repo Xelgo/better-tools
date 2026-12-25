@@ -54,7 +54,10 @@ def check(root, pw):
         page.click("#dbgPoints .dbgClose")
         page.click("#perspective button[value=git]")
         expect(page.locator("#middle > section #gitDiff")).to_be_visible()
-        expect(page.locator("#work")).to_be_hidden()
+        # The comparison covers everything in the middle except the tabs.
+        shown = '''() => [...document.querySelector("#middle > section").children]
+            .filter(e => getComputedStyle(e).display !== "none").map(e => e.id)'''
+        assert page.evaluate(shown) == ["tabBar", "gitDiff"]
         expect(page.locator("#gitHint")).to_be_visible()
         page.click("#gitChanges .gitClose")
         page.click("#gitShowChanges")

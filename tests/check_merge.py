@@ -347,7 +347,12 @@ def exercise(base):
             expect(page.locator("#moduleMode")).to_have_value("manual")
             assert result() == target
             page.click("#moduleCancel")
-            page.locator(".mergeRow.leaf").filter(has_text="Версия").locator("input").check()
+            row = page.locator(".mergeRow.leaf").filter(has_text="Версия")
+            colour = "e => getComputedStyle(e).color"
+            accent = page.locator("#mergeSelected").evaluate(colour)
+            assert row.locator(":scope > span").last.evaluate(colour) != accent
+            row.locator("input").check()
+            assert row.locator(":scope > span").last.evaluate(colour) == accent
             page.click("#mergeApply")
             page.click("dialog.question .yes")
             page.wait_for_selector("#mergeDialog", state="hidden")

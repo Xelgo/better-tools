@@ -384,6 +384,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       const box = el.querySelector("input");
       box.disabled = !ids.length;
       box.checked = count > 0 && count === ids.length;
+      el.classList.toggle("accepted", box.checked);
       box.indeterminate = count > 0 && count < ids.length;
       box.setAttribute("aria-label", "Принять · " + name);
       if (row?.linked)
