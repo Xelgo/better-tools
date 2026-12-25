@@ -65,6 +65,18 @@ class Recording(test_mcp_debug.Debugger):
         self.wait(lambda: self.session1c.version, version + 1)
         self.assertEqual(history()["items"], [])
 
+    def test_disconnect_without_reports(self):
+        self.debug()
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(self.url)
+        wait_for_ide(page)
+        expect(page.locator("#dbgMeasure")).to_be_enabled()
+        command(page, "dbgMeasure")
+        expect(page.locator("#dbgMeasureNotice")).to_have_text("Идёт замер")
+        command(page, "dbgDisconnect")
+        expect(page.locator("#dbgMeasureNotice")).to_contain_text("Замер не сохранён")
+
     def test_outside_workspace_and_disconnect(self):
         area = self.folder.resolve() / "area"
         runtime = storage.runtime(area)
@@ -253,6 +265,46 @@ class Measurements(Browser):
             page.click("#dbgSwap")
             expect(page.locator('#dbgResults [data-line="20"] td:nth-child(4)')).to_have_text("5")
             expect(page.locator('#dbgResults [data-line="35"] td:nth-child(6)')).to_have_text("нет")
+
+    def test_repeated_statements_keep_their_order(self):
+        save(self.root, 1, [row(5, 5, 1), row(8, 3, 1), row(50, 9, 1)])
+        # Two lines are added above. The last statement has not been run.
+        save(self.root, 2, [row(10, 30, 1), row(7, 50, 1)])
+        with self.session() as page:
+            entries = self.panel(page, 2)
+            entries.last.click(modifiers=["Control"])
+            entries.first.click(modifiers=["Control"])
+            page.click("#dbgCompare")
+            page.click('[data-sort="line"]')
+            expect(page.locator("#dbgResults tbody td:nth-child(6)")).to_have_text(["+900.00", "+900.00", "нет"])
+
+    def test_lines_without_source(self):
+        for number, lines in ((1, (5, 7)), (2, (7, 9))):
+            save(self.root, number, [row(line, 1, 1, "", path="") for line in lines])
+        with self.session() as page:
+            entries = self.panel(page, 2)
+            entries.first.click(modifiers=["Control"])
+            entries.last.click(modifiers=["Control"])
+            page.click("#dbgCompare")
+            page.click('[data-sort="line"]')
+            expect(page.locator("#dbgResults tbody td:nth-child(6)")).to_have_text(["нет", "0.00", "новая"])
+
+    def test_double_click(self):
+        save(self.root, 1, [row(3, 1, 1)])
+        with self.session() as page:
+            self.panel(page, 1).click()
+            line = page.locator("#dbgResults [data-line]")
+            expect(line).to_have_count(1)
+            heading = page.locator('[data-sort="line"]')
+            heading.hover()
+            # The second click of the double one on the list.
+            page.mouse.down(click_count=2)
+            page.mouse.up(click_count=2)
+            expect(page.locator("#dbgResults th[aria-sort]")).to_contain_text("Время")
+            heading.click()
+            expect(page.locator("#dbgResults th[aria-sort]")).to_contain_text("Строка")
+            line.click()
+            page.wait_for_function("active?.ready && editor.getPosition()?.lineNumber === 3")
 
     def test_large(self):
         save(self.root, 1, [row(i, i, i / 1000, f"Строка {i}") for i in range(1, 20001)])

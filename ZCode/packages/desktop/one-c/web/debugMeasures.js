@@ -4,7 +4,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
   const collator = new Intl.Collator("ru", { sensitivity: "base" });
   const selected = new Set();
   let items = [], anchor, cursor, ticket = 0, revision = 0, live, scroll = 0;
-  let data = [], visible = [], pair, column, descending, limit;
+  let data = [], visible = [], pair, column, descending, limit, opened;
   const chosen = () => items.filter((item) => selected.has(item.id));
   const rows = () => body.querySelectorAll("[data-measure]");
   const control = (e) => e.ctrlKey || e.metaKey;
@@ -102,39 +102,46 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     e.stopPropagation();
   }
 
-  function nearest(group, line) {
-    let lo = 0, hi = group.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (group[mid].line < line) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo && (lo === group.length || line - group[lo - 1].line <= group[lo].line - line) ? lo - 1 : lo;
-  }
-
-  // Match exact lines first, then the smallest shifts. Each old line can be used only once.
+  // Lines with the same number go first. The others keep their order, and the sum of their shifts is the smallest.
   function match(before, after) {
-    const groups = new Map();
-    const key = (r) => JSON.stringify([r.name, r.kind, r.code]);
+    const groups = new Map(), pairs = [];
+    // Without the source only the number tells the lines apart.
+    const key = (r) => JSON.stringify([r.name, r.kind, r.code || r.line]);
     for (const row of before) {
       const id = key(row);
-      if (!groups.has(id)) groups.set(id, []);
-      groups.get(id).push(row);
+      if (!groups.has(id)) groups.set(id, [new Map(), []]);
+      groups.get(id)[0].set(row.line, row);
     }
-    for (const group of groups.values()) group.sort((a, b) => a.line - b.line);
-    const pairs = after.map((row) => [null, row]);
-    const candidates = [];
-    for (const entry of pairs) {
-      const row = entry[1], group = groups.get(key(row));
-      if (!group) continue;
-      const distance = Math.abs(group[nearest(group, row.line)].line - row.line);
-      candidates.push({ entry, group, distance });
+    for (const row of after) {
+      const group = groups.get(key(row)), same = group?.[0].get(row.line);
+      if (same) group[0].delete(row.line);
+      if (same || !group) pairs.push([same, row]);
+      else group[1].push(row);
     }
-    candidates.sort((a, b) => a.distance - b.distance);
-    for (const { entry, group } of candidates) {
-      if (group.length) entry[0] = group.splice(nearest(group, entry[1].line), 1)[0];
+    for (const [old, added] of groups.values()) {
+      const sides = [[...old.values()], added];
+      for (const side of sides) side.sort((a, b) => a.line - b.line);
+      const less = sides[0].length > sides[1].length ? 1 : 0, few = sides[less], many = sides[1 - less];
+      // costs[skip]: the smallest sum so far with at most this number of lines left without a pair.
+      const width = many.length - few.length + 1, costs = new Float64Array(width);
+      const taken = new Uint8Array(few.length * width), found = new Map();
+      few.forEach((row, i) => {
+        let best = Infinity;
+        for (let skip = 0; skip < width; skip++) {
+          const cost = costs[skip] + Math.abs(many[i + skip].line - row.line);
+          if (cost < best) {
+            best = cost;
+            taken[i * width + skip] = 1;
+          }
+          costs[skip] = best;
+        }
+      });
+      for (let i = few.length - 1, skip = width - 1; i >= 0; i--) {
+        while (!taken[i * width + skip]) skip--;
+        found.set(many[i + skip], few[i]);
+      }
+      for (const row of many) pairs.push(less ? [row, found.get(row)] : [found.get(row), row]);
     }
-    for (const group of groups.values()) for (const row of group) pairs.push([row, null]);
     return pairs;
   }
 
@@ -282,6 +289,9 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function click(e) {
     const row = e.target.closest("[data-measure]");
+    // The second click of a double one gets into the table that the first has opened.
+    if (e.detail < 2) opened = !!row;
+    else if (opened && !row) return;
     if (row) {
       choose(row.dataset.measure, e);
       if (!e.shiftKey && !control(e)) open().catch(fail);
@@ -351,7 +361,10 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
       }
     }
     if (!state.session && previous.session) {
-      if (!$("dbgHistory").hidden) refresh().catch(fail);
+      refresh().then(() => {
+        if (previous.recording && !items.some((item) => item.id === previous.measureId))
+          $("dbgMeasureNotice").textContent = "Отладка закончилась до завершения замера. Замер не сохранён.";
+      }).catch(fail);
       return;
     }
     if (state.recording || !state.rows) return;

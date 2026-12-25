@@ -62,7 +62,8 @@ def save(runtime, uid, application, date, duration, rows, *, update=False):
             with path.open("rb") as stream:
                 name = header(stream)["name"]
         else:
-            name = datetime.fromtimestamp(date).strftime("Замер %H:%M:%S")
+            # strftime on Windows takes only the letters of the system language.
+            name = f"Замер {datetime.fromtimestamp(date):%H:%M:%S}"
         info = dict(name=name, application=application, date=date, duration=duration, count=len(rows))
         write(path, info, payload)
         if not update:
