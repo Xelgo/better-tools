@@ -147,6 +147,15 @@ def digest(raw):
     return sha256(raw).digest() if raw is not None else None
 
 
+def line_endings(fragment, target):
+    """A transferred fragment takes the prevailing line ending of the project file. A parser of XML
+    reads CRLF as LF, so values that span several lines keep their meaning."""
+    fragment = fragment.replace(b"\r\n", b"\n")
+    if target.count(b"\r\n") * 2 > target.count(b"\n"):
+        fragment = fragment.replace(b"\n", b"\r\n")
+    return fragment
+
+
 def normalized(el):
     return (
         el.tag,
@@ -816,9 +825,8 @@ class Comparison:
             elif (project, rel) in results:
                 original = b if a is None else a
                 text = results[project, rel].replace("\r\n", "\n").replace("\r", "\n")
-                if b"\r\n" in original:
-                    text = text.replace("\n", "\r\n")
-                updated = text.encode("utf-8-sig" if original.startswith(BOM_UTF8) else "utf-8")
+                updated = line_endings(
+                    text.encode("utf-8-sig" if original.startswith(BOM_UTF8) else "utf-8"), original)
                 if len(updated) > 8 * 1024 * 1024:
                     raise ValueError("Результат объединения модуля больше 8 МБ")
             elif any(c.position == DESCRIPTION for c in changes):
@@ -829,10 +837,11 @@ class Comparison:
                 if refs:
                     contents = merge_references(a, b, pos, old, {rel for _, rel in refs})
                 elif any(c.position == pos for c in changes):
-                    contents = b[start:end]
+                    contents = line_endings(b[start:end], a)
                 else:
                     contents = a[slice(*old)]
-                updated = b[:start] + contents + b[end:]
+                # Everything around the composition is the transferred description.
+                updated = line_endings(b[:start], a) + contents + line_endings(b[end:], a)
                 identities[project] = xml(b)[0].get("uuid").lower()
             elif first.position:
                 wanted = {c.position for c in changes if isinstance(c.position, str)}
@@ -843,7 +852,7 @@ class Comparison:
                 updated = a
                 for pos in sorted(wanted, key=left.get, reverse=True):
                     start, end = left[pos]
-                    value = b[slice(*right[pos])]
+                    value = line_endings(b[slice(*right[pos])], a)
                     if refs and pos == refs[0][0]:
                         value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs})
                     updated = updated[:start] + value + updated[end:]
@@ -896,7 +905,7 @@ def merge_references(a, b, pos, span, chosen):
     parts.update(chunks(a, old))
     element = a[slice(*span)]
     opening = element[: element.index(b">") + 1].replace(b"/>", b">")
-    newline = b"\r\n" if b"\r\n" in a else b"\n"
+    newline = line_endings(b"\n", a)
     return (
         opening
         + b"".join(newline + b"\t\t\t" + parts[item] for item in result)
