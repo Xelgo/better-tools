@@ -33,7 +33,7 @@ window.createTabBar = function createTabBar(closeOwners) {
   let timer, writing, selection, stamp = 0;
   let drag = null;
   let lastFocus;
-  function persist(target = current()) {
+  function persist(target = current() || selection) {
     selection = target;
     clearTimeout(timer);
     timer = setTimeout(() => flush(), 120);
@@ -91,7 +91,10 @@ window.createTabBar = function createTabBar(closeOwners) {
     target ??= documents()[0];
     if (!target) return false;
     draw();
-    if (!active) await activate(target.lastView || target, true, true);
+    if (!active) {
+      selection = target;
+      await activate(target.lastView || target, true, true);
+    }
     return true;
   }
   async function resolve({ path, module, mode }, stale) {

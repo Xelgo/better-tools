@@ -476,7 +476,7 @@ async function loadTab(t) {
       t.saved = t.model.getAlternativeVersionId();
       if (t.mode === "bsl") {
         bslContext.attach(t);
-        debugTools.attach(t);
+        debugTools.attach(t, data.missing);
       }
       t.model.onDidChangeContent(() => {
         mark(t);

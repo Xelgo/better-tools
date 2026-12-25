@@ -217,8 +217,10 @@ class Breakpoints(test_module_panel.Browser):
             open_module(page, MANAGER)
             self.point(page, 6, CONDITION)
             self.wait(page, lambda: self.stored(page), both[1:])
+            page.evaluate("flushTabs()")
         (self.root / MANAGER).unlink()
         with self.session() as page:
+            self.assertEqual(page.evaluate("active.path"), MANAGER)
             open_module(page, COMMON)
             self.point(page, 3)
             # The point of the absent module stays in the list with its known place.
