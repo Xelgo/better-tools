@@ -161,7 +161,7 @@ class Measurements(Browser):
         with self.session() as page:
             entries = self.panel(page, 30)
             entry = entries.last
-            entry.click(modifiers=["Control"])
+            entry.click(modifiers=["ControlOrMeta"])
             page.keyboard.press("F2")
             page.fill("#dbgMeasureName", "Сверка")
             page.click("#wsApply")
@@ -170,7 +170,7 @@ class Measurements(Browser):
             entries = self.panel(page, 30)
             entry = entries.last
             expect(entry).to_contain_text("Сверка")
-            entry.click(modifiers=["Control"])
+            entry.click(modifiers=["ControlOrMeta"])
             scroll = page.locator("#dbgMeasureList")
             top = scroll.evaluate("el => el.scrollTop")
             self.assertGreater(top, 0)
@@ -189,7 +189,7 @@ class Measurements(Browser):
             expect(question).to_have_count(1)
             question.get_by_role("button", name="Удалить", exact=True).click()
             expect(entries).to_have_count(27)
-            entries.first.click(modifiers=["Control"])
+            entries.first.click(modifiers=["ControlOrMeta"])
             page.keyboard.press("ControlOrMeta+a")
             expect(selected).to_have_count(27)
             entries.first.click(button="right")
@@ -207,9 +207,9 @@ class Measurements(Browser):
         save(self.root, 2, [row(11, 3, 1), row(4, 5, 3), row(15, 4, 1), row(5, 1, 1, "Печать", "ManagedClient")])
         with self.session() as page:
             entries = self.panel(page, 2)
-            entries.first.click(modifiers=["Control"])
+            entries.first.click(modifiers=["ControlOrMeta"])
             expect(page.locator("#dbgCompare")).to_be_disabled()
-            entries.last.click(modifiers=["Control"])
+            entries.last.click(modifiers=["ControlOrMeta"])
             self.assertEqual(len(set(entries.evaluate_all("rows => rows.map(r => getComputedStyle(r).backgroundColor)"))), 1)
             page.click("#dbgCompare")
             title = page.locator("#dbgMeasureTitle")
@@ -245,7 +245,7 @@ class Measurements(Browser):
             entries = self.panel(page, 2)
             with page.expect_request(lambda r: r.url.endswith("/api/debug") and r.post_data_json.get("action") == "open"):
                 entries.first.click()
-            entries.last.click(modifiers=["Control"])
+            entries.last.click(modifiers=["ControlOrMeta"])
             with page.expect_request_finished(lambda r: r == pending[0].request):
                 pending[0].fulfill(json=dict(rows=[row(2, 1, 1)]))
             page.unroute("**/api/debug")
@@ -258,8 +258,8 @@ class Measurements(Browser):
         save(self.root, 2, [row(35, 7, 3), row(19, 5, 2), row(10, 3, 1)])
         with self.session() as page:
             entries = self.panel(page, 2)
-            entries.last.click(modifiers=["Control"])
-            entries.first.click(modifiers=["Control"])
+            entries.last.click(modifiers=["ControlOrMeta"])
+            entries.first.click(modifiers=["ControlOrMeta"])
             page.click("#dbgCompare")
             expect(page.locator("#dbgResults tbody td:nth-child(4)")).to_have_text(["—", "4", "2"])
             page.click("#dbgSwap")
@@ -272,8 +272,8 @@ class Measurements(Browser):
         save(self.root, 2, [row(10, 30, 1), row(7, 50, 1)])
         with self.session() as page:
             entries = self.panel(page, 2)
-            entries.last.click(modifiers=["Control"])
-            entries.first.click(modifiers=["Control"])
+            entries.last.click(modifiers=["ControlOrMeta"])
+            entries.first.click(modifiers=["ControlOrMeta"])
             page.click("#dbgCompare")
             page.click('[data-sort="line"]')
             expect(page.locator("#dbgResults tbody td:nth-child(6)")).to_have_text(["+900.00", "+900.00", "нет"])
@@ -283,8 +283,8 @@ class Measurements(Browser):
             save(self.root, number, [row(line, 1, 1, "", path="") for line in lines])
         with self.session() as page:
             entries = self.panel(page, 2)
-            entries.first.click(modifiers=["Control"])
-            entries.last.click(modifiers=["Control"])
+            entries.first.click(modifiers=["ControlOrMeta"])
+            entries.last.click(modifiers=["ControlOrMeta"])
             page.click("#dbgCompare")
             page.click('[data-sort="line"]')
             expect(page.locator("#dbgResults tbody td:nth-child(6)")).to_have_text(["нет", "0.00", "новая"])
