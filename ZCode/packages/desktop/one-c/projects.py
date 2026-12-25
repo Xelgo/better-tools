@@ -758,8 +758,8 @@ class Workspace:
         application = base
         if bind and (work := body.get("application")):
             # Дальше с базой можно работать не тем способом, которым её импортировали.
-            application = self.requested_base(dict(body["base"], useStandalone=work.get("useStandalone"),
-                                                   keepConnection=work.get("keepConnection")))
+            chosen = {key: work[key] for key in ("useStandalone", "keepConnection") if key in work}
+            application = self.requested_base(dict(body["base"], **chosen))
         folder = self.platform.platform_folder(base)
 
         def import_database(activity):

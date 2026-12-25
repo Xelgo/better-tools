@@ -194,10 +194,12 @@ class ImportWindow(unittest.TestCase):
 
     def test_another_base_in_the_list(self):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"],
-                    base=self.base("Вторая", useStandalone=True))
+                    base=self.base("Вторая", useStandalone=True, keepConnection=True))
         self.window("Файловая")
         self.field(WORK).select_option("ibcmd")
+        self.field(KEEP).check()
         self.choose("Серверная")
+        expect(self.field(KEEP)).not_to_be_checked()
         expect(self.field(WAY)).to_have_value("designer")
         expect(self.field(WORK)).to_be_hidden()
         expect(self.page.locator("#wsWorkHint")).to_contain_text("Конфигуратор, ")
@@ -205,6 +207,7 @@ class ImportWindow(unittest.TestCase):
         self.choose("Вторая")
         for label in (WAY, WORK):
             expect(self.field(label)).to_have_value("ibcmd")
+        expect(self.field(KEEP)).to_be_checked()
         expect(self.field(WAY).locator("option[value=ibcmd]")).to_be_enabled()
         expect(self.page.locator("#wsEngineHint")).to_be_hidden()
         # Работа следует за способом импорта, пока её не выбрали отдельно.
@@ -238,11 +241,15 @@ class ImportWindow(unittest.TestCase):
         self.page.click("#wsConnection summary")
         self.page.check("#wsWindowsAuth")
         expect(self.page.locator("#wsUser")).to_be_hidden()
+        self.page.click("#wsReadExtensions")
+        expect(self.page.locator("#wsAllExtensions")).to_be_visible()
         # Автономный сервер не входит в базу под пользователем Windows.
         self.field(WORK).select_option("ibcmd")
         expect(self.page.locator("#wsWindowsAuth")).to_be_hidden()
         expect(self.page.locator("#wsUser")).to_be_visible()
         expect(self.page.locator("#wsWorkHint")).to_contain_text("Вход Windows")
+        # Расширения прочитаны под другим пользователем.
+        expect(self.page.locator("#wsAllExtensions")).to_have_count(0)
         self.field(BIND).uncheck()
         expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
         expect(self.page.locator("#wsUser")).to_be_hidden()

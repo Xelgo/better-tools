@@ -35,6 +35,7 @@ class Base:
         self.trees = trees
         self.loads = []
         self.exports = []
+        self.reads = 0
         self.exported = None
 
     def rows(self, name):
@@ -60,6 +61,7 @@ class Base:
         return sha1(self.index(name).encode()).hexdigest()
 
     def export(self, folder, base, output, *, index=False, extension="", on_return=None):
+        self.reads += 1
         if extension not in self.trees:
             raise PlatformFailure("missing", "", reason="ExtensionNotFound")
         if index:
@@ -73,6 +75,7 @@ class Base:
         on_return(0)
 
     def delta(self, folder, base, output, name, previous, on_return):
+        self.reads += 1
         known = VersionIndex(previous).rows
         output.mkdir()
         for rel, (title, uid, version) in self.rows(name).items():
@@ -197,9 +200,10 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertEqual(set(ways), {standalone})
                 key = ws.state["apps"][-1]["id"]
                 ways.clear()
-                # Снимок импорта годится: ни выгрузки, ни загрузки.
+                self.db.reads = 0
+                # Снимок импорта годится: ни выгрузки, даже только индекса, ни загрузки.
                 self.assertEqual(self.update(ws, key), ("done", []))
-                self.assertEqual((set(ways), self.db.exports), ({not standalone}, []))
+                self.assertEqual((set(ways), self.db.reads), ({not standalone}, 0))
                 write(self.db.trees[""], MODULE, REMOTE)
                 self.assertEqual(self.update(ws, key), ("review", []))
                 self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])

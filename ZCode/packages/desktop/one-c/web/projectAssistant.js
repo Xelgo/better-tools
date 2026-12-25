@@ -499,7 +499,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       designer: ["Конфигуратор, запускается для каждой операции.", "Агент Конфигуратора, соединение остаётся открытым."],
       ibcmd: ["ibcmd, запускается для каждой операции.", "Автономный сервер ibsrv, соединение остаётся открытым."],
     };
-    let workChosen = false;
+    let workChosen = false, readByWindows;
     const binds = () => main.checked && $("wsBind").checked;
     function showWork() {
       $("wsBind").closest("label").hidden = $("wsWorkHint").hidden = !main.checked;
@@ -603,6 +603,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       way.disabled = work.disabled = !entry;
       way.value = work.value = entry?.useStandalone ? "ibcmd" : "designer";
       workChosen = false;
+      if (!app) $("wsKeepConnection").checked = entry?.keepConnection === true;
       login.reset(entry, saved?.id);
       const version = state().versions.find(
         (v) => !entry?.version || v === entry.version || v.startsWith(entry.version + "."),
@@ -612,6 +613,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       clear();
     }
     const changed = () => {
+      // Another login may see other extensions.
+      if (!app && (loading || rows.length) && login.values().windowsAuth !== readByWindows) return clear();
       $("wsError").textContent = "";
       validate();
     };
@@ -650,6 +653,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       const progress = () => {
         box.textContent = "Получение списка расширений… " + Math.floor((Date.now() - started) / 1000) + " с";
       };
+      if (!app) readByWindows = login.values().windowsAuth;
       loading = { requestId, timer: setInterval(progress, 1000) };
       try {
         read.textContent = "Остановить";
