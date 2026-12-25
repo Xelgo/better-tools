@@ -294,8 +294,9 @@ window.formPreviewFields = function formPreviewFields({
     if (x.TitleLocation !== "None" && x.ShowTitle !== "false") {
       const caption = make("fieldLabel", titleText(x, label));
       if (!modern) paintTitle(caption, x);
-      if (Number(x.TitleHeight) > 1) caption.dataset.lines = x.TitleHeight;
-      if (caption.dataset.lines || /[\n\r]/.test(label)) el.classList.add("tallCaption");
+      const tall = Number(x.TitleHeight) > 1;
+      if (tall) caption.dataset.lines = x.TitleHeight;
+      if (tall || /[\n\r]/.test(label)) el.classList.add("tallCaption");
       el.append(caption);
     }
     const type = attribute?.dataType || "";
@@ -392,8 +393,8 @@ window.formPreviewFields = function formPreviewFields({
     )
       input.classList.add("required");
     if (x.InputHint) input.prepend(make("inputHint", x.InputHint));
-    paintColors(input, modern ? { BorderColor: x.BorderColor } : x);
-    if (input.style.backgroundColor) input.classList.add("coloredInput");
+    if (!modern || x.BorderColor) paintColors(input, modern ? { BorderColor: x.BorderColor } : x);
+    if (x.BackColor && input.style.backgroundColor) input.classList.add("coloredInput");
     // 增减按钮也用于字符串，只有数值类型才有零值。
     if (numeric && !x.InputHint) {
       const zero = make("zero", "0");

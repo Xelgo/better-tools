@@ -175,6 +175,8 @@ window.formSizing = (() => {
         label.style.setProperty("--title-width", width + "px");
       }
       measure.font = font;
+      // A form with all its titles above the fields has no columns of left titles to measure.
+      if (!container.querySelector(".field:not(.stacked,.trailingLabel)>.fieldLabel,.leftTitle,.valueTitle,.options")) return;
     }
     // One pass down the groups. A group without a visible title continues the column of titles of its parent,
     // later elements of a row, pages, collapsible and titled groups start their own columns.
@@ -323,7 +325,8 @@ window.formSizing = (() => {
       const label = el.titleColumn ? el.titleColumn.title - el.titleInset + sizes.labelGap :
         el.matches(".trailingLabel:not(.stacked)") ? el.firstElementChild.offsetWidth + sizes.titleGap : 0;
       const help = el.classList.contains("withTip") ? sizes.tip : 0;
-      return { ...el.fieldWidth, el, fixed: (el.fieldWidth.fixed || 0) + label + help };
+      const { natural, least, limit, fixed = 0 } = el.fieldWidth;
+      return { el, natural, least, limit, fixed: fixed + label + help };
     }
     const width = parseFloat(el.style.width) || 0;
     if (el.matches(".grid,.spreadsheet,.growAcross:not(.horizontal,.vertical,.framed)")) {
