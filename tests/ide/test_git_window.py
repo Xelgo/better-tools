@@ -75,6 +75,15 @@ class GitWindow(Browser):
             compare(MANAGER)
             expect(result).to_contain_text("deleted file")
 
+    def test_comparison_covers_the_middle(self):
+        shown = """() => [...document.querySelector("#middle > section").children]
+            .filter(e => getComputedStyle(e).display !== "none").map(e => e.id)"""
+        with self.window() as (page, _):
+            self.assertEqual(page.evaluate(shown), ["tabBar", "gitDiff"])
+            page.click("#perspective button[value=development]")
+            expect(page.locator("#gitDiff")).to_be_hidden()
+            self.assertIn("work", page.evaluate(shown))
+
     def test_names_for_the_path(self):
         with self.window() as (page, asked):
             names = page.locator("#gitPaths option")

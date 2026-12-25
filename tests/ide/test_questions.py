@@ -260,7 +260,12 @@ class Questions(Browser):
             page.get_by_role("menuitem", name="Сравнить и объединить…").click()
             page.fill("#wsCompareFolder", str(other))
             page.click("#wsApply")
-            page.locator(".mergeRow.leaf").filter(has_text="Модуль").locator("input").check()
+            row = page.locator(".mergeRow.leaf").filter(has_text="Модуль")
+            colour = "e => getComputedStyle(e).color"
+            accent = page.locator("#mergeSelected").evaluate(colour)
+            self.assertNotEqual(row.locator("> span").last.evaluate(colour), accent)
+            row.locator("input").check()
+            self.assertEqual(row.locator("> span").last.evaluate(colour), accent)
             page.click("#mergeApply")
             found = self.question(page, "Объединение с проектом")
             expect(found).to_contain_text("Выбрано 1, файлов к удалению 0.")
