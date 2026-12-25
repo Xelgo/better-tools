@@ -100,7 +100,7 @@ class Reader(unittest.TestCase):
     def test_browser_form(self):
         from playwright.sync_api import sync_playwright
 
-        data = check_forms.project(self.root)
+        data = check_forms.basis_project(self.root)
         self.api("tree")
         origin = f"http://127.0.0.1:{self.server.server_port}"
         with sync_playwright() as pw:

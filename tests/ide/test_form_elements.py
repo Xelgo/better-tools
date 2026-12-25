@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from check_forms import expect, project, reader, sync_playwright
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from form_elements import attribute_step, place
+from metadata import Dump
 
 
 class FormElements(unittest.TestCase):
@@ -33,6 +34,22 @@ class FormElements(unittest.TestCase):
                                  '\t\t</InputField>\n')
                     self.assertEqual(raw, form("<ChildItems>\n" + controls + "\t</ChildItems>\n\t" + attributes))
 
+    def test_basis_follows_configuration_and_list_source(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root, extra="<Catalog>Цель</Catalog>")
+            dump = Dump(root)
+            path = data["path"] + "/Ext/Form.xml"
+            raw = (root / path).read_bytes().replace(b"</Attributes>", (
+                '<Attribute name="Список"><Type><Type>cfg:DynamicList</Type></Type>'
+                '<Settings><MainTable>Document.Другой</MainTable></Settings></Attribute></Attributes>').encode())
+            for source in (data["doc"], "Другой"):
+                write(root, "Catalogs/Цель.xml", descriptor("Catalog", "Цель", properties=
+                      f"<BasedOn><xr:Item>Document.{source}</xr:Item></BasedOn>"))
+                layout = dump.form(path, raw)
+                self.assertEqual(layout["canCreateBasedOn"], source == data["doc"])
+                self.assertEqual(layout["listSources"]["Список"]["canCreateBasedOn"], source == "Другой")
+
     def test_first_drop_keeps_data_tree_open(self):
         with TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "Проект"
@@ -46,6 +63,8 @@ class FormElements(unittest.TestCase):
                     page.goto(url)
                     page.wait_for_selector("#tree .row")
                     page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+                    expect(page.locator("#preview .primary").first).to_be_visible()
+                    expect(page.locator("#preview").get_by_text("Создать на основании ▾")).to_have_count(0)
                     expand = page.locator("#formData .mainAttribute [data-expand]")
                     expand.click()
                     field = page.locator(f'#formData [data-form-path="{data["main"]}.Date"]')
