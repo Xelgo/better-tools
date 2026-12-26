@@ -192,7 +192,12 @@ class UsagePanel(Browser):
             page.route("**/api/usages", response)
             self.at(page, 3, "Валюты")
             page.keyboard.press("Shift+F10")
-            page.locator(".monaco-menu").get_by_text("Найти использования", exact=True).first.click()
+            item = page.locator(".monaco-menu .action-menu-item").filter(has_text="Найти использования")
+            expect(item).to_contain_text("Shift+F6")
+            # Monaco ignores clicks just after it opens the menu.
+            page.wait_for_timeout(200)
+            item.click()
+            expect(page.locator(".monaco-menu")).to_have_count(0)
             expect(page.locator("#usageStatus")).to_contain_text("7 из 10")
             with page.expect_request(lambda r: r.url.endswith("/api/usages") and r.post_data_json.get("stop")):
                 page.click("#usageStop")
