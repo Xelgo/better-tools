@@ -30,10 +30,16 @@ def project_folder(project):
 
 
 def repository(folder):
+    return repository_paths(folder)[0]
+
+
+def repository_paths(folder):
     # Avoid starting Git for every unrelated local project on workspace refresh.
     if any((p / ".git").exists() for p in (folder, *folder.parents)):
-        root = git_read(folder, "rev-parse", "--show-toplevel").decode("utf8").rstrip("\r\n")
-        return Path(root).resolve(strict=True)
+        paths = git_read(folder, "--no-optional-locks", "rev-parse", "--show-toplevel", "--absolute-git-dir")
+        root, directory = paths.decode("utf8").splitlines()
+        return Path(root).resolve(strict=True), Path(directory)
+    return None, None
 
 
 def validate_path(path):

@@ -444,7 +444,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         check("ImportConfiguration", app ? "Выгрузить основную конфигурацию" : "Импортировать основную конфигурацию", true) +
         (app ? field("Папка XML", "Target", "", "folder") : field("Имя проекта", "Label")) +
         '<div id="wsLabelError" class="warning" role="alert"></div>' +
-        (app ? "" : check("Bind", "Начать разработку на этой информационной базе") +
+        (app ? "" : check("Bind", "Начать разработку на этой информационной базе", !importApp?.base.listedId) +
           '<div id="wsWork">' +
           select("Работать с базой через", "WorkEngine", [["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер"]]) +
           check("KeepConnection", "Держать соединение с базой", false) +

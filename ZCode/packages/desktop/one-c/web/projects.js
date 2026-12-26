@@ -106,7 +106,7 @@ window.projects = (() => {
     }
     const nextCurrent = byId.get(current?.workspaceId);
     const available = nextCurrent && !nextCurrent.error ? nextCurrent : nodes.find((n) => !n.error);
-    for (const id of ["createObject", "config", "subsystems", "applications", "toggleProblems", "filter"])
+    for (const id of ["createObject", "config", "subsystems", "toggleProblems", "filter"])
       $(id).disabled = !available;
     $("projectAssistant").hidden = !!nodes.length;
     $("tree").hidden = !nodes.length;
@@ -115,7 +115,6 @@ window.projects = (() => {
       if (!$("problems").hidden) $("closeProblems").click();
       current = owner = configuration = null;
       apps();
-      showPanel(false);
       if (!nodes.length) assistant.navigator();
       $("total").textContent = nodes.length ? "Проекты недоступны" : "Нет проектов";
       document.title = product + " — " + data.workspacePath;
@@ -148,7 +147,6 @@ window.projects = (() => {
     configuration = p.cfg;
     const external = p.project.kind === "external";
     $("createObject").disabled = $("subsystems").disabled = external;
-    $("applications").disabled = !owner;
     $("total").textContent = external ? externalName(p) : configuration.count.toLocaleString("ru") + " объектов метаданных";
     document.title = product + " — " + p.project.label;
     metadataTools.init(p.schema);
@@ -200,6 +198,7 @@ window.projects = (() => {
     }
     if (body.op === "detach") forgetProject(body.id);
     await render(result);
+    if (body.op === "bind" && !body.id) return result.apps.at(-1);
     if (body.op === "detach") {
       selected = current;
       filter.value = "";
@@ -558,29 +557,41 @@ window.projects = (() => {
     $("wsStorage").onchange();
     login.reset({ ...b, kind: val("Storage") }, app?.id);
   }
-  function bindListed(base) {
+  function listedApp(base) {
+    return data.apps.find(a => a.owner === owner?.workspaceId && base.applicationIds.includes(a.id));
+  }
+  async function bindListed(base, after) {
+    if (!owner || !data.bases.includes(base)) return;
+    if (listedApp(base)) return status("База уже привязана к проекту.");
+    const project = owner;
     const match = data.versions.some(
       (v) => !base.version || v === base.version || v.startsWith(base.version + "."),
     );
     if (base.kind === "server" || !match) return bind(null, base);
-    change({ op: "bind", owner: owner.workspaceId, base }).catch((e) => {
+    let bound;
+    try {
+      bound = await change({ op: "bind", owner: project.workspaceId, base });
+    } catch (e) {
+      if (project !== owner) return alertError(e);
       bind(null, base);
       $("wsError").textContent = e.message;
-    });
+      return;
+    }
+    if (owner === project && bound.owner === project.workspaceId) return after?.(bound);
   }
   function apps() {
-    $("wsAdd").disabled = $("wsSearch").disabled = !owner;
+    $("wsAdd").disabled = !owner;
+    listedBases();
     const app = currentApp();
     $("wsUpdate").disabled = !app || busy(app);
     if (!owner) {
       $("wsLaunch").disabled = $("wsDebug").disabled = true;
       $("wsOwner").textContent = "";
       $("wsApps").innerHTML = note(current?.project.kind === "extension"
-        ? "Для работы с базами привяжите расширение к конфигурации в настройках проекта."
+        ? "Для обновления базы привяжите расширение к конфигурации в настройках проекта."
         : current?.project.kind === "external"
           ? "Для автосборки выберите конфигурацию в настройках проекта."
-          : "Выберите конфигурацию для работы с базами.");
-      $("wsBases").replaceChildren();
+          : "Чтобы привязать базу, выберите конфигурацию.");
       return;
     }
     const key = owner.workspaceId;
@@ -622,40 +633,25 @@ window.projects = (() => {
     }
     if (!currentApps.length)
       host.innerHTML = note(
-        "Дважды щёлкните базу в панели «Информационные базы» или нажмите «＋», чтобы указать подключение вручную.",
+        'Перетащите сюда базу из панели "Информационные базы" или дважды щёлкните её. Для ручного ввода нажмите "＋".',
       );
+  }
+  function listedBases() {
     const q = normalized($("wsSearch").value);
     const bases = $("wsBases");
     bases.replaceChildren();
     for (const b of data.bases) {
       if (!normalized([b.name, details(b), baseKind(b)].join(" ")).includes(q)) continue;
-      const row = document.createElement("button");
-      row.innerHTML =
-        icon(b.kind === "file" ? "database" : "server") +
-        "<span>" +
-        esc(b.name) +
-        "</span><small>" +
-        baseKind(b) +
-        "</small>";
-      row.title = details(b) + " · Двойной щелчок для привязки";
-      row.ondblclick = () => bindListed(b);
-      row.onkeydown = (e) => {
-        if (e.key === "Enter") bindListed(b);
-      };
-      row.oncontextmenu = (e) =>
-        menuAt(e, [
-          ["Привязать к " + owner.label, "plug", () => bindListed(b)],
-          ["Параметры подключения…", "settings", () => bind(null, b)],
-        ]);
-      bases.append(row);
+      const menu = e => appMenu(e, listedApp(b) || { id: b.listedId, base: b }, b);
+      bases.append(window.listedBaseRow(b, baseKind(b), details(b), owner && (() => bindListed(b)), menu));
     }
     if (!bases.children.length)
       bases.innerHTML = note(q ? "Базы не найдены" : "Нет файловых и серверных баз в списке запуска.");
   }
-  function appMenu(e, app) {
+  function appMenu(e, app, listed) {
     window.platformMenu(e, app, {
-      operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, details,
-    });
+      operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, bindListed, projectNode, data, linkedExtension, details,
+    }, listed);
   }
   async function run(app, command, params = {}) {
     const result = await post({ op: "run", id: app.id, command, ...params });
@@ -663,6 +659,7 @@ window.projects = (() => {
   }
   function launch(app, cmd = "launch") {
     run(app, cmd).catch((e) => {
+      if (!app.owner) return alertError(e);
       bind(app);
       $("wsError").textContent = e.message;
     });

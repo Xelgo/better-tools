@@ -225,11 +225,13 @@ class DebugMenu(unittest.TestCase):
                     page.fill("#wsEditorFontSize", "19")
                     page.fill("#wsAutosave", "40")
                     page.locator('[data-editor-color="strings"]').fill("#905000")
+                    page.locator('[data-editor-color="gitColors"]').fill("#904000")
                     text = self.export(page)
                     self.apply(page)
                 data = json.loads(text)
                 self.assertEqual(set(data), {"format", "version", "bindings", "density", "minimap", "autosave", "editor",
-                                             "toolbar"})
+                                             "toolbar", "serverCalls", "gitColors"})
+                self.assertEqual(data["gitColors"], {"light": "#904000"})
                 self.assertEqual((data["density"], data["minimap"], data["autosave"]), ("large", True, 40))
                 self.assertEqual(data["editor"], dict(fontFamily="Cascadia Mono", fontSize=19,
                                                       colors=dict(light=dict(strings="#905000"))))
@@ -251,6 +253,8 @@ class DebugMenu(unittest.TestCase):
                     self.assertEqual(saved["bindings"], written(data["bindings"]))
                     self.assertEqual((saved["density"], saved["minimap"], saved["autosave"]), ("large", True, 40))
                     self.assertEqual(saved["editor"], data["editor"])
+                    self.assertEqual(page.evaluate("gitTree.settings()"), data["gitColors"])
+                    self.assertNotIn("gitColors", saved)
                     page.wait_for_function("editor?.getOption(monaco.editor.EditorOption.fontSize) === 19")
                     self.assertEqual(saved["profiles"], [other])
                     shown = dict(KEYS, dbgStep="F8")
@@ -276,6 +280,7 @@ class DebugMenu(unittest.TestCase):
                 "размер интерфейса": dict(good, density="huge"),
                 "карты кода": dict(good, minimap=1),
                 "время автосохранения": dict(good, autosave="40"),
+                "неверно указан цвет изменений Git": dict(good, gitColors={"dark": 5}),
                 "размер шрифта": dict(good, editor={"fontSize": 42}),
                 "цвета редактора": dict(good, editor={"colors": {"dark": {"strings": "red"}}}),
                 'сочетание для команды "Шаг в"': keys(dbgIn=5),

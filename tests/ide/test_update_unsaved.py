@@ -84,7 +84,8 @@ class Update(Browser):
 
     def apply(self, page):
         page.click("#wsApply")
-        expect(page.locator("#wsDialog")).to_be_hidden()
+        # Several files are written one after another, and a busy disk of a runner has held one of them for 15 seconds.
+        expect(page.locator("#wsDialog")).to_be_hidden(timeout=60000)
 
     def source(self, path, root=None):
         return ((root or self.root) / path).read_text("utf-8-sig")

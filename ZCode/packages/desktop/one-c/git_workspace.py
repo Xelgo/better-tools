@@ -10,6 +10,7 @@ import subprocess
 
 from git_connection import RULES, connect, project_folder
 from git_publish import create_github, creation_offer
+from object_kinds import GENERAL, LABELS, plural
 from source_git import repository_address
 from storage import is_service_path, process_env, workspace_method
 
@@ -18,6 +19,7 @@ SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create",
 READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare"}
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
+FOLDERS = {plural(kind): kind for kind in LABELS}
 
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
@@ -49,6 +51,108 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
 
 def safe_error(text):
     return re.sub(r"(?:https?|ssh)://\S+", "[адрес]", text.strip())[:1200] or "Ошибка Git"
+
+
+def tree_stamps(workspace):
+    """The source watcher skips .git. A checkout or commit need not touch any sources."""
+    stamps = {}
+    for root, directory in set(workspace.git_paths.values()):
+        if root is None:
+            continue
+        values = []
+        for name in ("HEAD", "index", "logs/HEAD"):
+            try:
+                stat = (directory / name).stat()
+                values.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
+            except OSError:
+                values.append(None)
+        stamps[str(root)] = str(values)
+    return stamps
+
+
+def tree_marks(path, external):
+    """Keys for file rows, their descriptors and groups, even when the object no longer exists."""
+    yield path
+    parts = path.split("/")
+    base = ""
+    if external:
+        yield external.name
+        base = parts.pop(0) + "/"
+    elif parts[0] == "Ext":
+        yield "General"
+    elif parts[0] in FOLDERS:
+        kind = FOLDERS[parts[0]]
+        if kind in GENERAL:
+            yield "General"
+        elif kind in ("DocumentNumerator", "Sequence"):
+            yield "Document"
+    while len(parts) >= 2 and parts[0] in FOLDERS:
+        folder, name, *parts = parts
+        yield base + FOLDERS[folder]
+        base += folder + "/" + name.removesuffix(".xml")
+        yield base + ".xml"
+        base += "/"
+
+
+def tree_status(root, projects):
+    """One NUL-delimited snapshot. A move marks both the old and the new branch."""
+    scopes = {}
+    for project in projects:
+        folder = project_folder(project)
+        prefix = folder.relative_to(root).as_posix()
+        external = Path(project["path"]) if project["kind"] == "external" else None
+        scopes[project["id"]] = ("" if prefix == "." else prefix + "/", external)
+    paths = {prefix or "." for prefix, _ in scopes.values()}
+    output = run(root, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+                        "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty", "-z", "--", *paths],
+                 limit=STATUS_LIMIT)
+    branch = oid = ""
+    files = []
+    for row in output.split("\0"):
+        if row.startswith("# branch.head "):
+            branch = row.removeprefix("# branch.head ")
+        elif row.startswith("# branch.oid "):
+            oid = row.removeprefix("# branch.oid ")[:7]
+        elif row[:1] in ("?", "1", "u"):
+            name = row.split(" ", {"?": 1, "1": 8, "u": 10}[row[0]])[-1]
+            if not name.endswith("/") and not is_service_path(Path(name)):
+                files.append(name)
+    result = {}
+    for key, (prefix, external) in scopes.items():
+        nested = tuple(other for other, obj in scopes.values() if not obj and other != prefix and other.startswith(prefix))
+        marks = set()
+        count = 0
+        for name in files:
+            if not name.startswith(prefix) or name.startswith(nested):
+                continue
+            rel = name[len(prefix):]
+            if external and rel != external.name and not rel.startswith(external.stem + "/"):
+                continue
+            count += 1
+            marks.update(tree_marks(rel, external))
+        result[key] = dict(folder=root.name, branch=oid if branch == "(detached)" else branch,
+                           count=count, marks=list(marks))
+    return result
+
+
+def navigator(workspace, body):
+    # Snapshot the bindings only. Reading Git must never hold the editor's write lock.
+    with workspace.guard:
+        if workspace.state["revision"] != body.get("revision"):
+            return {}
+        groups = {}
+        for project in workspace.state["projects"]:
+            paths = workspace.git_paths.get(project_folder(project))
+            if paths and paths[0] and str(paths[0]) in body["roots"]:
+                groups.setdefault(paths, []).append(project)
+    result = {}
+    for (root, directory), projects in groups.items():
+        try:
+            if not (directory / "index.lock").exists() and root.resolve(strict=True) == root:
+                result.update(tree_status(root, projects))
+        except (OSError, ValueError):
+            result.update({p["id"]: None for p in projects})
+    return result
 
 
 def file_path(root, name, *, literal=False):

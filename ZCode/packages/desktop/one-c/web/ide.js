@@ -90,6 +90,8 @@ function renderTreeRows(force = false) {
     const detail = treeSearch.detailHtml(n);
     const support = projects.isConfiguration(n) ? n.support : undefined;
     const version = n.kind === "Configuration" && n.parent.data.version;
+    const git = n.git?.branch && n.git.root === n.project.gitRoot && n.git;
+    const info = git ? "\nGit · " + git.root + "\nВетка · " + git.branch + "\nИзменено файлов · " + git.count : "";
     return (
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
@@ -103,15 +105,16 @@ function renderTreeRows(force = false) {
       '" style="--depth:' +
       depth +
       '" title="' +
-      esc(projects.metadataTitle(n, support)) +
+      esc(projects.metadataTitle(n, support) + info) +
       '"><span class="arrow">' +
       (branch(n) ? icon(open ? "chevron-down" : "chevron-right") : "") +
       "</span>" +
       projects.metadataIcon(n) +
       supportEditor.badge(support) +
-      '<span class="label">' +
+      (gitTree.changed(n) ? '<span class="label gitChanged">' : '<span class="label">') +
       treeSearch.labelHtml(n) +
       "</span>" +
+      (git ? '<small class="gitBranch">[' + esc(git.folder) + " " + esc(git.branch) + "]</small>" : "") +
       (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + groupCount(n) + "</small>"
@@ -457,6 +460,7 @@ window.jumpLine = function jumpLine(line, column = 1, focus = true) {
 function updateMethods(t) {
   if (active !== t || t.mode !== "bsl") return;
   t.methods = bslOutline(t.model).methods;
+  serverCalls.paint(t);
   $("methods").hidden = !t.methods.length;
   $("methods").replaceChildren(
     new Option("Структура · " + t.methods.length, ""),

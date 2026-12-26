@@ -256,6 +256,164 @@ class ImportWindow(unittest.TestCase):
         expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
         expect(self.page.locator("#wsUser")).to_be_hidden()
 
+    def open_bases(self):
+        self.ws.platform.versions = {"8.3.1": self.folder}
+        self.page.set_viewport_size(dict(width=1220, height=790))
+        self.page.goto(self.url)
+        self.page.wait_for_function("!!panelDock.show")
+        if not self.page.locator("#wsBases").is_visible():
+            self.page.click("#applications")
+        return self.page.locator("#wsBases button").first
+
+    def item(self, name):
+        return self.page.locator("#wsMenu").get_by_role("menuitem", name=name, exact=True)
+
+    def test_without_configuration(self):
+        self.change(self.ws, op="detach", id="main")
+        row = self.open_bases()
+        row.press("Shift+F10")
+        for title in ("Обновить", "Полное сравнение с базой", "Полное обновление из проекта", "Обновить расширение…"):
+            expect(self.item(title)).to_be_disabled()
+            expect(self.item(title)).to_contain_text("Выберите конфигурацию")
+        with patch("client_auth.spawn") as spawn:
+            with self.page.expect_response(lambda r: r.request.method == "POST" and "/api/workspace" in r.url):
+                self.item("Запустить").click()
+            self.assertEqual(spawn.call_args.args[1]["name"], "Файловая")
+        row.press("ContextMenu")
+        self.item("Загрузить информационную базу…").click()
+        expect(self.page.locator("label:has(#wsConfirm)")).to_contain_text("Файловая")
+        self.page.click("#wsCancel")
+        row.click(button="right")
+        self.item("Выгрузить конфигурацию/расширение в XML…").click()
+        self.page.click("#wsReadExtensions")
+        expect(self.page.locator("#wsExtensions")).to_contain_text(snapshots.ADDON)
+        target = self.folder / "xml"
+        self.page.fill("#wsTarget", str(target))
+        self.page.click("#wsApply")
+        expect(self.page.locator("#wsDialog")).to_be_hidden()
+        self.assertEqual(self.finish(self.ws)["state"], "done")
+        self.assertTrue((target / "Configuration.xml").is_file())
+        self.assertEqual(self.ws.state["projects"], [])
+        expect(self.page.locator("#processes")).to_have_attribute("data-state", "done")
+        row.click(button="right")
+        self.item("Импортировать конфигурацию/расширение в проект…").click()
+        expect(self.field(BIND)).not_to_be_checked()
+        self.assertFalse(self.submit()[0]["bind"])
+        self.assertEqual(self.ws.state["apps"], [])
+
+    def test_single_command(self):
+        for ws in (self.workspace(), self.ws):
+            before = ws.file.read_bytes()
+            key = ws.view()["bases"][0]["listedId"]
+            for command in ("extension", "update", "debug", "restore"):
+                with self.assertRaises(ValueError):
+                    self.change(ws, op="run", id=key, command=command)
+            with patch("projects.connections", return_value=[]), self.assertRaisesRegex(ValueError, "Список баз"):
+                self.change(ws, op="run", id=key, command="launch")
+            with patch("client_auth.spawn") as spawn:
+                self.change(ws, op="run", id=key, command="designer")
+                self.assertEqual(spawn.call_args.args[0][1], "DESIGNER")
+            for command in ("check", "integrity", "cf", "backup", "restore"):
+                path = self.folder / (command + (".cf" if command == "cf" else ".dt"))
+                if command == "restore":
+                    path.touch()
+                self.change(ws, op="run", id=key, command=command, path=str(path), confirm=key)
+                job = self.finish(ws)
+                self.assertEqual(job["state"], "done", job)
+            self.assertEqual(ws.file.read_bytes(), before)
+            self.assertEqual(ws.state["apps"], [])
+
+    def test_bind_before_update(self):
+        page = self.page
+        row = self.open_bases()
+        row.click(button="right")
+        self.item("Обновить").click()
+        expect(page.locator("#wsFields")).to_contain_text("Исходники")
+        expect(page.locator("#wsFields")).to_contain_text("Файловая")
+        expect(page.locator("#wsApply")).to_have_text("Привязать и продолжить")
+        page.click("#wsCancel")
+        self.assertEqual(self.ws.state["apps"], [])
+        page.locator("#wsBases button").last.click(button="right")
+        self.item("Полное сравнение с базой").click()
+        page.click("#wsApply")
+        expect(page.locator("#wsStorage")).to_have_value("server")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertEqual(self.checks, [])
+        row.click(button="right")
+        self.item("Полное обновление из проекта").click()
+        page.click("#wsApply")
+        expect(page.locator("#wsFields")).to_contain_text('В базе "Файловая"')
+        expect(page.locator("#wsApply")).to_have_text("Обновить полностью")
+        snapshots.write(self.db.trees[""], snapshots.MODULE, snapshots.REMOTE)
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertEqual(self.finish(self.ws)["state"], "review")
+        self.assertEqual(self.db.loads, [])
+        self.assertEqual(self.ws.platform.review.update.app["id"], self.ws.state["apps"][-1]["id"])
+
+    def test_extension_and_unavailable_version(self):
+        page = self.page
+        self.change(self.ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        with patch("projects.connections", return_value=[self.base("Другая", version="8.5"),
+                                                        self.base("Файловая", version="8.3")]):
+            first = self.open_bases()
+            first.click(button="right")
+            self.item("Обновить").click()
+            page.click("#wsApply")
+            expect(page.locator("#wsVersion")).to_have_value("8.5")
+            page.click("#wsCancel")
+            self.assertEqual(self.ws.state["apps"], [])
+            page.locator("#wsBases button").last.click(button="right")
+            self.item("Обновить расширение…").click()
+            page.click("#wsApply")
+            expect(page.locator("#wsSyncTarget")).to_have_value(self.ws.state["projects"][-1]["id"])
+            page.click("#wsCancel")
+            self.assertEqual(len(self.ws.state["apps"]), 1)
+            self.assertEqual(self.db.loads, [])
+
+    def test_drop_and_bound_menu(self):
+        page = self.page
+        self.change(self.ws, op="bind", owner="main", base=dict(
+            kind="server", server="LOCALHOST", ref="DEMO", user="Тест", name="Другая подпись", password="private"))
+        row = self.open_bases()
+        server = page.locator("#wsBases button").last
+        server.click(button="right")
+        with patch("client_auth.spawn") as spawn:
+            with page.expect_response(lambda r: r.request.method == "POST" and "/api/workspace" in r.url):
+                self.item("Запустить Конфигуратор").click()
+            self.assertEqual(spawn.call_args.args[1]["protectedPassword"], SECRET)
+        for output in (page.content(), str(self.ws.view()), str(self.ws.events.read(0))):
+            self.assertNotIn(SECRET, output)
+        row.hover()
+        page.mouse.down()
+        page.locator("#wsApps").hover()
+        expect(page.locator("#panelPreview")).to_have_attribute("data-label", "Привязать базу")
+        page.keyboard.press("Escape")
+        page.mouse.up()
+        expect(page.locator("#panelPreview")).to_be_hidden()
+        self.assertEqual(len(self.ws.state["apps"]), 1)
+        row.hover()
+        dragged = row.element_handle()
+        page.mouse.down()
+        target = page.locator("#wsApps").bounding_box()
+        page.mouse.move(target["x"] + 20, target["y"] + 10)
+        # A finished command paints the list again, and the dragged row is not in it any more.
+        self.assertFalse(dragged.evaluate("""el => {
+            $("wsSearch").dispatchEvent(new Event("input"));
+            return el.isConnected;
+        }"""))
+        page.mouse.move(target["x"] + 25, target["y"] + 12)
+        page.mouse.up()
+        expect(page.locator("#wsApps")).to_contain_text("Файловая")
+        page.click('[data-panel="processes"]')
+        expect(page.locator("#wsApps")).to_be_hidden()
+        server.drag_to(page.locator('[data-panel="wsPanel"]'))
+        expect(page.locator("#wsApps")).to_be_visible()
+        expect(page.locator("#status")).to_contain_text("уже привязана")
+        self.assertEqual(len(self.ws.state["apps"]), 2)
+        expect(page.locator("#wsDialog")).to_be_hidden()
+
     def test_export_window(self):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"], base=self.base("Файловая"))
         self.page.goto(self.url)
