@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 import subprocess
+from threading import Lock
+from unittest.mock import patch
 
 from test_git_history import Repository, git, git_workspace, write
 from test_git_window import Browser, SNAPSHOT, expect
@@ -24,6 +26,7 @@ class Operations(Repository):
     def setUp(self):
         super().setUp()
         self.workspace.busy = lambda: False
+        self.workspace.writer = Lock()
         self.workspace.runtime = self.folder / "workspace" / ".metadata" / "BetterTools"
         configure(self.repo)
         self.base = self.commit("Начало")
@@ -94,8 +97,8 @@ class Operations(Repository):
         # Repeat one subtree so the name list exceeds 8 MiB without checking out any files.
         def tree(kind, oid):
             rows = "".join(f"{kind} {oid}\t{i:03}-{'x' * 104}\n" for i in range(200))
-            return subprocess.run(["git", "mktree"], cwd=self.repo, text=True, input=rows,
-                                  capture_output=True, check=True).stdout.strip()
+            return subprocess.run(["git", "mktree"], cwd=self.repo, input=rows.encode(),
+                                  capture_output=True, check=True).stdout.decode().strip()
 
         subtree = tree("100644 blob", git(self.repo, "rev-parse", "HEAD:cf/Configuration.xml"))
         large = git(self.repo, "commit-tree", tree("040000 tree", subtree), "-m", "Выгрузка")
@@ -182,9 +185,11 @@ class Operations(Repository):
         reverse = self.commit("Папка вместо файла")
         private = directory / "bar.log"
         private.write_bytes(b"keep")
-        for ignored in (False, True):
+        for ignored in (True, False):
             if ignored:
                 (self.repo / ".git/info/exclude").write_text("*.log\n")
+            else:
+                (self.repo / ".git/info/exclude").write_text("")
             for action in ("revert", "stashApply"):
                 with self.assertRaisesRegex(ValueError, "cf/foo/bar.log"):
                     if action == "revert":
@@ -193,6 +198,7 @@ class Operations(Repository):
                         self.call("stashApply", ref="stash@{0}")
                 self.assertEqual(private.read_bytes(), b"keep")
         git(self.repo, "switch", "-q", "main")
+        (self.repo / ".git/info/exclude").write_text("*.log\n")
         with self.assertRaisesRegex(ValueError, "cf/foo/bar.log"):
             self.action("pick", other)
         self.assertEqual(private.read_bytes(), b"keep")
@@ -341,6 +347,31 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.action("amend", git(self.repo, "rev-parse", "HEAD"), message="Чужой файл")
 
+    def test_remote_check_allows_save_and_detects_changed_projects(self):
+        run = git_workspace.run
+        git(self.repo, "remote", "add", "origin", str(self.folder / "empty"))
+        git(self.repo, "init", "--bare", str(self.folder / "empty"))
+
+        def while_reading(root, args, **kwargs):
+            if "ls-remote" in args:
+                self.assertFalse(self.workspace.writer.locked())
+                self.workspace.state["revision"] += 1
+            return run(root, args, **kwargs)
+
+        with patch.object(git_workspace, "run", while_reading), self.assertRaisesRegex(ValueError, "Состояние Git"):
+            self.action("amend", message="Другой проект")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+
+    def test_shallow_clone_rejects_amend_and_revert_of_boundary(self):
+        head = self.change("Только вершина")
+        clone = self.folder / "clone"
+        git(self.folder, "clone", "-q", "--depth=1", self.repo.as_uri(), str(clone))
+        self.project["path"] = str(clone / "cf")
+        for action in ("amend", "revert"):
+            with self.assertRaisesRegex(ValueError, "Нужна полная история"):
+                self.action(action, head, message="Правка")
+        self.assertEqual(git(clone, "rev-parse", "HEAD"), head)
+
     def test_fetch_tracking_and_live_remote_check(self):
         server = self.folder / "server"
         git(self.repo, "clone", "-q", ".", str(server))
@@ -434,6 +465,18 @@ class Operations(Repository):
         self.assertEqual(git(self.repo, "show", "stash:cf/note.txt"), "saved")
         self.assertFalse(any((self.workspace.runtime / "tmp").iterdir()))
 
+    def test_ignored_name_differing_in_case(self):
+        git(self.repo, "config", "core.ignorecase", "true")
+        self.file.write_text("saved")
+        git(self.repo, "add", "cf/note.txt")
+        self.call("stash")
+        (self.repo / ".git/info/exclude").write_text("*.txt\n")
+        private = self.root / "Note.txt"
+        private.write_text("keep")
+        with self.assertRaisesRegex(ValueError, "cf/Note.txt"):
+            self.call("stashApply", ref="stash@{0}")
+        self.assertEqual(private.read_text(), "keep")
+
     def test_stash_leaves_neighbor_unless_staged(self):
         write(self.repo, "sibling/file", "base")
         self.commit("Сосед")
@@ -491,7 +534,9 @@ class Menu(Browser):
             expect(page.locator("#gitConflict")).to_be_visible()
             expect(page.locator("#gitContinue")).to_be_disabled()
             expect(page.locator("#gitAbort")).to_be_enabled()
-            expect(page.locator("#gitPendingText")).to_contain_text(snapshot["pending"]["error"])
+            error = snapshot["pending"]["error"]
+            expect(page.locator("#gitPendingText")).to_contain_text(error.splitlines()[0])
+            expect(page.locator("#gitPendingText")).to_have_attribute("title", error)
             shots(page, "conflict")
             page.click("#gitAbort")
             page.click("dialog.question .yes")
@@ -540,6 +585,34 @@ class Menu(Browser):
                 expect(menu).to_contain_text("Сохраните")
             finally:
                 page.evaluate("tabs.pop()")
+
+    def test_stash_refusal_lists_file_and_allows_retry(self):
+        git(self.root, "init", "-qb", "main")
+        configure(self.root)
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "Начало")
+        saved = self.root / "local.txt"
+        saved.write_text("saved")
+        git(self.root, "stash", "push", "-u", "-m", "Правка")
+        (self.root / ".git/info/exclude").write_text("local.txt\n")
+        saved.write_text("private")
+        snapshot = dict(SNAPSHOT, stashes=[git(self.root, "stash", "list", "--format=%gd %s")],
+                        stashHashes=[git(self.root, "rev-parse", "stash")])
+        with self.session() as page:
+            page.route("**/api/git", lambda route: route.fulfill(json=snapshot)
+                       if route.request.post_data_json["op"] == "status" else route.continue_())
+            page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
+            page.click("#perspective button[value=git]")
+            expect(page.locator("#gitBranch")).to_be_enabled()
+            page.select_option("#gitAction", "stashApply")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("local.txt")
+            self.assertEqual(saved.read_text(), "private")
+            shots(page, "stash")
+            saved.rename(self.folder / "private")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertEqual(saved.read_text(), "saved")
 
     def test_detached_warning_and_unsaved_fetch(self):
         git(self.root, "init", "-qb", "main")

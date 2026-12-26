@@ -324,7 +324,8 @@ window.gitTools = (() => {
       "remoteAdd",
       "stashDrop",
     ].includes(op);
-    if ((modifiesFiles || op === "stashDrop" || (op === "historyAction" && !["branch", "tag"].includes(data.action))) && historyOps.unsaved()) {
+    const needsSave = modifiesFiles || op === "stashDrop" || (op === "historyAction" && !["branch", "tag"].includes(data.action));
+    if (needsSave && historyOps.unsaved()) {
       message(historyOps.unsaved(), true);
       return historyOps.unsaved();
     }
@@ -456,16 +457,18 @@ window.gitTools = (() => {
       }[op] || ["Выполнить"];
       return mutate(op, {}, { text: title + " · " + summary.branchName + "?", title: "Git", yes, danger });
     }
-    const asked = snapshot;
+    const asked = snapshot, id = project;
     projects.modal(
       title,
       "<p>" + esc(summary.repoRoot) + "</p>" + fields,
       op === "stashDrop" ? "Удалить" : op === "stash" ? "Спрятать" : "Выполнить",
       async () => {
-        if (snapshot !== asked) throw Error("Состояние Git изменилось. Откройте окно заново.");
+        if (snapshot !== asked && (op !== "stashApply" || !snapshot || project !== id ||
+            snapshot.summary.repoRoot !== summary.repoRoot || snapshot.summary.branchName !== summary.branchName))
+          throw Error("Состояние Git изменилось. Откройте окно заново.");
         const data = {
           message: $("gitStashMessage")?.value,
-          stashHash: snapshot.stashHashes?.[$("gitRevision")?.selectedIndex],
+          stashHash: asked.stashHashes?.[$("gitRevision")?.selectedIndex],
           remote: $("gitRemote")?.value,
           branch: $("gitTarget")?.value,
           address: $("gitAddress")?.value,

@@ -83,7 +83,9 @@ window.createGitOps = ({ current, project, request, mutate, message }) => {
     $("gitPending").hidden = !pending;
     if (!pending) return;
     const names = { pick: "Перенос коммита", revert: "Отмена коммита" };
-    $("gitPendingText").textContent = [names[pending.action], ...pending.files, pending.error].filter(Boolean).join(" · ");
+    const text = $("gitPendingText");
+    text.title = pending.error || "";
+    text.textContent = [names[pending.action], ...pending.files, text.title.split("\n")[0]].filter(Boolean).join(" · ");
     const reason = unsaved() || (!ready ? "Выполняется операция Git" : "");
     $("gitAbort").title = reason || pending.abortReason || "";
     $("gitAbort").disabled = !!$("gitAbort").title;

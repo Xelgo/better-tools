@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
+from unicodedata import normalize
 from uuid import uuid4
 
 from storage import is_service_path, temporary_directory
@@ -104,13 +105,18 @@ class Operations:
     def overwrite_reason(self, paths):
         # Without exclusions Git lists both ignored and untracked files. A file may
         # replace a directory or the other way round, including after a rename.
-        changed = {Path(name) for name in paths if name}
+        ignore_case = self.git("config", "--bool", "--default=false", "core.ignorecase").strip() == "true"
+
+        def key(name):
+            return Path(normalize("NFC", name).casefold() if ignore_case else name)
+
+        changed = {key(name) for name in paths if name}
         blocked = {p.as_posix() for p in changed if is_service_path(p)}
         others = self.listing("ls-files", "--others", "-z")
         if others:
             parents = {parent for path in changed for parent in path.parents}
             for name in others.rstrip("\0").split("\0"):
-                path = Path(name)
+                path = key(name)
                 if path in changed or path in parents or not changed.isdisjoint(path.parents):
                     blocked.add(name)
         return "Git может заменить или удалить файлы · " + ", ".join(sorted(blocked)) if blocked else ""
@@ -173,7 +179,8 @@ class Operations:
         delete = clean or attached or ref_reason or ("" if included else "Коммит ещё не в текущей ветке")
         if branch and not delete:
             upstream = self.git("for-each-ref", "--format=%(upstream)", "--count=1", ref).strip()
-            if upstream and self.git("rev-parse", "--revs-only", upstream) and self.git("rev-list", "-1", value, "--not", upstream, "--"):
+            if (upstream and self.git("rev-parse", "--revs-only", upstream)
+                    and self.git("rev-list", "-1", value, "--not", upstream, "--")):
                 delete = "Коммит ещё не входит в " + upstream.removeprefix("refs/remotes/")
         reasons = dict(branch=busy, tag=busy, switch=switch, delete=delete,
                        pick=single or ("Коммит уже в текущей ветке" if included else ""),
@@ -241,7 +248,16 @@ class Operations:
         return {}
 
     def amend(self, body, message):
+        revision = body.get("revision", self.workspace.state["revision"])
+        remotes = self.git("remote", "-v")
         check_remote(self.git, self.head)
+        with self.workspace.writer:
+            if revision != self.workspace.state["revision"] or remotes != self.git("remote", "-v"):
+                raise ValueError(STALE)
+            self.commit_amend(body, message)
+
+    def commit_amend(self, body, message):
+        self.check_amend(body)
         tree = self.git("write-tree").strip()
         with self.trial() as trial:
             trial("read-tree", "-u", "-m", "HEAD", tree)
@@ -249,10 +265,13 @@ class Operations:
             commit = trial("rev-parse", "HEAD").strip()
             if trial("rev-parse", "HEAD^{tree}").strip() != tree:
                 raise ValueError("Хук изменил состав коммита. Проверьте индекс и выполните git commit --amend вручную.")
+        self.check_amend(body)
+        self.git("update-ref", "-m", "commit (amend): " + message.splitlines()[0][:100], "HEAD", commit, self.head)
+
+    def check_amend(self, body):
         checked = Operations(self.workspace, self.original_git, self.in_project).options(body)
         if checked["reasons"]["amend"] or checked["token"] != body["token"]:
             raise ValueError(STALE)
-        self.git("update-ref", "-m", "commit (amend): " + message.splitlines()[0][:100], "HEAD", commit, self.head)
 
     def stash(self, body):
         op = body["op"]
@@ -302,7 +321,8 @@ class Operations:
         return {}
 
     def paths_from_trial(self, trial):
-        return self.listing("diff", "--no-renames", "--name-only", "-z", "HEAD", "--", git=trial).split("\0")
+        changed = self.listing("diff", "--no-renames", "--name-only", "-z", "HEAD", "--", git=trial)
+        return (changed + self.listing("ls-files", "--others", "-z", git=trial)).split("\0")
 
     def fingerprint(self, changes):
         from git_workspace import file_stamps
