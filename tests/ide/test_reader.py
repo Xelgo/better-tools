@@ -349,16 +349,17 @@ class Reader(unittest.TestCase):
     def test_fetch_leaves_writer_free_but_pull_needs_it(self):
         calls = []
 
-        def run(root, args):
-            if args[0] in ("fetch", "pull"):
+        def run(root, args, **options):
+            if args[0] in ("fetch", "merge"):
                 calls.append((args[0], self.server.writer.locked()))
             return "origin\n" if args == ("remote",) else ""
 
         body = dict(project="main", remote="origin", confirm=True)
-        with patch.object(app.git_workspace, "run", run):
+        with patch.object(app.git_workspace, "run", run), patch.object(app.git_workspace.git_ops, "Operations") as ops:
+            ops.return_value.branch_overwrite_reason.return_value = ""
             self.api("git", dict(body, op="fetch"))
             self.api("git", dict(body, op="pull", branch="main"))
-        self.assertEqual(calls, [("fetch", False), ("pull", True)])
+        self.assertEqual(calls, [("fetch", False), ("fetch", True), ("merge", True)])
 
     def test_pull_waits_for_fetch_without_blocking_edits(self):
         self.check_git_queue("fetch", "pull")

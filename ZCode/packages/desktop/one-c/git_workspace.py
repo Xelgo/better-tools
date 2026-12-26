@@ -380,7 +380,7 @@ def execute(workspace, body, *, gone=None):
         directory = (root / common).resolve(strict=True)
         with _fetch_guard:
             lock = _fetch_locks.setdefault(directory, Lock())
-        # fetch 和 pull 都写 FETCH_HEAD，各工作树还共享远程引用。先释放表锁，再取仓库锁，只有 pull 最后取 writer。
+        # Worktrees share remote refs. Take the repository lock first, then the writer only for pull.
         with lock, workspace.writer if body["op"] == "pull" else nullcontext():
             if state["revision"] != workspace.state["revision"] or root.resolve(strict=True) != root:
                 raise ValueError("Состав проектов изменился. Обновите рабочую область.")
@@ -412,6 +412,13 @@ def _execute(workspace, body, project, root, gone):
 
     def revision(ref):
         return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
+
+    def checked_target(ref):
+        commit = revision(ref)
+        reason = git_ops.Operations(workspace, git, in_project).branch_overwrite_reason(commit, op)
+        if reason:
+            raise ValueError(reason)
+        return commit
 
     if op in git_ops.OPS:
         return git_ops.Operations(workspace, git, in_project).execute(body)
@@ -471,8 +478,10 @@ def _execute(workspace, body, project, root, gone):
         raise ValueError("Файл не найден")
     if op in ("create", "switch"):
         git("check-ref-format", "--branch", name_arg(body["branch"]))
-        if op == "switch" and (warning := git_ops.check_switch(git)):
-            return warning
+        if op == "switch":
+            if warning := git_ops.check_switch(git):
+                return warning
+            checked_target("refs/heads/" + body["branch"])
     if op == "deleteBranch":
         branch = name_arg(body["branch"])
         git("check-ref-format", "--branch", branch)
@@ -576,15 +585,18 @@ def _execute(workspace, body, project, root, gone):
         else:
             branch = name_arg(body["branch"])
             git("check-ref-format", "--branch", branch)
-            git("pull", "--ff-only", remote, branch)
-    elif op in ("merge", "rebase", "reset"):
-        commit = revision(body["ref"])
-        if op == "reset":
-            git("reset", "--mixed", commit)
-        elif op == "merge":
-            git("merge", "--no-edit", commit)
-        else:
-            git("rebase", commit)
+            ref = "refs/worktree/pull"
+            try:
+                git("fetch", "--no-write-fetch-head", remote, f"+refs/heads/{branch}:{ref}")
+                git("merge", "--ff-only", checked_target(ref))
+            finally:
+                git("update-ref", "-d", ref)
+    elif op == "reset":
+        git("reset", "--mixed", revision(body["ref"]))
+    elif op == "merge":
+        git("merge", "--no-edit", checked_target(body["ref"]))
+    elif op == "rebase":
+        git("rebase", checked_target(body["ref"]))
     elif op in ("mergeAbort", "rebaseAbort", "rebaseContinue"):
         git("merge" if op == "mergeAbort" else "rebase", "--continue" if op == "rebaseContinue" else "--abort")
     else:
