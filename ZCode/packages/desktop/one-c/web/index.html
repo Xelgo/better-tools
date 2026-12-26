@@ -517,6 +517,7 @@
             <div class="wsBar">
               <strong>Поиск</strong>
               <div class="fill"></div>
+              <button id="toggleReplace" aria-expanded="false" aria-controls="replaceControls">Замена</button>
               <button id="searchPrevious" class="previousHit" data-icon="arrow-up" title="Предыдущее совпадение" disabled></button>
               <button id="searchNext" class="nextHit" data-icon="arrow-down" title="Следующее совпадение" disabled></button>
               <button id="closeSearch" data-icon="x" title="Закрыть"></button>
@@ -534,6 +535,11 @@
               <label><input type="checkbox" id="searchWord" /> Слово целиком</label>
               <button id="searchStart" type="submit">Найти</button>
               <button id="searchStop" type="button" hidden>Остановить</button>
+              <div id="replaceControls" hidden>
+                <input id="replaceText" type="search" placeholder="Заменить на" aria-label="Заменить на" />
+                <button id="replaceApply" type="button" disabled>Заменить (0)</button>
+                <button id="replaceUndo" type="button" hidden>Отменить замену</button>
+              </div>
             </form>
             <div id="searchSummary" role="status">
               <span id="searchProgress">Поиск в сохранённых модулях BSL</span>
@@ -541,6 +547,7 @@
               <span id="searchError" hidden></span>
               <strong id="searchStale" hidden>Результаты устарели</strong>
             </div>
+            <details id="replaceReport" hidden><summary></summary><div></div></details>
             <div id="wsHits" class="searchResults"></div>
           </div>
           <div id="wsPanel" class="wsColumn" hidden>
@@ -1450,6 +1457,7 @@
     <script src="debugger.js"></script>
     <script src="processes.js"></script>
     <script src="merge.js"></script>
+    <script src="moduleReplace.js"></script>
     <script src="moduleSearch.js"></script>
     <script src="mainProjectActions.js"></script>
     <script src="workspaceActions.js"></script>

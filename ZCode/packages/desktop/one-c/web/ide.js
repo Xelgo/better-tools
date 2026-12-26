@@ -672,7 +672,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if (projects.busy() || supportEditor.dirty() || tabs.some((t) => t.dirty || t.saving)) {
+  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => t.dirty || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
   }

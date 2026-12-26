@@ -74,14 +74,19 @@ window.searchResults = (() => {
       return group(parent, p.workspaceId, p.label, nodeIcon(p.type, "projectIcon"));
     }
 
-    function append(hit, html, parent = list) {
-      const path = hit.modulePath;
+    function fileGroup(path, mode = "bsl", parent = list) {
       if (!projects.forPath(path)?.cfg) return;
       const info = moduleInfo.describe(path);
       const project = projectGroup(info.project, parent);
       const object = group(project, info.object, info.objectName, nodeIcon({ kind: info.kind || "Object" }));
+      return group(object, path, info.moduleName, nodeIcon(mode));
+    }
+
+    function append(hit, html, parent) {
+      const path = hit.modulePath;
       const mode = /\.bsl$/i.test(path) ? "bsl" : "xml";
-      const file = group(object, path, info.moduleName, nodeIcon(mode));
+      const file = fileGroup(path, mode, parent);
+      if (!file) return;
       const button = document.createElement("button");
       const pos = hit.line + ":" + hit.column;
       button.innerHTML = "<small>" + pos + "</small>" + html;
@@ -89,13 +94,14 @@ window.searchResults = (() => {
       button.onclick = () => navigate(button, hit, mode);
       file.append(button);
       next.disabled = previous.disabled = false;
+      return button;
     }
 
     async function navigate(button, hit, mode) {
       current?.removeAttribute("aria-current");
       current = button;
       current.setAttribute("aria-current", "true");
-      for (let group = button.parentElement; group !== list; group = group.parentElement) group.open = true;
+      for (let group = button.closest("details"); group !== list; group = group.parentElement) group.open = true;
       button.scrollIntoView({ block: "nearest" });
       const path = hit.modulePath;
       try {
@@ -133,7 +139,7 @@ window.searchResults = (() => {
       const rows = [...list.querySelectorAll("summary, button")].filter(row => row.getClientRects().length);
       rows[rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
     };
-    return { reset, projectGroup, append, changed, drafts, sync };
+    return { reset, projectGroup, fileGroup, append, includes, changed, drafts, sync };
   }
   return { create, control };
 })();

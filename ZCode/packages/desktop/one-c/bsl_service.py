@@ -136,7 +136,7 @@ def _search_files(dump, skip, panel, scope, folder, opened):
             continue
         if binary:
             if "Ext" in module.parts and not (dump.root / rel).is_file():
-                panel(unavailable=True)
+                panel(unavailable=path)
         else:
             yield rel
 
@@ -162,7 +162,7 @@ def _positions(line, normalize, pattern):
 
 
 def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
-                whole_word=False):
+                whole_word=False, drafts=None, busy=False):
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
     literal = re.escape(needle)
@@ -184,11 +184,15 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
     files = _search_files(dump, skip, panel, scope, folder, opened)
     if not panel:
         files = sorted(files)
-        support = dump.support
+    support = dump.support
     for rel in files:
         path = scope + rel
         try:
-            source = dump.path(rel).read_text("utf-8-sig")
+            raw = dump.path(rel).read_bytes()
+            source = raw.decode("utf-8-sig")
+            if panel and drafts and path in drafts:
+                source = drafts[path]
+            source = source.replace("\r\n", "\n").replace("\r", "\n")
         except (OSError, ValueError):
             if panel:
                 panel(skipped=True)
@@ -203,18 +207,24 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
             rows = source.split("\n") if panel else source.splitlines()
             lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
         read_only = None
+        info = {}
         for number, line in lines:
-            if not panel and read_only is None:
+            if read_only is None:
                 read_only = not dump.permission(rel, support=support)[0]
+                if read_only:
+                    info["readOnly"] = True
+                if panel:
+                    info["revision"] = sha256(raw).hexdigest()
+                    if busy:
+                        info["reason"] = "Проект занят"
             if read_only and len(locked) > limit:
                 break
             positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
             for position in positions:
                 if len(matches) == limit:
                     return result(True)
-                hit = dict(modulePath=path, line=number, **position)
-                if read_only:
-                    hit["readOnly"] = True
+                hit = dict(modulePath=path, line=number, **position, **info)
+                if not panel and read_only:
                     locked.append(hit)
                 else:
                     matches.append(hit)

@@ -73,6 +73,7 @@ window.ideSettings = (() => {
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы", "Ctrl+Shift+M", "toggleProblems"],
     ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
+    ["replaceModules", "Заменить в модулях", "Ctrl+Shift+H"],
     ["searchNext", "Следующее совпадение", "F8", "searchNext"],
     ["searchPrevious", "Предыдущее совпадение", "Shift+F8", "searchPrevious"],
     ["locate", "Показать в дереве", "Ctrl+T", "locate"],
@@ -142,7 +143,7 @@ window.ideSettings = (() => {
 
   function commandAlias(id, key) {
     // keyName and saved bindings put Meta after Shift.
-    return ["save", "locate", "toggleProblems", "searchModules"].includes(id) && bindings[id] === defaults[id] &&
+    return ["save", "locate", "toggleProblems", "searchModules", "replaceModules"].includes(id) && bindings[id] === defaults[id] &&
       key === defaults[id].replace(/^Ctrl\+(Shift\+)?/, "$1Meta+");
   }
 
@@ -201,6 +202,7 @@ window.ideSettings = (() => {
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
     else if (id === "searchModules") moduleSearch.open();
+    else if (id === "replaceModules") moduleSearch.openReplace();
     else if (id === "searchTree") {
       $("navigator").hidden = false;
       panelDock.refresh?.("navigator");
