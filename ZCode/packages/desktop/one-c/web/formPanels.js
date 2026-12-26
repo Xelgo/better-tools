@@ -91,7 +91,8 @@ function paneTabs(host, selected) {
   }
 }
 function formOrigin(node) {
-  return ({source: "Из основной конфигурации · Только чтение",
+  if (node.extensionOrigin === "source" && node.group) return "Из основной конфигурации · Только чтение";
+  return ({source: node.owner ? "Основная конфигурация" : "Основная конфигурация · доступно заимствование",
     borrowed: "Заимствовано из основной конфигурации", own: "Добавлено в расширении",
     extension: "Форма заимствована из основной конфигурации"})[node.extensionOrigin] || "";
 }
@@ -112,7 +113,7 @@ function changedFormNode(t, n) {
 function updateFormActions(t) {
   const enabled = borrowedForm(t);
   const badge = $("extensionFormStatus"), toggle = $("changedFormOnly"), reload = $("refreshExtensionForm");
-  const source = enabled && (t.formMember || t.byId.get(t.ref))?.extensionOrigin === "source";
+  const source = enabled && t.doc.extensionForm.minimal && (t.formMember || t.byId.get(t.ref))?.extensionOrigin === "source";
   $("bindCommand").disabled = source;
   $("formEvents").disabled = source;
   badge.hidden = toggle.hidden = reload.hidden = !enabled;

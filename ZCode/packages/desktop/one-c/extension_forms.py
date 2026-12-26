@@ -281,8 +281,11 @@ def _merge(form, working):
 def empty_snapshot(base):
     if base is None:
         return False
-    parts = _children(base)
-    return [p.tagName for p in parts] == ["AutoCommandBar", "Attributes"] and not any(_children(p) for p in parts)
+    if isinstance(base, minidom.Element):
+        parts = [(p.tagName, len(_children(p))) for p in _children(base)]
+    else:
+        parts = [(p.tag, len(p)) for p in base]
+    return parts == [("AutoCommandBar", 0), ("Attributes", 0)]
 
 
 def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "",
@@ -471,10 +474,7 @@ def _source_controls(nodes, fields):
             if prop.get("choices"):
                 prop["display"] = prop.pop("choices").get(prop["value"], prop["value"])
         if host:
-            if host is bar and not host.get("extensionChanged"):
-                host.update(extensionOrigin="source", support=0, props=node["props"])
-            else:
-                _inherit_properties(host, node["props"])
+            _inherit_properties(host, node["props"])
         else:
             host = dict(id="source-" + node["id"], name=node["name"], kind=node["kind"], group=node["group"],
                         parent=parents[node["parent"]]["id"], props=node["props"], support=0, extensionOrigin="source")

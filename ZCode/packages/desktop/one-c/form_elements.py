@@ -388,11 +388,11 @@ def add_command(raw, name, title):
     return insert(raw, root, root, "", content, section="Commands")
 
 
-def place(raw, spec, available):
+def place(raw, spec, available, source_names=()):
     root = xml(raw)
     if isinstance(spec, dict) and isinstance(spec.get("dataPath"), str):
         spec = dict(spec, dataPath=data_path(spec["dataPath"].strip(), available))
-    parent, content, name = form_controls.template(root, spec, available)
+    parent, content, name = form_controls.template(root, spec, available, source_names)
     raw = insert(raw, root, parent, spec.get("before", ""), content)
     if spec.get("command"):
         raw = add_command(raw, spec["command"], spec.get("title"))
@@ -406,6 +406,14 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
     if not isinstance(steps, list) or not steps or len(steps) > 128:
         raise ValueError("От 1 до 128 структурных изменений формы за одно сохранение")
     available = paths(dump, rel, raw, draft)
+    original = None
+    source_names = ()
+    if b"<BaseForm" in raw and any(isinstance(s, dict) and "element" in s for s in steps):
+        source = extension_forms.original(dump, rel)
+        if source:
+            original = xml(source[1])
+            if extension_forms.empty_snapshot(xml(raw).find("BaseForm")):
+                source_names = {n.get("name").casefold() for n in form_rename.controls(original)}
     cfg = None
     for step in steps:
         if not isinstance(step, dict):
@@ -492,10 +500,9 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
         else:
             element = step["element"]
             command = element.get("command") if isinstance(element, dict) else None
-            if command and b"<BaseForm" in raw:
-                source = extension_forms.original(dump, rel)
-                own, main = ({c.get("name", "").casefold() for c in xml(part).findall("Commands/Command")}
-                             for part in (raw, source[1] if source else raw))
+            if command and original is not None:
+                own, main = ({c.get("name", "").casefold() for c in part.findall("Commands/Command")}
+                             for part in (xml(raw), original))
                 if str(command).casefold() in main - own:
                     raise ValueError(f'Команда "{command}" принадлежит основной форме. Укажите другое имя.')
             if support.rules and isinstance(element, dict) and element.get("parent"):
@@ -509,7 +516,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 root, parent, content, name = form_clipboard.paste(dump, rel, raw, element, available, pictures)
                 raw = insert(raw, root, parent, element.get("before", ""), content, preserve_lf=True)
             else:
-                raw, name = place(raw, element, available)
+                raw, name = place(raw, element, available, source_names)
         # Later property and selection IDs are positional. Owner edits can change generated columns.
         if "previewRevision" in step and step["previewRevision"] != sha256(raw).hexdigest():
             raise ValueError("Состав реквизитов изменился. Отмените добавление элемента и повторите его.")

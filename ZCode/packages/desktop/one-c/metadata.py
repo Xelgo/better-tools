@@ -1301,10 +1301,11 @@ class Dump:
             for info in list_sources.values():
                 info["canCreateBasedOn"] = f"{info['kind']}.{info['source']}" in bases
         # 对象表单的 Form 来源也包含重要命令，独立全局命令组只决定它们的显示位置。
+        forms = (root, reader.original) if minimal else (root,)
         form_source = 'Object.' in main_type and (layout.get('autofill') or any(
-            group.findtext('CommandSource') == 'Form' for group in root.findall('AutoCommandBar//ButtonGroup')))
+            group.findtext('CommandSource') == 'Form' for form in forms for group in form.findall('AutoCommandBar//ButtonGroup')))
         global_source = any(g.findtext('CommandSource') == 'FormCommandPanelGlobalCommands' and
-                            not g.findall('ChildItems/*') for g in root.iter('ButtonGroup'))
+                            not g.findall('ChildItems/*') for form in forms for g in form.iter('ButtonGroup'))
         if not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources))):
             targets = {}
             if 'Object.' in main_type:
@@ -1314,9 +1315,7 @@ class Dump:
                 if info['source']:
                     target = f"cfg:{info['kind']}Ref.{info['source']}"
                     info['globalCommands'] = targets.setdefault(target, [])
-            excluded = {e.text for e in root.iter('CommandName')}
-            if minimal:
-                excluded.update(e.text for e in reader.original.iter('CommandName'))
+            excluded = {e.text for form in forms for e in form.iter('CommandName')}
             excluded.update(e.text for e in root.findall('CommandSet/ExcludedCommand'))
             excluded.update(i.findtext('Command') for i in root.findall('CommandInterface/CommandBar/Item')
                             if i.findtext('Visible/Common', i.findtext('DefaultVisible')) == 'false')

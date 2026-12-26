@@ -217,6 +217,7 @@ class BorrowForm(McpArea):
         self.assertEqual((self.ext / BODY).read_bytes(), raw)
 
     def test_minimal_direct(self):
+        write(self.src, BODY, listing([]).replace('id="-1"/>', 'id="-1"><Autofill>false</Autofill></AutoCommandBar>'))
         self.add(modulePath=MODULE)
         dump = app.Dump(self.ext)
         dump.base_configuration, dump.base_dump = str(self.src), app.Dump(self.src)
@@ -225,7 +226,10 @@ class BorrowForm(McpArea):
         self.assertEqual(len(view["layout"]["children"]), 2)
         nodes = {n["id"]: n for n in view["nodes"]}
         bar = nodes[view["layout"]["barRef"]]
-        self.assertEqual((bar["kind"], bar["extensionOrigin"], bar["support"]), ("AutoCommandBar", "source", 0))
+        self.assertEqual((bar["kind"], bar["extensionOrigin"]), ("AutoCommandBar", "borrowed"))
+        self.assertTrue(bar["support"])
+        autofill = next(p for p in bar["props"] if p["key"] == "Autofill")
+        self.assertEqual((autofill["value"], autofill["kind"]), ("false", "readonly"))
         for item in view["layout"]["children"]:
             node = nodes[item["ref"]]
             self.assertEqual((node["support"], node["extensionOrigin"]), (0, "source"))
@@ -238,6 +242,86 @@ class BorrowForm(McpArea):
             doc = app.document(dump, BODY, raw)
             self.assertIn("недоступна", doc["extensionForm"]["reason"])
             self.assertFalse(doc["layout"]["children"])
+
+    def test_minimal_command_bars(self):
+        bar = ('<AutoCommandBar name="Панель" id="-1"><ChildItems><Button name="Исходная" id="4"/>'
+               '</ChildItems></AutoCommandBar>')
+        write(self.src, BODY, listing([]).replace('<AutoCommandBar name="Панель" id="-1"/>', bar))
+        self.add(modulePath=MODULE)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        for kind, name, parent in (("Table", "Своя", ""), ("Button", "Первая", "Панель"),
+                                   ("Button", "Вторая", "СвояКоманднаяПанель")):
+            state = self.ask("add_form_element", formPath=FQN, revision=state["revision"], kind=kind, name=name, parent=parent)
+            self.assertEqual(state.get("name"), name, state)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.assertEqual([n["origin"] for n in state["bar"]], ["source", "own"])
+        self.assertEqual(state["children"][-1]["bar"][0]["origin"], "own")
+        self.assertIsNone(xml(self.ext / BODY).find("BaseForm/AutoCommandBar/ChildItems"))
+
+    def test_minimal_editor_bars(self):
+        self.add(modulePath=MODULE)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.ask("add_form_element", formPath=FQN, revision=state["revision"], kind="Table", name="Своя")
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            for ref in (state["barRef"], None, state["children"][-1]["barRef"]):
+                if ref:
+                    page.locator(f'#outline [data-ref="{ref}"]').click()
+                self.assertTrue(page.is_enabled("#addFormElement"))
+                page.click("#addFormElement")
+                page.select_option("#formElementKinds", "Button")
+                page.click("#wsApply")
+                page.wait_for_selector("#wsDialog", state="hidden")
+            page.evaluate("saveActive()")
+            page.wait_for_function("!active.saving && !active.dirty")
+        form = xml(self.ext / BODY)
+        self.assertEqual(len(form.findall("AutoCommandBar/ChildItems/Button")), 2)
+        self.assertEqual(len(form.findall("ChildItems/Table/AutoCommandBar/ChildItems/Button")), 1)
+        self.assertIsNone(form.find("BaseForm/AutoCommandBar/ChildItems"))
+
+    def test_minimal_auto_name(self):
+        write(self.src, BODY, listing([]).replace('<Button name="Проба"', '<Button name="кнопка1"'))
+        self.add(modulePath=MODULE)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        own = self.ask("add_form_element", formPath=FQN, revision=state["revision"], kind="Button")
+        self.assertEqual(own.get("name"), "Кнопка2", own)
+        form = self.add(fqn=FQN)
+        self.assertCountEqual([b.get("name") for b in form.findall("ChildItems/Button")], ["кнопка1", "Кнопка2"])
+
+    def test_borrowed_layout_actions(self):
+        self.add(fqn=FQN, mainAttribute="Layout")
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            for tab, name in (("Реквизиты", "Список"), ("Команды", "Проба")):
+                page.locator(f'#dataTabs [data-pane="{tab}"]').click()
+                field = page.locator("#formData [data-field]").filter(has_text=name)
+                field.click()
+                self.assertTrue(page.is_enabled("#formEvents"))
+                self.assertTrue(page.is_enabled("#bindCommand"))
+                if tab == "Реквизиты":
+                    self.assertIn("доступно заимствование", field.get_attribute("title"))
+                page.click("#formEvents")
+                self.assertEqual(page.input_value("#bindEvent"), "OnOpen")
+                page.click("#wsCancel")
+                page.click("#bindCommand")
+                page.wait_for_selector("#bindName")
+                page.click("#wsCancel")
+
+    def test_minimal_global_commands(self):
+        group = ('<ButtonGroup name="Группа" id="4"><CommandSource>FormCommandPanelGlobalCommands</CommandSource>'
+                 '</ButtonGroup>')
+        write(self.src, BODY, listing([]).replace('id="-1"/>', f'id="-1"><ChildItems>{group}</ChildItems></AutoCommandBar>'))
+        command = descriptor("Command", "Печать", "<Group>FormCommandBarImportant</Group>"
+                             "<CommandParameterType><Type>cfg:CatalogRef.Краски</Type></CommandParameterType>")
+        path = "Catalogs/Краски.xml"
+        write(self.src, path, self.text(self.src, path).replace("<Form>Палитра</Form>", command + "<Form>Палитра</Form>"))
+        self.add(modulePath=MODULE)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        commands = state["listSources"]["Список"].get("globalCommands", [])
+        self.assertEqual([c["CommandName"] for c in commands], ["Catalog.Краски.Command.Печать"])
 
     def test_minimal_editor_interception(self):
         write(self.src, MODULE, "&НаКлиенте\nПроцедура ПриОткрытии(Отказ)\nКонецПроцедуры\n")
@@ -260,6 +344,7 @@ class BorrowForm(McpArea):
             self.assertIn("из основной конфигурации", page.inner_text("#extensionFormStatus"))
             self.assertIn("Таблица", page.inner_text("#outline"))
             self.assertIn("Список", page.inner_text("#formData"))
+            self.assertIn("доступно заимствование", page.get_attribute("#formData [data-field]", "title"))
             page.locator('#dataTabs [data-pane="Команды"]').click()
             self.assertIn("Проба", page.inner_text("#formData"))
             table = page.locator("#outline [data-ref]").filter(has_text="Таблица")

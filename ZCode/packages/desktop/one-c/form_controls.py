@@ -82,7 +82,7 @@ def check_placement(working, parent, available, path, kind):
         raise ValueError("Элемент этого вида нельзя разместить в выбранном контейнере")
 
 
-def template(root, spec, available):
+def template(root, spec, available, source_names=()):
     if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k != "dataPaths"):
         raise ValueError("Проверьте параметры элемента формы")
     working = controls(root)
@@ -115,6 +115,7 @@ def template(root, spec, available):
     base = root.find("BaseForm")
     all_items = working + (controls(base) if base is not None else [])
     taken = {n.get("name").casefold() for n in all_items}
+    taken.update(source_names)
     highest = max((int(e.get("id")) for e in all_items if e.get("id", "").isdigit()), default=0)
 
     def tag_name(key):
