@@ -14,7 +14,7 @@ async function saveActive() {
 async function saveTab(t, quiet = false) {
   if (t.mode === "dcs" && !dcsEditor.flush(t)) return;
   if (!t.ready || !t.dirty || t.saving || t.support === 0) return;
-  const conflict = linkedSaveError(t);
+  const conflict = subsystemEditor.saveError(t) || linkedSaveError(t);
   if (conflict) {
     status(conflict, true);
     return conflict;
@@ -29,6 +29,9 @@ async function saveTab(t, quiet = false) {
   if (t.pictureDraft) body.picture = t.pictureDraft;
   if (t.doc?.pictureStamps) body.pictureStamps = t.doc.pictureStamps;
   if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
+  if (t.subsystemMemberships)
+    body.subsystemMemberships = [...t.subsystemMemberships.values()].map(({name, revision, include}) =>
+      ({name, revision, include}));
   if (t.model) body.text = t.model.getValue();
   else Object.assign(body, { changes: t.changes, orders: t.orders, structure: t.structure, removeFormItems: t.removed?.length ? t.removed : undefined });
   const version = t.model?.getAlternativeVersionId();
@@ -96,6 +99,12 @@ async function saveTab(t, quiet = false) {
       if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
       await refreshSourceTabs(t.path);
       if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
+      if (data.subsystemsChanged?.length) {
+        await Promise.all([
+          window.refreshSubsystems(project.cfg.path, true),
+          window.refreshSubsystemCards(data.subsystemsChanged),
+        ]);
+      }
     }
     delete t.autosaveError;
     mark(t);

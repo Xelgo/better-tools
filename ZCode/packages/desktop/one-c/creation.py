@@ -621,28 +621,40 @@ def project(dump, raw, draft, data, mode, rel="", verify=False, cleared=None):
     return project_fields(dump, raw, draft, data, mode, rel, cleared)
 
 
+def subsystem_refs(cfg):
+    return {f"{e.tag}.{e.text.strip()}" for e in cfg.findall("ChildObjects/*")
+            if e.tag in SUBSYSTEM_KINDS and e.text and e.text.strip()}
+
+
+def content_refs(owner):
+    content = owner.find("Properties/Content")
+    if (content is None or content.attrib or (content.text or "").strip()
+            or any(e.tag != "Item" or len(e) or not (e.text or "").strip() for e in content)):
+        raise ValueError("Неподдерживаемый формат состава")
+    return [item.text.strip() for item in content]
+
+
 def patch_subsystem(raw, owner, cfg, prop, refs):
-    known = {f"{e.tag}.{e.text.strip()}" for e in cfg.findall("ChildObjects/*")
-             if e.tag in SUBSYSTEM_KINDS and e.text and e.text.strip()}
-    return patch_members(raw, owner, prop, refs, known)
+    return patch_members(raw, owner, prop, refs, subsystem_refs(cfg))
 
 
 def patch_members(raw, owner, prop, refs, known=None):
-    content = owner.find("Properties/Content")
-    if (content is None or not prop or content.attrib or (content.text or "").strip()
-            or any(e.tag != "Item" or len(e) or not (e.text or "").strip() for e in content)):
+    if not prop:
         raise ValueError("Неподдерживаемый формат состава")
     if (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)
             or len({r.casefold() for r in refs}) != len(refs)):
         raise ValueError("Нужен список уникальных ссылок для состава")
-    base = prop["id"]
-    existing = [item.text.strip() for item in content]
-    added = set(refs) - set(existing)
-    if known is not None and added - known:
+    existing = content_refs(owner)
+    original = set(existing)
+    added = [ref for ref in refs if ref not in original]
+    if known is not None and set(added) - known:
         raise ValueError("Объект отсутствует в конфигурации или недоступен для включения в подсистему")
+    return write_members(raw, prop["id"], existing, set(refs), added)
+
+
+def write_members(raw, base, existing, selected, added):
     # 部分导出的引用可能是 UUID。原有条目直接复用原始字节，只有新增条目才生成 XML。
     # 保留已有重复引用的相对位置；一个复选框控制该引用的全部原始条目。
-    selected = set(refs)
     keep = [f"{base}.{i}" for i, ref in enumerate(existing) if ref in selected]
     spans = _spans(raw, {base, *keep}, whole=True)
     start, end = spans[base]
@@ -653,7 +665,7 @@ def patch_members(raw, owner, prop, refs, known=None):
     if b"xmlns:xsi=" not in raw[:start]:
         ns += ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
     items.extend(f'<xr:Item{ns} xsi:type="xr:MDObjectRef">{escape(ref)}</xr:Item>'.encode()
-                 for ref in refs if ref in added)
+                 for ref in added)
     replacement = b"<Content/>"
     if items:
         prefix = indent + b"\t"
