@@ -71,6 +71,10 @@ $("filterOutline").oninput = () => {
   active.outlineQuery = $("filterOutline").value;
   paintOutline(active);
 };
+$("layoutToggle").onclick = () => {
+  active.onlyPreview = !active.onlyPreview;
+  $("work").classList.toggle("onlyPreview", !!active.onlyPreview);
+};
 $("foldOutline").onclick = () => {
   if (!$("objectOtherFields").hidden) {
     window.toggleDataGroups(active);
@@ -78,7 +82,6 @@ $("foldOutline").onclick = () => {
   }
   if (active.collapsed.size) active.collapsed.clear();
   else if (active.mode === "form") {
-    if (active.onlyPreview) paintOutline(active, false, true);
     for (const el of $("outline").querySelectorAll("[data-fold]"))
       if (el.dataset.fold !== "0") active.collapsed.add(el.dataset.fold);
   }
@@ -267,10 +270,7 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   }
   if (t.mode === "object") {
     selected = walkTree(t.n.children || [], (n) => n.ref === ref) || t.n;
-    if (selected !== t.n)
-      pathOf(selected)
-        .slice(0, -1)
-        .forEach((p) => (p.open = true));
+    if (selected !== t.n) pathOf(selected).slice(0, -1).forEach((p) => (p.open = true));
     paint();
     reveal();
   }
@@ -293,7 +293,7 @@ function paintDocument(t, focus = false) {
     paintForm(t, focus);
   }
 }
-function paintOutline(t, focus = false, needElements = false) {
+function paintOutline(t, focus = false) {
   if ($("elementsPane").hidden) return;
   const q = normalized(t.outlineQuery),
     root = t.doc.nodes[0],
@@ -322,7 +322,7 @@ function paintOutline(t, focus = false, needElements = false) {
   $("moveUp").disabled = idx <= 0 || !current.support || !siblings[idx - 1]?.support;
   $("moveDown").disabled = idx < 0 || !current.support || !siblings[idx + 1]?.support;
   if (t.mode === "form") {
-    window.paintFormPanels(t, groups, lineage, focus, needElements);
+    window.paintFormPanels(t, groups, lineage, focus);
     return;
   }
   for (const id of ["moveUp","moveDown","foldOutline"]) $(id).hidden = false;
@@ -772,7 +772,7 @@ function propertyRow(t, node, p, central) {
         paintOutline(t);
         if (t.mode === "form") paintForm(t);
       };
-      if (t.mode === "form" && ["text", "multiline"].includes(p.kind)) t.previewTimer = setTimeout(redraw, 120);
+      if (t.mode === "form" && ["text", "multiline"].includes(p.kind)) t.previewTimer = setTimeout(redraw, 300);
       else t.frame = requestAnimationFrame(redraw);
     };
     if (p.kind === "picture") {

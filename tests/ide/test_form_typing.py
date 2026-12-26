@@ -22,7 +22,6 @@ class FormTyping(unittest.TestCase):
                 page.wait_for_selector("#tree .row")
                 page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
                 page.locator(".paper .input").first.click()
-                page.click("#layoutToggle")
                 page.clock.pause_at(4_000_000_000_000)
                 page.evaluate("""() => {
                     const title = active.byId.get(active.ref).props.find(p => p.key === "Title");
@@ -40,12 +39,13 @@ class FormTyping(unittest.TestCase):
                 word = "Количество"
                 for i in range(1, len(word) + 1):
                     self.assertEqual(page.evaluate("typeTitle", word[:i]), word[:i])
-                    page.clock.run_for(50)
-                page.clock.run_for(200)
-                self.assertEqual(page.evaluate("draws"), [1, 0, 0])
-                self.assertIn(word, page.text_content("#preview"))
-                page.evaluate('$("layoutToggle").click()')
+                    if i < len(word):
+                        page.clock.run_for(250)
+                page.clock.run_for(299)
+                self.assertEqual(page.evaluate("draws"), [0, 0, 0])
+                page.clock.run_for(1)
                 self.assertEqual(page.evaluate("draws"), [1, 1, 1])
+                self.assertIn(word, page.text_content("#preview"))
                 self.assertIn(word, page.locator("#outline .picked").get_attribute("title"))
 
                 # Undo, redo and a change of selection before the next preview.
@@ -54,9 +54,12 @@ class FormTyping(unittest.TestCase):
                 self.assertFalse(page.evaluate("active.dirty"))
                 page.evaluate('$("redoDraft").click()')
                 self.assertIn("Сумма", page.text_content("#preview"))
+                draws = page.evaluate("draws")
+                page.clock.run_for(300)
+                self.assertEqual(page.evaluate("draws"), draws)
                 page.evaluate('typeTitle("Остаток")')
                 page.evaluate('document.querySelector("#outline [data-ref=\'0\']").click()')
-                page.clock.run_for(200)
+                page.clock.run_for(300)
                 self.assertEqual(page.evaluate("active.ref"), "0")
                 self.assertIn("Остаток", page.text_content("#preview"))
 
