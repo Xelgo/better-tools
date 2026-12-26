@@ -5,10 +5,12 @@ import os
 import sys
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -254,7 +256,7 @@ class Reader(unittest.TestCase):
         if not hasattr(self, "server"):
             self.server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
             self.server.workspace = self.workspace
-            self.server.writer = threading.Lock()
+            self.server.writer = self.workspace.writer
             self.addCleanup(self.server.server_close)
             thread = threading.Thread(target=self.server.serve_forever, args=(0.02,))
             thread.start()
@@ -343,6 +345,84 @@ class Reader(unittest.TestCase):
             [x["type"] for x in tree["children"][0]["children"]],
             ["CommonModule", "FilterCriterion"],
         )
+
+    def test_fetch_leaves_writer_free_but_pull_needs_it(self):
+        calls = []
+
+        def run(root, args):
+            if args[0] in ("fetch", "pull"):
+                calls.append((args[0], self.server.writer.locked()))
+            return "origin\n" if args == ("remote",) else ""
+
+        body = dict(project="main", remote="origin", confirm=True)
+        with patch.object(app.git_workspace, "run", run):
+            self.api("git", dict(body, op="fetch"))
+            self.api("git", dict(body, op="pull", branch="main"))
+        self.assertEqual(calls, [("fetch", False), ("pull", True)])
+
+    def test_pull_waits_for_fetch_without_blocking_edits(self):
+        self.check_git_queue("fetch", "pull")
+
+    def test_fetch_waits_for_pull(self):
+        self.check_git_queue("pull", "fetch")
+
+    def test_fetch_waits_for_fetch_in_another_worktree(self):
+        self.check_git_queue("fetch", "fetch")
+
+    def check_git_queue(self, first, second):
+        from test_git_history import git, write
+
+        remote = self.root.parent / "remote"
+        outside = self.root.parent / "outside"
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "add", self.config.name)
+        git(self.root, "commit", "-qm", "Начало")
+        git(self.root, "clone", "-q", ".", str(remote))
+        git(remote, "commit", "--allow-empty", "-qm", "Обновление")
+        git(self.root, "remote", "add", "origin", str(remote))
+        if first == second:
+            git(self.root, "worktree", "add", "-qb", "linked", str(outside))
+        else:
+            git(self.root, "clone", "-q", str(remote), str(outside))
+        module = "Ext/SessionModule.bsl"
+        write(outside, module, "// 1\n")
+        project = self.api("workspace", dict(op="project", kind="configuration", revision=0,
+                                             path=str(outside)))["projects"][-1]
+        script = self.workspace.runtime / "slow.sh"
+        script.write_bytes(b'if test ! -f "$0.ready"; then\n'
+                           b'  echo ready > "$0.ready"\n'
+                           b'  while ! test -f "$0.go"; do sleep 0.05; done\n'
+                           b'elif test ! -f "$0.go"; then echo overlap > "$0.overlap"; fi\n'
+                           b'exec git upload-pack "$@"\n')
+        git(self.root, "config", "remote.origin.uploadpack", f'sh "{script.as_posix()}"')
+        body = dict(project="main", branch="main", remote="origin", confirm=True)
+        queued = dict(body, op=second, project=project["id"] if first == second else "main")
+        with ThreadPoolExecutor(2) as pool:
+            slow = pool.submit(self.api, "git", dict(body, op=first))
+            try:
+                for _ in range(100):
+                    if script.with_suffix(".sh.ready").exists() or slow.done():
+                        break
+                    sleep(0.05)
+                if slow.done():
+                    self.fail(slow.result())
+                self.assertTrue(script.with_suffix(".sh.ready").exists())
+                following = pool.submit(self.api, "git", queued)
+                self.assertFalse(wait([following], timeout=0.5).done)
+                if second == "pull":
+                    self.assertFalse(self.workspace.writer.locked())
+                    self.api("git", dict(body, op="fetch", project=project["id"]))
+                    path = project["prefix"] + module
+                    doc = self.api("document", path=path)
+                    saved = self.api("save", dict(path=path, revision=doc["revision"], text="// 2\n"))
+                    self.assertNotEqual(saved["revision"], doc["revision"])
+            finally:
+                script.with_suffix(".sh.go").touch()
+            self.assertFalse(script.with_suffix(".sh.overlap").exists())
+            self.assertEqual(slow.result(), {})
+            self.assertEqual(following.result(), {})
+        ref = "origin/main" if first == second else "HEAD"
+        self.assertEqual(git(self.root, "rev-parse", ref), git(remote, "rev-parse", "HEAD"))
 
     def test_module_save_and_conflict(self):
         key = name()
