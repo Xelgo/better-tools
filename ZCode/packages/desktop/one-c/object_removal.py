@@ -1,4 +1,5 @@
 """Review and archive a registered Designer object or an owned form."""
+from language import tr
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ def asset_digest(folder, *, remember_root=None):
     digest = sha256()
     if not folder.exists():
         if folder.is_symlink():
-            raise ValueError("Каталог объекта является ссылкой")
+            raise ValueError(tr("Каталог объекта является ссылкой"))
         return digest.digest()
     checked(folder)
     queue = [folder]
@@ -28,7 +29,7 @@ def asset_digest(folder, *, remember_root=None):
         with os.scandir(parent) as entries:
             for entry in sorted(entries, key=lambda e: e.name):
                 if linked(entry):
-                    raise ValueError("В каталоге объекта обнаружена ссылка")
+                    raise ValueError(tr("В каталоге объекта обнаружена ссылка"))
                 digest.update(os.fsencode(entry.path) + b"\0")
                 if entry.is_dir():
                     queue.append(entry.path)
@@ -42,7 +43,7 @@ def asset_digest(folder, *, remember_root=None):
                         while block := stream.read(1024 * 1024):
                             digest.update(block)
                 else:
-                    raise ValueError("Обнаружен файл с несколькими ссылками")
+                    raise ValueError(tr("Обнаружен файл с несколькими ссылками"))
     return digest.digest()
 
 
@@ -51,7 +52,7 @@ class ObjectTarget(Target):
         parts = Path(rel).parts
         form = len(parts) >= 4 and parts[-2] == "Forms"
         if dump.external or (not form and len(parts) != 2) or (not search and not mode):
-            raise ValueError("Выберите редактируемый объект конфигурации")
+            raise ValueError(tr("Выберите редактируемый объект конфигурации"))
         self.source = rel
         self.path = dump.path(rel)
         self.folder = self.path.with_suffix("")
@@ -68,41 +69,41 @@ class ObjectTarget(Target):
             if (kind != "Form" or name != chain[-1] or cfg.findtext("Properties/Name") != chain[-2]
                     or kind not in creation.SEPARATE.get(cfg.tag, ())
                     or rel != self.rel[:-4] + "/" + object_path(kind, name)):
-                raise ValueError("Форма не принадлежит этому объекту")
+                raise ValueError(tr("Форма не принадлежит этому объекту"))
             self.fqn = managed_forms.reference(cfg, chain[:-1]) + ".Form." + name
         else:
             if cfg.tag != "Configuration" or kind not in creation.KINDS or rel != object_path(kind, name):
-                raise ValueError("Неверный объект конфигурации")
+                raise ValueError(tr("Неверный объект конфигурации"))
             self.fqn = kind + "." + name
         if kind in ("Form", "CommonForm") and any(
                 p.tag.endswith("Form") and (p.text or "").strip().casefold() == self.fqn.casefold()
                 for p in cfg.findall("Properties/*")):
-            raise ValueError("Сначала снимите назначение формы и сохраните объект.")
+            raise ValueError(tr("Сначала снимите назначение формы и сохраните объект."))
         if (descriptor.tag != "MetaDataObject" or len(descriptor) != 1
                 or self.path != dump.root / rel or self.cfg != dump.root / self.rel
                 or self.path.stat().st_nlink != 1 or self.cfg.stat().st_nlink != 1
                 or (not search and not dump.permission(self.rel, self.raw, data)[0])):
-            raise ValueError("Неверный объект или изменение конфигурации запрещено")
+            raise ValueError(tr("Неверный объект или изменение конфигурации запрещено"))
         children = cfg.find("ChildObjects")
         refs = [i for i, e in enumerate(children) if e.tag == kind and (e.text or "").strip() == name]
         if len(refs) != 1:
-            raise ValueError("Нет однозначной регистрации объекта в конфигурации")
+            raise ValueError(tr("Нет однозначной регистрации объекта в конфигурации"))
         ref = f"0.0.{list(cfg).index(children)}.{refs[0]}"
         self.span = _spans(self.raw, {ref}, whole=True)[ref]
         self.name = name
         self.uid = obj.get("uuid")
         if not search and (not self.uid or any(not data.mode(el.get("uuid").lower()) for el in obj.iter() if el.get("uuid"))):
-            raise ValueError("Объект или часть его состава защищены от удаления")
+            raise ValueError(tr("Объект или часть его состава защищены от удаления"))
         for key, uid in data.names.items():
             if not search and key.startswith(self.fqn+".") and not data.mode(uid):
-                raise ValueError("Недоступно удаление вложенного объекта " + key)
+                raise ValueError(tr("Недоступно удаление вложенного объекта {key}", {'key': key}))
         self.assets = b"" if search else asset_digest(self.folder)
         # 导出可能没有 ConfigDumpInfo，独立描述文件中的 UUID 仍受供应商规则约束。
         if not search and data.rules:
             for path in self.folder.rglob("*.xml"):
                 child = path.relative_to(dump.root).as_posix()
                 if "Ext" not in path.relative_to(self.folder).parts and not data.mode(dump.owner_id(child)):
-                    raise ValueError("Недоступно удаление вложенного объекта " + child)
+                    raise ValueError(tr("Недоступно удаление вложенного объекта {child}", {'child': child}))
         self.key = (str(dump.root) + "\0" + rel + "\0").encode() + sha256(raw).digest() + sha256(self.raw).digest() + self.assets
         self.generated = {e.get("name", "").casefold() for e in obj.findall("InternalInfo/GeneratedType")}
         self.generated.update((kind + suffix + "." + name).casefold() for suffix in ("Ref", "Object", "List", "Manager"))
@@ -119,12 +120,12 @@ class ObjectTarget(Target):
             return "UUID"
         left = text[max(0,match.start()-240):match.start()]
         if (left + match.group()).casefold().endswith(self.fqn.casefold()):
-            return "Метаданные"
+            return tr.mark("Метаданные")
         type_name = re.search(r"(\w+)\.$", left)
         if type_name and (type_name[1]+"."+self.name).casefold() in self.generated:
-            return "Тип данных"
+            return tr.mark("Тип данных")
         if self.prefix.search(left):
-            return "Обращение к объекту" if rel.endswith(".bsl") else "Метаданные"
+            return tr.mark("Обращение к объекту") if rel.endswith(".bsl") else tr.mark("Метаданные")
         return "По имени"
 
     def find(self, rel, text, draft=False):
@@ -136,7 +137,7 @@ class ObjectTarget(Target):
             for row in rows:
                 context = contexts.get((row["line"], row["column"]))
                 if context:
-                    row["kind"] = "Составной тип" if context[1] else "Тип реквизита"
+                    row["kind"] = tr.mark("Составной тип") if context[1] else tr.mark("Тип реквизита")
                     row["attribute"] = context[0]
         yield from rows
 
@@ -177,7 +178,7 @@ class ObjectTarget(Target):
         try:
             parser.Parse(text, True)
         except expat.ExpatError as exc:
-            raise ValueError("Ошибка разбора ссылки в XML: " + str(exc)) from exc
+            raise ValueError(tr("Ошибка разбора ссылки в XML: {str}", {'str': (str(exc))})) from exc
         return result
 
 
@@ -186,7 +187,7 @@ def archive(dump, body, commit, conflict, release):
     raw = dump.path(rel).read_bytes()
     data = dump.support
     if sha256(raw).hexdigest() != body.get("revision"):
-        raise conflict("Объект изменился. Повторите проверку.")
+        raise conflict(tr("Объект изменился. Повторите проверку."))
     target = ObjectTarget(dump, rel, raw, body, data, dump.permission(rel, raw, data)[0])
     updated = target.remove(dump, body, True)
     base = checked(project_data(dump.root) / "Removed")
@@ -200,14 +201,14 @@ def archive(dump, body, commit, conflict, release):
     remember_source(dump.root, target.path, raw)
     if (dump.support is not data or checked(target.path).read_bytes() != raw
             or asset_digest(target.folder, remember_root=dump.root) != target.assets or target.cfg.read_bytes() != target.raw):
-        raise conflict("Состав объекта изменился. Повторите проверку.")
+        raise conflict(tr("Состав объекта изменился. Повторите проверку."))
     moved = []
     try:
         for source, saved in [(target.path, descriptor), (target.folder, descriptor.with_suffix(""))]:
             if source.exists():
                 move_verified(source, saved)
                 moved.append((source, saved))
-        commit(dump, target.rel, target.cfg, target.raw, updated, data, "Конфигурация изменилась. Повторите проверку.")
+        commit(dump, target.rel, target.cfg, target.raw, updated, data, tr("Конфигурация изменилась. Повторите проверку."))
     except BaseException as error:
         # 配置写入失败后，目录中有文件被占用也要恢复对象描述。
         restore_files(moved, backup, error, recursive=True)

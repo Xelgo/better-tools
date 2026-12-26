@@ -1,5 +1,6 @@
 """Workspace Git operations. Only registered project roots are accepted."""
 
+from language import tr
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext, suppress
 from hashlib import sha256
@@ -78,7 +79,7 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     if worker:
         node = os.environ.get("ONEC_NODE") or shutil.which("node")
         if not node or not WORKER.is_file():
-            raise ValueError("Не найден модуль Git ZCode. Проверьте сборку desktop и Node.js.")
+            raise ValueError(tr("Не найден модуль Git ZCode. Проверьте сборку desktop и Node.js."))
         env["ELECTRON_RUN_AS_NODE"] = "1"
         args = [node, WORKER]
     else:
@@ -88,17 +89,17 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
         result = (run_until(gone, args, data or b"", options, limit) if gone else
                   subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
-        raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
+        raise ValueError(tr("Не удалось запустить Git или превышено время ожидания. Обновите состояние.")) from None
     if result.returncode and not (diff and result.returncode == 1):
         error = (result.stderr or result.stdout).decode("utf8", "replace")
         raise ValueError(safe_error(error))
     if len(result.stdout) > limit:
-        raise ValueError(f"Ответ Git больше {limit // (1024 * 1024)} МБ.")
+        raise ValueError(tr("Ответ Git больше {value} МБ.", {'value': format(limit // (1024 * 1024))}))
     return result.stdout.decode("utf8", errors)
 
 
 def safe_error(text):
-    return re.sub(r"(?:https?|ssh)://\S+", "[адрес]", text.strip())[:1200] or "Ошибка Git"
+    return re.sub(r"(?:https?|ssh)://\S+", tr("[адрес]"), text.strip())[:1200] or tr("Ошибка Git")
 
 
 def file_stamps(paths):
@@ -211,16 +212,16 @@ def file_path(root, name, *, literal=False):
     if (not isinstance(name, str) or not name.isprintable() or any(c in name for c in (":\\" if literal else ":\\*?[]"))
             or any(part in ("", ".", "..") or part.rstrip(" .") != part or part.lower() == ".git"
                    for part in name.split("/"))):
-        raise ValueError("Выберите файл внутри проекта")
+        raise ValueError(tr("Выберите файл внутри проекта"))
     target = root / name
     if target.resolve() != target or target.is_dir() or is_service_path(target):
-        raise ValueError("Укажите файл без символических ссылок")
+        raise ValueError(tr("Укажите файл без символических ссылок"))
     return name
 
 
 def name_arg(value):
     if not isinstance(value, str) or not value or value.startswith("-") or not value.isprintable():
-        raise ValueError("Укажите имя ветки или ссылку Git")
+        raise ValueError(tr("Укажите имя ветки или ссылку Git"))
     return value
 
 
@@ -253,7 +254,7 @@ def check_source(git, body):
     head = git("rev-parse", "--revs-only", "HEAD").strip()
     source = git("branch", "--show-current").strip()
     if not head or head != body.get("head", head) or source != body.get("source", source):
-        raise ValueError("HEAD изменился. Заново откройте окно отправки.")
+        raise ValueError(tr("HEAD изменился. Заново откройте окно отправки."))
     return source
 
 
@@ -264,18 +265,18 @@ def push_address(git, body):
         if remote not in git("remote").splitlines():
             git("check-ref-format", "refs/remotes/" + remote + "/HEAD")
             if git("ls-remote", "--get-url", "--", address).strip() != address:
-                raise ValueError("Git подменяет адрес. Сначала настройте репозиторий и проверьте адрес отправки.")
+                raise ValueError(tr("Git подменяет адрес. Сначала настройте репозиторий и проверьте адрес отправки."))
             return address, False
         expected = sha256(address.encode()).hexdigest()
     else:
         if remote not in git("remote").splitlines():
-            raise ValueError("Выберите удалённый репозиторий.")
+            raise ValueError(tr("Выберите удалённый репозиторий."))
         expected = body.get("stamp")
     urls = push_urls(git, remote)
     if len(urls) != 1:
-        raise ValueError("Для отправки выберите репозиторий с одним адресом push.")
+        raise ValueError(tr("Для отправки выберите репозиторий с одним адресом push."))
     if expected is not None and sha256(urls[0].encode()).hexdigest() != expected:
-        raise ValueError("Адрес репозитория изменился или имя занято. Заново откройте окно отправки.")
+        raise ValueError(tr("Адрес репозитория изменился или имя занято. Заново откройте окно отправки."))
     return urls[0], True
 
 
@@ -285,13 +286,13 @@ def push_head(git, body):
     try:
         git("check-ref-format", "refs/heads/" + branch)
     except ValueError:
-        raise ValueError("Укажите корректное имя целевой ветки Git.") from None
+        raise ValueError(tr("Укажите корректное имя целевой ветки Git.")) from None
     source = check_source(git, body)
     address, exists = push_address(git, body)
     offer = creation_offer(git, address)
     if "createRemote" in body:
         if not offer or offer != body["createRemote"]:
-            raise ValueError("Состояние репозитория изменилось. Проверьте адрес и повторите отправку.")
+            raise ValueError(tr("Состояние репозитория изменилось. Проверьте адрес и повторите отправку."))
     elif offer:
         return dict(offer=offer)
 
@@ -301,20 +302,20 @@ def push_head(git, body):
         if not exists:
             git("remote", "add", remote, address)
         if push_urls(git, remote) != [address]:
-            raise ValueError("Изменился адрес отправки.")
+            raise ValueError(tr("Изменился адрес отправки."))
         if offer and offer["method"] == "github":
             create_github(offer, body.get("visibility"))
             created = True
             check_source(git, body)
             if push_urls(git, remote) != [address]:
-                raise ValueError("Изменился адрес отправки.")
+                raise ValueError(tr("Изменился адрес отправки."))
         track = ["--set-upstream"] if source and body.get("track") is True else []
         git("push", "--no-follow-tags", *track, "--", remote, "HEAD:refs/heads/" + branch)
     except ValueError as exc:
-        saved = "Проект создан на GitHub. " if created else ""
+        saved = tr("Проект создан на GitHub. ") if created else ""
         if offer and offer["method"] == "push":
-            saved = "Проверьте разрешение на создание проекта при первом push и доступ к группе. "
-        raise ValueError(saved + "Не удалось отправить HEAD. " + str(exc)) from None
+            saved = tr("Проверьте разрешение на создание проекта при первом push и доступ к группе. ")
+        raise ValueError(tr("{saved}Не удалось отправить HEAD. {str}", {'saved': saved, 'str': (str(exc))})) from None
     return {}
 
 
@@ -323,27 +324,27 @@ def blame(git, file, path, body, gone):
         try:
             return git("--no-optional-locks", *args, gone=gone, **options)
         except ValueError:
-            raise ValueError("Не удалось прочитать историю файла в Git.") from None
+            raise ValueError(tr("Не удалось прочитать историю файла в Git.")) from None
 
     if file.suffix.lower() not in (".bsl", ".xml") or not file.is_file():
-        raise ValueError("Нет истории файла в Git.")
+        raise ValueError(tr("Нет истории файла в Git."))
     if read("rev-parse", "--is-shallow-repository").strip() != "false":
-        raise ValueError("Нужна полная история Git.")
+        raise ValueError(tr("Нужна полная история Git."))
     text = body.get("text")
     if not isinstance(text, str) or len(text) > LIMIT or text.count("\n") > 100000:
-        raise ValueError("Файл слишком большой для просмотра истории строк.")
+        raise ValueError(tr("Файл слишком большой для просмотра истории строк."))
     with file.open("rb") as stream:
         raw = stream.read(LIMIT + 1)
     if b"\0" in raw or "\0" in text or len(raw) > LIMIT:
-        raise ValueError("История доступна только для текстовых файлов до 8 МБ.")
+        raise ValueError(tr("История доступна только для текстовых файлов до 8 МБ."))
     data = encode_text(raw, text)
     if len(data) > LIMIT:
-        raise ValueError("Файл больше 8 МБ.")
+        raise ValueError(tr("Файл больше 8 МБ."))
     # An unchanged file keeps its mixed line endings. Monaco also counts a lone CR as a line, Git does not.
     if b"\r" not in raw.replace(b"\r\n", b"") and data == encode_text(raw, raw.decode("utf-8-sig")):
         data = raw
     if not read("ls-tree", "HEAD", "--", path):
-        raise ValueError("Файла ещё нет в последнем коммите Git.")
+        raise ValueError(tr("Файла ещё нет в последнем коммите Git."))
     # Incremental output contains ranges in arbitrary order and no source text.
     result = read("blame", "--incremental", "--no-textconv", "--contents", "-", "--", path, data=data)
     ranges, commits = [], {}
@@ -370,11 +371,11 @@ def blame(git, file, path, body, gone):
 def execute(workspace, body, *, gone=None):
     state = workspace.state
     if body.get("revision", state["revision"]) != state["revision"]:
-        raise ValueError("Состав проектов изменился. Обновите рабочую область.")
+        raise ValueError(tr("Состав проектов изменился. Обновите рабочую область."))
     project = workspace.require(state["projects"], body["project"])
     root = project_folder(project)
     if root.resolve(strict=True) != root:
-        raise ValueError("Изменился путь проекта.")
+        raise ValueError(tr("Изменился путь проекта."))
     if body["op"] in ("fetch", "pull"):
         common = run(root, ("rev-parse", "--git-common-dir")).rstrip("\n")
         directory = (root / common).resolve(strict=True)
@@ -383,7 +384,7 @@ def execute(workspace, body, *, gone=None):
         # Worktrees share remote refs. Take the repository lock first, then the writer only for pull.
         with lock, workspace.writer if body["op"] == "pull" else nullcontext():
             if state["revision"] != workspace.state["revision"] or root.resolve(strict=True) != root:
-                raise ValueError("Состав проектов изменился. Обновите рабочую область.")
+                raise ValueError(tr("Состав проектов изменился. Обновите рабочую область."))
             return _execute(workspace, body, project, root, gone)
     return _execute(workspace, body, project, root, gone)
 
@@ -397,15 +398,15 @@ def _execute(workspace, body, project, root, gone):
 
     def scoped_file(name, *, literal=False):
         if not in_project(file_path(root, name, literal=literal)):
-            raise ValueError("Выберите файл внешней обработки или отчёта.")
+            raise ValueError(tr("Выберите файл внешней обработки или отчёта."))
         return name
 
     op = body["op"]
     if op not in READ:
         if workspace.busy():
-            raise ValueError("Дождитесь завершения операции платформы 1С.")
+            raise ValueError(tr("Дождитесь завершения операции платформы 1С."))
         if op not in ("stage", "unstage") and body.get("confirm") is not True:
-            raise ValueError("Подтвердите операцию Git")
+            raise ValueError(tr("Подтвердите операцию Git"))
 
     def git(*args, **options):
         return run(root, args, **options)
@@ -424,7 +425,7 @@ def _execute(workspace, body, project, root, gone):
         return git_ops.Operations(workspace, git, in_project).execute(body)
     if op not in READ and op not in ("ours", "theirs", "stage", "stageProject", "unstage", "unstageProject"):
         if getattr(workspace, "git_pending", None) and op != "connect" and git_ops.Operations(workspace, git, in_project).pending():
-            raise ValueError(git_ops.BUSY)
+            raise ValueError(tr(git_ops.BUSY))
     if op == "blame":
         path = scoped_file(body.get("path"), literal=True)
         return blame(git, root / path, path, body, gone)
@@ -442,7 +443,7 @@ def _execute(workspace, body, project, root, gone):
     if op in ("stageProject", "unstageProject") or (op in ("stage", "unstage") and "paths" in body):
         rows = body.get("paths")
         if not isinstance(rows, list) or not rows:
-            raise ValueError("Выберите файлы для изменения индекса.")
+            raise ValueError(tr("Выберите файлы для изменения индекса."))
         paths = list(dict.fromkeys(scoped_file(name, literal=True) for name in rows))
         add = op in ("stageProject", "stage")
         if not add:
@@ -475,7 +476,7 @@ def _execute(workspace, body, project, root, gone):
     # Git answers with nothing both for a file without changes and for a wrong name.
     if (op == "fileDiff" and not (root / path).is_file() and not git("ls-files", "--", path)
             and not git("diff", "--cached", "--name-only", "--", path)):
-        raise ValueError("Файл не найден")
+        raise ValueError(tr("Файл не найден"))
     if op in ("create", "switch"):
         git("check-ref-format", "--branch", name_arg(body["branch"]))
         if op == "switch":
@@ -493,7 +494,7 @@ def _execute(workspace, body, project, root, gone):
     if op in SERVICE:
         if op == "commit":
             if not isinstance(body.get("message"), str) or not body["message"].strip():
-                raise ValueError("Введите сообщение коммита")
+                raise ValueError(tr("Введите сообщение коммита"))
             # Do not silently include staged files from adjacent projects.
             staged = git("diff", "--cached", "--name-only", "-z", "--no-renames", limit=STATUS_LIMIT).split("\0")
             prefix = git("rev-parse", "--show-prefix").strip()
@@ -505,7 +506,7 @@ def _execute(workspace, body, project, root, gone):
                         and git("show", ":" + name).encode() == RULES[name])
 
             if not any(staged) or any(p and not permitted(p) for p in staged):
-                raise ValueError("Индекс пуст или содержит файлы вне проекта. Проверьте индекс репозитория.")
+                raise ValueError(tr("Индекс пуст или содержит файлы вне проекта. Проверьте индекс репозитория."))
         result = json.loads(run(root, [], json.dumps(body).encode(), worker=True,
                                 limit=STATUS_LIMIT if op == "status" else LIMIT))
         if result.get("error"):
@@ -535,7 +536,7 @@ def _execute(workspace, body, project, root, gone):
     if op == "compare":
         other = scoped_file(body["other"])
         if not (root / path).is_file() or not (root / other).is_file():
-            raise ValueError("Файл не найден")
+            raise ValueError(tr("Файл не найден"))
         return {"text": git("diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", other, path, diff=True)}
     if op in ("patch", "diff", "restore"):
         ref = body.get("ref", "HEAD")
@@ -552,15 +553,15 @@ def _execute(workspace, body, project, root, gone):
                 args.append(commit)
             text = git(*args, "--", *([path] if body.get("path") else scope))
             if not text and body.get("path") and not (root / path).is_file():
-                raise ValueError("Файл не найден")
+                raise ValueError(tr("Файл не найден"))
             return {"text": text}
     elif op in ("ours", "theirs"):
         if not git("ls-files", "-u", "--", path):
-            raise ValueError("В этом файле нет конфликта")
+            raise ValueError(tr("В этом файле нет конфликта"))
         git("checkout", "--" + op, "--", path)
     elif op == "apply":
         if external:
-            raise ValueError("Применение патча доступно для конфигураций и расширений.")
+            raise ValueError(tr("Применение патча доступно для конфигураций и расширений."))
         data = body["patch"].encode("utf8")
         git("apply", "--check", "-", data=data)
         git("apply", "-", data=data)
@@ -568,7 +569,7 @@ def _execute(workspace, body, project, root, gone):
         git("rev-parse", "--show-toplevel")
         ignore = root / ".gitignore"
         if ignore.is_symlink() or ignore.resolve() != ignore:
-            raise ValueError("Проверьте .gitignore")
+            raise ValueError(tr("Проверьте .gitignore"))
         with ignore.open("a", encoding="utf8", newline="\n") as out:
             out.write("\n/" + path + "\n")
     elif op == "remoteAdd":
@@ -579,7 +580,7 @@ def _execute(workspace, body, project, root, gone):
     elif op in ("fetch", "pull"):
         remote = body["remote"]
         if name_arg(remote) not in git("remote").splitlines():
-            raise ValueError("Выберите удалённый репозиторий")
+            raise ValueError(tr("Выберите удалённый репозиторий"))
         if op == "fetch":
             git("fetch", remote)
         else:
@@ -600,5 +601,5 @@ def _execute(workspace, body, project, root, gone):
     elif op in ("mergeAbort", "rebaseAbort", "rebaseContinue"):
         git("merge" if op == "mergeAbort" else "rebase", "--continue" if op == "rebaseContinue" else "--abort")
     else:
-        raise ValueError("Неизвестная операция Git")
+        raise ValueError(tr("Неизвестная операция Git"))
     return {}

@@ -9,14 +9,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import unittest
+from unittest.mock import Mock
 
 import test_language as ui
 import test_module_panel as browser
 from bsl_host import ElectronHost
 from event_log import EventLog
+import git_history
+import git_ops
+import git_restore
+import git_workspace
 import language
 from language import tr
 from metadata import Dump
+from object_check import Check
+from object_kinds import KINDS
 from platform1c import Platform
 from rights import Rights
 from properties import _STANDARD_NAMES, inspect_xml, translate_properties
@@ -71,6 +78,39 @@ class ServerLanguage(unittest.TestCase):
             self.assertEqual(rights["labels"]["Catalog"], "Catalogs")
             self.assertIn("Catalog.Да", rights["objects"])
             self.assertEqual(model.document()["rights"]["labels"]["Catalog"], "Справочники")
+
+    def test_git_labels_and_literal_braces(self):
+        path = "Catalogs/Имя.xml"
+        operation = Mock(changes={path: " M"})
+        operation.outside.return_value = False
+        operation.git.side_effect = ValueError("Ошибка {str}")
+        with language.using("en"):
+            row = git_history.composition([("M", path, "")], "")["objects"][0]
+            self.assertEqual((row["title"], row["group"], row["name"], row["path"]), ("Catalog", "Catalogs", "Имя", path))
+            self.assertEqual(KINDS["Catalog"], "Справочник")
+            self.assertEqual(git_workspace.safe_error("Git ssh://..."), "Git [URL]")
+            self.assertTrue(git_restore.sides(path, b"A", b"\xef\xbb\xbfA")["note"].startswith("Only the UTF-8"))
+            with self.assertRaises(ValueError) as failure:
+                git_ops.Operations.push_stash(operation, "")
+            self.assertIn("created stash@{0}.", str(failure.exception))
+            self.assertTrue(str(failure.exception).endswith("Ошибка {str}"))
+        self.assertEqual(git_restore.sides(path, b"A", b"\xef\xbb\xbfA")["note"],
+                         "Меняется только отметка UTF-8 (BOM) в начале файла.")
+        with self.assertRaises(ValueError) as failure:
+            git_ops.Operations.push_stash(operation, "")
+        self.assertIn("создать запись stash@{0}.", str(failure.exception))
+
+    def test_reference_preserves_metadata_name(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            browser.write(root, "Configuration.xml", browser.descriptor("Configuration", "Имя"))
+            check = Check(Dump(root), ide=True)
+            for lang in ("en", "ru"):
+                with language.using(lang):
+                    check.reference("Catalog.Да", "Configuration.xml", None, "Example")
+            self.assertEqual([row["message"] for row in check.findings], [
+                '"Catalog.Да": Catalog.Да is missing from the configuration.',
+                '"Catalog.Да": в конфигурации нет Catalog.Да.'])
 
     def test_cached_support_error_follows_the_request(self):
         with TemporaryDirectory() as folder:

@@ -1,6 +1,7 @@
 """Object types in the Designer export. Tree order differs from XML insertion order."""
 
 import re
+from language import tr
 
 _COMMON = {
     "Subsystem": "Подсистемы",
@@ -163,5 +164,5 @@ def plural(t):
 
 def object_path(kind, name):
     if not name or name in (".", "..") or re.search(r"[\\/:\x00]", name):
-        raise ValueError("Недопустимое имя объекта метаданных")
+        raise ValueError(tr("Недопустимое имя объекта метаданных"))
     return f"{plural(kind)}/{name}.xml"

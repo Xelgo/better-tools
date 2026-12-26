@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
 from check_forms import descriptor, write
 from clean_dump import CATALOG, DOCUMENT, FORM, dump
 import git_restore
+import language
 import project_writes
 from metadata import Dump, xml
 from projects import Workspace
@@ -474,7 +475,12 @@ class Restore(unittest.TestCase):
         path = f"Documents/{DOCUMENT}.xml"
         self.drop(f"Documents/{DOCUMENT}", "Configuration.xml", f"<Document>{DOCUMENT}</Document>")
         # Its own form comes back together with it, the document it is based on never was here.
-        self.assertEqual(self.plan(path)[0]["missing"], ["Документ РеализацияТоваровУслуг"])
+        original = self.plan(path)[0]
+        self.assertEqual(original["missing"], ["Документ РеализацияТоваровУслуг"])
+        with language.using("en"):
+            translated = self.plan(path)[0]
+        self.assertEqual(translated["missing"], ["Document РеализацияТоваровУслуг"])
+        self.assertEqual(translated["digest"], original["digest"])
         self.git("checkout", "-q", "--", ".")
         self.edit(path, "xs:string", f"cfg:CatalogRef.{CATALOG}")
         commit = self.commit()

@@ -4,6 +4,7 @@ Data paths, companions in the item id space, names of standard attributes, metho
 are adapted from BSLEdit 8e1558cf (object-check.mjs and form-validate.js, the latter a port of cc-1c-skills
 form-validate 1.19). Both are under MIT: licenses/BSLEdit/LICENSE, licenses/cc-1c-skills/LICENSE.
 """
+from language import tr
 from collections import defaultdict
 from difflib import get_close_matches
 import re
@@ -166,7 +167,7 @@ class Check:
         if not dump.external:
             self.objects, self.extension = self.cache[dump.root]
             if self.objects is None:
-                raise ValueError("Configuration.xml не читается, объект не проверен.")
+                raise ValueError(tr("Configuration.xml не читается, объект не проверен."))
         if self.extension and (base := getattr(dump, "base_dump", None)) is not None:
             try:
                 self.base = Check(base, cache=self.cache)
@@ -203,12 +204,12 @@ class Check:
                 self.trees[rel] = Tree(self.dump.path(rel).read_bytes())
             except expat.ExpatError as error:
                 reason = expat.errors.messages.get(error.code, error)
-                self.broken[rel] = "error", "xml", f"Файл не читается как XML: {reason}.", error.lineno
+                self.broken[rel] = "error", "xml", tr("Файл не читается как XML: {reason}.", {'reason': format(reason)}), error.lineno
             except FileNotFoundError:
-                self.broken[rel] = "error", "missing-file", "Файл не найден.", None
+                self.broken[rel] = "error", "missing-file", tr("Файл не найден."), None
             except (OSError, ValueError) as error:
                 self.broken[rel] = ("warning", "unread",
-                                    f"Файл не проверен, его не удалось прочитать: {short(getattr(error, 'strerror', None) or error)}.", None)
+                                    tr("Файл не проверен, его не удалось прочитать: {short}.", {'short': format(short(getattr(error, 'strerror', None) or error))}), None)
         if label is not None:
             self.files.add(rel)
             if rel in self.broken:
@@ -231,31 +232,35 @@ class Check:
         """The descriptor by the address, its kind, name and full label."""
         parts = fqn.split(".") if isinstance(fqn, str) else []
         if len(parts) < 2 or len(parts) % 2 or not all(IDENTIFIER.fullmatch(p) for p in parts):
-            raise ValueError("Укажите объект или форму: Catalog.Имя или Catalog.Имя.Form.ИмяФормы.")
+            raise ValueError(tr("Укажите объект или форму: Catalog.Имя или Catalog.Имя.Form.ИмяФормы."))
         kind, name = parts[:2]
         if self.dump.external:
             root = self.load(self.dump.external)
             own = root.root[0] if root and len(root.root) else None
             if own is None or own.tag not in EXTERNAL_FORMATS or (kind, name.casefold()) != (
                     own.tag, member_name(own).casefold()):
-                known = f" В проекте есть {own.tag}.{member_name(own)}." if own is not None else ""
-                raise ValueError(f"Объект не найден: {short(fqn)}.{known}")
+                known = tr(" В проекте есть {tag}.{member_name}.", {'tag': format(own.tag), 'member_name': format(member_name(own))}) if own is not None else ""
+                raise ValueError(tr("Объект не найден: {short}.{known}", {'short': format(short(fqn)), 'known': format(known)}))
             name, rel = member_name(own), self.dump.external
         else:
             kind = KIND_BY_NAME.get(kind.casefold().replace("ё", "е"), kind)
             if kind not in KINDS:
-                raise ValueError(f"Неизвестный вид объекта: {short(kind)}. Виды перечислены в get_metadata_catalog.")
+                raise ValueError(tr("Неизвестный вид объекта: {kind}. Виды перечислены в get_metadata_catalog.",
+                                    {"kind": short(kind)}))
             names = self.objects.get((kind, name.casefold()), [])
             name = names[0] if names else name
             rel = object_path(kind, name)
             if not names and not self.exists(rel):
                 near = get_close_matches(name.casefold(), [n for k, n in self.objects if k == kind], 3)
-                hint = " Похожие: " + ", ".join(self.objects[kind, n][0] for n in near) + "." if near else ""
-                raise ValueError(f"Объект не найден: {short(fqn)}.{hint} Список объектов даёт get_metadata_objects.")
+                if near:
+                    message = tr.mark("Объект не найден: {fqn}. Похожие: {names}. Список объектов даёт get_metadata_objects.")
+                else:
+                    message = tr.mark("Объект не найден: {fqn}. Список объектов даёт get_metadata_objects.")
+                raise ValueError(tr(message, {"fqn": short(fqn), "names": ", ".join(self.objects[kind, n][0] for n in near)}))
             if len(names) != 1:
                 self.add("error", "duplicate-name" if names else "unregistered", "Configuration.xml", None,
-                         f"{kind}.{name}", "Объект указан в составе конфигурации несколько раз." if names else
-                         "Файл объекта есть, но в составе конфигурации он не указан: 1С загрузит выгрузку без него.")
+                         f"{kind}.{name}", tr("Объект указан в составе конфигурации несколько раз.") if names else
+                         tr("Файл объекта есть, но в составе конфигурации он не указан: 1С загрузит выгрузку без него."))
         label = f"{kind}.{name}"
         for tag, item in zip(parts[2::2], parts[3::2]):
             tree = self.load(rel)
@@ -264,7 +269,7 @@ class Check:
             owner = tree.root[0] if len(tree.root) else None
             found = self.member(owner, tag, item) if owner is not None else None
             if tag not in FILED or found is None:
-                raise ValueError(f"Не найдено: {short(fqn)}. Укажите объект или его форму из состава объекта.")
+                raise ValueError(tr("Не найдено: {short}. Укажите объект или его форму из состава объекта.", {'short': format(short(fqn))}))
             name, kind = member_name(found), tag
             rel = rel[:-4] + "/" + object_path(tag, name)
             label += f".{tag}.{name}"
@@ -280,13 +285,13 @@ class Check:
             return
         root = tree.root
         if root.tag != "MetaDataObject" or len(root) != 1 or root[0].tag != kind or root[0].find("Properties") is None:
-            self.add("error", "structure", rel, root, label, f"В файле нет описания {kind}.")
+            self.add("error", "structure", rel, root, label, tr("В файле нет описания {kind}.", {'kind': format(kind)}))
             return
         obj = root[0]
         own = member_name(obj)
         if own.casefold() != name.casefold():
             self.add("error", "name-mismatch", rel, obj.find("Properties/Name"), label,
-                     f'Имя в описании "{short(own)}" не совпадает с именем файла "{name}".')
+                     tr("Имя в описании \"{short}\" не совпадает с именем файла \"{name}\".", {'short': format(short(own)), 'name': format(name)}))
         self.members(rel, obj, label, rel[:-4])
         if kind in ("Form", "CommonForm"):
             self.form(rel, obj, label)
@@ -302,12 +307,12 @@ class Check:
 
     def unique(self, value, rel, node, label, what="UUID", owner=None):
         if not GUID.fullmatch(value):
-            self.add("error", "uuid", rel, node, label, f'{what} "{short(value)}" не задан или записан неверно.')
+            self.add("error", "uuid", rel, node, label, tr("{what} \"{short}\" не задан или записан неверно.", {'what': format(what), 'short': format(short(value))}))
         elif (other := self.uuids.setdefault(value.lower(), (label, rel)))[0] != label or other[1] != rel:
             # 1C loads one attribute with the UUID of its owner. The next one repeats the UUID of that attribute.
             severity = "warning" if other == owner and value.lower() not in self.shared else "error"
             self.shared.add(value.lower())
-            self.add(severity, "duplicate-uuid", rel, node, label, f"{what} {value} уже занят: {other[0]}.")
+            self.add(severity, "duplicate-uuid", rel, node, label, tr("{what} {value} уже занят: {value3}.", {'what': format(what), 'value': format(value), 'value3': format(other[0])}))
 
     def members(self, rel, obj, label, base, owner=None):
         """An object or its member described in the same file, then everything inside it."""
@@ -326,21 +331,21 @@ class Check:
             place = f"{label}.{child.tag}.{name}"
             if not IDENTIFIER.fullmatch(name):
                 self.add("error", "name", rel, child, place,
-                         "Имя должно начинаться с буквы или _ и состоять из букв, цифр и _.")
+                         tr("Имя должно начинаться с буквы или _ и состоять из букв, цифр и _."))
                 continue
             key = "field" if child.tag in FIELDS else child.tag, name.casefold()
             if key in names:
-                self.add("error", "duplicate-name", rel, child, place, f"Имя уже занято в этом объекте ({names[key]}).")
+                self.add("error", "duplicate-name", rel, child, place, tr("Имя уже занято в этом объекте ({value}).", {'value': format(names[key])}))
             names.setdefault(key, child.tag)
             if child.tag in FIELDS and name.casefold() in reserved:
-                self.add("error", "reserved-name", rel, child, place, "Имя совпадает с именем стандартного реквизита.")
+                self.add("error", "reserved-name", rel, child, place, tr("Имя совпадает с именем стандартного реквизита."))
             if child.find("Properties") is not None:
                 self.members(rel, child, place, base, (label, rel) if child.tag == "Attribute" else None)
             elif child.tag in FILED:
                 path = base + "/" + object_path(child.tag, name)
                 if not self.exists(path):
                     self.files.add(path)
-                    self.add("error", "missing-file", rel, child, place, f"Указано в составе объекта, но нет файла {path}.")
+                    self.add("error", "missing-file", rel, child, place, tr("Указано в составе объекта, но нет файла {path}.", {'path': format(path)}))
                 elif self.ide or obj.tag != "Subsystem":
                     self.descriptor(path, child.tag, name, place)
         if obj.tag != "Subsystem" and obj is self.trees[rel].root[0]:
@@ -348,7 +353,7 @@ class Check:
                 for file in sorted((self.dump.root / base / plural(kind)).glob("*.xml")):
                     if (kind, folded(file.stem)) not in names:
                         self.add("warning", "unregistered", rel, obj, f"{label}.{kind}.{file.stem}",
-                                 "Файл описания есть, но в составе объекта он не указан: 1С его не загрузит.")
+                                 tr("Файл описания есть, но в составе объекта он не указан: 1С его не загрузит."))
 
     @staticmethod
     def reserved(obj, label):
@@ -379,7 +384,7 @@ class Check:
         for uid, (label, path) in self.uuids.items():
             for name in self.cache[key].get(uid, ()):
                 if folded(name) != own:
-                    self.add("error", "duplicate-uuid", path, None, label, f"UUID {uid} уже занят: {kind}.{name}.")
+                    self.add("error", "duplicate-uuid", path, None, label, tr("UUID {uid} уже занят: {kind}.{name}.", {'uid': format(uid), 'kind': format(kind), 'name': format(name)}))
 
     # Types and references
 
@@ -396,29 +401,33 @@ class Check:
         prefix, colon, name = content.partition(":")
         if not colon:
             if content in SIMPLE or content.partition(".")[0] in TYPE_OWNERS:
-                self.add("error", "type", rel, node, label, f'У типа "{short(content)}" нет префикса пространства имён.')
+                self.add("error", "type", rel, node, label, tr("У типа \"{short}\" нет префикса пространства имён.", {'short': format(short(content))}))
             return
         uri = self.trees[rel].uris.get(node)
         if uri is None:
             self.add("error", "type", rel, node, label,
-                     f'Тип "{short(content)}": префикс "{short(prefix)}" не объявлен в файле.')
+                     tr("Тип \"{short}\": префикс \"{short2}\" не объявлен в файле.", {'short': format(short(content)), 'short2': format(short(prefix))}))
         space = PREFIXES.get(uri, prefix)
         key, _, reference = name.partition(".")
         if space == "xs" and name not in SIMPLE or space == "cfg" and not (
                 key in TYPE_OWNERS or key in PLAIN_TYPES or key.startswith(NESTED_TYPES)):
-            self.add("error", "type", rel, node, label, f'Неизвестный тип "{short(content)}".')
+            self.add("error", "type", rel, node, label, tr("Неизвестный тип \"{short}\".", {'short': format(short(content))}))
         elif space == "cfg" and reference and self.objects is not None and key in TYPE_OWNERS:
             self.registered(TYPE_OWNERS[key], reference.split(".")[0], content, rel, node, label)
 
     def registered(self, kind, name, content, rel, node, label):
         found = self.objects.get((kind, name.casefold()))
         if not found:
-            severity, where = self.missing, "расширении (возможно, объект не заимствован)" if self.extension else "конфигурации"
+            severity = self.missing
+            message = (tr.mark('"{short}": в расширении (возможно, объект не заимствован) нет {kind}.{name}.')
+                       if self.extension else tr.mark('"{short}": в конфигурации нет {kind}.{name}.'))
             if self.base:
                 known = self.base.objects.get((kind, name.casefold()))
                 severity = "warning" if known else "error"
-                where = "расширении (в основной конфигурации есть)" if known else "расширении и в основной конфигурации"
-            self.add(severity, "reference", rel, node, label, f'"{short(content)}": в {where} нет {kind}.{name}.')
+                message = (tr.mark('"{short}": в расширении (в основной конфигурации есть) нет {kind}.{name}.')
+                           if known else tr.mark('"{short}": в расширении и в основной конфигурации нет {kind}.{name}.'))
+            self.add(severity, "reference", rel, node, label,
+                     tr(message, {"short": short(content), "kind": kind, "name": name}))
         return found and found[0]
 
     def reference(self, content, rel, node, label):
@@ -429,12 +438,15 @@ class Check:
         if kind not in KINDS or not self.registered(kind, name, content, rel, node, label):
             return
         if lost := self.lost(kind, name, rest):
-            severity, where = self.missing, ""
+            severity = self.missing
+            message = tr.mark('"{short}": нет {tag} "{name}".')
             if self.base:
                 known = self.base.objects.get((kind, name.casefold())) and not self.base.lost(kind, name, rest)
                 severity = "warning" if known else "error"
-                where = "в расширении " if known else "в расширении и в основной конфигурации "
-            self.add(severity, "reference", rel, node, label, f'"{short(content)}": {where}нет {lost[0]} "{short(lost[1])}".')
+                message = (tr.mark('"{short}": в расширении нет {tag} "{name}".') if known else
+                           tr.mark('"{short}": в расширении и в основной конфигурации нет {tag} "{name}".'))
+            self.add(severity, "reference", rel, node, label,
+                     tr(message, {"short": short(content), "tag": lost[0], "name": short(lost[1])}))
 
     def lost(self, kind, name, rest):
         """The first member of a registered object that is not described."""
@@ -464,26 +476,26 @@ class Check:
             parts = name.split(".")
             # Members are left out: a role of a large configuration names thousands of descriptors.
             if len(parts) > 1 and parts[0] in KINDS and not self.objects.get((parts[0], parts[1].casefold())):
-                self.add("warning", "reference", rel, obj, label, f'Права на "{short(name)}": такого объекта нет.')
+                self.add("warning", "reference", rel, obj, label, tr("Права на \"{short}\": такого объекта нет.", {'short': format(short(name))}))
             known = RIGHTS.get(parts[-2] if len(parts) > 1 else "")
             for right in obj.findall("right") if known else ():
                 if (value := (right.findtext("name") or "").strip()) not in known:
-                    self.add("warning", "right", rel, right, label, f'Права на "{short(name)}": неизвестное право "{short(value)}".')
+                    self.add("warning", "right", rel, right, label, tr("Права на \"{short}\": неизвестное право \"{short2}\".", {'short': format(short(name)), 'short2': format(short(value))}))
 
     def predefined(self, rel, label):
         tree = self.load(rel, label)
         names, ids = set(), set()
         for item in tree.root.iter("Item") if tree else ():
             name, uid = (item.findtext("Name") or "").strip(), item.get("id", "").lower()
-            place = f'{label}: предопределённый элемент "{name}"'
+            place = tr("{label}: предопределённый элемент \"{name}\"", {'label': format(label), 'name': format(name)})
             if not IDENTIFIER.fullmatch(name):
-                self.add("error", "name", rel, item, place, "Неверное имя предопределённого элемента.")
+                self.add("error", "name", rel, item, place, tr("Неверное имя предопределённого элемента."))
             elif name.casefold() in names:
-                self.add("error", "duplicate-name", rel, item, place, "Имя предопределённого элемента повторяется.")
+                self.add("error", "duplicate-name", rel, item, place, tr("Имя предопределённого элемента повторяется."))
             if not GUID.fullmatch(uid):
-                self.add("error", "uuid", rel, item, place, f'Идентификатор "{short(uid)}" не задан или записан неверно.')
+                self.add("error", "uuid", rel, item, place, tr("Идентификатор \"{short}\" не задан или записан неверно.", {'short': format(short(uid))}))
             elif uid in ids:
-                self.add("error", "duplicate-uuid", rel, item, place, f"Идентификатор {uid} повторяется.")
+                self.add("error", "duplicate-uuid", rel, item, place, tr("Идентификатор {uid} повторяется.", {'uid': format(uid)}))
             names.add(name.casefold())
             ids.add(uid)
 
@@ -498,7 +510,7 @@ class Check:
             return methods(self.texts[rel])
         except (OSError, ValueError) as error:
             self.add("warning", "module", owner, None, label,
-                     f"Обработчики не проверены, модуль {rel} не разобран: {short(error)}", module=rel)
+                     tr("Обработчики не проверены, модуль {rel} не разобран: {short}", {'rel': format(rel), 'short': format(short(error))}), module=rel)
             return None
 
     def methods(self, rel, obj, label):
@@ -508,7 +520,7 @@ class Check:
         for node, tag in own:
             field = node.find("Properties/" + OWN_HANDLERS[tag])
             if found is not None and field is not None and text(field):
-                self.handler(text(field), found, None, rel, field, f"{label}.{tag}.{member_name(node)}", "модуле объекта")
+                self.handler(text(field), found, None, rel, field, f"{label}.{tag}.{member_name(node)}", tr("модуле объекта"))
         if obj.tag in ("ScheduledJob", "EventSubscription") and self.objects is not None:
             field = obj.find("Properties/" + ("MethodName" if obj.tag == "ScheduledJob" else "Handler"))
             if field is not None and text(field):
@@ -519,7 +531,7 @@ class Check:
         parts = content.split(".")
         if len(parts) != 3 or parts[0] != "CommonModule":
             self.add("error", "handler", rel, field, label,
-                     f'"{short(content)}": ожидается CommonModule.Модуль.Метод.')
+                     tr("\"{short}\": ожидается CommonModule.Модуль.Метод.", {'short': format(short(content))}))
             return
         name = self.registered("CommonModule", parts[1], content, rel, field, label)
         module = f"CommonModules/{name}/Ext/Module.bsl"
@@ -537,23 +549,23 @@ class Check:
             if event and sources and known.keys() >= sources and not any(
                     e["alias"] == event for s in sources for e in known[s]["events"]):
                 self.add("error", "event", rel, obj.find("Properties/Event"), label,
-                         f'У источника подписки нет события "{short(event)}".')
+                         tr("У источника подписки нет события \"{short}\".", {'short': format(short(event))}))
         if found is not None:
-            self.handler(parts[2], found, None, rel, field, label, "общем модуле " + name, export=True, module=module)
+            self.handler(parts[2], found, None, rel, field, label, tr("общем модуле {name}", {'name': name}), export=True, module=module)
 
     def handler(self, name, found, context, rel, node, label, where, export=False, module=None):
         """The number of parameters is free: 1C drops the values that have no parameter and fills extra ones with Undefined."""
         rows = found.get(name.casefold())
         if not rows:
             severity = self.missing if export and not self.base else "error"
-            self.add(severity, "handler", rel, node, label, f'Обработчика "{short(name)}" нет в {where}.')
+            self.add(severity, "handler", rel, node, label, tr("Обработчика \"{short}\" нет в {where}.", {'short': format(short(name)), 'where': format(where)}))
             return
         if export and not any(row["export"] for row in rows):
-            self.add("error", "handler", rel, node, label, f'У метода "{name}" в {where} нет слова Экспорт.',
+            self.add("error", "handler", rel, node, label, tr("У метода \"{name}\" в {where} нет слова Экспорт.", {'name': format(name), 'where': format(where)}),
                      module=module, start=rows[0]["start"])
         if context and not any(row["contexts"] & CONTEXTS[context] for row in rows):
             self.add("warning", "handler-context", rel, node, label,
-                     f'Обработчик "{name}" должен выполняться с директивой &{context}.')
+                     tr("Обработчик \"{name}\" должен выполняться с директивой &{context}.", {'name': format(name), 'context': format(context)}))
 
     # Managed form
 
@@ -562,13 +574,13 @@ class Check:
         if not self.exists(rel):
             adopted = obj.findtext("Properties/ObjectBelonging") == "Adopted"
             if not adopted and not (self.dump.root / rel).with_suffix(".bin").is_file():
-                self.add("warning", "missing-file", descriptor, obj, label, f"Нет содержимого формы {rel}.")
+                self.add("warning", "missing-file", descriptor, obj, label, tr("Нет содержимого формы {rel}.", {'rel': format(rel)}))
             return
         tree = self.load(rel, label)
         if tree is None:
             return
         if tree.root.tag != "Form":
-            self.add("error", "structure", rel, tree.root, label, "Корневой элемент файла формы не Form.")
+            self.add("error", "structure", rel, tree.root, label, tr("Корневой элемент файла формы не Form."))
             return
         FormCheck(self, rel, tree.root, label).run()
 
@@ -594,7 +606,7 @@ class FormCheck:
     def run(self):
         root = self.root
         if not re.fullmatch(r"\d+\.\d+", root.get("version", "")):
-            self.add("error", "structure", root, "Form", f'Неверная версия формата "{short(root.get("version", ""))}".')
+            self.add("error", "structure", root, "Form", tr("Неверная версия формата \"{short}\".", {'short': format(short(root.get("version", "")))}))
             root.set("version", "2.20")
         sections = [s for s in root if s.tag in ("AutoCommandBar", "ChildItems")]
         direct = {item for section in sections for box in section.iter("ChildItems") for item in box}
@@ -606,11 +618,11 @@ class FormCheck:
         self.attributes = self.identify(attributes)
         self.commands = self.identify(commands)
         for attr in attributes:
-            self.identify(attr.findall("Columns/Column"), inside=f' реквизита "{attr.get("name")}"')
+            self.identify(attr.findall("Columns/Column"), inside=tr(" реквизита \"{get}\"", {'get': format(attr.get("name"))}))
         self.identify(root.findall("Parameters/Parameter"), numbered=False)
         main = [a for a in attributes if a.findtext("MainAttribute", "").strip() == "true"]
         if len(main) > 1:
-            self.add("error", "main-attribute", main[1], self.name(main[1]), "Основной реквизит формы может быть только один.")
+            self.add("error", "main-attribute", main[1], self.name(main[1]), tr("Основной реквизит формы может быть только один."))
         self.references()
         fields = {}
         for node in nodes:
@@ -619,7 +631,7 @@ class FormCheck:
                 self.button(node)
             source = node.find("AdditionSource/Item")
             if source is not None and text(source).casefold() not in self.items:
-                self.add("error", "reference", source, self.name(node), f'Нет элемента формы "{short(text(source))}".')
+                self.add("error", "reference", source, self.name(node), tr("Нет элемента формы \"{short}\".", {'short': format(short(text(source)))}))
         for attr in attributes:
             self.saved_fields(attr, fields)
         self.handlers(nodes, commands)
@@ -637,22 +649,22 @@ class FormCheck:
             name, uid, label = node.get("name", ""), node.get("id"), self.name(node) + inside
             if not IDENTIFIER.fullmatch(name):
                 if name or named is None or node in named:
-                    self.add("error", "name", node, label, "Имя не задано или содержит недопустимые символы.")
+                    self.add("error", "name", node, label, tr("Имя не задано или содержит недопустимые символы."))
             elif named is not None and node not in named:
                 # 1C itself gives all additions of tables and their companions the names Addition and ContextMenu.
                 companions.setdefault(name.casefold(), node)
             elif name.casefold() in names:
                 # The platform itself repeats names in dumps of borrowed forms.
                 self.add("warning" if self.borrowed else repeated, "duplicate-name", node, label,
-                         f"Имя уже занято: {self.name(names[name.casefold()])}.")
+                         tr("Имя уже занято: {name}.", {'name': format(self.name(names[name.casefold()]))}))
             else:
                 names[name.casefold()] = node
             if not numbered:
                 continue
             if not re.fullmatch(r"-?[0-9]+", uid or ""):
-                self.add("error", "id", node, label, f'Идентификатор id="{short(uid or "")}" не задан или не число.')
+                self.add("error", "id", node, label, tr("Идентификатор id=\"{short}\" не задан или не число.", {'short': format(short(uid or ""))}))
             elif uid != "-1" and uid in ids:
-                self.add(repeated, "duplicate-id", node, label, f"id={uid} уже занят: {self.name(ids[uid])}.")
+                self.add(repeated, "duplicate-id", node, label, tr("id={uid} уже занят: {name}.", {'uid': format(uid), 'name': format(self.name(ids[uid]))}))
             else:
                 ids[uid] = node
         return {**companions, **names}
@@ -673,11 +685,11 @@ class FormCheck:
         content = text(field) if field is not None else ""
         parts = content.split(".")
         if content in ("", "0") and not self.borrowed:
-            self.add("warning", "command", node, self.name(node), "У кнопки нет команды.")
+            self.add("warning", "command", node, self.name(node), tr("У кнопки нет команды."))
         elif parts[:2] == ["Form", "Command"] and ".".join(parts[2:]).casefold() not in self.commands:
-            self.add(self.check.missing, "command", field, self.name(node), f'"{short(content)}": в форме нет такой команды.')
+            self.add(self.check.missing, "command", field, self.name(node), tr("\"{short}\": в форме нет такой команды.", {'short': format(short(content))}))
         elif parts[:2] == ["Form", "Item"] and len(parts) > 2 and parts[2].casefold() not in self.items:
-            self.add(self.check.missing, "command", field, self.name(node), f'"{short(content)}": в форме нет такого элемента.')
+            self.add(self.check.missing, "command", field, self.name(node), tr("\"{short}\": в форме нет такого элемента.", {'short': format(short(content))}))
 
     def data_paths(self, node, fields):
         # Original items of a borrowed form may show attributes that the extension has not borrowed.
@@ -700,11 +712,11 @@ class FormCheck:
             if parts[0] not in ("Items", "Элементы"):
                 break
             if len(parts) < 3 or parts[2] not in ("CurrentData", "ТекущиеДанные"):
-                self.add("warning", "data-path", node, label, f'"{short(content)}": ожидается Items.Таблица.CurrentData.')
+                self.add("warning", "data-path", node, label, tr("\"{short}\": ожидается Items.Таблица.CurrentData.", {'short': format(short(content))}))
                 return
             table = self.items.get(parts[1].casefold())
             if table is None or table.tag != "Table":
-                self.add("error", "data-path", node, label, f'"{short(content)}": в форме нет таблицы "{short(parts[1])}".')
+                self.add("error", "data-path", node, label, tr("\"{short}\": в форме нет таблицы \"{short2}\".", {'short': format(short(content)), 'short2': format(short(parts[1]))}))
                 return
             source = table.findtext("DataPath", "").strip()
             if not source:
@@ -713,19 +725,19 @@ class FormCheck:
         else:
             return
         if re.match(r"\d+/", content):
-            self.add("warning", "data-path", node, label, f'"{short(content)}": ссылка на удалённый реквизит.')
+            self.add("warning", "data-path", node, label, tr("\"{short}\": ссылка на удалённый реквизит.", {'short': format(short(content))}))
             return
         attr = self.attributes.get(parts[0].casefold())
         if attr is None:
             self.add(self.check.missing, "data-path", node, label,
-                     f'"{short(content)}": в форме нет реквизита "{short(parts[0])}".')
+                     tr("\"{short}\": в форме нет реквизита \"{short2}\".", {'short': format(short(content)), 'short2': format(short(parts[0]))}))
         elif len(parts) > 1:
             if attr not in fields:
                 fields[attr] = self.fields(attr)
             if fields[attr]:
                 severity, *known = fields[attr]
                 if lost := self.lost(attr, parts[1:], *known):
-                    self.add(severity, "data-path", node, label, f'"{short(content)}": не найдено поле "{short(lost)}".')
+                    self.add(severity, "data-path", node, label, tr("\"{short}\": не найдено поле \"{short2}\".", {'short': format(short(content)), 'short2': format(short(lost))}))
 
     def saved_fields(self, attr, fields):
         """1C refuses a form whose list of saved data has a field which the type does not have."""
@@ -748,7 +760,7 @@ class FormCheck:
                         lost = self.lost(attr, parts, *known)
             if lost:
                 self.add(severity, "data-path", node, f"{self.name(attr)}, Save",
-                         f'"{short(content)}": не найдено поле "{short(lost)}".')
+                         tr("\"{short}\": не найдено поле \"{short2}\".", {'short': format(short(content)), 'short2': format(short(lost))}))
 
     def fields(self, attr):
         """The severity of a missing field, names inside an attribute, columns of its tables and whether it may
@@ -831,8 +843,8 @@ class FormCheck:
                     if known:
                         context = known["context"]
                     elif key not in CATALOG[node.tag] or node is not self.root or kind in EVENT_OWNERS:
-                        self.add("warning", "event", event, label, f'Событие "{short(key)}" здесь неизвестно.')
-                self.bound(event, found, context, f"{label}, событие {key}")
+                        self.add("warning", "event", event, label, tr("Событие \"{short}\" здесь неизвестно.", {'short': format(short(key))}))
+                self.bound(event, found, context, tr("{label}, событие {key}", {'label': format(label), 'key': format(key)}))
         shown = {node.findtext("CommandName", "").strip().casefold() for node in nodes
                  if node.tag == "Button" and node.findtext("Visible", "").strip() != "false"}
         for command in commands:
@@ -841,16 +853,16 @@ class FormCheck:
             actions = [a for a in command.findall("Action") if a.get("callType") or command not in self.inherited]
             if command not in self.inherited and not any(text(a) for a in actions):
                 if not assigned:
-                    self.add("warning", "handler", command, self.name(command), "Команда есть на кнопке, но обработчик не задан.")
+                    self.add("warning", "handler", command, self.name(command), tr("Команда есть на кнопке, но обработчик не задан."))
                 continue
             for action in actions:
                 self.bound(action, found, "НаКлиенте", self.name(command))
 
     def bound(self, node, found, context, label):
         if not text(node):
-            self.add("error", "handler", node, label, "Не задано имя обработчика.")
+            self.add("error", "handler", node, label, tr("Не задано имя обработчика."))
         elif found is not None:
-            self.check.handler(text(node), found, context, self.rel, node, f"{self.label}: {label}", "модуле формы")
+            self.check.handler(text(node), found, context, self.rel, node, f"{self.label}: {label}", tr("модуле формы"))
 
 
 def check(dump, body):

@@ -1,5 +1,6 @@
 """Copy one registered Designer dump into a local worktree under Workspace.writer."""
 
+from language import localized, tr
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import file_digest, sha256
@@ -48,34 +49,34 @@ def validate_path(path):
                    or not p.isprintable() or re.search(r'[\\/:*?"<>|]', p)
                    or getattr(os.path, "isreserved", lambda _: False)(p) for p in path.parts[1:])
             or path.resolve() != path):
-        raise ValueError("Укажите безопасный путь без ссылок, .git и переходов в родительскую папку.")
+        raise ValueError(tr("Укажите безопасный путь без ссылок, .git и переходов в родительскую папку."))
 
 
 def destination(project, body, run):
     source = project_folder(project)
     if repository(checked(source)):
-        raise ValueError("Проект уже находится в Git. Обновите рабочую область.")
+        raise ValueError(tr("Проект уже находится в Git. Обновите рабочую область."))
     root = Path(body["root"])
     sub = Path(body["folder"])
     if sub.anchor or not sub.parts or body["mode"] not in ("new", "existing"):
-        raise ValueError("Укажите относительную папку проекта в репозитории.")
+        raise ValueError(tr("Укажите относительную папку проекта в репозитории."))
     target = root / sub
     validate_path(root)
     validate_path(target)
     if target.is_relative_to(source) or source.is_relative_to(target):
-        raise ValueError("Выберите папку за пределами исходного проекта.")
+        raise ValueError(tr("Выберите папку за пределами исходного проекта."))
     if target.exists() or target.is_symlink():
-        raise ValueError("Целевая папка уже существует. Укажите новую папку проекта.")
+        raise ValueError(tr("Целевая папка уже существует. Укажите новую папку проекта."))
     if body["mode"] == "new":
         if repository(root if root.exists() else root.parent) or (root.exists() and any(root.iterdir())):
-            raise ValueError("Для нового репозитория нужна пустая или новая папка вне Git.")
+            raise ValueError(tr("Для нового репозитория нужна пустая или новая папка вне Git."))
     else:
         if not root.is_dir() or repository(root) != root:
-            raise ValueError("Выберите корень существующего рабочего дерева Git.")
+            raise ValueError(tr("Выберите корень существующего рабочего дерева Git."))
         if any((p / ".git").exists() for p in target.parents if p != root and p.is_relative_to(root)):
-            raise ValueError("Папка находится в другом рабочем дереве.")
+            raise ValueError(tr("Папка находится в другом рабочем дереве."))
         if run(root, ["ls-files", "-z", "--", sub.as_posix()]):
-            raise ValueError("В индексе Git уже есть файлы по этому пути.")
+            raise ValueError(tr("В индексе Git уже есть файлы по этому пути."))
     return root, target
 
 
@@ -85,23 +86,23 @@ def validate_source(workspace, project, body):
     validate_path(source)
     state = workspace.state
     if body.get("source") != str(source):
-        raise ValueError("Подтвердите перенос всей папки проекта.")
+        raise ValueError(tr("Подтвердите перенос всей папки проекта."))
     if source == Path(state["workspacePath"]):
-        raise ValueError("Это корень открытой рабочей области. Для переноса нужна отдельная папка проекта.")
+        raise ValueError(tr("Это корень открытой рабочей области. Для переноса нужна отдельная папка проекта."))
     protected = [workspace.home, Path.home(), Path.home() / "Documents", Path.home() / "Desktop",
                  Path(__file__).resolve(), *protected_paths(state, project, workspace.index)]
     if any(p.resolve().is_relative_to(source) for p in protected):
-        raise ValueError("В папке есть другая рабочая область, проект, исходный файл или база. Перенос остановлен.")
+        raise ValueError(tr("В папке есть другая рабочая область, проект, исходный файл или база. Перенос остановлен."))
     if project["kind"] == "external":
         obj = external_descriptor(checked(path))
         if any(p != path for p in source.glob("*.xml")):
-            raise ValueError("Для внешней обработки или отчёта нужна отдельная папка с одним корневым XML.")
+            raise ValueError(tr("Для внешней обработки или отчёта нужна отдельная папка с одним корневым XML."))
     else:
         obj, extension = configuration_descriptor(path)
         if extension != (project["kind"] == "extension"):
-            raise ValueError("Вид выгрузки изменился. Проверьте проект.")
+            raise ValueError(tr("Вид выгрузки изменился. Проверьте проект."))
     if project.get("sourceUuid") and project["sourceUuid"] != obj.get("uuid", "").lower():
-        raise ValueError("UUID проекта изменился. Проверьте исходники.")
+        raise ValueError(tr("UUID проекта изменился. Проверьте исходники."))
     return source
 
 
@@ -122,18 +123,18 @@ def manifest(root, check):
                 name = entry.name.lower()
                 info = path.lstat()  # Windows DirEntry.stat omits the volume and file identifiers.
                 if linked(entry):
-                    raise ValueError(f"Перенос остановлен. Обнаружена ссылка · {path}")
+                    raise ValueError(tr("Перенос остановлен. Обнаружена ссылка · {path}", {'path': format(path)}))
                 if name == ".git":
-                    raise ValueError(f"Обнаружен вложенный репозиторий Git · {path}")
+                    raise ValueError(tr("Обнаружен вложенный репозиторий Git · {path}", {'path': format(path)}))
                 if name.endswith(".1cd"):
-                    raise ValueError(f"В папке проекта обнаружена файловая база 1С · {path}")
+                    raise ValueError(tr("В папке проекта обнаружена файловая база 1С · {path}", {'path': format(path)}))
                 if (name == "workspace.json" and is_service_path(path)) or (
                         name == "bettertools" and folder.name.lower() == ".metadata"):
-                    raise ValueError(f"В проекте есть данные другой рабочей области · {path}")
+                    raise ValueError(tr("В проекте есть данные другой рабочей области · {path}", {'path': format(path)}))
                 if name == "configuration.xml" and folder != root:
                     if is_service_path(path):
-                        raise ValueError(f"Осталась служебная копия 1С. Проверьте рабочую область · {path}")
-                    raise ValueError(f"Обнаружена вложенная выгрузка 1С · {path}")
+                        raise ValueError(tr("Осталась служебная копия 1С. Проверьте рабочую область · {path}", {'path': format(path)}))
+                    raise ValueError(tr("Обнаружена вложенная выгрузка 1С · {path}", {'path': format(path)}))
                 rel = str(path.relative_to(root))
                 if stat.S_ISDIR(info.st_mode):
                     folders[rel] = stamp(info)
@@ -141,7 +142,7 @@ def manifest(root, check):
                 elif stat.S_ISREG(info.st_mode):
                     files[rel] = stamp(info)
                 else:
-                    raise ValueError("Недопустимый тип файла · " + str(path))
+                    raise ValueError(tr("Недопустимый тип файла · {str}", {'str': (str(path))}))
     return files, folders
 
 
@@ -150,25 +151,25 @@ def remove_verified(root, files, folders, status):
     for name, expected in files.items():
         path = root / name
         if stamp(path.lstat()) != expected or path.resolve(strict=True) != path:
-            raise ValueError("Файл изменился после переноса · " + str(path))
+            raise ValueError(tr("Файл изменился после переноса · {str}", {'str': (str(path))}))
         path.unlink()
         status["files"] += 1
     for name in reversed(folders):
         path = root / name
         if stamp(path.lstat())[:3] != folders[name][:3] or path.resolve(strict=True) != path:
-            raise ValueError("Папка изменилась после переноса · " + str(path))
+            raise ValueError(tr("Папка изменилась после переноса · {str}", {'str': (str(path))}))
         path.rmdir()
 
 
 class Transfer:
     def __init__(self, token):
         if not isinstance(token, str) or not re.fullmatch("[a-f0-9-]{36}", token):
-            raise ValueError("Неверный идентификатор копирования.")
+            raise ValueError(tr("Неверный идентификатор копирования."))
         self.token = token
         self.stop = threading.Event()
         self.failure = None
         self.lock = threading.Lock()
-        self.status = dict(phase="Чтение исходников", files=0, total=0, copied=0, size=0)
+        self.status = dict(phase=tr("Чтение исходников"), files=0, total=0, copied=0, size=0)
 
     def poll(self, body):
         if body.get("token") != self.token:
@@ -180,7 +181,7 @@ class Transfer:
 
     def check(self):
         if self.stop.is_set():
-            raise InterruptedError("Копирование отменено.")
+            raise InterruptedError(tr("Копирование отменено."))
 
     def copy(self, project, dest):
         source = project_folder(project)
@@ -188,8 +189,8 @@ class Transfer:
         verified = {}
         size = sum(row[3] for row in files.values())
         if shutil.disk_usage(dest).free < size:
-            raise ValueError("Недостаточно места для копирования проекта.")
-        self.status.update(phase="Копирование и проверка", total=len(files), size=size)
+            raise ValueError(tr("Недостаточно места для копирования проекта."))
+        self.status.update(phase=tr("Копирование и проверка"), total=len(files), size=size)
         for name in folders:
             self.check()
             if name:
@@ -205,7 +206,7 @@ class Transfer:
                     with src.open("rb") as reader, dst.open("xb") as writer:
                         info = os.fstat(reader.fileno())
                         if stamp(info) != files[name]:
-                            raise ValueError("Исходник изменился при копировании · " + name)
+                            raise ValueError(tr("Исходник изменился при копировании · {name}", {'name': name}))
                         while block := reader.read(1024 * 1024):
                             self.check()
                             digest.update(block)
@@ -214,7 +215,7 @@ class Transfer:
                                 self.status["copied"] += len(block)
                     with dst.open("rb") as reader:
                         if dst.stat().st_size != size or digest.digest() != file_digest(reader, "sha256").digest():
-                            raise ValueError("Копия не прошла проверку · " + name)
+                            raise ValueError(tr("Копия не прошла проверку · {name}", {'name': name}))
                     shutil.copystat(src, dst)
                     with self.lock:
                         verified[name] = stamp(dst.stat())
@@ -230,26 +231,26 @@ class Transfer:
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             names = list(files)
-            for _ in pool.map(copy_batch, (names[i:i + 64] for i in range(0, len(names), 64))):
+            for _ in pool.map(localized(copy_batch), (names[i:i + 64] for i in range(0, len(names), 64))):
                 pass
-            self.status["phase"] = "Повторная проверка исходников"
+            self.status["phase"] = tr("Повторная проверка исходников")
             if (files, folders) != manifest(source, self.check):
-                raise ValueError("Исходники изменились при копировании. Повторите подключение.")
+                raise ValueError(tr("Исходники изменились при копировании. Повторите подключение."))
         return files, folders, verified
 
 
 def connect(workspace, project, body, run):
     if body.get("revision") != workspace.state["revision"]:
-        raise ValueError("Обновите состав проектов.")
+        raise ValueError(tr("Обновите состав проектов."))
     source = validate_source(workspace, project, body)
     root, target = destination(project, body, run)
     origin = body.get("origin")
     if origin:
         if body["mode"] != "new":
-            raise ValueError("Изменить адрес существующего репозитория можно в панели Git.")
+            raise ValueError(tr("Изменить адрес существующего репозитория можно в панели Git."))
         origin, protocol = repository_address(origin)
         if protocol == "file" and Path(origin).is_relative_to(source):
-            raise ValueError("Адрес origin должен находиться за пределами переносимой папки.")
+            raise ValueError(tr("Адрес origin должен находиться за пределами переносимой папки."))
     # A second, older reader may have written a legacy backup since this workspace opened.
     if (source / ".build" / "BetterTools").exists():
         prepare_source(source, workspace)
@@ -269,7 +270,7 @@ def connect(workspace, project, body, run):
             transfer.check()
             validate_source(workspace, project, body)
             if destination(project, body, run) != (root, target):
-                raise ValueError("Целевой каталог изменился.")
+                raise ValueError(tr("Целевой каталог изменился."))
             if new:
                 run(stage, ["init", "-q", "--template=", "-b", "main"])
                 if origin:
@@ -279,40 +280,40 @@ def connect(workspace, project, body, run):
                         out.write(data)
             with workspace.guard:
                 if workspace.busy() or workspace.state["revision"] != body["revision"]:
-                    raise ValueError("Рабочая область изменилась. Повторите подключение.")
+                    raise ValueError(tr("Рабочая область изменилась. Повторите подключение."))
                 with transfer.lock:
                     transfer.check()
-                    transfer.status.update(phase="Подключение проекта", finishing=True)
+                    transfer.status.update(phase=tr("Подключение проекта"), finishing=True)
                     if not same_volume:
-                        transfer.status.update(phase="Запись и проверка на целевом диске", files=0)
+                        transfer.status.update(phase=tr("Запись и проверка на целевом диске"), files=0)
 
                 def published(path):
                     if path.is_relative_to(target):
                         transfer.status["files"] += 1
 
                 if publish.is_symlink() or publish.resolve() != publish:
-                    raise ValueError("Путь назначения изменился.")
+                    raise ValueError(tr("Путь назначения изменился."))
                 if new and root.is_dir() and not any(root.iterdir()):
                     # Never remove or replace an existing directory chosen by the user.
                     for entry in sorted(stage.iterdir(), key=lambda p: p.name == ".git"):
                         if (root / entry.name).exists():
-                            raise ValueError("Целевая папка занята.")
+                            raise ValueError(tr("Целевая папка занята."))
                         move_verified(entry, root / entry.name, on_verified=published)
                 elif not publish.exists():
                     move_verified(stage, publish, on_verified=published)
                 else:
-                    raise ValueError("Целевая папка занята.")
+                    raise ValueError(tr("Целевая папка занята."))
                 state = deepcopy(workspace.state)
                 key = project["id"]
                 path = target / Path(project["path"]).name if project["kind"] == "external" else target
                 workspace.require(state["projects"], key)["path"] = str(path)
                 if repository(target) != root:
-                    raise ValueError("Не удалось проверить рабочее дерево Git. Исходная папка сохранена.")
+                    raise ValueError(tr("Не удалось проверить рабочее дерево Git. Исходная папка сохранена."))
                 copied, directories = manifest(target, transfer.check)
                 if (directories.keys() != folders.keys() or copied.keys() != verified.keys()
                         or any(row != verified[name] if same_volume else row[3:] != verified[name][3:]
                                for name, row in copied.items())):
-                    raise ValueError("Содержимое копии изменилось. Исходная папка сохранена.")
+                    raise ValueError(tr("Содержимое копии изменилось. Исходная папка сохранена."))
                 retired = source.with_name(".bt-move-" + uuid4().hex)
                 watching = workspace.sources is not None
                 if watching:
@@ -323,7 +324,7 @@ def connect(workspace, project, body, run):
                     source.rename(retired)
                     try:
                         if (files, folders) != manifest(retired, transfer.check):
-                            raise ValueError("Исходники изменились перед переключением проекта.")
+                            raise ValueError(tr("Исходники изменились перед переключением проекта."))
                         workspace.save(state)
                     except Exception:
                         retired.rename(source)
@@ -333,15 +334,15 @@ def connect(workspace, project, body, run):
                     if watching:
                         workspace.start_guard()
         result = workspace.view()
-        transfer.status.update(phase="Удаление старой папки", files=0, finishing=True)
+        transfer.status.update(phase=tr("Удаление старой папки"), files=0, finishing=True)
         try:
             remove_verified(retired, files, folders, transfer.status)
         except (OSError, ValueError) as error:
-            result["moveWarning"] = f"Проект подключён. Не удалось удалить остатки папки {retired} · {error}"
+            result["moveWarning"] = tr("Проект подключён. Не удалось удалить остатки папки {retired} · {error}", {'retired': format(retired), 'error': format(error)})
         return result
     except InterruptedError:
         if transfer.failure:
             raise transfer.failure
-        raise ValueError("Копирование отменено. Исходники сохранены.") from None
+        raise ValueError(tr("Копирование отменено. Исходники сохранены.")) from None
     finally:
         workspace.git_transfer = None

@@ -1,5 +1,6 @@
 """Write operations from Git history, under the same workspace writer as the index."""
 
+from language import tr
 from contextlib import contextmanager
 from functools import cached_property
 from hashlib import sha256
@@ -11,10 +12,10 @@ from uuid import uuid4
 
 from storage import is_service_path, temporary_directory
 
-DIRTY = "Сначала зафиксируйте или спрячьте изменения"
-BUSY = "Сначала завершите текущую операцию Git"
-STALE = "Состояние Git изменилось. Откройте меню заново."
-PUBLISHED = "Коммит уже есть на сервере"
+DIRTY = tr.mark("Сначала зафиксируйте или спрячьте изменения")
+BUSY = tr.mark("Сначала завершите текущую операцию Git")
+STALE = tr.mark("Состояние Git изменилось. Откройте меню заново.")
+PUBLISHED = tr.mark("Коммит уже есть на сервере")
 COMMANDS = {"pick": "cherry-pick", "revert": "revert"}
 MARKERS = {"pick": "CHERRY_PICK_HEAD", "revert": "REVERT_HEAD"}
 OPS = {"historyOptions", "historyAction", "abortHistory", "finishHistory", "stash", "stashApply", "stashDrop"}
@@ -24,7 +25,7 @@ def check_remote(git, head):
     """Remote-tracking refs may be stale or cover just one branch. Fail closed on unknown tips."""
     for remote in git("remote").splitlines():
         if remote.startswith("-"):
-            raise ValueError("Проверьте имя удалённого репозитория.")
+            raise ValueError(tr("Проверьте имя удалённого репозитория."))
         try:
             urls = set(git("remote", "get-url", "--push", "--all", remote).splitlines())
             urls.update(git("remote", "get-url", "--all", remote).splitlines())
@@ -37,8 +38,8 @@ def check_remote(git, head):
                     raise ValueError(PUBLISHED)
         except ValueError as error:
             if str(error) == PUBLISHED:
-                raise
-            raise ValueError('Не удалось проверить сервер. Выполните "Получить" и повторите попытку.') from None
+                raise ValueError(tr(PUBLISHED)) from None
+            raise ValueError(tr('Не удалось проверить сервер. Выполните "Получить" и повторите попытку.')) from None
 
 
 def check_switch(git):
@@ -81,16 +82,16 @@ class Operations:
 
     def blocked(self):
         if (self.directory / "index.lock").exists():
-            return "Индекс Git заблокирован. Проверьте git status и файл index.lock."
+            return tr("Индекс Git заблокирован. Проверьте git status и файл index.lock.")
         for action, marker in MARKERS.items():
             if (self.directory / marker).exists():
                 command = "git " + COMMANDS[action]
-                return f"Не завершена операция {command}. Проверьте git status, затем {command} --continue или {command} --abort."
+                return tr("Не завершена операция {command}. Проверьте git status, затем {command2} --continue или {command3} --abort.", {'command': format(command), 'command2': format(command), 'command3': format(command)})
         if any((self.directory / name).exists() for name in
                ("MERGE_HEAD", "rebase-apply", "rebase-merge", "sequencer", "BISECT_START")):
-            return BUSY
+            return tr(BUSY)
         if self.workspace.busy():
-            return "Дождитесь завершения операции платформы 1С"
+            return tr("Дождитесь завершения операции платформы 1С")
         return ""
 
     def references(self, value, ref):
@@ -103,7 +104,7 @@ class Operations:
             if not symref and (peeled or oid) == value and (not ref or name == ref):
                 matches[name] = (oid, worktree)
         if ref and ref not in matches:
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         return matches
 
     def branch_overwrite_reason(self, target, op="switch"):
@@ -164,7 +165,7 @@ class Operations:
                         continue
                 if path in changed or path in parents or not changed.isdisjoint(ancestors(path)):
                     blocked.add(name)
-        return "Git может заменить или удалить файлы · " + ", ".join(sorted(blocked)) if blocked else ""
+        return tr("Git может заменить или удалить файлы · {join}", {'join': (", ".join(sorted(blocked)))}) if blocked else ""
 
     def paths(self, command, *revisions):
         return self.listing(command, "--no-renames", "--name-only", "-z", *revisions, "--").split("\0")
@@ -200,17 +201,17 @@ class Operations:
 
     def recheck(self, paths):
         if self.head != self.git("rev-parse", "HEAD").strip() or self.branch != self.git("branch", "--show-current").strip():
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         reason = self.blocked() or self.overwrite_reason(paths)
         if reason or self.status():
-            raise ValueError(reason or STALE)
+            raise ValueError(reason or tr(STALE))
 
     def options(self, body):
         from git_history import commit_hash
 
         value = commit_hash(body.get("hash"))
         if self.git("cat-file", "-t", value).strip() != "commit":
-            raise ValueError("Выберите коммит.")
+            raise ValueError(tr("Выберите коммит."))
         refs = self.references(value, body.get("ref"))
         local = {key: pair for key, pair in refs.items() if key.startswith(("refs/heads/", "refs/tags/"))}
         choices = [key for key, (_, used) in local.items() if not used]
@@ -220,34 +221,34 @@ class Operations:
         used = local.get(ref, ("", ""))[1]
         tag = ref.startswith("refs/tags/")
         branch = ref.startswith("refs/heads/")
-        ref_reason = ("Это ветка сервера" if ref.startswith("refs/remotes/") else
-                      "Выберите ветку или метку слева" if ref not in local else
-                      "Текущая ветка" if ref == "refs/heads/" + self.branch else
-                      "Ветка открыта в другом рабочем дереве" if used else "")
+        ref_reason = (tr("Это ветка сервера") if ref.startswith("refs/remotes/") else
+                      tr("Выберите ветку или метку слева") if ref not in local else
+                      tr("Текущая ветка") if ref == "refs/heads/" + self.branch else
+                      tr("Ветка открыта в другом рабочем дереве") if used else "")
         included = self.head and not self.git("rev-list", "-1", value, "--not", self.head, "--")
         busy = self.blocked()
         clean = busy or (DIRTY if self.changes else "")
-        attached = "" if self.branch and self.head else "Сначала перейдите на ветку"
+        attached = "" if self.branch and self.head else tr("Сначала перейдите на ветку")
         parents = self.git("show", "-s", "--format=%P", "--no-show-signature", value, "--").split()
-        single = clean or attached or ("У слияния несколько родителей" if len(parents) > 1 else "")
+        single = clean or attached or (tr("У слияния несколько родителей") if len(parents) > 1 else "")
         shallow = self.git("rev-parse", "--is-shallow-repository").strip() == "true"
         if shallow and not parents:
-            single = single or "Нужна полная история"
-        switch = clean or ref_reason or ("" if branch else "Выберите ветку")
+            single = single or tr("Нужна полная история")
+        switch = clean or ref_reason or ("" if branch else tr("Выберите ветку"))
         if not switch:
             switch = self.branch_overwrite_reason(value)
         if not single:
             single = self.overwrite_reason(self.paths("diff-tree", "--root", "--no-commit-id", "-r", value))
         amend = busy or attached or self.amend_reason(value, shallow)
-        delete = clean or attached or ref_reason or ("" if included else "Коммит ещё не в текущей ветке")
+        delete = clean or attached or ref_reason or ("" if included else tr("Коммит ещё не в текущей ветке"))
         if branch and not delete:
             upstream = self.git("for-each-ref", "--format=%(upstream)", "--count=1", ref).strip()
             if (upstream and self.git("rev-parse", "--revs-only", upstream)
                     and self.git("rev-list", "-1", value, "--not", upstream, "--")):
-                delete = "Коммит ещё не входит в " + upstream.removeprefix("refs/remotes/")
+                delete = tr("Коммит ещё не входит в {removeprefix}", {'removeprefix': (upstream.removeprefix("refs/remotes/"))})
         reasons = dict(branch=busy, tag=busy, switch=switch, delete=delete,
-                       pick=single or ("Коммит уже в текущей ветке" if included else ""),
-                       revert=single or ("" if included else "Коммита нет в текущей ветке"), amend=amend)
+                       pick=single or (tr("Коммит уже в текущей ветке") if included else ""),
+                       revert=single or ("" if included else tr("Коммита нет в текущей ветке")), amend=amend)
         index = self.listing("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z") if not amend else ""
         token = sha256(repr((self.top, self.branch, self.head, value, ref, local.get(ref), index)).encode()).hexdigest()
         message = self.git("show", "-s", "--no-show-signature", "--encoding=UTF-8", "--format=%B", value, "--")
@@ -256,41 +257,41 @@ class Operations:
 
     def amend_reason(self, value, shallow):
         if value != self.head:
-            return "Выберите последний коммит"
+            return tr("Выберите последний коммит")
         if shallow:
-            return "Нужна полная история"
+            return tr("Нужна полная история")
         if any(code[1] != " " for code in self.changes.values()):
-            return "Есть изменения вне индекса"
+            return tr("Есть изменения вне индекса")
         if any(self.outside(path) for path in self.changes):
-            return "В индексе есть файлы вне проекта"
+            return tr("В индексе есть файлы вне проекта")
         if self.git("for-each-ref", "--contains", value, "--count=1", "--format=%(refname)", "refs/remotes"):
-            return PUBLISHED
+            return tr(PUBLISHED)
         return ""
 
     def action(self, body):
         action = body.get("action")
         options = self.options(body)
-        reason = options["reasons"].get(action, "Неизвестная операция Git")
+        reason = options["reasons"].get(action, tr("Неизвестная операция Git"))
         if reason:
             if reason == DIRTY:
-                reason += " · " + ", ".join(self.changes)
+                reason = tr(DIRTY) + " · " + ", ".join(self.changes)
             raise ValueError(reason)
         if body.get("token") != options["token"]:
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         value = body["hash"]
         name = options["ref"].split("/", 2)[-1]
         if action in ("switch", "delete"):
             self.git("check-ref-format", options["ref"])
             if name.startswith("-"):
-                raise ValueError("Проверьте имя ветки или метки.")
+                raise ValueError(tr("Проверьте имя ветки или метки."))
         if action in ("branch", "tag"):
             name = body.get("name")
             if not isinstance(name, str) or not name.isprintable() or name.startswith("-") or name == "HEAD":
-                raise ValueError("Укажите имя ветки или метки.")
+                raise ValueError(tr("Укажите имя ветки или метки."))
             try:
                 self.git("check-ref-format", ("refs/heads/" if action == "branch" else "refs/tags/") + name)
             except ValueError:
-                raise ValueError("Проверьте имя ветки или метки. Пробелы и две точки подряд недопустимы.") from None
+                raise ValueError(tr("Проверьте имя ветки или метки. Пробелы и две точки подряд недопустимы.")) from None
             if action == "branch":
                 self.git("branch", "--", name, value)
             else:
@@ -305,7 +306,7 @@ class Operations:
         elif action == "amend":
             message = body.get("message")
             if not isinstance(message, str) or not message.strip() or "\0" in message:
-                raise ValueError("Введите сообщение коммита.")
+                raise ValueError(tr("Введите сообщение коммита."))
             self.amend(body, message)
         else:
             return self.attempt(action, value)
@@ -317,7 +318,7 @@ class Operations:
         check_remote(self.git, self.head)
         with self.workspace.writer:
             if revision != self.workspace.state["revision"] or remotes != self.git("remote", "-v"):
-                raise ValueError(STALE)
+                raise ValueError(tr(STALE))
             self.commit_amend(body, message)
 
     def commit_amend(self, body, message):
@@ -328,14 +329,14 @@ class Operations:
             trial("commit", "--amend", "-F", "-", data=message.encode())
             commit = trial("rev-parse", "HEAD").strip()
             if trial("rev-parse", "HEAD^{tree}").strip() != tree:
-                raise ValueError("Хук изменил состав коммита. Проверьте индекс и выполните git commit --amend вручную.")
+                raise ValueError(tr("Хук изменил состав коммита. Проверьте индекс и выполните git commit --amend вручную."))
         self.check_amend(body)
         self.git("update-ref", "-m", "commit (amend): " + message.splitlines()[0][:100], "HEAD", commit, self.head)
 
     def check_amend(self, body):
         checked = Operations(self.workspace, self.original_git, self.in_project).options(body)
         if checked["reasons"]["amend"] or checked["token"] != body["token"]:
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
 
     def push_stash(self, message):
         paths = []
@@ -343,18 +344,18 @@ class Operations:
         for path, code in self.changes.items():
             if self.outside(path):
                 if code[0] not in " ?":
-                    raise ValueError("В индексе есть файл вне проекта · " + path)
+                    raise ValueError(tr("В индексе есть файл вне проекта · {path}", {'path': path}))
                 continue
             if "D" in code and (self.top / path).is_dir() and self.listing(
                     "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", path):
-                raise ValueError("Вместо файла есть папка с игнорируемыми файлами · " + path)
+                raise ValueError(tr("Вместо файла есть папка с игнорируемыми файлами · {path}", {'path': path}))
             paths.append(path)
             if code[0] == "D":
                 deleted.append(path)
         if not paths:
-            raise ValueError("Нет изменений в выбранном проекте.")
+            raise ValueError(tr("Нет изменений в выбранном проекте."))
         if not isinstance(message, str) or "\0" in message:
-            raise ValueError("Проверьте сообщение.")
+            raise ValueError(tr("Проверьте сообщение."))
         spec = ("--pathspec-from-file=-", "--pathspec-file-nul")
         if deleted:
             # With --no-renames this includes the old name. Git needs it in the index for cleanup.
@@ -363,40 +364,41 @@ class Operations:
             self.git("stash", "push", "--include-untracked", *(["-m", message] if message else []),
                      *spec, data="\0".join(paths).encode())
         except ValueError as error:
-            raise ValueError("Git мог создать запись stash@{0}. Перед повтором проверьте git stash list и git status. "
-                             + str(error)) from None
+            # The braces in stash@{0} belong to Git.
+            warning = tr("Git мог создать запись stash@{0}. Перед повтором проверьте git stash list и git status. {str}")
+            raise ValueError(warning.replace("{str}", str(error))) from None
 
     def stash(self, body):
         op = body["op"]
         reason = self.blocked()
         if reason or not self.head:
-            raise ValueError(reason or "Сначала создайте коммит.")
+            raise ValueError(reason or tr("Сначала создайте коммит."))
         if op == "stash":
             self.push_stash(body.get("message", ""))
             return {}
         ref = body.get("ref")
         if not isinstance(ref, str) or not re.fullmatch(r"stash@\{\d+\}", ref):
-            raise ValueError("Выберите сохранённые изменения.")
+            raise ValueError(tr("Выберите сохранённые изменения."))
         value = self.git("rev-parse", "--verify", ref).strip()
         if value != body.get("stashHash", value):
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         if op == "stashDrop":
             self.git("stash", "drop", ref)
             return {}
         if self.changes:
-            raise ValueError(DIRTY + " · " + ", ".join(self.changes))
+            raise ValueError(tr(DIRTY) + " · " + ", ".join(self.changes))
         parent = self.git("rev-parse", "--revs-only", value + "^3").strip()
         new = self.listing("ls-tree", "-r", "--name-only", "-z", parent, "--").split("\0") if parent else []
         existing = [p for p in new if p and os.path.lexists(self.top / p)]
         if existing:
-            raise ValueError("Уже есть файлы или папки · " + ", ".join(existing))
+            raise ValueError(tr("Уже есть файлы или папки · {join}", {'join': (", ".join(existing))}))
         with self.trial() as trial:
             try:
                 trial("stash", "apply", value)
             except ValueError:
                 conflicts = self.conflicts(trial)
                 if conflicts:
-                    raise ValueError("Конфликт при применении записи · " + ", ".join(conflicts)) from None
+                    raise ValueError(tr("Конфликт при применении записи · {join}", {'join': (", ".join(conflicts))})) from None
                 raise
             paths = self.paths_from_trial(trial)
         self.recheck(paths + new)
@@ -465,7 +467,7 @@ class Operations:
             self.workspace.git_pending.pop(self.top, None)
             return None
         changed = self.fingerprint(self.changes) != record[3]
-        reason = "После конфликта файлы изменились. Сохраните правки и проверьте git status." if changed else ""
+        reason = tr("После конфликта файлы изменились. Сохраните правки и проверьте git status.") if changed else ""
         if not reason:
             reason = self.overwrite_reason(self.changes)
         return dict(pending, files=self.conflicts(), abortReason=reason)
@@ -473,23 +475,23 @@ class Operations:
     def finish(self, body):
         pending = self.pending()
         if not pending or pending["id"] != body.get("pendingId"):
-            raise ValueError("Git не подтверждает операцию. Проверьте git status и обновите панель.")
+            raise ValueError(tr("Git не подтверждает операцию. Проверьте git status и обновите панель."))
         action = pending["action"]
         abort = body["op"] == "abortHistory"
         if abort and pending["abortReason"]:
             raise ValueError(pending["abortReason"])
         if not abort and pending["files"]:
-            raise ValueError("Разрешите конфликты и добавьте файлы в индекс.")
+            raise ValueError(tr("Разрешите конфликты и добавьте файлы в индекс."))
         if not abort:
             # Only Git can finish this sequencer operation in its original worktree.
             hooks = self.hooks_path()
             if any((hooks / name).is_file() for name in ("pre-commit", "prepare-commit-msg", "commit-msg")):
-                raise ValueError(f"Хук может изменить файлы. Проверьте индекс и выполните git {COMMANDS[action]} --continue.")
+                raise ValueError(tr("Хук может изменить файлы. Проверьте индекс и выполните git {value} --continue.", {'value': format(COMMANDS[action])}))
         try:
             self.git(COMMANDS[action], "--abort" if abort else "--continue")
         except ValueError as error:
             if abort:
-                raise ValueError(f"Проверьте git status и повторите git {COMMANDS[action]} --abort. {error}") from None
+                raise ValueError(tr("Проверьте git status и повторите git {value} --abort. {error}", {'value': format(COMMANDS[action]), 'error': format(error)})) from None
             raise
         self.workspace.git_pending.pop(self.top, None)
         return {}
@@ -497,7 +499,10 @@ class Operations:
     def execute(self, body):
         op = body["op"]
         if op == "historyOptions":
-            return self.options(body)
+            result = self.options(body)
+            result["reasons"] = {key: tr(DIRTY) if reason == DIRTY else reason
+                                 for key, reason in result["reasons"].items()}
+            return result
         if op == "historyAction":
             return self.action(body)
         if op in ("abortHistory", "finishHistory"):

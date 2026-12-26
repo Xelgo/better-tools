@@ -1,5 +1,6 @@
 """Local IDE files and the per-profile index used by the starter and removal checks."""
 
+from language import tr
 from contextlib import contextmanager
 from contextvars import ContextVar
 import errno
@@ -25,7 +26,7 @@ def root_key(root):
 
 def checked(path):
     if path.resolve() != path or path.is_symlink():
-        raise ValueError(f"Служебный путь не должен содержать ссылок: {path}")
+        raise ValueError(tr("Служебный путь не должен содержать ссылок: {path}", {'path': format(path)}))
     return path
 
 
@@ -166,7 +167,7 @@ def remember_source(root, path, raw):
 
 def source_version(workspace, digest):
     if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
-        raise ValueError("Некорректная версия исходника")
+        raise ValueError(tr("Некорректная версия исходника"))
     return checked(workspace.runtime / "sync" / "originals" / digest[:2] / digest)
 
 
@@ -199,7 +200,7 @@ def project_lock(root):
             prepare_private_dir(marker.parent)
         else:
             marker = runtime(root) / "write.lock"
-    return exclusive_lock(marker, "Другая операция записывает файлы проекта. Повторите позже.", project=True)
+    return exclusive_lock(marker, tr("Другая операция записывает файлы проекта. Повторите позже."), project=True)
 
 
 def temp_parent():
@@ -316,7 +317,7 @@ def restore_files(removed, backup, error, *, recursive=False):
         except (OSError, ValueError):
             failed = True
     if failed:
-        message = f"Не все файлы удалось вернуть. Копия сохранена в {backup}"
+        message = tr("Не все файлы удалось вернуть. Копия сохранена в {backup}", {'backup': format(backup)})
         if isinstance(error, OSError) and error.strerror:
             error.strerror += "\n" + message
         else:
@@ -328,7 +329,7 @@ def move_verified(source, target, *, on_verified=None):
     checked(source)
     checked(target)
     if target.exists():
-        raise FileExistsError(f"Целевая папка или файл уже существует · {target}")
+        raise FileExistsError(tr("Целевая папка или файл уже существует · {target}", {'target': format(target)}))
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.stat().st_dev == target.parent.stat().st_dev:
         source.rename(target)
@@ -342,7 +343,7 @@ def move_verified(source, target, *, on_verified=None):
         elif stat.S_ISREG(info.st_mode):
             files[path] = info
         else:
-            raise ValueError(f"Недопустимый тип файла · {path}")
+            raise ValueError(tr("Недопустимый тип файла · {path}", {'path': format(path)}))
     for path in entries:
         dest = checked(target / path.relative_to(source))
         if path not in files:
@@ -355,7 +356,7 @@ def move_verified(source, target, *, on_verified=None):
                 dst.write(chunk)
         with dest.open("rb") as dst:
             if digest.digest() != file_digest(dst, "sha256").digest():
-                raise ValueError(f"Копия не прошла проверку · {dest}")
+                raise ValueError(tr("Копия не прошла проверку · {dest}", {'dest': format(dest)}))
         shutil.copystat(path, dest)
         if on_verified:
             on_verified(dest)
@@ -365,7 +366,7 @@ def move_verified(source, target, *, on_verified=None):
             if path in files:
                 now, old = checked(path).lstat(), files[path]
                 if not os.path.samestat(now, old) or (now.st_size, now.st_mtime_ns) != (old.st_size, old.st_mtime_ns):
-                    raise ValueError(f"Файл изменился при переносе · {path}")
+                    raise ValueError(tr("Файл изменился при переносе · {path}", {'path': format(path)}))
                 path.unlink()
             else:
                 checked(path).rmdir()
@@ -435,7 +436,7 @@ def migrate_folder(old, dest):
 
 def prepare_source(root, workspace, projects=None):
     if is_service_path(root):
-        raise ValueError("Выберите папку вне служебных каталогов IDE")
+        raise ValueError(tr("Выберите папку вне служебных каталогов IDE"))
     folder = prepare_private_dir(local_dir(root))
     legacy = checked(root / ".build" / "BetterTools")
     artifacts = project_data(root, workspace, projects)
@@ -466,7 +467,7 @@ def prepare_source(root, workspace, projects=None):
 def registry_path(entry):
     key = entry["storageId"]
     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
-        raise ValueError("Неверный идентификатор хранилища рабочей области")
+        raise ValueError(tr("Неверный идентификатор хранилища рабочей области"))
     return checked(local_dir(Path(entry["workspacePath"])) / key / "workspace.json")
 
 
@@ -484,7 +485,7 @@ def load_registry(index):
         del entry["storageId"]
         return file, entry
     if state["workspacePath"] != entry["workspacePath"]:
-        raise ValueError("Корень рабочей области изменён")
+        raise ValueError(tr("Корень рабочей области изменён"))
     return file, state
 
 
@@ -503,7 +504,7 @@ def _local_registry(root, key):
         return None
     state = json.loads(source.read_text("utf8"))
     if not isinstance(state, dict) or not isinstance(state.get("workspacePath"), str):
-        raise ValueError(f"Неверный реестр рабочей области: {source}")
+        raise ValueError(tr("Неверный реестр рабочей области: {source}", {'source': format(source)}))
     if Path(state["workspacePath"]) != root:
         return None
     if (not isinstance(state.get("projects"), list) or not isinstance(state.get("apps"), list)
@@ -511,7 +512,7 @@ def _local_registry(root, key):
             or any(not isinstance(p, dict) or not isinstance(p.get("id"), str)
                    or not isinstance(p.get("path"), str) or not Path(p["path"]).is_absolute()
                    for p in state["projects"])):
-        raise ValueError(f"Повреждены настройки рабочей области: {source}")
+        raise ValueError(tr("Повреждены настройки рабочей области: {source}", {'source': format(source)}))
     return file, state
 
 
@@ -522,14 +523,14 @@ def open_registry(index, root):
     if marker.exists():
         entry = json.loads(marker.read_text("utf8"))
         if not isinstance(entry, dict) or not isinstance(entry.get("workspacePath"), str) or "storageId" not in entry:
-            raise ValueError(f"Повреждён идентификатор рабочей области: {marker}")
+            raise ValueError(tr("Повреждён идентификатор рабочей области: {marker}", {'marker': format(marker)}))
         if Path(entry["workspacePath"]) != root:
-            raise ValueError(f"Путь в настройках рабочей области не совпадает с открытой папкой: {marker}")
+            raise ValueError(tr("Путь в настройках рабочей области не совпадает с открытой папкой: {marker}", {'marker': format(marker)}))
         current = _local_registry(root, entry["storageId"])
         if current:
             return current
         if not index.is_file() or json.loads(index.read_text("utf8")).get("storageId") != entry["storageId"]:
-            raise ValueError(f"Не найден реестр рабочей области: {registry_path(entry)}")
+            raise ValueError(tr("Не найден реестр рабочей области: {registry_path}", {'registry_path': format(registry_path(entry))}))
         return load_registry(index)
 
     indexed = load_registry(index) if index.is_file() else None
@@ -550,7 +551,7 @@ def open_registry(index, root):
                 candidates[child.name] = candidate
     configured = [c for c in candidates.values() if not _initial_registry(root, c[1])]
     if len(configured) > 1:
-        raise ValueError(f"Найдено несколько настроенных рабочих областей. Откройте нужный исходный профиль: {root}")
+        raise ValueError(tr("Найдено несколько настроенных рабочих областей. Откройте нужный исходный профиль: {root}", {'root': format(root)}))
     if configured:
         return configured[0]
     if indexed or not candidates:
