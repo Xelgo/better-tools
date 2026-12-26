@@ -75,7 +75,7 @@
   vertical-align: top;
   border: 1px solid var(--line);
 }
-html[lang="en"] .charScroll th { white-space: normal; }
+.charScroll th { white-space: normal; overflow-wrap: anywhere; }
 #wsFields .charScroll :is(input:not([type="checkbox"]),select) {
   border: none;
   background: transparent;

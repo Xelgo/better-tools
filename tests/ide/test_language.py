@@ -566,6 +566,15 @@ class Workspace(browser.Browser):
             expect(page.locator("#wsLanguage")).to_have_value("ru")
         self.assertEqual(theme.read_bytes(), original)
 
+    def test_characteristic_headers_fit(self):
+        for locale in ("ru-RU", "en-US"):
+            with self.window(locale) as page:
+                page.evaluate("async path => treeProperties.open(await resolveFileNode(path), 'Characteristics')",
+                              f"Catalogs/{browser.CATALOG}.xml")
+                page.wait_for_selector(".charScroll th")
+                self.assertTrue(page.locator(".charScroll th").evaluate_all("""cells => cells.every(
+                    n => n.scrollWidth <= n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 1)"""), locale)
+
     def test_grouped_count_after_filter_reset(self):
         for locale in ("ru-RU", "en-US"):
             with self.window(locale) as page:
@@ -633,6 +642,10 @@ class Starter(starter.Window):
                     expect(page.locator("#language")).to_have_value(lang)
                     self.assertEqual(page.evaluate(look.PROBLEMS), [])
                     shot(page, f"starter-settings-{lang}-{theme}")
+                    page.set_viewport_size(dict(width=510, height=390))
+                    for selector in ("#theme", "#language", "#installPath", "#directory", "#done"):
+                        expect(page.locator(selector)).to_be_in_viewport(ratio=.98)
+                    page.set_viewport_size(dict(width=620, height=600))
                     page.select_option("#language", "system")
                     page.click('#reloadLanguage [value="cancel"]')
                     expect(page.locator("#language")).to_have_value(lang)
