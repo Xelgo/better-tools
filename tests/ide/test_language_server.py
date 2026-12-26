@@ -280,6 +280,7 @@ class ReaderWindows(browser.Browser):
                 else:
                     ui.expect(page.locator("#treeCopyName")).to_have_value("Выгрузка1")
                     ui.expect(page.locator("#wsApply")).to_have_text("Copy")
+                    ui.expect(page.locator('#palette [data-key="Module"] label')).to_have_text("Module")
                     ui.shot(page, "copy-service")
                 page.click("#wsCancel")
 
