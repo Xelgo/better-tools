@@ -82,6 +82,7 @@ class Support:
         self.new_warning_mode = None
         self.update_available = False
         self.error = ''
+        self.error_language = ui_language.get()
         self.version = self.vendor = self.name = ''
         if raw is None:
             return
@@ -366,7 +367,7 @@ class Dump:
                 if stamp and index.is_file():
                     stat=index.stat()
                     stamp+=stat.st_mtime_ns,stat.st_size,stat.st_ino
-                if stamp==self._stamp and (not self._support.error or self._error_language == ui_language.get()):
+                if stamp==self._stamp and (not self._support.error or self._support.error_language == ui_language.get()):
                     return self._support
                 data=Support(file.read_bytes() if stamp else None)
                 if data.rules and index.resolve()==index:
@@ -375,7 +376,6 @@ class Dump:
                 return data
             except (OSError,ValueError,csv.Error) as exc:
                 data=Support()
-                self._error_language = ui_language.get()
                 data.error=tr("Только чтение. {str}", {'str': (str(exc))})
                 self._support,self._stamp=data,stamp if isinstance(exc,(ValueError,csv.Error)) else None
                 return data
