@@ -312,9 +312,9 @@ class Method:
     def __init__(self, dump, rel, name, commons, code=None):
         path = dump.path(rel)
         if path.suffix.lower() != ".bsl" or not path.is_file():
-            raise ValueError("Модуль не найден. Возьмите modulePath из list_modules.")
+            raise ValueError(tr("Модуль не найден. Возьмите modulePath из list_modules."))
         if not isinstance(name, str) or not NAME.fullmatch(name):
-            raise ValueError("Укажите имя метода в method.")
+            raise ValueError(tr("Укажите имя метода в method."))
         rel = path.relative_to(dump.root).as_posix()
         self.rel, self.name, self.key, self.commons = rel, name, name.casefold(), commons
         self.words = [name]
@@ -480,7 +480,7 @@ class Object:
         kind = KIND_BY_NAME.get(kind.casefold().replace("ё", "е"))
         name = objects.get((kind, name.casefold()))
         if not name:
-            raise ValueError("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects.")
+            raise ValueError(tr("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects."))
         self.kind, self.name, self.key = kind, name, name.casefold()
         self.rel = object_path(kind, name)
         self.fqn = kind + "." + name
@@ -1086,7 +1086,7 @@ def request(workspace, body):
         return {}
     if not search:
         if body.get("fqn") is None and body.get("modulePath") is None:
-            raise ValueError("Поиск не найден или устарел. Укажите fqn объекта или modulePath и method, без searchId.")
+            raise ValueError(tr("Поиск не найден или устарел. Укажите fqn объекта или modulePath и method, без searchId."))
         if offset:
             raise ValueError("Поиск не найден или устарел. Начните его заново без searchId и offset.")
         search = start(workspace, body, key)

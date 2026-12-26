@@ -219,6 +219,24 @@ class ReaderWindows(browser.Browser):
             finally:
                 other.close()
 
+    def test_search_errors_on_the_page_and_in_mcp(self):
+        with self.window("en-US") as page:
+            url = page.url + "api/"
+            key = page.request.get(url + "mcp").json()["mcpServers"]["better-tools"]["args"][2]
+            agent = {"Origin": page.url.rstrip("/"), "X-1C-Editor": "1", "X-Better-Tools-Workspace": key}
+            for target, text, original in (
+                ({"offset": 1000}, "Search not found or expired.", "Поиск не найден или устарел."),
+                ({"modulePath": "CommonModules/Lost/Ext/Module.bsl", "method": "A"}, "Module not found.", "Модуль не найден."),
+                ({"modulePath": browser.COMMON}, "Specify the method name", "Укажите имя метода"),
+                ({"fqn": "Catalog.Lost"}, "Top-level object not found.", "Объект верхнего уровня не найден."),
+            ):
+                body = dict(target, searchId="lost-search")
+                error = page.evaluate("body => projects.post(body, 'usages').catch(e => e.message)", body)
+                self.assertTrue(error.startswith(text), error)
+                reply = page.request.post(url + "usages", headers=agent, data=body)
+                self.assertEqual(reply.status, 400)
+                self.assertTrue(reply.json()["error"].startswith(original), reply.json())
+
     def test_hidden_language(self):
         with self.window("en-US", BETTER_TOOLS_LANGUAGE="") as page:
             self.assertEqual(page.locator("html").get_attribute("lang"), "ru")
