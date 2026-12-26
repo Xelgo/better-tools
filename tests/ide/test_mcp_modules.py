@@ -44,6 +44,7 @@ class McpArea(unittest.TestCase):
         self.addCleanup(server.server_close)
         server.workspace, server.writer = ws, ws.writer
         server.workspace_key, server.mcp_enabled = root_key(area), True
+        server.modules.timeout = 3  # A busy runner may take longer to answer a tab query.
         thread = threading.Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
         self.addCleanup(thread.join)
@@ -450,6 +451,57 @@ class McpModules(McpArea):
             first.evaluate("autosave()")
             self.assertEqual(self.text(self.extension), source + second.replace("1", "2"))
 
+    def test_repeated_replacement_in_background(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            self.open_module(page, path)
+            page.evaluate("jumpLine(2)")
+            page.keyboard.type("// Черновик")
+            draft = page.evaluate("editor.getValue()")
+            self.open_module(page, COMMON)
+            for number in range(3):
+                source = method("Свой", f"А = {number};\n")
+                self.ask("edit_module_method", modulePath=COMMON, name="Свой", action="replace",
+                         revision=self.revision(), source=source)
+                page.wait_for_function("""([path, s]) => tabs.some(t => t.path === path && !t.dirty &&
+                    t.model.getValue(1) === s)""", arg=[path, source])
+            self.open_module(page, path)
+            key = "⌘Z" if sys.platform == "darwin" else "Ctrl+Z"
+            expect(page.locator("#status")).to_contain_text(key)
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), draft)
+            self.assertTrue(page.evaluate("active.dirty"))
+            expect(page.locator("#status")).not_to_contain_text(key)
+            self.assertEqual(self.text(self.extension), source)
+
+    def test_external_reload_after_replacement(self):
+        with self.page() as page:
+            self.open_module(page, COMMON)
+            page.evaluate("editor.setValue('// Черновик')")
+            self.ask("write_module_source", "Учёт", modulePath=COMMON, revision=self.revision("Учёт"),
+                     source=method("Агент"))
+            page.wait_for_function("!active.dirty && editor.getValue().includes('Агент')")
+            write(self.main, COMMON, method("ДругаяПрограмма"))
+            page.wait_for_function("!active.dirty && editor.getValue().includes('ДругаяПрограмма')")
+            self.assertTrue(page.evaluate("active.model.canUndo()"))
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertEqual(self.text(self.main), method("ДругаяПрограмма"))
+
+    def test_restored_tab_not_loaded(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            self.open_module(page, path)
+            self.open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            page.reload()
+            page.wait_for_function("path => active?.ready && tabs.some(t => t.path === path && !t.ready)", arg=path)
+            self.assertEqual(self.ask("check_module", modulePath=COMMON)["tabs"], [])
+            self.open_module(page, path)
+            self.assertEqual(self.ask("check_module", modulePath=COMMON)["tabs"][0]["state"], "current")
+
     def test_generated_form_handler(self):
         form = f"Document.{self.data['doc']}.Form.{self.data['form']}"
         path = self.data["path"] + "/Ext/Form/Module.bsl"
@@ -492,10 +544,56 @@ class McpModules(McpArea):
             page.wait_for_timeout(300)
             line, column, top = page.evaluate(place)
             self.ask("write_module_source", "Учёт", modulePath=COMMON, revision=self.revision("Учёт"),
-                     source="// Заголовок\n" + source)
+                     source="// Заголовок\n" + source + "// Конец\n")
             page.wait_for_selector('#dbgPoints [data-point="123"]')
             page.wait_for_function("editor.getVisibleRanges().some(r => r.endLineNumber === 116)")
             self.assertEqual(page.evaluate(place), [line + 1, column, top + 1])
+
+    def test_points_between_changed_methods(self):
+        path = self.data["path"] + "/Ext/Form/Module.bsl"
+        source = (method("Первый", "А = 1;\n") + method("Второй", "Б = 2;\n") + method("Свернуть", "В = 3;\n")
+                  + "&НаКлиенте\n" + method("Сумма", "Первый();\nИтог = 42;\n") + method("Последний", "Г = 4;\n"))
+        write(self.main, path, source)
+        changed = source.replace("А = 1;", "А = ПолучитьЗначениеПоУмолчанию();\n// Один\n// Два").replace("Г = 4;", "Г = 5;")
+        with self.page() as first:
+            second = first.context.new_page()
+            second.goto(self.origin)
+            second.wait_for_selector("#tree .row")
+            for page in (first, second):
+                self.open_module(page, path)
+                page.evaluate("panelDock.show('dbgPoints')")
+                for line in (12, 13):
+                    if page == first:
+                        page.evaluate("n => jumpLine(n)", line)
+                        page.keyboard.press("F9")
+                    page.wait_for_selector(f'#dbgPoints [data-point="{line}"]')
+                page.evaluate("jumpLine(12, 4)")
+                page.evaluate("editor.getAction('editor.fold').run({selectionLines:[6]})")
+                page.wait_for_function("editor.getVisibleRanges().some(r => r.endLineNumber === 7)")
+                page.evaluate("""() => {
+                    [window.bookmark] = active.model.deltaDecorations([], [{
+                        range: new monaco.Range(13, 3, 13, 3), options: {stickiness: 1}
+                    }]);
+                }""")
+            first.evaluate(r"""editor.executeEdits('test', [{range:new monaco.Range(5, 1, 5, 1), text:'// Моя\n'}])""")
+            first.evaluate("jumpLine(13, 4)")
+            self.ask("write_module_source", "Учёт", modulePath=path, revision=self.revision("Учёт", path), source=changed)
+            for page, extra in ((second, 0), (first, 1)):
+                page.wait_for_function("editor.getValue().includes('Г = 5;')")
+                points = page.locator("#dbgPoints [data-point]").evaluate_all("rows => rows.map(r => +r.dataset.point)")
+                self.assertEqual(sorted(points), [14 + extra, 15 + extra])
+                self.assertEqual(page.evaluate("active.model.getDecorationRange(bookmark).startLineNumber"), 15 + extra)
+                self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 14 + extra)
+                self.assertEqual(page.evaluate("editor.getPosition().column"), 4)
+                self.assertEqual(page.evaluate("!!active.dirty"), bool(extra))
+                self.assertEqual(page.evaluate("editor.getValue().includes('// Моя')"), bool(extra))
+                page.wait_for_function("n => editor.getVisibleRanges().some(r => r.endLineNumber === n)", arg=9 + extra)
+                page.wait_for_function("""n => active.model.getLineDecorations(n).some(
+                    d => d.options.inlineClassName === 'serverCall')""", arg=14 + extra)
+                page.evaluate("debugTools.flushed()")
+            saved = first.request.get(self.origin + "/api/breakpoints").json()["points"]
+            self.assertEqual(sorted((p["line"], p["code"]) for p in saved), [(14, "Первый();"), (15, "Итог = 42;")])
+            self.assertEqual(self.text(self.main, path), changed)
 
     def follow(self):
         """The open modules of an extension and of an external object show what the agent writes."""
