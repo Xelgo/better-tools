@@ -3410,6 +3410,7 @@
   "Форма обновлена · {label}": "Form updated · {label}",
   "Форма перемещена в архив · {backup}": "Form archived · {backup}",
   "Форма проверена, ошибок нет": "Form checked. No errors",
+  "Форма сохранена. {message}": "Form saved. {message}",
   "Форма сохранена. Проверьте пропущенные замены в модуле · {value}": "Form saved. Check the replacements skipped in the module · {value}",
   "Форма сохранения": "Save form",
   "Форма списка": "List form",

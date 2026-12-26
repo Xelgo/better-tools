@@ -520,10 +520,15 @@ def initialize_language(source, extension):
         return
     kind, _, name = plan.default_language.partition(".")
     if kind != "Language":
-        raise ValueError(tr("Проверьте основной язык конфигурации"))
-    plan.dependency(kind, creation.validate_name(name))
+        return
+    try:
+        plan.dependency(kind, creation.validate_name(name))
+        changed = plan.publish(preview=True)
+    except (OSError, ValueError, ET.ParseError):
+        # Повреждённое описание языка не мешает создать расширение. О языке напомнит проверка объекта.
+        return
     # 此时项目仍在临时目录内，随整个项目一次发布。
-    for rel in plan.publish(preview=True):
+    for rel in changed:
         path = extension.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(plan.files[rel])

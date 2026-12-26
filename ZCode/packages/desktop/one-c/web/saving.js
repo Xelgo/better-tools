@@ -113,9 +113,10 @@ async function saveTab(t, quiet = false) {
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
-    if (data.languageWarning) projects.offerLanguage(projects.forPath(t.path), data.languageWarning);
     if (data.skippedReferences?.length)
       status(tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }), true);
+    // Окно здесь остановило бы обновление базы и запуск отладки, которые идут сразу после сохранения.
+    else if (data.languageWarning) status(tr("Форма сохранена. {message}", { message: data.languageWarning.message }), true);
     else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {
     if (!quiet) status(e.message, true);

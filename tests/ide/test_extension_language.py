@@ -48,7 +48,7 @@ class ExtensionLanguage(McpArea):
         self.assertEqual(item.findtext("Properties/LanguageCode"), "ru")
         self.assertEqual(files(self.main), self.before)
 
-    def test_creation(self):
+    def create(self):
         def export(_exe, _tmp, *args):
             if args[:2] == ("config", "export"):
                 describe(args[-1], CFG, descriptor("Configuration", "Новое", EMPTY, "<Role>Роль</Role>"))
@@ -60,7 +60,16 @@ class ExtensionLanguage(McpArea):
             result = self.call(("create_extension_project", dict(projectId="main", name=self.ext.name,
                                namePrefix="Пр_", purpose="Customization", platformVersion=version)))[0]
         self.assertIn("id", result, result)
-        self.verify_language(self.folder / "Область" / self.ext.name)
+        return self.folder / "Область" / self.ext.name
+
+    def test_creation(self):
+        self.verify_language(self.create())
+
+    def test_creation_without_the_language_file(self):
+        (self.main / FILE).unlink()
+        target = self.create()
+        self.assertFalse((target / FILE).exists())
+        self.assertIsNone(xml(target / CFG).find("Configuration/ChildObjects/Language"))
 
     def test_language_and_check(self):
         self.existing()
@@ -98,15 +107,58 @@ class ExtensionLanguage(McpArea):
             self.assertIn(LANG, page.evaluate("""() => objectCheck.results.get(projects.nodes[1].cfg.path)
                               .items.find(row => row.code === 'language').message"""))
             page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
-            expect(page.locator("#wsFields")).to_contain_text(LANG)
-            page.click("#wsCancel")
-            self.assertFalse((self.ext / FILE).exists())
-            page.click("#addFormElement")
-            page.select_option("#formElementKinds", "LabelDecoration")
-            page.click("#wsApply")
-            page.wait_for_function("active?.dirty")
+            expect(page.locator("#status")).to_contain_text(LANG)
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            self.add_label(page)
             page.evaluate("saveActive()")
-            expect(page.locator("#wsFields")).to_contain_text(LANG)
-            page.click("#wsApply")
+            expect(page.locator("#status")).to_contain_text("Конфигуратор покажет имена")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            self.assertFalse((self.ext / FILE).exists())
+            page.evaluate("() => objectCheck.run(projects.nodes[1].cfg)")
+            page.evaluate("""() => objectCheck.navigate(objectCheck.results.get(projects.nodes[1].cfg.path)
+                .items.find(row => row.code === 'language'))""")
+            page.get_by_role("button", name="Добавить язык", exact=True).click()
             page.wait_for_selector("#wsDialog", state="hidden")
             self.verify_language(self.ext)
+
+    def add_label(self, page):
+        page.click("#addFormElement")
+        page.select_option("#formElementKinds", "LabelDecoration")
+        page.click("#wsApply")
+        page.wait_for_function("active?.dirty")
+
+    def test_saving_does_not_stop_the_debugging(self):
+        target = self.existing()
+        base = self.folder / "База"
+        write(base, "1Cv8.1CD", "")
+        self.ws.change(dict(op="bind", revision=self.ws.state["revision"], owner="main",
+                            base=dict(kind="file", folder=str(base), name="Локальная")))
+        app = self.ws.state["apps"][-1]["id"]
+        self.ws.change(dict(op="updates", revision=self.ws.state["revision"], id=app, updates=["main", target]))
+        self.assertTrue(self.ask("borrow_metadata", fqn="CommonForm.Карточка")["created"])
+        runs = []
+
+        def answer(route):
+            body = route.request.method == "POST" and route.request.post_data_json
+            if not body or body.get("op") != "run":
+                return route.fallback()
+            runs.append(body["command"])
+            done = dict(state="done", chainId="chain", applicationId=app, message="", synchronized=True)
+            route.fulfill(json=dict(state="idle", message="", chains=[done] if body["command"] == "update" else [],
+                                    selectedChain="chain"))
+
+        with self.page() as page:
+            page.route("**/api/workspace", answer)
+            page.evaluate("path => window.openReference(path)", f"@{target}/CommonForms/Карточка.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            self.add_label(page)
+            page.keyboard.press("F5")
+            page.get_by_role("button", name="Сохранить, обновить и запустить").click()
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            page.wait_for_function("() => !active.dirty")
+            for _ in range(200):
+                if "debug" in runs:
+                    break
+                page.wait_for_timeout(100)
+            self.assertEqual(runs, ["update", "debug"])
+            self.assertFalse((self.ext / FILE).exists())

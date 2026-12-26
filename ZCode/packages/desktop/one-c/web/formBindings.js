@@ -52,7 +52,6 @@ window.formBindings = (() => {
       });
       window.prepareDocument(t, result, true);
       await syncModule(t);
-      if (result.languageWarning) projects.offerLanguage(projects.forPath(t.path), result.languageWarning);
       const selected = options.event
         ? t.byId.get(options.elementRef || "0")
         : t.doc.nodes.find(
@@ -67,7 +66,9 @@ window.formBindings = (() => {
       t.dataQuery = t.outlineQuery = "";
       $("filterOutline").value = "";
       if (active === t) paintDocument(t, true);
-      status(options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята"));
+      const warning = result.languageWarning;
+      status((options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята")) +
+        (warning ? ". " + warning.message : ""), !!warning);
     } finally {
       t.saving = false;
       refreshActions();
