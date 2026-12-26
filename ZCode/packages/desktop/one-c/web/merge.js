@@ -519,13 +519,15 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         );
       const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
       const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
+      const warnings = current.rows.filter((r) => selected.has(r.id) && r.warning);
       const summary =
         "Применить изменения к проекту? Выбрано " +
         selected.size +
         ", файлов к удалению " +
         deleted +
         "." +
-        (rules ? "\nПравил поддержки к изменению · " + rules : "");
+        (rules ? "\nПравил поддержки к изменению · " + rules : "") +
+        warnings.map((r) => "\n" + r.warning).join("");
       const review = current;
       const accepted = await ask(
         (selected.size ? summary + "\n" : "") +
@@ -569,7 +571,12 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       list.replaceChildren();
       // Electron 会拦截页面重载，合并写入文件后也必须立即接收后续任务的状态。
       if (fromProcess) progress(data.progress || { state: "idle", message: "" }, !cancel);
-      else if (data.count) reopen("Объединено файлов · " + data.count);
+      else if (data.count) {
+        const result = "Объединено файлов · " + data.count;
+        if (data.warnings?.length)
+          await ask(data.warnings.join("\n"), { title: result, yes: "Закрыть", no: "" });
+        reopen(result);
+      }
     } catch (e) {
       if (dialog.open) message(e.message);
       else status(e.message, true);

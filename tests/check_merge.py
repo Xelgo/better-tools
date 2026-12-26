@@ -416,6 +416,20 @@ def exercise(base):
                          "Documents/Заказ/Forms/Дополнение/Ext/Form/Module.bsl"):
                 assert (root / path).read_bytes() == (other / path).read_bytes()
             assert "<Form>Дополнение</Form>" in (root / "Documents/Заказ.xml").read_text("utf-8")
+            page.wait_for_selector(".projectRow")
+            owner = other / "Documents/Заказ.xml"
+            missing = "<DefaultObjectForm>Document.Заказ.Form.НетФормы</DefaultObjectForm>"
+            owner.write_text(owner.read_text("utf-8").replace("</Properties>", missing + "</Properties>", 1), "utf-8")
+            open_dialog()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.locator(".mergeRow.leaf").filter(has_text="НетФормы").locator("input").check()
+            page.click("#mergeApply")
+            page.click("dialog.question .yes")
+            expect(page.locator("#questionTitle")).to_contain_text("Объединено файлов")
+            expect(page.locator("#questionText")).to_contain_text('Нет формы "НетФормы"')
+            page.click("dialog.question .yes")
+            assert missing in (root / "Documents/Заказ.xml").read_text("utf-8")
             assert not errors, errors
             browser.close()
         finally:
