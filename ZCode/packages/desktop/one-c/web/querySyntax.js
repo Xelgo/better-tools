@@ -52,7 +52,7 @@ window.querySyntax = (() => {
   };
   const groups = Object.entries(functions).map(([title, signatures]) => ({
     title,
-    category: "Функции",
+    category: tr("Функции"),
     items: signatures.map((detail) => {
       const distinct = detail.includes("РАЗЛИЧНЫЕ");
       const name = detail.split("(")[0];
@@ -64,8 +64,8 @@ window.querySyntax = (() => {
     }),
   }));
   const words = (title, list) => ({ title, items: list.map((label) => ({ label })) });
-  const arithmetic = words("Арифметические операторы", ["+", "-", "*", "/"]);
-  const logical = words("Логические операторы", [
+  const arithmetic = words(tr("Арифметические операторы"), ["+", "-", "*", "/"]);
+  const logical = words(tr("Логические операторы"), [
     "=",
     "<>",
     "<",
@@ -100,7 +100,7 @@ window.querySyntax = (() => {
             : undefined;
   }
   const other = {
-    title: "Прочие операторы",
+    title: tr("Прочие операторы"),
     items: [
       {
         label: "ВЫБОР",
@@ -112,7 +112,7 @@ window.querySyntax = (() => {
   };
   const literals = words("Значения", ["ИСТИНА", "ЛОЖЬ", "NULL", "НЕОПРЕДЕЛЕНО"]);
   for (const group of [arithmetic, logical, other]) group.category = "Операторы";
-  const clauses = words("Конструкции запроса", [
+  const clauses = words(tr("Конструкции запроса"), [
     "ВЫБРАТЬ",
     "РАЗРЕШЕННЫЕ",
     "РАЗЛИЧНЫЕ",

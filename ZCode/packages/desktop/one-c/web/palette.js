@@ -1,49 +1,49 @@
 const kindNames = {
-  predefined: "Данные",
-  exchange: "План обмена",
-  Catalog: "Справочник",
-  Document: "Документ",
-  Attribute: "Реквизит",
-  TabularSection: "Табличная часть",
-  StandardAttribute: "Стандартный реквизит",
-  Dimension: "Измерение",
-  Resource: "Ресурс",
-  InformationRegister: "Регистр сведений",
-  AccumulationRegister: "Регистр накопления",
-  Enum: "Перечисление",
-  EnumValue: "Значение",
-  Form: "Форма",
-  CommonForm: "Общая форма",
-  Configuration: "Конфигурация",
-  Command: "Команда",
-  Column: "Колонка",
-  Template: "Макет",
-  Subsystem: "Подсистема",
-  Report: "Отчёт",
-  DataProcessor: "Обработка",
-  ExternalDataProcessor: "Внешняя обработка",
-  ExternalReport: "Внешний отчёт",
-  Role: "Роль",
-  CommonModule: "Общий модуль",
-  ScheduledJob: "Регламентное задание",
-  HTTPService: "HTTP-сервис",
-  URLTemplate: "Шаблон URL",
-  Method: "Метод HTTP",
-  CommonAttribute: "Общий реквизит",
-  InputField: "Поле ввода",
-  CheckBoxField: "Флажок",
-  LabelField: "Поле надписи",
-  Button: "Кнопка",
+  predefined: tr.mark("Данные"),
+  exchange: tr.mark("План обмена"),
+  Catalog: tr.mark("Справочник"),
+  Document: tr.mark("Документ"),
+  Attribute: tr.mark("Реквизит"),
+  TabularSection: tr.mark("Табличная часть"),
+  StandardAttribute: tr.mark("Стандартный реквизит"),
+  Dimension: tr.mark("Измерение"),
+  Resource: tr.mark("Ресурс"),
+  InformationRegister: tr.mark("Регистр сведений"),
+  AccumulationRegister: tr.mark("Регистр накопления"),
+  Enum: tr.mark("Перечисление"),
+  EnumValue: tr.mark("Значение"),
+  Form: tr.mark("Форма"),
+  CommonForm: tr.mark("Общая форма"),
+  Configuration: tr.mark("Конфигурация"),
+  Command: tr.mark("Команда"),
+  Column: tr.mark("Колонка"),
+  Template: tr.mark("Макет"),
+  Subsystem: tr.mark("Подсистема"),
+  Report: tr.mark("Отчёт"),
+  DataProcessor: tr.mark("Обработка"),
+  ExternalDataProcessor: tr.mark("Внешняя обработка"),
+  ExternalReport: tr.mark("Внешний отчёт"),
+  Role: tr.mark("Роль"),
+  CommonModule: tr.mark("Общий модуль"),
+  ScheduledJob: tr.mark("Регламентное задание"),
+  HTTPService: tr.mark("HTTP-сервис"),
+  URLTemplate: tr.mark("Шаблон URL"),
+  Method: tr.mark("Метод HTTP"),
+  CommonAttribute: tr.mark("Общий реквизит"),
+  InputField: tr.mark("Поле ввода"),
+  CheckBoxField: tr.mark("Флажок"),
+  LabelField: tr.mark("Поле надписи"),
+  Button: tr.mark("Кнопка"),
   UsualGroup: "Группа",
-  Table: "Таблица",
-  Page: "Страница",
-  Pages: "Страницы",
-  AutoCommandBar: "Командная панель",
-  Popup: "Подменю",
-  LabelDecoration: "Надпись",
-  CommandBar: "Панель",
-  PictureDecoration: "Картинка",
-  Parameter: "Параметр",
+  Table: tr.mark("Таблица"),
+  Page: tr.mark("Страница"),
+  Pages: tr.mark("Страницы"),
+  AutoCommandBar: tr.mark("Командная панель"),
+  Popup: tr.mark("Подменю"),
+  LabelDecoration: tr.mark("Надпись"),
+  CommandBar: tr.mark("Панель"),
+  PictureDecoration: tr.mark("Картинка"),
+  Parameter: tr.mark("Параметр"),
 };
 function showInspector(visible, reveal = false) {
   $("inspector").hidden = !visible;
@@ -298,7 +298,7 @@ function paintOutline(t, focus = false) {
   const q = normalized(t.outlineQuery),
     root = t.doc.nodes[0],
     current = t.byId.get(t.ref);
-  $("outlineTitle").textContent = t.mode === "form" ? "Состав формы" : t.objectPage || "Состав объекта";
+  $("outlineTitle").textContent = t.mode === "form" ? tr("Состав формы") : tr(t.objectPage) || tr("Состав объекта");
   const groups = new Map();
   for (const n of ordered(t, t.doc.nodes, "id")) {
     if (!n.parent || t.removed.includes(n.id)) continue;
@@ -344,7 +344,7 @@ function paintOutline(t, focus = false) {
       summary = [caption, summary.split(" (")[0]].filter(Boolean).join(" · ");
     }
     const name = n === root ? t.n.label : n.name;
-    const kind = kindNames[n.kind] || n.kind;
+    const kind = n.kind === "UsualGroup" ? tr("Группа", {}, "form") : tr(kindNames[n.kind]) || n.kind;
     const match = all || !q || normalized(name + " " + kind + " " + summary).includes(q);
     let extra = "";
     for (const [group, nodes] of groups.get(n.id) || []) {
@@ -363,7 +363,7 @@ function paintOutline(t, focus = false) {
         '><summary style="--level:' +
         level +
         '">' +
-        esc(group === "Элементы" && n !== root ? "Элементы · " + name : group) +
+        esc(group === "Элементы" && n !== root ? tr("Элементы · {name}", { name }) : tr(group)) +
         " <small>" +
         nodes.length +
         "</small></summary>" +
@@ -395,7 +395,7 @@ function paintOutline(t, focus = false) {
   const related = relatedDocuments(t, q);
   outline.innerHTML = item(root, 0) + related.html;
   if (t.objectPage === "Команды" && !groups.has(root.id))
-    outline.insertAdjacentHTML("beforeend", "<p>У объекта нет собственных команд</p>");
+    outline.insertAdjacentHTML("beforeend", `<p>${esc(tr("У объекта нет собственных команд"))}</p>`);
   for (const el of outline.querySelectorAll("details"))
     el.ontoggle = () => {
       if (!q && el.isConnected) {
@@ -428,10 +428,10 @@ function bindingAction(t, p) {
   if (p.key === "DataPath") return window.formDataPathAction(t, parts);
 }
 const symbolStyles = {
-  Область: "region",
-  Процедура: "procedure",
-  Функция: "function",
-  Переменная: "variable",
+  [tr.mark("Область")]: "region",
+  [tr.mark("Процедура")]: "procedure",
+  [tr.mark("Функция")]: "function",
+  [tr.mark("Переменная")]: "variable",
 };
 
 function paintModuleStructure(t, arranged, query) {
@@ -452,14 +452,14 @@ function paintModuleStructure(t, arranged, query) {
         : "";
       return `<div class="methodRow ${type}Row" style="--level:${level}">
         ${toggle}
-        <button class="method ${type}" data-method="${index}" title="${item.kind} ${name}"
-          aria-label="${item.kind} ${name}, строка ${item.line}">
+        <button class="method ${type}" data-method="${index}" title="${esc(tr(item.kind))} ${name}"
+          aria-label="${esc(tr("{kind} {name}, строка {line}", { kind: tr(item.kind), name: item.name, line: item.line }))}">
           ${nodeIcon("bsl-" + type)}<span>${name}</span><small>${item.line}</small>
         </button>
       </div>` + (content ? "<div>" + content + "</div>" : "");
     }).join("");
   }
-  area.innerHTML = render(bslOutline(t.model).roots, 0, !!query) || "<p>Нет совпадений</p>";
+  area.innerHTML = render(bslOutline(t.model).roots, 0, !!query) || `<p>${esc(tr("Нет совпадений"))}</p>`;
   const toggles = [...area.querySelectorAll(".methodFold")];
   const topGroups = [...area.querySelectorAll(":scope > .methodRow > .methodFold")];
   const allClosed = () => topGroups.every((button) => collapsed.has(rows[button.dataset.fold].key));
@@ -468,12 +468,12 @@ function paintModuleStructure(t, arranged, query) {
     const closed = collapsed.has(item.key);
     button.parentElement.nextElementSibling.hidden = closed;
     button.setAttribute("aria-expanded", String(!closed));
-    button.title = (closed ? "Развернуть " : "Свернуть ") + item.name;
+    button.title = closed ? tr("Развернуть {name}", { name: item.name }) : tr("Свернуть {name}", { name: item.name });
   }
   function syncToolbar() {
     const expand = allClosed();
     foldAll.hidden = !toggles.length;
-    foldAll.title = expand ? "Развернуть все группы" : "Свернуть все группы";
+    foldAll.title = expand ? tr("Развернуть все группы") : tr("Свернуть все группы");
     foldAll.innerHTML = icon(expand ? "unfold-vertical" : "fold-vertical");
   }
   toggles.forEach(syncToggle);
@@ -512,9 +512,9 @@ function paintPalette(t) {
   const match = (s) => normalized(s).includes(q);
   const code = t.mode === "bsl";
   area.classList.toggle("numeratorCard", t.mode === "object" && t.n.kind === "DocumentNumerator");
-  $("panelTitle").textContent = code ? "Структура модуля" : "Свойства";
-  $("filterProps").placeholder = code ? "Найти область, метод, переменную" : "Найти свойство";
-  $("sortProps").title = code ? "Сортировать внутри групп по алфавиту" : "По алфавиту или по группам";
+  $("panelTitle").textContent = code ? tr("Структура модуля") : tr("Свойства");
+  $("filterProps").placeholder = code ? tr("Найти область, метод, переменную") : tr("Найти свойство");
+  $("sortProps").title = code ? tr("Сортировать внутри групп по алфавиту") : tr("По алфавиту или по группам");
   $("sortProps").classList.toggle("pressed", !!t.alphabetical);
   function arranged(list) {
     return t.alphabetical
@@ -525,31 +525,31 @@ function paintPalette(t) {
     subject.textContent = t.title;
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
-    const click = ideSettings.commandKey("Ctrl+клик");
-    help.textContent = [click, ideSettings.hint("definition")].filter(Boolean).join(" или ") + " · Перейти к определению";
+    const click = ideSettings.commandKey(tr("Ctrl+клик"));
+    help.textContent = tr("{value} · Перейти к определению", { value: ([click, ideSettings.hint("definition")].filter(Boolean).join(tr(" или "))) + "" });
     return;
   }
   $("foldMethods").hidden = true;
   $("foldMethods").onclick = null;
   const node = t.formMember || t.byId.get(t.ref);
   subject.textContent =
-    (kindNames[node.kind] || node.kind) + " · " + (node.parent ? node.name : t.n.label);
+    (node.kind === "UsualGroup" ? tr("Группа", {}, "form") : tr(kindNames[node.kind]) || node.kind) + " · " + (node.parent ? node.name : t.n.label);
   subject.title = subject.textContent;
   area.onclick = null;
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;
   area.dataset.at = t.path + "#" + node.id;
   area.replaceChildren();
-  help.textContent = node.support === 0 ? "Только чтение по правилам поддержки" : "Сохранение изменений · " + ideSettings.saveHint();
+  help.textContent = node.support === 0 ? tr("Только чтение по правилам поддержки") : tr("Сохранение изменений · {value}", { value: (ideSettings.saveHint()) + "" });
   if (t.formMember) help.textContent = t.formMember.field
-    ? "Поле объекта · Перейти к реквизиту — F12"
+    ? tr("Поле объекта · Перейти к реквизиту — F12")
     : t.formMember.kind === "Attribute"
-      ? "Основная конфигурация · Заимствовать — Alt+Shift+F2"
-      : "Основная конфигурация · Только чтение";
+      ? tr("Основная конфигурация · Заимствовать — Alt+Shift+F2")
+      : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node) : node.props.slice();
   if (!compare?.only && !t.multi && !t.formMember && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
-    action.textContent = "Привязать команду…";
+    action.textContent = tr("Привязать команду…");
     action.onclick = () => formBindings.launch(t, "bind");
     area.append(action);
   }
@@ -558,12 +558,12 @@ function paintPalette(t) {
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     if (!match(p.label + " " + p.key + " " + value + " " + (p.choices?.[value] || p.display || ""))) continue;
-    const group = t.alphabetical ? "Все свойства" : p.group;
+    const group = t.alphabetical ? tr("Все свойства") : p.group;
     if (!groups.has(group)) {
       const g = document.createElement("details");
-      g.open = !!q || !!compare?.only || !["Служебные","Дополнительно"].includes(group);
+      g.open = !!q || !!compare?.only || ![tr.mark("Служебные"),tr.mark("Дополнительно")].includes(group);
       const title = document.createElement("summary");
-      title.textContent = group;
+      title.textContent = tr(group);
       g.append(title);
       area.append(g);
       groups.set(group, g);
@@ -572,7 +572,7 @@ function paintPalette(t) {
     compare?.decorate(row, p);
     groups.get(group).append(row);
   }
-  if (!area.children.length) area.innerHTML = compare?.only && !q ? "<p>Нет изменённых свойств</p>" : "<p>Свойства не найдены</p>";
+  if (!area.children.length) area.innerHTML = compare?.only && !q ? `<p>${esc(tr("Нет изменённых свойств"))}</p>` : `<p>${esc(tr("Свойства не найдены"))}</p>`;
   area.scrollTop = scroll;
   if (t.mode === "object") updateObjectDependencies(t);
 }
@@ -599,56 +599,56 @@ function propertyRow(t, node, p, central) {
   label.title = p.label + " · " + p.key;
   const hasDefault = p.default !== undefined;
   const defaultText = p.choices?.[p.default] ||
-    ({ true: "Да", false: "Нет", auto: "Авто" })[p.default] || p.default || "не задано";
-  if (hasDefault) label.title += " · По умолчанию — " + defaultText;
-  if (p.inheritedLink) label.title += " · Из основной конфигурации";
-  else if (p.implicit) label.title += " · Отсутствует в XML";
+    ({ true: tr("Да"), false: tr("Нет"), auto: tr("Авто") })[p.default] || p.default || tr("не задано");
+  if (hasDefault) label.title += tr(" · По умолчанию — {defaultText}", { defaultText: (defaultText) + "" });
+  if (p.inheritedLink) label.title += tr(" · Из основной конфигурации");
+  else if (p.implicit) label.title += tr(" · Отсутствует в XML");
   row.append(label);
   const describe = () => {
     help.textContent =
       label.title +
       (p.kind === "readonly" || (node.support === 0 && p.kind !== "handler")
-        ? " · Только чтение"
+        ? tr(" · Только чтение")
         : p.kind === "handler"
-          ? " · Открыть обработчик"
+          ? tr(" · Открыть обработчик")
           : p.kind === "bool"
-            ? " · Да / нет"
+            ? tr(" · Да / нет")
             : p.kind === "number"
-              ? " · Целое число"
-              : ["choice", "picture"].includes(p.kind) ? " · Выбор из списка" : " · Текст");
+              ? tr(" · Целое число")
+              : ["choice", "picture"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
-  const qualifier = p.group === "Тип данных";
+  const qualifier = p.group === tr.mark("Тип данных");
   if (p.kind === "schedule") {
     scheduledJobs.scheduleField(t, row, label, central);
   } else if (subscription && p.key === "Source" && p.kind === "multiline") {
     row.append(subscriptions.sourceField(t, node, p, label, central));
   } else if (p.criterionRefs && t.mode === "object" && node.support && t.support) {
     row.append(criterionEditor.field(t, p));
-    row.onfocusin = row.onpointerenter = () => help.textContent = "Состав · Выбрать реквизиты объектов и табличных частей";
+    row.onfocusin = row.onpointerenter = () => help.textContent = tr("Состав · Выбрать реквизиты объектов и табличных частей");
   } else if (t.mode === "form" && p.key === "Name" && node.support && t.support && t.doc.formPaths &&
       (node.orderGroup || (node.kind === "Attribute" && node.parent === "0") ||
        (node.kind === "Column" && t.byId.get(node.parent)?.props.some(field => field.canAddColumn)))) {
     const rename = document.createElement("button");
     rename.textContent = value;
-    rename.title = "Переименовать";
+    rename.title = tr("Переименовать");
     rename.insertAdjacentHTML("beforeend", icon("pencil"));
     rename.onclick = () => node.orderGroup ? formElementsDraft.renameItem(t) : formElementsDraft.renameAttribute(t, node);
     if (node.extensionOrigin === "borrowed") {
       rename.disabled = true;
-      rename.title = "Элемент можно переименовать только в основной конфигурации";
+      rename.title = tr("Элемент можно переименовать только в основной конфигурации");
     }
     row.append(rename);
-    row.onfocusin = row.onpointerenter = () => help.textContent = "Имя · " + rename.title;
+    row.onfocusin = row.onpointerenter = () => help.textContent = tr("Имя · {title}", { title: (rename.title) + "" });
   } else if ((p.key === "Type" || qualifier) && metadataTools.editableType(t, node)) {
     const box = document.createElement("div");
     box.className = "formatProperty";
     const change = document.createElement("button");
-    const captions = { Variable: "Переменная", Fixed: "Фиксированная", Any: "Любой", Nonnegative: "Неотрицательное" };
-    change.textContent = (qualifier && captions[value]) || value || "Выбрать тип";
-    if (node.kind === "FilterCriterion" && p.types?.length > 3) change.textContent = "Выбрано типов · " + p.types.length;
-    change.title = "Изменить тип данных";
+    const captions = { Variable: tr("Переменная"), Fixed: tr("Фиксированная"), Any: tr("Любой"), Nonnegative: tr("Неотрицательное") };
+    change.textContent = (qualifier && captions[value]) || value || tr("Выбрать тип");
+    if (node.kind === "FilterCriterion" && p.types?.length > 3) change.textContent = tr("Выбрано типов · {length}", { length: (p.types.length) + "" });
+    change.title = tr("Изменить тип данных");
     change.className = qualifier ? "qualifierChoice" : "typeChoice";
     const focusType = qualifier ? (["Length", "AllowedLength"].includes(p.key) ? "string" : "decimal") : undefined;
     change.onclick = () => metadataTools.changeType(t, node, focusType);
@@ -658,17 +658,17 @@ function propertyRow(t, node, p, central) {
     if (link) {
       const go = document.createElement("button");
       go.innerHTML = icon("arrow-up-right");
-      go.title = "Перейти к объекту";
+      go.title = tr("Перейти к объекту");
       go.onclick = link;
       box.append(go);
     }
     row.append(box);
-    row.onfocusin = row.onpointerenter = () => help.textContent = "Тип данных · Выбрать тип";
+    row.onfocusin = row.onpointerenter = () => help.textContent = tr("Тип данных · Выбрать тип");
   } else if (p.kind === "readonly" || p.kind === "handler") {
     const link = bindingAction(t, p);
     const out = document.createElement(link ? "button" : "span");
     out.textContent =
-      p.display || (value === "true" ? "Да" : value === "false" ? "Нет" : value || "—");
+      p.display || (value === "true" ? tr("Да") : value === "false" ? tr("Нет") : value || "—");
     out.title = value;
     if (p.key.endsWith("Color") || (p.key === "Value" && ["StyleItem", "PaletteColor"].includes(node.kind))) {
       const color = window.oneCColors.resolve(value, t.doc.layout?.styleColors);
@@ -689,7 +689,7 @@ function propertyRow(t, node, p, central) {
     const field = document.createElement(p.kind === "choice" ? "select" : p.kind === "multiline" ? "textarea" : "input");
     field.id = (central ? "page-" : "prop-") + p.id;
     field.disabled = t.support === 0 || node.support === 0;
-    if (field.disabled) field.title = "Изменение запрещено правилами поддержки";
+    if (field.disabled) field.title = tr("Изменение запрещено правилами поддержки");
     if (p.disabled) field.disabled = true;
     if (p.kind === "choice") {
       for (const [key, name] of Object.entries(p.choices)) field.add(new Option(name, key));
@@ -709,7 +709,7 @@ function propertyRow(t, node, p, central) {
       if (p.kind === "multiline") {
         if (p.placeholder) {
           field.placeholder = p.placeholder;
-          field.title = "По одному значению в строке · " + p.placeholder;
+          field.title = tr("По одному значению в строке · {placeholder}", { placeholder: (p.placeholder) + "" });
         }
         field.rows = p.placeholder ? 3 : central ? (p.key === "Explanation" ? 3 : 1) : (p.key === "Comment" || value.length > 28 ? 2 : 1);
       }
@@ -781,7 +781,7 @@ function propertyRow(t, node, p, central) {
       const box = document.createElement("div");
       box.className = "formatProperty";
       const button = document.createElement("button");
-      button.title = "Конструктор форматной строки";
+      button.title = tr("Конструктор форматной строки");
       button.disabled = field.disabled;
       button.setAttribute("aria-label", button.title);
       button.innerHTML = icon("ellipsis");

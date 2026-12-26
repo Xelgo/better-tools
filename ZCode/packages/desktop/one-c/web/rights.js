@@ -1,77 +1,77 @@
 // One role per document. Missing entries are different from explicit false values.
 window.roleEditor = (() => {
   const labels = {
-    Read: "Чтение",
-    Insert: "Добавление",
-    Update: "Изменение",
-    Delete: "Удаление",
-    View: "Просмотр",
-    Edit: "Редактирование",
-    Use: "Использование",
-    InputByString: "Ввод по строке",
-    Posting: "Проведение",
-    UndoPosting: "Отмена проведения",
-    TotalsControl: "Управление итогами",
-    Get: "Получение",
-    Set: "Установка",
-    Execute: "Выполнение",
-    Start: "Старт",
-    InteractiveInsert: "Интерактивное добавление",
-    InteractiveDelete: "Интерактивное удаление",
-    InteractiveSetDeletionMark: "Пометка удаления",
-    InteractiveClearDeletionMark: "Снятие пометки удаления",
-    InteractiveDeleteMarked: "Удаление помеченных",
-    InteractivePosting: "Интерактивное проведение",
-    InteractivePostingRegular: "Неоперативное проведение",
-    InteractiveUndoPosting: "Интерактивная отмена проведения",
-    InteractiveChangeOfPosted: "Изменение проведённых",
-    InteractiveActivate: "Интерактивная активизация",
-    InteractiveExecute: "Интерактивное выполнение",
-    InteractiveStart: "Интерактивный старт",
-    ReadDataHistory: "Чтение истории данных",
-    UpdateDataHistory: "Изменение истории данных",
-    UpdateDataHistorySettings: "Настройки истории данных",
-    UpdateDataHistoryVersionComment: "Изменение комментария версии",
-    ViewDataHistory: "Просмотр истории данных",
-    EditDataHistoryVersionComment: "Редактирование комментария версии",
-    SwitchToDataHistoryVersion: "Переход на версию",
-    ReadDataHistoryOfMissingData: "Чтение истории отсутствующих данных",
-    UpdateDataHistoryOfMissingData: "Изменение истории отсутствующих данных",
-    Administration: "Администрирование",
-    DataAdministration: "Администрирование данных",
-    UpdateDataBaseConfiguration: "Обновление конфигурации базы",
-    ConfigurationExtensionsAdministration: "Администрирование расширений",
-    ActiveUsers: "Активные пользователи",
-    EventLog: "Журнал регистрации",
-    ExclusiveMode: "Монопольный режим",
-    ThinClient: "Тонкий клиент",
-    ThickClient: "Толстый клиент",
-    WebClient: "Веб-клиент",
-    MobileClient: "Мобильный клиент",
-    ExternalConnection: "Внешнее соединение",
-    Automation: "Автоматизация",
-    Output: "Вывод",
-    SaveUserData: "Сохранение данных пользователя",
-    TechnicalSpecialistMode: "Режим технического специалиста",
-    InteractiveOpenExtDataProcessors: "Открытие внешних обработок",
-    InteractiveOpenExtReports: "Открытие внешних отчётов",
-    AnalyticsSystemClient: "Клиент системы аналитики",
-    CollaborationSystemInfoBaseRegistration: "Регистрация базы в системе взаимодействия",
-    MainWindowModeNormal: "Обычный режим окна",
-    MainWindowModeWorkplace: "Рабочее место",
-    MainWindowModeEmbeddedWorkplace: "Встроенное рабочее место",
-    MainWindowModeFullscreenWorkplace: "Полноэкранное рабочее место",
-    MainWindowModeKiosk: "Киоск",
-    ExclusiveModeTerminationAtSessionStart: "Завершение монопольного режима при начале сеанса",
-    setForNewObjects: "Устанавливать права для новых объектов",
-    setForAttributesByDefault: "Устанавливать права для реквизитов и табличных частей по умолчанию",
-    independentRightsOfChildObjects: "Независимые права подчинённых объектов",
+    Read: tr("Чтение"),
+    Insert: tr("Добавление"),
+    Update: tr("Изменение", {}, "right"),
+    Delete: tr("Удаление"),
+    View: tr("Просмотр"),
+    Edit: tr("Редактирование", {}, "right"),
+    Use: tr("Использование"),
+    InputByString: tr("Ввод по строке"),
+    Posting: tr("Проведение"),
+    UndoPosting: tr("Отмена проведения"),
+    TotalsControl: tr("Управление итогами"),
+    Get: tr("Получение"),
+    Set: tr("Установка"),
+    Execute: tr("Выполнение", {}, "right"),
+    Start: tr("Старт"),
+    InteractiveInsert: tr("Интерактивное добавление"),
+    InteractiveDelete: tr("Интерактивное удаление"),
+    InteractiveSetDeletionMark: tr("Пометка удаления"),
+    InteractiveClearDeletionMark: tr("Снятие пометки удаления"),
+    InteractiveDeleteMarked: tr("Удаление помеченных"),
+    InteractivePosting: tr("Интерактивное проведение"),
+    InteractivePostingRegular: tr("Неоперативное проведение"),
+    InteractiveUndoPosting: tr("Интерактивная отмена проведения"),
+    InteractiveChangeOfPosted: tr("Изменение проведённых"),
+    InteractiveActivate: tr("Интерактивная активизация"),
+    InteractiveExecute: tr("Интерактивное выполнение"),
+    InteractiveStart: tr("Интерактивный старт"),
+    ReadDataHistory: tr("Чтение истории данных"),
+    UpdateDataHistory: tr("Изменение истории данных"),
+    UpdateDataHistorySettings: tr("Настройки истории данных"),
+    UpdateDataHistoryVersionComment: tr("Изменение комментария версии"),
+    ViewDataHistory: tr("Просмотр истории данных"),
+    EditDataHistoryVersionComment: tr("Редактирование комментария версии"),
+    SwitchToDataHistoryVersion: tr("Переход на версию"),
+    ReadDataHistoryOfMissingData: tr("Чтение истории отсутствующих данных"),
+    UpdateDataHistoryOfMissingData: tr("Изменение истории отсутствующих данных"),
+    Administration: tr("Администрирование"),
+    DataAdministration: tr("Администрирование данных"),
+    UpdateDataBaseConfiguration: tr("Обновление конфигурации базы"),
+    ConfigurationExtensionsAdministration: tr("Администрирование расширений"),
+    ActiveUsers: tr("Активные пользователи"),
+    EventLog: tr("Журнал регистрации"),
+    ExclusiveMode: tr("Монопольный режим"),
+    ThinClient: tr("Тонкий клиент"),
+    ThickClient: tr("Толстый клиент"),
+    WebClient: tr("Веб-клиент"),
+    MobileClient: tr("Мобильный клиент"),
+    ExternalConnection: tr("Внешнее соединение"),
+    Automation: tr("Автоматизация"),
+    Output: tr("Вывод"),
+    SaveUserData: tr("Сохранение данных пользователя"),
+    TechnicalSpecialistMode: tr("Режим технического специалиста"),
+    InteractiveOpenExtDataProcessors: tr("Открытие внешних обработок"),
+    InteractiveOpenExtReports: tr("Открытие внешних отчётов"),
+    AnalyticsSystemClient: tr("Клиент системы аналитики"),
+    CollaborationSystemInfoBaseRegistration: tr("Регистрация базы в системе взаимодействия"),
+    MainWindowModeNormal: tr("Обычный режим окна"),
+    MainWindowModeWorkplace: tr("Рабочее место"),
+    MainWindowModeEmbeddedWorkplace: tr("Встроенное рабочее место"),
+    MainWindowModeFullscreenWorkplace: tr("Полноэкранное рабочее место"),
+    MainWindowModeKiosk: tr("Киоск"),
+    ExclusiveModeTerminationAtSessionStart: tr("Завершение монопольного режима при начале сеанса"),
+    setForNewObjects: tr("Устанавливать права для новых объектов"),
+    setForAttributesByDefault: tr("Устанавливать права для реквизитов и табличных частей по умолчанию"),
+    independentRightsOfChildObjects: tr("Независимые права подчинённых объектов"),
   };
   const label = (r) =>
     Object.hasOwn(labels, r)
       ? labels[r]
       : r.endsWith("PredefinedData")
-        ? labels[r.slice(0, -14)] + " предопределённых данных"
+        ? tr("{value} предопределённых данных", { value: (labels[r.slice(0, -14)]) + "" })
         : r;
   const columns = ["Read", "Insert", "Update", "Delete", "View", "Edit", "Posting", "Use"];
   const size = 80;
@@ -155,16 +155,16 @@ window.roleEditor = (() => {
     apply(t, delta);
     if (Object.keys(delta).length > 1)
       status(
-        "Изменены связанные права · " +
-          Object.keys(delta)
+        tr("Изменены связанные права · {value}",
+          { value: (Object.keys(delta)
             .map((id) => label(id.split("/")[1]))
-            .join(", "),
+            .join(", ")) + "" }),
       );
   }
   function box(t, key, r) {
     const id = key + "/" + r,
       v = value(t, id);
-    const state = v === null ? "Не задано" : v ? "Разрешено" : "Запрещено";
+    const state = v === null ? tr("Не задано") : v ? tr("Разрешено") : tr("Запрещено");
     return (
       '<input type="checkbox" data-right="' +
       esc(r) +
@@ -195,7 +195,7 @@ window.roleEditor = (() => {
     $("roleApply").hidden = locked(t);
     $("roleApply").onclick = () => {
       if (values.some((s) => !s.trim()))
-        return ($("roleError").textContent = "Условие не может быть пустым");
+        return ($("roleError").textContent = tr("Условие не может быть пустым"));
       d.close();
       apply(t, Object.fromEntries(items.map((c, i) => [c.id, values[i]])));
     };
@@ -230,7 +230,7 @@ window.roleEditor = (() => {
       add = $("roleInsert");
     const used = members(t);
     const available = t.rights.objects.filter((k) => !used.has(k));
-    type.replaceChildren(new Option("Все виды", ""));
+    type.replaceChildren(new Option(tr("Все виды"), ""));
     for (const k of [...new Set(available.map(kind))].sort((a, b) =>
       title(t, a).localeCompare(title(t, b), "ru"),
     ))
@@ -251,8 +251,8 @@ window.roleEditor = (() => {
       list.append(fragment);
       add.disabled = !list.selectedOptions.length;
       $("roleFound").textContent = choices.length
-        ? "Найдено · " + choices.length
-        : "Нет доступных объектов";
+        ? tr("Найдено · {length}", { length: (choices.length) + "" })
+        : tr("Нет доступных объектов");
     }
     input.oninput = type.onchange = filterList;
     list.onchange = () => (add.disabled = !list.selectedOptions.length);
@@ -275,7 +275,7 @@ window.roleEditor = (() => {
     if (!key || locked(t)) return;
     const children = members(t).get(key);
     if (children?.length || t.rights.conditions.some((c) => c.key === key))
-      return status("У объекта есть ограничения или права подчинённых данных. Они сохранены.", true);
+      return status(tr("У объекта есть ограничения или права подчинённых данных. Они сохранены."), true);
     const delta = { [key + "/"]: null };
     for (const id of Object.keys(t.changes))
       if (id.startsWith(key + "/") || id.startsWith(key + "."))
@@ -308,7 +308,7 @@ window.roleEditor = (() => {
     v.selected = key;
     refresh(t);
     if (!v.fields.get(key)?.length && !members(t).get(key).length)
-      status("Нет дополнительных полей в описании объекта");
+      status(tr("Нет дополнительных полей в описании объекта"));
   }
   function inspector(t) {
     const v = t.roleView,
@@ -316,7 +316,7 @@ window.roleEditor = (() => {
       host = $("roleInspector");
     $("roleRemove").disabled = !k || k !== root(k) || !t.support;
     if (!k) {
-      host.innerHTML = '<div class="roleTitle">Выберите объект в таблице</div>';
+      host.innerHTML = `<div class="roleTitle">${esc(tr("Выберите объект в таблице"))}</div>`;
       window.bindRolePanels(host.firstElementChild);
       return;
     }
@@ -333,13 +333,13 @@ window.roleEditor = (() => {
       (canExpand
         ? '<button id="roleFields">' +
           icon(v.expanded.has(k) ? "chevron-up" : "list-tree") +
-          (v.expanded.has(k) ? "Свернуть поля" : "Показать поля и команды") +
+          (v.expanded.has(k) ? tr("Свернуть поля") : tr("Показать поля и команды")) +
           "</button>"
         : "") +
       (rules.length
-        ? '<button id="roleRls">' + icon("shield") + "Ограничения записей · " + rules.length + "</button>"
+        ? '<button id="roleRls">' + icon("shield") + esc(tr("Ограничения записей · {count}", { count: rules.length })) + "</button>"
         : "") +
-      "<h4>Права объекта</h4>";
+      `<h4>${esc(tr("Права объекта"))}</h4>`;
     window.bindRolePanels(host.firstElementChild);
     if (canExpand) $("roleFields").onclick = () => toggleFields(t, k);
     if (rules.length) $("roleRls").onclick = () => conditions(t, rules);
@@ -351,14 +351,14 @@ window.roleEditor = (() => {
       if (rules.some((c) => c.title === r)) line.insertAdjacentHTML("beforeend", "<small>RLS</small>");
       else if (explicit && t.support) {
         const reset = document.createElement("button");
-        reset.title = "Не задано · убрать явное значение";
+        reset.title = tr("Не задано · убрать явное значение");
         reset.innerHTML = icon("rotate-ccw");
         reset.onclick = () => setRight(t, k, r, null);
         line.append(reset);
       }
       if (!explicit && t.support) {
         const deny = document.createElement("button");
-        deny.title = "Явно запретить";
+        deny.title = tr("Явно запретить");
         deny.innerHTML = icon("minus");
         deny.onclick = () => setRight(t, k, r, false);
         line.append(deny);
@@ -366,7 +366,7 @@ window.roleEditor = (() => {
       line.querySelector("input").onchange = (e) => setRight(t, k, r, e.target.checked);
       host.append(line);
     }
-    if (!choices(t, k).length) objectNote(host, "Выберите вложенный объект");
+    if (!choices(t, k).length) objectNote(host, tr("Выберите вложенный объект"));
     host.scrollTop = scroll;
   }
 
@@ -455,7 +455,7 @@ window.roleEditor = (() => {
     const types = new Set([...objects.keys()].map(kind));
     if (!types.has(v.type)) v.type = "";
     const type = $("roleType");
-    type.replaceChildren(new Option("Все виды", ""));
+    type.replaceChildren(new Option(tr("Все виды"), ""));
     for (const k of [...types].sort((a, b) => title(t, a).localeCompare(title(t, b), "ru")))
       type.add(new Option(title(t, k), k));
     type.value = v.type;
@@ -527,7 +527,7 @@ window.roleEditor = (() => {
     for (const row of rows) for (const key of row.rights) columnSet.add(key);
     const cols = [...columnSet];
     $("roleHead").innerHTML =
-      "<th>Объект</th>" +
+      `<th>${esc(tr("Объект"))}</th>` +
       cols
         .map(
           (c) =>
@@ -557,7 +557,7 @@ window.roleEditor = (() => {
             '" aria-expanded="' +
             !!open +
             '" title="' +
-            (open ? "Свернуть" : "Раскрыть") +
+            (open ? tr("Свернуть") : tr("Раскрыть")) +
             '">' +
             icon(open ? "chevron-down" : "chevron-right") +
             "</button>"
@@ -615,10 +615,10 @@ window.roleEditor = (() => {
         (cols.length + 1) +
         '">' +
         (objects.size
-          ? "Нет объектов для выбранного отбора"
+          ? tr("Нет объектов для выбранного отбора")
           : t.support
-            ? "В роли нет объектов. Нажмите «Добавить»."
-            : "В роли нет объектов") +
+            ? tr("В роли нет объектов. Нажмите «Добавить».")
+            : tr("В роли нет объектов")) +
         "</td></tr>";
     body.onclick = (e) => {
       if (e.target.matches("input")) return;
@@ -644,9 +644,9 @@ window.roleEditor = (() => {
       else setRight(t, row.key, right, e.target.checked);
     };
     $("roleCount").textContent =
-      "Объекты · " +
-      list.length.toLocaleString("ru") +
-      (pages > 1 ? "   " + (v.page + 1) + " / " + pages : "");
+      tr(
+        "Объекты · {value}{value2}", { value: (list.length.toLocaleString("ru")) + "", value2: (pages > 1 ? "   " + (v.page + 1) + " / " + pages : "") + "" }
+      );
     $("rolePrev").disabled = !v.page;
     $("roleNext").disabled = v.page + 1 >= pages;
     for (const input of $("roleFlags").querySelectorAll("input"))
@@ -661,41 +661,40 @@ window.roleEditor = (() => {
     const templates = r.conditions.filter((c) => !c.key);
     host.inert = !!t.saving;
     host.innerHTML =
-      '<div class="roleBar"><strong>Объекты</strong><button id="roleAdd">' +
+      `<div class="roleBar"><strong>${esc(tr("Объекты"))}</strong><button id="roleAdd">` +
       icon("circle-plus") +
-      'Добавить</button><button id="roleRemove" title="Убрать объект из роли">' +
+      `${esc(tr("Добавить"))}</button><button id="roleRemove" title="${esc(tr("Убрать объект из роли"))}">` +
       icon("x") +
       "</button><label>" +
       icon("search") +
-      '<input type="search" placeholder="Найти объект" id="roleSearch" aria-label="Найти объект прав"></label>' +
-      '<select id="roleType" aria-label="Вид объекта"><option value="">Все виды</option></select>' +
-      '<select id="roleFilter" aria-label="Отбор"><option value="">Объекты роли</option><option value="dirty">Изменённые права</option><option value="rls">С ограничениями</option></select>' +
+      `<input type="search" placeholder="${esc(tr("Найти объект"))}" id="roleSearch" aria-label="${esc(tr("Найти объект прав"))}"></label>` +
+      `<select id="roleType" aria-label="${esc(tr("Вид объекта"))}"><option value="">${esc(tr("Все виды"))}</option></select>` +
+      `<select id="roleFilter" aria-label="${esc(tr("Отбор"))}"><option value="">${esc(tr("Объекты роли"))}</option><option value="dirty">${esc(tr("Изменённые права"))}</option><option value="rls">${esc(tr("С ограничениями"))}</option></select>` +
       '<button id="roleProperties">' +
       icon("settings-2") +
-      "Свойства роли</button></div>" +
+      `${esc(tr("Свойства роли"))}</button></div>` +
       '<div class="roleMain"><div id="roleGrid"><table><thead><tr id="roleHead"></tr></thead><tbody id="roleRows"></tbody></table></div>' +
-      '<div id="roleDivider" class="fieldsHandle" aria-label="Ширина матрицы прав"></div>' +
+      `<div id="roleDivider" class="fieldsHandle" aria-label="${esc(tr("Ширина матрицы прав"))}"></div>` +
       '<section id="roleInspector"></section></div>' +
-      '<div class="roleBar roleFooter"><button id="rolePrev" title="Назад">' +
+      `<div class="roleBar roleFooter"><button id="rolePrev" title="${esc(tr("Назад"))}">` +
       icon("chevron-left") +
-      '</button><span id="roleCount"></span><button id="roleNext" title="Вперёд">' +
+      `</button><span id="roleCount"></span><button id="roleNext" title="${esc(tr("Вперёд"))}">` +
       icon("chevron-right") +
-      '</button><span class="roleLegend">Пусто — не задано · минус — запрещено</span>' +
+      `</button><span class="roleLegend">${esc(tr("Пусто — не задано · минус — запрещено"))}</span>` +
       '<button id="roleTemplates">' +
       icon("file-text") +
-      "Шаблоны RLS · " +
-      templates.length +
+      esc(tr("Шаблоны RLS · {count}", { count: templates.length })) +
       "</button></div>" +
       '<div id="roleFlags"></div>' +
-      '<dialog id="rolePicker"><strong>Добавить объекты в роль</strong><div class="roleBar"><input type="search" id="roleFind" placeholder="Найти объект" aria-label="Поиск в конфигурации"><select id="rolePickType" aria-label="Вид метаданных"></select></div><select id="roleList" multiple size="13" aria-label="Объекты конфигурации"></select><div class="roleBar"><span id="roleFound"></span><button id="roleDismiss">Отмена</button><button id="roleInsert">Добавить</button></div></dialog>' +
-      '<dialog id="roleDialog"><strong>Ограничения доступа к записям</strong><select id="roleCondition"></select><textarea id="roleCode" spellcheck="false"></textarea><div class="roleBar"><span id="roleError"></span><button id="roleCancel">Закрыть</button><button id="roleApply">Применить к черновику</button></div></dialog>';
+      `<dialog id="rolePicker"><strong>${esc(tr("Добавить объекты в роль"))}</strong><div class="roleBar"><input type="search" id="roleFind" placeholder="${esc(tr("Найти объект"))}" aria-label="${esc(tr("Поиск в конфигурации"))}"><select id="rolePickType" aria-label="${esc(tr("Вид метаданных"))}"></select></div><select id="roleList" multiple size="13" aria-label="${esc(tr("Объекты конфигурации"))}"></select><div class="roleBar"><span id="roleFound"></span><button id="roleDismiss">${esc(tr("Отмена"))}</button><button id="roleInsert">${esc(tr("Добавить"))}</button></div></dialog>` +
+      `<dialog id="roleDialog"><strong>${esc(tr("Ограничения доступа к записям"))}</strong><select id="roleCondition"></select><textarea id="roleCode" spellcheck="false"></textarea><div class="roleBar"><span id="roleError"></span><button id="roleCancel">${esc(tr("Закрыть"))}</button><button id="roleApply">${esc(tr("Применить к черновику"))}</button></div></dialog>`;
     window.bindRolePanels();
     if (!t.support) {
       const note = document.createElement("div");
       note.className = "roleBar roleLock";
       note.innerHTML =
         icon("lock") +
-        "Только чтение. Изменение роли запрещено правилами поддержки.<button>Правила поддержки</button>";
+        `${esc(tr("Только чтение. Изменение роли запрещено правилами поддержки."))}<button>${esc(tr("Правила поддержки"))}</button>`;
       note.querySelector("button").onclick = () => {
         projects.focus(t.n);
         supportEditor.open(t.supportId);
@@ -749,7 +748,7 @@ window.roleEditor = (() => {
     const project = projects.forPath(t.path),
       roles = projects.objects("Role", project);
     const select = document.createElement("select");
-    select.add(new Option("Выберите роль для редактирования…", ""));
+    select.add(new Option(tr("Выберите роль для редактирования…"), ""));
     for (const n of roles) select.add(new Option(n.label, n.path));
     const open = async (path) => {
       const n = roles.find((n) => n.path === path);
@@ -761,7 +760,7 @@ window.roleEditor = (() => {
       render(active);
       if (!members(active).has(key)) {
         if (!locked(active) && active.rights.objects.includes(key)) showPicker(active, key);
-        else status("Объект не добавлен в роль");
+        else status(tr("Объект не добавлен в роль"));
       }
     };
     select.onchange = () => {
@@ -769,7 +768,7 @@ window.roleEditor = (() => {
     };
     host.append(select);
     for (const item of items) objectLink(host, item.name, item.detail, () => open(item.target), { kind: "Role" });
-    if (!items.length) objectNote(host, "Нет явно заданных прав");
+    if (!items.length) objectNote(host, tr("Нет явно заданных прав"));
   }
   return { prepare, render, history, links };
 })();

@@ -2,22 +2,22 @@
 // Types are the IDE's mapping of rule type, tags and subject to the filter vocabulary.
 window.problemRules = (() => {
   const levels = {
-    BLOCKER: ["Блокирующая", "Блокирующие", "ban"],
-    CRITICAL: ["Критическая", "Критические", "arrow-up"],
-    MAJOR: ["Значительная", "Значительные", "chevrons-up"],
-    MINOR: ["Незначительная", "Незначительные", "chevrons-down"],
-    INFO: ["Тривиальная", "Тривиальные", "arrow-down"],
+    BLOCKER: [tr("Блокирующая"), tr("Блокирующие"), "ban"],
+    CRITICAL: [tr("Критическая"), tr("Критические"), "arrow-up"],
+    MAJOR: [tr("Значительная"), tr("Значительные"), "chevrons-up"],
+    MINOR: [tr("Незначительная"), tr("Незначительные"), "chevrons-down"],
+    INFO: [tr("Тривиальная"), tr("Тривиальные"), "arrow-down"],
   };
   const types = {
-    warning: ["Предупреждение", "triangle-alert"],
-    security: ["Безопасность", "lock"],
-    performance: ["Производительность", "chart-no-axes-combined"],
-    portability: ["Переносимость", "globe"],
-    library: ["Разработка и использование библиотек", "book-open"],
-    coding: ["Стандарты кодирования", "file-code"],
-    interface: ["Стандарты разработки интерфейсов", "panels-top-left"],
-    spelling: ["Орфография", "spell-check"],
-    integrity: ["Критическая проблема целостности данных", "database"],
+    warning: [tr("Предупреждение"), "triangle-alert"],
+    security: [tr("Безопасность"), "lock"],
+    performance: [tr("Производительность"), "chart-no-axes-combined"],
+    portability: [tr("Переносимость"), "globe"],
+    library: [tr("Разработка и использование библиотек"), "book-open"],
+    coding: [tr("Стандарты кодирования"), "file-code"],
+    interface: [tr("Стандарты разработки интерфейсов"), "panels-top-left"],
+    spelling: [tr("Орфография"), "spell-check"],
+    integrity: [tr("Критическая проблема целостности данных"), "database"],
   };
   const rules = new Map();
   function add(level, type, codes) {
