@@ -67,7 +67,16 @@ def main(options=(), files=None):
         files = test_files("all")
     files = sorted(files, key=lambda file: -file.stat().st_size)
     with ThreadPoolExecutor(int(os.environ.get("BT_TEST_JOBS") or os.cpu_count())) as pool:
-        tasks = {pool.submit(run, file, options): file for file in files}
+        # Edge also uses the system proxy. Start it only after test_proxy restores the settings.
+        proxy = TESTS / "test_proxy.py"
+        edge = []
+        if os.name == "nt" and proxy in files:
+            edge = [file for file in files if file.name in ("test_starter_analyzer.py", "test_starter_look.py")]
+        pending = {file: pool.submit(run, file, options) for file in files if file not in edge}
+        if edge:
+            pending[proxy].result()
+            pending.update({file: pool.submit(run, file, options) for file in edge})
+        tasks = {task: file for file, task in pending.items()}
         for task in as_completed(tasks):
             file, (text, code, spent) = tasks[task], task.result()
             summary = SUMMARY.search(text)
