@@ -22,6 +22,12 @@ window.tr = (() => {
   return translate;
 })();
 
+// "Later" keeps this document in its original language, even if another window reloads.
+window.apiFetch = (route, options) => fetch("/api/" + route, {
+  ...options,
+  headers: { ...options?.headers, "X-Better-Tools-Language": document.documentElement.lang },
+});
+
 // Runs before the content of the page: the first paint already has the chosen colors.
 window.ideTheme = (() => {
   const system = matchMedia("(prefers-color-scheme: dark)");

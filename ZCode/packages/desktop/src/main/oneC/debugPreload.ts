@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("oneCChooseFolder", () => ipcRenderer.invoke("one-c:choose-folder"));
+contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
 contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
   ipcRenderer.invoke("one-c:save-settings", name, text));
 contextBridge.exposeInMainWorld("oneCErrorArrival", {
@@ -12,7 +13,6 @@ contextBridge.exposeInMainWorld("oneCErrorArrival", {
 
 if (process.argv.includes("--one-c-debug-menu")) {
   contextBridge.exposeInMainWorld("oneCReload", () => ipcRenderer.send("one-c:reload"));
-  contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
   contextBridge.exposeInMainWorld("oneCTheme", (theme: string) => ipcRenderer.send("one-c:theme", theme));
   contextBridge.exposeInMainWorld("oneCPanelsMenu", {
     onCommand(handler: (id: string) => void) {

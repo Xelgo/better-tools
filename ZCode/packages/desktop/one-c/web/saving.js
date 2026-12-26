@@ -43,7 +43,7 @@ async function saveTab(t, quiet = false) {
   if (t === active && t.model && !quiet) editor.updateOptions({ readOnly: true, domReadOnly: true });
   if (!quiet) status(tr("Сохранение…"));
   try {
-    const r = await fetch("/api/save", {
+    const r = await apiFetch("save", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify(body),

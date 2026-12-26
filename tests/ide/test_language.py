@@ -103,6 +103,10 @@ class Dictionaries(unittest.TestCase):
         self.assertEqual(reader["Описание веб-сервиса"], "WSDL definition")
         self.assertEqual(reader["Русский"], "Russian")
         self.assertEqual(page["Включить возможность изменения"], "Enable editing")
+        self.assertEqual(page["Без поддержки"], "Not under support")
+        self.assertEqual(reader["Без поддержки"], "Not under support")
+        self.assertEqual(page["Редактируются с сохранением поддержки"], "Editable, under support")
+        self.assertEqual(reader["Редактируется с поддержкой"], "Editable, under support")
 
     def test_translator_name(self):
         for name in ("rights.js", "treeProperties.js"):
@@ -411,6 +415,8 @@ class Workspace(browser.Browser):
             page.click("#wsApply")
             page.click(".question button:not(.yes)")
             expect(page.locator("html")).to_have_attribute("lang", "en")
+            self.assertEqual(page.evaluate("projects.post({theme:'bad'}, 'theme').catch(e => e.message)"),
+                             "Check IDE theme")
             self.assertEqual(page.evaluate("active.model.getValue()"), text)
         file, = (self.root / ".BetterTools").glob("*/language.json")
         self.assertEqual(json.loads(file.read_text("utf8")), {"language": "system"})
@@ -578,6 +584,18 @@ class Workspace(browser.Browser):
             expect(page.locator("#wsLanguage")).to_have_value("ru")
         self.assertEqual(theme.read_bytes(), original)
 
+    def test_narrow_navigator_and_support_status(self):
+        with self.window() as page:
+            page.set_viewport_size(dict(width=984, height=613))
+            page.evaluate("path => window.openReference(path)", browser.COMMON)
+            page.wait_for_function("active?.mode === 'bsl' && active.ready")
+            expect(page.locator("#status")).to_have_text("Not under support")
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, f"narrow-en-{theme}")
+            for selector in ("#navigator .dockTabs", "#navigator .dockTab b", "#status"):
+                self.assertTrue(page.locator(selector).evaluate("n => n.scrollWidth <= n.clientWidth + 1"), selector)
+
     def test_characteristic_headers_fit(self):
         for locale in ("ru-RU", "en-US"):
             with self.window(locale) as page:
@@ -659,6 +677,11 @@ class Starter(starter.Window):
                         expect(page.locator(selector)).to_be_in_viewport(ratio=.98)
                     page.set_viewport_size(dict(width=620, height=600))
                     page.select_option("#language", "system")
+                    expect(page.locator("#reloadLanguage")).to_be_visible()
+                    self.assertGreater(page.locator("#reloadLanguage").evaluate("""dialog =>
+                        dialog.getBoundingClientRect().bottom - dialog.querySelector(".primary").getBoundingClientRect().bottom
+                    """), 8)
+                    shot(page, f"starter-reload-{lang}-{theme}")
                     page.click('#reloadLanguage [value="cancel"]')
                     expect(page.locator("#language")).to_have_value(lang)
                     page.select_option("#language", "system")

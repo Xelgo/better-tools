@@ -107,7 +107,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
 
   async function* read(path, list, signal) {
     const targets = list.map(n => pathOf(n).filter(p => p.top || isForm(p)).map(p => p.kind + "." + p.label).join("."));
-    const response = await fetch("/api/check-object", {
+    const response = await apiFetch("check-object", {
       method: "POST", signal,
       headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
       body: JSON.stringify({path, targets, ide: true}),

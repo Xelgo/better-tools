@@ -7,7 +7,7 @@ window.bslContext = (() => {
     try {
       if (!body.path && configuration) body.path=configuration.path;
       const current = body.path && serverFor(body.path);
-      const response = await fetch("/api/bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
+      const response = await apiFetch("bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
       if (!response.ok) return {};
       const result = await response.json();
       if (result.state === "failed" && current?.state === "ready" && current === serverFor(body.path)) {
@@ -84,7 +84,7 @@ window.bslContext = (() => {
     showServer();
     projects.showProcesses();
     try {
-      const request = archive ? fetch("/api/bsl", {
+      const request = archive ? apiFetch("bsl", {
         method: "POST", headers: {"Content-Type":"application/octet-stream", "X-1C-Editor":"1"},
         body: archive,
       }).then(response => response.json()) : rpc({action, path:root});

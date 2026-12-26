@@ -418,7 +418,7 @@ window.supportEditor = (() => {
       // 等待本项目已发出的文档请求，避免旧响应覆盖刚更新的权限。
       await Promise.allSettled(tabs.filter(t=>t.n.workspaceId===project.workspaceId)
         .flatMap(t=>[t.loading,t.previewing,t.saving]));
-      const response=await fetch("/api/support",{method:"POST",
+      const response=await apiFetch("support",{method:"POST",
         headers:{"Content-Type":"application/json","X-1C-Editor":"1"},
         body:JSON.stringify({path:project.cfg.path,revision,
           ...(enable ? {action:"enableEditing",objects:Number(accepted)} : {changes:Object.fromEntries(pending)})})});

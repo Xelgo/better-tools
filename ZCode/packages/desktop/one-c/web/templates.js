@@ -49,7 +49,7 @@ window.openTemplateFile = async function openTemplateFile(node, request) {
   download.onclick = () => run(async file => {
     let blob = file;
     if (!blob) {
-      const response = await fetch("/api/template-file?" + new URLSearchParams({ path, revision }));
+      const response = await apiFetch("template-file?" + new URLSearchParams({ path, revision }));
       if (!response.ok) throw Error((await response.json()).error);
       blob = await response.blob();
     }

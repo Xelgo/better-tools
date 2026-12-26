@@ -1,6 +1,7 @@
 // Run against a packaged IDE in an isolated display, as in check_menu.cjs.
 const { _electron } = require("playwright-core");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
@@ -23,6 +24,13 @@ async function check() {
     const first = await desktop.evaluate(({ app }) => app.getPreferredSystemLanguages()[0]);
     const system = /^ru(-|$)/i.test(first) ? "ru" : "en";
     assert.equal(await page.locator("html").getAttribute("lang"), system);
+    if (process.env.BT_STARTER) {
+      const html = JSON.parse(execFileSync(process.env.BT_STARTER, ["--cli", "page"], {
+        env: { ...process.env, ZCODE_DATA_BASE_DIR: profile }, encoding: "utf8",
+      }));
+      assert.ok(html.includes(`lang="${system}" data-language="system"`));
+      console.log("First preference", first, "IDE and starter", system);
+    }
     await desktop.evaluate(({ dialog }) => {
       dialog.showOpenDialog = async (_parent, options) => {
         globalThis.openOptions = options;

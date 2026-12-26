@@ -325,6 +325,38 @@ class ReaderWindows(browser.Browser):
             }""")
             self.assertEqual(result, ["Command completed", "Выгрузка"])
 
+    def test_later_keeps_each_window_language_until_reload(self):
+        def check(window, lang, label, error):
+            self.assertEqual(window.locator("html").get_attribute("lang"), lang)
+            result = window.evaluate("""async () => {
+                const doc = await api("document", "Configuration.xml");
+                const name = doc.nodes[0].props.find(p => p.key === "Name");
+                const message = await projects.post({theme:"bad"}, "theme").catch(e => e.message);
+                return [name.label, name.value, message];
+            }""")
+            self.assertEqual(result, [label, "Пример", error])
+
+        with self.window("ru-RU") as page:
+            other = self.browser.new_page(locale="ru-RU")
+            try:
+                other.goto(page.url)
+                self.ready(other)
+                ui.Workspace.settings(self, page)
+                page.select_option("#wsLanguage", "en")
+                page.click("#wsApply")
+                page.get_by_role("button", name="Позже", exact=True).click()
+                check(page, "ru", "Имя", "Проверьте тему IDE")
+                check(other, "ru", "Имя", "Проверьте тему IDE")
+                other.reload()
+                self.ready(other)
+                check(other, "en", "Name", "Check IDE theme")
+                check(page, "ru", "Имя", "Проверьте тему IDE")
+                page.reload()
+                self.ready(page)
+                check(page, "en", "Name", "Check IDE theme")
+            finally:
+                other.close()
+
     def test_shared_setting_and_mcp(self):
         with self.window("ru-RU") as page:
             url = page.url + "api/"
@@ -345,7 +377,7 @@ class ReaderWindows(browser.Browser):
                         doc = window.request.get(url + "document", params={"path": "Configuration.xml"}).json()
                         prop = next(p for p in doc["nodes"][0]["props"] if p["key"] == "Name")
                         self.assertEqual((prop["label"], prop["value"]), (label, "Пример"))
-                    agent = {**headers, "X-Better-Tools-Workspace": key}
+                    agent = {**headers, "X-Better-Tools-Workspace": key, "X-Better-Tools-Language": "en"}
                     error = page.request.post(url + "theme", headers=agent, data={"theme": "bad"})
                     self.assertEqual(error.json()["error"], "Проверьте тему IDE")
             finally:

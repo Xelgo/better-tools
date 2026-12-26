@@ -391,6 +391,9 @@ input:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@media (max-width: 1100px) {
+  html[lang="en"] #status { min-width: min(11em, 14vw); }
+}
 #status.error {
   /* The bar has room for two lines, the whole text is in the tooltip and in the journal. */
   display: -webkit-box;

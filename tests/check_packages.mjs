@@ -303,6 +303,12 @@ async function main() {
   }
 
   await openIde(exe);
+  if (mac) {
+    run(process.execPath, [join(tests, "check_language_menu.cjs"), exe], {
+      env: { ...process.env, NODE_PATH: join(tests, "../ZCode/packages/desktop/node_modules") },
+      stdio: "inherit",
+    });
+  }
   signature(exe);
   console.log("The IDE showed the tree and the module");
 

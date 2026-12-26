@@ -695,7 +695,9 @@ def request_language(method):
             return method(self)
         # The first MCP request fetches the workspace key. All subsequent calls carry it.
         agent = "X-Better-Tools-Workspace" in self.headers or urlsplit(self.path).path == "/api/mcp"
-        lang = "ru" if agent else ide_settings.request_language(self.server.workspace, self.preferred_language())
+        lang = "ru" if agent else self.headers.get("X-Better-Tools-Language")
+        if lang not in ("ru", "en"):
+            lang = ide_settings.request_language(self.server.workspace, self.preferred_language())
         with using(lang):
             return method(self)
     return dispatch

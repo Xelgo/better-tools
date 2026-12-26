@@ -39,7 +39,7 @@ window.thumbnails = (() => {
     const entry = { src: null, stamp: undefined, stale: false };
     loading.set(path, entry);
     try {
-      const response = await fetch("/api/thumbnail?path=" + encodeURIComponent(path));
+      const response = await apiFetch("thumbnail?path=" + encodeURIComponent(path));
       entry.stamp = response.headers.get("ETag")?.slice(1, -1);
       if (response.status === 200) {
         const src = await dataUrl(await response.blob());
@@ -76,7 +76,7 @@ window.thumbnails = (() => {
       .filter((path) => cache.get(path)?.stamp)
       .slice(0, 128);
     if (!paths.length) return;
-    const response = await fetch("/api/metadata-stamps", {
+    const response = await apiFetch("metadata-stamps", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify({ paths }),

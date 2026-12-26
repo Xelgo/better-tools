@@ -277,7 +277,7 @@ window.watchMetadata = () => {
   }
 
   async function refresh(manual) {
-    const response = await fetch("/api/source-changes?after=" + revision + "&token=" + encodeURIComponent(token) +
+    const response = await apiFetch("source-changes?after=" + revision + "&token=" + encodeURIComponent(token) +
       "&git=1&points=" + debugTools.pointsSeen() + "&history=" + gitHistory.watched());
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
@@ -332,7 +332,7 @@ window.watchMetadata = () => {
       const batch = paths.slice(i, i + 128);
       let stamps;
       if (manual || changes.polling) {
-        const response = await fetch("/api/metadata-stamps", {
+        const response = await apiFetch("metadata-stamps", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
           body: JSON.stringify({ paths: batch }),

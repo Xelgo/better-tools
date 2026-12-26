@@ -87,7 +87,7 @@ window.moduleSearch = (() => {
   stop.onclick = () => request?.abort();
 
   async function read(body, signal, update) {
-    const response = await fetch("/api/search", {
+    const response = await apiFetch("search", {
       method: "POST", headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify(body), signal,
     });

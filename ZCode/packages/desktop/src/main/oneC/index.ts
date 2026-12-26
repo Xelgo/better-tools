@@ -156,11 +156,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       })
     ).filePaths[0];
   if (!folder || current) return;
+  if (!root) prepareLanguage(folder);
 
   // Only in the application of the IDE: the theme also belongs to the other windows of ZCode.
   if (refreshMenu) {
     nativeTheme.themeSource = savedTheme(folder);
-    if (!root) prepareLanguage(folder);
     refreshMenu();
   }
   const background = () => (nativeTheme.shouldUseDarkColors ? "#191c22" : "#f6f7f9");
@@ -183,13 +183,13 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   win.on("focus", () => win.flashFrame(false));
   const repaint = () => win.setBackgroundColor(background());
   nativeTheme.on("updated", repaint);
+  win.webContents.ipc.on("one-c:language", (event, value: unknown) => {
+    if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+    if (value !== "ru" && value !== "en") return;
+    setLanguage(value);
+    refreshMenu?.();
+  });
   if (refreshMenu) {
-    win.webContents.ipc.on("one-c:language", (event, value: unknown) => {
-      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
-      if (value !== "ru" && value !== "en") return;
-      setLanguage(value);
-      refreshMenu();
-    });
     win.webContents.ipc.on("one-c:theme", (event, theme: unknown) => {
       if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
       nativeTheme.themeSource = themeChoice(theme);

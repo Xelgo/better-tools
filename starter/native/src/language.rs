@@ -57,23 +57,23 @@ fn russian(locale: &str) -> bool {
     locale.split(['-', '_', '.']).next().unwrap_or("").eq_ignore_ascii_case("ru")
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
+fn prefers_russian(languages: impl IntoIterator<Item = impl AsRef<str>>) -> bool {
+    languages.into_iter().next().is_some_and(|name| russian(name.as_ref()))
+}
+
 #[cfg(target_os = "linux")]
 fn system_russian() -> bool {
-    gtk::glib::language_names().first().is_some_and(|name| russian(name))
+    prefers_russian(gtk::glib::language_names())
 }
 
 #[cfg(windows)]
 fn system_russian() -> bool {
-    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
-    let (mut count, mut size) = (0, 0);
-    unsafe {
-        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut size);
-        let mut names = vec![0; size as usize];
-        if size == 0 || GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, names.as_mut_ptr(), &mut size) == 0 {
-            return false;
-        }
-        russian(&String::from_utf16_lossy(names.split(|&c| c == 0).next().unwrap_or_default()))
-    }
+    use windows::System::UserProfile::GlobalizationPreferences;
+    // Same list as Electron's app.getPreferredSystemLanguages(), even on an English desktop.
+    GlobalizationPreferences::Languages().is_ok_and(|names| {
+        prefers_russian(names.into_iter().map(|name| name.to_string_lossy()))
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -163,6 +163,15 @@ pub fn page(home: &Path, html: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_preferred_language_counts() {
+        assert!(prefers_russian(["ru-RU", "en-US"]));
+        assert!(prefers_russian(["RU", "en-US"]));
+        assert!(!prefers_russian(["en-US", "ru-RU"]));
+        assert!(!prefers_russian(["de", "ru"]));
+        assert!(!prefers_russian(std::iter::empty::<&str>()));
+    }
 
     #[test]
     fn locale_and_values() {

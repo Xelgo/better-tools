@@ -82,7 +82,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     message.textContent = tr("Чтение файла…");
     try {
       const params = new URLSearchParams({ ...selection.query, file });
-      const response = await fetch("/api/base-status/diff?" + params);
+      const response = await apiFetch("base-status/diff?" + params);
       const pair = await response.json();
       if (seq !== sequence) return;
       if (!response.ok) throw Error(pair.error);
@@ -133,7 +133,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   }
 
   async function request(query) {
-    const response = await fetch("/api/base-status/changes?" + new URLSearchParams(query));
+    const response = await apiFetch("base-status/changes?" + new URLSearchParams(query));
     const data = await response.json();
     if (!response.ok) throw Error(data.error);
     if (data.outdated) throw outdated;

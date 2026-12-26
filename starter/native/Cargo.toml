@@ -30,6 +30,8 @@ rfd = { version = "0.17", default-features = false }
 gtk = "0.19"
 
 [target.'cfg(windows)'.dependencies]
+# Already used by tao and wry. The ordered language list is a WinRT API.
+windows = { version = "0.62", features = ["System_UserProfile"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_System_Registry"] }
 
 [target.'cfg(windows)'.build-dependencies]

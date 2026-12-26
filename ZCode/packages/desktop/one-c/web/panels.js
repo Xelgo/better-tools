@@ -175,7 +175,7 @@ window.initPanels = function initPanels(saved) {
     const {development, ...perspectives} = layouts;
     const body = JSON.stringify({...development, perspectives, changedOnly: gitTree.changedOnly || undefined});
     saving = saving.then(async () => {
-      const response = await fetch("/api/layout", {
+      const response = await apiFetch("layout", {
         method: "POST", keepalive: true, body,
         headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
       });

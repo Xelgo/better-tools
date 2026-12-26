@@ -171,7 +171,7 @@ window.debugTools = (() => {
   }
 
   async function request(data) {
-    const response = await fetch("/api/debug", {
+    const response = await apiFetch("debug", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify(data),
@@ -385,7 +385,7 @@ window.debugTools = (() => {
       .then(async () => {
         const changes = tracker.changes();
         if (!changes.length) return;
-        const response = await fetch("/api/breakpoints", {
+        const response = await apiFetch("breakpoints", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
           body: JSON.stringify({ changes, revision: seen, page }),

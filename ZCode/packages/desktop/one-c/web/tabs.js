@@ -106,7 +106,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     }));
     stamp = Math.max(stamp + 1, Date.now());
     const body = JSON.stringify({ tabs: records, active: docs.indexOf(selection), stamp });
-    const sent = fetch("/api/session", {
+    const sent = apiFetch("session", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body,

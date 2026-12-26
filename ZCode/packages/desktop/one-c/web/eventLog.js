@@ -16,7 +16,7 @@ window.eventLog = (() => {
   function report(severity, message, stack = "") {
     if (!message) return;
     // 日志和面板保存共用 keepalive 配额，读完响应且不要递归报告日志错误。
-    fetch("/api/events", {
+    apiFetch("events", {
       method: "POST", keepalive: true,
       headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
       body: JSON.stringify({level: severity, message: String(message).slice(0, 4096),
@@ -132,7 +132,7 @@ window.eventLog = (() => {
   async function read() {
     const warning = $("eventWarning");
     try {
-      const response = await fetch("/api/events?after=" + (entries.at(-1)?.id || 0));
+      const response = await apiFetch("events?after=" + (entries.at(-1)?.id || 0));
       const data = await response.json();
       if (!response.ok) throw Error(data.error);
       if (data.entries.length || !entries.length) {

@@ -11,7 +11,7 @@ const esc = (v) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 async function api(op, path = "") {
-  const r = await fetch("/api/" + op + "?path=" + encodeURIComponent(path));
+  const r = await apiFetch(op + "?path=" + encodeURIComponent(path));
   const data = await r.json();
   if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });
   return data;
