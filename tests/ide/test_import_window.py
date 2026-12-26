@@ -179,6 +179,82 @@ class ImportWindow(unittest.TestCase):
         self.assertFalse(self.submit()[1])
         self.assertEqual(self.ws.state["apps"][0]["base"]["folder"], base["folder"])
 
+    def test_picker_address_prefix(self):
+        self.window("Серверная")
+        page = self.page
+        prefix = self.base("Файл")["folder"]
+        page.fill("#wsBase", prefix)
+        options = page.locator("#wsBaseOptions [role=option]")
+        self.assertEqual(options.count(), 2)
+        expect(options.last).to_contain_text("Файловая")
+        self.shots("prefix")
+        page.press("#wsBase", "ArrowDown")
+        page.press("#wsBase", "Enter")
+        expect(page.locator("#wsLabel")).to_have_value("Файловая")
+        page.fill("#wsBase", prefix)
+        options.first.click()
+        expect(page.locator("#wsLabel")).to_have_value("Файл")
+
+    def test_picker_saved_connection(self):
+        self.ws.platform.versions = {"8.5.1": self.folder, "8.3.1": self.folder}
+        base = self.base("Каталог", version="8.3.1", user="Тест", password="secret")
+        base["name"] = "Учебная"
+        self.enterContext(patch("projects.connections", return_value=[
+            self.base("Вторая"), dict(kind="file", name=base["name"], folder=base["folder"], version=base["version"]),
+        ]))
+        self.change(self.ws, op="bind", owner="main", base=base)
+        self.window("Вторая")
+        page = self.page
+        path = base["folder"]
+        paths = [path + os.sep, f' \r\n"{path}"\n ', str(Path(path) / "1Cv8.1CD")]
+        if os.name == "nt":
+            paths.extend([path.swapcase(), path.replace("\\", "/") + "/"])
+        for value in paths:
+            with self.subTest(value=value):
+                page.fill("#wsBase", value)
+                page.press("#wsBase", "Enter")
+                expect(page.locator("#wsLabel")).to_have_value("Учебная")
+                expect(page.locator("#wsVersion")).to_have_value("8.3.1")
+                expect(page.locator("#wsUser")).to_have_value("Тест")
+                expect(page.locator("#wsKeepPassword")).to_be_checked()
+        self.choose("Вторая")
+        page.evaluate("path => { window.oneCChooseFolder = async () => path; }", path)
+        page.click("#wsBaseFolder")
+        expect(page.locator("#wsLabel")).to_have_value("Учебная")
+        expect(page.locator("#wsKeepPassword")).to_be_checked()
+
+    def test_picker_pasted_folder_and_file(self):
+        self.window("Вторая")
+        for name, file in (("Новая база", False), ("Из файла", True)):
+            with self.subTest(name=name):
+                path = self.base(name)["folder"]
+                value = str(Path(path) / "1Cv8.1CD") if file else f'\r\n  "{path}" \n'
+                self.page.fill("#wsBase", value)
+                self.page.press("#wsBase", "Enter")
+                expect(self.page.locator("#wsBase")).to_have_value(f"{name} · {path}")
+                expect(self.page.locator("#wsApply")).to_be_enabled()
+
+    @unittest.skipUnless(os.name == "nt", "Windows UNC path")
+    def test_picker_unc(self):
+        self.window("Вторая")
+        path = r"\\server\share\Новая база"
+        with patch("projects.file_base_exists") as check:
+            self.page.fill("#wsBase", f'"{path}\\1Cv8.1CD"')
+            self.page.press("#wsBase", "Enter")
+            expect(self.page.locator("#wsBase")).to_have_value(f"Новая база · {path}")
+            check.assert_called_once_with(Path(path), for_import=True)
+
+    def test_picker_browse_once(self):
+        self.window("Вторая")
+        page = self.page
+        page.evaluate("() => { window.oneCChooseFolder = () => new Promise(resolve => { window.pick = resolve; }); }")
+        button = page.locator("#wsBaseFolder")
+        button.click()
+        self.assertTrue(button.is_disabled())
+        page.evaluate("() => window.pick('')")
+        expect(button).to_be_enabled()
+        expect(page.locator("#wsLabel")).to_have_value("Вторая")
+
     def test_file_base(self):
         for number, (way, work, keep, expected, hint) in enumerate((
             ("designer", None, False, (False, False), "Конфигуратор, "),

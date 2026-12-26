@@ -4,7 +4,22 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
   const caption = (b) => b.name + " · " + (b.folder || b.server + "\\" + b.ref);
   let selected, active;
   let request = 0;
-  const isPath = () => !selected && /^(?:[a-z]:[\\/]|\/|\\\\)/i.test(input.value.trim());
+  const windowsPath = /^(?:[a-z]:[\\/]|\\\\)/i;
+  function typedFolder() {
+    if (selected) return "";
+    let value = input.value.trim();
+    if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).trim();
+    if (!value.startsWith("/") && !windowsPath.test(value)) return "";
+    return value.replace(/([\\/])1Cv8\.1CD$/i, "$1");
+  }
+  function folderKey(value) {
+    if (windowsPath.test(value)) value = value.replaceAll("\\", "/").toLowerCase();
+    return value.replace(/\/$/, "");
+  }
+  function listed(value) {
+    const key = folderKey(value);
+    return bases.find(b => b.folder && folderKey(b.folder) === key);
+  }
   function close() {
     list.hidden = true;
     input.setAttribute("aria-expanded", "false");
@@ -18,12 +33,16 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     if (selected !== entry) onSelect(entry);
     selected = entry;
   }
+  const button = $("wsBaseFolder");
   async function folder(typed) {
     const id = ++request;
     const current = () => id === request && input.isConnected && $("wsDialog").open;
+    if (!typed) button.disabled = true;
     try {
       const value = typed || await browse("folder");
       if (!value || !current()) return;
+      const known = listed(value);
+      if (known) return choose(known);
       close();
       input.value = value;
       selected = null;
@@ -32,9 +51,11 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
       if (current()) choose(entry);
     } catch (e) {
       if (current()) $("wsError").textContent = e.message;
+    } finally {
+      if (!typed) button.disabled = false;
     }
   }
-  $("wsBaseFolder").onclick = () => folder();
+  button.onclick = () => folder();
   function highlight(index) {
     list.children[active]?.setAttribute("aria-selected", "false");
     active = index;
@@ -44,25 +65,32 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     input.setAttribute("aria-activedescendant", item.id);
     item.scrollIntoView({ block: "nearest" });
   }
+  function option(text, action) {
+    const item = document.createElement("div");
+    item.setAttribute("role", "option");
+    item.id = "wsBaseOption" + list.childElementCount;
+    item.textContent = text;
+    item.onclick = action;
+    list.append(item);
+  }
   function show() {
-    const query = selected ? "" : input.value.trim().toLowerCase();
+    const path = typedFolder();
+    const exact = path && listed(path);
+    const query = selected ? "" : (path || input.value.trim()).toLowerCase();
     list.replaceChildren();
     input.removeAttribute("aria-activedescendant");
+    if (path && !exact) option("Выбрать указанную папку", () => folder(path));
+    let index = 0;
     for (const entry of bases) {
       const text = caption(entry);
-      if (isPath() ? entry.folder !== input.value.trim() : !text.toLowerCase().includes(query)) continue;
-      const item = document.createElement("div");
-      item.setAttribute("role", "option");
-      item.id = "wsBaseOption" + list.childElementCount;
-      item.textContent = text;
-      item.onclick = () => choose(entry);
-      list.append(item);
+      if (entry === exact || entry === selected) index = list.childElementCount;
+      else if (!text.toLowerCase().includes(query)) continue;
+      option(text, () => choose(entry));
     }
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
-    if (!list.childElementCount) list.textContent = isPath()
-      ? "Нажмите Enter, чтобы выбрать папку базы." : "База не найдена. Выберите папку файловой базы.";
-    highlight(selected ? bases.indexOf(selected) : 0);
+    if (!list.childElementCount) list.textContent = "База не найдена. Выберите папку файловой базы.";
+    highlight(index);
   }
   list.onmousedown = (e) => e.preventDefault();
   input.onblur = close;
@@ -84,9 +112,9 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
       const count = list.childElementCount;
       if (list.hidden) show();
       else if (count) highlight((active + (e.key === "ArrowDown" ? 1 : -1) + count) % count);
-    } else if (e.key === "Enter" && isPath() && (list.hidden || !list.childElementCount)) {
+    } else if (e.key === "Enter" && list.hidden && typedFolder()) {
       e.preventDefault();
-      void folder(input.value.trim());
+      void folder(typedFolder());
     } else if (!list.hidden && (e.key === "Enter" || e.key === "Escape")) {
       e.preventDefault();
       if (e.key === "Enter") list.children[active]?.click();
