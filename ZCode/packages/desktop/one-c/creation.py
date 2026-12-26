@@ -306,6 +306,7 @@ def catalog(dump):
         descriptors=SEPARATE,
         formPurposes=managed_forms.PURPOSES,
         catalogFormFields=True,
+        documentFormFields=True,
         fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
         groups=groups,
         typed=[] if dump.external else sorted(TYPED),
@@ -500,10 +501,12 @@ def create(dump, body, conflict, release=None):
     ):
         raise ValueError("Путь не соответствует владельцу")
     kind = body.get("kind")
-    if "formFields" in body and (
-        kind != "Form" or cfg.tag != "Catalog" or body.get("formType") not in ("OBJECT", "LIST")
-    ):
-        raise ValueError("Поля доступны при создании формы элемента или списка справочника")
+    if "formFields" in body:
+        purpose = managed_forms.purpose_for(body, cfg)
+        if kind != "Form" or (cfg.tag, purpose) not in {
+            ("Catalog", "OBJECT"), ("Catalog", "LIST"), ("Document", "OBJECT"),
+        }:
+            raise ValueError("Поля доступны при создании формы элемента или списка справочника либо формы объекта документа")
     allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
     if kind not in allowed:
         raise ValueError("Недопустимый вид метаданных для этого владельца")

@@ -2017,7 +2017,7 @@ their original revision and conflict protection. Never replace an edited module 
 Acceptance: search before creation through stdio, see the result without reloading, add attributes
 while editing an object module and check completion, data page, cursor, undo and manual refresh.
 
-### Place catalog fields in managed forms
+### Place catalog and document fields in managed forms
 
 The reader accepts a list of catalog field names for new OBJECT and LIST forms. On an OBJECT
 form, place bound controls, including enum quick choice, and allow adding fields to a saved
@@ -2031,6 +2031,16 @@ Wizard / form toolbar / MCP → named fields → one reader projection → valid
 Verify data paths, available enum values, list source, column order, and the default-form
 reference in a disposable project and in a 1C export after loading. A rejected create request
 leaves the catalog descriptor and form files unchanged.
+
+For a new document OBJECT form, the reader accepts the names of document attributes
+and tabular sections in `formFields`. Place controls in request order, using the
+main document attribute as the data source. For each selected tabular section,
+place a table with the standard row number and its metadata columns in declaration
+order. Reject unknown or duplicate bindings and names of individual table columns
+before publishing the form or updating the default-form reference.
+`setAsDefault` assigns `DefaultObjectForm`. Omitting `formFields` keeps the
+existing empty object layout. Verify the MCP snapshot, source XML, and default
+reference in a standalone project and in an extension outside the active workspace.
 
 ### Managed form command bindings
 

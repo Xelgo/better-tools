@@ -179,11 +179,13 @@ async function change(
   const body = { revision: revision ?? owner.revision, changes: {} };
   if ((formType || setAsDefault) && (!create || kind !== "Form"))
     throw Error("Нужна новая форма объекта");
-  if (
-    formFields &&
-    (!schema.catalogFormFields || !create || kind !== "Form" || owner.kind !== "Catalog")
-  )
-    throw Error("Поля доступны при создании формы элемента или списка справочника. Проверьте версию службы Better Tools.");
+  if (formFields) {
+    const supported =
+      (owner.kind === "Catalog" && schema.catalogFormFields) ||
+      (owner.kind === "Document" && schema.documentFormFields);
+    if (!create || kind !== "Form" || !supported)
+      throw Error("Поля доступны при создании формы элемента или списка справочника либо формы объекта документа. Проверьте версию службы Better Tools.");
+  }
   const spec = { kind, name, formType, formFields, setAsDefault, createRights: kind === "Role" };
   if (create && kind === "Form" && !formType && owner.kind === "Catalog") spec.formType = "OBJECT";
   if (create && kind === "Resource") spec.type = "decimal";
@@ -366,7 +368,7 @@ const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
 const formOptions = {
   formFields: fieldNames
     .optional()
-    .describe("Поля новой формы элемента (OBJECT) или колонки новой формы списка (LIST) справочника в указанном порядке. Например: Код, Наименование и имена реквизитов."),
+    .describe("Поля новой формы элемента (OBJECT) или колонки новой формы списка (LIST) справочника в указанном порядке. Для новой формы документа (OBJECT) укажите имена реквизитов и табличных частей в нужном порядке. Для каждой выбранной табличной части создаются таблица и её колонки."),
   formType: z
     .enum([
       "OBJECT",

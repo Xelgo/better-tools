@@ -324,12 +324,13 @@ def place_fields(raw, owner, names):
     from form_elements import data_path, data_paths, place
 
     form = xml(raw)
-    allowed = catalog_fields(owner)
+    catalog = owner.tag == "Catalog"
+    allowed = catalog_fields(owner) if catalog else None
     main = next((a for a in form.findall("Attributes/Attribute")
                  if a.findtext("MainAttribute") == "true"), None)
-    expected = "cfg:CatalogObject." + owner.findtext("Properties/Name")
+    expected = f"cfg:{owner.tag}Object." + owner.findtext("Properties/Name")
     if form.tag != "Form" or main is None or main.findtext("Type/Type") != expected:
-        raise ValueError("Требуется форма с главным реквизитом объекта справочника")
+        raise ValueError("Требуется форма с главным реквизитом объекта")
     _validate_field_selection(names)
     paths = {(e.text or "").casefold() for e in form.findall("ChildItems//DataPath")}
     available = data_paths(form, owner)
@@ -343,13 +344,19 @@ def place_fields(raw, owner, names):
     # Повторное слияние оставляет номер строки первой колонкой со значениями мастера.
     available = numbers | available | numbers
     for name in names:
-        if not isinstance(name, str) or name not in allowed:
-            raise ValueError("Нет такого реквизита или табличной части справочника")
+        if not isinstance(name, str) or (catalog and name not in allowed):
+            raise ValueError("Нет такого реквизита или табличной части")
         path = data_path(main.get("name") + "." + name, available)
+        field = available.get(path)
+        if field is None or field["table"]:
+            raise ValueError("Нет такого реквизита или табличной части — " + name)
         if path.casefold() in paths:
             raise ValueError("Поле уже размещено — " + name)
         paths.add(path.casefold())
-        raw, _ = place(raw, dict(name=name, dataPath=path), available)
+        spec = dict(dataPath=path)
+        if catalog:
+            spec["name"] = name
+        raw, _ = place(raw, spec, available)
     return raw
 
 
