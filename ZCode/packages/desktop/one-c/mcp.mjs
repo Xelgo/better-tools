@@ -10,6 +10,7 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
+import { registerPictureWriteTool } from "./mcpPictureWrite.mjs";
 import {
   borrowMetadata,
   changedProject,
@@ -503,6 +504,7 @@ tool(
   changedProject,
 );
 registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
+registerPictureWriteTool(tool, resolve);
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
   "read_dcs",
@@ -765,4 +767,5 @@ tool(
     return { fqn: address, ...commonPicture(doc.picture, variant) };
   },
 );
-await server.connect(new StdioServerTransport());
+// Base64 for a 16 MiB picture exceeds the SDK's default stdio buffer.
+await server.connect(new StdioServerTransport(undefined, undefined, { maxBufferSize: 32 * 1024 * 1024 }));
