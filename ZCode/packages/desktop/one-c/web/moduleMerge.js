@@ -65,16 +65,14 @@
     }
     if (detached(lines, cursor, lines.length)) unsafe();
     if (!methods.length) {
-      while (
-        insert < lines.length &&
-        /^\s*(?:$|\/\/|(?:Перем|Var)\s+.*;\s*(?:\/\/.*)?$)/i.test(lines[insert])
-      )
-        insert++;
-      if (
-        insert < lines.length &&
-        (/^\s*(?:Перем|Var)\s/i.test(lines[insert]) || guarded.test(lines[insert]))
-      )
-        unsafe();
+      for (; insert < lines.length; insert++) {
+        const line = lines[insert].trimStart();
+        if (!line || line.startsWith("//") || bslDirective.test(line)) continue;
+        if (/^#\s*(?:Область|КонецОбласти|Region|EndRegion)(?=[\s/]|$)/i.test(line)) continue;
+        if (guarded.test(line)) unsafe();
+        if (!bslVarStart.test(line) && !inlineVariable.test(line)) break;
+        if (!/^[^;]*;\s*$/.test(bslCodeLine(line))) unsafe();
+      }
     }
     return { lines, methods, names, insert };
   }

@@ -263,7 +263,8 @@ def insertion(module, after, region):
             raise ValueError("В модуле без методов есть #Если. Укажите место через region.")
         before = text
         if module.body:
-            outer = module.body.blocks[0].start if module.body.blocks else module.body.start
+            # Stay inside a branch or region that also declares variables.
+            outer = next((b.start for b in module.body.blocks if b.start >= module.variables), module.body.start)
             before = text[:comment_start(text, line_start(text, outer))]
         before = before.rstrip()
         pos = line_end(text, len(before)) if before else 0

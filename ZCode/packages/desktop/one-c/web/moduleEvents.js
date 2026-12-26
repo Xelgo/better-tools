@@ -20,24 +20,58 @@ window.moduleEvents = (() => {
   }
 
   function insertionLine(lines) {
-    const ending = (s) => /^\s*(КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)(?:\s|;|$)/i.test(s);
-    const statement = (s) => !/^\s*(?:$|\/\/|#|(?:Перем|Var)\s+.*;)/i.test(s);
-    const first = lines.findIndex(ending);
-    const last = lines.findLastIndex(ending);
-    const body = lines.findIndex((s, i) => i > last && statement(s));
-    let line = last >= 0 ? last + 2 : body < 0 ? lines.length + 1 : body + 1;
-    const stack = [];
-    for (let i = 0; i < lines.length; i++) {
-      if (/^\s*#\s*(?:Если|If)(?=\s|$)/i.test(lines[i])) stack.push(i);
-      if (!/^\s*#\s*(?:КонецЕсли|EndIf)(?=[\s/]|$)/i.test(lines[i])) continue;
-      const start = stack.pop();
-      if (start === undefined) continue;
-      // Keep a common module guard, including its alternative branch.
-      if (last < 0 && start < body && body < i) line = start + 1;
-      if (start < last && last < i && (body > i || (body < 0 && first < start)))
-        line = i + 2;
+    function refuse() {
+      throw Error("Не удалось выбрать место для метода. Проверьте переменные и границы блоков.");
     }
-    return line;
+    const stack = [];
+    let first, last, branches, body, beforeBody, variables = -1;
+    let conditional = false, method = false, variable = false;
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i].trimStart();
+      if (!text || text.startsWith("//")) continue;
+      if (text.startsWith("#")) {
+        const directive = codeFolding.keyword(text.replace(/^#\s*/, "#").split(/[\s/]/, 1)[0]);
+        if (!directive) continue;
+        const { kind, role } = directive;
+        if (kind === "#if") conditional = true;
+        if (role === "open") stack.push({ kind, start: i });
+        else if (stack.at(-1)?.kind !== kind) refuse();
+        else if (role === "mid") stack.at(-1).start = i;
+        else stack.pop().end = i;
+        continue;
+      }
+      let declaration = method || variable || text.startsWith("&");
+      codeFolding.scan(text, (word, keyword) => {
+        if (keyword?.kind === "method") {
+          declaration = true;
+          method = keyword.role === "open";
+          if (method) first ??= i;
+          else {
+            last = i;
+            // Each branch has its own start but shares the final #EndIf.
+            branches = stack.filter(b => b.kind === "#if").map(block => ({ block, start: block.start }));
+          }
+        } else if (!method && (word === "перем" || word === "var")) {
+          declaration = variable = true;
+        } else if (variable && word === ";") {
+          variables = i;
+          variable = false;
+        }
+      });
+      if (!declaration && body === undefined) {
+        body = i;
+        beforeBody = stack.find(b => b.start > variables)?.start ?? i;
+        while (beforeBody && lines[beforeBody - 1].trimStart().startsWith("//")) beforeBody--;
+      }
+    }
+    if (stack.length || method || variable) refuse();
+    let line = beforeBody ?? lines.length;
+    if (last !== undefined) {
+      const local = branches.find(({ block, start }) => first < start || body > block.end);
+      line = (local ? local.block.end : last) + 1;
+    } else if (conditional && body === undefined) refuse();
+    if (line <= variables || line > body) refuse();
+    return line + 1;
   }
 
   function insertMethod(instance, model, code) {
