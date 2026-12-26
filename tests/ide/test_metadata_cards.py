@@ -1,5 +1,6 @@
 """Metadata cards and explicit role permissions on disposable Designer files."""
 
+import os
 import sys
 import threading
 import unittest
@@ -12,6 +13,7 @@ from uuid import uuid4
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
                 str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")]
 from check_forms import descriptor, write
+from test_module_panel import Tree, expect
 import app
 import metadata
 import predefined
@@ -21,7 +23,10 @@ import tree_properties
 
 class Cards(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        folder = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(folder / "profile")))
+        self.root = folder / "src"
+        self.root.mkdir()
         self.dump = metadata.Dump(self.root)
 
     def configuration(self, children):
@@ -130,3 +135,55 @@ class Cards(unittest.TestCase):
                 self.assertGreater(result.count(line.encode()), 10)
                 self.assertNotIn(b"\n", result.replace(line.encode(), b""))
                 self.assertNotIn(b"\r", result.replace(line.encode(), b""))
+
+    def test_numeric_resource(self):
+        kinds = ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
+        self.configuration("<DefinedType>Сумма</DefinedType>" + "".join(f"<{k}>Итоги</{k}>" for k in kinds))
+        spec = dict(type="DefinedType", reference="Сумма")
+        for kind in kinds:
+            path = metadata.object_path(kind, "Итоги")
+            write(self.root, path, descriptor(kind, "Итоги"))
+
+            def save(**structure):
+                return app.save(self.dump, dict(path=path, revision=app.revision(self.dump.path(path).read_bytes()),
+                                                changes={}, structure=structure))
+
+            write(self.root, "DefinedTypes/Сумма.xml", amount())
+            result = save(add=[dict(kind="Resource", name="Всего", parent="0.0", **spec)])
+            node = next(n for n in result["nodes"] if n["kind"] == "Resource")
+            self.assertEqual(next(p for p in node["props"] if p["key"] == "Type")["types"], [spec])
+            save(types={node["id"]: dict(type="decimal")})
+            save(types={node["id"]: dict(types=[spec])})
+            self.assertEqual(metadata.xml(self.dump.path(path)).findtext(".//Resource/Properties/Type/TypeSet"),
+                             "cfg:DefinedType.Сумма")
+            for types in (["string"], ["decimal", "string"], []):
+                write(self.root, "DefinedTypes/Сумма.xml", amount(types))
+                with self.assertRaisesRegex(ValueError, "только число"):
+                    save(types={node["id"]: dict(types=[spec])})
+
+
+def amount(types=("decimal",)):
+    content = "".join(f"<v8:Type>xs:{t}</v8:Type>" for t in types)
+    return descriptor("DefinedType", "Сумма", properties=f"<Type>{content}</Type>")
+
+
+class ResourceEditor(Tree):
+    def test_defined_type(self):
+        self.register(self.root, "<DefinedType>Сумма</DefinedType><AccumulationRegister>Остатки</AccumulationRegister>")
+        write(self.root, "DefinedTypes/Сумма.xml", amount())
+        path = "AccumulationRegisters/Остатки.xml"
+        write(self.root, path, descriptor("AccumulationRegister", "Остатки"))
+        with self.session() as page:
+            page.fill("#filter", "Остатки")
+            self.row(page, "Остатки").click()
+            page.locator("#objectTabs").get_by_text("Данные", exact=True).click()
+            page.click("#outline [data-add=Resource]")
+            page.fill("#metadataName", "Стоимость")
+            expect(page.locator("#metadataCompound")).to_be_disabled()
+            page.click('#metadataTypes [data-toggle="DefinedType"]')
+            page.check('#metadataTypes input[value="DefinedType.Сумма"]')
+            page.click("#metadataDone")
+            expect(page.locator("#outline")).to_contain_text("Стоимость")
+            page.click("#save")
+            expect(page.locator("#status")).to_contain_text("Сохранено")
+            self.assertIn("cfg:DefinedType.Сумма", (self.root / path).read_text("utf-8-sig"))

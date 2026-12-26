@@ -112,12 +112,14 @@ def adopted_types(owner, field):
     return result
 
 
-def adopted_description(spec, original, cfg, numeric):
+def adopted_description(spec, original, cfg, numeric, dump=None):
     if original is None:
         raise ValueError("Неподдерживаемое описание типа заимствованного реквизита")
     entries = spec.get("types")
     if not isinstance(entries, list) or not entries or "type" in spec:
         raise ValueError("Выберите типы и режимы заимствованного реквизита")
+    if numeric and len(entries) != 1:
+        raise ValueError("Для этого ресурса требуется число")
     prior = {(t["type"], t.get("reference")): t["mode"] for t in original}
     groups = {mode: [] for mode in TYPE_MODES}
     seen = set()
@@ -133,11 +135,11 @@ def adopted_description(spec, original, cfg, numeric):
         groups[mode].append(item)
     if len(groups["Check"]) == len(entries) or len(groups["Notify"]) == len(entries):
         state = "Notify" if groups["Notify"] else "Check"
-        return description({"types": groups[state]}, cfg, numeric), state
+        return description({"types": groups[state]}, cfg, numeric, dump=dump), state
     parts = []
     for mode, items in groups.items():
         if items:
-            body = description({"types": items}, cfg, numeric).removeprefix("<Type>").removesuffix("</Type>")
+            body = description({"types": items}, cfg, numeric, dump=dump).removeprefix("<Type>").removesuffix("</Type>")
             parts.append(f'<xr:{mode}Value xsi:type="v8:TypeDescription">{body}</xr:{mode}Value>')
     return '<Type xsi:type="xr:ExtendedProperty">' + "".join(parts) + "</Type>", "MultiState"
 
@@ -159,7 +161,22 @@ def attribute_source(attr):
     return external.groups() if external else form_object(read_types(field, form=True))
 
 
-def description(spec, cfg, numeric=False, *, form=False):
+def numeric_defined_type(dump, name):
+    from metadata import object_path, xml
+
+    if dump is None:
+        return False
+    try:
+        obj = xml(dump.path(object_path("DefinedType", name)))[0]
+    except FileNotFoundError:
+        return False
+    field = obj.find("Properties/Type")
+    types = read_types(field) if field is not None else None
+    return (obj.tag == "DefinedType" and obj.findtext("Properties/Name") == name
+            and bool(types) and len(types) == 1 and types[0]["type"] == "decimal")
+
+
+def description(spec, cfg, numeric=False, *, form=False, dump=None):
     """Keep the single-type command used by existing integrations."""
     if "types" in spec:
         entries = spec["types"]
@@ -186,7 +203,7 @@ def description(spec, cfg, numeric=False, *, form=False):
         if not isinstance(entry, dict) or not isinstance(entry.get("type"), str):
             raise ValueError("Неизвестный тип данных")
         kind = entry["type"]
-        if numeric and (len(entries) != 1 or kind != "decimal"):
+        if numeric and (len(entries) != 1 or kind not in ("decimal", "DefinedType")):
             raise ValueError("Для этого ресурса требуется число")
         name = entry.get("reference", "")
         if not isinstance(name, str) or (kind, name) in seen:
@@ -204,6 +221,8 @@ def description(spec, cfg, numeric=False, *, form=False):
                 known = {(obj.tag, obj.text) for obj in cfg.findall("ChildObjects/*")} if cfg is not None else set()
             if (groups[kind], name) not in known or not name.isidentifier():
                 raise ValueError("Выберите существующий объект для ссылки")
+            if numeric and not numeric_defined_type(dump, name):
+                raise ValueError("Выберите определяемый тип, который содержит только число")
             target = sets if kind in ("DefinedType", "Characteristic") else simple
             target.append(f"cfg:{kind}.{name}")
         elif kind in REFS or kind == "AnyIBRef":
