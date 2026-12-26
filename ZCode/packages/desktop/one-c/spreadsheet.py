@@ -1,6 +1,8 @@
 """Project Designer spreadsheet XML and patch only explicit edits to the selected revision."""
 import re
 import xml.etree.ElementTree as ET
+from bisect import bisect_left
+from collections import Counter
 from xml.dom import minidom
 
 from metadata import localized, xml
@@ -8,9 +10,20 @@ from properties import _spans
 
 NS = 'http://v8.1c.ru/8.2/data/spreadsheet'
 CORE = 'http://v8.1c.ru/8.1/data/core'
+UI = 'http://v8.1c.ru/8.1/data/ui'
+XSI = 'http://www.w3.org/2001/XMLSchema-instance'
 SPARE = 2
 MAX_ROWS, MAX_COLUMNS, MAX_CELLS = 100000, 16384, 180000
-FIELDS = 'font border leftBorder topBorder rightBorder bottomBorder height width horizontalAlignment verticalAlignment textPlacement fillType'.split()
+EDGES = 'leftBorder topBorder rightBorder bottomBorder'.split()
+FIELDS = ['font', *EDGES, 'border'] + (
+    'height borderColor width autoWidthCalculation widthWeightFactor horizontalAlignment verticalAlignment '
+    'textColor backColor patternColor pattern textPlacement fillType protection hidden textOrientation detailsUse '
+    'bySelectedColumns markNegatives containsValue valueType format controlType hyperLink autoMarkIncomplete '
+    'indent autoIndent editFormat columnSizeChange mask picIndex pictureSizeMode picHorizontalAlignment '
+    'picVerticalAlignment textPosition').split()
+LINES = {key:dict(style=style,width=str(width)) for key,style,width in (
+    ('thin','Solid',1), ('medium','Solid',2), ('thick','Solid',3), ('dotted','Dotted',1),
+    ('dashed','ThinDashed',1), ('double','Double',1), ('none','None',1))}
 
 
 def is_template(path):
@@ -69,13 +82,15 @@ def project(raw):
         merges.append(m)
         grid = grids.get(rows.get(m['r'],{}).get('grid',''),grids[''])
         grid['size'] = max(grid['size'],m['c']+m['w']+1)
-    areas = []
+    areas, other_names = [], []
     for i, node in enumerate(root.findall('namedItem')):
         a = node.find('area')
         if a is not None:
-            areas.append(dict(index=i,name=node.findtext('name',''),type=a.findtext('type',''),
+            areas.append(dict(index=i,name=node.findtext('name',''),type=a.findtext('type',''),grid=a.findtext('columnsID',''),
                 r=integer(a,'beginRow',-1), end=integer(a,'endRow',-1),
                 c=integer(a,'beginColumn',-1), right=integer(a,'endColumn',-1)))
+        else:
+            other_names.append(node.findtext('name',''))
     height = max(1,integer(root,'height'),max(rows,default=0)+1,
                  max((m['r']+m['h']+1 for m in merges),default=0))
     if height>MAX_ROWS or any(g['size']>MAX_COLUMNS for g in grids.values()):
@@ -89,7 +104,9 @@ def project(raw):
     extra_cols=min(SPARE,(remaining-extra_rows*default_width)//view_height)
     for g in grids.values():
         g['viewSize']=min(MAX_COLUMNS,max(1,g['size'])+extra_cols)
-    return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,
+    writable=bool(re.search(rb'<document[\s>]',raw[:4096])) and all(rec['grid'] in grids for rec in rows.values())
+    return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
+                lineKinds=LINES,otherNames=other_names,
                 height=height,viewHeight=view_height,merges=merges,areas=areas,drawings=len(root.findall('drawing')))
 
 
@@ -141,6 +158,10 @@ def verify_text(v):
     return v
 
 
+def format_key(node):
+    return tuple(node.attributes.items()), tuple(el.toxml() for el in children(node))
+
+
 class SheetWriter:
     """Preserve the root and untouched XML records including prefix declarations and BOM."""
     def __init__(self, raw, doc):
@@ -148,29 +169,76 @@ class SheetWriter:
         self.sheet=project(raw)
         self.doc=doc
         self.root=doc.documentElement
-        if self.root.namespaceURI!=NS or self.root.prefix:
+        if self.root.namespaceURI!=NS or self.root.prefix or not self.sheet['writable']:
             raise ValueError('Запись этого варианта XML табличного документа не поддерживается')
         self.original=children(self.root)
         self.changed=set()
         self.removed=set()
         self.fonts=children(self.root,'font')
         self.formats=children(self.root,'format')
+        self.format_ids={format_key(node):i for i,node in enumerate(self.formats,1)}
+        self.lines=children(self.root,'line')
         self.grids={value(g,'id'):g for g in children(self.root,'columns')}
         self.rows={int(value(r,'index','0')):r for r in children(self.root,'rowsItem')}
+        self.row_indices=sorted(self.rows)
+        self.cells={}
         self.cache={}
         self.areas=children(self.root,'namedItem')
 
     def add(self, node, anchor=None):
         if anchor is None:
-            sequence='languageSettings columns rowsItem templateMode defaultFormatIndex height vgRows merge namedItem drawing printSettings line font format'.split()
+            sequence=('languageSettings columns rowsItem drawing templateMode defaultFormatIndex height vgRows '
+                      'merge verticalUnmerge namedItem printSettings line font format picture').split()
             later=sequence[sequence.index(node.localName)+1:]
             anchor=next((el for el in children(self.root) if el.localName in later),None)
         self.root.insertBefore(node,anchor)
         self.changed.add(node)
 
+    def typed(self, node, kind):
+        for prefix,uri in [('xsi',XSI),('v8ui',UI)]:
+            if prefix=='v8ui' and not kind.startswith('v8ui:'):
+                continue
+            if self.root.getAttribute('xmlns:'+prefix)!=uri:
+                node.setAttribute('xmlns:'+prefix,uri)
+        node.setAttribute('xsi:type',kind)
+
+    def line(self, choice):
+        if not isinstance(choice,str) or choice not in LINES:
+            raise ValueError('Неизвестный вид линии')
+        if choice in self.cache:
+            return self.cache[choice]
+        spec=LINES[choice]
+        for i,node in enumerate(self.lines):
+            style=first(node,'style')
+            if (style and value(node,'style')==spec['style'] and node.getAttribute('gap') in ('','false')
+                    and (node.getAttribute('width') or '1')==spec['width']
+                    and style.getAttribute('xsi:type') in ('','v8ui:SpreadsheetDocumentCellLineType')):
+                self.cache[choice]=i
+                return i
+        node=self.doc.createElement('line')
+        node.setAttribute('width',spec['width'])
+        node.setAttribute('gap','false')
+        self.typed(put(node,'v8ui:style',spec['style']),'v8ui:SpreadsheetDocumentCellLineType')
+        self.cache[choice]=len(self.lines)
+        self.lines.append(node)
+        self.add(node)
+        return self.cache[choice]
+
+    def borders(self, fmt, updates):
+        if not isinstance(updates,dict) or not updates or updates.keys()-set(EDGES):
+            raise ValueError('Неверные границы ячейки')
+        old=self.sheet['formats'][fmt]
+        edges={k:old.get(k,old.get('border')) for k in EDGES}
+        edges.update({k:str(self.line(v)) for k,v in updates.items()})
+        if len(set(edges.values()))==1:
+            return {'border':edges['leftBorder']}
+        return {k:v for k,v in edges.items() if v is not None}
+
     def style(self, parent, tag, updates, fmt=0, font=0):
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
         props={}
+        if 'borders' in updates:
+            props.update(self.borders(fmt,updates['borders']))
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
                           ('height','height'),('width','width')]:
             if key in updates:
@@ -196,22 +264,30 @@ class SheetWriter:
         key=('format',fmt,tuple(sorted(props.items())))
         if key not in self.cache:
             node=self.formats[fmt-1].cloneNode(True) if fmt else self.doc.createElement('format')
+            if 'borders' in updates:
+                for tag_name in [*EDGES,'border']:
+                    remove(node,tag_name)
             for k,v in props.items():
                 put(node,k,v,FIELDS[FIELDS.index(k)+1:])
-            self.formats.append(node)
-            self.add(node)
-            self.cache[key]=len(self.formats)
+            signature=format_key(node)
+            if signature not in self.format_ids:
+                self.formats.append(node)
+                self.add(node)
+                self.format_ids[signature]=len(self.formats)
+            self.cache[key]=self.format_ids[signature]
         put(parent,tag,self.cache[key],('c','tl','v','parameter','detailParameter','pictureParameter'))
 
     def row(self, r):
         if r not in self.rows:
             item=self.doc.createElement('rowsItem')
             put(item,'index',r)
-            anchor=next((self.rows[k] for k in sorted(self.rows) if k>r),None)
+            i=bisect_left(self.row_indices,r)
+            anchor=self.rows[self.row_indices[i]] if i<len(self.row_indices) else None
             # 末行之后可能紧跟图片或页眉，新行仍须放在 rowsItem 序列中。
             if anchor is None and self.rows:
-                anchor=self.rows[max(self.rows)].nextSibling
+                anchor=self.rows[self.row_indices[-1]].nextSibling
             self.add(item,anchor)
+            self.row_indices.insert(i,r)
             self.rows[r]=item
         item=self.rows[r]
         self.changed.add(item)
@@ -243,7 +319,7 @@ class SheetWriter:
                 self.changed.add(node)
 
     def cell(self, r, c, updates):
-        if updates.keys()-{'type','value','align','wrap','detail','bold','italic','underline','size'}:
+        if updates.keys()-{'type','value','align','wrap','detail','bold','italic','underline','size','borders'}:
             raise ValueError('Неизвестное свойство ячейки')
         for k,modes in [('type',('Text','Parameter','Template')),('align',('Left','Center','Right')),
                         ('wrap',('Wrap','Cut','Auto'))]:
@@ -259,20 +335,23 @@ class SheetWriter:
         if prev.get('special'):
             raise ValueError('Ячейка со значением или картинкой доступна только для чтения')
         row=self.row(r)
-        idx=-1
-        item=None
-        for current in children(row,'c'):
-            idx=int(value(current,'i',str(idx+1)))
-            if idx==c:
-                item=current
-                break
-            if idx>c:
-                break
-        if item is None:
+        if r not in self.cells:
+            items={}
+            idx=-1
+            for current in children(row,'c'):
+                idx=int(value(current,'i',str(idx+1)))
+                items[idx]=current
+            self.cells[r]=sorted(items),items
+        indices,items=self.cells[r]
+        if c not in items:
             item=self.doc.createElement('c')
-            put(item,'i',c)
-            row.insertBefore(item,current if idx>c else None)
-        cell=ensure(item,'c')
+            i=bisect_left(indices,c)
+            if c!=(indices[i-1]+1 if i else 0):
+                put(item,'i',c)
+            row.insertBefore(item,items[indices[i]] if i<len(indices) else None)
+            indices.insert(i,c)
+            items[c]=item
+        cell=ensure(items[c],'c')
         if first(cell,'f') is None:
             put(cell,'f',0,('tl','parameter','detailParameter'))
         font=0
@@ -304,8 +383,53 @@ class SheetWriter:
             else:
                 remove(cell,'detailParameter')
 
+    def area(self, index, edit, widths):
+        if index.startswith('new'):
+            if edit.keys()!={'name','r','end','c','right','grid'}:
+                raise ValueError('Нужны координаты области')
+            gid=edit['grid']
+            if not isinstance(gid,str) or gid not in self.sheet['grids']:
+                raise ValueError('Неизвестная сетка колонок')
+            r=bounded(edit['r'],-1,self.sheet['viewHeight']-1)
+            c=bounded(edit['c'],-1,self.sheet['grids'][gid]['viewSize']-1)
+            end=bounded(edit['end'],r,self.sheet['viewHeight']-1 if r>=0 else -1)
+            right=bounded(edit['right'],c,self.sheet['grids'][gid]['viewSize']-1 if c>=0 else -1)
+            if c<0 and (r<0 or gid):
+                raise ValueError('Выберите строки или колонки')
+            if c>=0:
+                if r>=0 and any(self.sheet['rows'].get(i,{}).get('grid','')!=gid for i in range(r,end+1)):
+                    raise ValueError('Выбраны разные сетки колонок')
+                widths[gid]=max(widths.get(gid,0),right+1)
+            item=self.doc.createElement('namedItem')
+            self.typed(item,'NamedItemCells')
+            area=ensure(item,'area')
+            put(area,'type','Rows' if c<0 else 'Columns' if r<0 else 'Rectangle')
+            for tag,n in [('beginRow',r),('endRow',end),('beginColumn',c),('endColumn',right)]:
+                put(area,tag,n)
+            if gid:
+                put(area,'columnsID',gid)
+        else:
+            old=self.areas[bounded(int(index),0,len(self.areas)-1)]
+            if first(old,'area') is None or old in self.removed:
+                raise ValueError('Нет такой области')
+            self.removed.add(old)
+            if edit.keys()=={'remove'} and edit['remove'] is True:
+                return 0
+            if edit.keys()!={'name'}:
+                raise ValueError('Неверные свойства области')
+            item=old.cloneNode(True)
+            end=-1
+        name=verify_text(edit['name'])
+        if not re.fullmatch(r'[^\W\d]\w*',name):
+            raise ValueError('Некорректное имя области')
+        put(item,'name',name,('area',))
+        anchor=next((el for el in children(self.root,'namedItem')
+                     if el not in self.removed and value(el,'name').casefold()>name.casefold()),None)
+        self.add(item,anchor)
+        return end+1
+
     def edit(self, changes):
-        if not isinstance(changes,dict) or len(changes)>10000:
+        if not isinstance(changes,dict) or len(changes)>MAX_CELLS:
             raise ValueError('Неверный список изменений макета')
         merges={(item['r'],item['c']):node for item,node in
                 zip(self.sheet['merges'],children(self.root,'merge'))}
@@ -315,13 +439,8 @@ class SheetWriter:
         for key,v in changes.items():
             if not isinstance(v,dict) or not v:
                 raise ValueError('Нет свойств для записи')
-            if re.fullmatch(r'area:\d+',key) and v.keys()=={'name'}:
-                area=self.areas[int(key.split(':')[1])]
-                name=verify_text(v['name'])
-                if not re.fullmatch(r'[^\W\d]\w*',name):
-                    raise ValueError('Некорректное имя области')
-                put(area,'name',name)
-                self.changed.add(area)
+            if re.fullmatch(r'area:(?:new)?\d+',key):
+                height=max(height,self.area(key.split(':')[1],v,widths))
                 continue
             match=re.fullmatch(r'(?:(row|col|merge):)?(\d+)(?::(\d+))?',key)
             if not match:
@@ -377,11 +496,9 @@ class SheetWriter:
                 height=max(height,r+h+1)
             widths[gid]=max(widths.get(gid,0),c+w+1)
         self.grow(height,widths)
-        names=[value(a,'name').casefold() for a in self.areas if a in self.changed]
-        if names:
-            all_names=[value(a,'name').casefold() for a in self.areas]
-            if any(all_names.count(name)>1 for name in names):
-                raise ValueError('Имя области должно быть уникальным')
+        names=Counter(value(a,'name').casefold() for a in children(self.root,'namedItem') if a not in self.removed)
+        if any(names[value(a,'name').casefold()]>1 for a in self.changed if a.localName=='namedItem'):
+            raise ValueError('Имя области должно быть уникальным')
         return self.serialize()
 
     def serialize(self):

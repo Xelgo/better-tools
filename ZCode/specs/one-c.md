@@ -642,6 +642,10 @@ On a disposable copy exercise editing and reopening BSL, nested object propertie
 
 ## Spreadsheet templates
 
+The sheet tab keeps one undoable draft per border or name command. Header clicks select whole rows or grid columns, Shift extends the selection. Apply all, perimeter, internal, individual outer edges or no borders to the selected cells, treating a merge as one cell. Exclude unused spare space on the unselected axis. Preserve other edges, colors and shared formats. Check the six line presets, inherited borders, partial merges and untouched neighbours after save and reopen.
+
+Assign a unique name to rows, columns or a rectangle. Navigate overlapping names independently, rename or remove only the chosen name and warn that module references stay unchanged. Check duplicate names ignoring case, undo, locked files, extensions and reloading. The XML writer validates area bounds, grid and line choices and reuses equivalent palette entries.
+
 Show two spare columns for each column grid and two spare rows on the default grid within editor limits. Include them in fit, selection and keyboard navigation, including on locked templates. The reader supplies working bounds separately from stored dimensions. Opening, selecting, undoing or saving unrelated changes must not materialize the spare cells. On explicit save, extend only the axes and grids touched by data, formatting or a merge, then project fresh working bounds. Check the 25 × 74 АвансовыйОтчет template, sparse edits past its corner, save and reopen, and a template with multiple grids.
 
 Start observing the sheet viewport after the editor has initialized its tab state. Reloading with a delayed editor script must not raise an error before the metadata tree appears.

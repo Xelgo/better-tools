@@ -274,7 +274,9 @@
             <div id="sheet" hidden>
               <div class="sheetBar">
                 <select id="sheetArea" aria-label="Перейти к области"></select>
+                <button id="sheetAssign" title="Назначить имя…" aria-label="Назначить имя…" data-icon="plus"></button>
                 <button id="sheetRename" title="Переименовать область" data-icon="pencil"></button>
+                <button id="sheetRemove" title="Удалить имя области" data-icon="trash-2"></button>
                 <span class="sep"></span>
                 <input id="sheetSize" type="number" title="Размер шрифта" aria-label="Размер шрифта" min="1" max="200"/>
                 <button id="sheetBold" data-icon="bold" title="Полужирный"></button>
@@ -285,6 +287,7 @@
                 <button id="sheetCenter" data-icon="align-center" title="По центру"></button>
                 <button id="sheetRight" data-icon="align-right" title="Справа"></button>
                 <button id="sheetWrap" data-icon="wrap-text" title="Переносить текст"></button>
+                <button id="sheetBorders" aria-haspopup="dialog">Границы…</button>
                 <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
                 <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
                 <button id="sheetProps" data-icon="table-properties" title="Размеры и расшифровка"></button>
@@ -942,9 +945,27 @@
       <p id="preQuestion"></p>
       <div class="preButtons"><button id="preKeep" autofocus>Отмена</button><button id="preConfirm">Удалить</button></div>
     </dialog>
+    <dialog id="sheetBorderDialog" aria-labelledby="sheetBorderHeading">
+      <b id="sheetBorderHeading">Границы</b>
+      <label>Линия
+        <select id="sheetLine">
+          <option value="thin">Тонкая</option><option value="medium">Средняя</option>
+          <option value="thick">Толстая</option><option value="dotted">Точечная</option>
+          <option value="dashed">Штриховая</option><option value="double">Двойная</option>
+        </select>
+      </label>
+      <div>
+        <button data-border="all">Все границы</button><button data-border="outside">Внешние</button>
+        <button data-border="inside">Внутренние</button><button data-border="none">Без границ</button>
+        <button data-border="top">Сверху</button><button data-border="bottom">Снизу</button>
+        <button data-border="left">Слева</button><button data-border="right">Справа</button>
+      </div>
+      <form method="dialog"><button>Отмена</button></form>
+    </dialog>
     <dialog id="sheetDialog" aria-labelledby="sheetHeading">
       <form id="sheetProperties">
         <b id="sheetHeading"></b>
+        <span id="sheetWarning" hidden>Ссылки в модуле владельца останутся прежними. Проверьте их вручную.</span>
         <label>Имя области<input id="sheetName" required pattern="[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*"/></label>
         <label>Высота строки<input id="sheetHeight" type="number" min="1" max="6000" placeholder="Авто"/></label>
         <label>Ширина колонки<input id="sheetWidth" type="number" min="1" max="6000"/></label>
