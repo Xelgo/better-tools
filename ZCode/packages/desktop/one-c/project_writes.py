@@ -22,6 +22,7 @@ CONFIG = "Configuration.xml"
 RULES = "Ext/ParentConfigurations.bin"
 PASTE_LIMIT = 128 * 1024 * 1024
 PASTE_TITLE = tr.mark("Вставка объектов")
+SUBSYSTEM_TITLE = tr.mark("Изменение подсистем объекта")
 INVALID = tr.mark("Не удалось проверить журнал записи.")
 UNSAFE = tr.mark("Файлы изменились после записи. Вернуть прежние версии автоматически нельзя.")
 
@@ -505,7 +506,8 @@ def recover(workspace, project, folder, *, preview=False, undo=False, paste=Fals
         writes, modes = reversal(workspace, data, roots, folder, done, preview=preview, undo=undo)
         if preview and writes:
             title = data["title"]
-            if title in (PASTE_TITLE, tr.mark("Отмена. Вставка объектов")):
+            if title in (PASTE_TITLE, tr.mark("Отмена. Вставка объектов"),
+                         SUBSYSTEM_TITLE, tr.mark("Отмена. Изменение подсистем объекта")):
                 title = tr(title)
             return dict(title=title, done=len(writes), total=len(data["files"]))
         if preview:
