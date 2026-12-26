@@ -126,10 +126,13 @@ class Archive(Folder):
     def test_ide_accepts_profile_python(self):
         app = self.root / "app"
         reader = self.root / "reader"
-        (reader / "web").mkdir(parents=True)
+        for folder in ("locale", "web/locale"):
+            shutil.copytree(IDE / folder, reader / folder)
         with patch.object(build, "READER", reader), patch.object(build, "bundle"):
             build.build_app(app, "ide", "1.2.3")
         self.assertTrue(json.loads((app / "package.json").read_bytes())["profilePython"])
+        for name in ("locale/en.json", "web/locale/en.json"):
+            self.assertEqual((app / "one-c" / name).read_bytes(), (IDE / name).read_bytes())
 
 
 class Runtime(Folder):
