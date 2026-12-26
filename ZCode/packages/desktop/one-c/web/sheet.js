@@ -39,7 +39,7 @@ window.sheetEditor = (() => {
     t.scroll=[viewport.scrollLeft/z,viewport.scrollTop/z];
     t.sheetQuery=search.value;
   }
-  function format(t,r,c) {
+  function format(t,r,c,saved=false) {
     const s=t.sheet, rec=row(t,r), cell=rec.cells[c], grid=columns(t,r);
     const fmt={};
     for (const i of [s.default,grid.cols[c],rec.f,cell?.f]) {
@@ -47,6 +47,7 @@ window.sheetEditor = (() => {
       if (layer?.border!==undefined) for (const edge of edges) delete fmt[edge+"Border"];
       Object.assign(fmt,layer);
     }
+    if (saved) return fmt;
     for (const [prop,kind] of Object.entries(t.changes[key(r,c)]?.borders || {}))
       fmt[prop]=s.lineKinds[kind];
     return fmt;
@@ -315,7 +316,7 @@ window.sheetEditor = (() => {
   }
   // Include edited spare cells on the other axis, even before the first save.
   function extent(t) {
-    const widths=new Map(Object.entries(t.sheet.grids).map(([k,g])=>[k,Math.max(1,g.size)]));
+    const widths=new Map(Object.entries(t.sheet.grids).map(([k,g])=>[k,g.declaredSize ?? g.size]));
     let height=t.sheet.height;
     if (t.band) for (const [id,v] of Object.entries(t.changes)) {
       const m=/^(?:(row|col|merge):)?(\d+)(?::(\d+))?$/.exec(id);
@@ -350,6 +351,7 @@ window.sheetEditor = (() => {
     $("sheetSize").value=m.size;
     $("sheetLock").hidden=!!t.support && t.sheet.writable && !m.special;
     $("sheetLock").innerHTML=icon("lock")+" Только чтение";
+    $("sheetLock").title=t.sheet.writable?"":"Этот вид XML редактор не записывает";
     field.value=m.value;
     field.disabled=$("sheetType").disabled=$("sheetSize").disabled=!!locked;
     for (const [suffix,prop] of Object.entries(buttonProps)) {
@@ -407,7 +409,7 @@ window.sheetEditor = (() => {
     }
     viewport.focus({preventScroll:true});
   }
-  function change(t,updates,session) {
+  function change(t,updates,session,keepSelection=false) {
     if (!valid(t) || readOnly(t)) return;
     const prev=t.history.at(-1);
     const h={before:t.changes,after:{...t.changes},selection:t.selection,session};
@@ -419,7 +421,7 @@ window.sheetEditor = (() => {
     else t.history.push(h);
     t.changes=h.after;
     t.redo=[];
-    t.end=t.band=null;
+    if (!keepSelection) t.end=t.band=null;
     remember(t);
     if (session) {
       // 输入时只替换当前单元格，保留输入法和光标，避免每个字符都重绘整个表格。
@@ -559,10 +561,13 @@ window.sheetEditor = (() => {
     const a=selection(t), updates={}, kind=side==="none"?"none":$("sheetLine").value;
     if (!checkSelection(t,a)) return;
     const rows=[], used=extent(t);
+    const columnMerges=t.sheet.merges.filter(m=>m.r===-1);
     for (let r=Math.max(0,a.r);r<=(a.r<0?used.height-1:a.end);r++)
       if (a.r>=0 || row(t,r).grid===a.grid) rows.push(r);
     for (const r of rows) {
       const left=Math.max(0,a.c), right=a.c<0?used.widths.get(row(t,r).grid)-1:a.right;
+      if (columnMerges.some(m=>m.grid===row(t,r).grid && m.c<=right && m.c+m.w>=left))
+        return status("Нельзя менять границы в объединённых колонках",true);
       for (let c=left;c<=right;c++) {
         const id=key(r,c), m=t.geometry.covered.get(id) || t.geometry.merged.get(id);
         if (m && (m.r<rows[0] || m.r+m.h>rows.at(-1) || m.c<left || m.c+m.w>right))
@@ -577,10 +582,20 @@ window.sheetEditor = (() => {
         }
         if (!Object.keys(patch).length) continue;
         if (row(t,r).cells[c]?.special) return status("В выделении есть ячейка только для чтения",true);
+        if (side==="none") {
+          const fmt=format(t,r,c,true);
+          if (fmt.border===undefined && !edges.some(edge=>fmt[edge+"Border"]!==undefined)) {
+            if (!t.changes[id]?.borders) continue;
+            if (Object.keys(t.changes[id]).length===1) {
+              updates[id]=null;
+              continue;
+            }
+          }
+        }
         updates[id]={borders:{...t.changes[id]?.borders,...patch}};
       }
     }
-    if (Object.keys(updates).length) change(t,updates);
+    if (Object.keys(updates).length) change(t,updates,null,true);
   }
   $("sheetBorders").onclick=()=>{
     const t=active, dialog=$("sheetBorderDialog");
@@ -616,6 +631,11 @@ window.sheetEditor = (() => {
       const patch={};
       if (assign || rename) {
         const name=inputName.value, same=n=>n.toLowerCase()===name.toLowerCase();
+        if (/^(?:R\d+(?:C\d+)?|C\d+)$/i.test(name)) {
+          inputName.setCustomValidity("Имя области не должно совпадать с адресом");
+          inputName.reportValidity();
+          return;
+        }
         if (t.sheet.otherNames.some(same) || areas(t).some(b=>(assign || b.index!==a.index) && same(b.name))) {
           inputName.setCustomValidity("Такое имя уже есть в макете");
           inputName.reportValidity();

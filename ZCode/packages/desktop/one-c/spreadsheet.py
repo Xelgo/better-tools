@@ -1,7 +1,7 @@
 """Project Designer spreadsheet XML and patch only explicit edits to the selected revision."""
 import re
 import xml.etree.ElementTree as ET
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from xml.dom import minidom
 
@@ -47,7 +47,8 @@ def project(raw):
     grids = {}
     for node in root.findall('columns'):
         cols = {integer(c,'index'):integer(c,'column/formatIndex') for c in node.findall('columnsItem')}
-        grids[node.findtext('id','')] = dict(cols=cols, size=max(integer(node,'size'),max(cols,default=-1)+1))
+        size=integer(node,'size',max(cols,default=-1)+1)
+        grids[node.findtext('id','')] = dict(cols=cols, size=size, declaredSize=size)
     grids.setdefault('',dict(cols={},size=0))
     rows = {}
     for item in root.findall('rowsItem'):
@@ -75,12 +76,21 @@ def project(raw):
                 value = cell.findtext('v') or cell.findtext('pictureParameter','')
             cells[col] = dict(f=f, type=kind, value=value or '', detail=cell.findtext('detailParameter',''), special=special)
         grid['size'] = max(grid['size'],col+1)
-        rows[integer(item,'index')] = dict(grid=gid, f=rf, cells=cells)
+        start=integer(item,'index')
+        end=integer(item,'indexTo',start)
+        if not 0<=start<=end<MAX_ROWS:
+            raise ValueError('Недопустимый диапазон строк макета')
+        for r in range(start,end+1):
+            if r in rows:
+                raise ValueError('Диапазоны строк макета пересекаются')
+            rows[r]=dict(grid=gid, f=rf, cells=cells)
     merges = []
     for node in root.findall('merge'):
         m = {k:integer(node,k) for k in ('r','c','w','h')}
+        if m['r']==-1:
+            m['grid']=node.findtext('columnsID','')
         merges.append(m)
-        grid = grids.get(rows.get(m['r'],{}).get('grid',''),grids[''])
+        grid = grids.get(m.get('grid',rows.get(m['r'],{}).get('grid','')),grids[''])
         grid['size'] = max(grid['size'],m['c']+m['w']+1)
     areas, other_names = [], []
     for i, node in enumerate(root.findall('namedItem')):
@@ -104,8 +114,7 @@ def project(raw):
     extra_cols=min(SPARE,(remaining-extra_rows*default_width)//view_height)
     for g in grids.values():
         g['viewSize']=min(MAX_COLUMNS,max(1,g['size'])+extra_cols)
-    # 一条记录可能表示连续多行。未拆分前改写它会影响选区以外的行。
-    writable=(bool(re.search(rb'<document[\s>]',raw[:4096])) and root.find('rowsItem/indexTo') is None
+    writable=(bool(re.search(rb'<document[\s>]',raw[:4096]))
               and all(rec['grid'] in grids for rec in rows.values()))
     return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
                 lineKinds=LINES,otherNames=other_names,
@@ -197,6 +206,8 @@ class SheetWriter:
         self.grids={value(g,'id'):g for g in children(self.root,'columns')}
         self.rows={int(value(r,'index','0')):r for r in children(self.root,'rowsItem')}
         self.row_indices=sorted(self.rows)
+        self.last_row=self.rows[self.row_indices[-1]] if self.rows else None
+        self.column_merges=[m for m in self.sheet['merges'] if m['r']==-1]
         self.cells={}
         self.cache={}
         self.areas=children(self.root,'namedItem')
@@ -240,21 +251,33 @@ class SheetWriter:
         self.add(node)
         return self.cache[choice]
 
-    def borders(self, fmt, updates):
+    def borders(self, fmt, updates, inherited):
         if not isinstance(updates,dict) or not updates or updates.keys()-set(EDGES):
             raise ValueError('Неверные границы ячейки')
         old=self.sheet['formats'][fmt]
         edges={k:old.get(k,old.get('border')) for k in EDGES}
-        edges.update({k:str(self.line(v)) for k,v in updates.items()})
+        before=edges.copy()
+        for k,v in updates.items():
+            if v=='none':
+                ref=None
+                for i in inherited:
+                    layer=self.sheet['formats'][i]
+                    ref=layer.get(k,layer.get('border',ref))
+                if ref is None or self.sheet['lines'][int(ref)]['style']=='None':
+                    edges[k]=None
+                    continue
+                if edges[k] is not None and self.sheet['lines'][int(edges[k])]['style']=='None':
+                    continue
+            edges[k]=str(self.line(v))
+        if edges==before:
+            return {}
         if len(set(edges.values()))==1:
             return {'border':edges['leftBorder']}
         return {k:v for k,v in edges.items() if v is not None}
 
     def style(self, parent, tag, updates, fmt=0, font=0):
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
-        props={}
-        if 'borders' in updates:
-            props.update(self.borders(fmt,updates['borders']))
+        props=updates.get('borders',{}).copy()
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
                           ('height','height'),('width','width')]:
             if key in updates:
@@ -280,12 +303,15 @@ class SheetWriter:
         key=('format',fmt,tuple(sorted(props.items())))
         if key not in self.cache:
             node=self.formats[fmt-1].cloneNode(True) if fmt else self.doc.createElement('format')
-            if 'borders' in updates:
+            if updates.get('borders'):
                 for tag_name in [*EDGES,'border']:
                     remove(node,tag_name)
             for k,v in props.items():
-                put(node,k,v,FIELDS[FIELDS.index(k)+1:])
+                if v is not None:
+                    put(node,k,v,FIELDS[FIELDS.index(k)+1:])
             signature=format_key(node)
+            if not node.hasAttributes() and not children(node):
+                self.format_ids[signature]=0
             if signature not in self.format_ids:
                 self.formats.append(node)
                 self.add(node)
@@ -294,16 +320,33 @@ class SheetWriter:
         put(parent,tag,self.cache[key],('c','tl','v','parameter','detailParameter','pictureParameter'))
 
     def row(self, r):
-        if r not in self.rows:
+        if r in self.sheet['rows']:
+            i=bisect_right(self.row_indices,r)
+            start=self.row_indices[i-1]
+            item=self.rows[start]
+            end=int(value(item,'indexTo',str(start)))
+            if start!=end:
+                # Keep the original node first so the other pieces follow it in the output.
+                for a,b in ((start,r-1),(r,r),(r+1,end)):
+                    if a>b:
+                        continue
+                    part=item if a==start else item.cloneNode(True)
+                    if a!=start:
+                        put(part,'index',a)
+                        self.rows[a]=part
+                        self.row_indices.insert(i,a)
+                        i+=1
+                    if a==b:
+                        remove(part,'indexTo')
+                    else:
+                        put(part,'indexTo',b,('row',))
+                    self.changed.add(part)
+        elif r not in self.rows:
             item=self.doc.createElement('rowsItem')
             put(item,'index',r)
-            i=bisect_left(self.row_indices,r)
-            anchor=self.rows[self.row_indices[i]] if i<len(self.row_indices) else None
-            # 末行之后可能紧跟图片或页眉，新行仍须放在 rowsItem 序列中。
-            if anchor is None and self.rows:
-                anchor=self.rows[self.row_indices[-1]].nextSibling
-            self.add(item,anchor)
-            self.row_indices.insert(i,r)
+            if not self.rows:
+                self.add(item)
+                self.last_row=item
             self.rows[r]=item
         item=self.rows[r]
         self.changed.add(item)
@@ -329,7 +372,8 @@ class SheetWriter:
             if first(self.root,'vgRows') is not None:
                 self.changed.add(put(self.root,'vgRows',height))
         for gid,size in widths.items():
-            if size>self.sheet['grids'][gid]['size']:
+            grid=self.sheet['grids'][gid]
+            if size>grid.get('declaredSize',grid['size']):
                 node=self.columns(gid)
                 put(node,'size',size,('columnsItem',))
                 self.changed.add(node)
@@ -350,6 +394,16 @@ class SheetWriter:
         prev=info.get('cells',{}).get(c,{})
         if prev.get('special'):
             raise ValueError('Ячейка со значением или картинкой доступна только для чтения')
+        gid=info.get('grid','')
+        grid=self.sheet['grids'][gid]
+        inherited=[self.sheet['default'],grid['cols'].get(c,0),info.get('f',0)]
+        if 'borders' in updates:
+            if any(m['grid']==gid and m['c']<=c<=m['c']+m['w'] for m in self.column_merges):
+                raise ValueError('Нельзя менять границы в объединённых колонках')
+            borders=self.borders(prev.get('f',0),updates['borders'],inherited)
+            if not borders and len(updates)==1:
+                return False
+            updates=dict(updates,borders=borders)
         row=self.row(r)
         if r not in self.cells:
             items={}
@@ -371,8 +425,7 @@ class SheetWriter:
         if first(cell,'f') is None:
             put(cell,'f',0,('tl','parameter','detailParameter'))
         font=0
-        grid=self.sheet['grids'].get(info.get('grid',''),{})
-        for ix in [self.sheet['default'],grid.get('cols',{}).get(c,0),info.get('f',0),prev.get('f',0)]:
+        for ix in [*inherited,prev.get('f',0)]:
             font=int(self.sheet['formats'][ix].get('font',font))
         self.style(cell,'f',updates,prev.get('f',0),font)
         if 'value' in updates or 'type' in updates:
@@ -398,6 +451,7 @@ class SheetWriter:
                 put(cell,'detailParameter',verify_text(updates['detail']))
             else:
                 remove(cell,'detailParameter')
+        return True
 
     def area(self, index, edit, widths):
         if index.startswith('new'):
@@ -438,6 +492,8 @@ class SheetWriter:
         name=verify_text(edit['name'])
         if not re.fullmatch(r'[^\W\d]\w*',name):
             raise ValueError('Некорректное имя области')
+        if re.fullmatch(r'R\d+(?:C\d+)?|C\d+',name,re.I):
+            raise ValueError('Имя области не должно совпадать с адресом')
         put(item,'name',name,('area',))
         anchor=next((el for el in children(self.root,'namedItem')
                      if el not in self.removed and value(el,'name').casefold()>name.casefold()),None)
@@ -476,7 +532,8 @@ class SheetWriter:
             if not kind:
                 if (r>=self.sheet['height'] or c>=grid['size']) and v in ({'value':''},{'value':'','type':'Text'}):
                     continue
-                self.cell(r,c,v)
+                if not self.cell(r,c,v):
+                    continue
             elif kind=='col' and v.keys()=={'width'}:
                 bounded(v['width'],1,6000)
                 columns=self.columns(gid)
@@ -517,6 +574,22 @@ class SheetWriter:
             raise ValueError('Имя области должно быть уникальным')
         return self.serialize()
 
+    def records(self):
+        # Merge new rows in one pass. DOM insertBefore scans all preceding siblings.
+        extra=iter(sorted(r for r,node in self.rows.items() if node.parentNode is None))
+        r=next(extra,None)
+        for node in children(self.root):
+            if r is not None and node.localName=='rowsItem':
+                index=int(value(node,'index','0'))
+                while r is not None and r<index:
+                    yield self.rows[r]
+                    r=next(extra,None)
+            yield node
+            if node is self.last_row and r is not None:
+                yield self.rows[r]
+                yield from (self.rows[i] for i in extra)
+                r=None
+
     def serialize(self):
         if not self.changed and not self.removed:
             return self.raw
@@ -529,7 +602,7 @@ class SheetWriter:
             for changed in self.changed:
                 indent_record(changed)
         pending=[]
-        for el in children(self.root):
+        for el in self.records():
             if el not in spans:
                 pending.append(el)
                 continue
