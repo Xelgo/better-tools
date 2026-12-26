@@ -549,7 +549,8 @@ class Platform:
             raise ValueError("Не удалось запустить объединение · " + str(exc)) from exc
         return initial
 
-    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False):
+    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False,
+                       on_result=None):
         def execute():
             try:
                 revision = operation(activity)
@@ -565,6 +566,9 @@ class Platform:
                 result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
                           else {"state": "error", "message": title + " · " + str(exc)})
             result["process"] = activity.finish(result["state"])
+            if on_result:
+                with self.guard:
+                    on_result(result)
             self.drain_builds(result)
 
         self.discard_review()

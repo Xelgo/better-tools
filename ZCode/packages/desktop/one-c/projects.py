@@ -4,7 +4,7 @@ import os
 import re
 import threading
 import templates
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from copy import deepcopy
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -114,6 +114,7 @@ class Workspace:
         self.guard = threading.RLock()
         self.writer = threading.Lock()
         self.extension_query = None
+        self.mcp_import = None
         self.compare_progress = None
         self.git_transfer = None
         self.git_paths = {}
@@ -815,7 +816,46 @@ class Workspace:
             if kind == "configuration":
                 owners["new:" + source["relative"]] = project["id"]
 
-    def setup(self, state, body):
+    def import_infobase(self, body, writer):
+        if body.get("action") == "status":
+            return self.infobase_import_status(body.get("operationId"))
+        if body.get("action") != "start":
+            raise ValueError("Неизвестное действие импорта ИБ")
+        name = label(body.get("projectName"))
+        version = body.get("version")
+        if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+){3}", version):
+            raise ValueError("Укажите полную версию установленной платформы 1С")
+        base = connection(dict(kind="file", name=label(body.get("applicationName", name)),
+                               folder=body.get("folder"), version=version))
+        folder = Path(base["folder"])
+        if folder.anchor.startswith(("//", "\\\\")):
+            raise ValueError("Укажите локальный каталог файловой базы")
+        folder = folder.resolve()
+        if folder.anchor.startswith(("//", "\\\\")):
+            raise ValueError("Укажите локальный каталог файловой базы")
+        checked(folder / "1Cv8.1CD")
+        base["folder"] = str(folder)
+        with self.guard:
+            root, revision = self.state["workspacePath"], self.state["revision"]
+        if Path(root).is_relative_to(folder):
+            raise ValueError("Рабочая область не должна находиться внутри каталога ИБ")
+        return self.change(dict(op="databaseImport", revision=revision, path=root, label=name, base=base,
+                                extensions=[], importConfiguration=True, bind=True), writer=writer, import_ticket={})
+
+    def infobase_import_status(self, operation_id):
+        with self.guard:
+            ticket = self.mcp_import
+            if not ticket or ticket["operationId"] != operation_id:
+                raise ValueError("Импорт ИБ не найден или устарел. Проверьте list_projects.")
+            job = ticket.get("outcome", self.platform.progress)
+            process = job.get("process", {})
+            result = dict(operationId=operation_id, state=job["state"], message=job["message"],
+                          steps=process.get("steps", []), done=process.get("done", 0), total=process.get("total", 0))
+            if job["state"] == "done":
+                result.update(ticket["imported"])
+            return result
+
+    def setup(self, state, body, *, import_ticket=None):
         projects = state["projects"]
         if body["op"] == "newProject":
             title = label(body["label"])
@@ -898,6 +938,10 @@ class Workspace:
         else:
             paths = {name: destination(parent, title) for name, title in labels.items()}
         base = self.requested_base(body["base"])
+        if import_ticket is not None:
+            address = database_address(base)
+            if any(database_address(app["base"]) == address for app in state["apps"]):
+                raise ValueError("Эта файловая ИБ уже привязана к проекту рабочей области. Проверьте list_projects.")
         self.release_connection(base)
         bind = main and body.get("bind", True)
         application = base
@@ -912,24 +956,39 @@ class Workspace:
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
-            items, generations = export_projects(folder, base, parent, paths, activity)
-            for name, item in zip(paths, items, strict=True):
-                item["label"] = labels[name]
-                if name:
-                    item["owner"] = "new:" + items[0]["relative"] if main else owner
-            index = len(projects)
-            self.import_projects(projects, dict(root=parent, items=items, version=base["version"]))
-            if bind:
-                key = projects[index]["id"]
-                app = dict(id=uuid4().hex, owner=key, updates=[key], base=application)
-                state["apps"].append(app)
-                state["defaults"][key] = app["id"]
-            return self.publish_import(state, activity, projects[index:], base, generations)
+            with export_projects(folder, base, parent, paths, activity) as (items, generations):
+                for name, item in zip(paths, items, strict=True):
+                    item["label"] = labels[name]
+                    if name:
+                        item["owner"] = "new:" + items[0]["relative"] if main else owner
+                index = len(projects)
+                self.import_projects(projects, dict(root=parent, items=items, version=base["version"]))
+                if bind:
+                    key = projects[index]["id"]
+                    app = dict(id=uuid4().hex, owner=key, updates=[key], base=application)
+                    state["apps"].append(app)
+                    state["defaults"][key] = app["id"]
+                    if import_ticket is not None:
+                        path = paths[""] / "Configuration.xml"
+                        import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
+                                                         configurationPath=path.relative_to(parent).as_posix())
+                return self.publish_import(state, activity, projects[index:], base, generations)
+
+        def on_result(result):
+            if result["state"] == "cancelled":
+                result = dict(result, message="Импорт ИБ остановлен. Проект и приложение не зарегистрированы.")
+            import_ticket["outcome"] = result
 
         count = len(paths)
         total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
-        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database, import_new=create)
+        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database, import_new=create,
+                                     on_result=on_result if import_ticket is not None else None)
+        if import_ticket is not None:
+            operation_id = self.platform.chain_id
+            import_ticket["operationId"] = operation_id
+            self.mcp_import = import_ticket
+            return self.infobase_import_status(operation_id)
         return self.progress(self.platform)
 
     def publish_import(self, state, activity, imported, base, generations):
@@ -946,9 +1005,22 @@ class Workspace:
             if self.platform.closed or state["revision"] != self.state["revision"]:
                 raise ValueError("Рабочая область изменилась. Повторите импорт.")
             activity.control.commit()
-            for name, index in snapshot.indexes.items():
-                snapshot.record(name, index, snapshot.inputs[name])
-            self.save(state)
+            new_snapshots = []
+            try:
+                for name, index in snapshot.indexes.items():
+                    file = snapshot.state_file(name)
+                    if not file.exists():
+                        new_snapshots.append(file)
+                    snapshot.record(name, index, snapshot.inputs[name])
+                self.save(state)
+            except Exception as exc:
+                # Если реестр уже сохранён, сбой обновления наблюдателей не отменяет публикацию исходников.
+                if self.state is not state:
+                    for file in new_snapshots:
+                        with suppress(OSError):
+                            file.unlink(missing_ok=True)
+                    raise
+                self.events.add("warning", "Проекты", "Проект импортирован. Не удалось обновить наблюдателей.", str(exc))
             return state["revision"]
 
     def export_attachment(self, state, app, body):
@@ -1087,8 +1159,10 @@ class Workspace:
                     self.extension_query = None
 
     @workspace_method
-    def change(self, b, *, writer=None):
+    def change(self, b, *, writer=None, import_ticket=None):
         op = b.get("op")
+        if op == "mcpImportInfobase":
+            return self.import_infobase(b, writer)
         if op in ("listExtensions", "cancelExtensionList"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
@@ -1104,7 +1178,11 @@ class Workspace:
             if op == "bind" and b.get("id"):
                 with self.guard:
                     previous = self.require(self.state["apps"], b["id"])["base"].get("folder")
-            if not (previous and Path(previous) == folder) and not file_base_exists(folder):
+            if not (previous and Path(previous) == folder) and not file_base_exists(
+                folder, existing_only=import_ticket is not None
+            ):
+                if import_ticket is not None:
+                    raise ValueError("Файл 1Cv8.1CD не найден в каталоге базы")
                 return dict(missingBase=True)
         with writer or nullcontext(), self.guard:
             if b.get("op") == "databaseUpdate":
@@ -1196,7 +1274,7 @@ class Workspace:
             if op in ("project", "databaseImport") and "hashThreads" in b:
                 raise ValueError("Число потоков SHA-256 задаётся в настройках рабочей области (F2)")
             if op == "databaseImport":
-                return self.setup(s, b)
+                return self.setup(s, b, import_ticket=import_ticket)
             if op == "newProject":
                 self.setup(s, b)
             elif op in ("newExternalMember", "importExternalMember"):
