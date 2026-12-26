@@ -282,9 +282,11 @@ tool(
 );
 tool(
   "get_metadata_catalog",
-  "Виды и допустимый состав. children — встроенные, descriptors — отдельные XML.",
+  "Допустимые виды объектов и их состав для конфигурации или расширения из list_projects. kinds — виды верхнего уровня, children — встроенные элементы, descriptors — отдельные XML. При создании дополнительно проверяются ограничения записи.",
   {},
-  () => api("metadata"),
+  // 与 IDE 一样读取所选项目的 XML 格式和目录，避免扩展使用主配置的目录。
+  (_args, project) => project.api("metadata"),
+  metadataProject,
 );
 tool("get_configuration_properties", "Свойства основной конфигурации.", {}, async () => {
   const doc = await api("document");
