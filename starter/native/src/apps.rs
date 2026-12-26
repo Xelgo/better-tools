@@ -2,7 +2,7 @@
 use crate::{
     app::parse,
     catalog::key,
-    download::{aside, check, last_stage, progress, receive},
+    download::{aside, check, last_stage, progress, receive, Cancelled},
     github, package, proxy,
 };
 use anyhow::{anyhow, ensure, Context, Error, Result};
@@ -279,11 +279,19 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
     Ok(found)
 }
 
-pub fn catalog(source: &Source) -> Result<Value> {
-    Ok(packages(source)?
-        .into_iter()
-        .map(|(item, _)| item)
-        .collect())
+pub fn catalog(source: Source, report: &dyn Fn(Value)) -> Result<Value> {
+    let items = if matches!(source, Source::GitHub(_)) {
+        report(progress("Соединяемся с GitHub…", 0, 0));
+        match aside(move || packages(&source)) {
+            Err(e) if e.is::<Cancelled>() => {
+                return Err(Cancelled("Проверка обновлений отменена.").into())
+            }
+            result => result??,
+        }
+    } else {
+        packages(&source)?
+    };
+    Ok(items.into_iter().map(|(item, _)| item).collect())
 }
 
 struct Hashing<'a>(&'a File, Sha256);

@@ -17,17 +17,17 @@ use std::{
 pub static CANCELLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug)]
-pub struct Cancelled;
+pub struct Cancelled(pub &'static str);
 impl fmt::Display for Cancelled {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Установка отменена.")
+        f.write_str(self.0)
     }
 }
 impl std::error::Error for Cancelled {}
 
 pub fn check() -> Result<()> {
     if CANCELLED.load(SeqCst) {
-        return Err(Cancelled.into());
+        return Err(Cancelled("Установка отменена.").into());
     }
     Ok(())
 }

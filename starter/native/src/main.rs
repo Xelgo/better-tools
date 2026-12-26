@@ -225,7 +225,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     match args[..] {
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
-        ["catalog", folder] => apps::catalog(&apps::Source::new(&home, folder, session)?),
+        ["catalog", folder] => apps::catalog(apps::Source::new(&home, folder, session)?, &report),
         ["install", folder, kind, version, digest] => {
             let source = apps::Source::new(&home, folder, session)?;
             apps::install(&home, &source, &[kind, version, digest], &report)
