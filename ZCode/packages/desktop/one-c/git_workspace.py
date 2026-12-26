@@ -19,7 +19,7 @@ from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
 from platform_paths import executable
 from source_git import repository_address
-from sources import encode_text
+from sources import EXTERNAL_FOLDER, encode_text, external_bin
 from storage import is_service_path, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
@@ -165,7 +165,7 @@ def tree_status(root, projects):
         elif row.startswith("# branch.oid "):
             oid = row.removeprefix("# branch.oid ")[:7]
     files = [name for _, name in status_rows(root, output)
-             if not name.endswith("/") and not is_service_path(Path(name))]
+             if not name.endswith("/") and not is_service_path(Path(name)) and not external_bin(root / name)]
     result = {}
     for key, (prefix, external) in scopes.items():
         nested = tuple(other for other, obj in scopes.values() if not obj and other != prefix and other.startswith(prefix))
@@ -191,6 +191,8 @@ def navigator(workspace, body):
             return {}
         groups = {}
         for project in workspace.state["projects"]:
+            if project["kind"] == EXTERNAL_FOLDER:
+                continue
             paths = workspace.git_paths.get(project_folder(project))
             if paths and paths[0] and str(paths[0]) in body["roots"]:
                 groups.setdefault(paths, []).append(project)
@@ -210,6 +212,8 @@ def file_path(root, name, *, literal=False):
                    for part in name.split("/"))):
         raise ValueError("Выберите файл внутри проекта")
     target = root / name
+    if external_bin(target):
+        raise ValueError("Файлы сборки в bin исключены из операций Git.")
     if target.resolve() != target or target.is_dir() or is_service_path(target):
         raise ValueError("Укажите файл без символических ссылок")
     return name
@@ -369,6 +373,8 @@ def execute(workspace, body, *, gone=None):
     if body.get("revision", state["revision"]) != state["revision"]:
         raise ValueError("Состав проектов изменился. Обновите рабочую область.")
     project = workspace.require(state["projects"], body["project"])
+    if project["kind"] == EXTERNAL_FOLDER:
+        raise ValueError("Выберите обработку или отчёт внутри папки")
     root = project_folder(project)
     if root.resolve(strict=True) != root:
         raise ValueError("Изменился путь проекта.")
@@ -390,7 +396,8 @@ def _execute(workspace, body, project, root, gone):
     scope = [external.name, external.stem] if external else ["."]
 
     def in_project(name):
-        return not external or name == external.name or name.startswith(external.stem + "/")
+        return ((not external or name == external.name or name.startswith(external.stem + "/"))
+                and not external_bin(root / name))
 
     def scoped_file(name, *, literal=False):
         if not in_project(file_path(root, name, literal=literal)):
@@ -431,7 +438,8 @@ def _execute(workspace, body, project, root, gone):
         return push_info(git)
     if op == "files":
         names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT)
-        return dict(files=[name for name in names.split("\0") if name and not is_service_path(Path(name))])
+        return dict(files=[name for name in names.split("\0") if name and in_project(name)
+                           and not is_service_path(Path(name))])
     if op == "capabilities":
         branches = git("branch", "--format=%(HEAD)%(refname:short)").splitlines()
         return dict(remote=bool(git("remote")), stash=bool(git("stash", "list", "-1")),
@@ -516,7 +524,8 @@ def _execute(workspace, body, project, root, gone):
             changes = result["unstagedChanges"]
             seen = {row["workspaceRelativePath"] for row in changes}
             for name in git("ls-files", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0"):
-                if name and name not in seen and not name.endswith("/") and not is_service_path(Path(name)):
+                if (name and name not in seen and not name.endswith("/") and in_project(name)
+                        and not is_service_path(Path(name))):
                     changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
                                         added=0, removed=0))
             changes.sort(key=lambda row: row["workspaceRelativePath"])

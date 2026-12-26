@@ -1249,14 +1249,29 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 ## Navigator project assistant
 
-Offer direct creation of a configuration, extension, external data processor or report, a general project picker, import from an infobase, external file import, Git and folder discovery in the empty Navigator. Preserve access in a populated workspace. Git starts with a choice of local repository or URI. Back, cancellation, multiple selection and validation must work before committing changes.
+Offer direct creation of a configuration, extension or shared external objects folder, a general project picker, import from an infobase, external file import, Git and folder discovery in the empty Navigator. Preserve access in a populated workspace. Git starts with a choice of local repository or URI. Back, cancellation, multiple selection and validation must work before committing changes.
 
     Wizard draft → explicit finish → reader validates revision, names, version and optional owner
         → platform generates or exports sources into fresh directories → validate → workspace registers once
 
 Use the selected installed platform and a temporary database for new Designer configurations and extensions. Use independent object IDs for external XML. Set the name, synonym, comment and optional extension prefix in new sources. Keep the project label, version and optional base project in the workspace. Never overwrite existing sources. Offer a default location under the workspace or a user-selected parent.
 
-For database import allow selecting a launcher entry, version and optional extensions. Export only. For external import support folder recursion, XML, EPF and ERF and a base project. Never start a database update or build as a side effect. Verify creation of all four types, collisions, a disposable database export with extension, file selection, cancellation and profile persistence.
+For database import allow selecting a launcher entry, version and optional extensions. Export only. For external import support folder recursion, XML, EPF and ERF and a base project. Never start a database update or build as a side effect. Verify project creation, collisions, a disposable database export with extension, file selection, cancellation and profile persistence.
+
+### Общая папка внешних обработок и отчётов (#299)
+
+Команда «Создать внешние обработки/отчёты» доступна в пустом и заполненном навигаторе. Для папки выбирают имя, родительский каталог, установленную версию и необязательную базовую конфигурацию. Пустая папка открывается и сохраняется как один корень. Маркер `.BetterTools/external-folder.json` описывает формат и стартовые настройки для прямого открытия и обнаружения. Реестр рабочей области владеет регистрацией, привязкой и стабильными адресами дочерних объектов.
+
+Из корня можно создать обработку или отчёт, подключить XML из каталога объекта и импортировать EPF/ERF через существующий механизм выгрузки. У каждого объекта свой каталог `<папка>/<имя>/` с `<имя>.xml` и деревом исходников Конфигуратора, например `<папка>/<имя>/<имя>/Ext/ObjectModule.bsl`. Дочерний объект использует свой адрес для свойств, форм, макетов, модулей, поиска и записи, включая совпадающие внутренние пути. Соседние источники и оригиналы импорта сохраняются. Подключение проверяет XML, совпадения имён без учёта регистра, границы папки и ссылки. Имя `bin` зарезервировано. Эту папку `bin` исключить из обнаружения, повторного импорта, индексации и операций Git IDE с исходниками. Новая папка получает собственное правило Git `/bin/`.
+
+После изменяющего сохранения очередь принимает только затронутый XML. Для привязанной конфигурации используется приложение по умолчанию с его платформой. Если приложение недоступно или не настроено, показать причину. Независимый объект собирается указанным Конфигуратором без ИБ. В ошибке сборки без ИБ указать, где настроить конфигурацию для доступа к её типам. Открытие, импорт, отмена, просмотр, конфликт и повторное сохранение без изменений не ставят сборку в очередь.
+
+    сохранение → реестр разрешает адрес и платформу → очередь по XML → DESIGNER в хранилище Workspace
+                → проверка результата и актуальности → публикация <папка>/bin/<имя>.epf или .erf → прогресс
+
+Создать `bin` при первой успешной публикации. В `bin` попадают только итоговые файлы, промежуточные данные и журнал принадлежат Workspace. Атомарная публикация учитывает разные тома. Очередь объединяет ожидающие сохранения и сохраняет предыдущий успешный результат при ошибке. Заменять можно только собственный неизменённый результат IDE, определяемый по записи и контрольной сумме в хранилище известной рабочей области. Новая запись о публикации принадлежит активной области. Объект не запускается и ИБ не обновляется. Для отдельно подключённых объектов сохраняются прежние правила привязки, адреса и путь сборки.
+
+Проверить обе команды объекта в одном корне, открытие напрямую и из другой рабочей области, перезапуск, подключение XML и импорт, изоляцию правок, сборку обоих типов и обратную выгрузку, серию сохранений, конфликт и ошибку, занятое имя, чужой файл, ссылки и отсутствующую платформу или базу.
 
 Database import creates new projects only. One editable picker searches the launcher and workspace by name or address. Changing the connection invalidates old extension responses. Collapse connection settings by default. Place the optional main configuration (initially selected) and its project name above the extension table with «Имя расширения» and «Имя проекта» headings. Validate only selected rows, require at least one, and reject empty or duplicate project labels across the selection and workspace before starting any export. Display errors beside their fields. Automatically bind the source database to the new configuration and link all jointly imported extensions to it. No separate binding checkbox is shown. For an extensions-only import, use separate project folders under the selected parent. With no configuration, keep extensions independent. With one, link them silently. With several, require one explicit configuration choice for the batch before starting the export. Show project names and paths. Cancellation returns to the intact draft. Workspace verifies the owner at the admitted revision. Keep existing application connections unchanged.
 

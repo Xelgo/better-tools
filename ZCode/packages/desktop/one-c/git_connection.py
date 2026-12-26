@@ -239,6 +239,8 @@ class Transfer:
 
 
 def connect(workspace, project, body, run):
+    if project.get("externalFolder") or project["kind"] == "externalFolder":
+        raise ValueError("Подключите к Git каталог, содержащий общую папку внешних объектов")
     if body.get("revision") != workspace.state["revision"]:
         raise ValueError("Обновите состав проектов.")
     source = validate_source(workspace, project, body)

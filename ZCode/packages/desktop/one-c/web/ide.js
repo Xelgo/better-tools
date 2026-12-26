@@ -27,6 +27,10 @@ function pathOf(n) {
   for (; n; n = n.parent) chain.unshift(n);
   return chain;
 }
+function navigatorPath(n) {
+  const path = pathOf(n);
+  return path[0]?.collection ? [path[0].collection, ...path] : path;
+}
 
 let subsystemPaths = null;
 function available(n) {
@@ -55,7 +59,8 @@ function paint(loadingBranches = false) {
   function append(n, depth, match) {
     if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
-    if (changed && !gitTree.marked(n)) return;
+    if (changed && !gitTree.marked(n) &&
+        !(n.project?.kind === "externalFolder" && n.children.some(gitTree.marked))) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
     if (filtering && !n.children?.length) return;
@@ -83,7 +88,7 @@ function paint(loadingBranches = false) {
     }
     if (changed) row.leaf = empty && (row.open || !gitTree.needsBranch(n));
   }
-  projects.nodes.filter(available).forEach((n) => append(n, 0, false));
+  projects.roots.filter(available).forEach((n) => append(n, 0, false));
   const index = anchor ? rows.findIndex(r => r.n === anchor) : -1;
   let top;
   if (index >= 0) {
@@ -300,7 +305,7 @@ async function showInTree(n, open = false) {
   const target = treeSelection(n);
   const clear = gitTree.filtering() && !gitTree.marked(target);
   if (clear) $("changedOnly").click();
-  else for (const parent of pathOf(target)) gitTree.folded.delete(parent);
+  else for (const parent of navigatorPath(target)) gitTree.folded.delete(parent);
   locate(n);
   if (open) await choose(n);
   if (clear && (!open || !$("status").classList.contains("error"))) status('Снят отбор "Только изменённые"');
@@ -313,7 +318,7 @@ function locate(n) {
   selected = n;
   $("navigator").hidden = false;
   panelDock.refresh?.("navigator");
-  pathOf(treeSelection())
+  navigatorPath(treeSelection())
     .slice(0, -1)
     .forEach((p) => (p.open = true));
   treeSearch.update();
@@ -615,7 +620,7 @@ async function activate(t, jump = false, restoring = false) {
   if (jump) locate(selected);
   drawTabs();
   $("tools").style.visibility = "visible";
-  $("crumbs").innerHTML = pathOf(n)
+  $("crumbs").innerHTML = navigatorPath(n)
     .map((x) => "<span>" + esc(x.label) + "</span>")
     .join(icon("chevron-right"));
   for (const id of visualFiles) $(id).hidden = mode !== id;

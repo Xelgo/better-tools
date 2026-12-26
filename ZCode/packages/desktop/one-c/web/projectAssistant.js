@@ -3,12 +3,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   const templates = {
     configuration: ["Новую конфигурацию", "Новая конфигурация", "Конфигурация"],
     extension: ["Новое расширение конфигурации", "Новое расширение", "Расширение"],
-    processor: [
-      "Новую внешнюю обработку",
-      "Новая внешняя обработка",
-      "ВнешняяОбработка",
-    ],
-    report: ["Новый внешний отчёт", "Новый внешний отчёт", "ВнешнийОтчет"],
+    externalFolder: ["Внешние обработки/отчёты", "Внешние обработки и отчёты", "Внешние"],
   };
   const actions = [
     ["Получить из Git", "git-branch", git],
@@ -116,17 +111,16 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   function create(kind) {
     const [, title, name] = templates[kind];
     const extension = kind === "extension";
+    const external = kind === "externalFolder";
     const synonym = (s) => s.replace(/([а-яёa-z])([А-ЯЁA-Z])/g, "$1 $2");
     const type = extension ? "Пустое расширение" : "Пустая конфигурация";
     modal(
       title,
       '<div class="wsWizard">' +
-        (kind === "configuration" || extension ? note(type) : "") +
-        field("Имя", "Name", name) +
-        field("Синоним", "Synonym", synonym(name)) +
-        field("Комментарий", "Comment") +
+        (external ? "" : note(type) + field("Имя", "Name", name) +
+          field("Синоним", "Synonym", synonym(name)) + field("Комментарий", "Comment")) +
         (extension ? field("Префикс", "Prefix", "Расш1_") : "") +
-        "<hr>" +
+        (external ? "" : "<hr>") +
         field("Имя проекта", "Label", name) +
         check("DefaultPath", "Расположение по умолчанию") +
         pathField() +
@@ -142,9 +136,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           change({
             op: "newProject",
             kind,
-            name: val("Name"),
-            synonym: val("Synonym"),
-            comment: val("Comment"),
+            ...(external ? {} : { name: val("Name"), synonym: val("Synonym"), comment: val("Comment") }),
             prefix: extension ? val("Prefix") : "",
             label: val("Label"),
             path: val("Path"),
@@ -154,9 +146,12 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         ),
       open,
     );
-    syncName($("wsName"), $("wsSynonym"), synonym);
-    syncName($("wsName"), $("wsLabel"));
-    for (const key of ["wsName", "wsLabel", "wsPath"]) $(key).oninput = pathPreview;
+    if (!external) {
+      syncName($("wsName"), $("wsSynonym"), synonym);
+      syncName($("wsName"), $("wsLabel"));
+      $("wsName").addEventListener("input", pathPreview);
+    }
+    for (const key of ["wsLabel", "wsPath"]) $(key).oninput = pathPreview;
     $("wsDefaultPath").onchange = () => {
       const checked = $("wsDefaultPath").checked;
       if (checked) $("wsPath").value = state().workspacePath;
@@ -164,7 +159,22 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       pathPreview();
     };
     $("wsDefaultPath").onchange();
-    $("wsName").select();
+    $(external ? "wsLabel" : "wsName").select();
+  }
+
+  function externalMember(project, importing = false) {
+    modal(
+      importing ? "Подключить обработку или отчёт" : "Создать обработку или отчёт",
+      importing
+        ? field("Файл", "Path", "", "processor", "Файл .xml, .epf или .erf")
+        : select("Вид", "Kind", [["processor", "Внешняя обработка"], ["report", "Внешний отчёт"]], "processor") +
+          field("Имя", "Name"),
+      importing ? "Подключить" : "Создать",
+      () => progress(importing ? "Подключение…" : "Создание…", () => change(importing
+        ? { op: "importExternalMember", id: project.id, path: val("Path") }
+        : { op: "newExternalMember", id: project.id, kind: val("Kind"), name: val("Name") })),
+    );
+    $(importing ? "wsPath" : "wsName").focus();
   }
 
   function git() {
@@ -330,9 +340,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           ? "Конфигурация"
           : item.kind === "extension"
             ? "Расширение"
-            : item.type === "ExternalReport"
-              ? "Внешний отчёт"
-              : "Внешняя обработка";
+            : item.kind === "externalFolder"
+              ? "Папка внешних объектов"
+              : item.type === "ExternalReport" ? "Внешний отчёт" : "Внешняя обработка";
       row.innerHTML =
         '<label><input type="checkbox" ' +
         (item.registered ? "disabled" : "checked") +
@@ -722,6 +732,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   }
   function detach(n) {
     const id = n.workspaceId;
+    const inProject = (key) => key === id || state().projects.some(p => p.id === key && p.externalFolder === id);
+    const scoped = n.project.kind === "externalFolder" || n.project.externalFolder;
     const linked = state().projects.filter((p) => p.owner === id);
     const revision = state().revision;
     modal(
@@ -734,14 +746,14 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (linked.length
           ? note("Останутся без базовой конфигурации — " + linked.map((p) => p.label).join(", "))
           : "") +
-        (tabs.some((t) => t.n.workspaceId === id) ? note("Вкладки проекта будут закрыты.") : "") +
-        '<label class="wsCheck"><input id="wsDeleteSources" type="checkbox" role="switch">Удалить исходники с диска навсегда</label>' +
+        (tabs.some((t) => inProject(t.n.workspaceId)) ? note("Вкладки проекта будут закрыты.") : "") +
+        (scoped ? "" : '<label class="wsCheck"><input id="wsDeleteSources" type="checkbox" role="switch">Удалить исходники с диска навсегда</label>') +
         '<p id="wsSourceHint" aria-live="polite">Файлы останутся на месте.</p></div>',
       "Удалить из рабочей области",
       async () => {
-        if (tabs.some((t) => t.n.workspaceId === id && (t.dirty || t.saving || t.loading)))
+        if (tabs.some((t) => inProject(t.n.workspaceId) && (t.dirty || t.saving || t.loading)))
           throw Error("Сначала сохраните изменения или закройте документы проекта.");
-        const deleteSources = $("wsDeleteSources").checked;
+        const deleteSources = !!$("wsDeleteSources")?.checked;
         const failure = await change({ op: "detach", id, revision, deleteSources });
         if (failure) {
           status("Удаление исходников не завершено", true);
@@ -754,7 +766,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       },
     );
     const toggle = $("wsDeleteSources");
-    toggle.onchange = () => {
+    if (toggle) toggle.onchange = () => {
       $("wsError").textContent = "";
       $("wsApply").textContent = toggle.checked ? "Удалить навсегда" : "Удалить из рабочей области";
       $("wsSourceHint").textContent = toggle.checked
@@ -764,7 +776,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     $("wsCancel").focus();
   }
   return {
-    buttons, detach,
+    buttons, detach, externalMember,
     exportXml: (app) => database({ exportApp: app }),
     importProject: (app) => database({ importApp: app }),
     menuItems: commands.map((command) => command?.action),

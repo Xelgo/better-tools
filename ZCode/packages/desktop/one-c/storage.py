@@ -145,6 +145,21 @@ def workspace_runtime():
     return getattr(_workspace.get(), "runtime", None)
 
 
+def external_build_records(source):
+    """The caller writes to the active area and may verify results from other known areas."""
+    active = workspace_runtime()
+    if active is None:
+        raise ValueError("Откройте рабочую область для сборки внешних объектов")
+    key = "external-builds/" + root_key(source) + ".json"
+    yield checked(active / key)
+    for root in known_runtimes():
+        if root != active:
+            try:
+                yield checked(root / key)
+            except (OSError, ValueError):
+                continue
+
+
 def workspace_service_dirs():
     workspace = _workspace.get()
     if workspace is None:

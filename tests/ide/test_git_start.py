@@ -280,6 +280,36 @@ class GitStart(Repository):
         self.assertEqual(self.compare_files(head)[0]["status"], "M")
         self.assertFalse(self.marker.exists())
 
+    def test_external_builds_stay_out_of_git_with_lfs_enabled(self):
+        self.pointer()
+        head = git(self.repo, "rev-parse", "HEAD")
+        project = self.root / "Внешние"
+        marker = project / ".BetterTools/external-folder.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text('{"format": 1, "version": "8.3.27"}', encoding="utf8")
+        bin_folder = project / "bin"
+        bin_folder.mkdir()
+        for name in ("Загрузка.epf", "Сводка.erf"):
+            (bin_folder / name).write_bytes(b"artifact")
+        staged = "Внешние/bin/Загрузка.epf"
+        git(self.root, "add", "--", staged)
+        self.workspace.busy = lambda: False
+        self.workspace.runtime = self.folder / "area" / ".metadata" / "BetterTools"
+
+        def execute(op, **body):
+            return git_workspace.execute(self.workspace, dict(project="main", op=op, **body))
+
+        self.assertEqual(self.tree(), 0)
+        self.assertEqual(self.compare_files(head), [])
+        self.assertFalse(any(name.startswith("Внешние/bin/") for name in execute("files")["files"]))
+        with self.assertRaisesRegex(ValueError, "bin"):
+            execute("diff", path=staged)
+        with self.assertRaisesRegex(ValueError, "содержит файлы вне проекта"):
+            execute("commit", message="Случайный файл сборки", confirm=True)
+        self.file.write_bytes(b"modified")
+        self.assertEqual(self.tree(), 1)
+        self.assertFalse(self.marker.exists())
+
     def test_writes_use_configured_filters(self):
         git(self.repo, "config", "filter.One.Two=3.clean", self.command)
         git_workspace.run(self.root, ["add", "--", self.file.name])

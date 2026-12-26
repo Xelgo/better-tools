@@ -1,12 +1,13 @@
 """Create new Designer projects or export an infobase without modifying it."""
 
 from concurrent.futures import Future
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import threading
-from storage import checked, is_service_path, temporary_directory, move_verified, publish_base
+from storage import checked, is_service_path, temporary_directory, move_verified, publish_base, write_json
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -18,7 +19,7 @@ from platform_paths import build_number, program
 import client_auth
 import reader_processes
 from platform_execution import current_execution
-from sources import directory, identify
+from sources import EXTERNAL_FOLDER_MARKER, directory, external_bin, external_member_name, external_tree, identify
 import standalone
 
 
@@ -264,7 +265,75 @@ def external_xml(kind, name):
 </MetaDataObject>"""
 
 
-def new_project(platform, body, target, *, compatibility=None):
+def publish_project_tree(staging, target):
+    """Publish a new source directory without claiming files created by another writer."""
+    published = []
+    try:
+        for source in external_tree(staging, include_settings=True):
+            path = checked(target / source.relative_to(staging))
+            if source.is_dir():
+                path.mkdir()
+                published.append((path, True))
+            else:
+                with path.open("xb") as output:
+                    published.append((path, False))
+                    with source.open("rb") as stream:
+                        shutil.copyfileobj(stream, output)
+    except BaseException:
+        for path, folder in reversed(published):
+            with suppress(OSError, ValueError):
+                if folder:
+                    checked(path).rmdir()
+                else:
+                    checked(path).unlink()
+        raise
+
+
+def create_external_folder(target, version):
+    if external_bin(target) or any((p / EXTERNAL_FOLDER_MARKER).is_file() for p in target.parents):
+        raise ValueError("Выберите расположение вне другой папки внешних объектов")
+    with temporary_directory(prefix="bt-external-folder-") as tmp:
+        staging = Path(tmp)
+        write_json(staging / EXTERNAL_FOLDER_MARKER, dict(format=1, version=version))
+        (staging / ".gitignore").write_text("/bin/\n", encoding="ascii")
+        publish_project_tree(staging, target)
+
+
+def external_destination(root, name):
+    target = root / external_member_name(name)
+    if any(p.name.casefold() == name.casefold() for p in root.iterdir()):
+        raise ValueError(f"Папка или файл «{name}» уже существует")
+    return checked(target)
+
+
+def import_external_member(platform, root, source, version):
+    if (not source.is_absolute() or source.resolve() != source or source.is_symlink()
+            or not source.is_file() or is_service_path(source) or external_bin(source)):
+        raise ValueError("Выберите исходный файл .xml, .epf или .erf вне служебных каталогов и bin")
+    with temporary_directory(prefix="bt-external-source-") as tmp:
+        staging = Path(tmp) / "src"
+        file = source
+        if source.suffix.lower() in (".epf", ".erf"):
+            file = platform.import_processor(source, Path(tmp) / "import", version)
+        item = identify(file.parent, file)
+        name = external_member_name(item["name"])
+        target = external_destination(root, name)
+        staging.mkdir()
+        shutil.copyfile(file, staging / (name + ".xml"))
+        subtree = file.with_suffix("")
+        if subtree.exists() and not subtree.is_dir():
+            raise ValueError(f"Ожидается каталог исходников · {subtree.name}")
+        for entry in external_tree(subtree):
+            output = staging / name / entry.relative_to(subtree)
+            if entry.is_dir():
+                output.mkdir()
+            else:
+                shutil.copyfile(entry, output)
+        publish_project_tree(staging, target)
+    return target / (name + ".xml")
+
+
+def new_project(platform, body, target, *, compatibility=None, external_member=False):
     kind, name = body["kind"], validate_name(body["name"])
     folder = platform.version_folder(body["version"])
     if kind not in ("configuration", "extension", *EXTERNAL):
@@ -313,7 +382,10 @@ def new_project(platform, body, target, *, compatibility=None):
         source = identify(output, file if kind in EXTERNAL else output)
         if source["name"] != name or source["kind"] != ("external" if kind in EXTERNAL else kind):
             raise ValueError("Проверьте вид и имя созданного проекта")
-        move_verified(output, target)
+        if external_member:
+            publish_project_tree(output, target)
+        else:
+            move_verified(output, target)
         return source
 
 

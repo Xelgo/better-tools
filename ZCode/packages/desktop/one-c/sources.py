@@ -1,16 +1,87 @@
 """Designer source identification shared by attachment and recursive discovery."""
 
 import codecs
+import json
 import os
 from pathlib import Path
 import re
 import stat
 from xml.etree import ElementTree as ET
 
-from metadata import EXTERNAL_FORMATS, LABELS, external_object, plural, xml
+from metadata import EXTERNAL_FORMATS, LABELS, existing_name, external_object, plural, xml
 from source_git import clone
 from reader_core import core
-from storage import is_service_path
+from storage import checked, is_service_path
+
+
+EXTERNAL_FOLDER = "externalFolder"
+EXTERNAL_FOLDER_MARKER = Path(".BetterTools/external-folder.json")
+
+
+def external_folder(root):
+    marker = checked(root / EXTERNAL_FOLDER_MARKER)
+    settings = json.loads(marker.read_text("utf-8"))
+    if (not isinstance(settings, dict) or settings.get("format") != 1
+            or not isinstance(settings.get("version"), str) or not settings["version"]):
+        raise ValueError("Не удалось прочитать настройки папки внешних объектов")
+    return settings
+
+
+def external_bin(path):
+    return any(p.name.casefold() == "bin" and (p.parent / EXTERNAL_FOLDER_MARKER).is_file()
+               for p in (path, *path.parents))
+
+
+def external_member_name(name):
+    existing_name(name)
+    if name.casefold() in ("bin", "configuration"):
+        raise ValueError(f"Имя «{name}» зарезервировано в папке внешних объектов")
+    return name
+
+
+def external_member(root, path):
+    if path.parent.parent != root or path.stem != path.parent.name or path.suffix.lower() != ".xml":
+        raise ValueError("Выберите XML в каталоге объекта: <папка>/<имя>/<имя>.xml")
+    external_member_name(path.stem)
+    return checked(path)
+
+
+def external_members(root):
+    for folder in sorted(root.iterdir(), key=lambda p: (p.name.casefold(), p.name)):
+        try:
+            external_member_name(folder.name)
+            if not checked(folder).is_dir():
+                continue
+            candidates = list(folder.iterdir())
+        except (OSError, ValueError, ET.ParseError):
+            continue
+        for path in candidates:
+            if path.stem != folder.name or path.suffix.lower() != ".xml":
+                continue
+            try:
+                item = identify(root, external_member(root, path))
+            except (OSError, ValueError, ET.ParseError):
+                continue
+            yield path, item
+
+
+def external_tree(path, *, include_settings=False):
+    """Inspect the exact subtree Designer will read, including nested attachments."""
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError(f"Ссылка в исходниках внешнего объекта · {path.name}")
+    if path.is_file():
+        yield path
+    elif path.is_dir():
+        yield path
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if not include_settings and (entry.name.lower() == ".git" or is_service_path(Path(path.name, entry.name))):
+                    continue
+                if linked(entry):
+                    raise ValueError(f"Ссылка в исходниках внешнего объекта · {entry.name}")
+                yield from external_tree(Path(entry.path), include_settings=include_settings)
+    elif path.exists():
+        raise ValueError(f"Недопустимый файл в исходниках внешнего объекта · {path.name}")
 
 
 def encode_text(raw, text, *, empty_eol="\n", keep_lines=False):
@@ -66,7 +137,7 @@ def external_descriptor(file):
 
 def external_source(path):
     file = Path(path)
-    if is_service_path(file.resolve()):
+    if is_service_path(file.resolve()) or external_bin(file) or external_bin(file.resolve()):
         raise ValueError("Выберите объект вне служебных каталогов IDE")
     if not file.is_absolute():
         raise ValueError("Укажите полный путь к внешней обработке или отчёту")
@@ -88,6 +159,10 @@ def external_source(path):
 
 def identify(root, path):
     if path.is_dir():
+        if (path / EXTERNAL_FOLDER_MARKER).is_file():
+            external_folder(path)
+            return dict(relative=path.relative_to(root).as_posix(), kind=EXTERNAL_FOLDER,
+                        type="Folder", name=path.name, uuid="")
         obj, extension = configuration_descriptor(path)
         kind = "extension" if extension else "configuration"
     elif path.suffix.lower() in EXTERNAL_FORMATS.values() and path.is_file():
@@ -105,7 +180,8 @@ def selected_source(root, item):
     relative = Path(item["relative"])
     path = root / relative
     if (relative.anchor or ".." in relative.parts or any(p.lower() == ".git" for p in relative.parts)
-            or is_service_path(relative) or path.resolve() != path or not path.is_relative_to(root)):
+            or is_service_path(relative) or path.resolve() != path or not path.is_relative_to(root)
+            or external_bin(path)):
         raise ValueError("Недопустимый путь к исходникам")
     try:
         current = identify(root, path)
@@ -186,6 +262,8 @@ def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
 
 def discover(body, registered):
     root = directory(body["path"])
+    if external_bin(root):
+        raise ValueError("Каталог bin содержит готовые файлы сборки")
     if body["mode"] == "git":
         root = clone(root, body["repository"], body["folder"])
     elif body["mode"] not in ("folder", "external"):
@@ -203,6 +281,10 @@ def discover(body, registered):
 
     while stack:
         folder, metadata = stack.pop()
+        if (folder / EXTERNAL_FOLDER_MARKER).is_file():
+            if not external_only:
+                candidate(folder)
+            continue
         folders, files = [], []
         configuration = False
         try:
