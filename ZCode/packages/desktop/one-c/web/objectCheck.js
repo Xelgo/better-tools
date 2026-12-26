@@ -20,10 +20,12 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     const match = /^(.+\/Forms\/[^/]+)\/Ext\//.exec(path);
     return match ? match[1] + ".xml" : path;
   }
-  function item(row) {
+  function item(row, owner) {
     const severity = {error: 1, warning: 2, stale: 3}[row.severity];
     const kind = ["", "Ошибка", "Предупреждение", "Изменено"][severity];
-    const message = kind + " · " + row.message + (row.element ? " · " + row.element : "");
+    const prefix = owner && owner.kind + "." + owner.label;
+    const place = row.element?.startsWith(prefix) ? row.element.slice(prefix.length).replace(/^[.:] ?/, "") : row.element;
+    const message = [kind, place, row.message].filter(Boolean).join(" · ");
     return {...row, severity, message, ...problemRules.classify(row.code, severity),
       search: (message + " " + row.code + " " + row.path).toLowerCase(), metadata: true};
   }
@@ -36,13 +38,13 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       moduleName: "Проверка объекта", metadata: true, items: []};
     if (!n.top && previous)
       report.items = previous.items.filter(r => formPath(r.path) !== n.path);
-    for (const row of rows) report.items.push(item({...row, path: project.project.prefix + row.path}));
+    for (const row of rows) report.items.push(item({...row, path: project.project.prefix + row.path}, owner));
     results.set(object, report);
-    return report;
   }
   function changed(path, draft = false) {
     const object = ownerPath(path);
-    if (job?.object === object) job.changed = true;
+    if (!object) return;
+    if (job?.object === object && !draft) job.changed = true;
     const report = results.get(object);
     if (!report) return;
     const target = formPath(path);

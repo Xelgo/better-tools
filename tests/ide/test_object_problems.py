@@ -30,6 +30,7 @@ class ObjectProblems(Browser):
         original = (self.root / OBJECT_MODULE).read_bytes()
         with self.session() as page:
             page.route("**/api/bsl", analyzer)
+            page.reload()  # The IDE requests the analyzer status when it opens the project.
             open_module(page, OBJECT_MODULE)
             expect(page.locator("#problemErrors")).to_have_text("1")
             page.evaluate("editor.getAction('one-c.checkObject').run()")
@@ -82,11 +83,27 @@ class ObjectProblems(Browser):
             page.click("#stopObjectCheck")
             expect(page.locator("#objectProgress")).to_contain_text("Остановлено")
             self.assertEqual(len(pending), 1)
+            pending[0].abort()
             page.unroute("**/api/check-object")
             page.locator("#tree .projectRow .label").first.click(button="right")
             page.get_by_role("menuitem", name=CHECK, exact=True).click()
             expect(page.locator("#objectProgress")).to_contain_text("Замечаний 1 · Проверено 7 из 7")
             expect(page.locator("#problemList")).to_contain_text("РеализацияТоваровУслуг")
+
+    def test_broken_descriptor_and_module(self):
+        catalog = f"Catalogs/{CATALOG}.xml"
+        write(self.root, catalog, "<MetaDataObject>\n</Catalog>")
+        module = CARD + "/Ext/Form/Module.bsl"
+        write(self.root, module, "Процедура Открыть()")
+        with self.session() as page:
+            menu(page, catalog)
+            entries = page.locator("#problemList .problemEntry")
+            entries.filter(has_text="Файл не читается как XML").click()
+            page.wait_for_function("active?.ready && active.mode === 'xml' && editor.getPosition().lineNumber === 2")
+            menu(page, CARD + ".xml")
+            entries.filter(has_text="Предупреждение").click()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=module)
+            expect(page.locator("#problemWarnings")).to_have_text("1")
 
     def test_linked_project_and_extension(self):
         outside, addon = self.folder / "outside", self.folder / "addon"
@@ -97,8 +114,8 @@ class ObjectProblems(Browser):
         write(addon, "Catalogs/Валюты.xml", descriptor("Catalog", "Валюта"))
         with self.session() as page:
             page.evaluate("""async ([outside, addon]) => {
-                await projects.post({op:"project", kind:"configuration", path:outside, label:"Склад"});
-                await projects.post({op:"project", kind:"extension", path:addon, label:"Поправки", owner:"main"});
+                const {revision} = await projects.post({op:"project", kind:"configuration", path:outside, label:"Склад"});
+                await projects.post({op:"project", kind:"extension", path:addon, label:"Поправки", owner:"main", revision});
             }""", [str(outside), str(addon)])
             page.reload()
             wait_for_ide(page)

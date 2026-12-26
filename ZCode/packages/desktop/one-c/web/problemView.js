@@ -283,7 +283,8 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       button.className = "problemEntry";
       button.title = [
         item.message,
-        item.metadata ? "Проверка объекта" : levels[item.level][0] + " · " + types[item.type][0],
+        item.metadata ? ["Проверка объекта", item.element].filter(Boolean).join(" · ") :
+          levels[item.level][0] + " · " + types[item.type][0],
         (item.module || item.path || row.path) + " · " + pos,
         item.code,
       ].join("\n");
