@@ -207,6 +207,14 @@ class Thumbnails(unittest.TestCase):
                     row(group).first.locator(".arrow").click()
                 image = lambda key: row(key).locator("img.CommonPicture")
 
+                def scroll_to(key):
+                    page.evaluate("""key => {
+                        const index = rows.findIndex(({ n }) => n.label === key);
+                        if (index < 0) throw Error(`Picture row not found: ${key}`);
+                        tree.scrollTop = index * rowHeight;
+                    }""", key)
+                    expect(image(key)).to_be_in_viewport()
+
                 def settled():
                     # Every visible row that can have a thumbnail shows it.
                     page.wait_for_function("""() => {
@@ -217,6 +225,7 @@ class Thumbnails(unittest.TestCase):
                         }).every(r => r.querySelector('img.CommonPicture')?.complete);
                     }""")
 
+                scroll_to("А_png")
                 settled()
                 for key in ("А_png", "А_jpg", "А_gif", "А_bmp", "А_ico", "А_svg", "А_zip"):
                     expect(image(key)).to_have_count(1)
@@ -237,19 +246,17 @@ class Thumbnails(unittest.TestCase):
                 row("А_png").click()
                 expect(row("А_png")).to_have_class(re.compile("selected"))
                 before = len(requests)
-                page.evaluate("tree.scrollTop = tree.scrollHeight")
-                expect(image("В_59")).to_have_count(1)
+                scroll_to("В_59")
                 settled()
                 scrolled = len(requests)
                 self.assertGreater(scrolled, before)
-                page.evaluate("tree.scrollTop = 0")
-                expect(image("А_png")).to_have_count(1)
+                scroll_to("А_png")
                 settled()
-                page.evaluate("tree.scrollTop = tree.scrollHeight")
-                expect(image("В_59")).to_have_count(1)
+                scroll_to("В_59")
                 settled()
-                page.evaluate("tree.scrollTop = 0")
-                expect(image("А_png")).to_have_count(1)
+                scroll_to("А_png")
+                settled()
+                self.assertEqual(len(requests), scrolled)
                 self.assertEqual(len(requests), len(set(requests)))
                 self.assertIn(page.evaluate("window.thumbnailPeak"), range(1, 5))
                 page.fill("#filter", "А_zip")

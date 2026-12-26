@@ -722,6 +722,21 @@ class Objects(unittest.TestCase):
         for path, name in ((schedule, "Задание"), (page, "Обмен"), (MOD, "Обмен")):
             self.assertEqual((self.src / path).read_bytes(), (self.src / path.replace(name, name + "1")).read_bytes())
 
+    def test_paste_queue_into_empty_configuration(self):
+        kind, name = "Queue", "Почта"
+        source = configuration(self.src, [(kind, name)])
+        path = object_path(kind, name)
+        write(self.src, path, descriptor(kind, name))
+        data = self.copy(self.area(source), [dict(kind=kind, name=name)])
+
+        destination = configuration(self.dst)
+        self.assertNotIn(kind, [group["type"] for group in destination.tree()["children"][0]["children"]])
+        result = self.paste(self.area(destination), data)
+        self.assertIn(path, result["paths"])
+        common = destination.tree()["children"][0]["children"]
+        queue = next(group for group in common if group["type"] == kind)
+        self.assertEqual([node["path"] for node in queue["children"]], [path])
+
     def test_settings_and_read_only(self):
         mode = "<CompatibilityMode>Version8_3_27</CompatibilityMode>"
         ws = self.area(configuration(self.src, [("Catalog", "Товары")], mode))
