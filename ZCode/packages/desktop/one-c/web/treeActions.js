@@ -17,6 +17,7 @@ window.installTreeActions = function installTreeActions() {
     if (n.project) return projects.menu(n,e);
     if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length) return;
     const request = ++treeRequest;
+    if (!memberClipboard.picked(n)) memberClipboard.pick(e,n);
     selected = n;
     try {
       if (n.kind!=="Configuration" && (branch(n) || ["CommonModule", "CommonForm"].includes(n.kind)) && !n.children) await expand(n);
@@ -24,7 +25,10 @@ window.installTreeActions = function installTreeActions() {
       paint();
       showTreeMenu(n, e);
     } catch (err) {
-      status(err.message, true);
+      if (request !== treeRequest) return;
+      // A broken descriptor must still be checkable.
+      if (window.objectCheck?.available(n)) showTreeMenu(n, e);
+      else status(err.message, true);
     }
   };
   document.addEventListener("pointerdown", (e) => {
@@ -78,11 +82,12 @@ window.installTreeActions = function installTreeActions() {
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);
     if (row)
-      choose(rows[+row.dataset.i].n, !!e.target.closest(".arrow"), !!e.target.closest(".source"));
+      choose(memberClipboard.pick(e, rows[+row.dataset.i].n), !!e.target.closest(".arrow"), !!e.target.closest(".source"));
   };
   tree.onkeydown = (e) => {
     if (!rows.length || e.target.closest("button")) return;
     const current = treeSelection();
+    if (memberClipboard.key(e,current)) return;
     const focusIndex = Math.max(
       0,
       rows.findIndex((r) => r.n === current),
@@ -204,7 +209,9 @@ function treeMenu(n) {
   const layout = isForm(n) && n.children?.find(c => c.kind === "xml" && isInlineModule(c));
   if (code && projects.borrowTargets(code).length)
     action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
-  if (classic) action("Скопировать", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
+  for (const [label,glyph,run,disabled,shortcut] of memberClipboard.actions(n))
+    items.push({...command(label, glyph, run, null, disabled), shortcut});
+  if (classic) action("Создать копию…", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
     !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
   const remove = attributeRemoval.formAction(n);
   const canRemove = attributeRemoval.object(n) || attributeRemoval.available(n) || remove ||
@@ -252,7 +259,10 @@ function treeMenu(n) {
     for (const c of n.children || [])
       if (c.kind === "bsl" || c === layout) action(c.label, c, () => choose(c));
   }
+  if (usageSearch.target(n)) action("Найти использования", "search", () => usageSearch.start(n), "findUsages");
   const extra = [];
+  if (window.objectCheck?.available(n))
+    extra.push(command(objectCheck.title, "list-checks", () => objectCheck.run(n)));
   if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
     extra.push(command("Исходный XML", {kind:"xml"}, () => show(n, "xml")));
   const source = n.owner || n.path, project = source && projects.forPath(source)?.project;
@@ -323,7 +333,7 @@ function showTreeMenu(n, e) {
       const b = document.createElement("button");
       b.disabled = !!item.disabled;
       b.setAttribute("role", "menuitem");
-      const hint = !item.noHint && [item.primary && ideSettings.hint("treeAdd"), ideSettings.hint(item.id)].filter(Boolean).join(" / ");
+      const hint = item.shortcut || !item.noHint && [item.primary && ideSettings.hint("treeAdd"), ideSettings.hint(item.id)].filter(Boolean).join(" / ");
       b.innerHTML = (item.glyph ? icon(item.glyph) : "<i></i>") + "<span>" + esc(item.label) + "</span>" +
         (hint ? '<small aria-hidden="true">' + esc(hint) + '</small>' : "");
       if (item.id) b.dataset.command = item.id;

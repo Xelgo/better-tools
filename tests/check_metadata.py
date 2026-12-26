@@ -9,10 +9,11 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch, scenario_source
 
 
 def exercise(pw, root, url):
-    browser = pw.chromium.launch(channel="msedge")
+    browser = launch(pw)
     page = browser.new_page(viewport={"width": 1360, "height": 810})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -239,8 +240,9 @@ def exercise(pw, root, url):
 
 
 with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp)
-    source = Path(sys.argv[1] if len(sys.argv) > 1 else r"E:\ForZCode\cf")
+    root = Path(temp) / "src"
+    root.mkdir()
+    source = scenario_source(Path(temp) / "example")
     shutil.copyfile(source / "Configuration.xml", root / "Configuration.xml")
     sample = Path("Documents/СчетНаОплатуПокупателю.xml")
     if (source / sample).exists():

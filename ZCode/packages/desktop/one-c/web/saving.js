@@ -20,6 +20,12 @@ async function saveTab(t, quiet = false) {
     return conflict;
   }
   const body = { path: t.path, revision: t.revision };
+  const renamed = t.structure?.formSteps?.some(step => step.renameItem);
+  if (renamed && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading)) {
+    const reason = "Сначала сохраните модуль формы.";
+    status(reason, true);
+    return reason;
+  }
   if (t.pictureDraft) body.picture = t.pictureDraft;
   if (t.doc?.pictureStamps) body.pictureStamps = t.doc.pictureStamps;
   if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
@@ -44,11 +50,17 @@ async function saveTab(t, quiet = false) {
     });
     const data = await r.json();
     if (!r.ok) throw Error(data.error);
-    if (t.mode === "object") subsystemEditor.saved(t);
+    window.objectCheck?.changed(new Set([t.path]));
+    usageSearch.changed(t.path);
+    if (t.mode === "object") {
+      t.n.stamp = data.stamp;
+      subsystemEditor.saved(t);
+    }
     if (t.model) {
       t.revision = data.revision;
       // An automatic save does not lock the editor: the text may have changed since it was sent.
       t.saved = version;
+      moduleSearch.changed(t.path);
       debugTools.saved(t, body.text, version);
     } else {
       const moved = Object.keys(t.orders).length > 0;
@@ -81,13 +93,16 @@ async function saveTab(t, quiet = false) {
         if (moved) reveal();
       }
       mark(t);
+      if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
       await refreshSourceTabs(t.path);
       if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
     }
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
-    else if (!quiet) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
+    if (data.skippedReferences?.length)
+      status("Форма сохранена. Проверьте пропущенные замены в модуле · " + data.skippedReferences.join(", "), true);
+    else if (!quiet && !data.build) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;
@@ -134,6 +149,19 @@ async function autosave() {
 const draftName = t => t.formTab ? "Модуль · " + t.formTab.title : t.title;
 /** The documents of these projects with unsaved changes. */
 const unsavedTabs = ids => tabs.filter(t => (t.dirty || t.saving) && ids.includes(t.n.workspaceId));
+// Only a window knows its drafts. The windows of one workspace have the same address and ask each other.
+const draftChannel = new BroadcastChannel("better-tools-drafts");
+const draftPaths = () => tabs.filter(t => t.dirty || t.saving).map(t => t.path);
+draftChannel.onmessage = ({ data }) => data.ask && draftChannel.postMessage({ answer: data.ask, paths: draftPaths() });
+async function allDrafts() {
+  const ask = crypto.randomUUID(), paths = draftPaths();
+  const listen = ({ data }) => data.answer === ask && paths.push(...data.paths);
+  draftChannel.addEventListener("message", listen);
+  draftChannel.postMessage({ ask });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  draftChannel.removeEventListener("message", listen);
+  return paths;
+}
 /** Their list for a window, with the project when several projects are updated. */
 function unsavedList(list, ids) {
   if (!list.length) return "";
@@ -153,4 +181,40 @@ async function saveTabs(list) {
     if (t.dirty) throw Error("База не обновлялась, не удалось сохранить " + draftName(t) + ". " +
       (reason || "Проверьте эту вкладку."));
   }
+}
+
+/** A late answer must never take over another question or the settings form. */
+let unfinishedRequest = 0;
+async function offerUnfinished() {
+  const request = ++unfinishedRequest, dialog = $("wsDialog");
+  const next = () => dialog.addEventListener("close", () => {
+    if (request === unfinishedRequest) void offerUnfinished().catch((error) => status(error.message, true));
+  }, { once: true });
+  const { writes: [row] } = await projects.post({ op: "unfinishedWrites" });
+  if (!row || request !== unfinishedRequest) return;
+  if (dialog.open) return next();
+  const known = row.total > 0;
+  let keep = !known;
+  const finish = async () => {
+    const leave = keep;
+    if (!row.retry) {
+      await projects.post({ op: "finishWrite", project: row.project, token: row.token, keep: leave });
+      if (!leave) $("reload").click();
+      status(leave ? "Файлы проекта оставлены как есть." : "Прежние файлы возвращены.");
+    }
+    next();
+  };
+  const text = known ? "Записано файлов " + row.done + " из " + row.total + ". Вернуть прежние файлы?"
+    : row.retry ? "Не удалось прочитать или переименовать файл. Закройте программы, которые могут его использовать, и повторите проверку."
+      : "Нельзя безопасно вернуть все файлы. Проверьте проект и копии.";
+  projects.modal("Проверка записи файлов", "<p>" + esc('Проект "' + row.label + '"' +
+    (row.title ? ', операция "' + row.title + '"' : "") + ". " + text) +
+    "</p><p>Копии прежних файлов: " + esc(row.folder) + "</p>" +
+    (known ? '<button type="button" id="wsKeep">Оставить как есть</button>' : ""),
+    known ? "Вернуть прежние файлы" : row.retry ? "Повторить" : "Больше не показывать", finish);
+  if (known) $("wsKeep").onclick = () => {
+    keep = true;
+    $("wsApply").click();
+    keep = false;
+  };
 }

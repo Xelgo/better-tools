@@ -1,6 +1,9 @@
 .dbgPanel .dockTabs {
   max-width: calc(100% - 58px);
 }
+#dbgPoints .dockTabs {
+  max-width: calc(100% - 150px);
+}
 #perspective {
   display: flex;
   flex: none;

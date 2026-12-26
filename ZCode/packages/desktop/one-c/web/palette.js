@@ -165,7 +165,7 @@ window.historyStep = function historyStep(redo) {
   }
   else if (h.batch) formSelection.history(t,h,redo);
   else if (h.removed) formRemoval.history(t,h,redo);
-  else if (h.structure) metadataTools.restore(t, redo ? h.after : h.before);
+  else if (h.structure) metadataTools.historyStep(t, redo ? h.after : h.before);
   else if (h.orders) {
     t.orders = redo ? h.orders : h.previous;
     if (t.mode === "object") paint();
@@ -527,7 +527,8 @@ function paintPalette(t) {
     subject.textContent = t.title;
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
-    help.textContent = "Ctrl+клик или F12 · Перейти к определению";
+    const click = /Mac/.test(navigator.platform) ? "Cmd+клик" : "Ctrl+клик";
+    help.textContent = [click, ideSettings.hint("definition")].filter(Boolean).join(" или ") + " · Перейти к определению";
     return;
   }
   $("foldMethods").hidden = true;
@@ -629,15 +630,19 @@ function propertyRow(t, node, p, central) {
     row.append(criterionEditor.field(t, p));
     row.onfocusin = row.onpointerenter = () => help.textContent = "Состав · Выбрать реквизиты объектов и табличных частей";
   } else if (t.mode === "form" && p.key === "Name" && node.support && t.support && t.doc.formPaths &&
-      ((node.kind === "Attribute" && node.parent === "0") ||
+      (node.orderGroup || (node.kind === "Attribute" && node.parent === "0") ||
        (node.kind === "Column" && t.byId.get(node.parent)?.props.some(field => field.canAddColumn)))) {
     const rename = document.createElement("button");
     rename.textContent = value;
     rename.title = "Переименовать";
     rename.insertAdjacentHTML("beforeend", icon("pencil"));
-    rename.onclick = () => formElementsDraft.renameAttribute(t, node);
+    rename.onclick = () => node.orderGroup ? formElementsDraft.renameItem(t) : formElementsDraft.renameAttribute(t, node);
+    if (node.extensionOrigin === "borrowed") {
+      rename.disabled = true;
+      rename.title = "Элемент можно переименовать только в основной конфигурации";
+    }
     row.append(rename);
-    row.onfocusin = row.onpointerenter = () => help.textContent = "Имя · Переименовать";
+    row.onfocusin = row.onpointerenter = () => help.textContent = "Имя · " + rename.title;
   } else if ((p.key === "Type" || qualifier) && metadataTools.editableType(t, node)) {
     const box = document.createElement("div");
     box.className = "formatProperty";

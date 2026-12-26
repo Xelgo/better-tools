@@ -100,7 +100,7 @@ function renderTreeRows(force = false) {
       'data-i="' +
       i +
       '" class="row ' +
-      (treeSelection() === n ? "selected " : "") +
+      (treeSelection() === n || memberClipboard.picked(n) ? "selected " : "") +
       (depth === 0 ? "root projectRow" : depth===1 && group ? "projectSection" : "") +
       '" style="--depth:' +
       depth +
@@ -309,12 +309,15 @@ function reveal() {
 const tabBar=window.createTabBar(closeOwners);
 function drawTabs(){
   tabBar.draw();
+  usageSearch.drafts();
+  moduleSearch.drafts();
 }
 function closeOwners(owners, next, reopening = false){
   const removing = new Set(owners);
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
   ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
+  for (const t of closed) if (t.dirty) window.objectCheck?.draftChanged(t.path);
   for (const t of closed) if (t.structure && t.originalChildren) {
     refreshChildren(t, t.originalChildren);
     if (t.pendingMetadata) t.n.stamp = "";
@@ -437,6 +440,7 @@ function mark(t) {
       : !!(t.pendingQuery || t.pictureDraft || t.scheduleDraft || t.structure || t.removed?.length || Object.keys(t.changes).length + Object.keys(t.orders).length);
   if (dirty !== t.dirty) {
     t.dirty = dirty;
+    window.objectCheck?.draftChanged(t.path);
     drawTabs();
     if (ownerTab(t) === ownerTab(active)) refreshObjectChanges();
   }
@@ -668,7 +672,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if (projects.busy() || supportEditor.dirty() || tabs.some((t) => t.dirty || t.saving)) {
+  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => t.dirty || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
   }

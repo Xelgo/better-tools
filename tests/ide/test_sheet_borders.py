@@ -1,0 +1,425 @@
+"""Borders and named areas on a disposable spreadsheet, including sparse cells and shared styles."""
+import unittest
+from unittest.mock import patch as mock_patch
+from xml.dom import minidom
+
+from test_module_panel import Browser, descriptor, expect, write
+from test_mcp_extension import support
+from metadata import xml
+from spreadsheet import EDGES, patch, project
+
+TEMPLATE = "CommonTemplates/Печать"
+PATH = TEMPLATE + "/Ext/Template.xml"
+SHEET = """<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+ xmlns:v8ui="http://v8.1c.ru/8.1/data/ui">
+ <columns><size>6</size></columns>
+ <rowsItem><index>0</index><row><c><c><f>1</f></c></c><c><c><f>1</f></c></c></row></rowsItem>
+ <rowsItem><index>3</index><row><c><i>5</i><c><f>0</f><v>42</v></c></c></row></rowsItem>
+ <templateMode>true</templateMode><height>5</height><vgRows>5</vgRows>
+ <merge><r>1</r><c>1</c><h>1</h><w>1</w></merge>
+ <namedItem xsi:type="NamedItemDrawing"><name>Знак</name><drawingID>1</drawingID></namedItem>
+ <line width="1"><style>Solid</style></line>
+ <line width="2" gap="false"><v8ui:style xsi:type="v8ui:SpreadsheetDocumentDrawingLineType">Solid</v8ui:style></line>
+ <format><border>0</border><borderColor>web:Red</borderColor></format>
+</document>""".encode("utf-8-sig")
+NONE = dict(borders={k: "none" for k in EDGES})
+GRID = "b0992229-9289-4cfa-ad09-59dd4c7dd6ad"
+
+
+def templates():
+    """1C 8.5.1. Сетки and Новый from the XML dump, Пустоты and Плотный from the same setup."""
+    def document(body):
+        root = ('<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet" xmlns:pal="http://v8.1c.ru/8.1/data/ui/colors/palette" '
+                'xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:v8="http://v8.1c.ru/8.1/data/core" '
+                'xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:xs="http://www.w3.org/2001/XMLSchema" '
+                'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+        with minidom.parseString(root + body + "</document>") as doc:
+            return b"\xef\xbb\xbf" + doc.toprettyxml(newl="\r\n", encoding="UTF-8").rstrip()
+
+    def cell(text, c=0, f=0):
+        index = f"<i>{c}</i>" if c else ""
+        tl = f"<tl><v8:item><v8:lang>#</v8:lang><v8:content>{text}</v8:content></v8:item></tl>" if text else ""
+        return f"<c>{index}<c><f>{f}</f>{tl}</c></c>"
+
+    def row(i, body="<empty>true</empty>", end=None):
+        tail = f"<indexTo>{end}</indexTo>" if end is not None else ""
+        return f"<rowsItem><index>{i}</index>{tail}<row>{body}</row></rowsItem>"
+
+    def area(name, first, end, grid="", c=-1, right=-1):
+        kind = "Rows" if c < 0 else "Rectangle"
+        return (f'<namedItem xsi:type="NamedItemCells"><name>{name}</name><area><type>{kind}</type>'
+                f"<beginRow>{first}</beginRow><endRow>{end}</endRow><beginColumn>{c}</beginColumn>"
+                f"<endColumn>{right}</endColumn>{grid}</area></namedItem>")
+
+    height = "<height>10</height><vgRows>10</vgRows>"
+    columns = "<columns><size>10</size></columns>"
+    yield "Новый", document(columns + row(0) + "<templateMode>true</templateMode>" + height)
+    yield "Пустоты", document("<columns><size>5</size></columns>" + row(0, cell("Начало")) + row(1, end=4)
+                              + row(5, cell("Середина", 2)) + row(6, end=8) + row(9, cell("Конец", 4))
+                              + height + area("Середина", 5, 5))
+    grid = f"<columnsID>{GRID}</columnsID>"
+    rows = "".join(row(i, (grid if i in (4, 5) else "") + cell(f"Строка {i+1}")
+                       + ("" if i in (4, 5) else cell("")) + cell("Край", 5)) for i in range(8))
+    yield "Сетки", document(f"<columns><size>6</size></columns><columns><id>{GRID}</id><size>6</size>"
+                            "<columnsItem><index>1</index><column><formatIndex>1</formatIndex></column></columnsItem>"
+                            "</columns>" + rows + "<defaultFormatIndex>2</defaultFormatIndex><height>8</height><vgRows>8</vgRows>"
+                            "<merge><r>-1</r><c>1</c><w>1</w></merge>" + area("СвоиСтроки", 4, 5, grid)
+                            + area("Своя", 4, 5, grid, 3, 4) + "<format><width>240</width></format><format><width>72</width></format>")
+    rows = row(0, cell("Строка 1", f=1) + cell("", f=1))
+    for i in range(1, 10):
+        fmt = {6: "<formatIndex>2</formatIndex>", 8: "<formatIndex>3</formatIndex>"}.get(i, "")
+        rows += row(i, fmt + cell(f"Строка {i+1}") + (cell('Угол "в кавычках" &amp; &lt;знак&gt;', 9) if i == 9 else ""))
+    yield "Плотный", document("<columns><size>10</size><columnsItem><index>8</index><column><formatIndex>4</formatIndex>"
+                              "</column></columnsItem><columnsItem><index>9</index><column><formatIndex>5</formatIndex>"
+                              "</column></columnsItem></columns>" + rows + height + "<merge><r>1</r><c>1</c><h>1</h><w>1</w></merge>"
+                              + area("Данные", 4, 4) + '<line width="1"><style>Solid</style></line>'
+                              "<format><border>0</border><borderColor>web:Red</borderColor></format><format><height>90</height></format>"
+                              "<format><topBorder>0</topBorder></format><format><width>160</width></format>"
+                              "<format><rightBorder>0</rightBorder></format>")
+
+
+SAMPLES = dict(templates())
+
+
+class SheetXML(unittest.TestCase):
+    def test_designer_layout(self):
+        source = SHEET.replace(b"\n ", b"\r\n\t").replace(b"\n</document>", b"\r\n</document>")
+        area = dict(name="Итог", r=4, end=4, c=-1, right=-1, grid="")
+        raw = patch(source, {"area:new1": area, "4:0": dict(borders={"leftBorder": "thick"})})
+        self.assertIn(b'\r\n\t<line width="3" gap="false">\r\n\t\t<v8ui:style', raw)
+        self.assertIn(b'\r\n\t<format>\r\n\t\t<leftBorder>2</leftBorder>\r\n\t</format>', raw)
+        self.assertIn(b'<row>\r\n\t\t\t<c>\r\n\t\t\t\t<c>\r\n\t\t\t\t\t<f>2</f>', raw)
+        self.assertIn(b'<namedItem xsi:type="NamedItemCells">\r\n\t\t<name>', raw)
+        index = project(raw)["areas"][0]["index"]
+        self.assertEqual(patch(raw, {f"area:{index}": dict(remove=True)}),
+                         patch(source, {"4:0": dict(borders={"leftBorder": "thick"})}))
+
+    def test_repeated_rows_do_not_share_an_edit(self):
+        raw = SAMPLES["Пустоты"]
+        self.assertEqual(list(project(raw)["rows"]), list(range(10)))
+        changed = patch(raw, {"2:0": dict(borders={"leftBorder": "thin"}), "row:2": dict(height=60)})
+        self.assertEqual([(n.findtext("index"), n.findtext("indexTo")) for n in xml(changed).findall("rowsItem")],
+                         [("0", None), ("1", None), ("2", None), ("3", "4"), ("5", None), ("6", "8"), ("9", None)])
+        data = project(changed)
+        self.assertEqual(data["formats"][data["rows"][2]["f"]]["height"], "60")
+        self.assertEqual(data["formats"][data["rows"][2]["cells"][0]["f"]], {"leftBorder": "0"})
+        for i in (1, 3, 4, 6, 7, 8):
+            self.assertEqual(data["rows"][i], project(raw)["rows"][i])
+        changed = patch(raw, {"4:1": dict(value="Конец"), "1:0": dict(value="Начало"), "3:1": dict(value="Текст")})
+        self.assertEqual([project(changed)["rows"][i]["cells"].get(1, {}).get("value") for i in range(1, 5)],
+                         [None, None, "Текст", "Конец"])
+
+    def test_existing_edits_on_each_template(self):
+        for name, raw in SAMPLES.items():
+            with self.subTest(name=name):
+                sheet = project(raw)
+                self.assertTrue(sheet["writable"])
+                changes = {"0:0": dict(value="Проба", bold=True, size=12, align="Center", wrap="Wrap", detail="Код"),
+                           "row:0": dict(height=60), "col:0:0": dict(width=120), "merge:0:3": dict(h=0, w=1)}
+                if sheet["areas"]:
+                    changes["area:0"] = dict(name="НовоеИмя")
+                data = project(patch(raw, changes))
+                row = data["rows"][0]
+                cell = row["cells"][0]
+                self.assertEqual((cell["value"], cell["detail"]), ("Проба", "Код"))
+                style = data["formats"][cell["f"]]
+                self.assertEqual((style["horizontalAlignment"], style["textPlacement"]), ("Center", "Wrap"))
+                font = data["fonts"][int(style["font"])]
+                self.assertEqual((font["bold"], font["height"]), ("true", "12"))
+                self.assertEqual(data["formats"][row["f"]]["height"], "60")
+                self.assertEqual(data["formats"][data["grids"][""]["cols"][0]]["width"], "120")
+                self.assertIn(dict(r=0, c=3, h=0, w=1), data["merges"])
+                if sheet["areas"]:
+                    self.assertIn("НовоеИмя", [a["name"] for a in data["areas"]])
+
+    def test_clear_only_masks_inherited_edges(self):
+        for raw in SAMPLES.values():
+            self.assertEqual(patch(raw, {"3:3": NONE, "4:4": NONE, "9:6": NONE}), raw)
+        data = project(patch(SAMPLES["Плотный"], {"0:1": NONE, "8:9": NONE}))
+        def style(r, c):
+            return data["formats"][data["rows"][r]["cells"][c]["f"]]
+        self.assertEqual(style(0, 1), {"borderColor": "web:Red"})
+        self.assertEqual(style(0, 0)["border"], "0")
+        self.assertEqual(style(8, 9), {"topBorder": "1", "rightBorder": "1"})
+        self.assertEqual(data["lines"][1]["style"], "None")
+        raw = SHEET.replace(b"<borderColor>web:Red</borderColor>", b"")
+        data = project(patch(raw, {"0:0": NONE}))
+        self.assertEqual(data["rows"][0]["cells"][0]["f"], 0)
+        self.assertEqual(len(data["formats"]), 2)
+        raw = raw.replace(b"<templateMode>", b"<defaultFormatIndex>1</defaultFormatIndex><templateMode>")
+        data = project(patch(raw, {"4:0": NONE}))
+        self.assertEqual(data["formats"][-1], {"border": "2"})
+
+    def test_column_merge_depends_on_grid(self):
+        raw = SAMPLES["Сетки"]
+        for c in (1, 2):
+            with self.assertRaisesRegex(ValueError, "объединённых колонках"):
+                patch(raw, {f"0:{c}": NONE})
+        patch(raw, {"4:1": dict(borders={"leftBorder": "thin"}), "0:2": dict(value="Текст")})
+        other = raw.replace(b"<merge>", f"<merge><columnsID>{GRID}</columnsID>".encode())
+        with self.assertRaisesRegex(ValueError, "объединённых колонках"):
+            patch(other, {"4:1": NONE})
+
+    def test_sparse_column_batches_row_insertions(self):
+        raw = SAMPLES["Пустоты"].replace(b"<height>10", b"<height>20000")
+        changes = {f"{r}:3": dict(borders={"leftBorder": "thin"}) for r in reversed(range(20000))}
+        original = minidom.Element.insertBefore
+        calls = 0
+        def count(parent, child, anchor):
+            nonlocal calls
+            if parent.localName == "document":
+                calls += 1
+            return original(parent, child, anchor)
+        with mock_patch.object(minidom.Element, "insertBefore", count):
+            result = patch(raw, changes)
+        self.assertLess(calls, 10)
+        self.assertEqual([int(n.findtext("index")) for n in xml(result).findall("rowsItem")], list(range(20000)))
+
+    def test_prefixed_document_is_read_only(self):
+        raw = SHEET.replace(b'<document ', b'<s:document xmlns:s="http://v8.1c.ru/8.2/data/spreadsheet" ')
+        raw = raw.replace(b'</document>', b'</s:document>')
+        self.assertFalse(project(raw)["writable"])
+        with self.assertRaises(ValueError):
+            patch(raw, {"0:0": dict(borders={"topBorder": "thin"})})
+
+    def test_shared_border_and_format(self):
+        edit = dict(borders={"rightBorder": "medium"})
+        raw = patch(SHEET, {"0:0": edit, "2:4": edit, "2:5": edit})
+        data = project(raw)
+        self.assertEqual(len(data["lines"]), 3)
+        self.assertEqual(data["rows"][0]["cells"][1]["f"], 1)
+        self.assertEqual(data["formats"][1], dict(border="0", borderColor="web:Red"))
+        self.assertEqual(data["formats"][2], dict(leftBorder="0", topBorder="0", rightBorder="2",
+                                                   bottomBorder="0", borderColor="web:Red"))
+        self.assertEqual(data["rows"][2]["cells"][5]["f"], 3)
+        self.assertIn(b'<v8ui:style xsi:type="v8ui:SpreadsheetDocumentCellLineType">Solid</v8ui:style>', raw)
+        self.assertIn(SHEET.split(b"<rowsItem>")[2].split(b"</rowsItem>")[0], raw)
+        again = project(patch(raw, {"0:0": dict(borders={"rightBorder": "thin"}), "4:3": edit}))
+        self.assertEqual(again["lines"], data["lines"])
+        self.assertEqual(again["formats"], data["formats"])
+        self.assertEqual(again["rows"][0]["cells"][0]["f"], 1)
+        self.assertEqual(again["rows"][4]["cells"][3]["f"], 3)
+
+    def test_grid_and_bounds(self):
+        raw = SHEET.replace(b"<rowsItem>", b"<columns><id>g</id><size>3</size></columns><rowsItem>", 1)
+        raw = raw.replace(b"<row>", b"<row><columnsID>g</columnsID>", 1)
+        area = dict(name="Блок", r=0, end=0, c=1, right=3, grid="g")
+        result = patch(raw, {"area:new1": area})
+        self.assertEqual(xml(result).findtext("namedItem/area/columnsID"), "g")
+        self.assertEqual(project(result)["grids"]["g"]["size"], 4)
+        for bad in (dict(end=1), dict(right=5), dict(c=4), dict(r=-2), dict(grid=""), dict(name="зНак"),
+                    dict(name="Два слова"), dict(name=""), dict(end=True), dict(name="R1C1"), dict(name="r2"), dict(name="C3")):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                patch(raw, {"area:new1": area | bad})
+        for changes in ({"area:0": dict(remove=True)}, {"area:7": dict(name="Х")},
+                        {"0:0": dict(borders={"font": "thin"})}, {"0:0": dict(borders={"border": "raw"})},
+                        {"3:5": dict(borders={"topBorder": "thin"})}):
+            with self.assertRaises(ValueError):
+                patch(raw, changes)
+
+
+def open_sheet(page):
+    page.evaluate("async path => { await show(await resolveFileNode(path), 'sheet'); }", PATH)
+    page.wait_for_selector("#sheetGrid .mxCell")
+    page.select_option("#sheetZoom", "100")
+
+
+def select(page, start, end=None):
+    page.locator(f'#sheetGrid [data-{start}]').click()
+    if end:
+        page.locator(f'#sheetGrid [data-{end}]').click(modifiers=["Shift"])
+
+
+def borders(page, side, line="thin"):
+    page.click("#sheetBorders")
+    page.select_option("#sheetLine", line)
+    page.click(f'[data-border="{side}"]')
+
+
+def name_area(page, name, action="sheetAssign"):
+    page.click("#" + action)
+    page.fill("#sheetName", name)
+    page.click("#sheetProperties button[type=submit]")
+
+
+def save(page):
+    page.click("#save")
+    page.wait_for_function("active.ready && !active.dirty && !active.saving")
+
+
+class SheetCommands(Browser):
+    def setUp(self):
+        super().setUp()
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
+              "<CommonTemplate>Печать</CommonTemplate>"))
+        write(self.root, TEMPLATE + ".xml", descriptor("CommonTemplate", "Печать", properties=
+              "<TemplateType>SpreadsheetDocument</TemplateType>"))
+        write(self.root, PATH, SHEET.decode("utf-8-sig"))
+
+    def test_xml_lock_reason(self):
+        raw = SHEET.replace(b"<row>", b"<row><columnsID>missing</columnsID>", 1)
+        (self.root / PATH).write_bytes(raw)
+        with self.session() as page:
+            open_sheet(page)
+            expect(page.locator("#sheetLock")).to_be_visible()
+            expect(page.locator("#sheetLock")).to_have_attribute("title", "Этот вид XML редактор не записывает")
+            expect(page.locator("#sheetBorders")).to_be_disabled()
+
+    def test_column_merge_and_address_names(self):
+        (self.root / PATH).write_bytes(SAMPLES["Сетки"])
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="0:0"', 'cell="0:3"')
+            borders(page, "left")
+            expect(page.locator("#status")).to_contain_text("объединённых колонках")
+            self.assertFalse(page.evaluate("active.dirty"))
+            select(page, 'cell="4:1"')
+            borders(page, "all")
+            expect(page.locator('[data-cell="4:1"]')).to_have_css("border-right-style", "solid")
+            name_area(page, "r1C1")
+            expect(page.locator("#sheetDialog")).to_be_visible()
+            for name in ("R2", "C3"):
+                page.fill("#sheetName", name)
+                page.click("#sheetProperties button[type=submit]")
+                self.assertIn("адресом", page.locator("#sheetName").evaluate("el => el.validationMessage"))
+            page.fill("#sheetName", "R2_Итог")
+            page.click("#sheetProperties button[type=submit]")
+            save(page)
+            self.assertIn("R2_Итог", [a["name"] for a in project((self.root / PATH).read_bytes())["areas"]])
+
+    def test_keep_selection_and_clear_empty_rows(self):
+        raw = SAMPLES["Пустоты"].replace(b"</columns>", b"<columnsItem><index>8</index><column>"
+                                         b"<formatIndex>0</formatIndex></column></columnsItem></columns>")
+        (self.root / PATH).write_bytes(raw)
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'row="1"', 'row="3"')
+            borders(page, "all")
+            expect(page.locator(".mxCell.inRange")).to_have_count(15)
+            borders(page, "none")
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertEqual((self.root / PATH).read_bytes(), raw)
+            borders(page, "outside", "thick")
+            borders(page, "inside", "dotted")
+            save(page)
+            data = project((self.root / PATH).read_bytes())
+            self.assertEqual(data["grids"][""]["size"], 5)
+            self.assertEqual(sorted(data["rows"][2]["cells"]), list(range(5)))
+            last = page.locator('[data-cell="2:4"]')
+            expect(last).to_have_css("border-right-width", "3px")
+            expect(last).to_have_css("border-left-style", "dotted")
+            select(page, 'cell="6:1"', 'cell="7:3"')
+            borders(page, "outside", "double")
+            borders(page, "inside", "dashed")
+            expect(page.locator('[data-cell="7:3"]')).to_have_css("border-left-style", "dashed")
+            expect(page.locator('[data-cell="7:3"]')).to_have_css("border-bottom-style", "double")
+
+    def test_edges_and_merge(self):
+        with self.session() as page:
+            open_sheet(page)
+            merged = page.locator('[data-cell="1:1"]')
+            select(page, 'row="1"')
+            borders(page, "all")
+            self.assertFalse(page.evaluate("active.dirty"))
+            select(page, 'cell="1:1"', 'cell="2:3"')
+            borders(page, "outside", "double")
+            expect(merged).to_have_css("border-bottom-style", "double")
+            expect(merged).to_have_css("border-right-style", "none")
+            page.click("#undoDraft")
+            expect(merged).to_have_css("border-left-style", "none")
+            page.click("#redoDraft")
+            select(page, 'cell="1:1"', 'cell="2:3"')
+            borders(page, "inside", "dashed")
+            expect(merged).to_have_css("border-right-style", "dashed")
+            expect(merged).to_have_css("border-top-style", "double")
+            for edge, line, prop, expected in [
+                    ("all", "medium", "left-width", "2px"), ("none", "thin", "left-style", "none"),
+                    ("left", "dotted", "left-style", "dotted"), ("top", "thick", "top-width", "3px"),
+                    ("bottom", "thin", "bottom-width", "1px"), ("right", "medium", "right-width", "2px")]:
+                select(page, 'cell="0:0"')
+                borders(page, edge, line)
+                expect(page.locator('[data-cell="0:0"]')).to_have_css("border-" + prop, expected)
+            save(page)
+            expect(merged).to_have_css("border-right-style", "dashed")
+            expect(merged).to_have_css("border-bottom-style", "double")
+            expect(page.locator('[data-cell="0:0"]')).to_have_css("border-left-color", "rgb(255, 0, 0)")
+            expect(page.locator('[data-cell="0:1"]')).to_have_css("border-top-width", "1px")
+            select(page, 'cell="3:5"')
+            expect(page.locator("#sheetBorders")).to_be_disabled()
+        with self.session() as page:
+            open_sheet(page)
+            expect(page.locator('[data-cell="1:1"]')).to_have_css("border-right-style", "dashed")
+
+    def test_headers_names_and_extension(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<CommonTemplate>Печать</CommonTemplate>",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'row="0"', 'row="2"')
+            name_area(page, "Шапка")
+            select(page, 'col="3"', 'col="4"')
+            name_area(page, "Суммы")
+            select(page, 'cell="0:0"', 'cell="1:1"')
+            name_area(page, "шАпКа")
+            expect(page.locator("#sheetDialog")).to_be_visible()
+            page.fill("#sheetName", "Блок")
+            page.click("#sheetProperties button[type=submit]")
+            page.select_option("#sheetArea", label="Шапка")
+            name_area(page, "Верх", "sheetRename")
+            select(page, 'row="4"')
+            borders(page, "all", "thick")
+            select(page, 'col="4"')
+            borders(page, "left", "dotted")
+            save(page)
+            data = project((self.root / PATH).read_bytes())
+            self.assertEqual([(a["name"], a["type"], a["r"], a["end"], a["c"], a["right"]) for a in data["areas"]],
+                             [("Блок", "Rectangle", 0, 2, 0, 2), ("Верх", "Rows", 0, 2, -1, -1),
+                              ("Суммы", "Columns", -1, -1, 3, 4)])
+            self.assertEqual(data["height"], 5)
+            self.assertEqual(data["grids"][""]["size"], 6)
+            self.assertEqual(len(data["rows"][4]["cells"]), 6)
+            self.assertTrue(all(4 in row["cells"] for row in data["rows"].values()))
+            page.select_option("#sheetArea", label="Верх")
+            name_area(page, "Строки", "sheetRename")
+            page.click("#sheetRemove")
+            expect(page.locator("#sheetWarning")).to_contain_text("модуле владельца")
+            page.click("#sheetProperties button[type=submit]")
+            expect(page.locator("#sheetArea option")).to_have_count(3)
+            page.click("#undoDraft")
+            expect(page.locator("#sheetArea option")).to_have_count(4)
+            page.click("#redoDraft")
+            save(page)
+            self.assertEqual([a["name"] for a in project((self.root / PATH).read_bytes())["areas"]], ["Блок", "Суммы"])
+
+    def test_headers_include_new_content_but_not_unused_cells(self):
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="5:6"')
+            page.fill("#sheetValue", "За краем")
+            page.press("#sheetValue", "Enter")
+            select(page, 'row="5"')
+            borders(page, "bottom", "medium")
+            select(page, 'col="6"')
+            borders(page, "right", "dotted")
+            save(page)
+            data = project((self.root / PATH).read_bytes())
+            self.assertEqual((data["height"], data["grids"][""]["size"]), (6, 7))
+            cell = data["rows"][5]["cells"][6]
+            self.assertEqual(cell["value"], "За краем")
+            self.assertEqual(set(data["formats"][cell["f"]]), {"rightBorder", "bottomBorder"})
+
+    def test_locked_sheet(self):
+        support(self.root, TEMPLATE + ".xml", 0)
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'row="0"')
+            for button in ("sheetAssign", "sheetBorders", "sheetRemove", "sheetRename"):
+                expect(page.locator("#" + button)).to_be_disabled()
+            self.assertFalse(page.evaluate("active.dirty"))
+            headers = {"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"}
+            reply = page.request.post(page.url + "api/save", headers=headers,
+                                      data=dict(path=PATH, revision=page.evaluate("active.revision"),
+                                                changes={"0:0": dict(borders={"topBorder": "thin"})}))
+            self.assertFalse(reply.ok)
+            self.assertIn("поддержк", reply.json()["error"])

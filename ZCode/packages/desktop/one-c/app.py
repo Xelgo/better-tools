@@ -1,7 +1,7 @@
 """Local editor for 1C Designer XML exports. Python 3.11+."""
 import argparse
 import codecs
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,11 +32,13 @@ import scheduled_jobs
 import xdto
 import rights
 import creation
+import member_clipboard
 import xml_conversion
 import managed_forms
 import form_commands
 import form_controls
 import form_elements
+import form_rename
 import form_resources
 import extension_forms
 import extension_fields
@@ -56,7 +59,7 @@ import standalone
 import stop_rules
 from projects import Workspace, qualify
 from sources import configuration_descriptor, encode_text
-from storage import (checked, project_data, publication_dir, publish_new, remember_source, root_key, temporary_directory,
+from storage import (checked, project_data, project_lock, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
@@ -68,6 +71,8 @@ from reader_core import SEARCH_WASM
 import reader_processes
 import ide_settings
 import git_history
+import git_restore
+import project_writes
 import git_workspace
 import workspace_mcp
 
@@ -276,7 +281,7 @@ def read_layout(workspace):
         return None
 
 
-def document(dump, rel, raw):
+def document(dump, rel, raw, *, renames=()):
     data=dump.support
     mode,uid=dump.permission(rel,raw,data)
     doc = dict(revision=revision(raw),support=mode,supportId=uid)
@@ -313,7 +318,7 @@ def document(dump, rel, raw):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
-            doc['layout'] = dump.form(rel, raw, source=source)
+            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames))
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
@@ -460,7 +465,7 @@ def module_update(raw, body):
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("Некорректный текст модуля")
     # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-    return encode_text(raw, text, empty_eol="\r\n"), None
+    return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), None
 
 
 def save(dump, body, preview=False):
@@ -480,6 +485,8 @@ def save(dump, body, preview=False):
         if preview or set(body) - {"path", "treeProperty", "revision", "rows", "text"}:
             raise ValueError("Свойства дерева сохраняются отдельно")
         return tree_properties.Property(dump, rel, body["treeProperty"]).save(body, commit, conflict)
+    if preview and path.suffix.lower() == ".bsl":
+        conflict = "Модуль изменён на диске"
     if "method" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
@@ -549,10 +556,19 @@ def save(dump, body, preview=False):
     raw = path.read_bytes()
     data=dump.support
     mode,_=dump.permission(rel,raw,data)
-    if not mode:
-        raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
+    if preview and "copyMembers" in body:
+        creation.owner_chain(dump, rel)
+        if body.get("structure"):
+            raw = creation.project(dump, raw, body["structure"], data, mode, rel)
+        if body.get("changes"):
+            raw = attribute_removal.checked_patch(raw, body["changes"], {}, data, mode)
+        return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
+    if not mode:
+        raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+    if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
+        return document(dump, rel, raw)
     if 'bindCommand' in body:
         if preview or set(body) - {"path", "revision", "bindCommand"}:
             raise ValueError("Сначала сохраните форму")
@@ -560,13 +576,19 @@ def save(dump, body, preview=False):
         result["stamp"] = metadata_stamp(dump, rel)
         return result
     added_name = method_lines = None
+    renames = []
+    skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
         if "formFields" in body:
             raise ValueError("Сначала сохраните изменения формы")
         projected, added_name, available = form_elements.project(
-            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode)
+            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames)
+        if renames:
+            module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped)
         if preview:
-            result = document(dump, rel, projected)
+            result = document(dump, rel, projected, renames=renames)
+            if renames and isinstance(module, dict):
+                result["renameReview"] = module
             result.update(revision=revision(raw), previewRevision=result["revision"],
                           formPaths=available, addedElement=added_name)
             return result
@@ -583,10 +605,13 @@ def save(dump, body, preview=False):
     elif preview or body.get('structure'):
         if path.suffix.lower()!='.xml' or spreadsheet.is_template(path):
             raise ValueError('Требуется описание объекта')
-        projected=creation.project(dump,raw,body['structure'],data,mode,rel,verify=not preview)
+        cleared = {}
+        projected = creation.project(dump, raw, body["structure"], data, mode, rel, verify=not preview, cleared=cleared)
         if preview:
             result=document(dump,rel,projected)
             result['revision']=revision(raw)
+            if cleared:
+                result["cleared"] = cleared
             if body.get("includeChildren") and rel != "Configuration.xml":
                 result["draftChildren"] = dump.children(rel, projected)
                 if body.get("includeOriginal"):
@@ -605,11 +630,13 @@ def save(dump, body, preview=False):
         updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
                                                   data, mode, removals)
         if isinstance(body.get("structure"), dict):
-            updated = creation.attribute_order(updated, body["structure"])
+            updated = creation.attribute_order(updated, body["structure"], raw)
     if path.suffix.lower() == '.xml':
         creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
-    result = document(dump, rel, updated)
+    result = document(dump, rel, updated, renames=renames)
+    if skipped:
+        result["skippedReferences"] = skipped
     if method_lines:
         result["method"] = method_lines
     if added_name:
@@ -624,13 +651,20 @@ def save(dump, body, preview=False):
         result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
     else:
         resources = nullcontext()
-        if "layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel):
-            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict)
+        if renames or ("layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel)):
+            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict, renames)
         with resources:
-            commit(dump, rel, path, raw, updated, data, conflict)
-        if "layout" in result:
-            # document() 在提交前验证 XML，提交后文件标识已经改变。
-            result["stamp"] = metadata_stamp(dump, rel)
+            if renames:
+                if "pictureStamps" in result:
+                    result["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, updated)
+                form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
+                if "bindingInfo" in result and module[3] is not None:
+                    result["bindingInfo"]["moduleRevision"] = revision(module[3])
+            else:
+                commit(dump, rel, path, raw, updated, data, conflict)
+    if "nodes" in result:
+        # Atomic replacement changes the file identity after document() has validated the XML.
+        result["stamp"] = metadata_stamp(dump, rel)
     return result
 
 
@@ -695,7 +729,8 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/metadata':
             return creation.catalog(dump)
         if path=='/api/modules':
-            return sorted(project_files(dump, include_form_slots=True, skip=self.server.workspace.nested(dump)))
+            return sorted(project_files(dump, include_form_slots=True, include_locked=True,
+                                        skip=self.server.workspace.nested(dump)))
         if path=='/api/subscription-modules':
             return subscriptions.modules(dump, rel)
         if path=='/api/job-modules':
@@ -745,6 +780,98 @@ class Handler(BaseHTTPRequestHandler):
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError('Нет такого запроса')
 
+    def start_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+
+    def check_objects(self, dump, targets):
+        if not isinstance(targets, list) or not all(isinstance(name, str) for name in targets):
+            raise ValueError("Укажите список объектов.")
+
+        def source_revision():
+            guard = self.server.workspace.sources
+            return (guard.token, guard.revision) if guard else None
+
+        # 仅在请求期间保留索引。逐个发送结果，断开连接后不再检查下一个对象。
+        try:
+            self.start_stream()
+            for result in object_check.scan(dump, targets, source_revision):
+                self.wfile.write((json.dumps(result, ensure_ascii=False) + "\n").encode())
+                if self.gone():
+                    break
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            pass
+
+    def search_panel(self, body, query, limit):
+        workspace = self.server.workspace
+        projects = body["projects"]
+        drafts = body.get("drafts", {})
+        if not isinstance(drafts, dict) or not all(isinstance(text, str) for text in drafts.values()):
+            raise ValueError("Проверьте тексты черновиков")
+        opened = body.get("opened")
+        folder = body.get("folder", "")
+        if (not isinstance(projects, list) or not all(isinstance(p, str) for p in projects)
+                or not isinstance(folder, str) or len(query) > 512
+                or opened is not None and (not isinstance(opened, list) or not all(isinstance(p, str) for p in opened))):
+            raise ValueError("Проверьте область поиска и длину строки (до 512 знаков)")
+        if opened is not None:
+            opened = set(opened)
+        self.start_stream()
+        pending = []
+        binaries = []
+        scanned = missed = unavailable_count = count = 0
+        last = time.monotonic()
+
+        def publish(hit=None, *, checked=False, skipped=False, unavailable=False, **end):
+            nonlocal scanned, missed, unavailable_count, last, count
+            scanned += checked
+            missed += skipped
+            if unavailable:
+                unavailable_count += 1
+                binaries.append(unavailable)
+            if hit:
+                pending.append(hit)
+                count += 1
+            now = time.monotonic()
+            if not end and not (hit and count == 1) and len(pending) + len(binaries) < 40 and now - last < 0.1:
+                return
+            if self.gone():
+                raise ConnectionAbortedError
+            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count,
+                          binaries=binaries, **end)
+            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
+            pending.clear()
+            binaries.clear()
+            last = now
+
+        try:
+            truncated = False
+            for address in dict.fromkeys(projects):
+                before = missed
+                try:
+                    dump, _, scope = workspace.resolve(address)
+                    result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
+                                         panel=publish, scope=scope, folder=folder, opened=opened,
+                                         whole_word=body.get("wholeWord"), drafts=drafts,
+                                         busy=workspace.busy(scope[1:-1] if scope else "main"))
+                except ConnectionError:
+                    raise
+                except (OSError, ValueError, ET.ParseError):
+                    publish(failed=address)
+                    continue
+                if missed > before:
+                    publish(failed=address)
+                truncated = result["truncated"]
+                if truncated:
+                    break
+            publish(done=True, truncated=truncated)
+        except ConnectionError:
+            pass  # The page stopped the search or started a new one.
+
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
@@ -775,8 +902,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/git-history':
                 # Reading the history never holds the lock of the editor.
+                read = git_restore.plan if body.get("op") in ("restorePlan", "restorePair") else git_history.execute
                 try:
-                    result = git_history.execute(workspace, body, self.gone)
+                    result = read(workspace, body, self.gone)
                 except git_workspace.Cancelled:
                     return
                 self.reply(result)
@@ -794,8 +922,9 @@ class Handler(BaseHTTPRequestHandler):
                     transfer = workspace.git_transfer
                     self.reply(transfer.poll(body) if transfer else {})
                     return
+                write = git_restore if body.get("op") in ("restoreCommit", "undoRestore") else git_workspace
                 with self.server.writer:
-                    result = git_workspace.execute(workspace, body)
+                    result = write.execute(workspace, body)
                 self.reply(result)
                 return
             if self.path == '/api/debug':
@@ -861,11 +990,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(qualify(payload, scope))
                 return
             if self.path=='/api/search':
-                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 query = body.get("query")
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
                     raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
+                if "projects" in body:
+                    self.search_panel(body, query, limit)
+                    return
+                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
             if self.path == '/api/usages':
@@ -873,7 +1005,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/check-object':
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
-                self.reply(object_check.check(dump, body))
+                if body.get("ide") is True and "targets" in body:
+                    self.check_objects(dump, body["targets"])
+                else:
+                    self.reply(object_check.check(dump, body))
                 return
             if self.path == '/api/syntax-help':
                 self.reply(syntax_help.request(workspace.platform, body))
@@ -895,17 +1030,20 @@ class Handler(BaseHTTPRequestHandler):
                 except (RuntimeError, OSError) as exc:
                     self.failure(exc, 503, 'Сервер BSL не ответил')
                 return
+            if self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
+                self.reply(dict(writes=project_writes.unfinished(workspace)))
+                return
             # 取消不写入项目，不能在合并写锁后面等待。
             if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
                 self.reply(workspace.change(body))
                 return
-            if self.path == '/api/workspace':
+            if self.path == '/api/workspace' and body.get('op') != 'finishWrite':
                 payload = workspace.change(body, writer=self.server.writer)
                 if not payload.get("missingBase") and not body.get("createBase"):
                     workspace.events.completed(self.path, body, payload)
                 self.reply(payload)
                 return
-            with self.server.writer:
+            with self.server.writer, ExitStack() as locks:
                 if self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
                     if not isinstance(paths, list) or len(paths) > 128:
@@ -916,6 +1054,8 @@ class Handler(BaseHTTPRequestHandler):
                         stamp = metadata_stamp(dump, rel)
                         payload[address] = stamp if self.path == '/api/metadata-stamps' else dict(
                             subscriptions.execution(dump, rel), stamp=stamp)
+                elif self.path == '/api/workspace' and body.get('op') == 'finishWrite':
+                    payload = project_writes.finish(workspace, body)
                 elif self.path == '/api/session':
                     payload=write_session(workspace, body)
                 elif self.path == '/api/pins':
@@ -941,7 +1081,11 @@ class Handler(BaseHTTPRequestHandler):
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
-                    if self.path!='/api/preview' and workspace.busy(project):
+                    module_preview = self.path == '/api/preview' and body["path"].lower().endswith(".bsl")
+                    if module_preview or (not dump.external and self.path in (
+                            '/api/save', '/api/create', '/api/remove-object', '/api/support')):
+                        locks.enter_context(project_lock(dump.root))
+                    if (self.path != '/api/preview' or module_preview) and workspace.busy(project):
                         raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
                     if self.path in ('/api/create', '/api/remove-object') or (
                             self.path == '/api/save' and body["path"].endswith(".xml")):

@@ -3,9 +3,11 @@
 from contextlib import contextmanager
 import os
 import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
-from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, expect, write
+from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, ROOT, Tree, expect, open_module, write
 
 
 class GitPanel(Tree):
@@ -180,6 +182,231 @@ class GitPanel(Tree):
             self.item(page, "ОбщегоНазначения").click()
             expect(page.locator("#gitPairSides")).to_contain_text("рабочая копия")
             expect(page.locator("#gitPairEditor .editor").last).to_contain_text("Ещё не в коммите")
+
+    def test_restore_and_undo(self):
+        self.commit("Начало")
+        file = self.root / COMMON
+        first = file.read_bytes()
+        self.commit("Правка", COMMON, "// Правка")
+        changed = file.read_bytes()
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.click("#perspective button[value=git]")
+            self.choose(page, "Начало")
+            question = page.locator("#gitRestoreText")
+
+            def ask():
+                page.locator("#gitComposition .gitItem").filter(has_text="Общие модули").wait_for()
+                row = page.locator("#gitComposition .gitItem").filter(has_text="ОбщегоНазначения")
+                row.scroll_into_view_if_needed()
+                row.hover()
+                row.locator("[data-restore]").click()
+                expect(question).to_contain_text('Восстановить "Общий модуль ОбщегоНазначения"')
+                expect(question).to_contain_text("заменить 1")
+
+            ask()
+            expect(page.locator("#gitRestoreFile option")).to_have_text(["Заменить: модуль"])
+            sides = page.locator("#gitPairEditor .editor")
+            expect(sides.first).to_contain_text("Правка")
+            expect(sides.last).to_contain_text("Служебные методы")
+            page.click("#gitRestoreCancel")
+            self.assertEqual(file.read_bytes(), changed)
+            # The draft of an open tab is not lost under the restored file.
+            page.evaluate("""active.model.pushEditOperations([], [
+                { range: active.model.getFullModelRange(), text: "// Черновик" }], () => null)""")
+            page.wait_for_function("active.dirty")
+            ask()
+            page.click("#gitRestoreApply")
+            expect(page.locator("#status")).to_contain_text("Сначала сохраните")
+            self.assertEqual(file.read_bytes(), changed)
+            page.evaluate("active.model.undo()")
+            page.wait_for_function("!active.dirty")
+            page.click("#gitRestoreApply")
+            expect(question).to_contain_text("Восстановлено")
+            self.assertEqual(file.read_bytes(), first)
+            page.wait_for_function("active.model.getValue().includes('Служебные методы')")
+            page.click("#gitRestoreUndo")
+            expect(question).to_have_text("Прежние файлы возвращены.")
+            self.assertEqual(file.read_bytes(), changed)
+            expect(page.locator("#gitRestoreUndo")).to_be_hidden()
+
+    def test_draft_in_another_window_and_a_slow_writing(self):
+        self.commit("Начало")
+        file = self.root / COMMON
+        first = file.read_bytes()
+        self.commit("Правка", COMMON, "// Правка")
+        changed = file.read_bytes()
+        with self.session() as page:
+            with page.expect_popup() as window:
+                page.evaluate("() => { window.open(location.href) }")
+            other = window.value
+            other.wait_for_function("() => window.openReference")
+            open_module(other, COMMON)
+            other.evaluate("""active.model.pushEditOperations([], [
+                { range: active.model.getFullModelRange(), text: "// Черновик" }], () => null)""")
+            other.wait_for_function("active.dirty")
+            page.click("#perspective button[value=git]")
+            self.choose(page, "Начало")
+            self.ask(page, "ОбщегоНазначения")
+            page.click("#gitRestoreApply")
+            expect(page.locator("#gitPairMessage")).to_contain_text("вкладках всех окон")
+            self.assertEqual(file.read_bytes(), changed)
+            other.evaluate("active.model.undo()")
+            other.wait_for_function("!active.dirty")
+            held = []
+            page.route("**/api/git", lambda route: held.append(route) if route.request.post_data_json["op"] == "restoreCommit"
+                       else route.fallback())
+            page.click("#gitRestoreApply")
+            expect(page.locator("#gitRestoreCancel")).to_be_disabled()
+            expect(page.locator("#gitPairClose")).to_be_disabled()
+            # Another comparison does not take the place of the writing.
+            self.item(page, "ОбщегоНазначения").click()
+            expect(page.locator("#gitRestorePlan")).to_be_visible()
+            while not held:
+                page.wait_for_timeout(50)
+            held[0].continue_()
+            expect(page.locator("#gitRestoreText")).to_contain_text("Восстановлено")
+            self.assertEqual(file.read_bytes(), first)
+            page.click("#gitRestoreUndo")
+            expect(page.locator("#gitRestoreText")).to_have_text("Прежние файлы возвращены.")
+
+    def ask(self, page, name):
+        row = page.locator("#gitComposition .gitItem").filter(has_text=name)
+        row.scroll_into_view_if_needed()
+        row.hover()
+        row.locator("[data-restore]").click()
+        expect(page.locator("#gitRestoreText")).to_contain_text("Восстановить")
+
+    def test_what_is_offered(self):
+        self.commit("Начало")
+        path = f"Catalogs/{CATALOG}.xml"
+        text = (self.root / path).read_text("utf-8-sig")
+        write(self.root, path, text.replace("<Comment/>", "<Comment>Правка</Comment>", 1))
+        write(self.root, MANAGER, "// Правка")
+        write(self.root, f"Catalogs/{CATALOG}/Ext/Help.xml", "<Help/>")
+        self.commit("Справочник")
+        with self.panel() as page:
+            self.choose(page, "Справочник")
+            self.item(page, CATALOG).click()
+            rows = page.locator("#gitComposition .gitItem")
+            expect(rows).to_have_count(5)
+            # The object and its module. The description and the help come back only with the whole object.
+            self.assertEqual([bool(row.locator("[data-restore]").count()) for row in rows.all()],
+                             ["модуль" in row.inner_text() and "описание" not in row.inner_text() or i == 1
+                              for i, row in enumerate(rows.all())])
+            page.click('#gitCommitInfo [data-files="1"]')
+            expect(rows.first).to_contain_text(".xml")
+            expect(page.locator("#gitComposition [data-restore]")).to_have_count(0)
+            # The history from the menu of the navigator offers the whole object.
+            page.click("#perspective button[value=development]")
+            self.row(page, "Справочники").locator(".arrow").click()
+            self.menu(page, CATALOG).get_by_text("Показать историю", exact=True).click()
+            expect(self.subjects(page)).to_have_text(["Справочник", "Начало"])
+            self.choose(page, "Начало")
+            page.click('#gitCommitInfo [data-restore="filter"]')
+            expect(page.locator("#gitRestoreFile option")).to_have_count(3)
+            expect(page.locator("#gitRestoreApply")).to_be_enabled()
+            held = []
+            page.route("**/api/git-history", lambda route: held.append(route) if route.request.post_data_json["op"] == "restorePair"
+                       else route.fallback())
+            page.select_option("#gitRestoreFile", index=1)
+            expect(page.locator("#gitRestoreApply")).to_be_disabled()
+            page.wait_for_function("() => document.getElementById('gitRestoreApply').disabled")
+            while not held:
+                page.wait_for_timeout(50)
+            held[0].continue_()
+            expect(page.locator("#gitRestoreApply")).to_be_enabled()
+        self.git("mv", COMMON.split("/")[0] + "/ОбщегоНазначения.xml", "CommonModules/Другое.xml")
+        with self.panel() as page:
+            self.choose(page, "Справочник")
+            page.get_by_text("Сравнить с рабочей копией", exact=True).click()
+            expect(self.item(page, "Другое")).to_have_count(1)
+            expect(page.locator("#gitComposition .gitItem").filter(has_text="Другое").locator("[data-restore]")).to_have_count(0)
+
+    def test_references_and_refusal(self):
+        self.commit("Начало")
+        path = f"Documents/{DOCUMENT}.xml"
+        text = (self.root / path).read_text("utf-8-sig")
+        write(self.root, path, text.replace("<Comment/>", "<Comment>Правка</Comment>", 1))
+        with self.panel() as page:
+            self.choose(page, "Начало")
+            page.get_by_text("Сравнить с рабочей копией", exact=True).click()
+            self.ask(page, DOCUMENT)
+            expect(page.locator("#gitRestoreText")).to_contain_text("чего сейчас нет: Документ РеализацияТоваровУслуг")
+            page.click("#gitRestoreCancel")
+            write(self.root, path, text.replace('uuid="', 'uuid="0', 1))
+            page.locator("#gitComposition .gitItem").filter(has_text=DOCUMENT).locator("[data-restore]").click(force=True)
+            expect(page.locator("#gitPairMessage")).to_contain_text("создали заново")
+            expect(page.locator("#gitRestorePlan")).to_be_hidden()
+
+    def test_interrupted_writing_is_offered_at_the_start(self):
+        sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+        import project_writes
+        from metadata import Dump
+        from projects import Workspace
+        from storage import workspace_scope
+        file = self.root / COMMON
+        old, config = file.read_bytes(), self.root / "Configuration.xml"
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")):
+            ws = Workspace(Dump(self.root))
+            try:
+                real = project_writes.put
+
+                def crash(path, *args, **options):
+                    if path == config.resolve():
+                        raise KeyboardInterrupt
+                    real(path, *args, **options)
+
+                with workspace_scope(ws), patch.object(project_writes, "put", crash), self.assertRaises(KeyboardInterrupt):
+                    project_writes.commit({file.resolve(): (old, b"// new"), config.resolve(): (config.read_bytes(), b"new")},
+                                          "0" * 32, title="Проверка")
+            finally:
+                ws.close()
+        with self.session() as page:
+            fields = page.locator("#wsFields")
+            expect(fields).to_contain_text('операция "Проверка". Записано файлов 1 из 2')
+            page.click("#wsCancel")
+            page.evaluate("""() => {
+                const pending = offerUnfinished();
+                projects.modal("Настройки", "<p>Настройки проекта</p>", "Готово", () => {});
+                return pending;
+            }""")
+            expect(fields).to_contain_text("Настройки проекта")
+            page.click("#wsApply")
+            expect(fields).to_contain_text('операция "Проверка"')
+
+            def checked(response):
+                return (response.url.endswith("/api/workspace") and response.request.method == "POST"
+                        and response.request.post_data_json.get("op") == "unfinishedWrites")
+
+            # The dialog checks for the next operation. Let that answer arrive before navigating away.
+            with page.expect_response(checked) as after:
+                page.get_by_role("button", name="Вернуть прежние файлы").click()
+            self.assertEqual(after.value.json()["writes"], [])
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertEqual(file.read_bytes(), old)
+            with page.expect_response(checked) as answer:
+                page.reload()
+            self.assertEqual(answer.value.json()["writes"], [])
+            expect(page.locator("#wsDialog")).to_be_hidden()
+
+    def test_deleted_object_from_its_history(self):
+        self.commit("Начало")
+        text = (self.root / "Configuration.xml").read_text("utf-8-sig")
+        (self.root / f"Catalogs/{CATALOG}.xml").unlink()
+        write(self.root, "Configuration.xml", text.replace(f"<Catalog>{CATALOG}</Catalog>", ""))
+        self.commit("Удаление")
+        with self.panel() as page:
+            page.evaluate("path => gitTools.showHistory('main', path)", f"Catalogs/{CATALOG}.xml")
+            expect(self.subjects(page)).to_have_text(["Удаление", "Начало"])
+            # The deleting commit has no object, the version comes from its parent.
+            self.choose(page, "Удаление")
+            page.click('#gitCommitInfo [data-restore="filter"]')
+            expect(page.locator("#gitRestoreFile option")).to_contain_text(["Добавить: описание", "строка в составе"])
+            page.click("#gitRestoreApply")
+            expect(page.locator("#gitRestoreText")).to_contain_text("Восстановлено")
+            self.assertIn(f"<Catalog>{CATALOG}</Catalog>", (self.root / "Configuration.xml").read_text("utf-8-sig"))
+            self.assertTrue((self.root / f"Catalogs/{CATALOG}.xml").is_file())
 
     def test_changes_made_outside(self):
         with self.panel() as page:

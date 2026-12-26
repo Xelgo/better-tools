@@ -404,7 +404,7 @@ def test(root, version):
             assert ">Извне<" in cfg.read_text("utf-8-sig")
             ib("config", "export", root / "verified")
             assert (root / "verified" / module).read_text("utf-8-sig").strip() == "// external"
-            assert any(">База<" in p.read_text("utf-8-sig") for p in cfg.parent.glob(".metadata/BetterTools/**/merge/*/Configuration.xml"))
+            assert any(">База<".encode() in p.read_bytes() for p in cfg.parent.glob(".metadata/BetterTools/**/merge/*/*.copy"))
             # Change just one separately versioned module in the database.
             manager = "Documents/Order/Ext/ManagerModule.bsl"
             (incoming / manager).write_bytes(b"// remote manager\r\n")

@@ -15,8 +15,8 @@ UNDO, REDO, HELP = ("⌘Z", "⇧⌘Z", "⌘F1") if sys.platform == "darwin" else
 SETS = {
     "development": ["Сохранить (Ctrl+S)", f"Отменить ({UNDO})", f"Повторить ({REDO})", LINE, "Обновить базу (F7)",
                     "Запустить отладку (F5)", "Запустить без отладки", LINE, "Поиск по метаданным (Ctrl+P)",
-                    "Показать в дереве (Ctrl+T)", "Проблемы BSL (Ctrl+Shift+M)", f"Синтакс-помощник ({HELP})"],
-    "debug": ["Продолжить (F5)", "Шаг через (F10)", "Шаг в (F11)", "Шаг из (Shift+F11)", "Завершить", LINE,
+                    "Показать в дереве (Ctrl+T)", "Проблемы (Ctrl+Shift+M)", f"Синтакс-помощник ({HELP})"],
+    "debug": ["Продолжить (F5)", "Шаг через (F10)", "Шаг в (F11)", "Шаг из (Shift+F11)", "Идти до курсора", "Завершить", LINE,
               "Точка останова (F9)", "Остановка по ошибке", "Добавить в табло (Shift+F9)", "Замер", LINE,
               "Сохранить (Ctrl+S)", "Обновить базу (F7)"],
     "git": ["Обновить состояние", "Получить изменения", "Получить и обновить", "Отправить", LINE, "Закоммитить",
@@ -98,7 +98,7 @@ class Toolbar(Browser):
         with self.session() as page:
             open_module(page, COMMON)
             page.click("#ideSettings")
-            for command, key in (("save", "F8"), ("update", "Backspace"), ("launch", "Control+F9")):
+            for command, key in (("searchNext", "Backspace"), ("save", "F8"), ("update", "Backspace"), ("launch", "Control+F9")):
                 page.click(f'[data-binding="{command}"]')
                 page.keyboard.press(key)
             page.click("#wsApply")

@@ -68,6 +68,25 @@ panelDock сохраняет для каждой перспективы расп
 
 Состав определяется только по путям, поэтому работает и для удалённых объектов. compare сравнивает два коммита или коммит с рабочей копией и отвечает в том же виде, что и commit. Слева стоит предок, а у коммитов разных веток более ранний по дате. Пока панель видна, опрос /api/source-changes возвращает отметку ссылок репозитория. При её изменении список читается заново на том же месте. Проверить слияния, несколько корней, границы страниц, отбор по объекту после переименования, пустой репозиторий, отделённый HEAD и неполную копию.
 
+### Восстановление из коммита
+
+    строка состава → restorePlan, restorePair (/api/git-history) → сравнение и вопрос → restoreCommit (/api/git) → при необходимости undoRestore
+
+Восстанавливается объект целиком, модуль, форма или макет конфигурации и расширения, остальное отклоняется до записи. План (git_restore.py) извлекает файлы коммита через отдельный временный индекс, поэтому переводы строк такие же, как при обычном извлечении. Фильтры Git и указатели LFS отклоняются. Объекты коммита и проекта сверяются по UUID от конфигурации до части, права поддержки берутся по текущим владельцам. Удалённый объект возвращается в состав перед своим прежним соседом. restorePair показывает ровно те две версии, которые есть в плане. Перед записью план строится заново и сверяется с показанным. Несохранённые документы окна одной рабочей области спрашивают друг у друга через BroadcastChannel.
+
+До Git 2.40 IDE проверяет фильтры коммита через отдельный временный индекс и `check-attr --cached`. При составлении плана и перед записью IDE ищет UUID удалённого объекта в каталоге его вида, формы и макета у владельца, подсистемы во всём дереве подсистем. При показе файла (restorePair) поиск не повторяется.
+
+Восстановление, объединение с базой и заимствование используют общую запись файлов (project_writes.py). На время записи и отката сервер блокирует каждый каталог проекта для всех рабочих областей, если диск поддерживает блокировки. Пока проект занят записью или операцией платформы, проверку журнала можно повторить. Конфигурация и расширения входят в одну операцию.
+
+    нумерованные копии в merge/<номер> → unfinished.json с версией, проектами, относительными путями и хешами
+    сверка и публикация каждого файла → отметка шага в steps → обновление реестра → общая отметка завершения → written.json
+    ошибка → возврат только тех файлов, которые совпадают с записанными → при неудаче unfinished.json остаётся
+    открытие IDE → unfinishedWrites → вопрос → finishWrite
+
+При открытии IDE проверяет журнал и хеши по одному файлу вне блокировки редактора. Перед возвратом проверяет ещё раз. Если изменились владельцы, права, состав или файлы, в журнале нет подтверждения записи либо прервана смена идентификатора в реестре, IDE показывает путь к копиям. Частичный возврат после перезапуска запрещён.
+
+Новый файл публикуется без замены появившегося. Файл, который изменила другая программа, остаётся как есть. Проверить заполненный диск на каждом шаге, закрытие посреди записи, занятый файл в Windows, правку между планом и записью, замок, удалённый объект и форму, отмену.
+
 ### Действия в истории Git
 
     Меню коммита или ссылки → POST /api/git (historyOptions) → причины отказа или подтверждение
@@ -291,7 +310,7 @@ panelDock сохраняет для каждой перспективы расп
 - В подменю документа и справочника показываются допустимые реквизит, форма, табличная часть, макет, команда и после разделителя однотипный объект (Ins). Команды открытия модулей, предопределённых данных и основных форм учитывают метаданные. Конструкторы не входят в этот этап.
 - Сочетания дерева в настройках рабочей области включают Ins, F2, Alt+Shift+F2, F9, Del, Ctrl+Shift+Up/Down, Alt+Shift+Enter и Alt+Enter. Их можно снять, изменить и сбросить. В редакторе F9 сохраняет действие отладчика. Разделы клавиатуры, меню и reader согласованы по областям действия. Ввод текста, диалог, повтор клавиши и отсутствие выбора не запускают добавление.
 - F9 предлагает новое имя. Копия реквизита и части с колонками получает новые идентификаторы в черновике. Копия документа или справочника создаётся через /api/create с проверкой исходного файла и регистрацией в Configuration.xml после публикации файлов. Перестановка зарегистрированных объектов изменяет только позиции ссылок своего вида через /api/save с проверкой ревизии. Перемещения полей и частей остаются в черновике.
-- Поиск входящих ссылок открывает результаты без подтверждения удаления. Для исходящих ссылок показывать связи выбранного узла с метаданными. В дополнительных сведениях показывать полное имя и идентификатор. Редакторы характеристик, дополнительных индексов и справки читают свойства через /api/tree-property и сохраняют по явной команде через /api/save с проверкой ревизии, принадлежности объекта и правил поддержки. Характеристики находятся в описании объекта, индексы в Ext/AdditionalIndexes.xml, страницы справки в Ext/Help. При конфликте с черновиком владельца предложить сохранить его первым. Сохранять идентификаторы существующих индексов, порядок полей и неизменённые описания. Не исполнять HTML справки в контексте IDE.
+- Поиск входящих ссылок открывает результаты без подтверждения удаления. Для исходящих ссылок показывать связи выбранного узла с метаданными. В дополнительных сведениях показывать полное имя и идентификатор. Редакторы характеристик, дополнительных индексов и справки читают свойства через /api/tree-property и сохраняют по явной команде через /api/save с проверкой ревизии, принадлежности объекта и правил поддержки. По умолчанию Ctrl+S сохраняет правки в этих окнах. На macOS также действуют Cmd+S для сохранения и Cmd+Shift+M для вызова панели "Проблемы BSL" вне диалога. Характеристики находятся в описании объекта, индексы в Ext/AdditionalIndexes.xml, страницы справки в Ext/Help. При конфликте с черновиком владельца предложить сохранить его первым. Сохранять идентификаторы существующих индексов, порядок полей и неизменённые описания. Не исполнять HTML справки в контексте IDE.
 - Проверить на синтетических документах и справочниках прямое открытие и подключение проекта вне рабочей области, тип и родителя нового поля, отмену, сохранение, блокировки и переназначение после перезагрузки. Проверять поиск ссылок без удаления и перемещение только внутри одной коллекции.
 
 Reader хранит проверенный снимок настроек в ide-settings.json рядом с layout.json через storage.py. В профиле сохраняются название, вид клиента, способ входа, имя пользователя при явном выборе, параметр запуска, сервер отладки и псевдоним. Пароли в настройки не попадают. В «Запуске с параметрами» и в «Отладке…» у базы выбирают сохранённый профиль. Общие поля заменены выбором профиля и сводкой, дополнительные параметры отладки свёрнуты. Без профилей разовые поля подключения доступны в этом же блоке.
@@ -365,6 +384,21 @@ F2 и команда «Показать значение в отдельном �
 Точка останова держится за свой код. Правка текста сразу сдвигает её в редакторе и в списке, удаление строки снимает точку, отмена возвращает её вместе с условием и состоянием. Если две точки оказались на одной строке, остаётся первая по тексту. Когда текст заменён целиком (Git, выгрузка из базы, внешняя программа), строка находится сравнением старого и нового текста, а если старый текст неизвестен, по коду строки. Если кода больше нет, точка остаётся в списке с прежним номером и бледной отметкой, пока код не вернётся. На строку с другим кодом она не встаёт. Точки удалённого модуля и недоступного проекта хранятся, но не показываются и в 1С не отправляются.
 
 breakpoints.json хранит номера строк сохранённого текста: они записываются при сохранении модуля, несохранённая правка их не меняет. 1С получает номера строк того модуля, который сохранён к началу сеанса. Правка и сохранение во время сеанса не меняют их до обновления базы, а место остановки показывается у того же кода в новом тексте. Для этого страница помнит тексты начала сеанса и сохраняет изменившиеся в sessionStorage, чтобы пережить перезагрузку. Обновление базы заменяет тексты только обновлённых проектов. Точки, изменённые во время запуска, уходят в 1С при появлении сеанса. Точку на строке, которой ещё нет в базе, IDE в 1С не отправляет и сообщает об этом.
+
+На паузе команда "Идти до курсора" доступна в контекстном меню модуля, на панели кнопок и в меню "Отладка". Shift+F10 открывает контекстное меню. Сочетания для новых команд можно назначить в настройках.
+
+    Строка редактора → строка в базе → RunToCursor с идентификаторами сеанса, предмета и остановки
+    DebugSession → временная точка → Continue → первая остановка любого предмета → обычные точки
+
+Если строки ещё нет в базе или на ней нет кода, IDE сообщает об этом и оставляет отладчик на паузе. Место остановки на исполняемой строке определяет 1С. Временная точка существует только в сеансе. Проверить, что её нет в списке, файле и MCP, а условие обычной точки на той же строке сохраняется.
+
+Панель показывает "Выполняется до курсора · Модуль, строка N" и кнопку "Отменить". Второй переход заменяет первый. Повторный стек уже остановленного предмета и возврат с сервера в клиент того же сеанса (seanceNo) сохраняют переход. Он отменяется при новой остановке, отключении исходного предмета, выходе последнего предмета сеанса, обновлении базы, отключении отладчика и по командам "Отключить все" и "Убрать все". В подтверждении удаления отдельно указано количество точек вне списка, если в черновике удалили их строки.
+
+При потере связи отладчик отменяет переход и отправляет обычные точки после успешного опроса. Сообщение об отмене остаётся до следующей команды или остановки.
+
+В панели "Точки останова", её контекстном меню и меню "Отладка" команды "Отключить все" и "Включить все" меняют состояние точек во всех модулях рабочей области. "Убрать все точки останова" один раз запрашивает подтверждение с количеством точек. Проверить отмену, сохранение условий при переключении и сохранность правил остановки по ошибке во всех случаях.
+
+После успешной команды продолжения, шага или перехода до курсора сверять остальные остановки с getDbgAllTargetStates. Признаки stopByBP и suspendedByOther описывают причину паузы. По ним нельзя определить, кто продолжил работу. В окне и MCP сохранять стек и идентификатор каждой оставшейся остановки. При сбое запроса повторять сверку при следующем опросе предметов.
 
 Одновременно активен один сеанс рабочей области. Настройки и точки отправляются до запуска клиента. Пустой список имён разрешает все имена, иначе подключаются только совпадающие предметы выбранных типов. Отключение освобождает отладчик и оставляет клиент работать. Сеанс принимает команды только со своим идентификатором, а шаг и вычисление требуют актуальной остановки. При продолжении значения и стек сбрасываются. Старые ответы не должны менять новый кадр. Выражения пользователя могут иметь побочные эффекты, их текст и значения не записываются в журнал.
 
@@ -675,6 +709,12 @@ On a disposable copy exercise editing and reopening BSL, nested object propertie
 
 ## Spreadsheet templates
 
+The sheet tab keeps one undoable draft per border or name command. Header clicks select whole rows or grid columns, Shift extends the selection. Apply all, perimeter, internal, individual outer edges or no borders to the selected cells, treating a merge as one cell. Exclude unused spare space on the unselected axis. Preserve other edges, colors and shared formats. Check the six line presets, inherited borders, partial merges and untouched neighbours after save and reopen.
+
+Keep the selection between border commands. Ignore column settings beyond the declared width when outlining rows. Reject the entire command with a reason if it touches a whole-column merge (r=-1) on that grid. Clearing borders masks only inherited lines. Applying and clearing borders on blank cells in one draft leaves the XML intact. Expand indexTo groups for display and split them around edited rows on save. Show the reason in the lock tooltip for unsupported XML.
+
+Assign a unique name to rows, columns or a rectangle. Reject names matching cell, row or column addresses (R1C1, R2, C3), ignoring case. Navigate overlapping names independently, rename or remove only the chosen name and warn that module references stay unchanged. Check duplicate names ignoring case, undo, locked files, extensions and reloading. The XML writer validates area bounds, grid and line choices and reuses equivalent palette entries.
+
 Show two spare columns for each column grid and two spare rows on the default grid within editor limits. Include them in fit, selection and keyboard navigation, including on locked templates. The reader supplies working bounds separately from stored dimensions. Opening, selecting, undoing or saving unrelated changes must not materialize the spare cells. On explicit save, extend only the axes and grids touched by data, formatting or a merge, then project fresh working bounds. Check the 25 × 74 АвансовыйОтчет template, sparse edits past its corner, save and reopen, and a template with multiple grids.
 
 Start observing the sheet viewport after the editor has initialized its tab state. Reloading with a delayed editor script must not raise an error before the metadata tree appears.
@@ -749,6 +789,14 @@ Own rules live in `module_rules.py` and run in `_diagnose` after the report of t
 
 MCP `check_object` reads the saved XML of one object with its forms, or of one form (`object_check.py`), and never starts 1C or writes files. A rule that may give a false alarm is a warning. What the standard configurations of 1C do regularly is not reported, for example another number of handler parameters. In an extension a missing object is a warning if the main configuration has it or is unknown, otherwise an error. Severities follow 1C 8.5.1 (#39). A data path to a missing field of an object and an unknown event of a subscription are errors, 1C refuses to load them. Repeated names or identifiers of form items and one attribute with the UUID of its owner are warnings, 1C loads them and `/CheckConfig` is silent. A missing field stays a warning where the fields are not all known: value tables and an extension without the main configuration. Dynamic lists, external sources, record sets of registers and other unresolved types are not checked. A field in the saved list of an attribute is reported for simple values, objects whose fields are all known and value tables, otherwise nothing is said. Every new rule needs a broken file in `tests/ide/test_object_check.py` and must stay silent on objects created by the IDE.
 
+    IDE targets in tree order → one POST → server checks one object per NDJSON line → Problems refreshes at most once per second and on completion.
+    Source revision changes → discard configuration names and sibling UUIDs before the next object. End of request → drop the cache.
+    Stop or disconnect → keep completed reports, stop reading objects. The editor stays available throughout.
+
+The navigator and editor command palette run "Проверить объект" through `/api/check-object` with `ide: true`. A configuration or extension is checked one object at a time, including nested subsystems. Stop leaves completed reports in Problems. The key includes the project prefix. Checking a form replaces just that form's findings. Saved changes mark existing findings as "Проверено до изменения" until rechecked. Each draft scope is marked until discarded or saved. The watcher submits a batch once, including project resets. Tree reconciliation removes absent owners. External processors and reports are available only through MCP. Commands without a visible button need no handler. XML element indices match the property inspector. Analyzer reports and markers have separate lifetimes.
+
+Warning examples from `tests/ide/test_object_check.py` follow. The IDE keeps `unread` (access denied to Form.xml) and `module` (unfinished Подобрать procedure). The following stay in MCP only. `duplicate-uuid` (Комментарий has the document UUID), `duplicate-id` (two controls with id 3), `duplicate-name` (Номер and номер), `missing-file` (no Form.xml), `unregistered` (Лишняя.xml outside the form list), `reference` (rights on Catalog.Нет or a reference only in the base), `right` (Reed), `data-path` (Итоги.Нет in a value table), `command` (Подбор without a command), `handler` (Подобрать without an action), `event` (OnChanged) and `handler-context` (OnOpen without a client directive).
+
     Monaco revision → reader → didOpen/didChange → versioned publishDiagnostics or negotiated pull
     matching response → Problems and markers → click → module and location
     explicit project scan → exported BSL files → temporary LSP open / report / close
@@ -794,7 +842,15 @@ For borrowed objects, resolve exported manager and common module methods first i
 
 Verify F12 and Ctrl+click from an unsaved form module with an omitted manager module, a partially extended common module, and a local export shadowing an inherited one.
 
-In the desktop editor, Ctrl over a resolved procedure or function call underlines its name and shows a hand pointer. Releasing Ctrl removes the link. Ctrl+click and F12 go to the declaration, including from another definition. Resolve local names and explicit self references in the current draft. For common modules and metadata managers, resolve exported methods in the named module using the same metadata as completion. Never fall back to an unrelated local method for an unknown receiver. Ignore strings and comments.
+In the desktop editor, Ctrl over a resolved procedure or function call underlines its name and shows a hand pointer. Releasing Ctrl removes the link. Ctrl+click and F12 go to the declaration, including from another definition. Resolve local names and explicit self references in the current draft. For common modules and metadata managers, resolve exported methods in the named module using the same metadata as completion. Never fall back to an unrelated local method for an unknown receiver. Ignore strings and comments for method calls.
+
+F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card and reveal the node in the navigator. Resolve manager collections, common modules, query tables and quoted types. Select a trailing attribute or enum value in the card. Respect local variables, parameters and the module's project context.
+
+Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes, tabular sections and forms share the same cancellable scan of saved files in the selected configuration and linked projects. Include local calls and XML handlers of external modules. The panel and MCP find_usages share group totals and reasons for possible uses, including names in dynamic code, short form names, fields in composition settings and handlers assigned by other modules. Group repeated uncertain calls and field names by file and reason, count mentions and collapse "Возможно" after the certain results. Exclude references to a different owner. A query field with an unresolved source is a possible use.
+
+Show progress and pages of 1000 matches. Distinguish platform events and missing declarations from empty results. Keep the next page available after cancellation or failure. Scan the descriptor of an external project even without a module folder. Report unread projects and files and explain the limits of an empty search (drafts, protected modules without text, Form.bin and assembled names). Mark results stale after source changes or checkout. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
+
+Keep separate results and selections for "Поиск" and "Использования". Within each usage group, show the same project, object and file hierarchy as in module search. Up and Down move focus. F8 and Shift+F8 follow matches in the active panel, skipping "Показать ещё". Select the original match only if the text at its saved position still agrees. Both panels warn about drafts and stale results within their own scope.
 
     hover → Monaco definition provider → current draft or local reader → link only
     click / F12 → same provider → activate existing or new tab → reveal declaration
@@ -1105,7 +1161,7 @@ reordering must select the named sibling, including when child names repeat in t
 
 При одинаковых входных байтах и цели результат повторяем вплоть до байта, независимо от имён каталогов и времени. Сохраняем идентификаторы, неизвестные узлы, комментарии, BSL и двоичные данные. Для смены версии исключаем служебный ConfigDumpInfo.xml. Блокируем смешанные или неизвестные версии и заведомо несовместимые значения. Исходники на месте не изменяем. Переход не меняет режим совместимости основной конфигурации и не запускает платформу.
 
-Проверить через tests/check_xml_conversion.py повторяемость, отсутствие потерь при возврате к 2.20, конфликты, устаревшие планы и MCP. Сравнить с выгрузкой тех же объектов после импорта, применения и экспорта на 8.5 и 8.3 в изолированных файловых базах.
+Проверить через tests/check_xml_conversion.py повторяемость, отсутствие потерь при возврате к 2.20, конфликты, устаревшие планы и MCP. Сравнить с выгрузкой тех же объектов после импорта, применения и экспорта на 8.5 и 8.3 в изолированных файловых базах. Проверить публикацию копии, когда Windows возвращает короткое имя временного каталога.
 
 ## Designer metadata creation and field editing
 
@@ -1272,7 +1328,7 @@ Update → локальный индекс → сравнение с подтв�
 
 Наблюдатель группирует события одной записи. При изменении отдельного файла читать только его, при удалении исключать путь. Ссылки, посторонние пути и служебные каталоги не обходить. При потере событий или невозможности наблюдения снова сверять состав и признаки. Внешние обработки наблюдать в границах подключённого объекта без включения в обновление ИБ. Ни событие, ни пересчёт кеша не подтверждают запись в ИБ.
 
-Открытые вкладки без правок перечитывать по событию, в том числе редакторы со своим видом: СКД, MXL, права, предопределённые данные, состав плана обмена, XDTO. Курсор и прокрутка модуля остаются на своём коде. Смена только переводов строк или BOM не меняет текст и историю отмены. Черновик не заменять: сообщить в строке состояния, что файл изменён, и взять новую версию после отмены правок. Под открытым диалогом вкладку со своим видом не менять до его закрытия. Чтение, начатое до события, повторить. Файл, который не читается, не запрашивать без нового события. Без наблюдателя страница сверяет признаки файлов открытых вкладок, а полный обход идёт раз в 15 секунд. Проверка: `tests/ide/test_outside_changes.py`.
+Открытые вкладки без правок перечитывать по событию, в том числе редакторы со своим видом: СКД, MXL, права, предопределённые данные, состав плана обмена, XDTO. Курсор и прокрутка модуля остаются на своём коде. Смена только переводов строк или BOM не меняет текст и историю отмены. После записи карточки обновлять отметку файла в дереве. Запоздалое уведомление о своей записи не должно вызывать предупреждение в новом черновике. Черновик не заменять: сообщить в строке состояния, что файл изменён, и взять новую версию после отмены правок. Под открытым диалогом вкладку со своим видом не менять до его закрытия. Чтение, начатое до события, повторить. Файл, который не читается, не запрашивать без нового события. Без наблюдателя страница сверяет признаки файлов открытых вкладок, а полный обход идёт раз в 15 секунд. Проверка: `tests/ide/test_outside_changes.py`.
 
 На Windows исключать уведомления об изменении только времени доступа до накопления пакета. Массовое чтение XML и BSL при открытии проекта не должно повторно запускать проверку. Сохранять уведомления об изменениях содержимого, имён и состава каталогов, включая замену файла с восстановленным временем записи.
 
@@ -1975,6 +2031,7 @@ diagnostics. Never invent XML event bindings for object or manager procedures.
 ### Add bound form controls
 - Реквизиты → Добавить реквизит формы → проверка имени, типа и квалификаторов → formSteps.attribute → предпросмотр. Вкладка формы владеет черновиком. Новый путь сразу доступен для вывода поля и перетаскивания. Реквизиты объекта при этом не меняются.
 - Обычная группа создаётся без пути к данным. Перенос в группу и обратно сохраняет порядок, привязки и свойства. Мастер формы элемента справочника предлагает и табличные части с колонками.
+- В окне "Добавить поля" не предлагать уже размещённые стандартные реквизиты. Для "Код" и "Наименование" учитывать пути к данным с именами Code и Description.
 - Для события в изменённой форме предложить сначала сохранить черновик. После успешной записи найти исходный элемент по имени и виду, затем открыть диалог привязки. При конфликте или несохранённом модуле остановиться до привязки.
 - Проверить на независимой выгрузке создание, отмену и повтор, многострочное поле в группе, сохранение, клиентское событие и повторное открытие. Сохранить посторонние узлы XML и существующий код модуля. Ошибки имени, типа, размещения или ревизии не должны изменять файлы.
 - In the managed form designer, the Elements toolbar, Insert key and context menu open a dialog for the data path, element name, title, kind and container. Dragging a form or owner attribute from the upper right pane to the outline or preview creates a bound control at the indicated position.
@@ -2030,6 +2087,46 @@ The merge request may include moduleResults, a list of {index, text} for distinc
 Поиск BSL из IDE и MCP использует одну выборку доступных модулей, без ссылок,
 служебных каталогов и виртуальных модулей. Сохранять сортировку путей, номера
 строк, регистр исходного текста, Unicode casefold и признак превышения лимита.
+
+Ctrl+Shift+F открывает панель "Поиск". В IDE /api/search передаёт совпадения
+по мере обхода, без предварительной загрузки списка файлов. Группировать по
+проекту, объекту и модулю. Искать в сохранённых модулях всех проектов,
+текущего проекта, объекта или открытых вкладок. Учитывать флажки регистра
+и целого слова. Показывать ход поиска, остановку и предел в 1000 совпадений.
+Проверять границу слова только с той стороны, где запрос начинается или
+заканчивается буквой, цифрой или подчёркиванием. Читать модули на поддержке.
+Отдельно считать модули без исходного текста. При ошибке отметить проект
+в списке и продолжить поиск. Щелчок, Enter, F8 и Shift+F8 сохраняют список
+и выбор. Ошибка выбора области сохраняет предыдущий поиск. Предупреждать
+о черновиках отдельно. После изменения модуля на диске, массового изменения,
+сброса наблюдения или смены ветки Git отмечать результаты как устаревшие.
+Повторять поиск только по команде, в том числе из истории запросов.
+Для MCP сохранять ответ по строкам одного проекта. В `search_in_code` включать модули на поддержке и отмечать совпадения в закрытых для правки модулях полем `readOnly: true`. Сначала показывать совпадения в доступных для правки модулях. В `find_usages` возвращать название проекта и путь внутри него. Модули на поддержке доступны для чтения, просмотра структуры и проверки через MCP. При отказе в записи указывать причину.
+
+Ctrl+Shift+H раскрывает замену в панели "Поиск". На macOS также работает
+Cmd+Shift+H, пока пользователь не изменил сочетание.
+Поиск с заменой учитывает черновики существующих модулей. Для нового модуля
+предложить сначала сохранить его. Показывать старый и новый текст, флажки
+совпадения, модуля, объекта и проекта. Для модулей без исходного текста,
+под запретом поддержки или в занятом проекте показывать причину без флажка.
+Запрет поддержки определять по тому же полю `readOnly`, что и в MCP.
+Один раз подтвердить число совпадений, модулей и проектов. При подтверждении
+предупредить о неполном поиске или пределе в 1000 совпадений. Заменять только
+отмеченные позиции в пределах выдачи, регистр брать из строки замены.
+Пустая строка удаляет совпадение. Проверять ревизию файла и версию черновика.
+В открытом модуле применять одну операцию Monaco, в закрытом использовать
+обычное сохранение. Сохранять BOM и при прежнем числе строк все переводы строк,
+включая смешанные. Обновлять результаты поиска, диагностику и точки останова.
+"Остановить" при замене и отмене завершает текущий модуль. Esc не закрывает
+окно хода операции. Предупреждать при попытке закрыть IDE во время работы.
+Перед заменой и отменой в каждом модуле проверять блокировку проекта
+и занятость платформой, включая открытые модули. При отказе пропустить
+модуль и продолжить со следующим.
+Показать имена изменённых и пропущенных модулей с причинами. Хранить отмену
+до начала следующей замены или закрытия окна IDE. Новый поиск её не сбрасывает.
+После сохранения той же версии открытого модуля проверять файл по ревизии
+вкладки. Более поздние правки не трогать. Повторная отмена обрабатывает
+только модули, в которых отмена не прошла или не успела начаться.
 
 При поиске использований отбор кандидатов по имени и UUID сохраняет таблицу
 преобразования байтов reader. UTF-16, черновики и классификация ссылок остаются

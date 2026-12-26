@@ -1,3 +1,31 @@
+window.moduleInfo = (() => {
+  function objectPath(path, project) {
+    const parts = path.slice(project.project.prefix.length).split("/");
+    if (project.project.kind === "external" || parts[0] === "Ext" || parts.length === 1) return project.cfg.path;
+    return project.project.prefix + parts[0] + "/" + parts[1].replace(/\.xml$/i, "") + ".xml";
+  }
+  function describe(path) {
+    const project = projects.forPath(path);
+    const { prefix } = project.project;
+    const parts = path.slice(prefix.length).split("/");
+    const object = objectPath(path, project);
+    const cfg = object === project.cfg.path;
+    const kind = cfg ? project.cfg.kind : project.schema.folders[parts[0]];
+    const objectName = cfg
+      ? kindNames[kind] + "." + project.cfg.label
+      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1].replace(/\.xml$/i, "");
+    const stem = parts.at(-1).replace(/\.bsl$/i, "");
+    const form = parts.at(-2) === "Form";
+    const module = form ? "Модуль формы" : project.schema.moduleLabels[stem] || stem;
+    const start = project.project.kind === "external" ? 1 : cfg ? 0 : 2;
+    const nested = parts.slice(start, parts.indexOf("Ext", start));
+    const moduleName =
+      nested.length >= 2 ? module + " · " + nested.filter((_, i) => i % 2).join(".") : module;
+    return { path, project, object, kind, objectName, moduleName };
+  }
+  return { objectPath, describe };
+})();
+
 // The view only projects accepted reports. Selection and filters never change Monaco markers.
 window.createProblemView = function createProblemView(reports, navigate, changed) {
   const { levels, types } = problemRules;
@@ -131,30 +159,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
   function scope() {
     return filters.all ? "all" : filters.scope;
   }
-  function objectPath(path, project) {
-    const parts = path.slice(project.project.prefix.length).split("/");
-    if (project.project.kind === "external" || parts[0] === "Ext" || parts.length === 1) return project.cfg.path;
-    return project.project.prefix + parts[0] + "/" + parts[1].replace(/\.xml$/i, "") + ".xml";
-  }
-  function describe(path) {
-    const project = projects.forPath(path);
-    const { prefix } = project.project;
-    const parts = path.slice(prefix.length).split("/");
-    const object = objectPath(path, project);
-    const cfg = object === project.cfg.path;
-    const kind = cfg ? project.cfg.kind : project.schema.folders[parts[0]];
-    const objectName = cfg
-      ? kindNames[kind] + "." + project.cfg.label
-      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1];
-    const stem = parts.at(-1).replace(/\.bsl$/i, "");
-    const form = parts.at(-2) === "Form";
-    const module = form ? "Модуль формы" : project.schema.moduleLabels[stem] || stem;
-    const start = project.project.kind === "external" ? 1 : cfg ? 0 : 2;
-    const nested = parts.slice(start, parts.indexOf("Ext", start));
-    const moduleName =
-      nested.length >= 2 ? module + " · " + nested.filter((_, i) => i % 2).join(".") : module;
-    return { path, project, object, kind, objectName, moduleName };
-  }
+  const { objectPath, describe } = moduleInfo;
   function inScope(report) {
     const mode = scope();
     if (mode === "all") return true;
@@ -165,6 +170,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     const path = selected?.path || selected?.owner;
     if (!path || projects.forPath(path) !== report.project) return false;
     if (mode === "object") return report.object === objectPath(path, report.project);
+    if (report.metadata) return objectPath(path, report.project) === report.object;
     if (path.endsWith(".bsl")) return report.path === path;
     if (path === configuration.path) return report.object === path;
     return report.path.startsWith(path.replace(/\.xml$/i, "/"));
@@ -187,6 +193,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     return node;
   }
   function glyph(row) {
+    if (row.kind === "metadata") return icon("list-checks");
     if (row.kind === "level") return icon(levels[row.key][2], "rule-" + row.key);
     if (row.kind === "object") return nodeIcon({ kind: row.type || "Object" });
     if (row.kind === "project") return nodeIcon(row.type, "projectIcon");
@@ -199,7 +206,8 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       total = 0;
     }
     const query = search.value.trim().toLowerCase();
-    for (const report of additions || reports.values()) {
+    for (const report of additions || [...reports.values(), ...objectCheck.results.values()]) {
+      if (!report.items.length) continue;
       if (!inScope(report)) continue;
       const { project, object, objectName, moduleName, path } = report;
       const match =
@@ -219,7 +227,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
         let parent = branch(null, project.workspaceId, project.label, "project", project.type);
         if (grouped) parent = branch(parent, row.level, levels[row.level][1], "level");
         parent = branch(parent, object, objectName, "object", report.kind);
-        const mod = branch(parent, path, moduleName, "module");
+        const mod = branch(parent, path, moduleName, report.metadata ? "metadata" : "module");
         (mod.items ??= []).push(row);
         mod.path = path;
       }
@@ -276,12 +284,13 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     button.style.setProperty("--indent", row.depth);
     if (row.item) {
       const item = row.item;
-      const pos = item.startLineNumber + ":" + item.startColumn;
+      const pos = item.metadata ? item.moduleLine || item.line || "" : item.startLineNumber + ":" + item.startColumn;
       button.className = "problemEntry";
       button.title = [
         item.message,
-        levels[item.level][0] + " · " + types[item.type][0],
-        row.path + " · " + pos,
+        item.metadata ? ["Проверка объекта", item.element].filter(Boolean).join(" · ") :
+          levels[item.level][0] + " · " + types[item.type][0],
+        (item.module || item.path || row.path) + " · " + pos,
         item.code,
       ].join("\n");
       button.innerHTML =

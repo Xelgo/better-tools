@@ -255,7 +255,7 @@ def initial_fields(kind, name, owner, version="2.20", in_section=False):
     return {key: metadata_field(kind, key, value) for key, value in values.items()}
 
 
-def initial_xml(kind, name, owner, *, version="2.20", in_section=False, type_xml=""):
+def initial_xml(kind, name, owner, *, version="2.20", in_section=False, type_xml="", copied=None):
     fields = initial_fields(kind, name, owner, version, in_section)
     parts = [type_xml] if "Type" not in fields else []
     for key, field in fields.items():
@@ -263,6 +263,8 @@ def initial_xml(kind, name, owner, *, version="2.20", in_section=False, type_xml
             raise ValueError(f"Некорректное начальное значение {kind}.{key}")
         if key == "Type" and type_xml:
             parts.append(type_xml)
+        elif copied and key in copied:
+            parts.append(copied[key])
         elif key == "InputByString" and kind in INPUT_ATTRIBUTES:
             refs = "".join(f"<xr:Field>{kind}.{escape(name)}.StandardAttribute.{attr}</xr:Field>"
                            for attr in INPUT_ATTRIBUTES[kind])
@@ -324,7 +326,7 @@ def _form_field(key, datatype, default, profile):
             label=label,
             limit=4294967295 if key in ("FixedLeft", "FixedRight") else 9999,
         )
-    if datatype == "string" and key == "Mask":
+    if (datatype == "string" and key == "Mask") or key == "RowPictureDataPath":
         return Field("text", default="", label=label)
     if datatype in profile["enums"]:
         options = profile["enums"][datatype]

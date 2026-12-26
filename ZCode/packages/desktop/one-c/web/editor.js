@@ -367,9 +367,22 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  editor.addAction({
+    id: "one-c.usages", label: "Найти использования", contextMenuGroupId: "navigation",
+    contextMenuOrder: 1.5, precondition: "editorLangId == bsl", run: () => usageSearch.start(),
+  });
   bslIndents.install(editor);
   codeFolding.install(editor);
   gitBlame.install(editor);
+  if (window.objectCheck) editor.addAction({
+    id: "one-c.checkObject",
+    label: objectCheck.title,
+    run() {
+      const target = pathOf(active?.n).reverse().find(objectCheck.available);
+      if (target) return objectCheck.run(target);
+      status("Выберите объект или форму в навигаторе");
+    },
+  });
   editor.onDidChangeModel(bslContext.clearPreview);
   editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {

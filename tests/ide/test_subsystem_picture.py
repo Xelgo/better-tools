@@ -141,7 +141,8 @@ class SubsystemPicture(unittest.TestCase):
         path.write_bytes(changed)
         page.wait_for_function("active.pendingMetadata")
         page.click("#save")
-        expect(page.locator("#status")).to_contain_text("изменён")
+        # The watcher can replace the answer of the server with its own message.
+        expect(page.locator("#status")).to_contain_text("изменён", ignore_case=True)
         self.assertEqual(path.read_bytes(), changed)
         expect(field).to_have_value(STANDARD)
         page.click("#undoDraft")

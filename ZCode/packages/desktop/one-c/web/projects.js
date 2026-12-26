@@ -187,7 +187,7 @@ window.projects = (() => {
   }
   function forgetProject(id, reopening = false) {
     ++treeRequest;
-    window.bslDiagnostics?.forgetProject(id);
+    for (const check of [window.bslDiagnostics, window.objectCheck]) check?.forgetProject(id);
     tabBar.forgetProject(id, reopening);
   }
   async function change(body, chooseFolder) {
@@ -239,6 +239,7 @@ window.projects = (() => {
     paint();
     menuAt(e, [
       ["Открыть свойства", "settings-2", () => show(n.cfg, "object"), !!n.error],
+      ...(!window.objectCheck || p.kind === "external" ? [] : [[objectCheck.title, "list-checks", () => objectCheck.run(n.cfg), !!n.error]]),
       ["Создать объект…", "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
       ...(p.gitRoot ? [
         ["Открыть в Гит", "git-compare", () => gitTools.select(p.id)],
@@ -374,7 +375,7 @@ window.projects = (() => {
   const note = (s) => "<p>" + esc(s) + "</p>";
   const { loginFields, loginControls, browse, offerCreation } = window.createPlatformLogin(
     field, val, dialog, () => data?.windowsAuthSupported, { note, post, progress });
-  const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
+  const mainActions = window.mainProjectActions({ modal, post, note, select, val });
   const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
@@ -769,6 +770,7 @@ window.projects = (() => {
     }
     progress(await api("progress"));
     await baseStatus.update();
+    void offerUnfinished().catch(alertError);
   }
   return {
     init, post,

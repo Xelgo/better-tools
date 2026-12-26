@@ -306,10 +306,21 @@ class History:
             *(["-R"] if reverse else []), commit, "--", limit=STATUS_LIMIT))
         absent, new = ("A", "D") if reverse else ("D", "A")
         files = {row[1]: row for row in rows}
+        left = set()
         for name in self.git("ls-files", "--others", "--exclude-standard", "-z", limit=STATUS_LIMIT).split("\0"):
             if name and not name.endswith("/"):
                 # A file removed only from the index is still there.
-                files[name] = ("M" if files.get(name, "")[:1] == (absent,) else new, name, "")
+                if files.get(name, "")[:1] == (absent,):
+                    left.add(name)
+                files[name] = ("M" if name in left else new, name, "")
+        if left:
+            present = sorted(left)
+            hashes = self.git("hash-object", "--stdin-paths", data="\n".join(present).encode()).split()
+            rows = self.git("ls-tree", "-r", "-z", commit, limit=STATUS_LIMIT).split("\0")
+            kept = {name: meta.split()[2] for meta, _, name in (row.partition("\t") for row in rows) if name in left}
+            for name, value in zip(present, hashes):
+                if kept.get(name) == value:
+                    del files[name]
         return sorted(files.values(), key=lambda row: row[1])
 
     def pair(self, body):

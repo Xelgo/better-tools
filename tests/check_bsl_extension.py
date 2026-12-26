@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 from check_extension_borrow import describe, descriptor
 from check_forms import expect, reader, sync_playwright
+from clean_dump import launch
 
 
 def setup(b, e, borrow, *, form=False):
@@ -136,12 +137,12 @@ def navigation(browser, folder):
                     const box=editor.getDomNode().getBoundingClientRect();
                     return [box.left+p.left+2,box.top+p.top+p.height/2];
                 }""")
-                page.keyboard.down("Control")
+                page.keyboard.down("ControlOrMeta")
                 page.mouse.move(x, y)
                 expect(page.locator("#editor .goto-definition-link")).to_have_text(name)
                 assert page.evaluate("tabs.length") == count
                 page.mouse.click(x, y)
-                page.keyboard.up("Control")
+                page.keyboard.up("ControlOrMeta")
             else:
                 page.keyboard.press("F12")
             page.wait_for_function("""([path,name,row]) => active.path===path && active.ready &&
@@ -256,11 +257,11 @@ def check(browser, folder, borrow):
 if __name__ == "__main__":
     os.environ.pop("ONEC_NO_LSP", None)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         for borrowed in (False, True):
             with TemporaryDirectory() as tmp:
-                check(browser, Path(tmp), borrowed)
+                check(browser, Path(tmp).resolve(), borrowed)
         os.environ["ONEC_NO_LSP"] = "1"
         with TemporaryDirectory() as tmp:
-            navigation(browser, Path(tmp))
+            navigation(browser, Path(tmp).resolve())
         browser.close()

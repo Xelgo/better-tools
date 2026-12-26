@@ -41,6 +41,9 @@ window.catalogFormFields = (() => {
       node.children.forEach(visit);
     }
     visit(layout);
+    for (const [path, info] of Object.entries(t.doc.formPaths)) {
+      if (info.standard && used.has(path.toLowerCase())) used.add(info.alias.toLowerCase());
+    }
     const names = owner.catalogFields.filter(
       (name) => !used.has((layout.catalogMain + "." + name).toLowerCase()),
     );

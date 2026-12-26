@@ -624,22 +624,36 @@ class VersionIndex:
         result = self.plan(root, previous, current)
         return result if isinstance(result, PartialPlan) else None
 
+    def moved_pictures(self, root, previous, current, added, changed, removed):
+        """Match unchanged pictures moved between controls of the same changed form."""
+        def keys(paths, hashes):
+            for path in paths.copy():
+                form, sep, item = path.partition("/Ext/Form/Items/")
+                if not sep or form not in self.forms or form + "/Ext/Form.xml" not in changed:
+                    continue
+                try:
+                    safe_file(root, path)
+                except ValueError:
+                    continue
+                yield path, (form, item.rpartition("/")[2], hashes[path])
+
+        if removed:
+            destinations = {}
+            for path, key in keys(added, current):
+                destinations.setdefault(key, []).append(path)
+            for path, key in keys(removed, previous):
+                # 1С получает оставшиеся картинки формы и при замене без переноса.
+                removed.remove(path)
+                if destinations.get(key):
+                    added.remove(destinations[key].pop())
+
     def plan(self, root, previous, current) -> PartialPlan | FullPlan:
         removed = previous.keys() - current.keys()
         added = current.keys() - previous.keys()
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
-        # При замене локальной картинки 1С получает разметку и оставшиеся файлы формы.
-        for item in removed.copy():
-            prefix, sep, _ = item.partition("/Ext/Form/Items/")
-            if not sep or prefix not in self.forms or prefix + "/Ext/Form.xml" not in changed:
-                continue
-            try:
-                safe_file(root, item)
-            except ValueError:
-                continue
-            removed.remove(item)
+        self.moved_pictures(root, previous, current, added, changed, removed)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:

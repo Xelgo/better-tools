@@ -1,9 +1,9 @@
 """Check module creation on an isolated XML export, without a database or 1C."""
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from check_metadata_scenarios import APP, MCP, reader
+from clean_dump import scenario_copy
 from metadata import plural
 
 
@@ -59,10 +59,7 @@ def check(c,root):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="bt-modules-") as tmp:
-        root=Path(tmp)/"src"
-        for item in ["Configuration.xml","Documents/АвансовыйОтчет.xml"]:
-            (root/item).parent.mkdir(exist_ok=True,parents=True)
-            shutil.copyfile(Path("E:/ForZCode/cf")/item,root/item)
+        root = scenario_copy(Path(tmp) / "src", "Documents/АвансовыйОтчет.xml")
         with reader(root) as url,subprocess.Popen(["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,encoding="utf8") as proc:
             try:check(MCP(proc),root)

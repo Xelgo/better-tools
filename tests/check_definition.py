@@ -45,12 +45,12 @@ def check(page, url):
 
     def follow(line, column, name):
         count = page.evaluate("tabs.length")
-        page.keyboard.down("Control")
+        page.keyboard.down("ControlOrMeta")
         x, y = point(line, column)
         expect(link).to_have_text(name)
         assert page.evaluate("tabs.length") == count
         page.mouse.click(x, y)
-        page.keyboard.up("Control")
+        page.keyboard.up("ControlOrMeta")
 
     def landed(name):
         page.wait_for_function("""name => {
@@ -67,11 +67,11 @@ def check(page, url):
     x, y = point(1, 5)
     page.mouse.click(x, y)
     assert page.evaluate("editor.getPosition().lineNumber") == 1
-    page.keyboard.down("Control")
+    page.keyboard.down("ControlOrMeta")
     expect(link).to_have_text("проверитьПереход")
     expect(link).to_have_css("cursor", "pointer")
     expect(link).to_have_css("text-decoration-line", "underline")
-    page.keyboard.up("Control")
+    page.keyboard.up("ControlOrMeta")
     expect(link).to_have_count(0)
     follow(1, 5, "проверитьПереход")
     landed("ПроверитьПереход")

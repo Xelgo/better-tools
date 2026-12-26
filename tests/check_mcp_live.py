@@ -1,10 +1,10 @@
 """Live desktop projections after stdio writes, on an isolated Designer copy."""
 import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from check_metadata_scenarios import APP, MCP, reader, sync_playwright, expect
+from clean_dump import OBJECT_MODULE, launch, scenario_copy
 
 def form_actions(page, client, form):
     # Exercise the dialogs and forward their binding requests to the stdio tools.
@@ -73,7 +73,7 @@ def form_actions(page, client, form):
         assert not page.evaluate("active.dirty")
         controls=page.locator("#outline [data-ref][draggable=true]")
         controls.first.click()
-        controls.last.click(modifiers=["Control"])
+        controls.last.click(modifiers=["ControlOrMeta"])
         before=controls.evaluate_all("els=>els.map(el=>el.title)")
         controls.last.drag_to(controls.nth(1),target_position={"x":7,"y":3})
         assert controls.evaluate_all("els=>els.map(el=>el.title)")==[before[0],before[2],before[1]]
@@ -96,7 +96,7 @@ def form_actions(page, client, form):
         controls.first.click()
         enabled.click()
         rendered=page.locator("#preview [data-control][draggable=true]")
-        rendered.last.click(modifiers=["Control"])
+        rendered.last.click(modifiers=["ControlOrMeta"])
         expect(page.locator("#subject")).to_contain_text("Общие свойства · 2")
         assert enabled.evaluate("el=>el.indeterminate")
         enabled.click()
@@ -210,24 +210,20 @@ def exercise(page, client, root):
     expect(page.locator("#status")).to_contain_text("изменён")
     tab("Модуль объекта")
     page.evaluate("() => editor.focus()")
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     assert page.evaluate("() => editor.getModel()===originalModel && !originalModel.getValue().startsWith('ЭтотОбъект.')")
 
 
 if __name__=="__main__":
     os.environ["ONEC_NO_LSP"]="1"
     with tempfile.TemporaryDirectory(prefix="bt-live-") as tmp:
-        src=Path("E:/ForZCode/cf")
-        root=Path(tmp)/"src"
-        for rel in ("Configuration.xml","Documents/СчетНаОплатуПокупателю.xml","Documents/СчетНаОплатуПокупателю/Ext/ObjectModule.bsl"):
-            (root/rel).parent.mkdir(exist_ok=True,parents=True)
-            shutil.copyfile(src/rel,root/rel)
+        root = scenario_copy(Path(tmp) / "src", "Documents/СчетНаОплатуПокупателю.xml", OBJECT_MODULE)
         with reader(root) as url, sync_playwright() as pw, subprocess.Popen(
             ["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8"
         ) as proc:
             try:
                 client=MCP(proc)
-                browser=pw.chromium.launch(channel="msedge")
+                browser=launch(pw)
                 page=browser.new_page(viewport={"width":1570,"height":940})
                 errors=[]
                 page.on("pageerror",lambda e: errors.append(str(e)))

@@ -7,6 +7,7 @@ import tempfile
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 from app import Conflict, Dump, save
 from creation import catalog, create
 from exchange import ExchangeContent
@@ -52,7 +53,7 @@ def exercise(root):
                             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(root.parent / "profile"), ONEC_NO_LSP="1"))
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             page = browser.new_page(viewport={"width": 1320, "height": 790})
             page.set_default_timeout(6000)
             errors = []
@@ -82,9 +83,9 @@ def exercise(root):
             group = upper.locator('[data-kind="Constant"]')
             group.get_by_role("checkbox").first.check()
             expect(lower).to_contain_text("Предел")
-            page.keyboard.press("Control+z")
+            page.keyboard.press("ControlOrMeta+z")
             expect(lower).not_to_contain_text("Предел")
-            page.keyboard.press("Control+y")
+            page.keyboard.press("ControlOrMeta+y")
             group.get_by_role("checkbox").last.check()
             expect(chosen.get_by_role("checkbox")).to_be_checked()
             page.click("#undoDraft")
@@ -93,7 +94,7 @@ def exercise(root):
             expect(upper).not_to_contain_text("Справочники")
             page.uncheck("#exchangeFilter")
             assert not target.exists()
-            page.keyboard.press("Control+s")
+            page.keyboard.press("ControlOrMeta+s")
             expect(page.locator("#status")).to_contain_text("Сохранено")
             assert ExchangeContent(dump, rel).members == {"Constant.Порог": "Deny", "Constant.Предел": "Allow"}
             page.reload()
@@ -105,9 +106,10 @@ def exercise(root):
             page.click("#save")
             expect(page.locator("#status")).to_contain_text("Сохранено")
             assert ExchangeContent(dump, rel).members == {"Constant.Предел": "Allow"}
+            # Make the tab dirty before the watcher can reload the external edit.
+            lower.locator('[data-ref="Constant.Предел"]').get_by_role("checkbox").click()
             external = target.read_bytes() + b"\n"
             target.write_bytes(external)
-            lower.locator('[data-ref="Constant.Предел"]').get_by_role("checkbox").click()
             page.click("#save")
             expect(page.locator("#status")).to_contain_text("измен")
             assert target.read_bytes() == external

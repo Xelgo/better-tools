@@ -304,6 +304,9 @@ class ObjectCheck(unittest.TestCase):
             write(self.root, path, self.files[path].replace(old, new))
         try:
             result = self.check(fqn)
+            if severity == "warning":
+                expected = [code] if code == "module" else []
+                self.assertEqual([r["code"] for r in self.check(fqn, ide=True)["findings"]], expected)
         finally:
             if extra:
                 extra.replace(extra.with_name("removed"))
@@ -324,6 +327,44 @@ class ObjectCheck(unittest.TestCase):
         self.every(app.Dump(self.root))
         self.assertEqual(self.state(), before)
 
+    def test_scan_reuses_only_the_current_revision(self):
+        dump = app.Dump(self.root)
+        other = "Catalogs/Копия.xml"
+        write(self.root, other, described("Catalog", "Копия"))
+        reads, headers = [], []
+        read, opened = Path.read_bytes, Path.open
+
+        def count_config(file):
+            if file.name == "Configuration.xml":
+                reads.append(file)
+            return read(file)
+
+        def count_header(file, *args, **kwargs):
+            if file == self.root / other and args == ("rb",):
+                headers.append(file)
+            return opened(file, *args, **kwargs)
+
+        targets = ["Catalog.Товары", "Catalog.Склады"]
+        revision = 1
+        with patch.object(Path, "read_bytes", count_config), patch.object(Path, "open", count_header):
+            scan = object_check.scan(dump, targets * 2, lambda: revision)
+            self.assertEqual([next(scan)["findings"] for _ in targets], [[], []])
+            self.assertEqual((len(reads), len(headers)), (1, 1))
+            write(self.root, other, self.files[CATALOG])
+            write(self.root, "Configuration.xml", self.files["Configuration.xml"].replace("<Catalog>Склады</Catalog>", ""))
+            revision += 1
+            codes = [{row["code"] for row in result["findings"]} for result in scan]
+            self.assertIn("duplicate-uuid", codes[0])
+            self.assertEqual(codes[1], {"unregistered"})
+            self.assertEqual((len(reads), len(headers)), (2, 2))
+            list(object_check.scan(dump, targets, lambda: revision))
+            self.assertEqual((len(reads), len(headers)), (3, 3))
+
+    def test_scan_continues_after_bad_address(self):
+        failed, good = object_check.scan(app.Dump(self.root), ["?", "Document.Заказ"], lambda: 0)
+        self.assertTrue(failed["error"])
+        self.assertEqual(good["findings"], [])
+
     def state(self):
         return {p: sha256(p.read_bytes()).digest() for p in self.root.rglob("*") if p.is_file()}
 
@@ -332,6 +373,7 @@ class ObjectCheck(unittest.TestCase):
             fqn = f"{entry.tag}.{entry.text}"
             with self.subTest(fqn):
                 self.assertEqual(self.check(fqn, dump)["findings"], [])
+                self.assertEqual(self.check(fqn, dump, ide=True)["findings"], [])
 
     def test_object_rules(self):
         for name, case in OBJECTS.items():
@@ -361,6 +403,13 @@ class ObjectCheck(unittest.TestCase):
             write(self.root, path, form)
             write(self.root, MODULE, code)
             self.assertEqual(self.check("Document.Заказ")["findings"], [])
+
+    def test_unused_command_with_missing_method(self):
+        form = self.files[FORM].replace("</Commands>",
+            '<Command name="Запас" id="2"><Action>Нет</Action></Command></Commands>')
+        write(self.root, FORM, form)
+        for ide in (False, True):
+            self.assertEqual(self.check("Document.Заказ", ide=ide)["findings"], [])
 
     def test_subscription_parameters(self):
         for signature in ("()", "(Источник)", "(Источник, Отказ, Замещение, Режим)"):
@@ -473,6 +522,7 @@ class ObjectCheck(unittest.TestCase):
                 rows = self.check("Document.Заказ")["findings"]
                 self.assertEqual([(f["severity"], f["code"]) for f in rows], [("warning", "unread")])
                 self.assertIn("Доступ запрещён", rows[0]["message"])
+                self.assertEqual(self.check("Document.Заказ", ide=True)["findings"], rows)
 
     def test_place_of_a_finding(self):
         finding = self.single("Document.Заказ", *FORMS["missing handler"])

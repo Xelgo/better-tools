@@ -13,14 +13,21 @@ from reader_core import core
 from storage import is_service_path
 
 
-def encode_text(raw, text, *, empty_eol="\n"):
+def encode_text(raw, text, *, empty_eol="\n", keep_lines=False):
     raw.decode("utf-8-sig")
     # Monaco uses one EOL per model. Retain the file's existing convention.
     eol = '\r\n' if b'\r\n' in raw else '\r' if b'\r' in raw and b'\n' not in raw else '\n'
     if raw in (b"", codecs.BOM_UTF8):
         eol = empty_eol
-    text = text.replace('\r\n','\n').replace('\r','\n').replace('\n',eol)
-    return (codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b'') + text.encode('utf-8')
+    text = text.replace('\r\n','\n').replace('\r','\n')
+    bom = codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b''
+    # A single-line edit can also leave a mixture of line endings in the same module.
+    if keep_lines and b'\r' in raw and b'\n' in raw and raw.count(b'\r\n') * 2 != raw.count(b'\r') + raw.count(b'\n'):
+        endings = re.findall(rb'\r\n?|\n', raw)
+        if len(endings) == text.count('\n'):
+            original = iter(endings)
+            return bom + re.sub(b'\n', lambda _: next(original), text.encode('utf-8'))
+    return bom + text.replace('\n', eol).encode('utf-8')
 
 
 def directory(path):

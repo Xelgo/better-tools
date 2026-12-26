@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_forms import expect, name, reader, sync_playwright, write
+from clean_dump import launch
 from check_extension_borrow import describe, descriptor, files
 from extension_borrow import borrow
 from metadata import Dump, xml
@@ -104,7 +105,7 @@ def exercise(folder):
     work = source / ".metadata/BetterTools/projects"
 
     with reader(source) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1570, "height": 1000})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -220,5 +221,5 @@ def exercise(folder):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        exercise(Path(directory))
+        exercise(Path(directory).resolve())
     print("OK: archive owned, borrowed and common forms, cancellation, protection and re-borrowing")

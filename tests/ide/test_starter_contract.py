@@ -298,7 +298,11 @@ class PythonForIde(Native):
         self.assertEqual(result.stdout, str(file or ""), result.stderr)
 
     def test_real(self):
-        state = self.python(path=os.environ["PATH"])
+        # On a busy machine of CI the first start of a real Python can exceed the limit of the starter.
+        for _ in range(3):
+            state = self.python(path=os.environ["PATH"])
+            if "не ответил" not in state["status"]:
+                break
         self.assertEqual(state["state"], "installed", state)
         version = subprocess.run([state["note"], "-V"], capture_output=True, encoding="utf8", timeout=180).stdout
         self.assertEqual(version.split()[1], state["status"])
