@@ -35,6 +35,25 @@ PICTURE = FORM[:-4] + "/Items/Знак/Picture.png"
 PREDEFINED = "Catalogs/Товары/Ext/Predefined.xml"
 TEMPLATE = "Catalogs/Товары/Templates/Бланк/Ext/Template.bin"
 ITEMS = [dict(kind="CommonModule", name="Обмен"), dict(kind="Catalog", name="Товары")]
+JOURNAL = "DocumentJournals/Сводный.xml"
+
+
+def refs(*names):
+    return "".join(f'<xr:Item xsi:type="xr:MDObjectRef">{n}</xr:Item>' for n in names)
+
+
+def journal(root):
+    order, refund = "Document.Заказ", "Document.Возврат"
+    docs = f"<RegisteredDocuments>{refs(order, refund)}</RegisteredDocuments>"
+
+    def column(name, *sources):
+        items = refs(*(s + ".Attribute.Количество" for s in sources))
+        return (f'<Column uuid="{uuid4()}"><Properties><Name>{name}</Name>'
+                f'<References>{items}</References></Properties></Column>')
+
+    columns = column("Объём", refund) + column("Всего", refund, order)
+    write(root, JOURNAL, descriptor("DocumentJournal", "Сводный", columns, docs))
+    write(root, "Documents/Заказ.xml", descriptor("Document", "Заказ", field("Количество")))
 
 
 def configuration(root, entries=(), props="", version="2.20"):
@@ -104,6 +123,9 @@ class Objects(unittest.TestCase):
         doc = self.src / "Documents/ТестDocument.xml"
         doc.write_bytes(re.sub(rb"<RegisterRecords\s*/>", f"<RegisterRecords>{moves}</RegisterRecords>".encode(),
                                doc.read_bytes()))
+        log = self.src / "DocumentJournals/ТестDocumentJournal.xml"
+        docs = "<RegisteredDocuments>" + refs("Document.ТестDocument") + "</RegisteredDocuments>"
+        log.write_bytes(re.sub(rb"<RegisteredDocuments\s*/>", docs.encode(), log.read_bytes()))
         ws = self.area(source)
         data = self.copy(ws, items)
         for dest, suffix in ((source, "1"), (configuration(self.dst, version="2.21"), "")):
@@ -188,6 +210,110 @@ class Objects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "уже существует"):
             execute(ws, dict(op="preview", paste=data, path=path, name="Доп_Обмен"))
 
+    def adopted(self, ws, children="", name_prefix="Пр_"):
+        props = f"<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose><NamePrefix>{name_prefix}</NamePrefix>"
+        configuration(self.dst, [("Catalog", "Товары")], props)
+        uid = xml(self.src / CAT)[0].get("uuid")
+        adopted = f"<ObjectBelonging>Adopted</ObjectBelonging><ExtendedConfigurationObject>{uid}</ExtendedConfigurationObject>"
+        write(self.dst, CAT, descriptor("Catalog", "Товары", children, adopted))
+        ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", owner="main", path=str(self.dst)))
+        return prefix(ws.state["projects"][-1]["id"]) + CAT
+
+    def test_adopted_part_names(self):
+        ws = self.area(sample(self.src))
+        text = (self.src / CAT).read_text("utf-8-sig")
+        write(self.src, CAT, text.replace("<Template>Бланк", "<Template>пр_Бланк</Template><Template>Бланк"))
+        path = self.adopted(ws, "<Template>Пр_Бланк1</Template>")
+        parts = [dict(kind=k, name=n) for k, n in (("Form", "Карточка"), ("Template", "Бланк"), ("Command", "Печать"))]
+        data = self.copy(ws, parts, CAT)
+        self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Карточка", "Пр_Бланк2", "Пр_Печать"])
+        for rel, name in ((FORM, "Карточка"), (TEMPLATE, "Бланк"), (COMMAND, "Печать")):
+            new = "Пр_" + name + ("2" if name == "Бланк" else "")
+            self.assertTrue((self.dst / rel.replace(name, new)).is_file())
+        with self.assertRaisesRegex(ValueError, "уже существует"):
+            execute(ws, dict(op="preview", path=path, paste=self.copy(ws, parts[1:2], CAT), name="Пр_Бланк"))
+
+    def test_adopted_empty_prefix(self):
+        ws = self.area(sample(self.src))
+        path = self.adopted(ws, name_prefix="")
+        data = self.copy(ws, [dict(kind="Command", name="Печать")], CAT)
+        self.assertEqual(self.paste(ws, data, path)["names"], ["Печать1"])
+
+    def test_form_needs_borrowed_fields(self):
+        ws = self.area(sample(self.src))
+        section = (f'<TabularSection uuid="{uuid4()}"><Properties><Name>Строки</Name></Properties>'
+                   f'<ChildObjects>{field("Цена")}</ChildObjects></TabularSection>')
+        children = field("Артикул") + section
+        write(self.src, CAT, descriptor("Catalog", "Товары", children + "<Form>Карточка</Form>"))
+        write(self.src, FORM, '<Form xmlns:v8="v8" version="2.20"><ChildItems>'
+              '<InputField name="Артикул" id="1"><DataPath>Объект.Артикул</DataPath></InputField>'
+              '<Table name="Строки" id="2"><DataPath>Объект.Строки</DataPath><ChildItems>'
+              '<InputField name="Цена" id="3"><DataPath>Объект.Строки.Цена</DataPath></InputField>'
+              '</ChildItems></Table></ChildItems><Attributes><Attribute name="Объект" id="1">'
+              '<Type><v8:Type>cfg:CatalogObject.Товары</v8:Type></Type><MainAttribute>true</MainAttribute>'
+              '<Save><Field>Объект.Код</Field></Save></Attribute></Attributes></Form>')
+        path = self.adopted(ws)
+        data = self.copy(ws, [dict(kind="Form", name="Карточка")], CAT)
+        before = (self.dst / CAT).read_text("utf-8-sig")
+        for members, missing in (("", ["Артикул", "Строки"]), (children.replace("Цена", "Сумма"), ["Цена"])):
+            with self.subTest(missing=missing):
+                write(self.dst, CAT, before.replace("</ChildObjects>", members + "</ChildObjects>"))
+                body = dict(path=path, paste=data)
+                plan = execute(ws, dict(body, op="preview"))
+                for name in missing:
+                    self.assertIn(name, " ".join(plan["blocked"]))
+                with self.assertRaisesRegex(ValueError, "заимствуйте"):
+                    execute(ws, dict(body, op="paste", digest=plan["digest"]))
+                self.assertFalse((self.dst / "Catalogs/Товары/Forms").exists())
+        write(self.dst, CAT, before.replace("</ChildObjects>", children + "</ChildObjects>"))
+        self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Карточка"])
+
+    def test_journal_loses_a_column(self):
+        entries = [("DocumentJournal", "Сводный"), ("Document", "Заказ"), ("Document", "Возврат")]
+        ws = self.area(configuration(self.src, entries))
+        journal(self.src)
+        write(self.src, "Documents/Возврат.xml", descriptor("Document", "Возврат", field("Количество")))
+        target = self.area(configuration(self.dst))
+        data = self.copy(ws, [dict(kind=k, name=n) for k, n in entries[:2]])
+        plan = execute(target, dict(op="preview", path=CONFIG, paste=data))
+        self.assertEqual(plan["removedColumns"], ["Сводный.Объём"])
+        self.assertFalse((self.dst / JOURNAL).exists())
+        self.paste(target, data)
+        root = xml(self.dst / JOURNAL)
+        self.assertEqual([n.text for n in root.iter("Name")], ["Сводный", "Всего"])
+        self.assertEqual(root.findtext(".//References/Item"), "Document.Заказ.Attribute.Количество")
+        self.assertEqual(len(root.find(".//References")), 1)
+
+    def test_required_collections(self):
+        ref = "Catalog.Группы"
+        item = refs(ref)
+        cases = [
+            ("Catalog", f"<Owners>{item}</Owners><CodeSeries>WithinOwnerSubordination</CodeSeries>", ref),
+            ("DefinedType", "<Type><v8:TypeSet>cfg:DefinedType.Код</v8:TypeSet></Type>", "DefinedType.Код"),
+            ("FilterCriterion", "<Type><v8:Type>xs:string</v8:Type></Type><Content>"
+             + refs(ref + ".Attribute.КодГруппы") + "</Content>", ref + ".Attribute.КодГруппы"),
+            ("FunctionalOption", "<Location>Constant.Флаг</Location><Content>"
+             f"<xr:Object>{ref}</xr:Object></Content>", ref),
+            ("FunctionalOptionsParameter", "<Use>" + refs("InformationRegister.Цены.Dimension.Товар")
+             + "</Use>", "InformationRegister.Цены.Dimension.Товар"),
+            ("ChartOfCalculationTypes", "<BaseCalculationTypes>" + refs("ChartOfCalculationTypes.База")
+             + "</BaseCalculationTypes>", "ChartOfCalculationTypes.База"),
+            ("Sequence", "<Documents>" + refs("Document.Чек") + "</Documents>", "Document.Чек"),
+        ]
+        ws = self.area(configuration(self.src, [(kind, "Новый") for kind, _, _ in cases]))
+        target = self.area(configuration(self.dst, [("Constant", "Флаг")]))
+        write(self.dst, "Constants/Флаг.xml", descriptor("Constant", "Флаг"))
+        for kind, props, label in cases:
+            with self.subTest(kind=kind):
+                rel = object_path(kind, "Новый")
+                write(self.src, rel, descriptor(kind, "Новый", properties=props))
+                body = dict(path=CONFIG, paste=self.copy(ws, [dict(kind=kind, name="Новый")]))
+                plan = execute(target, dict(body, op="preview"))
+                self.assertEqual(plan["blocked"], [label])
+                with self.assertRaisesRegex(ValueError, label):
+                    execute(target, dict(body, op="paste", digest=plan["digest"]))
+                self.assertFalse((self.dst / rel).exists())
+
     def test_journal_needs_a_document(self):
         rel = "DocumentJournals/Журнал.xml"
         ws = self.area(configuration(self.src, [("DocumentJournal", "Журнал"), ("Document", "Заказ")]))
@@ -205,6 +331,20 @@ class Objects(unittest.TestCase):
         self.assertEqual(self.paste(ws, data)["missing"], ["Document.Чек"])
         new = xml(self.src / "DocumentJournals/Журнал1.xml")
         self.assertEqual([e.text for e in new.findall(".//RegisteredDocuments/Item")], ["Document.Заказ"])
+
+    def test_f9_needs_a_recorder(self):
+        kinds = ("InformationRegister", "AccumulationRegister", "AccountingRegister", "CalculationRegister")
+        ws = self.area(configuration(self.src, [(k, "Остатки") for k in kinds]))
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                mode = "<WriteMode>RecorderSubordinate</WriteMode>" if kind == "InformationRegister" else ""
+                write(self.src, object_path(kind, "Остатки"), descriptor(kind, "Остатки", properties=mode))
+                body = dict(path=CONFIG, duplicate=dict(kind=kind, name="Остатки"))
+                plan = execute(ws, dict(body, op="preview"))
+                self.assertIn("вместе с документом", " ".join(plan["blocked"]))
+                with self.assertRaisesRegex(ValueError, "Скопируйте регистр .*вместе с документом"):
+                    execute(ws, dict(body, op="paste", digest=plan["digest"]))
+                self.assertFalse((self.src / object_path(kind, "Остатки1")).exists())
 
     def test_register_needs_a_recorder(self):
         ws = self.area(configuration(self.src, [("AccumulationRegister", "Остатки")]))
@@ -443,6 +583,34 @@ class Objects(unittest.TestCase):
             view = post(restarted, "objects", op="preview", **request)
             post(restarted, "objects", op="paste", digest=view["digest"], **request)
         self.assertEqual((self.src / (origin[:-4] + picture)).read_bytes(), (self.dst / (origin[:-4] + picture)).read_bytes())
+
+    def test_f9_warnings(self):
+        configuration(self.src, [("DocumentJournal", "Сводный"), ("Document", "Заказ"), ("AccumulationRegister", "Остатки")])
+        journal(self.src)
+        write(self.src, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
+        url = self.enterContext(reader(self.src))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport=dict(width=1120, height=720))
+        page.goto(url)
+        tree = page.locator("#tree")
+        for name, message in (("Сводный", "Сводный1.Объём"), ("Остатки", "вместе с документом")):
+            page.fill("#filter", name)
+            tree.get_by_text(name, exact=True).first.click()
+            page.click("#locate")
+            tree.focus()
+            page.keyboard.press("F9")
+            expect(page.locator("#wsFields")).to_contain_text(message)
+            if name == "Сводный":
+                expect(page.locator("#wsApply")).to_have_text("Вставить без них")
+            else:
+                expect(page.locator("#wsApply")).to_be_hidden()
+                expect(page.locator("#wsFields")).not_to_contain_text("Нельзя удалить")
+            if shots := os.getenv("BT_COPY_SHOTS"):
+                for theme in ("light", "dark"):
+                    page.evaluate("theme => ideTheme.set(theme)", theme)
+                    page.screenshot(path=Path(shots) / f"{name}-{theme}.png")
+            page.click("#wsCancel")
 
     def test_navigator(self):
         sample(self.src, "<BasedOn><xr:Item>Document.Заказ</xr:Item></BasedOn>")
