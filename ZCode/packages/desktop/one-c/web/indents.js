@@ -69,9 +69,9 @@ window.bslIndents = (() => {
     if (!/[\p{L}];?$/u.test(text) || range.startLineNumber !== range.endLineNumber) return;
     const model = editor.getModel(), line = range.startLineNumber;
     if (!writable(model)) return;
-    const source = model.getLineContent(line);
-    const word = source.slice(0, range.startColumn - 1 + text.length).trimStart().replace(/;$/, "").replace(/^#\s+/, "#");
-    if (/[\p{L}\d_]/u.test(source[range.startColumn - 1 + text.length] || "")) return;
+    const source = model.getLineContent(line), end = range.startColumn - 1 + text.length;
+    if (/[\p{L}\d_]/u.test(source[end] || "")) return;
+    const word = source.slice(0, end).trimStart().replace(/;$/, "").replace(/^#\s+/, "#");
     const keyword = codeFolding.keyword(word);
     if (!keyword || keyword.role === "open") return;
     const indent = opener(model, line, keyword.kind);
@@ -100,15 +100,22 @@ window.bslIndents = (() => {
     const selection = editor.getSelection();
     let first = selection.startLineNumber, last = lastLine(selection);
     if (selection.isEmpty()) {
-      const method = bslOutline(model).routines.findLast(m => m.line <= first && first <= m.end);
+      const { routines } = bslOutline(model);
+      const method = routines.findLast(m => m.line <= first && first <= m.end);
       const version = model.getVersionId();
       const answer = await ask(method ? "Где выровнять отступы?" : "Выровнять отступы во всём модуле?", {
         title: "Форматирование", yes: "Форматировать",
         choice: method && { label: "Код", options: ["Текущий метод (" + method.name + ")", "Весь модуль"] },
       });
       if (!answer || model !== editor.getModel() || version !== model.getVersionId() || !writable(model)) return;
-      first = answer === "0" ? method.line : 1;
-      last = answer === "0" ? Math.min(method.end, model.getLineCount()) : model.getLineCount();
+      first = 1;
+      last = model.getLineCount();
+      if (answer === "0") {
+        first = method.line;
+        // The outline closes an unfinished method on the next declaration.
+        const next = routines[routines.indexOf(method) + 1];
+        last = Math.min(last, method.end, next ? next.line - 1 : last);
+      }
     }
     const lines = model.getLinesContent(), levels = codeFolding.indentLevels(lines);
     const step = unit(model), edits = [];

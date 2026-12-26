@@ -34,6 +34,8 @@ class Indents(Browser):
     def test_enter(self):
         with self.session() as page:
             open_module(page, COMMON)
+            # Enter accepts an open suggestion instead of starting a new line.
+            page.evaluate("editor.updateOptions({quickSuggestions: false})")
             for code in ("Если А Тогда // Б", "ИначеЕсли Б Тогда", "Иначе", "Пока А Цикл", "Попытка",
                          "Исключение", "Процедура А()", "Функция Б()", "#Область В", "if A then", "else",
                          "elsif B then", "For Each A In B Do", "try", "Except", "Procedure A()", "Function B()",
@@ -106,6 +108,13 @@ class Indents(Browser):
     def test_scope_and_unfinished_blocks(self):
         with self.session() as page:
             open_module(page, COMMON)
+            def answer(key=None):
+                if key is not None:
+                    page.select_option(".question select", key)
+                page.click(".question .yes")
+                # ask() resolves from the dialog's close event on the next frame.
+                expect(page.locator(".question")).to_have_count(0)
+
             first = "Процедура А()\nЕсли А Тогда\nКонецПроцедуры\n"
             second = "Function B()\nTry\nA();\nEndFunction\n"
             self.draft(page, first + second)
@@ -113,26 +122,33 @@ class Indents(Browser):
             page.keyboard.press(FORMAT)
             expect(page.locator(".question select")).to_have_value("0")
             page.keyboard.press("Escape")
+            expect(page.locator(".question")).to_have_count(0)
             self.assertEqual(page.evaluate(TEXT), first + second)
             page.keyboard.press(FORMAT)
-            page.click(".question .yes")
+            answer()
             corrected = first.replace("Если", "  Если")
             self.assertEqual(page.evaluate(TEXT), corrected + second)
             self.select(page, 2, 2)
             page.keyboard.press(FORMAT)
-            page.select_option(".question select", "1")
-            page.click(".question .yes")
+            answer("1")
             self.assertEqual(page.evaluate(TEXT), corrected + "Function B()\n  Try\n    A();\nEndFunction\n")
+            # The following declaration ends an unfinished method but belongs to the next one.
+            self.draft(page, "Процедура А()\nБ();\n    " + second)
+            self.select(page, 2, 2)
+            page.keyboard.press(FORMAT)
+            answer()
+            self.assertEqual(page.evaluate(TEXT), "Процедура А()\n  Б();\n    " + second)
             directives = "#Если Сервер Тогда\n #Область А\nА();\n#КонецОбласти\n#Иначе\nБ();\n#КонецЕсли"
             self.draft(page, directives)
             page.keyboard.press(FORMAT)
-            page.click(".question .yes")
+            answer()
             self.assertEqual(page.evaluate(TEXT), directives.replace("А();", "    А();").replace("Б();", "  Б();"))
 
     def test_keys_and_menu(self):
         with self.session() as page:
             open_module(page, COMMON)
             page.click("#ideSettings")
+            expect(page.locator('[data-binding="formatBlock"]')).to_have_text("Alt+Shift+F")
             for command, key in (("formatBlock", "Control+Alt+KeyJ"), ("togglePipe", "Control+Alt+KeyU")):
                 page.click(f'[data-binding="{command}"]')
                 page.keyboard.press(key)
@@ -151,6 +167,10 @@ class Indents(Browser):
             expect(menu.filter(has_text="Форматировать")).to_have_text("ФорматироватьCtrl+Alt+J")
             expect(menu.filter(has_text="Добавить/убрать перенос")).to_have_text("Добавить/убрать перенос строкиCtrl+Alt+U")
             page.keyboard.press("Escape")
+            self.select(page, 2, 2)
+            page.keyboard.press("Control+Alt+KeyU")
+            self.assertEqual(page.evaluate(TEXT), "А\n|Б\nВ\nГ")
+            page.keyboard.press("ControlOrMeta+Z")
             page.evaluate("editor.updateOptions({readOnly: true, domReadOnly: true})")
             self.select(page, 2, 2)
             page.keyboard.press("Control+Alt+KeyU")
