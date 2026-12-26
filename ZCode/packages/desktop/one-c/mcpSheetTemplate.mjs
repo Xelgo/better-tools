@@ -55,7 +55,7 @@ export function registerSheetTemplateTools(tool, { fqn, resolve }) {
 
   tool(
     "edit_sheet_template",
-    'Сохранить одним пакетом до 100 операций по revision из read_sheet_template. setCell задаёт value с type (Text, Parameter или Template) и/или numberFormat (например, "ЧДЦ=2"). Для Parameter передайте имя без скобок. addArea принимает строки, колонки или прямоугольник, endRow/endColumn по умолчанию равны началу. Для нестандартной сетки укажите grid из чтения. renameArea и removeArea находят область исходной ревизии по имени. Повторные адреса и имена отклоняются. При ошибке запись не выполняется.',
+    'Сохранить одним пакетом до 100 операций по revision из read_sheet_template. setCell и addArea расширяют сетку до нужных координат в пределах 180000 позиций ячеек, включая пустые. setCell задаёт value с type (Text, Parameter или Template) и/или numberFormat (например, "ЧДЦ=2"). Для Parameter передайте имя без скобок. addArea принимает строки, колонки или прямоугольник, endRow/endColumn по умолчанию равны началу. Для нестандартной сетки укажите grid из чтения. renameArea и removeArea находят область исходной ревизии по имени. Повторные адреса и имена отклоняются. При ошибке запись не выполняется.',
     { fqn, revision: z.string().regex(/^[a-f0-9]{64}$/), operations: z.array(operation).min(1).max(100) },
     async ({ fqn: address, revision, operations }, project) => {
       const path = await template(address, project);
