@@ -29,6 +29,8 @@ class MetadataIcons(unittest.TestCase):
         classes = set()
         for path in (ONEC / "web").glob("*.css"):
             css = re.sub(r"/\*.*?\*/", "", path.read_text("utf8"), flags=re.S)
+            # Commas inside :is(...) separate arguments of a scoped selector.
+            css = re.sub(r"\([^()]*\)", "", css)
             classes.update(re.findall(r"(?:^|[{},])\s*\.([\w-]+)(?=\s*[{,])", css))
         self.assertEqual(classes.intersection(self.icons), set())
 
