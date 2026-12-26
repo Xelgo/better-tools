@@ -46,8 +46,9 @@ class ObjectCommands(Browser):
             page.evaluate(OPEN_HELP, CARD)
             source = page.locator("#helpSource")
             original = source.input_value()
-            for text in ("Черновик", "Дополнение"):
+            for text, focus in (("Черновик", "#helpSource"), ("Дополнение", "#wsCancel")):
                 source.fill(text)
+                page.focus(focus)
                 page.keyboard.down("Escape")
                 page.keyboard.down("Escape")  # Holding the key must not discard the draft.
                 page.keyboard.up("Escape")

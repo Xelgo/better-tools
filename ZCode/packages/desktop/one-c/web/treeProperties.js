@@ -319,6 +319,8 @@ window.treeProperties = (() => {
     if (!e.repeat && error.textContent === message) return;
     e.preventDefault();
     error.textContent = message;
+    // 让编辑区接收保存快捷键，并识别按住 Esc 产生的重复按键。
+    if (e.type === "cancel") $("propertyEditor").querySelector("textarea,button:enabled")?.focus();
   }
   // 保存失败后焦点可能已离开编辑区，Esc 仍会触发对话框的 cancel。
   $("wsDialog").addEventListener("cancel", guardEscape);
