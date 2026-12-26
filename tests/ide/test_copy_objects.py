@@ -830,6 +830,20 @@ class Objects(unittest.TestCase):
         with patch.object(clipboard_data, "LIMIT", 2), self.assertRaises(ValueError):
             clipboard_data.unpack("objects", values[0])
 
+    @unittest.skipUnless(os.name == "nt", "Only Windows refuses a file that another process has open")
+    def test_busy_profile_key(self):
+        rename, refused = os.rename, []
+
+        def busy(*args):
+            if not refused:
+                refused.append(args)
+                raise PermissionError
+            rename(*args)
+
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "busy")), patch.object(clipboard_data.os, "rename", busy):
+            self.assertEqual(clipboard_data.unpack("objects", clipboard_data.pack("objects", {})), {})
+        self.assertEqual(len(refused), 1)
+
     def test_two_servers(self):
         controls = '<PictureDecoration name="Знак" id="1"><Picture><xr:Abs>Picture.png</xr:Abs></Picture></PictureDecoration>'
         left, right = project(self.src, controls), project(self.dst)
@@ -956,6 +970,8 @@ class Objects(unittest.TestCase):
         expect(page.locator("#wsFields")).to_contain_text("ОбменДанными1")
         page.click("#wsCancel")
         select("Товары")
+        # Only the visible rows are drawn, and an open branch of the catalog moves the next one below them.
+        tree.evaluate("node => { node.scrollTop = node.scrollHeight; }")
         tree.get_by_text("Заказы", exact=True).first.click(modifiers=["ControlOrMeta"])
         tree.focus()
         page.keyboard.press("ControlOrMeta+c")

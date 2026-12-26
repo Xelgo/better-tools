@@ -93,6 +93,12 @@ export async function borrowReferenceHint(resolve, project, fqn) {
   }
 }
 
+export function languageHint(projectName, { languageWarning }) {
+  if (!languageWarning) return {};
+  const args = JSON.stringify({ projectName, fqn: "Language." + languageWarning.name });
+  return { hint: languageWarning.message + " С согласия пользователя вызовите borrow_metadata(" + args + ")." };
+}
+
 /** Runs the command "Добавить в расширение" of the IDE. All its rules are in extension_borrow.py. */
 export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath, mainAttribute }) {
   if (!fqn === !modulePath) throw Error("Укажите fqn или modulePath.");
@@ -114,12 +120,14 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   }
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
   const existingForm = !result.created && (form || path.endsWith("/Ext/Form/Module.bsl"));
+  const hint = [existingForm && "Чтобы исправить ранее заимствованную форму, вызовите refresh_form с revision и stamp из get_form_layout_snapshot.",
+    languageHint(projectName, result).hint].filter(Boolean).join(" ");
   return {
     ...(fqn ? { fqn } : { modulePath, namePrefix: result.prefix }),
     origin: "borrowed",
     created: result.created,
     message: result.created ? "Добавлено в расширение." : "Уже есть в расширении, ничего не изменено.",
-    ...(existingForm && { hint: "Чтобы исправить ранее заимствованную форму, вызовите refresh_form с revision и stamp из get_form_layout_snapshot." }),
+    ...(hint && { hint }),
     fileCount: result.paths.length,
     objects: result.objects,
     files: result.paths.map(scope(api, target).local),

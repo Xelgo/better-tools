@@ -188,7 +188,7 @@ window.watchMetadata = () => {
     return result;
   }
 
-  async function update(n, manual) {
+  async function update(n, manual, typeOnly = false) {
     const project = projects.forPath(n.path);
     if (!project) return;
     // 旧请求可能在支持规则写入后才返回，不能覆盖已重新计算的权限。
@@ -213,7 +213,7 @@ window.watchMetadata = () => {
       } else {
         // 表单 XML 不变时，所属对象、模块和公共资源也会改变预览。保留选择和撤销栈。
         n.doc.stamp = doc.stamp;
-        const keys = ["layout", "bindingInfo", "formPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
+        const keys = ["layout", "bindingInfo", "formPaths", "mainPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
         if (doc.baseFormAttributes || n.doc.baseFormAttributes) keys.push("nodes");
         for (const key of keys) {
           if (JSON.stringify(n.doc[key]) === JSON.stringify(doc[key])) continue;
@@ -253,7 +253,7 @@ window.watchMetadata = () => {
       stale() ||
       card?.saving ||
       card?.revision !== revision ||
-      $("metadataDialog").open
+      ($("metadataDialog").open && !typeOnly)
     )
       return;
     if (root) {
@@ -525,7 +525,7 @@ window.watchMetadata = () => {
       }
     }
   }
-  window.refreshBorrowedMetadata = async (project, paths, destination) => {
+  window.refreshBorrowedMetadata = async (project, paths, destination, typeOnly = false) => {
     const changed = new Set(paths);
     // A repeat may produce no writes while the loaded navigator still predates the adoption.
     if (destination && !walkTree(project.children, node => node.path === destination)) {
@@ -534,7 +534,7 @@ window.watchMetadata = () => {
       if (!parent) changed.add(project.cfg.path);
       else if (parent.children) changed.add(parent.path);
     }
-    if (changed.has(project.cfg.path)) await update(project.cfg, false);
+    if (changed.has(project.cfg.path)) await update(project.cfg, false, typeOnly);
     const module = tabs.find(t => t.mode === "bsl" && t.path === destination && t.ready && !editing(t));
     if (module) await updateText(module);
     for (const n of targets().values()) {

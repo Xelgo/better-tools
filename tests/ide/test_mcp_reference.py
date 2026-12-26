@@ -110,17 +110,17 @@ def container(records):
     return bytes(16) + block(table) + body
 
 
-def help_file():
+def help_file(topics=TOPICS):
     rows = []
-    for number, (parent, title, english, page, _) in enumerate(TOPICS, 1):
-        children = [str(i) for i, topic in enumerate(TOPICS, 1) if topic[0] == number]
+    for number, (parent, title, english, page, _) in enumerate(topics, 1):
+        children = [str(i) for i, topic in enumerate(topics, 1) if topic[0] == number]
         names = f'{{2,0,{{"ru","{title}"}},{{"en","{english}"}}}}'
         rows.append("{" + ",".join((str(number), str(parent), str(len(children)), *children,
                                     f'{{0,0,{names},"{"/" + page if page else ""}"}}')) + "}")
     return container({
         "Book": '\ufeff{1,"shcntx_ru"}'.encode(),
         "PackBlock": packed(toc="{" + ",\r\n".join((str(len(rows)), *rows)) + "}"),
-        "FileStorage": packed(**{page.replace("/", "|"): text for _, _, _, page, text in TOPICS if text}),
+        "FileStorage": packed(**{page.replace("/", "|"): text for _, _, _, page, text in topics if text}),
     })
 
 

@@ -1,5 +1,11 @@
 // The dialog owns the selection until OK. Filtering only changes visible rows.
-window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups }) => {
+window.dataTypeEditor = (schema, initial, {
+  numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups, extension, external, borrowType,
+}) => {
+  // 1C builds an external file only with the objects of the main configuration.
+  const linked = external && projects.nodes.find(n => n.workspaceId === external.owner);
+  const extensions = linked ? projects.nodes.filter(n => n.project.kind === "extension" && n.project.owner === external.owner) : [];
+  const typeSource = external ? linked || null : extension || undefined;
   const field = key => $("metadata" + key);
   const tree = field("Types"), search = field("Search"), compound = field("Compound");
   const labels = sourceGroups ? Object.create(null) : { ...schema.typeLabels };
@@ -124,7 +130,11 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
     return '<div class="typeRow' + (name || enums[type] ? " child" : "") + '" data-type="' + key + '">' +
       twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
   }
+  const unlinked = tr("Внешний объект не связан с конфигурацией. Выберите её в настройках проекта или папки, чтобы указать ссылочный тип.");
+  const candidates = new Map();
+  const hint = field("Hint"), defaultHint = hint.textContent, hideHint = hint.hidden;
   function render() {
+    candidates.clear();
     const query = normalized(search.value);
     const rows = [];
     for (const type of keys) {
@@ -138,11 +148,18 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
         if (open) for (const [key, text] of items) rows.push(row(key, text));
         continue;
       }
-      let names = [];
+      let names = [], available = [], refused = [];
       if (groups[type] && (open || query)) {
         if (sourceGroups) names = sourceGroups.get(type).names;
         else {
-          names = projects.objects(groups[type]).map(n => n.label);
+          names = projects.objects(groups[type], typeSource).map(n => n.label);
+          refused = [...new Set(extensions.flatMap(p => projects.objects(groups[type], p).map(n => n.label)))]
+            .filter(name => !names.includes(name) && (match || normalized(label + "." + name).includes(query)));
+          if (query && extension) {
+            available = projects.group(groups[type], extension).filter(n =>
+              n.workspaceId === extension.project.owner && n.exists !== false &&
+              (match || normalized(label + "." + n.label).includes(query)));
+          }
           for (const item of initial) {
             if (item.type === type && item.reference && !names.includes(item.reference)) names.push(item.reference);
           }
@@ -150,13 +167,27 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
         if (!match) names = names.filter(n => normalized(label + "." + n).includes(query) ||
           aliases.some(alias => normalized(alias + "." + n).includes(query)));
       }
-      if (!match && !names.length) continue;
+      if (!match && !names.length && !available.length && !refused.length) continue;
       rows.push(row(type, label, "", open));
       if (!open) continue;
       for (const name of names) rows.push(row(type, name, name));
-      if (groups[type] && open && !names.length) rows.push(`<div class="typeEmpty">${esc(tr("Нет объектов"))}</div>`);
+      for (const node of available) {
+        const key = type + "." + node.label;
+        candidates.set(key, node);
+        rows.push('<div class="typeRow child typeCandidate" data-borrow="' + esc(key) + '">' +
+          nodeIcon(node.kind) + '<span title="' + esc(node.label) + '">' + esc(node.label) + '</span>' +
+          `<small>${esc(tr("Основная конфигурация"))}</small><button type="button">${esc(tr("Добавить в расширение"))}</button></div>`);
+      }
+      if (refused.length) rows.push(`<div class="typeEmpty">${esc(tr("Есть только в расширении: {names}. 1С не принимает такие типы во внешних отчётах и обработках.", {
+        names: refused.slice(0, 5).join(", ") + (refused.length > 5 ? "…" : "") }))}</div>`);
+      else if (groups[type] && !names.length && !available.length)
+        rows.push(`<div class="typeEmpty">${esc(external && !linked ? unlinked : tr("Нет объектов"))}</div>`);
     }
-    tree.innerHTML = rows.join("") || `<div class="typeEmpty">${esc(tr("Ничего не найдено"))}</div>`;
+    tree.innerHTML = rows.join("") || `<div class="typeEmpty">${esc(external && !linked ? unlinked : tr("Ничего не найдено"))}</div>`;
+    hint.hidden = !candidates.size && hideHint;
+    hint.textContent = candidates.size
+      ? tr('"Добавить в расширение" сразу запишет файлы. Если нажать "Отмена", объект останется в расширении.')
+      : defaultHint;
     refresh();
   }
   function focus() {
@@ -186,7 +217,17 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
       e.target.title = modeNames[e.target.value];
     } else choose(e.target.value, e.target.checked);
   };
-  tree.onclick = e => {
+  tree.onclick = async e => {
+    const candidate = e.target.closest(".typeCandidate button");
+    if (candidate) {
+      const key = candidate.parentElement.dataset.borrow;
+      if (await borrowType(candidates.get(key))) {
+        choose(key, true);
+        render();
+        focus();
+      }
+      return;
+    }
     const row = e.target.closest("[data-type]");
     if (!row || e.target.closest("input, select")) return;
     const key = row.dataset.type;
@@ -226,9 +267,9 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
   search.onkeydown = e => {
     if (!["ArrowDown", "Enter"].includes(e.key)) return;
     e.preventDefault();
-    const first = tree.querySelector(".child input") || tree.querySelector("input");
+    const first = tree.querySelector(".child input, .typeCandidate button") || tree.querySelector("input");
     first?.focus();
-    if (first && e.key === "Enter") choose(first.value, true);
+    if (first?.matches("input") && e.key === "Enter") choose(first.value, true);
   };
   render();
   return { read, focus };

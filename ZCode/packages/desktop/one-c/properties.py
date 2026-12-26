@@ -654,6 +654,9 @@ def _project(raw, changes=(), *, explicit=False):
 
         if prop_root.find("Name") is None:
             add(el, "Name", name, suffix="@name")
+            if form and el.tag == "AdditionalColumns":
+                fields[-1]["canAddColumn"] = True
+                value_tables.add(node_id)
         if "uuid" in el.attrib:
             add(el, "UUID", el.get("uuid"), category="Служебные", suffix="@uuid")
         if "id" in el.attrib:
@@ -1114,7 +1117,7 @@ def configuration_changes(raw, values):
 
 
 def _spans(raw, wanted, whole=False):
-    """Locate a complete element for a move, or one leaf's text for editing."""
+    """Locate leaf text or, for all or selected paths, complete elements."""
     parser = expat.ParserCreate()
     stack, spans = [], {}
 
@@ -1136,7 +1139,7 @@ def _spans(raw, wanted, whole=False):
         if not opening:
             raise ValueError(tr("Не найдено начало элемента XML"))
         empty = raw[opening.end()-2:opening.end()] == b"/>"
-        if whole:
+        if whole is True or whole and path in whole:
             spans[path] = (pos, stop if empty else raw.index(b">", stop) + 1)
         elif empty:
             spans[path] = (stop-2, stop, b">", b"</" + tag.encode() + b">")

@@ -499,6 +499,7 @@ class Object:
         if not name:
             raise ValueError(tr("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects."))
         self.kind, self.name, self.key = kind, name, name.casefold()
+        self.dumps = dumps
         self.rel = object_path(kind, name)
         self.fqn = kind + "." + name
         self.unique = sum((k, self.key) in objects for k in REGISTERS) < 2
@@ -532,7 +533,7 @@ class Object:
         """Exported methods of a global module, they are called without its name."""
         rel, result = self.rel[:-4] + "/Ext/Module.bsl", {}
         for dump in dumps:
-            if dump.path(rel).is_file():
+            if not dump.external and dump.path(rel).is_file():
                 code = Code(dump.path(rel).read_text("utf-8-sig"))
                 methods = [Method(main, rel, name, commons, code) for name in code.names - {self.key}]
                 result.update((m.key, m) for m in methods if m.exported)
@@ -690,6 +691,7 @@ class Member:
 
     def __init__(self, dump, owner, body):
         self.owner = owner
+        self.sections = {}
         self.rel = owner.rel
         self.field = None
         raw = dump.path(self.rel).read_bytes()
@@ -723,6 +725,11 @@ class Member:
 
     def query(self, before, after):
         """Resolve a simple table or alias within this statement. An unknown source proves nothing."""
+        if before.endswith(("&", "&amp;")):
+            return None
+        keyword = re.search(r"\b(?:КАК|AS)\s+\Z", before, re.I)
+        if keyword and not commented(before[line_start(before, keyword.start()):keyword.start()]):
+            return None
         before = before.rsplit(";", 1)[-1]
         alias = re.search(r"(\w+)\s*\.\s*\Z", before)
         statement = before + self.field.name + after.split(";", 1)[0]
@@ -732,16 +739,35 @@ class Member:
             return QUERY_FIELD
         return "запрос" if self.owns(*sources[0]) else None
 
+    def tabular_sections(self, rel):
+        path = rel.partition("/Forms/")[0].partition("/Ext/")[0] + ".xml"
+        if path not in self.sections:
+            found = []
+            for dump in self.owner.dumps:
+                try:
+                    root = xml(dump.path(path))
+                    found.append({n.text.casefold() for n in root.findall("*/ChildObjects/TabularSection/Properties/Name")
+                                  if n.text})
+                except (OSError, ValueError, SyntaxError):
+                    pass  # An incomplete dump cannot rule out a reference.
+            # External files of different folders may share a name: a section must be in each of them.
+            merge = set.union if "/" in path else set.intersection
+            self.sections[path] = merge(*found) if found else set()
+        return self.sections[path]
+
     def other(self, rel, names):
         if names and names[0] in METADATA:
             names = names[1:]
         if len(names) >= 2 and names[0] in OWNER_KIND:
             return not self.owns(*names[:2])
-        return (names and names[0] in SELF | {"объект", "object", "запись"} and not self.owner.own(rel)
-                and rel.endswith(("/Ext/ObjectModule.bsl", "/Ext/Form/Module.bsl", "/Ext/Form.xml")))
+        if (not names or names[0] not in SELF | {"объект", "object", "запись"} or self.owner.own(rel)
+                or not rel.endswith(("/Ext/ObjectModule.bsl", "/Ext/Form/Module.bsl", "/Ext/Form.xml"))):
+            return False
+        return not self.field or len(names) == 1 or len(names) == 2 and names[1] in self.tabular_sections(rel)
 
     def string(self, code, token, match):
-        lead = code.lead(token, match.start())
+        # A doubled quote opens or closes a value of the query, so two slashes inside it are no comment.
+        lead = code.lead(token, match.start()).replace('""', '"')
         if commented(lead.split("\n")[-1]):
             return None
         if not self.field:
@@ -1049,7 +1075,7 @@ def start(workspace, body, key):
     if body.get("fqn") is not None:
         if body.get("method") is not None:
             raise ValueError("Укажите либо fqn объекта, либо modulePath и method.")
-        target = Object(main, body["fqn"], objects, [dump for dump, _, extends in dumps if extends], commons)
+        target = Object(main, body["fqn"], objects, [dump for dump, _, _ in dumps], commons)
         if "member" in body:
             target = Member(main, target, body)
     else:

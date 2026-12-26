@@ -21,7 +21,7 @@ from metadata import Dump, EXTERNAL_FORMATS
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
-from database_dump import database_dump
+from database_dump import database_dump, dump_file, save_configuration
 from database_update import database_update
 from workspace_mcp import keep_main_connection, workspace_threads
 from platform_session import WorkspaceConnection, identity as session_identity
@@ -324,17 +324,22 @@ class Workspace:
                 if str(root) != project["path"]:
                     raise ValueError(tr("Изменился путь проекта"))
                 self.dumps[key] = Dump(root.parent, external=root.name) if external else Dump(root)
-            if project["kind"] == "extension":
+            if project["kind"] in ("extension", "external"):
                 dump = self.dumps[key]
                 owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]
                               and p["kind"] == "configuration"), None)
-                dump.project_prefix = scope
-                dump.base_prefix = prefix(owner["id"]) if owner else ""
-                dump.base_configuration = owner["path"] if owner else None
+                base_prefix = prefix(owner["id"]) if owner else ""
                 try:
-                    dump.base_dump = self.resolve(dump.base_prefix + "Configuration.xml")[0] if owner else None
+                    base = self.resolve(base_prefix + "Configuration.xml")[0] if owner else None
                 except (ValueError, OSError, ET.ParseError):
-                    dump.base_dump = None
+                    base = None
+                if dump.external:
+                    dump.sheet_configuration = base
+                else:
+                    dump.project_prefix = scope
+                    dump.base_prefix = base_prefix
+                    dump.base_configuration = owner["path"] if owner else None
+                    dump.base_dump = base
             return self.dumps[key], address, scope
 
     def nested(self, dump):
@@ -976,7 +981,8 @@ class Workspace:
                     attach_new(source)
                     self.save(state, on_commit=commit)
 
-                new_project(self.platform, body, target, compatibility=compatibility, register=register)
+                new_project(self.platform, body, target, compatibility=compatibility, register=register,
+                            base=Dump(parent["path"]) if owner else None)
             else:
                 attach_new(new_project(self.platform, body, target))
             return
@@ -1072,7 +1078,7 @@ class Workspace:
 
         def on_result(result):
             if result["state"] == "cancelled":
-                result = dict(result, message="Импорт ИБ остановлен. Проект и приложение не зарегистрированы.")
+                result = dict(result, message=tr("Импорт ИБ остановлен. Проект и приложение не зарегистрированы."))
             import_ticket["outcome"] = result
 
         count = len(paths)
@@ -1116,7 +1122,7 @@ class Workspace:
                         with suppress(OSError):
                             file.unlink(missing_ok=True)
                     raise
-                self.events.add("warning", "Проекты", "Проект импортирован. Не удалось обновить наблюдателей.", str(exc))
+                self.events.add("warning", tr("Проекты"), tr("Проект импортирован. Не удалось обновить наблюдателей."), str(exc))
             return state["revision"]
 
     def export_attachment(self, state, app, body):
@@ -1260,6 +1266,12 @@ class Workspace:
         op = b.get("op")
         if op == "mcpImportInfobase":
             return self.import_infobase(b, writer)
+        if op == "fileBase":
+            folder = b["folder"]
+            base = connection(dict(kind="file", folder=folder, name=Path(folder).name or tr("Файловая база")))
+            if not file_base_exists(Path(base["folder"]), existing_only=True):
+                raise ValueError(tr("В папке нет файла 1Cv8.1CD. Выберите папку файловой базы."))
+            return base
         if op in ("listExtensions", "cancelExtensionList"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
@@ -1295,6 +1307,8 @@ class Workspace:
                     raise ValueError(tr("У расширения нет доступной основной конфигурации"))
                 result = original_location(extension, rel, b)
                 return qualify(dict(result, project=target["owner"]), prefix(target["owner"]))
+            if b.get("op") == "dumpFile":
+                return dump_file(self, self.command_app(b), b)
             if b.get("op") == "stopOperation":
                 return self.stop_operation(b.get("token"))
             if b.get("op") == "sessionDecision":
@@ -1351,6 +1365,8 @@ class Workspace:
                 # 调试客户端可与常驻的 1C 代理并行运行。
                 if b["command"] != "debug":
                     self.release_connection(app["base"])
+                if b["command"] == "cf":
+                    return save_configuration(self, app, b)
                 publish = self.export_attachment(s, app, b) if b["command"] in ("import", "importExtension") else None
                 self.platform.discard_review()
                 execution = self.debug_execution(app["base"]) if b["command"] == "debug" else None

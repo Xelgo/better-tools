@@ -101,6 +101,7 @@ async function saveTab(t, quiet = false) {
       mark(t);
       if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
       await refreshSourceTabs(t.path);
+      if (data.paths) await window.refreshBorrowedMetadata(project, data.paths.filter(path => path !== t.path));
       if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
       if (data.subsystemsChanged?.length) {
         await Promise.all([
@@ -114,6 +115,8 @@ async function saveTab(t, quiet = false) {
     if (data.build) projects.progress(data.build);
     if (data.skippedReferences?.length)
       status(tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }), true);
+    // Окно здесь остановило бы обновление базы и запуск отладки, которые идут сразу после сохранения.
+    else if (data.languageWarning) status(tr("Форма сохранена. {message}", { message: data.languageWarning.message }), true);
     else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {
     if (!quiet) status(e.message, true);

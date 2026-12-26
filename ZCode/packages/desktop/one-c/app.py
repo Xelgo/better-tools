@@ -47,7 +47,7 @@ import form_rename
 import form_resources
 import extension_forms
 import extension_fields
-from extension_borrow import form_stamp
+from extension_borrow import form_stamp, main_attribute_plan, missing_language
 import attribute_removal
 import attribute_rename
 import breakpoints
@@ -335,9 +335,13 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
+            form_elements.main_paths(dump, source, doc)
             doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
-        elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
-            doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))
+        elif len(Path(rel).parts) == 2 and Path(rel).parts[0] in ('Catalogs', 'Documents'):
+            owner = creation.xml(raw)[0]
+            doc['formFields'] = managed_forms.wizard_fields(owner, dump)
+            if owner.tag == 'Catalog':
+                doc['catalogFields'] = doc['formFields']['OBJECT']
     if "nodes" in doc:
         translate_properties(doc["nodes"])
     return doc
@@ -613,7 +617,7 @@ def save(dump, body, preview=False):
     if not mode:
         raise ValueError(data.error or tr('Объект не редактируется по правилам поддержки'))
     if sheet_owner is not None:
-        updated = sheet_template.patch(raw, body['sheetChanges'])
+        updated = sheet_template.patch(raw, body['sheetChanges'], dump)
         commit(dump, rel, path, raw, updated, data, conflict, sheet_owner)
         return dict(revision=revision(updated), changed=updated != raw)
     if 'configurationProperties' in body:
@@ -630,8 +634,10 @@ def save(dump, body, preview=False):
             raise ValueError(tr("Сначала сохраните форму"))
         result = form_commands.save(dump, rel, raw, body["bindCommand"], data, revision, document, commit, conflict)
         result["stamp"] = metadata_stamp(dump, rel)
+        if "title" in body["bindCommand"]:
+            result.update(missing_language(dump))
         return result
-    added_name = method_lines = None
+    added_name = method_lines = adoption = None
     renames, copied = [], {}
     skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
@@ -642,7 +648,14 @@ def save(dump, body, preview=False):
         if renames:
             module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped,
                                             form_revision=body["revision"], conflict=Conflict)
+        steps = body["structure"]["formSteps"]
+        main = next((s["borrowMain"] for s in (steps[-1:] if preview else steps) if "borrowMain" in s), None)
+        if main:
+            adoption = main_attribute_plan(extension_forms.original(dump, rel)[0], dump, rel, main)
         if preview:
+            if adoption:
+                # A missing dependency must be named before the user gets the draft.
+                adoption.publish(preview=True)
             result = document(dump, rel, projected, renames=renames, copied=copied)
             element = body["structure"]["formSteps"][-1].get("element", {})
             if "clearedHandlers" in element:
@@ -682,8 +695,8 @@ def save(dump, body, preview=False):
     if path.suffix.lower() == '.bsl':
         updated, method_lines = module_update(raw, body)
     elif spreadsheet.is_template(path):
-        writer = dcs if dcs.read(raw) is not None else spreadsheet
-        updated = writer.patch(raw, body.get('changes'))
+        changes = body.get('changes')
+        updated = dcs.patch(raw, changes) if dcs.read(raw) is not None else spreadsheet.patch(raw, changes, dump)
     else:
         if removals or "moveFormItem" in body:
             extension_forms.check_items(projected, removals, body.get("moveFormItem"))
@@ -695,6 +708,12 @@ def save(dump, body, preview=False):
         creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated, renames=renames, copied=copied)
+    if "layout" in result and getattr(dump, "base_dump", None) and b"<Title" in updated:
+        def captions(content):
+            return [p.text for p in creation.xml(content).findall(".//Title/item/content") if p.text]
+
+        if captions(updated) != captions(raw):
+            result.update(missing_language(dump))
     if skipped:
         result["skippedReferences"] = skipped
     if method_lines:
@@ -730,7 +749,23 @@ def save(dump, body, preview=False):
         with resources:
             if (renames or copied) and "pictureStamps" in result:
                 result["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, updated)
-            if renames:
+            if adoption:
+                pairs = [(rel, raw, updated)]
+                if renames:
+                    pairs.append((module[0], *module[2:]))
+                for name, old, new in pairs:
+                    adoption.current(name)
+                    if adoption.original[name] != old:
+                        raise Conflict(conflict)
+                    if new is not None:
+                        adoption.files[name] = new
+                try:
+                    paths = adoption.publish(held=True)
+                except project_writes.Changed as error:
+                    raise Conflict(conflict) from error
+                # The fields of the object are in the extension only now.
+                result.update(document(dump, rel, updated), paths=paths)
+            elif renames:
                 form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
                 if "bindingInfo" in result and module[3] is not None:
                     result["bindingInfo"]["moduleRevision"] = revision(module[3])

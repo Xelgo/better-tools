@@ -66,7 +66,9 @@ window.formBindings = (() => {
       t.dataQuery = t.outlineQuery = "";
       $("filterOutline").value = "";
       if (active === t) paintDocument(t, true);
-      status(options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята"));
+      const warning = result.languageWarning;
+      status((options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята")) +
+        (warning ? ". " + warning.message : ""), !!warning);
     } finally {
       t.saving = false;
       refreshActions();
@@ -108,10 +110,9 @@ window.formBindings = (() => {
       `<label class="bindingCheck"><input id="bindCreate" type="checkbox">${esc(tr("Создать процедуру, если её нет"))}</label>` +
       '<div id="bindNotice" class="bindingInfo"></div>';
   }
-  function action(info, name, context, args) {
-    const count = args ? args.split(",").length : 0;
-    const methods = info.methods.filter(m => m.context === context && m.count === count).map(m => m.name);
-    list("bindingMethods", methods);
+  function action(info, name, event) {
+    const methods = info.methods.filter(m => formPropertyGroups.parameters(event, m) !== undefined);
+    list("bindingMethods", methods.map(m => m.name));
     const input = $("bindMethod"), check = $("bindCreate");
     input.value = name;
     check.onchange = () => {
@@ -119,8 +120,13 @@ window.formBindings = (() => {
     };
     input.oninput = () => {
       const key = input.value.trim();
-      $("bindSignature").textContent = "&" + context + " · " + (key || tr("Обработчик")) + "(" + args + ")";
-      check.disabled = methods.some(method => method.toLowerCase() === key.toLowerCase());
+      const method = methods.find(m => m.name.toLowerCase() === key.toLowerCase());
+      const args = formPropertyGroups.parameters(event, method) ?? event.args;
+      const warning = method?.async && /Отказ|СтандартнаяОбработка/.test(args)
+        ? " " + tr("В 1С изменения параметров асинхронной процедуры не вернутся в форму.") : "";
+      $("bindSignature").textContent = "&" + event.context + " · " + (method?.async ? "Асинх " : "") +
+        (key || tr("Обработчик")) + "(" + args + ")" + warning;
+      check.disabled = !!method;
       check.checked = !check.disabled;
       check.onchange();
     };
@@ -158,6 +164,9 @@ window.formBindings = (() => {
       if (options.createHandler) options.generation = client() ? selectedOption("generation") :
         row.context === contexts.serverNoContext ? "serverNoContext" : "server";
       options.handler = helper ? generated(options.generation, options.callType) : val("bindMethod");
+      if (!options.handler) throw Error(current()
+        ? tr('Введите имя обработчика или нажмите "Снять привязку". Процедура останется в модуле.')
+        : tr("Введите имя обработчика."));
       return save(t, doc, options);
     }
     if (helper && !borrowed && !client()) return apply();
@@ -165,12 +174,25 @@ window.formBindings = (() => {
     const title = helper ? eventLabel(row) : target ? tr("События · {name}", { name: (target.name) + "" }) : tr("События формы");
     projects.modal(title, (eventName ? "" : eventSelect) + (helper ? "" : handlerFields()) +
       '<div id="bindOptions"></div>', helper ? tr("ОК") : tr("Сохранить"), apply);
+    // 浏览器的必填提示取决于系统语言，事件窗口自行解释如何解除绑定。
+    if (!helper) $("bindMethod").required = false;
     function changeCall() {
       if (helper) return;
+      $("wsError").textContent = "";
       const handler = current();
+      if (!eventName && borrowed)
+        $("bindEvent").selectedOptions[0].text = eventLabel(row) + (handler ? " → " + handler : "");
       const defaultName = generated(selectedOption("generation"), selectedOption("callType"));
-      action(info, named || handler || defaultName, row.context, row.args);
-      $("bindNotice").textContent = handler ? tr("Назначен обработчик {handler}", { handler: (handler) + "" }) : tr("Обработчик ещё не назначен");
+      action(info, named || handler || defaultName, row);
+      const notice = $("bindNotice");
+      notice.textContent = handler ? tr("Назначен обработчик {handler}", { handler: (handler) + "" }) : tr("Обработчик ещё не назначен");
+      if (handler) {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.textContent = tr("Снять привязку");
+        unlink.onclick = () => openEvent(t, doc, elementRef, row.event, "remove", selectedOption("callType"));
+        notice.append(" ", unlink);
+      }
     }
     function changeEvent() {
       $("bindOptions").innerHTML = (client() ? generationFields() : "") + (borrowed ? callFields({server: !client()}) : "");
@@ -284,7 +306,7 @@ window.formBindings = (() => {
       $("bindTitle").disabled = !!existing;
       $("bindTitle").closest("label").hidden = !!existing;
       if (existing) $("bindTitle").value = "";
-      action(info, existing?.handler || name, "НаКлиенте", "Команда");
+      action(info, existing?.handler || name, {context: "НаКлиенте", args: "Команда", parameterless: existing?.handler});
       const used = info.buttons.filter((b) => b.command === "Form.Command." + name);
       $("bindNotice").textContent = used.length
         ? tr("Обработчик изменится для всех кнопок команды · {value}", { value: (used.map((b) => b.name).join(", ")) + "" })

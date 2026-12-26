@@ -57,6 +57,9 @@ workspace main frame can invoke one-c:choose-folder. Electron owns the directory
 parents it to that window. Return the selected path or an empty string on cancellation. The
 renderer only updates the field that initiated the request while its dialog remains open.
 Browser sessions and file pickers keep using POST /api/browse.
+For a picked or pasted infobase folder, POST /api/workspace with op fileBase checks the
+absolute path for 1Cv8.1CD and returns a file connection without changing the launcher
+or workspace. The assistant passes it to listExtensions and databaseImport as usual.
 
 panelList in showPanel.js is the only list of panels. The page sends the quick panels with
 oneCPanelsMenu.update([{ id, title, reason, icon }]). A non-empty reason disables the item.
@@ -275,6 +278,10 @@ Only one local metadata window can own the child reader. Reopening focuses it. O
 Drafts stay in the renderer. The local service accepts explicit same-origin saves of supported properties, sibling order and BSL at a specified file revision. When the page vetoes closing or reloading, the desktop shell asks whether to discard unsaved drafts. Cancelling preserves the page and the local service.
 
 The creation wizard requests the reader's Designer kind catalog and configuration revision. Only explicit creation can register a top-level object. Structural previews and ordinary saves share the reader's validation and generation path. Draft additions and type changes belong to the object tab until saved.
+
+The navigator command "Добавить в состав…" opens the content tab of the selected subsystem
+or filter criterion, or the composition editor of an exchange plan. It preserves the selected
+project and nested path. Creating a child remains a separate command.
 
 The initial root identifies the local workspace. The reader resolves linked project IDs, owns application settings and routes all document access to registered dumps. The UI presents sibling roots in one navigator. Application commands are explicit and scoped to the chosen configuration or a linked extension. Unbinding never deletes a database. The reader accepts no arbitrary executable or command line.
 

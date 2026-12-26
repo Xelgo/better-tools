@@ -10,6 +10,7 @@ from attribute_removal import files
 import creation
 from data_types import attribute_source
 from extension_forms import original
+from language import tr
 from member_clipboard import base_names, standard_names
 from metadata import existing_name, validate_name, xml
 import project_writes as writes
@@ -330,7 +331,7 @@ def run(workspace, body, *, apply=False):
             if plan.expected != expected or plan.report() != report:
                 raise writes.Changed(STALE)
             writes.commit(plan.pairs, uuid4().hex, source=dump.root, held=True,
-                          title="Переименование реквизита " + fqn, guard=(plan.verify, plan.updated))
+                          title=tr(writes.ATTRIBUTE_TITLE, {"fqn": fqn}), guard=(plan.verify, plan.updated))
             result.update(previousFqn=fqn, fqn=plan.new_fqn,
                           revision=writes.digest(plan.pairs[dump.root / plan.rel][1]),
                           files={file.relative_to(dump.root).as_posix(): writes.digest(after)

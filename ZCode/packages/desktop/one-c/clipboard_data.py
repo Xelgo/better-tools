@@ -27,43 +27,54 @@ def _protect(data, encrypt):
 
 
 def _key():
-    try:
-        home = storage.profile()
-        home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = storage.checked(home) / "clipboard.key"
-        if not path.exists():
-            # Publish a complete private file once, even if two windows start together.
-            stage = tempfile.NamedTemporaryFile(dir=home, delete=False)
+    # Windows refuses the file for a moment while another window or a scanner has it open.
+    attempts = 25 if os.name == "nt" else 1
+    for attempt in range(attempts):
+        try:
+            return _profile_key()
+        except OSError:
+            if attempt + 1 < attempts:
+                time.sleep(0.02)
+        except ValueError:
+            break
+    raise ValueError(tr("Не удалось открыть личный ключ буфера обмена."))
+
+
+def _profile_key():
+    home = storage.profile()
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = storage.checked(home) / "clipboard.key"
+    if not path.exists():
+        # Publish a complete private file once, even if two windows start together.
+        stage = tempfile.NamedTemporaryFile(dir=home, delete=False)
+        try:
+            with stage:
+                stage.write(_protect(secrets.token_bytes(32), True))
             try:
-                with stage:
-                    stage.write(_protect(secrets.token_bytes(32), True))
-                try:
-                    (os.rename if os.name == "nt" else os.link)(stage.name, path)
-                except FileExistsError:
-                    pass
-            finally:
-                Path(stage.name).unlink(missing_ok=True)
-        # Validate the published file itself. On Windows resolve() can race the rename.
+                (os.rename if os.name == "nt" else os.link)(stage.name, path)
+            except FileExistsError:
+                pass
+        finally:
+            Path(stage.name).unlink(missing_ok=True)
+    # Validate the published file itself. On Windows resolve() can race the rename.
+    info = path.lstat()
+    # A competing POSIX publisher may still be removing the temporary link.
+    for _ in range(20):
+        if info.st_nlink != 2:
+            break
+        time.sleep(0.01)
         info = path.lstat()
-        # A competing POSIX publisher may still be removing the temporary link.
-        for _ in range(20):
-            if info.st_nlink != 2:
-                break
-            time.sleep(0.01)
-            info = path.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 4096
-                or os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 4096
+            or os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+        raise ValueError
+    with path.open("rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
             raise ValueError
-        with path.open("rb") as stream:
-            if not os.path.samestat(info, os.fstat(stream.fileno())):
-                raise ValueError
-            key = _protect(stream.read(4097), False)
-        if len(key) != 32:
-            raise ValueError
-        # The local key file survives network changes that rename the computer.
-        return hmac.digest(key, os.fsencode(home) + b"\0" + str(info.st_ino).encode(), "sha256")
-    except (ValueError, OSError):
-        raise ValueError(tr("Не удалось открыть личный ключ буфера обмена.")) from None
+        key = _protect(stream.read(4097), False)
+    if len(key) != 32:
+        raise ValueError
+    # The local key file survives network changes that rename the computer.
+    return hmac.digest(key, os.fsencode(home) + b"\0" + str(info.st_ino).encode(), "sha256")
 
 
 def _signature(kind, payload):

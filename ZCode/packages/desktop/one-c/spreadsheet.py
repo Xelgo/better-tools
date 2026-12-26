@@ -6,7 +6,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from xml.dom import minidom
 
-from metadata import localized
+from metadata import localized, object_path, xml
 from properties import _spans
 
 NS = 'http://v8.1c.ru/8.2/data/spreadsheet'
@@ -35,6 +35,47 @@ def integer(el, path, default=0):
     return int(el.findtext(path) or default)
 
 
+def configuration_language(dump):
+    dump = getattr(dump, 'sheet_configuration', dump)
+    for source in (dump, getattr(dump, 'base_dump', None)):
+        if not source or source.external:
+            continue
+        cfg = xml(source.path('Configuration.xml'))
+        name = (cfg.findtext('Configuration/Properties/DefaultLanguage') or
+                cfg.findtext('Configuration/ChildObjects/Language', '')).split('.')[-1]
+        if name.isidentifier():
+            path = source.path(object_path('Language', name))
+            if path.is_file():
+                code = xml(path).findtext('Language/Properties/LanguageCode')
+                if code:
+                    return code, name
+    return 'ru', 'Русский'
+
+
+def language_settings(dump, doc=None):
+    code, name = configuration_language(dump)
+    settings = (doc or minidom.Document()).createElement('languageSettings')
+    put(settings, 'currentLanguage', code)
+    put(settings, 'defaultLanguage', code)
+    info = ensure(settings, 'languageInfo')
+    put(info, 'id', code)
+    put(info, 'code', name)
+    put(info, 'description', name)
+    return settings
+
+
+def variant_language(language, tag, languages):
+    # 1C ignores number formats for "#". Old IDE cells may use "ru" even on a neutral sheet.
+    if tag == 'format':
+        return language if language and language != '#' else 'ru'
+    return language or ('ru' if 'ru' in languages else '#')
+
+
+def sheet_text(parent, tag, language):
+    languages = (el.text for el in parent.iterfind(tag + '/item/lang'))
+    return localized(parent, tag, variant_language(language, tag, languages))
+
+
 def grid_cells(height, rows, widths):
     default = widths['']
     return ((height - len(rows)) * max(1, default)
@@ -49,11 +90,12 @@ def project(raw):
         raise ValueError(tr('Ожидался табличный документ'))
     for el in root.iter():
         el.tag = el.tag.rpartition('}')[2]
+    language = root.findtext('languageSettings/currentLanguage') or root.findtext('languageSettings/defaultLanguage')
     formats = [{}]
     for f in root.findall('format'):
         props = {e.tag:e.text for e in f if e.text}
         if f.find('format') is not None:
-            props['format'] = localized(f, 'format')
+            props['format'] = sheet_text(f, 'format', language)
         formats.append(props)
     fonts = [f.attrib for f in root.findall('font')]
     lines = [dict(style=e.findtext('style','Solid'), width=e.get('width','1')) for e in root.findall('line')]
@@ -84,7 +126,7 @@ def project(raw):
             for idx in (default, grid['cols'].get(col,0),rf,f):
                 if 0 < idx < len(formats):
                     kind = formats[idx].get('fillType',kind)
-            value = cell.findtext('parameter','') if kind=='Parameter' else localized(cell,'tl')
+            value = cell.findtext('parameter','') if kind=='Parameter' else sheet_text(cell, 'tl', language)
             special = cell.find('v') is not None or cell.find('pictureParameter') is not None
             if special and not value:
                 value = cell.findtext('v') or cell.findtext('pictureParameter','')
@@ -131,7 +173,7 @@ def project(raw):
     writable=(bool(re.search(rb'<document[\s>]',raw[:4096]))
               and all(rec['grid'] in grids for rec in rows.values()))
     return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
-                lineKinds=LINES,otherNames=other_names,
+                lineKinds=LINES,otherNames=other_names,language=language,
                 height=height,viewHeight=view_height,merges=merges,areas=areas,drawings=len(root.findall('drawing')))
 
 
@@ -226,6 +268,29 @@ class SheetWriter:
         self.cache={}
         self.areas=children(self.root,'namedItem')
 
+    def prepare_language(self, dump):
+        self.language = self.sheet['language']
+        if first(self.root, 'languageSettings') is not None:
+            return
+        # A native sheet without languages uses "#". Older IDE sheets used "ru" even outside Russian projects.
+        locales = self.root.getElementsByTagNameNS(CORE, 'lang')
+        if any(el.firstChild and el.firstChild.data == '#' for el in locales):
+            return
+        self.settings = language_settings(dump, self.doc)
+        self.language = value(self.settings, 'currentLanguage')
+
+    def repair_language(self):
+        self.add(self.settings)
+        if self.language == 'ru':
+            return
+        for record in (*self.rows.values(), *self.formats):
+            field = 'tl' if record.localName == 'rowsItem' else 'format'
+            for node in record.getElementsByTagName(field):
+                items = children(node, 'item')
+                if len(items) == 1 and value(items[0], 'lang') == 'ru':
+                    put(items[0], 'v8:lang', self.language)
+                    self.changed.add(record)
+
     def add(self, node, anchor=None):
         if anchor is None:
             sequence=('languageSettings columns rowsItem drawing templateMode defaultFormatIndex height vgRows '
@@ -289,7 +354,7 @@ class SheetWriter:
             return {'border':edges['leftBorder']}
         return {k:v for k,v in edges.items() if v is not None}
 
-    def style(self, parent, tag, updates, fmt=0, font=0):
+    def style(self, parent, tag, updates, fmt=0, font=-1):
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
         props=updates.get('borders',{}).copy()
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
@@ -306,7 +371,7 @@ class SheetWriter:
                     face=self.fonts[font].cloneNode(True)
                 else:
                     face=self.doc.createElement('font')
-                    for k,v in dict(faceName='Arial',height='10',kind='Absolute',scale='100').items():
+                    for k,v in dict(faceName='Arial',height='8',kind='Absolute',scale='100').items():
                         face.setAttribute(k,v)
                 for k,v in attrs.items():
                     face.setAttribute('height' if k=='size' else k,str(v).lower())
@@ -340,10 +405,10 @@ class SheetWriter:
     def localized_text(self, parent, tag, text, before=()):
         field = ensure(parent, tag, before)
         locales = children(field, 'item')
-        if tag == 'format':
-            # Designer accepts '#', but 1C does not apply a number format for that language.
-            locales = [el for el in locales if value(el, 'lang') != '#']
-        item = next((el for el in locales if value(el, 'lang') == 'ru'), locales[0] if locales else None)
+        language = variant_language(self.language, tag, (value(el, 'lang') for el in locales))
+        item = next((el for el in locales if value(el, 'lang') == language), None)
+        if self.settings is not None and len(locales) == 1 and value(locales[0], 'lang') == 'ru':
+            item = locales[0]
         if item is None:
             if tag == 'format':
                 for old in list(field.childNodes):
@@ -353,7 +418,7 @@ class SheetWriter:
                 field.setAttribute('xmlns:v8', CORE)
             item = self.doc.createElement('v8:item')
             field.appendChild(item)
-            put(item, 'v8:lang', 'ru')
+            put(item, 'v8:lang', language)
         put(item, 'v8:content', text)
 
     def row(self, r):
@@ -469,7 +534,7 @@ class SheetWriter:
         cell=ensure(items[c],'c')
         if first(cell,'f') is None:
             put(cell,'f',0,('tl','parameter','detailParameter'))
-        font=0
+        font=-1
         for ix in [*inherited,prev.get('f',0)]:
             font=int(self.sheet['formats'][ix].get('font',font))
         self.style(cell,'f',updates,prev.get('f',0),font)
@@ -538,9 +603,13 @@ class SheetWriter:
         self.add(item,anchor)
         return end+1
 
-    def edit(self, changes, *, expand=False):
+    def edit(self, changes, dump, *, expand=False):
         if not isinstance(changes,dict) or len(changes)>MAX_CELLS:
             raise ValueError(tr('Неверный список изменений макета'))
+        if not changes:
+            return self.raw
+        self.settings = None
+        self.prepare_language(dump)
         merges={(item['r'],item['c']):node for item,node in
                 zip(self.sheet['merges'],children(self.root,'merge'))}
         rects={(m['r'],m['c']):(m['h'],m['w']) for m in self.sheet['merges']}
@@ -633,6 +702,8 @@ class SheetWriter:
     def serialize(self):
         if not self.changed and not self.removed:
             return self.raw
+        if self.settings is not None:
+            self.repair_language()
         offsets=_spans(self.raw,{'0.'+str(i) for i in range(len(self.original))},whole=True)
         spans={el:offsets['0.'+str(i)] for i,el in enumerate(self.original)}
         out=bytearray()
@@ -669,8 +740,8 @@ class SheetWriter:
         return bytes(out)
 
 
-def patch(raw, changes, *, expand=False):
+def patch(raw, changes, dump=None, *, expand=False):
     if b'<!DOCTYPE' in raw or b'\0' in raw:
         raise ValueError(tr('Ожидался XML в UTF-8 без DTD'))
     with minidom.parseString(raw) as doc:
-        return SheetWriter(raw,doc).edit(changes,expand=expand)
+        return SheetWriter(raw,doc).edit(changes, dump, expand=expand)

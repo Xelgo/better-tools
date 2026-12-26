@@ -5,6 +5,7 @@ from collections import Counter
 from copy import deepcopy
 import hashlib
 import templates
+import spreadsheet
 import tree_edits
 import member_clipboard
 import managed_forms
@@ -29,6 +30,7 @@ from metadata import EXTERNAL_FORMATS, GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS
 from properties import _apply_order, _spans, inspect_xml, patch_xml
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
+DOCUMENT_LINKS = {"registers": ("RegisterRecords", REGISTERS), "basedOn": ("BasedOn", SECTIONS - {"Report", "DataProcessor"})}
 REFERENCE = "Object Ref Selection List Manager"
 REGISTER = "Record Manager Selection List RecordSet RecordKey"
 GENERATED = {
@@ -80,7 +82,7 @@ EMBEDDED = {
     "Recalculation": ["Dimension"],
 }
 SEPARATE = {
-    **{kind: ["Form"] for kind in EXTERNAL_FORMATS},
+    **{kind: ["Form", "Template"] for kind in EXTERNAL_FORMATS},
     "Subsystem": ["Subsystem"],
     "ExternalDataSource": ["Table", "Cube"],
     "CalculationRegister": ["Recalculation"],
@@ -224,7 +226,7 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     cfg = root[0]
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
     external_form = cfg.tag in EXTERNAL_FORMATS and owner_kind == cfg.tag and spec["kind"] == "Form"
-    external_template = cfg.tag == owner_kind == "ExternalReport" and spec["kind"] == "Template"
+    external_template = cfg.tag in EXTERNAL_FORMATS and owner_kind == cfg.tag and spec["kind"] == "Template"
     if not header or (cfg.tag != "Configuration" and not (external_form or external_template)):
         raise ValueError(tr("Нужна выгрузка XML Конфигуратора"))
     content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
@@ -242,6 +244,12 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     if spec.get("properties"):
         data = patch_xml(data, property_changes(node, spec["properties"]))
     return data
+
+
+def type_owner(dump):
+    """The configuration whose objects give the reference types. An external file takes them from the linked one."""
+    source = getattr(dump, "sheet_configuration", None) if dump.external else dump
+    return xml(source.path("Configuration.xml"))[0] if source else None
 
 
 def external_namespaces(raw, prefixes, version):
@@ -312,7 +320,10 @@ def catalog(dump):
         kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
-        templateTypes={k: tr(v) for k, v in templates.TYPES.items()},
+        templateTypes=({k: tr(v) for k, v in templates.TYPES.items()} if not dump.external else
+                       {"SpreadsheetDocument": tr(templates.TYPES["SpreadsheetDocument"]),
+                        **({"DataCompositionSchema": tr("Основная схема компоновки данных")}
+                           if cfg.tag == "ExternalReport" else {})}),
         templateFiles=templates.FILES,
         subsystemKinds=[dict(kind=k, label=tr(LABELS[k]), general=k in GENERAL) for k in SUBSYSTEM_KINDS],
         folders={plural(kind): kind for kind in KINDS},
@@ -326,6 +337,7 @@ def catalog(dump):
         fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
         groups=groups,
         typed=["Attribute"] if dump.external else sorted(TYPED),
+        documentLinks={key: sorted(kinds) for key, kinds in DOCUMENT_LINKS.values()},
         refs=REFS,
         typeGroups=GROUPS,
         typeLabels={key: TYPE_NAMES[key] for key in (*PRIMITIVES, *GROUPS, "AnyIBRef")},
@@ -415,7 +427,8 @@ def companion(spec, version, owner, ancestors=(), *, dump=None):
                 version,
             )
         return "Template.xml", ext_xml(
-            "document", "http://v8.1c.ru/8.2/data/spreadsheet", "pal style v8 v8ui xs xsi",
+            "document", spreadsheet.NS, "pal style v8 v8ui xs xsi",
+            spreadsheet.language_settings(dump).toxml() +
             "<columns><size>10</size></columns><rowsItem><index>0</index><row><empty>true</empty></row></rowsItem>"
             "<templateMode>true</templateMode><height>10</height><vgRows>10</vgRows>", version,
         )
@@ -511,8 +524,10 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
     owner = body.get("path", "Configuration.xml")
     top = not dump.external and owner == "Configuration.xml"
     kind = body.get("kind")
-    if dump.external and not external_main_dcs and (owner != dump.external or kind != "Form"):
-        raise ValueError(tr("Для внешнего объекта доступно создание управляемой формы"))
+    if dump.external and not external_main_dcs:
+        sheet = kind == "Template" and body.get("templateType", "SpreadsheetDocument") == "SpreadsheetDocument"
+        if owner != dump.external or not (kind == "Form" or sheet):
+            raise ValueError(tr("Для внешней обработки или отчёта можно создать управляемую форму или табличный макет"))
     cfgfile = dump.path(owner)
     raw = cfgfile.read_bytes()
     data = dump.support
@@ -708,6 +723,10 @@ def write_members(raw, base, existing, selected, added):
     # 部分导出的引用可能是 UUID。原有条目直接复用原始字节，只有新增条目才生成 XML。
     # 保留已有重复引用的相对位置；一个复选框控制该引用的全部原始条目。
     keep = [f"{base}.{i}" for i, ref in enumerate(existing) if ref in selected]
+    return write_items(raw, base, "Content", keep, added)
+
+
+def write_items(raw, base, tag, keep, added):
     spans = _spans(raw, {base, *keep}, whole=True)
     start, end = spans[base]
     line = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -718,11 +737,33 @@ def write_members(raw, base, existing, selected, added):
         ns += ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
     items.extend(f'<xr:Item{ns} xsi:type="xr:MDObjectRef">{escape(ref)}</xr:Item>'.encode()
                  for ref in added)
-    replacement = b"<Content/>"
+    replacement = f"<{tag}/>".encode()
     if items:
         prefix = indent + b"\t"
-        replacement = b"<Content>" + prefix + prefix.join(items) + indent + b"</Content>"
+        replacement = f"<{tag}>".encode() + prefix + prefix.join(items) + indent + f"</{tag}>".encode()
     return raw[:start] + replacement + raw[end:]
+
+
+def document_rows(prop, refs, removed):
+    positions = {}
+    for i, item in enumerate(prop["items"]):
+        positions.setdefault(item["name"], []).append(i)
+    # Equal names can have different XML. Replay removals among occurrences of the same name.
+    if not isinstance(removed, list):
+        raise ValueError(tr("Неверный список удалённых ссылок"))
+    for pair in removed:
+        if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str):
+            raise ValueError(tr("Неверная ссылка документа"))
+        ref, occurrence = pair
+        indices = positions.get(ref, [])
+        if type(occurrence) is not int or len(indices) < 2 or not 0 <= occurrence < len(indices):
+            raise ValueError(tr("Неверный номер ссылки документа"))
+        indices.pop(occurrence)
+    wanted = Counter(refs)
+    if any(count > 1 and count > len(positions.get(ref, ())) for ref, count in wanted.items()):
+        raise ValueError(tr("Связь уже есть"))
+    rows = sorted(i for ref, indices in positions.items() for i in indices[:wanted[ref]])
+    return [f"{prop['id']}.{i}" for i in rows], [ref for ref in refs if ref not in positions]
 
 
 def patch_type_state(raw, root, ref, mode, updates):
@@ -809,10 +850,10 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     external = bool(dump.external and rel == dump.external and owner.tag in EXTERNAL_FORMATS)
     if root.tag != "MetaDataObject" or (owner.tag not in KINDS and owner.tag not in NESTED_TYPES and not external):
         raise ValueError(tr("Требуется описание объекта конфигурации"))
-    cfg = None if external else xml(dump.path("Configuration.xml"))[0]
+    cfg = type_owner(dump)
     # 早期导出未声明类型值所需的命名空间，补齐后再写入字段。
     if external and (additions or types):
-        raw = external_namespaces(raw, "v8 xs xsi", root.get("version"))
+        raw = external_namespaces(raw, "cfg v8 xs xsi", root.get("version"))
     data.annotate(nodes, mode)
     writable = {n["id"] for n in nodes if n["support"]}
     criterion = owner.tag == "FilterCriterion"
@@ -921,7 +962,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
             if entry["id"] in initial_properties:
                 changes.update(property_changes(entry, initial_properties[entry["id"]]))
         raw = patch_xml(raw, changes)
-    if types or "registers" in draft:
+    if types or DOCUMENT_LINKS.keys() & draft.keys():
         nodes = inspect_xml(raw)["nodes"]
         data.annotate(nodes, mode)
         by_id = {n["id"]: n for n in nodes}
@@ -939,24 +980,28 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
                 updates[prop["id"]], type_states[ref] = adopted_description(spec, prop["types"], cfg, numeric)
             else:
                 updates[prop["id"]] = typed(spec, cfg, numeric)
-        if "registers" in draft:
-            refs = draft["registers"]
-            if owner.tag != "Document" or not isinstance(refs, list) or len(set(refs)) != len(refs):
-                raise ValueError(tr("Неверный список регистров"))
-            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in REGISTERS}
-            if not set(refs) <= known:
-                raise ValueError(tr("Регистр отсутствует в конфигурации"))
-            prop = next((p for p in nodes[0]["props"] if p["key"] == "RegisterRecords"), None)
-            if not prop:
-                raise ValueError(tr("В документе нет свойства «Движения»"))
-            # 导出按寄存器 UUID 排序，与选择顺序和寄存器类型无关。
-            def register_uuid(ref):
+        for field, (key, kinds) in DOCUMENT_LINKS.items():
+            if field not in draft:
+                continue
+            refs = draft[field]
+            if (owner.tag != "Document" or "0.0" not in writable or not isinstance(refs, list)
+                    or not all(isinstance(r, str) for r in refs)):
+                raise ValueError(tr("Неверный список ссылок документа"))
+            prop = next((p for p in nodes[0]["props"] if p["key"] == key), None)
+            if not prop or "items" not in prop:
+                raise ValueError(tr("В документе нет списка {key}", {"key": key}))
+            keep, added = document_rows(prop, refs, draft.get(field + "Duplicates", []))
+            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in kinds}
+            if not set(added) <= known:
+                raise ValueError(tr("Объект отсутствует в конфигурации"))
+
+            def object_uuid(ref):
                 path = object_path(*ref.split(".", 1))
                 return xml(dump.path(path))[0].get("uuid", "").lower()
 
-            items = "".join(f'<xr:Item xsi:type="xr:MDObjectRef">{escape(r)}</xr:Item>'
-                            for r in sorted(refs, key=register_uuid))
-            updates[prop["id"]] = "<RegisterRecords>" + items + "</RegisterRecords>"
+            if field == "registers":
+                added.sort(key=object_uuid)
+            raw = write_items(raw, prop["id"], key, keep, added)
         # 先替换 Type，再补 InternalInfo，避免新增节点造成原始 XML 位置标识偏移。
         spans = _spans(raw, updates, whole=True)
         for ref, (start, end) in sorted(spans.items(), key=lambda pair: pair[1], reverse=True):

@@ -5,6 +5,7 @@ import re
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
+from xml.etree import ElementTree as ET
 
 import creation
 import module_slots
@@ -20,6 +21,7 @@ FORMS = {"Form", "CommonForm"}
 FIELDS = {"Attribute", "TabularSection", "Dimension", "Resource", "AddressingAttribute",
           "AccountingFlag", "ExtDimensionAccountingFlag", "Column", "EnumValue"}
 GATES = {
+    "Language": {"LanguageCode"},
     "FunctionalOption": {"Location"},
     "InformationRegister": {"InformationRegisterPeriodicity", "WriteMode"},
     "CommonModule": {"Global", "ClientManagedApplication", "Server", "ExternalConnection",
@@ -158,6 +160,26 @@ class Descriptor:
         )
 
 
+def missing_language(dump):
+    base = getattr(dump, "base_dump", None)
+    if not base:
+        return {}
+    try:
+        default = xml(base.path(CONFIG)).findtext("Configuration/Properties/DefaultLanguage", "")
+        if not default.startswith("Language."):
+            return {}
+        name = creation.validate_name(default.removeprefix("Language."))
+        cfg = xml(dump.path(CONFIG))[0]
+        if (any(item.text == name for item in cfg.findall("ChildObjects/Language"))
+                and dump.path(object_path("Language", name)).is_file()):
+            return {}
+    except (OSError, ValueError, ET.ParseError):
+        return {}
+    return dict(languageWarning=dict(name=name, message=tr(
+        'В расширении нет языка "{name}". Конфигуратор покажет имена вместо заголовков. '
+        'В основной конфигурации выберите язык и нажмите "Добавить в расширение" (Alt+Shift+F2).', {"name": name})))
+
+
 class BorrowPlan:
     def __init__(self, source, target):
         self.source = source
@@ -176,6 +198,7 @@ class BorrowPlan:
                 or root[0].tag != "Configuration"
                 or root[0].find("Properties/ConfigurationExtensionPurpose") is None):
             raise ValueError(tr("Ожидаются основная конфигурация и её расширение"))
+        self.default_language = base.findtext("Properties/DefaultLanguage", "")
         self.names = {(c.tag, c.text) for c in base.findall("ChildObjects/*")}
         self.property_state = tuple(map(int, root.get("version", "2.20").split("."))) >= (2, 19)
         self.header = re.match(rb".*?<MetaDataObject\b[^>]*>", cfg, re.S).group()
@@ -255,6 +278,8 @@ class BorrowPlan:
             self.files[rel] = (self.header + self.line + b"\t" + content.replace(b"\n", self.line)
                                + self.line + b"</MetaDataObject>")
             self.files[owner] = insert_child(parent_raw, parent, "0.0", kind, f"<{kind}>{name}</{kind}>")
+        if kind == "Language" and self.default_language == "Language." + name:
+            self.set_language(parent)
         prefix = self.adopted[owner] + "." if owner != CONFIG else ""
         self.adopted[rel] = prefix + kind + "." + name
         if raw is None:
@@ -269,6 +294,23 @@ class BorrowPlan:
                     if pair:
                         self.dependency(*pair)
         return rel
+
+    def set_language(self, cfg):
+        props = cfg.find("Properties")
+        if props.findtext("DefaultLanguage"):
+            return
+        raw = self.current(CONFIG)
+        key = "0.0." + str(list(cfg).index(props))
+        tag = f"<DefaultLanguage>{self.default_language}</DefaultLanguage>"
+        node = props.find("DefaultLanguage")
+        if node is None:
+            # 平台导出时语言属性位于短标题之后、简短说明之前。
+            before = next((i for i, p in enumerate(props) if p.tag == "BriefInformation"), None)
+            self.files[CONFIG] = creation.insert(raw, key, tag, before)
+        else:
+            ref = key + "." + str(list(props).index(node))
+            start, end = _spans(raw, {ref}, whole=True)[ref]
+            self.files[CONFIG] = raw[:start] + tag.encode() + raw[end:]
 
     def field(self, rel, chain):
         doc = self.descriptor(rel)
@@ -446,7 +488,7 @@ class BorrowPlan:
             self.files[rel] = b"\xef\xbb\xbf"
         return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
 
-    def publish(self, *, preview=False):
+    def publish(self, *, preview=False, held=False):
         # 先验证整个变更集，再从子文件到 Configuration.xml 提交，复用合并的版本检查和回滚。
         writes = {}
         for rel in sorted(self.files, key=lambda r: -r.count("/")):
@@ -468,8 +510,28 @@ class BorrowPlan:
         if any(read(self.target.root, rel) != raw for rel, raw in self.original.items()):
             raise ValueError(tr(STALE))
         if not preview:
-            commit(writes, uuid4().hex)
+            commit(writes, uuid4().hex, held=held)
         return [p.relative_to(self.target.root).as_posix() for p in writes]
+
+
+def initialize_language(source, extension):
+    plan = BorrowPlan(source, extension)
+    if not plan.default_language:
+        return
+    kind, _, name = plan.default_language.partition(".")
+    if kind != "Language":
+        return
+    try:
+        plan.dependency(kind, creation.validate_name(name))
+        changed = plan.publish(preview=True)
+    except (OSError, ValueError, ET.ParseError):
+        # Повреждённое описание языка не мешает создать расширение. О языке напомнит проверка объекта.
+        return
+    # 此时项目仍在临时目录内，随整个项目一次发布。
+    for rel in changed:
+        path = extension.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(plan.files[rel])
 
 
 def all_fields(obj):
@@ -485,7 +547,8 @@ def borrow(source, extension, rel, body, *, preview=False):
         plan = BorrowPlan(source, extension)
         prefix = plan.module(rel, mode)
         changed = plan.publish(preview=preview)
-        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects)
+        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects,
+                    **(missing_language(extension) if rel.endswith("/Ext/Form/Module.bsl") else {}))
     parts = rel.removesuffix(".xml").split("/")
     if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
             or not all(creation.NAME.fullmatch(p) for p in parts)):
@@ -495,7 +558,7 @@ def borrow(source, extension, rel, body, *, preview=False):
     if "sourceRevision" in body and body["sourceRevision"] != sha256(doc.raw).hexdigest():
         raise ValueError(tr(STALE))
     obj = doc.obj
-    if len(parts) == 2 and (obj.tag not in KINDS or obj.tag == "Language"):
+    if len(parts) == 2 and obj.tag not in KINDS:
         raise ValueError(tr("Этот вид объекта нельзя добавить в расширение"))
     if len(parts) > 2 and obj.tag != "Form":
         raise ValueError(tr(SEPARATELY))
@@ -511,12 +574,22 @@ def borrow(source, extension, rel, body, *, preview=False):
         raise ValueError(tr("Выберите форму"))
     if attribute:
         creation.validate_name(attribute)
-    plan.ensure(rel)
+    plan.ensure(rel, shell=body.get("typeOnly") is True and not ref and len(parts) == 2)
     result_ref = plan.field(rel, chain) if chain else ""
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)
     changed = plan.publish(preview=preview)
-    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects)
+    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects,
+                **(missing_language(extension) if chosen.tag in FORMS and not attribute else {}))
+
+
+def main_attribute_plan(source, extension, body, main):
+    """The same adoption as the command of the main attribute. The caller adds its draft of the form and publishes."""
+    descriptor = body.removesuffix("/Ext/Form.xml") + ".xml"
+    plan = BorrowPlan(source, extension)
+    plan.ensure(descriptor)
+    plan.form(descriptor, "Form", main)
+    return plan
 
 
 def form_stamp(dump, body):

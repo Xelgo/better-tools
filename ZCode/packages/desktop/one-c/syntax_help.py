@@ -105,6 +105,17 @@ def catalog(folder):
                 pages.append((path, source, entry))
                 if entry:
                     links[(source + "/" + entry).lower()] = ids[node[0]]
+    # A global property's name can differ from every type listed in its description.
+    for i, (path, _, entry) in enumerate(pages):
+        if not entry.startswith("objects/Global context/properties/"):
+            continue
+        files = storage(path)
+        if entry not in files.NameToInfo:
+            continue
+        text = files.read(entry).decode("utf-8-sig")
+        declaration = re.split(r"<(?:br|p)\b", text.partition("Тип:")[2], maxsplit=1, flags=re.I)[0]
+        targets = (links.get(unquote(url).lower()) for url in re.findall(r'href="v8help://([^"]+)"', declaration))
+        rows[i] += ([n for n in targets if n is not None and rows[n][3] == "type"],)
     return rows, pages, links
 
 

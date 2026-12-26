@@ -122,6 +122,16 @@ class RenameAttribute(unittest.TestCase):
         return dict(fqn=OLD, newName="Пробный", reviewToken=review["reviewToken"],
                     revision=review["revision"], confirmed=True)
 
+    def test_review_lists_paths_through_a_reference(self):
+        goods, order = "Catalog.Товары", "Document.Заказ"
+        self.create(goods, goods + ".Attribute.Артикул", order, project=MAIN)
+        self.call("apply_metadata_changes", MAIN, operations=[dict(
+            action="create", fqn=order + ".Attribute.Товар", properties=[dict(name="type", value="CatalogRef.Товары")])])
+        rel = "Documents/Заказ/Ext/ObjectModule.bsl"
+        write(self.main, rel, "ЭтотОбъект.Артикул = 1;\nСообщить(ЭтотОбъект.Товар.Артикул);\n")
+        review = self.call("review_attribute_rename", MAIN, fqn=goods + ".Attribute.Артикул", newName="Код1")
+        self.assertEqual([(r["path"], r["line"]) for r in review["attention"]], [(rel, 2)])
+
     def test_review_apply_and_reopen_workspace(self):
         self.fixture()
         before, base = sources(self.ext), sources(self.main)

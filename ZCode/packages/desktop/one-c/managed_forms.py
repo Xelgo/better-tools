@@ -68,6 +68,8 @@ def list_settings(table):
 
 def document_list(owner, name, purpose, form=()):
     """Allocate the table and its columns first, then the Designer companion controls."""
+    from form_controls import main_list_binding, table_command_bar
+
     taken = {n.get("name", "").casefold() for group in form if group.tag in ("ChildItems", "AutoCommandBar")
              for n in group.iter()}
     uid = 1 + max((int(n.get("id")) for group in form for n in group.iter() if n.get("id", "").isdigit()), default=0)
@@ -87,9 +89,10 @@ def document_list(owner, name, purpose, form=()):
     if owner.findtext("Properties/NumberLength") != "0":
         fields.append(("Номер", "Number"))
     columns = [(control(table + label), key) for label, key in fields]
-    choice = "<ChoiceMode>true</ChoiceMode>" if purpose == "CHOICE" else ""
+    binding = main_list_binding(name) if purpose == "LIST" else (
+        f"<Representation>List</Representation><ChoiceMode>true</ChoiceMode><DataPath>{name}</DataPath>")
     parts = [
-        f'<Table {attrs}><Representation>List</Representation>{choice}<DataPath>{name}</DataPath>',
+        f'<Table {attrs}>{binding}',
         '<AutoRefresh>false</AutoRefresh><AutoRefreshPeriod>60</AutoRefreshPeriod>',
         '<Period><v8:variant xsi:type="v8:StandardPeriodVariant">Custom</v8:variant>',
         '<v8:startDate>0001-01-01T00:00:00</v8:startDate><v8:endDate>0001-01-01T00:00:00</v8:endDate></Period>',
@@ -101,7 +104,7 @@ def document_list(owner, name, purpose, form=()):
     def companions(base, bar=False):
         parts.append(f'<ContextMenu {control(base + "КонтекстноеМеню")[1]}/>')
         if bar:
-            parts.append(f'<AutoCommandBar {control(base + "КоманднаяПанель")[1]}/>')
+            parts.append(table_command_bar(control(base + "КоманднаяПанель")[1], purpose == "LIST"))
         parts.append(f'<ExtendedTooltip {control(base + "РасширеннаяПодсказка")[1]}/>')
 
     companions(table, bar=True)
@@ -298,6 +301,28 @@ def catalog_fields(owner):
     return result
 
 
+def wizard_fields(owner, dump):
+    """Fields of the form wizard by purpose. A value storage cannot be shown on a form."""
+    import dynamic_list
+    from standard_attributes import available
+
+    def children(kind):
+        return [p.findtext("Name") for p in owner.findall(f"ChildObjects/{kind}/Properties")
+                if not any(t.text == "v8:ValueStorage" for t in p.findall("Type/Type"))]
+
+    if owner.tag == "Document":
+        standard = ["Номер"] if available(owner, "Number") else []
+        return dict(OBJECT=[*standard, "Дата", *children("Attribute"), *children("TabularSection")])
+    source = owner
+    if owner.findtext("Properties/ObjectBelonging") == "Adopted":
+        source = dynamic_list.source(dump, reference(owner, ()))
+    # The same columns that the reader accepts for a list.
+    columns = {info[0] for info in dynamic_list.table_fields(source).values()}
+    fields = catalog_fields(owner)
+    shown = {"Код", "Наименование", *children("Attribute")}
+    return dict(OBJECT=fields, LIST=[name for name in fields if name in columns & shown])
+
+
 def _validate_field_selection(names):
     if not isinstance(names, list) or not 1 <= len(names) <= 128:
         raise ValueError(tr("Выберите от 1 до 128 полей"))
@@ -308,7 +333,7 @@ def _place_list_columns(raw, owner, attribute, names, dump):
 
     _validate_field_selection(names)
     available = data_paths(xml(raw), owner, dump)
-    selected = {attribute: available[attribute]}
+    selected = {attribute: dict(available[attribute], mainList=True)}
     # 动态列表的字段路径不同于对象属性。筛选公共布局生成器的字段后再按请求顺序生成整张表。
     for name in names:
         if not isinstance(name, str):
