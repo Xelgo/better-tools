@@ -1,0 +1,155 @@
+// Saving of tabs: the command, the automatic save of modules and the save of drafts before an update.
+// The tabs and the editor belong to ide.js.
+async function saveActive() {
+  const t = active;
+  if (t?.previewing) {
+    try { await t.previewing; } catch { return; }
+    if (active !== t) return;
+  }
+  // The command given during an automatic save waits for it.
+  if (t?.quiet) await t.saving;
+  if (t) await saveTab(t);
+}
+/** Save one tab and return the reason of a failure. A quiet save leaves the editor alone and reports nothing. */
+async function saveTab(t, quiet = false) {
+  if (t.mode === "dcs" && !dcsEditor.flush(t)) return;
+  if (!t.ready || !t.dirty || t.saving || t.support === 0) return;
+  const conflict = linkedSaveError(t);
+  if (conflict) {
+    status(conflict, true);
+    return conflict;
+  }
+  const body = { path: t.path, revision: t.revision };
+  if (t.pictureDraft) body.picture = t.pictureDraft;
+  if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
+  if (t.model) body.text = t.model.getValue();
+  else Object.assign(body, { changes: t.changes, orders: t.orders, structure: t.structure, removeFormItems: t.removed?.length ? t.removed : undefined });
+  const version = t.model?.getAlternativeVersionId();
+  const saving = Promise.withResolvers();
+  t.saving = saving.promise;
+  t.quiet = quiet;
+  if (t.dcsFrame) t.dcsFrame.inert = true;
+  refreshActions();
+  if (t === active && dataEditors[t.mode]) $(t.mode).inert = true;
+  if (t === active && t.mode === "sheet") sheetEditor.sync(t);
+  if (t === active && t.mode === "predefined") predefinedEditor.sync(t);
+  if (t === active && t.model && !quiet) editor.updateOptions({ readOnly: true, domReadOnly: true });
+  if (!quiet) status("Сохранение…");
+  try {
+    const r = await fetch("/api/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error);
+    if (t.mode === "object") subsystemEditor.saved(t);
+    if (t.model) {
+      t.revision = data.revision;
+      // An automatic save does not lock the editor: the text may have changed since it was sent.
+      t.saved = version;
+      debugTools.saved(t, body.text, version);
+    } else {
+      const moved = Object.keys(t.orders).length > 0;
+      if (dataEditors[t.mode]) {
+        dataEditors[t.mode].prepare(t,data);
+        if (t.mode === "xdto") await xdtoEditor.saved(t);
+        paint();
+      } else if (t.mode === "dcs") {
+        dcsEditor.prepare(t, data);
+      } else if (t.mode === "sheet") {
+        if (active === t) sheetEditor.remember(t);
+        sheetEditor.prepare(t,data);
+      } else window.prepareDocument(t, data, true);
+      if (t.mode === "object" && t.n.kind !== "Configuration") {
+        const refreshed = data.children;
+        delete data.children;
+        refreshChildren(t, refreshed);
+        const related = tabs.find(s => dataEditors[s.mode] && s.n.parent === t.n);
+        if (related?.mode === "xdto" && related.dirty) xdtoEditor.cardSaved(related, body.revision, data.revision);
+        if (related && !related.dirty && !related.loading && !related.saving) {
+          related.ready = false;
+          if (active === related) await activate(related);
+        }
+        paint();
+      }
+      const project = projects.forPath(t.path);
+      if (t.n === project?.cfg) window.refreshProjectTitle(project, data);
+      if (t === active) {
+        refreshDocumentAccess(t);
+        if (moved) reveal();
+      }
+      mark(t);
+      await refreshSourceTabs(t.path);
+      if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
+    }
+    delete t.autosaveError;
+    mark(t);
+    if (data.build) projects.progress(data.build);
+    else if (!quiet) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
+  } catch (e) {
+    if (!quiet) status(e.message, true);
+    return e.message;
+  } finally {
+    t.saving = t.quiet = false;
+    saving.resolve();
+    if (t.dcsFrame) t.dcsFrame.inert = false;
+    if (t === active && dataEditors[t.mode]) $(t.mode).inert = false;
+    if (t === active && t.mode === "sheet") sheetEditor.sync(t);
+    if (t === active && t.mode === "predefined") predefinedEditor.sync(t);
+    if (t === active && t.model) updateEditorAccess(t);
+    refreshActions();
+  }
+}
+$("save").onclick = saveActive;
+
+// Changed modules are saved every few seconds when the setting asks for it. At 0 nothing is scheduled.
+let autosaveSeconds = 0, autosaveTimer;
+function setAutosave(seconds) {
+  if (seconds === autosaveSeconds) return;
+  autosaveSeconds = seconds;
+  clearInterval(autosaveTimer);
+  for (const t of tabs) delete t.autosaveError;
+  if (seconds) autosaveTimer = setInterval(autosave, seconds * 1000);
+}
+async function autosave() {
+  const failures = [];
+  for (const t of tabs.filter(t => t.mode === "bsl" && t.dirty)) {
+    // A window may be about this module, the platform may be reading the files, another save may be running.
+    if (document.querySelector("dialog[open]") || projects.busy() || tabs.some(other => other.saving)) break;
+    if (!tabs.includes(t)) continue;
+    // A text that has failed is not sent again until it changes, and its reason is not repeated.
+    const version = t.model.getAlternativeVersionId(), known = t.autosaveError;
+    if (known?.version === version) continue;
+    const reason = await saveTab(t, true);
+    if (!reason) continue;
+    t.autosaveError = { version, reason };
+    if (reason !== known?.reason) failures.push(draftName(t) + ": " + reason);
+  }
+  if (failures.length) status("Не удалось сохранить автоматически. " + failures.join(" "), true);
+}
+
+/** The module of a form shares the tab of the form, so its own title does not name the owner. */
+const draftName = t => t.formTab ? "Модуль · " + t.formTab.title : t.title;
+/** The documents of these projects with unsaved changes. */
+const unsavedTabs = ids => tabs.filter(t => (t.dirty || t.saving) && ids.includes(t.n.workspaceId));
+/** Their list for a window, with the project when several projects are updated. */
+function unsavedList(list, ids) {
+  if (!list.length) return "";
+  const project = t => ids.length > 1 ? " <small>" + esc(projects.forPath(t.path).project.label) + "</small>" : "";
+  return '<p>Не сохранены изменения:</p><ul class="wsUnsaved">' +
+    list.map(t => "<li>" + esc(draftName(t)) + project(t) + "</li>").join("") + "</ul>";
+}
+/** Save the listed documents one after another before an update. The first failure stops. */
+async function saveTabs(list) {
+  const left = [...list];
+  while (left.length) {
+    // A role goes after its rights and a package after its card: the order that the save command accepts.
+    const [t] = left.splice(Math.max(0, left.findIndex(t => !linkedSaveError(t))), 1);
+    await t.saving;
+    await t.previewing;
+    const reason = await saveTab(t);
+    if (t.dirty) throw Error("База не обновлялась, не удалось сохранить " + draftName(t) + ". " +
+      (reason || "Проверьте эту вкладку."));
+  }
+}

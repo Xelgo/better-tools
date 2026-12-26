@@ -23,8 +23,14 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
     Ok(reply)
 }
 
-/// Name, SHA-256 and number of every file in the finished releases, the newest first.
-pub fn assets(route: &Route) -> Result<Vec<(String, String, u64)>> {
+pub struct Asset {
+    pub name: String,
+    pub digest: String,
+    pub id: u64,
+    pub date: Option<String>,
+}
+
+pub fn assets(route: &Route) -> Result<Vec<Asset>> {
     let mut found = vec![];
     for page in 1.. {
         let url = format!("{RELEASES}?per_page=100&page={page}");
@@ -37,14 +43,22 @@ pub fn assets(route: &Route) -> Result<Vec<(String, String, u64)>> {
         let ready = releases
             .iter()
             .filter(|r| r["draft"] == false && r["prerelease"] == false);
-        for asset in ready.flat_map(|r| r["assets"].as_array().into_iter().flatten()) {
-            let digest = asset["digest"]
-                .as_str()
-                .and_then(|d| d.strip_prefix("sha256:"));
-            if let (Some(name), Some(digest), Some(id)) =
-                (asset["name"].as_str(), digest, asset["id"].as_u64())
-            {
-                found.push((name.into(), digest.into(), id));
+        for release in ready {
+            let date = release["published_at"].as_str().and_then(|s| s.get(..10));
+            for asset in release["assets"].as_array().into_iter().flatten() {
+                let digest = asset["digest"]
+                    .as_str()
+                    .and_then(|d| d.strip_prefix("sha256:"));
+                if let (Some(name), Some(digest), Some(id)) =
+                    (asset["name"].as_str(), digest, asset["id"].as_u64())
+                {
+                    found.push(Asset {
+                        name: name.into(),
+                        digest: digest.into(),
+                        id,
+                        date: date.map(String::from),
+                    });
+                }
             }
         }
         if releases.len() < 100 {

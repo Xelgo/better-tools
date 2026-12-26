@@ -65,7 +65,7 @@ window.debugTools = (() => {
     sent,
     seen, // The last change of the points that this page has.
     shownPoints = [], // The points by their rows in the list.
-    typing = false, // An unfinished condition: the list is not drawn over it.
+    typing, // Keep the row in place while its editor has focus.
     updating = new Map();
   let decorations, errorDecoration, errorFlashTimer,
     message = "",
@@ -425,10 +425,44 @@ window.debugTools = (() => {
     send("points", { points: wire, revision: seen, page }).catch(() => (sent = ""));
   }
 
-  function pointsChanged() {
+  function pointsChanged(field) {
     tracker.update();
-    render("points");
+    // Replacing the next control during blur would swallow a click or Tab.
+    if (field) field.closest("tr").querySelector(".dbgDot").classList.toggle("blue", !!field.value);
+    else render("points");
     sendPoints();
+  }
+
+  function setCondition(point, condition, field) {
+    if (condition === point.condition) return;
+    point.condition = condition;
+    if (field) field.value = condition;
+    tracker.restore(point);
+    pointsChanged(field);
+  }
+
+  function openCondition(point) {
+    document.activeElement.blur();
+    const before = point.condition;
+    return debuggerValues.editExpression("Редактировать условие", before, (condition) => {
+      if (condition !== before) setCondition(point, condition);
+    }, point);
+  }
+
+  async function focusCondition(e) {
+    const field = e.target;
+    const point = shownPoints[field.dataset.condition];
+    if (!point) return;
+    if (!editorBound) await editorReady;
+    if (document.activeElement !== field) return;
+    typing = { refresh: false };
+    debuggerValues.editCondition(field, point, (condition) => {
+      const { refresh } = typing;
+      typing = undefined;
+      if (condition !== undefined) setCondition(point, condition, field);
+      // Let the next row receive focus before applying a pending update.
+      if (refresh) requestAnimationFrame(() => render("points"));
+    });
   }
 
   /** An attached session outlives an update of its base, and the lines of 1C change with it. */
@@ -542,7 +576,10 @@ window.debugTools = (() => {
                 : "Запустите приложение с отладкой или подключитесь к серверу 1С.",
             ));
     } else if (tab === "points") {
-      if (typing) return;
+      if (typing) {
+        typing.refresh = true;
+        return;
+      }
       shownPoints = [...points];
       const visible = (p) => tracker.available(p) || tracker.missing(p);
       const controls = () => [...body.querySelectorAll("button, [type=checkbox]")];
@@ -654,12 +691,9 @@ window.debugTools = (() => {
       total = e.target.checked;
       return render("measure");
     }
-    const point = shownPoints[d.condition ?? d.enable];
+    const point = shownPoints[d.enable];
     if (!point) return;
-    if ("condition" in d) {
-      typing = false;
-      point.condition = e.target.value.trim();
-    } else point.enabled = e.target.checked;
+    point.enabled = e.target.checked;
     tracker.restore(point);
     pointsChanged();
   }
@@ -758,29 +792,20 @@ window.debugTools = (() => {
       const field = e.target.closest("tr")?.querySelector("[data-condition]");
       const point = field && shownPoints[field.dataset.condition];
       if (!point) return;
-      const { condition: before } = point;
       projects.menuAt(e, [
-        ["Редактировать условие", "pencil", () => debuggerValues.editExpression(
-          "Редактировать условие", before, (condition) => {
-            if (condition === before) return;
-            point.condition = condition;
-            tracker.restore(point);
-            pointsChanged();
-          }, point,
-        )],
+        ["Редактировать условие", "pencil", () => openCondition(point)],
       ]);
     };
-    bodies.points.oninput = (e) => {
-      typing = e.target.hasAttribute("data-condition");
-    };
-    bodies.points.addEventListener("focusout", () => {
-      if (!typing) return;
-      typing = false;
-      render("points");
-    });
-    bodies.points.onkeydown = (e) => {
-      if (e.key === "Enter" && e.target.hasAttribute("data-condition")) e.target.blur();
-    };
+    bodies.points.addEventListener("focusin", focusCondition);
+    // The first click replaces the field, so the two clicks can have different targets.
+    bodies.points.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.detail !== 2 || e.target.closest(".suggest-widget")) return;
+      const field = e.target.closest("td")?.querySelector("[data-condition]");
+      if (!field) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCondition(shownPoints[field.dataset.condition]).catch(fail);
+    }, true);
     debuggerValues.init();
     toolbar();
     void poll();

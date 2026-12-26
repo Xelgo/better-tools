@@ -59,14 +59,20 @@ def validate_editor(data):
             raise ValueError("Проверьте цвета редактора")
 
 
+def valid_autosave(seconds):
+    return type(seconds) is int and 0 <= seconds <= 3600
+
+
 def validate(data):
-    optional = {"density", "lastLaunched", "minimap", "editor"}
+    optional = {"autosave", "density", "lastLaunched", "minimap", "editor"}
     if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
         raise ValueError("Проверьте формат настроек IDE")
     if data.get("density", "compact") not in ("compact", "medium", "large"):
         raise ValueError("Выберите плотность интерфейса")
     if type(data.get("minimap", False)) is not bool:
         raise ValueError("Проверьте настройку карты кода")
+    if not valid_autosave(data.get("autosave", 0)):
+        raise ValueError("Укажите автосохранение от 0 до 3600 секунд")
     if "editor" in data:
         validate_editor(data["editor"])
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
@@ -106,9 +112,11 @@ def load(workspace):
         data = json.loads(checked(workspace.file.with_name("ide-settings.json")).read_text("utf8"))
         if isinstance(data, dict):
             data.pop("theme", None)  # Builds between 1.0.20 and the next release kept the theme here.
-        return validate(data)
+        data = validate(data)
     except FileNotFoundError:
-        return {"bindings": {}, "profiles": [], "selected": 0}
+        data = {"bindings": {}, "profiles": [], "selected": 0}
+    seconds = stored(workspace, "autosave")
+    return dict(data, autosave=seconds) if seconds and valid_autosave(seconds) else data
 
 
 def stored(workspace, name):
@@ -149,7 +157,12 @@ def valid_toolbar(sets):
 
 
 def save(workspace, data):
-    write_json(workspace.file.with_name("ide-settings.json"), validate(data))
+    settings = dict(validate(data))
+    seconds = settings.pop("autosave", 0)
+    write_json(workspace.file.with_name("ide-settings.json"), settings)
+    if seconds != (stored(workspace, "autosave") or 0):
+        # A file of its own for the same reason as the theme.
+        write_json(workspace.file.with_name("autosave.json"), {"autosave": seconds})
     return data
 
 

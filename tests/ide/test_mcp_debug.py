@@ -737,6 +737,12 @@ class Window(Debugger):
     def field(self, page, line, name="condition"):
         return page.locator(f"#dbgPoints [data-point='{line}'] [data-{name}]")
 
+    def fill_condition(self, page, line, text):
+        if not page.locator("#dbgPoints .monaco-editor.focused").count():
+            self.field(page, line).click()
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.insert_text(text)
+
     def test_the_agent_edits_the_module_and_sets_a_point(self):
         self.ws.start_guard()
         page = self.page()
@@ -807,8 +813,8 @@ class Window(Debugger):
         for page in (first, second):
             self.hide(page, True)
         self.field(first, 3, "enable").click()
-        self.field(second, 3).fill("А = 1")
-        self.field(second, 3).press("Enter")
+        self.fill_condition(second, 3, "А = 1")
+        second.keyboard.press("Enter")
         for page in (first, second):
             self.hide(page, False)
             self.both(page, (3, "А = 1", False), (7, "", True))
@@ -881,7 +887,7 @@ class Window(Debugger):
         self.points("set", 7)
         self.both(page, (3, "", True), (7, "", True))
         page.evaluate("panelDock.show('dbgPoints')")
-        self.field(page, 7).fill("Тек")
+        self.fill_condition(page, 7, "Тек")
         self.points("remove", 3)
         self.points("set", 7, condition="А = 1")
         self.wait_seen(page)
@@ -889,16 +895,16 @@ class Window(Debugger):
         page.keyboard.press("Enter")
         self.both(page, (7, "Текст = 1", True))
         # The point that the user is changing returns after its removal.
-        self.field(page, 7).fill("Б = 1")
+        self.fill_condition(page, 7, "Б = 1")
         self.points("remove", 7)
         self.wait_seen(page)
         page.keyboard.press("Enter")
         self.both(page, (7, "Б = 1", True))
         # Nothing has changed: the list only waits for the end of typing.
-        self.field(page, 7).fill("Б")
+        self.fill_condition(page, 7, "Б")
         self.points("set", 3)
         self.wait_seen(page)
-        self.field(page, 7).fill("Б = 1")
+        self.fill_condition(page, 7, "Б = 1")
         page.evaluate("document.activeElement.blur()")
         self.both(page, (3, "", True), (7, "Б = 1", True))
 
@@ -910,8 +916,8 @@ class Window(Debugger):
         self.both(page, (3, "", True), (7, "", True))
         page.evaluate("panelDock.show('dbgPoints')")
         page.route("**/api/breakpoints", lambda route: route.fulfill(status=500, json={"error": "Проба"}))
-        self.field(page, 3).fill("А = 1")
-        self.field(page, 3).press("Enter")
+        self.fill_condition(page, 3, "А = 1")
+        page.keyboard.press("Enter")
         expect(page.locator("#status")).to_contain_text("не сохранены")
         self.points("remove", 3)
         self.points("remove", 7)

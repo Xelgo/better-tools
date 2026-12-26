@@ -33,7 +33,7 @@ from test_starter_contract import packages
 from test_starter_downloads import archive
 import bsl_install
 import proxy
-from storage import prepare_private_dir, runtime, workspace_scope
+from storage import exclusive_lock, prepare_private_dir, runtime, workspace_scope
 
 LOGIN, PASSWORD = "TEST\\user", 'p"a\\s s#пр:1'
 USER = "Юзер"  # A real account on the Windows machine of CI.
@@ -617,7 +617,7 @@ class NativeProxies(Proxies):
         data = archive(kind)
         digest = sha256(data).hexdigest()
         asset = dict(id=42, name=f"better-tools-{kind}-1.2.3-{packages.TARGET}.zip", digest="sha256:" + digest)
-        release = dict(draft=False, prerelease=False, assets=[asset])
+        release = dict(draft=False, prerelease=False, assets=[asset], published_at="2026-12-19T16:00:00Z")
         for page, releases in ((1, [dict(release, draft=True), dict(release, prerelease=True)] * 50), (2, [release])):
             GitHub.answers[f"/{RELEASES}?per_page=100&page={page}"] = (200, {}, json.dumps(releases).encode())
         GitHub.answers[f"/{RELEASES}/assets/42"] = (302, {"Location": "https://github.com/file"}, b"")
@@ -646,6 +646,8 @@ class NativeProxies(Proxies):
         for kind in ("ide", "starter"):
             with self.subTest(kind):
                 _, digest = self.publish(kind)
+                self.assertEqual(self.starter("catalog", ""), [
+                    dict(kind=kind, version="1.2.3", digest=digest, date="2026-12-19")])
                 GitHub.requests.clear()
                 state = self.starter("install", "", kind, "1.2.3", digest)
                 path = state["starterPath"] if kind == "starter" else state["ide"]["1.2.3"]
@@ -803,10 +805,12 @@ class NativeProxies(Proxies):
             area = Path(self.enterContext(TemporaryDirectory(dir=place))).resolve()
             if os.name == "nt":
                 contract.share(area)
-            # A killed starter has left it.
-            dead = runtime(area) / "tmp/bsl-install-dead"
-            dead.mkdir(parents=True)
-            (dead / "starter.lock").touch()
+            # A killed starter has left them: with this workspace and before the first one.
+            shared = installer.path.parent.parent / "tmp"
+            for temp in (runtime(area) / "tmp", shared):
+                dead = temp / "bsl-install-dead"
+                dead.mkdir(parents=True)
+                (dead / "starter.lock").touch()
             install = "analyzer", str(area), "--install"
             for answer, message in (((200, {}, data[:-1] + b"?"), "SHA-256 файла"), ((200, {}, data + b"?"), "Размер файла"),
                                     ((200, {}, data[:-1]), "Размер файла"), ((200, {"X-Broken": 1}, data), "GitHub недоступен"),
@@ -829,6 +833,7 @@ class NativeProxies(Proxies):
             self.assertIn(dict(step="Скачивание с GitHub", done=len(data), total=len(data)), events)
             self.assertFalse(events[-1]["cancel"])
             self.assertEqual(list((area / ".metadata/BetterTools/tmp").iterdir()), [])
+            self.assertEqual(list(shared.iterdir()), [])
             self.assertEqual([p.name for p in installer.path.parent.iterdir()], [installer.path.name])
             self.assertTrue(os.access(installer.path, os.X_OK))
             self.assertFalse(os.name == "nt" and contract.shared(installer.path))
@@ -839,6 +844,33 @@ class NativeProxies(Proxies):
             self.assertEqual(self.starter(*install)["state"], "installed")
             self.assertEqual(GitHub.requests, [])
             installer.path.unlink()
+
+    def test_before_first_workspace(self):
+        data = b"analyzer" * 9000
+        path, installer = self.analyzer(data)
+        self.save(self.form(self.proxy()))
+        self.assertEqual(self.starter("analyzer")["state"], "missing")
+        folder = installer.path.parent.parent
+        with exclusive_lock(folder / (installer.asset.target + ".lock"), "busy"):
+            self.assertEqual(self.starter("analyzer")["state"], "running")
+            with self.assertRaisesRegex(StarterError, "уже выполняется"):
+                self.starter("analyzer", "--install")
+        GitHub.answers[path] = (200, {}, data[:-1] + b"?")
+        with self.assertRaisesRegex(StarterError, "SHA-256"):
+            self.starter("analyzer", "--install")
+        self.assertFalse(installer.path.exists())
+        self.assertEqual(list((folder / "tmp").iterdir()), [])
+        GitHub.answers[path] = (200, {}, data)
+        self.assertEqual(self.starter("analyzer", "--install")["state"], "installed")
+        self.assertEqual(list((folder / "tmp").iterdir()), [])
+        self.assertFalse((self.root / "one-c/launcher.json").exists())
+        self.assertFalse(runtime(self.root).exists())
+        GitHub.requests.clear()
+        area = self.root / "First"
+        self.starter("create", str(area), "--hash-threads", "4")
+        self.assertEqual(self.starter("analyzer", str(area))["state"], "installed")
+        self.assertEqual(bsl_install.AnalyzerInstall(runtime(area)).select(), ("upstream", installer.path))
+        self.assertEqual(GitHub.requests, [])
 
     def test_analyzer_in_the_ide_at_the_same_time(self):
         data = b"analyzer" * 200
