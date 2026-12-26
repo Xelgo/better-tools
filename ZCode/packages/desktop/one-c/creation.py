@@ -166,7 +166,7 @@ def properties(spec):
 
     def text(key):
         s = spec.get(key, "")
-        if not isinstance(s, str) or len(s) > 65535:
+        if not isinstance(s, str) or (key != "comment" and len(s) > 65535):
             raise ValueError("Некорректное текстовое свойство")
         return escape(s)
 

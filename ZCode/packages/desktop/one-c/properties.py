@@ -645,9 +645,15 @@ def _project(raw, changes=()):
                 }
             if kind == "number" and mapping and mapping.limit:
                 field["max"] = mapping.limit
+                if key in ("CodeLength", "NumberLength"):
+                    tag = key.removesuffix("Length") + "Type"
+                    ref = ids.get(prop_root.find(tag), ids[prop_root] + "@" + tag)
+                    if (changes[ref] if ref in changes else prop_root.findtext(tag)) == "Number":
+                        field["max"] = 38
             fields.append(field)
             if ident in changes and kind in {"text", "multiline", "bool", "number", "choice", "picture"}:
-                editable[ident] = (ids[element], kind, value, insert_locale)
+                editor = "Comment" if key == "Comment" and not form else kind
+                editable[ident] = (ids[element], editor, value, insert_locale)
                 if mapping and mapping.default is not None and (element is el or reset is not None):
                     sparse[ident] = (key, mapping, schema, el, reset)
 
@@ -1104,8 +1110,6 @@ def _apply_values(raw, editable, changes, sparse):
         if key not in editable or not isinstance(value, str):
             raise ValueError("Свойство недоступно для изменения")
         path, kind, before, insert_locale = editable[key]
-        if value == before:
-            continue
         if key in sparse:
             tag, spec, schema, element, reset = sparse[key]
             if value == spec.default:
@@ -1114,7 +1118,7 @@ def _apply_values(raw, editable, changes, sparse):
                 continue
         if kind == "bool" and value not in ("true", "false"):
             raise ValueError("Ожидается логическое значение")
-        if len(value) > 65535:
+        if kind != "Comment" and len(value) > 65535:
             raise ValueError("Превышен размер текстового свойства")
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
@@ -1377,6 +1381,7 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
                 gone.add(node["name"])
                 for prop in node["props"]:
                     changes.pop(prop["id"], None)
+    changes = {k: v for k, v in changes.items() if k not in editable or v != editable[k][2]}
     _validate_types(nodes, changes)
     if nodes and nodes[0]["kind"] in INPUT_ATTRIBUTES:
         changes = _input_lengths(nodes[0], changes)

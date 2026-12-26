@@ -15,7 +15,9 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
 from check_forms import descriptor, write
 from test_module_panel import Tree, expect
 import app
+import creation
 import metadata
+from properties import inspect_xml, patch_xml
 import predefined
 import rights
 import tree_properties
@@ -135,6 +137,52 @@ class Cards(unittest.TestCase):
                 self.assertGreater(result.count(line.encode()), 10)
                 self.assertNotIn(b"\n", result.replace(line.encode(), b""))
                 self.assertNotIn(b"\r", result.replace(line.encode(), b""))
+
+    def test_object_lengths(self):
+        for kind, key, limit in (
+            ("Catalog", "CodeLength", 50), ("ChartOfCalculationTypes", "CodeLength", 40),
+            ("ExchangePlan", "CodeLength", 634), ("ChartOfAccounts", "CodeLength", 628),
+            ("Catalog", "DescriptionLength", 634), ("ChartOfAccounts", "DescriptionLength", 628),
+            ("Task", "DescriptionLength", 633), ("ChartOfCalculationTypes", "DescriptionLength", 634),
+            ("Document", "NumberLength", 50), ("Task", "NumberLength", 634),
+            ("BusinessProcess", "NumberLength", 634), ("DocumentNumerator", "NumberLength", 4294967295),
+        ):
+            with self.subTest(kind=kind, key=key):
+                raw = descriptor(kind, "Пример", properties=f"<{key}>9</{key}>").encode()
+                ref = next(p["id"] for p in inspect_xml(raw)["nodes"][0]["props"] if p["key"] == key)
+                result = patch_xml(raw, {ref: str(limit)})
+                self.assertIn(f"<{key}>{limit}</{key}>".encode(), result)
+                with self.assertRaises(ValueError):
+                    patch_xml(raw, {ref: str(limit + 1)})
+
+    def test_numeric_lengths_use_draft_type(self):
+        for kind, key in (("Catalog", "Code"), ("Document", "Number"), ("DocumentNumerator", "Number")):
+            props = f"<{key}Length>9</{key}Length><{key}Type>String</{key}Type>"
+            raw = descriptor(kind, "Пример", properties=props).encode()
+            ids = {p["key"]: p["id"] for p in inspect_xml(raw)["nodes"][0]["props"]}
+            size, datatype = ids[key + "Length"], ids[key + "Type"]
+            with self.assertRaises(ValueError):
+                patch_xml(raw, {size: "39", datatype: "Number"})
+            numeric = patch_xml(raw, {size: "38", datatype: "Number"})
+            with self.assertRaises(ValueError):
+                patch_xml(numeric, {size: "39"})
+            self.assertIn(b">50<", patch_xml(numeric, {size: "50", datatype: "String"}))
+
+    def test_implicit_numerator_type(self):
+        raw = descriptor("DocumentNumerator", "Серия").encode()
+        ids = {p["key"]: p["id"] for p in inspect_xml(raw)["nodes"][0]["props"]}
+        with self.assertRaises(ValueError):
+            patch_xml(raw, {ids["NumberType"]: "Number", ids["NumberLength"]: "39"})
+
+    def test_unchanged_length_and_long_comment(self):
+        raw = descriptor("Catalog", "Пример", properties="<CodeLength>80</CodeLength>").encode()
+        ids = {p["key"]: p["id"] for p in inspect_xml(raw)["nodes"][0]["props"]}
+        changes = {ids["CodeLength"]: "80"}
+        self.assertEqual(patch_xml(raw, changes), raw)
+        comment = "я" * 65536
+        self.assertIn(comment, creation.properties(dict(name="Пример", comment=comment)))
+        changes[ids["Comment"]] = comment
+        self.assertEqual(patch_xml(raw, changes), raw.replace(b"<Comment/>", f"<Comment>{comment}</Comment>".encode()))
 
     def test_numeric_resource(self):
         kinds = ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
