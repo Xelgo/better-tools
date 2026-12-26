@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/des
 from app import Conflict, revision, save
 from check_forms import expect, project, reader, sync_playwright
 from incremental import VersionIndex
+from managed_forms import list_settings
 from metadata import Dump, xml
 from storage import runtime, workspace_scope
 from test_form_elements import OUTSIDE, TABLE
@@ -124,6 +125,32 @@ class CopyItems(unittest.TestCase):
         self.assertIsNone(form.find(".//AdditionSource"))
         self.assertIsNone(form.find(".//CommandSource"))
 
+    def test_page_and_list(self):
+        raw = f"""<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+        <ChildItems><Pages name="Разделы" id="1"><ChildItems><Page name="Лист" id="2"><ChildItems>
+        <Table name="Отбор" id="3"><DataPath>Список</DataPath><RowPictureDataPath>Список.DefaultPicture</RowPictureDataPath>
+        <ChildItems><LabelField name="Дата" id="4"><DataPath>Список.Date</DataPath></LabelField>
+        <InputField name="Артикул" id="5"><DataPath>Список.Артикул</DataPath></InputField></ChildItems></Table>
+        </ChildItems></Page></ChildItems></Pages></ChildItems>
+        <Attributes><Attribute name="Список" id="1"><Type><Type>cfg:DynamicList</Type></Type>
+        <MainAttribute>true</MainAttribute>{list_settings("Document." + self.form.split("/")[1])}</Attribute></Attributes></Form>"""
+        self.file.write_bytes(raw.replace("\n", "\r\n").encode("utf-8-sig"))
+        request = paste(self.dump, self.rel, self.copy("Лист"), parent="Разделы")
+        result = save(self.dump, request)
+        self.assertEqual(result["addedElement"]["cleared"], ["Артикул1 — Список.Артикул"])
+        self.assertNotIn(b"\n", self.file.read_bytes().replace(b"\r\n", b""))
+        page = xml(self.file).find('.//Page[@name="Лист1"]')
+        self.assertEqual(page.findtext(".//RowPictureDataPath"), "Список.DefaultPicture")
+        self.assertEqual(page.findtext(".//LabelField/DataPath"), "Список.Date")
+        self.assertIsNone(page.find(".//InputField/DataPath"))
+
+    def test_command_bar(self):
+        data = self.copy("Закрыть")
+        save(self.dump, paste(self.dump, self.rel, data, parent="Панель"))
+        button = xml(self.file).find('.//CommandBar/ChildItems/Button')
+        self.assertEqual(button.findtext("Type"), "CommandBarButton")
+        self.assertEqual(button.findtext("CommandName"), "Form.StandardCommand.Close")
+
     def test_invalid_and_locked(self):
         data = self.copy("Состав", "Печать", "Добавить")
         with self.assertRaisesRegex(ValueError, "Состав.*Добавить"):
@@ -222,6 +249,11 @@ class CopyItems(unittest.TestCase):
         part("Состав").click(button="right")
         menu.get_by_text("Вставить", exact=True).click()
         expect(part("Поле11")).to_be_visible()
+        page.locator("#preview").focus()
+        key("ControlOrMeta+v")
+        expect(part("Поле12")).to_be_visible()
+        page.click("#undoDraft")
+        expect(part("Поле12")).to_have_count(0)
         page.click("#filterOutline")
         key("ControlOrMeta+v")
         expect(page.locator("#filterOutline")).to_have_value("Поле1")

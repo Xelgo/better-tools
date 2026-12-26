@@ -64,6 +64,7 @@ def copy_items(dump, rel, raw, names, renames, pictures):
     sources = picture_sources(renames)
     errors, fragments, lines, files = [], [], [], []
     seen = set()
+    remaining = 24 * 1024 * 1024  # base64 expands to the 32 MiB request limit
     for item in selected:
         if item in nested:
             continue
@@ -88,7 +89,12 @@ def copy_items(dump, rel, raw, names, renames, pictures):
                         data = pictures.get((name, filename))
                         if data is None:
                             path = picture_path(rel, sources.get(name, name), filename)
-                            data = safe_file(dump.root, path).read_bytes()
+                            with safe_file(dump.root, path).open("rb") as file:
+                                data = file.read(remaining + 1)
+                        if len(data) > remaining:
+                            errors.append(name + " — картинки занимают больше 24 МБ")
+                            continue
+                        remaining -= len(data)
                         files.append((name, filename, base64.b64encode(data).decode("ascii")))
                     except (OSError, ValueError):
                         errors.append(name + " — не удалось прочитать " + filename)
@@ -118,6 +124,8 @@ def _unpack(value, raw):
 
 
 def _kind(node):
+    if node.tagName == "LableDecoration":
+        return "LabelDecoration"
     if node.tagName.endswith("Field"):
         return "InputField"
     if node.tagName in {tag for tag, _ in form_controls.ADDITIONS.values()}:
@@ -171,12 +179,25 @@ def _resolve(dump, rel, root, parent, items, names, available):
     for key, info in available.items():
         if info.get("alias"):
             paths.setdefault(info["alias"].casefold(), key)
+
+    def data_path(value):
+        key = value.lstrip("~").casefold()
+        if key in paths:
+            return paths[key]
+        prefix, _, field = key.rpartition(".")
+        if field.startswith("total") and prefix + "." + field[5:] in paths:
+            return value
+        if field in available.get(paths.get(prefix), {}).get("implicitFields", ()):
+            return value
+        return None
+
     container = next((tables[n.get("name")] for n in controls if n.tag == "Table" and parent in n.iter()), None)
     for item in items:
         for node in (item, *_items(item)):
             if node.tagName == "Table":
                 path = _section(node, "DataPath")
-                tables[_name(node)] = paths.get(_text(path).casefold(), "") if path else ""
+                key = data_path(_text(path)) if path else None
+                tables[_name(node)] = key if available.get(key, {}).get("kind") == "Table" else ""
 
     def item_link(parts, index, data=False):
         if len(parts) <= index:
@@ -185,9 +206,8 @@ def _resolve(dump, rel, root, parent, items, names, available):
         if not target:
             return None
         parts[index] = target
-        if data and len(parts) > 3 and parts[2] in ("CurrentData", "ТекущиеДанные"):
-            key = tables.get(target, "") + "." + ".".join(parts[3:])
-            if key.casefold() not in paths:
+        if data and len(parts) >= 3 and parts[2].casefold() in ("currentdata", "текущиеданные"):
+            if not tables.get(target) or len(parts) > 3 and not data_path(tables[target] + "." + ".".join(parts[3:])):
                 return None
         return ".".join(parts)
 
@@ -208,15 +228,22 @@ def _resolve(dump, rel, root, parent, items, names, available):
                     return None
         if tag == "CommandSource" and parts[0] == "Item":
             return item_link(parts, 1)
-        if tag in _ITEM_REFERENCES or tag == "Item" and node.parentNode.localName == "AdditionSource":
+        if tag == "AssociatedTableElementId" or tag == "Item" and node.parentNode.localName == "AdditionSource":
+            target = targets.get(value.casefold())
+            return target if target in tables else None
+        if tag in _ITEM_REFERENCES:
             return targets.get(value.casefold())
         if tag.endswith("DataPath"):
-            key = paths.get(value.casefold())
+            key = data_path(value)
             if not key and parts[0].lstrip("~") in ("Items", "Элементы"):
                 return item_link(parts, 1, True)
             if not key:
                 return None
+            if key not in available or value.startswith("~"):
+                return value
             info = available[key]
+            if tag == "RowPictureDataPath" and info["table"] != table:
+                return None
             if tag == "DataPath" and node.parentNode.localName.endswith("Field") and (
                     info["table"] != (table or "") or info["kind"] == "Table"):
                 return None
@@ -251,7 +278,7 @@ def _resolve(dump, rel, root, parent, items, names, available):
                 cleared.append(f"{owner} — {value}")
                 if child.localName == "CommandName":
                     result = "0"
-                elif node.localName in ("Link", "TypeLink", "AdditionSource") or node.localName.endswith("Picture"):
+                elif node.localName in ("Link", "TypeLink", "LinkByType", "AdditionSource") or node.localName.endswith("Picture"):
                     node.parentNode.removeChild(node)
                     return
                 else:
@@ -262,6 +289,10 @@ def _resolve(dump, rel, root, parent, items, names, available):
             node.parentNode.removeChild(node)
 
     for item in items:
+        if item.tagName == "Button":
+            style = _section(item, "Type")
+            if style and _text(style) in ("UsualButton", "CommandBarButton"):
+                style.firstChild.data = "CommandBarButton" if parent.tag in form_controls.PANELS else "UsualButton"
         visit(item, _name(item), container)
     return cleared
 
