@@ -138,6 +138,7 @@ class ObjectProblems(Browser):
             def changes(route):
                 response = route.fetch()
                 data = response.json()
+                data.update(paths=[], roots=[], reset=False, polling=True)
                 if events:
                     data.update(events.pop())
                 route.fulfill(response=response, json=data)

@@ -356,6 +356,8 @@ window.watchMetadata = () => {
           if (stamps && stamps[path] !== stamp) contextChanges.add(project.workspaceId);
           try {
             await update(n, manual);
+            // 轮询可能只更新了配置树的时间戳，通知里没有路径，仍需清理已删除对象的检查结果。
+            if (n === project.cfg && n.stamp !== stamp) changed.add(path);
             if (n === project.cfg && project.offline) {
               project.offline = false;
               contextChanges.add(project.workspaceId);
