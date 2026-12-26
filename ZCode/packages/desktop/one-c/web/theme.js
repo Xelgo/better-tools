@@ -79,30 +79,37 @@ window.ideLanguage = (() => {
     window.oneCLanguage?.(result.lang);
     if (result.lang === document.documentElement.lang) return;
     const title = tr("Язык интерфейса");
-    if (hasDrafts()) {
-      showDrafts();
-      return;
-    }
-    if (busy()) {
-      await ask(tr("Сохраните правки и дождитесь завершения операций. Язык изменится при следующем открытии окна."),
-        { title, yes: tr("ОК"), no: "" });
-      return;
-    }
+    if (hasDrafts()) return showDrafts();
+    const wait = () => ask(tr("Сохраните правки и дождитесь завершения операций. Язык изменится при следующем открытии окна."),
+      { title, yes: tr("ОК"), no: "" });
+    if (busy()) return wait();
     if (!await ask(tr("Перезагрузить окно сейчас? Правки в модулях сохранятся в открытых вкладках."),
       { title, yes: tr("Перезагрузить"), no: tr("Позже") })) return;
     await window.flushTabs();
-    if (busy() || hasDrafts()) return;
+    if (busy()) return wait();
+    if (hasDrafts()) return showDrafts();
     for (const tab of tabs) if (tab.dirty) pending.set(tab.path, {
       text: tab.model.getValue(), revision: tab.revision,
     });
     try {
-      if (pending.size) sessionStorage.setItem(key, JSON.stringify([...pending]));
+      if (pending.size) sessionStorage.setItem(key, JSON.stringify({ restore: [...pending] }));
     } catch {
       pending.clear();
       throw Error(tr("Недостаточно места для черновиков. Сохраните правки, закройте и снова откройте окно."));
     }
     if (window.oneCReload) window.oneCReload();
     else location.reload();
+  }
+
+  function cancelReload() {
+    if (!pending.size) return;
+    pending.clear();
+    sessionStorage.removeItem(key);
+  }
+
+  function saveDrafts(drafts) {
+    if (drafts.size) sessionStorage.setItem(key, JSON.stringify([...drafts]));
+    else sessionStorage.removeItem(key);
   }
 
   function showDrafts() {
@@ -114,6 +121,20 @@ window.ideLanguage = (() => {
     $("showDrafts").hidden = false;
     $("showDrafts").onclick = showDrafts;
     const dialog = $("languageDrafts");
+    $("deleteDraft").onclick = async () => {
+      const path = select.value;
+      if (!await ask(tr("Удалить черновик модуля {path}? Восстановить его не получится.", { path }),
+        { title: tr("Удалить черновик"), yes: tr("Удалить"), danger: true })) return;
+      drafts.delete(path);
+      saveDrafts(drafts);
+      select.remove(select.selectedIndex);
+      if (drafts.size) select.onchange();
+      else {
+        $("draftText").value = "";
+        $("showDrafts").hidden = true;
+        dialog.close();
+      }
+    };
     dialog.className = "question";
     dialog.onclose = () => { dialog.className = ""; };
     dialog.showModal();
@@ -122,7 +143,11 @@ window.ideLanguage = (() => {
   async function restore() {
     const data = stored();
     if (!data) return;
-    const drafts = new Map(JSON.parse(data));
+    const { restore: entries } = JSON.parse(data);
+    // Only the requested reload may apply edits. Leftovers are for copying, even after F5.
+    if (!entries) return showDrafts();
+    const drafts = new Map(entries);
+    saveDrafts(drafts);
     for (const [path, draft] of drafts) {
       try {
         const node = await resolveFileNode(path);
@@ -136,10 +161,10 @@ window.ideLanguage = (() => {
         continue;
       }
       drafts.delete(path);
-      if (drafts.size) sessionStorage.setItem(key, JSON.stringify([...drafts]));
-      else sessionStorage.removeItem(key);
+      saveDrafts(drafts);
     }
     if (drafts.size) showDrafts();
   }
-  return { change, restore, hasDrafts, kept: tab => pending.has(tab.path) && pending.get(tab.path).text === tab.model?.getValue() };
+  return { change, restore, hasDrafts, cancelReload,
+    kept: tab => pending.has(tab.path) && pending.get(tab.path).text === tab.model?.getValue() };
 })();

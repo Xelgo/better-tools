@@ -675,6 +675,7 @@ window.addEventListener("beforeunload", (e) => {
   if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
+    ideLanguage.cancelReload();
   }
 });
 document.addEventListener(

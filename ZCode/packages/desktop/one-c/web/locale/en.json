@@ -703,6 +703,8 @@
   "Удалить с формы (Delete)": "Remove from form (Delete)",
   "Удалить сохранённые…": "Drop stash…",
   "Удалить таблицу": "Remove table",
+  "Удалить черновик": "Delete draft",
+  "Удалить черновик модуля {path}? Восстановить его не получится.": "Delete the draft for {path}? This cannot be undone.",
   "Укажите размер шрифта от 10 до 36 пикселей.": "Enter a font size from 10 to 36 pixels.",
   "Указать пользователя 1С": "Specify 1C user",
   "Уменьшенный вид модуля с названиями областей справа от текста. Нажмите на карту, чтобы перейти к этому месту.": "The minimap shows the module and its region names to the right of the code. Click it to jump to a location.",

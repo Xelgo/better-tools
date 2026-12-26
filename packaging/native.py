@@ -58,7 +58,7 @@ def build_native(root, version):
         info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
                     CFBundleIdentifier="com.bettertools.starter", CFBundleShortVersionString=version,
                     CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True,
-                    CFBundleLocalizations=["ru", "en"], CFBundleDevelopmentRegion="ru", CFBundleIconFile=macos.ICON)
+                    CFBundleLocalizations=["ru"], CFBundleDevelopmentRegion="ru", CFBundleIconFile=macos.ICON)
         (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))
         macos.write_resources(exe.parents[2], name)
         macos.sign(exe.parents[2])

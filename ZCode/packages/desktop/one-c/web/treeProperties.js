@@ -185,7 +185,7 @@ window.treeProperties = (() => {
     function select(i) {
       index = i;
       $("characteristicCopy").disabled = $("characteristicDelete").disabled = $("characteristicEdit").disabled = i < 0;
-      for (const tr of $("charList").rows) tr.classList.toggle("picked", +tr.dataset.i === index);
+      for (const line of $("charList").rows) line.classList.toggle("picked", +line.dataset.i === index);
     }
     async function load(row, key, input, fields) {
       const path = row[key] || "";
@@ -223,9 +223,9 @@ window.treeProperties = (() => {
       list.replaceChildren();
       rows.forEach((row,i) => {
         const from = list.insertRow(), detail = list.insertRow();
-        for (const tr of [from,detail]) {
-          tr.dataset.i = i;
-          tr.onfocusin = tr.onclick = () => select(i);
+        for (const line of [from,detail]) {
+          line.dataset.i = i;
+          line.onfocusin = line.onclick = () => select(i);
         }
         groups.forEach((key,j) => {
           const cell = from.insertCell();

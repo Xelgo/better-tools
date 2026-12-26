@@ -191,13 +191,13 @@ class Bundle(Folder):
         info = self.info(app)
         self.assertEqual(info, dict(
             CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name, CFBundleIconFile=macos.ICON,
-            CFBundleLocalizations=["ru", "en"], CFBundleDevelopmentRegion="ru",
+            CFBundleLocalizations=["ru"], CFBundleDevelopmentRegion="ru",
             CFBundleIdentifier="com.bettertools.ide", CFBundleVersion="1.2.3", CFBundleShortVersionString="1.2.3",
             LSMinimumSystemVersion="13.0"))
         self.assertTrue((app / "Contents/MacOS" / name).is_file())
         self.assertTrue((app / "Contents/Resources" / macos.ICON).is_file())
-        for lang in ("ru", "en"):
-            self.assertTrue((app / f"Contents/Resources/{lang}.lproj/InfoPlist.strings").is_file())
+        self.assertTrue((app / "Contents/Resources/ru.lproj/InfoPlist.strings").is_file())
+        self.assertFalse((app / "Contents/Resources/en.lproj").exists())
         helpers = sorted((app / "Contents/Frameworks").iterdir())
         self.assertEqual([p.stem for p in helpers], [name + " Helper" + s for s in (" (GPU)", " (Plugin)", " (Renderer)", "")])
         for helper in helpers:

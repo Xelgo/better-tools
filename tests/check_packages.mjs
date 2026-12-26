@@ -167,11 +167,10 @@ function signature(path) {
   const contents = dirname(dirname(path));
   run("codesign", ["--verify", "--deep", "--strict", dirname(contents)]);
   const info = JSON.parse(run("plutil", ["-convert", "json", "-o", "-", join(contents, "Info.plist")]));
-  assert.deepEqual(info.CFBundleLocalizations, ["ru", "en"]);
+  assert.deepEqual(info.CFBundleLocalizations, ["ru"]);
   assert.equal(info.CFBundleDevelopmentRegion, "ru");
-  for (const lang of ["ru", "en"]) {
-    assert.ok(existsSync(join(contents, "Resources/" + lang + ".lproj/InfoPlist.strings")));
-  }
+  assert.ok(existsSync(join(contents, "Resources/ru.lproj/InfoPlist.strings")));
+  assert.ok(!existsSync(join(contents, "Resources/en.lproj/InfoPlist.strings")));
 }
 
 async function openIde(exe) {

@@ -900,7 +900,10 @@
       <p>Скопируйте текст каждого черновика до закрытия окна. Черновики можно снова открыть в строке состояния.</p>
       <label>Модуль<select id="draftPaths"></select></label>
       <label>Черновик<textarea id="draftText" readonly rows="10" spellcheck="false"></textarea></label>
-      <form method="dialog" class="wsFoot"><button class="yes">Закрыть</button></form>
+      <form method="dialog" class="wsFoot">
+        <button id="deleteDraft" type="button">Удалить черновик</button>
+        <button class="yes">Закрыть</button>
+      </form>
     </dialog>
     <dialog id="bslDialog" aria-labelledby="bslTitle">
       <div class="metadataHead">

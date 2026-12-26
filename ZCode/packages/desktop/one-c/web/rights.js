@@ -622,18 +622,18 @@ window.roleEditor = (() => {
         "</td></tr>";
     body.onclick = (e) => {
       if (e.target.matches("input")) return;
-      const tr = e.target.closest("tr"),
-        key = tr?.dataset.key || tr?.dataset.group;
+      const row = e.target.closest("tr"),
+        key = row?.dataset.key || row?.dataset.group;
       if (!key) return;
-      if (tr.dataset.group || e.target.closest("[data-expand]")) {
-        if (!tr.dataset.group && key === root(key)) return toggleFields(t, key);
+      if (row.dataset.group || e.target.closest("[data-expand]")) {
+        if (!row.dataset.group && key === root(key)) return toggleFields(t, key);
         if (!v.expanded.delete(key)) v.expanded.add(key);
         refresh(t);
         return;
       }
       v.selected = key;
       body.querySelector("[aria-selected=true]")?.setAttribute("aria-selected", "false");
-      tr.setAttribute("aria-selected", "true");
+      row.setAttribute("aria-selected", "true");
       inspector(t);
     };
     body.onchange = (e) => {
