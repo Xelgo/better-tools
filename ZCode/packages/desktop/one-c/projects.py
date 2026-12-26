@@ -625,8 +625,14 @@ class Workspace:
         bases = [dict(base, listedId=listed_id(base),
                       applicationIds=bindings.get(database_address(base), []) if bindings else [])
                  for base in connections()]
+        workspace = Path(data["workspacePath"])
+        extension_parent = str(workspace)
+        if any(p["kind"] == "configuration" and Path(p["path"]) == workspace for p in data["projects"]):
+            # 直接打开配置目录时，从其父目录创建扩展，避免写入配置源码树。
+            parent = workspace.parent
+            extension_parent = "" if any(parent.is_relative_to(Path(p["path"])) for p in data["projects"]) else str(parent)
         return dict(**data, bases=bases, versions=list(self.platform.versions),
-                    windowsAuthSupported=os.name == "nt")
+                    windowsAuthSupported=os.name == "nt", extensionParentPath=extension_parent)
 
     def command_app(self, body):
         key = body["id"]

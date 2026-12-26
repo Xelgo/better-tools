@@ -83,11 +83,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     ">" +
     esc(text) +
     "</label>";
-  const pathField = () => field(tr("Расположение"), "Path", state().workspacePath, "folder");
   function pathPreview() {
     const path = val("Path");
-    $("wsDestination").textContent =
-      path.replace(/[\\/]+$/, "") + (path.includes("\\") ? "\\" : "/") + val("Label");
+    $("wsDestination").textContent = path
+      ? path.replace(/[\\/]+$/, "") + (path.includes("\\") ? "\\" : "/") + val("Label")
+      : "";
   }
   function syncName(source, target, transform = (s) => s) {
     let edited = false;
@@ -112,6 +112,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const [, title, name] = templates[kind];
     const extension = kind === "extension";
     const external = kind === "externalFolder";
+    const defaultPath = (extension ? state().extensionParentPath : null) ?? state().workspacePath;
     const synonym = (s) => s.replace(/([а-яёa-z])([А-ЯЁA-Z])/g, "$1 $2");
     const type = extension ? tr("Пустое расширение") : tr("Пустая конфигурация");
     modal(
@@ -124,8 +125,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         ], "") : "") +
         (external ? "" : "<hr>") +
         field(tr("Имя проекта"), "Label", name) +
-        check("DefaultPath", tr("Расположение по умолчанию")) +
-        pathField() +
+        check("DefaultPath", tr("Расположение по умолчанию"), Boolean(defaultPath)) +
+        field(tr("Расположение"), "Path", defaultPath, "folder") +
         '<p id="wsDestination"></p>' +
         (kind === "configuration"
           ? ""
@@ -155,13 +156,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       $("wsName").addEventListener("input", pathPreview);
     }
     for (const key of ["wsLabel", "wsPath"]) $(key).oninput = pathPreview;
-    $("wsDefaultPath").onchange = () => {
-      const checked = $("wsDefaultPath").checked;
-      if (checked) $("wsPath").value = state().workspacePath;
+    const defaultLocation = $("wsDefaultPath");
+    defaultLocation.disabled = !defaultPath;
+    defaultLocation.onchange = () => {
+      const checked = defaultLocation.checked;
+      if (checked) $("wsPath").value = defaultPath;
       $("wsPath").closest("label").hidden = checked;
       pathPreview();
     };
-    $("wsDefaultPath").onchange();
+    defaultLocation.onchange();
     $(external ? "wsLabel" : "wsName").select();
   }
 
