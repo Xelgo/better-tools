@@ -113,7 +113,7 @@ window.workspaceActions = ({
     if (!current() || !tabs.includes(draft)) return;
     await show(node, mode);
     if (active !== draft) return;
-    locate(node);
+    await showInTree(node);
     return draft;
   }
 
@@ -222,8 +222,7 @@ window.workspaceActions = ({
     if (!target || target.kind !== result.kind || target.label !== result.name ||
         (target.supportId && result.uuid && target.supportId !== result.uuid))
       throw Error(tr("Исходный объект изменился. Обновите навигатор и повторите переход."));
-    locate(target);
-    await choose(target);
+    await showInTree(target, true);
   }
   function originalAction(n) {
     if (!adopted(n)) return;

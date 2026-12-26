@@ -21,9 +21,7 @@ window.relatedDocuments = function relatedDocuments(t, query) {
     html: rows && `<details ${open ? "open" : ""} data-group="related">` +
       `<summary>${esc(tr("Модули и связанные файлы"))}</summary>${rows}</details>`,
     open(index) {
-      const node = links[index];
-      locate(node);
-      choose(node);
+      return showInTree(links[index], true);
     },
   };
 };

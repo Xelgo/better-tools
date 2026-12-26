@@ -21,6 +21,7 @@ window.ideClipboard = (() => {
   async function read(mime, message) {
     if (writing) await writing;
     const data = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
+    if (!data && message === null) return;
     if (!data) throw Error(message);
     const blob = await data.getType(mime);
     if (blob.size > limit) throw Error(tr("В буфере больше 32 МБ."));

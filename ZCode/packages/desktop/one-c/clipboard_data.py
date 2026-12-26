@@ -1,19 +1,73 @@
-"""Signed clipboard data and metadata links for the current editor session."""
+"""Signed clipboard data and metadata links for the user's local IDE profile."""
 from language import tr
 import hmac
 import json
+import os
 import secrets
+import stat
+import tempfile
+import time
+from pathlib import Path
 from functools import cache
 from xml.etree.ElementTree import ParseError
 
+import storage
 from metadata import PREDEFINED, object_path, xml
 from standard_attributes import defaults
 
-_KEY = secrets.token_bytes(32)
+LIMIT = 32 * 1024 * 1024
+INVALID = "Данные буфера изменились или скопированы в другом профиле. Скопируйте элементы заново."
+
+
+def _protect(data, encrypt):
+    if os.name == "nt":
+        from ibcmd_auth import crypt
+        return crypt(b"BetterTools/clipboard", data, encrypt)
+    return data
+
+
+def _key():
+    try:
+        home = storage.profile()
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = storage.checked(home) / "clipboard.key"
+        if not path.exists():
+            # Publish a complete private file once, even if two windows start together.
+            stage = tempfile.NamedTemporaryFile(dir=home, delete=False)
+            try:
+                with stage:
+                    stage.write(_protect(secrets.token_bytes(32), True))
+                try:
+                    (os.rename if os.name == "nt" else os.link)(stage.name, path)
+                except FileExistsError:
+                    pass
+            finally:
+                Path(stage.name).unlink(missing_ok=True)
+        # Validate the published file itself. On Windows resolve() can race the rename.
+        info = path.lstat()
+        # A competing POSIX publisher may still be removing the temporary link.
+        for _ in range(20):
+            if info.st_nlink != 2:
+                break
+            time.sleep(0.01)
+            info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 4096
+                or os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+            raise ValueError
+        with path.open("rb") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                raise ValueError
+            key = _protect(stream.read(4097), False)
+        if len(key) != 32:
+            raise ValueError
+        # The local key file survives network changes that rename the computer.
+        return hmac.digest(key, os.fsencode(home) + b"\0" + str(info.st_ino).encode(), "sha256")
+    except (ValueError, OSError):
+        raise ValueError("Не удалось открыть личный ключ буфера обмена.") from None
 
 
 def _signature(kind, payload):
-    return hmac.digest(_KEY, (kind + ":" + payload).encode(), "sha256").hex()
+    return hmac.digest(_key(), (kind + ":" + payload).encode(), "sha256").hex()
 
 
 def form_id(dump, rel):
@@ -22,13 +76,37 @@ def form_id(dump, rel):
 
 def pack(kind, data):
     payload = json.dumps(data, ensure_ascii=False)
+    if len(payload.encode()) + 64 > LIMIT:
+        raise ValueError("Выделенные элементы занимают больше 32 МБ.")
     return _signature(kind, payload) + payload
 
 
 def unpack(kind, value):
-    if not isinstance(value, str) or not hmac.compare_digest(value[:64].encode(), _signature(kind, value[64:]).encode()):
-        raise ValueError(tr("Данные буфера изменились. Скопируйте элементы заново."))
-    return json.loads(value[64:])
+    if (not isinstance(value, str) or len(value) > LIMIT or len(value.encode()) > LIMIT
+            or not hmac.compare_digest(value[:64].encode(), _signature(kind, value[64:]).encode())):
+        raise ValueError(INVALID)
+    try:
+        data = json.loads(value[64:])
+    except (ValueError, RecursionError):
+        raise ValueError(INVALID) from None
+    if not isinstance(data, dict):
+        raise ValueError(INVALID)
+    return data
+
+
+def checked_xml(raw):
+    if b"<!DOCTYPE" in raw or b"\0" in raw or b"<!ENTITY" in raw:
+        raise ValueError(INVALID)
+    try:
+        root = xml(raw.decode("utf-8-sig").encode())
+    except (ValueError, LookupError, ParseError):
+        raise ValueError(INVALID) from None
+    level = [root]
+    for _ in range(128):
+        level = [child for node in level for child in node]
+        if not level:
+            return root
+    raise ValueError("Слишком много уровней вложенности XML.")
 
 
 def link_checker(dump, cfg=None, owner=None):

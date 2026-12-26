@@ -572,8 +572,41 @@ class ImportWindow(unittest.TestCase):
         server.drag_to(page.locator('[data-panel="wsPanel"]'))
         expect(page.locator("#wsApps")).to_be_visible()
         expect(page.locator("#status")).to_contain_text("уже привязана")
+        # The next poll still contains the completed Configurator launch.
+        page.evaluate("value => projects.progress(value)", self.ws.platform.chain())
+        self.assertEqual(page.text_content("#status"), "База уже привязана к проекту.")
         self.assertEqual(len(self.ws.state["apps"]), 2)
         expect(page.locator("#wsDialog")).to_be_hidden()
+
+    def test_late_command_status(self):
+        page = self.page
+        # The launch and all polls must see the same history, including background polls.
+        job = dict(state="idle", message="")
+        page.route("**/api/progress*", lambda route: route.fulfill(json=job))
+        row = self.open_bases()
+        message = "Команда запуска передана платформе"
+
+        def reply(route):
+            page.evaluate('status("Проект подключён")')
+            job.update(chainId=chain, state="done", message=message + "\n" + chain)
+            if chain == "poll":
+                page.evaluate("value => projects.progress(value)", dict(job, message=message))
+            route.fulfill(json=job)
+
+        page.route("**/api/workspace", reply)
+        for chain in ("launch", "poll"):
+            row.click(button="right")
+            self.item("Запустить Конфигуратор").click()
+            expect(page.locator("#wsProgress")).to_have_attribute("title", message + "\n" + chain)
+            self.assertEqual(page.text_content("#status"), "Проект подключён")
+            page.evaluate("async () => projects.progress(await api('progress'))")
+            self.assertEqual(page.text_content("#status"), "Проект подключён")
+        job.update(chainId="next")
+        page.evaluate("value => projects.progress(value)", job)
+        self.assertEqual(page.text_content("#status"), message)
+        job.update(state="error")
+        page.evaluate("value => projects.progress(value)", job)
+        self.assertTrue(page.locator("#status").evaluate("el => el.classList.contains('error')"))
 
     def test_export_window(self):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"], base=self.base("Файловая"))

@@ -35,8 +35,7 @@ async function openFormSource(target) {
     const member = walkTree(owner.children, n => n.ref === target.ref && n.label === target.label);
     target = member || owner;
   }
-  locate(target);
-  await choose(target);
+  await showInTree(target, true);
 }
 window.formDataPathAction = function (t, [name, ...parts]) {
   const attr = t.doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === name)
@@ -121,10 +120,20 @@ function updateFormActions(t) {
   toggle.setAttribute("aria-pressed", String(!!t.changedFormOnly));
   const state = t.doc.extensionForm;
   const unavailable = state?.reason || tr("Нет связи с основной конфигурацией");
-  const message = !state?.available ? unavailable : state.outdated ? tr("Основная форма изменилась") : tr("Основа актуальна");
+  const message = !state?.available ? unavailable : state.minimal ? tr("Заимствован только модуль") :
+    state.outdated ? tr("Основная форма изменилась") : tr("Основа актуальна");
   const removed = (state?.removed || []).map(item => item.name).filter(Boolean);
   badge.textContent = message + (removed.length ? tr(" · Удалено объектов {length}", { length: (removed.length) + "" }) : "");
   badge.title = [message, ...removed].join("\n");
+  reload.hidden = !!state.minimal;
+  if (state.minimal) {
+    const add = document.createElement("button");
+    add.textContent = "Добавить разметку";
+    add.title = t.dirty ? "Сначала сохраните изменения формы" : "Заимствовать элементы формы и используемые поля";
+    add.disabled = !t.support || t.dirty || t.saving || !!t.previewing;
+    add.onclick = () => projects.borrowFormAttribute(t, "", "Form").catch(err => status(err.message, true));
+    badge.append(add);
+  }
   badge.classList.toggle("outdated", !state?.available || state.outdated);
   reload.disabled = !state?.available || !state.outdated || !t.support || t.dirty || t.saving || !!t.previewing || !!t.refreshingForm;
   reload.title = !state?.available ? unavailable : t.dirty ? tr("Сначала сохраните изменения формы") :
