@@ -327,7 +327,7 @@ class SheetWriter:
             return {'border':edges['leftBorder']}
         return {k:v for k,v in edges.items() if v is not None}
 
-    def style(self, parent, tag, updates, fmt=0, font=0):
+    def style(self, parent, tag, updates, fmt=0, font=-1):
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
         props=updates.get('borders',{}).copy()
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
@@ -344,7 +344,7 @@ class SheetWriter:
                     face=self.fonts[font].cloneNode(True)
                 else:
                     face=self.doc.createElement('font')
-                    for k,v in dict(faceName='Arial',height='10',kind='Absolute',scale='100').items():
+                    for k,v in dict(faceName='Arial',height='8',kind='Absolute',scale='100').items():
                         face.setAttribute(k,v)
                 for k,v in attrs.items():
                     face.setAttribute('height' if k=='size' else k,str(v).lower())
@@ -476,7 +476,7 @@ class SheetWriter:
         cell=ensure(items[c],'c')
         if first(cell,'f') is None:
             put(cell,'f',0,('tl','parameter','detailParameter'))
-        font=0
+        font=-1
         for ix in [*inherited,prev.get('f',0)]:
             font=int(self.sheet['formats'][ix].get('font',font))
         self.style(cell,'f',updates,prev.get('f',0),font)
