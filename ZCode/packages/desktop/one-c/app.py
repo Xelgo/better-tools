@@ -75,6 +75,7 @@ import git_history
 import git_restore
 import object_clipboard
 import project_writes
+import subsystem_memberships
 import git_workspace
 import workspace_mcp
 
@@ -485,6 +486,11 @@ def save(dump, body, preview=False):
         raise ValueError("Укажите элементы одной управляемой формы")
     path = dump.path(rel)
     conflict = 'Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.'
+    memberships = 'subsystemMemberships' in body
+    if memberships and (preview or dump.external or not rel.endswith(".xml") or rel.count("/") != 1
+                        or set(body) - {"path", "revision", "changes", "orders", "structure",
+                                        "subsystemMemberships", "schedule", "picture"}):
+        raise ValueError("Требуется карточка объекта конфигурации")
     if "treeProperty" in body:
         if preview or set(body) - {"path", "treeProperty", "revision", "rows", "text"}:
             raise ValueError("Свойства дерева сохраняются отдельно")
@@ -494,7 +500,8 @@ def save(dump, body, preview=False):
     if "method" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
-                               or body.get('structure') or set(body) - {'path', 'revision', 'changes', 'orders', 'structure', 'schedule'}):
+                               or body.get('structure') or set(body) - {'path', 'revision', 'changes', 'orders', 'structure',
+                                                                        'schedule', 'subsystemMemberships'}):
         raise ValueError("Выберите регламентное задание")
     resource = templates.resource(dump, rel)
     if resource:
@@ -662,7 +669,21 @@ def save(dump, body, preview=False):
     # 同一份 XML 同时生成属性和导航节点，避免重排后用旧位置打开相邻的字段。
     if "nodes" in result and "layout" not in result and rel != "Configuration.xml":
         result["children"] = dump.children(rel, updated)
-    if 'schedule' in body:
+    if memberships:
+        resources = []
+        if 'schedule' in body:
+            result['schedule'], schedule = scheduled_jobs.publication(dump, rel, raw, body['schedule'], Conflict, conflict)
+            resources.append(schedule)
+        elif 'picture' in body:
+            result['picture'], resources = pictures.publication(dump, rel, raw, body['picture'], Conflict, conflict)
+        try:
+            result['subsystemsChanged'] = subsystem_memberships.publish(
+                dump, rel, raw, updated, body['subsystemMemberships'], data, resources)
+        except project_writes.Changed as error:
+            raise Conflict(f"{error} Ваши правки сохранены во вкладке.") from error
+        if 'schedule' in body:
+            result["children"] = dump.children(rel, updated)
+    elif 'schedule' in body:
         result['schedule'] = scheduled_jobs.publish(dump, rel, raw, updated, body['schedule'], data, commit, Conflict, conflict)
         result["children"] = dump.children(rel, updated)
     elif 'picture' in body:
@@ -762,6 +783,8 @@ class Handler(BaseHTTPRequestHandler):
             return dump.support_details()
         if path=='/api/subsystems':
             return dump.subsystems()
+        if path=='/api/subsystem-memberships':
+            return subsystem_memberships.read(dump, rel)
         if path=='/api/common-attributes':
             return dump.common_attributes(rel)
         if path.startswith('/api/relations/'):
