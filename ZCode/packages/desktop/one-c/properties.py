@@ -1297,18 +1297,37 @@ def _apply_order(raw, nodes, orders):
 _ITEM_REFERENCES = {"AdditionSource", "AssociatedTableElementId", "UserSettingsGroup", "CustomSettingsFolder", "GroupList"}
 
 
+def item_links(root):
+    return set(root.iterfind("MobileDeviceCommandBarContent/Item/Value")) | set(
+        root.iterfind("Attributes/ConditionalAppearance//selection//field"))
+
+
 def _release_items(raw, names):
     """1C does not load a form with commands or data of a missing element, so the references go with the removed ones."""
     root = xml(raw)
+    links = item_links(root)
     ids, resets, cuts = {root: "0"}, set(), set()
     if root.find("BaseForm") is not None:
         root.remove(root.find("BaseForm"))
+    # An empty list of fields means the whole form, so the appearance goes with its last field.
+    # 1C leaves out an empty mobile command bar.
+    lost = {n for n in links if (n.text or "").strip() in names}
+    empty = {bar for bar in root.iterfind("MobileDeviceCommandBarContent")
+             if all(v in lost for v in bar.iterfind("Item/Value"))}
+    for appearance in root.iterfind("Attributes/ConditionalAppearance"):
+        rules = {rule for rule in appearance.iterfind("item")
+                 if (fields := rule.findall("selection//field")) and all(f in lost for f in fields)}
+        empty.update({appearance} if rules and len(rules) == len(appearance) else rules)
     for parent in root.iter():
         for i, node in enumerate(parent):
             ids[node] = f"{ids[parent]}.{i}"
             value = (node.findtext("Item") if node.tag == "AdditionSource" else node.text or "") or ""
             parts = value.strip().split(".")
-            if node.tag == "CommandName" and parts[:2] == ["Form", "Item"] and parts[2:3] and parts[2] in names:
+            if node in empty:
+                cuts.add(ids[node])
+            elif node in links and value.strip() in names:
+                cuts.add(ids[parent])
+            elif node.tag == "CommandName" and parts[:2] == ["Form", "Item"] and parts[2:3] and parts[2] in names:
                 resets.add(ids[node])
             elif node.tag.endswith("DataPath") and parts[0] in ("Items", "Элементы") and parts[1:2] and parts[1] in names:
                 # A link of choice parameters or of a type has no sense without its path.
@@ -1316,6 +1335,9 @@ def _release_items(raw, names):
             elif (node.tag == "CommandSource" and parts[0] == "Item" and parts[1:2] and parts[1] in names
                   or node.tag in _ITEM_REFERENCES and value.strip() in names):
                 cuts.add(ids[node])
+    # What lies inside a removed node goes with it.
+    outer = tuple(ids[node] + "." for node in empty)
+    resets, cuts = ({ref for ref in refs if not ref.startswith(outer)} for refs in (resets, cuts))
     spans = _spans(raw, resets | cuts, whole=True) if resets or cuts else {}
     for ref, (start, end) in sorted(spans.items(), key=lambda item: item[1], reverse=True):
         if ref in resets:

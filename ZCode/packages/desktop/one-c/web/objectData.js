@@ -99,12 +99,19 @@
 
   function bindTree(host,t) {
     const source = e => {
-      const ref = e.target.closest("[data-ref]")?.dataset.ref;
-      return ref && walkTree(t.n.children || [], n => n.ref === ref);
+      const button = e.target.closest("button");
+      const ref = button?.dataset.ref;
+      if (ref) return walkTree(t.n.children || [], n => n.ref === ref);
+      const type = metadataTools.groups(t.n.kind).get(button?.dataset.group?.slice(4));
+      if (type && host === left) return {kind:"group", type, parent:t.n};
     };
     host.oncontextmenu = e => {
       const n = source(e);
-      projects.borrowMenu(e, n, () => selectItem(t, n.ref));
+      projects.borrowMenu(e, n, () => {
+        if (!n.ref) return;
+        if (!memberClipboard.picked(n)) memberClipboard.pick(e,n);
+        selectItem(t, n.ref);
+      }, memberClipboard.actions(n,t));
     };
     host.onclick = e => {
       const btn = e.target.closest("button");
@@ -127,12 +134,14 @@
         }
         const branch = btn.parentElement.querySelector("[data-group]");
         if (branch) t.fieldOpen.set(branch.dataset.group,true);
-        selectItem(t,ref);
-        host.querySelector('[data-ref="'+CSS.escape(ref)+'"]')?.focus({preventScroll:true});
+        const target = memberClipboard.pick(e,source(e));
+        selectItem(t,target?.ref || ref);
+        memberClipboard.focusRow(t,host);
       }
     };
     host.onkeydown = e => {
-      if (projects.borrowShortcut(e, source(e))) return;
+      const n = source(e);
+      if (memberClipboard.key(e,n,t) || projects.borrowShortcut(e,n)) return;
       const row = e.target.closest(".fieldLine");
       if (!row) return;
       const twist = row.querySelector("[data-group]");
@@ -150,7 +159,7 @@
     const host = isStandard ? right : left, root = t.doc.nodes[0];
     const prefix = isStandard ? "standard:" : "own:";
     const origins = new Map();
-    if (!isStandard && projects.forPath(t.path)?.project.kind === "extension") {
+    if (!isStandard) {
       walkTree(t.n.children || [], child => {
         if (child.owner === t.path && child.ref) origins.set(child.ref, child);
       });
@@ -177,7 +186,7 @@
       const id = esc(n.id);
       const toggle = nested.length ? '<button class="fieldArrow" aria-label="'+esc(label(n))+
         '" data-group="'+prefix+id+'" aria-expanded="'+expanded+'">'+arrow(expanded)+'</button>' : '<i></i>';
-      const selected = n.id === t.ref;
+      const selected = n.id === t.ref || memberClipboard.picked(origins.get(n.id));
       const modified = n.id in t.orders || n.props.some(p => p.id in t.changes);
       const hint = [label(n),...n.props.filter(p=>p.key==="Type" || p.key==="Synonym")
         .map(p=>valueOfProp(t,p))].filter(Boolean).join("\n");

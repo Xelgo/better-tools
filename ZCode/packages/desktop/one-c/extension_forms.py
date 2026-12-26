@@ -454,12 +454,11 @@ def _overlay(root, original_root):
     snapshot.clear()
 
 
-class Preview:
-    """Resolve display-only assets and metadata through a verified source, preserving local edits."""
+class Objects:
+    """Resolve tables of a linked configuration together with fields from its extension."""
 
-    def __init__(self, dump, source, root):
-        self.dump, self.base = dump, source[0]
-        _overlay(root, xml(source[1]))
+    def __init__(self, dump, base):
+        self.dump, self.base = dump, base
 
     def preview_object(self, ref, kind):
         own = self.dump.preview_object(ref, kind)
@@ -480,6 +479,14 @@ class Preview:
             used = {n.findtext("Properties/Name") for n in children}
             children.extend(n for n in base.findall("ChildObjects/*") if n.findtext("Properties/Name") not in used)
         return own
+
+
+class Preview(Objects):
+    """Resolve display-only assets and metadata through a verified source, preserving local edits."""
+
+    def __init__(self, dump, source, root):
+        super().__init__(dump, source[0])
+        _overlay(root, xml(source[1]))
 
     def preview_properties(self, ref, kind):
         obj = self.preview_object(ref, kind)

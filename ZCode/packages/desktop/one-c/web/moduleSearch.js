@@ -4,6 +4,7 @@ window.moduleSearch = (() => {
   const scope = $("searchScope"), history = $("searchHistory"), list = $("wsHits");
   const progress = $("searchProgress"), stop = $("searchStop");
   const results = searchResults.create(panel, list, "search", includes);
+  const replace = createModuleReplace(results.fileGroup);
   const recent = [];
   let request, snapshot;
 
@@ -77,8 +78,9 @@ window.moduleSearch = (() => {
   };
 
   function append(hit) {
-    results.append(hit, "<span>" + esc(hit.before.trimStart()) + "<mark>" + esc(hit.match) +
+    const button = results.append(hit, "<span>" + esc(hit.before.trimStart()) + "<mark>" + esc(hit.match) +
       "</mark>" + esc(hit.after) + "</span>");
+    if (button) replace.add(button, hit);
   }
 
   $("closeSearch").onclick = () => panelDock.show(panel.id, false);
@@ -127,6 +129,7 @@ window.moduleSearch = (() => {
     progress.textContent = "Идёт поиск…";
     stop.hidden = false;
     let count = 0;
+    let note = "Проверены не все модули. Замена затронет только найденные совпадения.\n";
     const failed = [];
     function incomplete(p) {
       if (!p) return;
@@ -135,12 +138,17 @@ window.moduleSearch = (() => {
     }
     try {
       remember(snapshot);
+      const texts = replace.start(results.includes);
+      drafts();
       if (scope.value === "all") for (const p of projects.nodes) if (p.error) incomplete(p);
-      await read(snapshot, job.signal, batch => {
+      await read({ ...snapshot, drafts: texts }, job.signal, batch => {
         if (batch.failed) incomplete(projects.forPath(batch.failed));
+        replace.unavailable(batch.binaries);
         for (const hit of batch.results) append(hit);
         count += batch.results.length;
-        const found = batch.truncated ? "Показаны первые 1000 совпадений" : "Совпадений — " + count;
+        const found = batch.truncated ? "Показаны первые 1000 совпадений. Остальные не будут заменены" : "Совпадений — " + count;
+        if (batch.truncated) note = found + ".\n";
+        else if (batch.done && !failed.length && !batch.skipped) note = "";
         progress.textContent = [!batch.done && "Идёт поиск…", found, "Проверено модулей — " + batch.checked,
           batch.unavailable && "Без исходного текста — " + batch.unavailable,
           batch.skipped && "Не удалось прочитать — " + batch.skipped,
@@ -153,9 +161,17 @@ window.moduleSearch = (() => {
         if (job.signal.aborted) progress.textContent = "Поиск остановлен · Совпадений — " + count;
         stop.hidden = true;
         request = null;
+        replace.finish(note);
       }
     }
   };
-  const { changed, drafts, sync } = results;
-  return { open, changed, drafts, sync };
+  function openReplace() {
+    open();
+    replace.show(true);
+  }
+  function drafts() {
+    replace.drafts(results.includes);
+  }
+  const { changed, sync } = results;
+  return { open, openReplace, changed, drafts, sync };
 })();

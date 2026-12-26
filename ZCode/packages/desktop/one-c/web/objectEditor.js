@@ -561,7 +561,7 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
   metadataTools.toolbar(t, page);
   $("elementsPane").hidden = !outline;
   window.setObjectDataMode(page === "Данные" && t.n.top && (
-    ["Document", "Catalog", "Report", "DataProcessor", "BusinessProcess", "Task", "ChartOfAccounts", "ChartOfCharacteristicTypes",
+    ["Document", "Catalog", "Enum", "Report", "DataProcessor", "BusinessProcess", "Task", "ChartOfAccounts", "ChartOfCharacteristicTypes",
       "ChartOfCalculationTypes", "ExchangePlan"].includes(root.kind) || root.kind.endsWith("Register") ||
     t.doc.nodes.some(n => n.parent === root.id && ["Attribute", "TabularSection", "StandardAttribute"].includes(n.kind))
   ));

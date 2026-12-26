@@ -397,6 +397,12 @@ window.queryEditor = (() => {
     target = { source, accept };
     start();
   }
+  async function openList(source, accept, textOnly) {
+    await window.editorReady;
+    if (dialog.open || active?.mode !== "form" || active.saving || !active.support) return;
+    target = { source, accept, list: true, textOnly };
+    start();
+  }
   const drafts = new WeakMap();
   async function openProject(project) {
     await window.editorReady;
@@ -426,6 +432,8 @@ window.queryEditor = (() => {
     $("queryProcessing").checked = false;
     $("queryHint").textContent = target.project
       ? "Только проектирование · черновик хранится до закрытия окна IDE"
+      : target.list
+      ? "Изменения попадут в настройки списка · Ctrl+Enter"
       : target.accept
       ? "Изменения попадут в черновик СКД · Ctrl+Enter"
       : "Изменения попадут в черновик модуля · Ctrl+Enter";
@@ -433,7 +441,10 @@ window.queryEditor = (() => {
     $("queryApply").disabled = true;
     original = true;
     dialog.showModal();
-    load(target.source, true);
+    if (target.textOnly) {
+      textMode(true);
+      $("queryText").focus();
+    } else load(target.source, true);
   }
   function apply() {
     if ($("queryApply").disabled) return;
@@ -444,7 +455,8 @@ window.queryEditor = (() => {
     }
     if (target.accept) {
       if (!original && !target.accept($("queryText").value)) {
-        message("Схема изменилась. Скопируйте текст и откройте конструктор заново.");
+        message(target.list ? "Форма изменилась. Скопируйте текст и откройте список заново."
+          : "Схема изменилась. Скопируйте текст и откройте конструктор заново.");
         return;
       }
       dialog.close();
@@ -604,5 +616,5 @@ window.queryEditor = (() => {
     };
     $("queryApply").onclick = apply;
   }
-  return { install, openSchema, openProject };
+  return { install, openSchema, openList, openProject };
 })();

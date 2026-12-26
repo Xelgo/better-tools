@@ -61,8 +61,10 @@ def build_app(app, kind, version):
         bundle(READER / "mcp.mjs", reader / "mcp.mjs",
                "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);")
         bundle(READER / "designerAgent.cjs", reader / "designerAgent.cjs", "--external:cpu-features")
-    (app / "package.json").write_text(json.dumps(dict(name=f"better-tools-{kind}", version=version,
-                                                      main=main, type="module")), encoding="utf8")
+    package = dict(name=f"better-tools-{kind}", version=version, main=main, type="module")
+    if kind == "ide":
+        package["profilePython"] = True
+    (app / "package.json").write_text(json.dumps(package), encoding="utf8")
 
 
 def pack(package, file, name):

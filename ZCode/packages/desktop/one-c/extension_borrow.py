@@ -57,22 +57,11 @@ def verify_adoption(target, source):
         raise ValueError("В расширении уже есть другой объект с именем " + object_name(source))
 
 
-def sort_key(parent, kind):
-    if parent == "Configuration":
-        order = list(KINDS)
-    else:
-        order = [*creation.CHILDREN.get(parent, []), "Form", "Template", "Command"]
-        if parent == "Document":
-            order = ["Attribute", "Form", "TabularSection", "Template", "Command"]
-    return order.index(kind) if kind in order else -1
-
-
 def insert_child(raw, parent, ref, kind, content):
     children = parent.find("ChildObjects")
     if children is None:
         raise ValueError("В расширении нет списка дочерних объектов")
-    key = sort_key(parent.tag, kind)
-    before = next((i for i, child in enumerate(children) if sort_key(parent.tag, child.tag) > key), None)
+    before = creation.child_position(parent.tag, children, kind)
     return creation.insert(raw, ref + "." + str(list(parent).index(children)), content, before)
 
 

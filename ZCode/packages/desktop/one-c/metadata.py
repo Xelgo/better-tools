@@ -765,6 +765,9 @@ class Dump:
             if parent is obj and obj.tag in ('Document', 'Catalog'):
                 for kind in ('Attribute', 'TabularSection', 'Form', 'Command', 'Template'):
                     groups.setdefault(kind, [])
+            if parent is obj and obj.tag.endswith("Register"):
+                for kind in ("Dimension", "Resource", "Attribute"):
+                    groups.setdefault(kind, [])
             if obj.tag in ('HTTPService', 'WebService'):
                 return [item for items in groups.values() for item in items]
             return [group(t,groups[t]) for t in sorted(groups,key=lambda t:SECTION_ORDER.get(t,999))]
@@ -1016,7 +1019,7 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=...):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError('Нет описания управляемой формы')
         reader = self
@@ -1074,12 +1077,14 @@ class Dump:
         def list_source(attr):
             # 动态列表可以引用其他对象。列标题和数字精度来自主表，不能从控件名称推断。
             name = attr.get('name', '')
+            import dynamic_list
+            data = dynamic_list.settings(attr)
+            kind, _, source = data["table"].partition('.')
+            list_sources[name] = dict(kind=kind, source=source, settings=data)
             settings = attr.find('Settings')
             if settings is None:
                 return
-            kind, _, source = settings.findtext('MainTable', '').partition('.')
             obj = reader.preview_object(source, kind)
-            list_sources[name] = dict(kind=kind, source=source)
             if obj is not None:
                 for props in obj.findall('ChildObjects/Attribute/Properties'):
                     key = name + '.' + props.findtext('Name', '')
@@ -1094,7 +1099,7 @@ class Dump:
                     column_titles[name + '.' + path] = title
 
         for attr in attributes.values():
-            if attr.findtext('Type/Type') == 'cfg:DynamicList':
+            if attr.findtext('Type/Type', '').split(':')[-1] == 'DynamicList':
                 list_source(attr)
             for column in attr.findall('Columns/Column'):
                 key = attr.get('name', '') + '.' + column.get('name', '')
@@ -1135,7 +1140,8 @@ class Dump:
                 folder = picture_folder(item)
                 ref = "Items." + folder if folder else "Commands." + filename
                 if ref not in pictures and len(pictures) < 128:
-                    pictures[ref] = reader.inline_picture(rel, folder, filename)
+                    original = picture_sources.get(folder, folder) if picture_sources else folder
+                    pictures[ref] = reader.inline_picture(rel, original, filename)
             elif ref and ref not in pictures and len(pictures) < 128:
                 pictures[ref] = reader.preview_picture(ref)
             return ref

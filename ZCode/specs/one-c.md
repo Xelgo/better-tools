@@ -1,5 +1,13 @@
 # better tools (desktop source distribution)
 
+## Python для IDE (#180)
+
+Стартер и IDE ищут 64-разрядный Python 3.11 или новее с ctypes и sqlite3 под архитектуру IDE. Если подходящего Python нет или он не запускается, стартер предлагает скачать сборку Astral. Явный путь в `ONEC_PYTHON` в Linux и macOS сохраняет приоритет даже при ошибке. Настройки прокси и отмена общие с установкой IDE. Проверка в настройках идёт в фоне без обращения к сети.
+
+В Linux и macOS стартер передаёт IDE путь к копии из профиля в `ONEC_PYTHON`. В Windows для запуска без `py` нужен признак `profilePython` в `package.json` выбранной IDE. Если его нет, стартер предлагает обновить IDE. При открытии выгрузки через MCP без `ZCODE_DATA_BASE_DIR` поиск учитывает стандартный профиль Better Tools.
+
+До распаковки стартер сверяет размер и SHA-256 с данными выпуска из setup.rs. После проверки запуска он атомарно меняет файл `current` в `one-c/tools/python/<система-архитектура>` в профиле. Там хранится имя соседней папки. Отмена и ошибка сохраняют предыдущую версию. При прямом открытии проекта IDE читает тот же файл. Рабочие области и проекты не содержат копий Python.
+
 ## Свойства корня конфигурации и расширения
 
 Заголовок окна содержит имя проекта. При запуске в центре редактора видно сообщение "Открытие рабочей области…". Навигатор показывает версию рядом с именем конфигурации и каждого расширения, если она есть в Configuration.xml. Подсказка содержит синоним, версию и поставщика. После сохранения и перечитывания XML строка обновляется.
@@ -392,6 +400,8 @@ breakpoints.json хранит номера строк сохранённого �
 
 В панели "Точки останова", её контекстном меню и меню "Отладка" команды "Отключить все" и "Включить все" меняют состояние точек во всех модулях рабочей области. "Убрать все точки останова" один раз запрашивает подтверждение с количеством точек. Проверить отмену, сохранение условий при переключении и сохранность правил остановки по ошибке во всех случаях.
 
+После успешной команды продолжения, шага или перехода до курсора сверять остальные остановки с getDbgAllTargetStates. Признаки stopByBP и suspendedByOther описывают причину паузы. По ним нельзя определить, кто продолжил работу. В окне и MCP сохранять стек и идентификатор каждой оставшейся остановки. При сбое запроса повторять сверку при следующем опросе предметов.
+
 Одновременно активен один сеанс рабочей области. Настройки и точки отправляются до запуска клиента. Пустой список имён разрешает все имена, иначе подключаются только совпадающие предметы выбранных типов. Отключение освобождает отладчик и оставляет клиент работать. Сеанс принимает команды только со своим идентификатором, а шаг и вычисление требуют актуальной остановки. При продолжении значения и стек сбрасываются. Старые ответы не должны менять новый кадр. Выражения пользователя могут иметь побочные эффекты, их текст и значения не записываются в журнал.
 
 Проверить на временной базе условие в цикле, красную обычную и синюю условную точку, переход в код, шаги, стек, локальные переменные и табло в выбранном кадре, остановку по фрагменту сообщения, замер количества выполнений и времени строк. Отдельно проверить исключение неподходящего пользователя и отключение при паузе. В Electron проверить новую точку останова, когда впереди окно 1С, восстановление свёрнутой IDE и отсутствие повторной активации на той же паузе.
@@ -700,6 +710,12 @@ edit → local draft → explicit save → serialized revision check → replace
 On a disposable copy exercise editing and reopening BSL, nested object properties and a form control, the module link and a changed-on-disk conflict. Check discard, read-only fields and subsystem filtering. No automated changes to the user's reference export.
 
 ## Spreadsheet templates
+
+The sheet tab keeps one undoable draft per border or name command. Header clicks select whole rows or grid columns, Shift extends the selection. Apply all, perimeter, internal, individual outer edges or no borders to the selected cells, treating a merge as one cell. Exclude unused spare space on the unselected axis. Preserve other edges, colors and shared formats. Check the six line presets, inherited borders, partial merges and untouched neighbours after save and reopen.
+
+Keep the selection between border commands. Ignore column settings beyond the declared width when outlining rows. Reject the entire command with a reason if it touches a whole-column merge (r=-1) on that grid. Clearing borders masks only inherited lines. Applying and clearing borders on blank cells in one draft leaves the XML intact. Expand indexTo groups for display and split them around edited rows on save. Show the reason in the lock tooltip for unsupported XML.
+
+Assign a unique name to rows, columns or a rectangle. Reject names matching cell, row or column addresses (R1C1, R2, C3), ignoring case. Navigate overlapping names independently, rename or remove only the chosen name and warn that module references stay unchanged. Check duplicate names ignoring case, undo, locked files, extensions and reloading. The XML writer validates area bounds, grid and line choices and reuses equivalent palette entries.
 
 Show two spare columns for each column grid and two spare rows on the default grid within editor limits. Include them in fit, selection and keyboard navigation, including on locked templates. The reader supplies working bounds separately from stored dimensions. Opening, selecting, undoing or saving unrelated changes must not materialize the spare cells. On explicit save, extend only the axes and grids touched by data, formatting or a merge, then project fresh working bounds. Check the 25 × 74 АвансовыйОтчет template, sparse edits past its corner, save and reopen, and a template with multiple grids.
 
@@ -1693,6 +1709,8 @@ Vertical groups with United=false share rows with their neighbours. A visible he
 
 Size rows from the inside out. Use the measured captions, embedded actions and natural widths of controls. At the preview's assumed screen width of 1920 px, stack a horizontal group if its natural width exceeds 1440 px. AlwaysHorizontal keeps a row. The panel width determines compression and scrolling. A missing Group on a usual group means horizontal.
 
+Measure and draw Taxi text with Arial, then Helvetica, then sans-serif. Use 24 px lines for LargeTextFont labels, 29 px for ExtraLargeTextFont and 34 px high LargeTextFont inputs with a 15 px width unit. In 8.5 use 29 px lines for LargeTextFont labels and keep the standard input size. Respect HorizontalAlign for numbers, defaulting to right in Taxi and left in 8.5. Show explicit OpenButton actions inside Taxi inputs and outside in 8.5. A single Taxi tree column with automatic width fills the table viewport. Show sample filters automatically only for dynamic lists.
+
 Apply one multiplier to flexible widths. Each field stops at its own limit or minimum (normally 71 px in Taxi and 84 px in 8.5). A vertical group needs the width of its widest child at that multiplier. Group titles, tabs and command bars count with the width of their contents. A table keeps at least 160 px (a choice of the preview, not measured). Keep fixed controls together. Ignore ChildItemsWidth and MinWidth. MaxWidth applies only with AutoMaxWidth=false. Width on a flexible input sets its natural width and allows growth to at least the automatic limit unless an explicit maximum applies.
 
     XML or property draft → render controls → measure rows → allocate width
@@ -2086,6 +2104,31 @@ Ctrl+Shift+F открывает панель "Поиск". В IDE /api/search п
 сброса наблюдения или смены ветки Git отмечать результаты как устаревшие.
 Повторять поиск только по команде, в том числе из истории запросов.
 Для MCP сохранять ответ по строкам одного проекта. В `search_in_code` включать модули на поддержке и отмечать совпадения в закрытых для правки модулях полем `readOnly: true`. Сначала показывать совпадения в доступных для правки модулях. В `find_usages` возвращать название проекта и путь внутри него. Модули на поддержке доступны для чтения, просмотра структуры и проверки через MCP. При отказе в записи указывать причину.
+
+Ctrl+Shift+H раскрывает замену в панели "Поиск". На macOS также работает
+Cmd+Shift+H, пока пользователь не изменил сочетание.
+Поиск с заменой учитывает черновики существующих модулей. Для нового модуля
+предложить сначала сохранить его. Показывать старый и новый текст, флажки
+совпадения, модуля, объекта и проекта. Для модулей без исходного текста,
+под запретом поддержки или в занятом проекте показывать причину без флажка.
+Запрет поддержки определять по тому же полю `readOnly`, что и в MCP.
+Один раз подтвердить число совпадений, модулей и проектов. При подтверждении
+предупредить о неполном поиске или пределе в 1000 совпадений. Заменять только
+отмеченные позиции в пределах выдачи, регистр брать из строки замены.
+Пустая строка удаляет совпадение. Проверять ревизию файла и версию черновика.
+В открытом модуле применять одну операцию Monaco, в закрытом использовать
+обычное сохранение. Сохранять BOM и при прежнем числе строк все переводы строк,
+включая смешанные. Обновлять результаты поиска, диагностику и точки останова.
+"Остановить" при замене и отмене завершает текущий модуль. Esc не закрывает
+окно хода операции. Предупреждать при попытке закрыть IDE во время работы.
+Перед заменой и отменой в каждом модуле проверять блокировку проекта
+и занятость платформой, включая открытые модули. При отказе пропустить
+модуль и продолжить со следующим.
+Показать имена изменённых и пропущенных модулей с причинами. Хранить отмену
+до начала следующей замены или закрытия окна IDE. Новый поиск её не сбрасывает.
+После сохранения той же версии открытого модуля проверять файл по ревизии
+вкладки. Более поздние правки не трогать. Повторная отмена обрабатывает
+только модули, в которых отмена не прошла или не успела начаться.
 
 При поиске использований отбор кандидатов по имени и UUID сохраняет таблицу
 преобразования байтов reader. UTF-16, черновики и классификация ссылок остаются

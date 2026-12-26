@@ -96,7 +96,7 @@ VALUES = {
 
 
 class Server1C(BaseHTTPRequestHandler):
-    """The HTTP debug server of 1C with one target."""
+    """The HTTP debug server of 1C."""
 
     def log_message(self, *args):
         pass
@@ -128,10 +128,16 @@ class Server1C(BaseHTTPRequestHandler):
         elif command == "step":
             fake.steps += found("action")
             fake.halted.difference_update(found("id"))
+            fake.halted.difference_update(fake.resumed)
+            fake.resumed.clear()
             if fake.script:
                 fake.stop(*fake.script.pop(0))
         elif command == "getDbgAllTargetStates":
-            states = [("running", "Worked"), *((uid, "StopOnNextLine") for uid in fake.halted)]
+            states = [(uid, "StopOnNextLine") for uid in fake.halted]
+            for target in fake.targets:
+                uid = ElementTree.fromstring(f"<target>{target}</target>").findtext("id")
+                if uid not in fake.halted:
+                    states.append((uid, "Worked"))
             answer = "".join(f"<item><targetID><id>{uid}</id></targetID><state>{state}</state></item>" for uid, state in states)
             if fake.late:
                 fake.stop(7, target=fake.late.pop())
@@ -179,13 +185,19 @@ class Debugger(test_module_panel.Browser):
         fake = self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Server1C)
         fake.events, fake.steps, fake.points, fake.asked, fake.script = Queue(), [], [], [], []
         fake.targets, fake.log, fake.halted, fake.late, fake.mute = [TARGET], [], set(), [], None
+        fake.resumed = set()  # Other targets that 1C releases on the next step.
         module = module_id(self.root, COMMON)
         frame = ("<callStack>{module}<lineNo>{line}</lineNo><presentation>" + encoded("Проба") + "</presentation></callStack>")
 
-        def stop(*lines, target=TARGET):
+        def stop(*lines, target=TARGET, bp=True, suspended=False, error=""):
             fake.halted.add(ElementTree.fromstring(f"<target>{target}</target>").findtext("id"))
-            fake.events.put(f"<result><cmdID>callStackFormed</cmdID><targetID>{target}</targetID>"
-                            + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
+            event = (f"<result><cmdID>callStackFormed</cmdID><cmdIDNum>7</cmdIDNum><targetID>{target}</targetID>"
+                     f"<stopByBP>{str(bp).lower()}</stopByBP><suspendedByOther>{str(suspended).lower()}</suspendedByOther>"
+                     + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
+            if error:
+                event += (f"<result><cmdID>rteProcessing</cmdID><targetID>{target}</targetID>"
+                          f"<errorInfo><descr>{error}</descr></errorInfo></result>")
+            fake.events.put(event)
 
         fake.stop = stop
         self.run_server(fake)
@@ -243,6 +255,90 @@ class Debugger(test_module_panel.Browser):
         while (value := read()) != expected and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(value, expected)
+
+
+class JointStops(Debugger):
+    def pair(self, *, kind="ManagedClient", bp=False, suspended=True, error=""):
+        self.debug()
+        first = TARGET.replace("Server", kind)
+        self.other = OTHER.replace("Server", "ManagedClient").replace(">7<", ">8<")
+        self.fake.targets = [first, self.other]
+        result = self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                           settings=dict(types=["ManagedClient", "JobFileMode"], users=[], errors=False, filters=[]))
+        self.assertEqual(result["error"], "")
+        self.fake.stop(6 if kind == "JobFileMode" else 96, target=first)
+        self.fake.stop(96 if bp else 9, target=self.other, bp=bp, suspended=suspended, error=error)
+        self.wait(lambda: len(self.session1c.stops), 2)
+        self.command = dict(session=self.session1c.http.uid, target="t", stop=self.stop_of("t"))
+        self.previous = self.stop_of("u")
+
+    def test_other_client_runs_to_cursor(self):
+        self.pair()
+        self.fake.resumed.add("u")
+        result = self.post("/api/debug", op="RunToCursor", path=COMMON, line=7, **self.command)
+        self.assertEqual(result["stops"], {})
+        self.assertEqual(self.fake.temporary, [7])
+        self.assertEqual(self.ask("read", stopId=self.previous, frame=0)["error"], debug_agent.GONE)
+        self.assertEqual(self.fake.asked, [])
+        self.fake.stop(7, target=self.other)
+        stop = self.ask("read", waitSeconds=10)["stops"][0]
+        self.assertEqual(stop["line"], 7)
+        self.assertNotEqual(stop["stopId"], self.previous)
+        self.assertEqual(self.fake.temporary, [])
+
+    def test_continue_job_releases_client(self):
+        self.pair(kind="JobFileMode")
+        self.fake.resumed.add("u")
+        reply = self.ask("control", do="continue", stopId=self.command["stop"], waitSeconds=0)
+        self.assertEqual(reply["stops"], [])
+        self.assertEqual(self.post("/api/debug", op="state")["stops"], {})
+
+    def test_continue_without_suspended_flag(self):
+        self.pair(suspended=False)
+        self.fake.resumed.add("u")
+        self.assertEqual(self.post("/api/debug", op="Continue", **self.command)["stops"], {})
+
+    def test_step_with_suspended_client(self):
+        self.pair()
+        self.fake.resumed.add("u")
+        reply = self.ask("control", do="over", stopId=self.command["stop"], waitSeconds=0)
+        self.assertEqual(reply["stops"], [])
+        self.fake.stop(98, target=self.fake.targets[0], bp=False)
+        self.assertEqual([s["line"] for s in self.ask("read", waitSeconds=10)["stops"]], [98])
+
+    def test_both_breakpoints_resume(self):
+        self.pair(bp=True, suspended=False)
+        self.fake.resumed.add("u")
+        self.assertEqual(self.post("/api/debug", op="Continue", **self.command)["stops"], {})
+
+    def test_other_breakpoint_stays(self):
+        self.pair(bp=True, suspended=False)
+        result = self.post("/api/debug", op="Continue", **self.command)
+        self.assertEqual(result["stops"]["u"]["id"], self.previous)
+        self.assertIn("variables", self.ask("read", stopId=self.previous, frame=0))
+
+    def test_suspended_client_resumes_later(self):
+        self.pair()
+        result = self.post("/api/debug", op="StepOut", **self.command)
+        self.assertEqual(result["stops"]["u"]["id"], self.previous)
+        self.fake.halted.remove("u")
+        self.wait(lambda: self.ask("read")["stops"], [])
+
+    def test_error_stays_after_step(self):
+        self.pair(suspended=False, error="Ошибка 1С")
+        result = self.post("/api/debug", op="StepIn", **self.command)
+        self.assertEqual(result["stops"]["u"]["error"], "Ошибка 1С")
+        self.assertEqual(self.ask("read")["stops"][0]["stopId"], self.previous)
+
+    def test_retry_after_state_query_fails(self):
+        self.pair()
+        self.fake.resumed.add("u")
+        with patch.object(self.session1c.http, "halted", side_effect=ValueError("Нет ответа")):
+            result = self.post("/api/debug", op="Continue", **self.command)
+            self.assertEqual(result["error"], "Нет ответа")
+            self.assertEqual(list(result["stops"]), ["u"])
+        self.wait(lambda: self.ask("read")["stops"], [])
+        self.assertEqual(self.fake.steps, ["Continue"])
 
 
 class Release(Debugger):
@@ -947,7 +1043,7 @@ class Window(Debugger):
         page.evaluate("jumpLine(8)")
         page.keyboard.press("F6")
         self.wait_1c(page, (7, None))
-        self.assertEqual(self.fake.steps, ["Continue"] * 3)
+        self.wait(lambda: self.fake.steps, ["Continue"] * 3)
 
     def test_pending_run_in_panel(self):
         self.debug()

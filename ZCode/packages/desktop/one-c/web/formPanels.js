@@ -251,7 +251,7 @@ function attributeActions(t, node, member) {
   const writable = local && node.support && root.support && t.support && t.doc.formPaths && !t.previewing;
   const path = column ? root.name + "." + node.name : node?.name;
   const bound = local && t.doc.nodes.find(n => n.orderGroup && !t.removed.includes(n.id) && formProp(t,n,"DataPath") === path);
-  const target = member?.field || (local && !column && formAttributeSource(t, root));
+  const target = member?.field?.listField ? null : member?.field || (local && !column && formAttributeSource(t, root));
   const typeLink = local && node.props.find(p => p.key === "Type" && p.target);
   const properties = () => {
     selectItem(t, member?.parent || node.id, false, true, undefined, member);
@@ -279,7 +279,9 @@ function attributeActions(t, node, member) {
   return [
     ["Добавить реквизит", "plus", $("addFormAttribute").disabled, () => metadataTools.add(t, "Attribute")],
     ["Добавить колонку реквизита", "plus", !writable || !table, () => metadataTools.addFormColumn(t, root)],
-    ["Изменить", "pencil", !local || !metadataTools.editableType(t, node), () => metadataTools.changeType(t, node), "F2"],
+    local && formList.settings(t, node)
+      ? ["Настройки списка…", "pencil", !writable, () => formList.open(t, node), "F2"]
+      : ["Изменить", "pencil", !local || !metadataTools.editableType(t, node), () => metadataTools.changeType(t, node), "F2"],
     ["Удалить", "trash-2", !writable || (column && !table) || !!bound || formProp(t,node,"MainAttribute") === "true", remove, "Alt+Shift+Del"],
     ["Перейти к реквизиту", "arrow-up-right", !node, go, "F12"],
     ["Свойства", "sliders-horizontal", !node, properties, "Alt+Enter"],
@@ -352,6 +354,7 @@ function formDataRows(t, groups, focus) {
       if (attr && !depth) {
         const source = formAttributeSource(t,n);
         if (source && !source.children) loading.add(source);
+        if (formList.settings(t, n)) subs.push(...formList.fields(t, n));
         if (source) subs.push(...standard(source.path));
         subs.push(...formObjectFields(source, true));
       }
@@ -476,7 +479,10 @@ function formDataRows(t, groups, focus) {
     }
     const id = rowId(e);
     if (!id) return;
-    if (e.detail === 2 && metadataTools.editableType(t, t.byId.get(id))) {
+    const node = members.get(id) || t.byId.get(id);
+    if (e.detail === 2 && formList.settings(t, node)) {
+      formList.open(t, node);
+    } else if (e.detail === 2 && metadataTools.editableType(t, t.byId.get(id))) {
       // 第一次选择会重建行，浏览器可能不再向原节点发送 dblclick。
       metadataTools.changeType(t, t.byId.get(id));
     } else pick(e,id,attr || members.has(id));

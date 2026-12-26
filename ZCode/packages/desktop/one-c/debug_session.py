@@ -71,6 +71,7 @@ class DebugSession:
         self.connected = set()
         self.excluded = set()
         self.stops = {}
+        self.recheck_stops = False
         self.failures = {}
         self.error_view = None
         self.error = ""
@@ -218,6 +219,15 @@ class DebugSession:
                 if node.findtext("id") in self.connected:
                     self.remember_client(node)
 
+    def refresh_stops(self):
+        # Even two targets with stopByBP=true can resume together. Only 1C knows which still wait.
+        if self.stops:
+            resumed = self.stops.keys() - self.http.halted()
+            for uid in resumed:
+                self.stops.pop(uid)
+            if resumed:
+                self.calculated.notify_all()
+
     def monitor(self):
         while not self.done.wait(0.35 if self.users else 2):
             try:
@@ -225,6 +235,9 @@ class DebugSession:
                     if not self.active():
                         return
                     self.discover()
+                    if self.recheck_stops:
+                        self.refresh_stops()
+                        self.recheck_stops = False
                     self.monitor_error = ""
             except ValueError as exc:
                 with self.lock:
@@ -308,7 +321,7 @@ class DebugSession:
                 # The wire stack starts at the caller. Evaluation levels count from the callee.
                 frames.reverse()
                 newly_stopped = uid not in self.stops
-                # 1C can release a second client without telling, so its old stop is still here.
+                # Another target can reach the cursor before we observe it running.
                 reached = self.cursor and (frames[0]["path"], frames[0]["line"]) == (self.cursor["path"], self.cursor["line"])
                 if newly_stopped or reached:
                     self.cancel_cursor()
@@ -516,6 +529,13 @@ class DebugSession:
                 self.error = ""
                 self.stops.pop(uid)
                 self.calculated.notify_all()
+                try:
+                    self.refresh_stops()
+                except ValueError as exc:
+                    # The command succeeded. Keep unconfirmed stops until the next target poll.
+                    self.monitor_error = str(exc)
+                # A target may not have picked up the command yet.
+                self.recheck_stops = bool(self.stops)
             elif op != "state":
                 raise ValueError("Неизвестная команда отладчика")
             result = {

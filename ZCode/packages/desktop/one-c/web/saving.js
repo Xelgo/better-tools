@@ -20,6 +20,12 @@ async function saveTab(t, quiet = false) {
     return conflict;
   }
   const body = { path: t.path, revision: t.revision };
+  const renamed = t.structure?.formSteps?.some(step => step.renameItem);
+  if (renamed && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading)) {
+    const reason = "Сначала сохраните модуль формы.";
+    status(reason, true);
+    return reason;
+  }
   if (t.pictureDraft) body.picture = t.pictureDraft;
   if (t.doc?.pictureStamps) body.pictureStamps = t.doc.pictureStamps;
   if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
@@ -87,13 +93,16 @@ async function saveTab(t, quiet = false) {
         if (moved) reveal();
       }
       mark(t);
+      if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
       await refreshSourceTabs(t.path);
       if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
     }
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
-    else if (!quiet) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
+    if (data.skippedReferences?.length)
+      status("Форма сохранена. Проверьте пропущенные замены в модуле · " + data.skippedReferences.join(", "), true);
+    else if (!quiet && !data.build) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;
