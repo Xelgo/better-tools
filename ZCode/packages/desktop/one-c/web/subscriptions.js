@@ -8,6 +8,8 @@ window.subscriptions = (() => {
   const typeKey = ref => ref.startsWith("cfg:") ? ref.slice(4).split(".")[0] : "";
   const collator = new Intl.Collator("ru");
 
+  const known = (t, value) => sources(value).every(ref => Object.hasOwn(t.doc.subscriptionTypes, typeKey(ref)));
+
   function events(t, value) {
     const groups = sources(value).map(ref => t.doc.subscriptionTypes[typeKey(ref)]?.events || []);
     return (groups[0] || []).filter(event => groups.every(group =>
@@ -23,7 +25,7 @@ window.subscriptions = (() => {
     const source = read(t, node, "Source");
     const items = events(t, source);
     // 未识别的外部类型仍允许沿用原来的文本编辑方式。
-    if (sources(source).some(ref => !Object.hasOwn(t.doc.subscriptionTypes, typeKey(ref)))) return p;
+    if (!known(t, source)) return p;
     const choices = { "": "" };
     for (const e of items) choices[e.alias] = e.name;
     const current = valueOfProp(t, p);
@@ -37,7 +39,8 @@ window.subscriptions = (() => {
     const values = [{ id: p.id, before, after }];
     const event = prop(node, "Event");
     const current = event && valueOfProp(t, event);
-    if (current && !events(t, after).some(e => e.alias === current)) {
+    // The events of a defined type are not listed here, so its event cannot be called wrong.
+    if (current && known(t, after) && !events(t, after).some(e => e.alias === current)) {
       values.push({ id: event.id, before: current, after: "" });
     }
     t.history.push({ ref: node.id, page: t.objectPage, values });

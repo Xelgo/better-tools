@@ -843,6 +843,8 @@ Own rules live in `module_rules.py` and run in `_diagnose` after the report of t
 
 MCP `check_object` reads the saved XML of one object with its forms, or of one form (`object_check.py`), and never starts 1C or writes files. A rule that may give a false alarm is a warning. What the standard configurations of 1C do regularly is not reported, for example another number of handler parameters. In an extension a missing object is a warning if the main configuration has it or is unknown, otherwise an error. Severities follow 1C 8.5.1 (#39). A data path to a missing field of an object and an unknown event of a subscription are errors, 1C refuses to load them. Repeated names or identifiers of form items and one attribute with the UUID of its owner are warnings, 1C loads them and `/CheckConfig` is silent. A missing field stays a warning where the fields are not all known: value tables and an extension without the main configuration. Dynamic lists, external sources, record sets of registers and other unresolved types are not checked. A field in the saved list of an attribute is reported for simple values, objects whose fields are all known and value tables, otherwise nothing is said. Every new rule needs a broken file in `tests/ide/test_object_check.py` and must stay silent on objects created by the IDE.
 
+Для подписки `check_object` выдаёт предупреждение `handler-context`, если в общем модуле явно выключено свойство "Сервер" и не включён ни один клиентский режим. В файловой базе толстый клиент может выполнить обработчик в своём режиме. У заимствованного модуля проверяются свойства основной конфигурации. Если событие поддерживает лишь часть известных типов источников, в предупреждении `event` перечислены типы без этого события. Если все типы известны и ни один не поддерживает событие, это ошибка.
+
     IDE targets in tree order → one POST → server checks one object per NDJSON line → Problems refreshes at most once per second and on completion.
     Source revision changes → discard configuration names and sibling UUIDs before the next object. End of request → drop the cache.
     Stop or disconnect → keep completed reports, stop reading objects. The editor stays available throughout.
@@ -1401,7 +1403,7 @@ Update → локальный индекс → сравнение с подтв�
 
 Наблюдатель группирует события одной записи. При изменении отдельного файла читать только его, при удалении исключать путь. Ссылки, посторонние пути и служебные каталоги не обходить. При потере событий или невозможности наблюдения снова сверять состав и признаки. Внешние обработки наблюдать в границах подключённого объекта без включения в обновление ИБ. Ни событие, ни пересчёт кеша не подтверждают запись в ИБ.
 
-Открытые вкладки без правок перечитывать по событию, в том числе редакторы со своим видом: СКД, MXL, права, предопределённые данные, состав плана обмена, XDTO. Курсор и прокрутка модуля остаются на своём коде. Смена только переводов строк или BOM не меняет текст и историю отмены. После записи карточки обновлять отметку файла в дереве. Запоздалое уведомление о своей записи не должно вызывать предупреждение в новом черновике. Черновик не заменять: сообщить в строке состояния, что файл изменён, и взять новую версию после отмены правок. Под открытым диалогом вкладку со своим видом не менять до его закрытия. Чтение, начатое до события, повторить. Файл, который не читается, не запрашивать без нового события. Без наблюдателя страница сверяет признаки файлов открытых вкладок, а полный обход идёт раз в 15 секунд. Проверка: `tests/ide/test_outside_changes.py`.
+Открытые вкладки без правок перечитывать по событию, в том числе редакторы со своим видом: СКД, MXL, права, предопределённые данные, состав плана обмена, XDTO. Курсор и прокрутка модуля остаются на своём коде. Смена только переводов строк или BOM не меняет текст и историю отмены. После записи карточки обновлять отметку файла в дереве. Запоздалое уведомление о своей записи не должно вызывать предупреждение в новом черновике. Если версии совпадают, снимать прежнее предупреждение о конфликте. Другие сообщения в строке состояния сохранять. Черновик не заменять: сообщить в строке состояния, что файл изменён, и взять новую версию после отмены правок. Под открытым диалогом вкладку со своим видом не менять до его закрытия. Чтение, начатое до события, повторить. Файл, который не читается, не запрашивать без нового события. Без наблюдателя страница сверяет признаки файлов открытых вкладок, а полный обход идёт раз в 15 секунд. Проверка: `tests/ide/test_outside_changes.py`.
 
 На Windows исключать уведомления об изменении только времени доступа до накопления пакета. Массовое чтение XML и BSL при открытии проекта не должно повторно запускать проверку. Сохранять уведомления об изменениях содержимого, имён и состава каталогов, включая замену файла с восстановленным временем записи.
 
@@ -2073,6 +2075,12 @@ supported object and manager modules. Choose signatures by owner and module type
 to existing declarations. Otherwise insert one undoable scaffold into the unsaved model,
 preserve surrounding code and prevent edits in read-only models. Check catalog/document
 differences, table and control events, navigation and dirty editors on file fixtures only.
+
+Prefer the start of an ОбработчикиСобытий or EventHandlers region after variable declarations
+and before initialization. Ignore conditions inside methods. A region in a conditional branch
+is eligible when all methods share that branch and initialization does not follow the condition
+in the same branch of the enclosing module. For a template wrapped in one #If, keep the first
+handler inside the guard, before #Else or #EndIf if there is no handler region.
 
 
 ### Module slots on creation

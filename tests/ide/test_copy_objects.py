@@ -893,6 +893,8 @@ class Objects(unittest.TestCase):
         def select(name):
             page.fill("#filter", name)
             tree.get_by_text(name, exact=True).first.click()
+            # The button shows the object of the active tab, and a new tab opens after an answer of the server.
+            page.wait_for_function("name => pathOf(active?.n).some(n => n.label === name)", arg=name)
             page.click("#locate")
             tree.focus()
 
