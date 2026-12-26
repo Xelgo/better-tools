@@ -146,6 +146,16 @@ class RenameItem(unittest.TestCase):
         self.assertEqual(self.module.read_bytes(), expected.encode("utf-8-sig"))
         self.assertIsNotNone(xml(self.file).find('ChildItems/Table[@name="Состав"]'))
 
+    def test_changed_number_of_identical_lines(self):
+        line = "Элементы.Строки.Обновить();\r\n"
+        self.module.write_bytes((line * 2).encode("utf-8-sig"))
+        spec, _ = self.review("Строки", "Состав")
+        spec["selected"] = [0]
+        self.module.write_bytes(line.encode("utf-8-sig"))
+        saved = save(self.dump, self.body)
+        self.assertEqual(saved["skippedReferences"], ['"Строки" (строка 1)'])
+        self.assertEqual(self.module.read_bytes(), line.encode("utf-8-sig"))
+
     def test_possible_references(self):
         text = """Процедура Проверить(Элементы)
     Элементы.Строки.Обновить();
@@ -297,6 +307,14 @@ class RenameItem(unittest.TestCase):
         page.evaluate("saveActive()")
         page.click("#formDesign")
         expect(part("Вставить")).to_be_visible()
+        # An external form can return build progress alongside the skipped references.
+        progress = page.evaluate('api("progress")')
+
+        def with_progress(route):
+            response = route.fetch()
+            route.fulfill(response=response, json={**response.json(), "build": progress})
+
+        page.route("**/api/save", with_progress, times=1)
         page.evaluate("saveActive()")
         page.wait_for_function("!active.dirty && !active.saving")
         expect(page.locator("#status")).to_contain_text('"Строки" (строка 4)')

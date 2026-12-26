@@ -94,9 +94,9 @@ async function saveTab(t, quiet = false) {
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
-    else if (data.skippedReferences?.length)
+    if (data.skippedReferences?.length)
       status("Форма сохранена. Проверьте пропущенные замены в модуле · " + data.skippedReferences.join(", "), true);
-    else if (!quiet) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
+    else if (!quiet && !data.build) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;
