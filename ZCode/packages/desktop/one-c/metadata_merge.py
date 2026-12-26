@@ -461,6 +461,7 @@ class Comparison:
             rows=self.rows,
             outgoing=self.outgoing,
             database=self.can_resume,
+            updateProjects=[p["id"] for p in self.update.projects.values()] if self.update else None,
             application=self.update.app["id"] if self.can_resume else "",
             alerts=self.alerts,
             other=dict(self.other, application=self.update.app["id"]) if self.other and self.update else None,
