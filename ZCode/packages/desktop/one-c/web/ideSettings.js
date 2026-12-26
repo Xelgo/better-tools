@@ -63,7 +63,7 @@ window.ideSettings = (() => {
     ["dbgShowErrors", "Остановка по ошибке", ""],
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
-    ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
+    ["toggleProblems", "Проблемы", "Ctrl+Shift+M", "toggleProblems"],
     ["locate", "Показать в дереве", "Ctrl+T", "locate"],
     ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
     ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],

@@ -4,7 +4,7 @@ window.panelList = [
   {id: "navigator", title: "Навигатор", icon: "folder-tree", group: "Разработка", quick: true},
   {id: "inspector", title: "Свойства / Структура модуля", icon: "panel-right", group: "Разработка", quick: true,
     button: "panelToggle", reason: "Откройте модуль, форму или объект"},
-  {id: "problems", title: "Проблемы BSL", icon: "triangle-alert", group: "Разработка", quick: true,
+  {id: "problems", title: "Проблемы", icon: "triangle-alert", group: "Разработка", quick: true,
     button: "toggleProblems", reason: "Нет доступных проектов"},
   {id: "wsPanel", title: "Приложения", icon: "database", group: "Разработка", quick: true},
   {id: "processes", title: "Процессы", icon: "list-checks", group: "Разработка", quick: true, button: "toggleProcesses"},
