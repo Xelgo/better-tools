@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from check_forms import descriptor, expect, project, reader, sync_playwright
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from extension_fields import standards
 from form_elements import data_paths, place
 from managed_forms import place_fields
@@ -137,6 +137,28 @@ class StandardAttributes(unittest.TestCase):
                          ("LabelField", "Объект.Товары.LineNumber", "N"))
         with self.assertRaisesRegex(ValueError, "уже размещено"):
             place_fields(result, owner, ["Код"])
+
+    def test_additional_fields(self):
+        with TemporaryDirectory() as temp, sync_playwright() as pw:
+            root = Path(temp).resolve() / "Проект"
+            write(root, "Configuration.xml", descriptor("Configuration", "Тест", "<Catalog>Пример</Catalog>"))
+            owner = descriptor("Catalog", "Пример", "<Form>Карточка</Form>", "<CodeLength>9</CodeLength>")
+            write(root, "Catalogs/Пример.xml", owner)
+            path = "Catalogs/Пример/Forms/Карточка"
+            write(root, path + ".xml", descriptor("Form", "Карточка"))
+            layout = place_fields(form("Catalog"), xml(owner.encode())[0], ["Код"])
+            write(root, path + "/Ext/Form.xml", layout.decode("utf-8-sig"))
+            with reader(root) as url:
+                browser = pw.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(url)
+                    page.wait_for_selector("#tree .row")
+                    page.evaluate("path => window.openReference(path)", path + ".xml")
+                    page.click("#placeFormFields")
+                    expect(page.locator("#additionalFields label")).to_have_text(["Наименование"])
+                finally:
+                    browser.close()
 
     def test_editor(self):
         with TemporaryDirectory() as temp, patch.dict(os.environ, ONEC_NO_LSP="1"):
