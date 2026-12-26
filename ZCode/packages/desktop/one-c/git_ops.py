@@ -124,16 +124,34 @@ class Operations:
     def paths(self, command, *revisions):
         return self.listing(command, "--no-renames", "--name-only", "-z", *revisions, "--").split("\0")
 
+    def hooks_path(self):
+        return Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "hooks").strip())
+
     @contextmanager
-    def trial(self):
+    def trial(self, *, amend=False):
         # Work in the active workspace, even when the sources are on another volume.
+        hooks = self.hooks_path()
+        config = ["-c", "core.longpaths=true"]
         with temporary_directory() as folder:
             path = str(Path(folder) / "trial")
-            self.git("-c", "core.hooksPath=" + folder, "worktree", "add", "-q", "--detach", path, self.head)
+
+            def run(*args, **kw):
+                return self.git("-C", path, *config, *args, **kw)
+
             try:
-                yield lambda *args, **kw: self.git("-C", path, *args, **kw)
+                self.git(*config, "-c", "core.hooksPath=" + folder, "worktree", "add", "-q",
+                         "--detach", "--no-checkout", path, self.head)
+                config.extend(["-c", "core.hooksPath=" + str(hooks)])
+                if not (amend and (hooks / "pre-commit").is_file()):
+                    # Only the linked worktree owns this file. Leave the repository config alone.
+                    sparse = Path(run("rev-parse", "--absolute-git-dir").strip()) / "info/sparse-checkout"
+                    sparse.parent.mkdir(exist_ok=True)
+                    sparse.write_bytes(b"!/*\n")
+                    config.extend(["-c", "core.sparseCheckout=true", "-c", "core.sparseCheckoutCone=false"])
+                run("read-tree", "-m", "-u", "HEAD")
+                yield run
             finally:
-                self.git("worktree", "remove", "--force", path)
+                self.git("-c", "core.longpaths=true", "worktree", "remove", "-f", "-f", path)
 
     def recheck(self, paths):
         if self.head != self.git("rev-parse", "HEAD").strip() or self.branch != self.git("branch", "--show-current").strip():
@@ -259,7 +277,7 @@ class Operations:
     def commit_amend(self, body, message):
         self.check_amend(body)
         tree = self.git("write-tree").strip()
-        with self.trial() as trial:
+        with self.trial(amend=True) as trial:
             trial("read-tree", "-u", "-m", "HEAD", tree)
             trial("commit", "--amend", "-F", "-", data=message.encode())
             commit = trial("rev-parse", "HEAD").strip()
@@ -273,23 +291,42 @@ class Operations:
         if checked["reasons"]["amend"] or checked["token"] != body["token"]:
             raise ValueError(STALE)
 
+    def push_stash(self, message):
+        paths = []
+        deleted = []
+        for path, code in self.changes.items():
+            if self.outside(path):
+                if code[0] not in " ?":
+                    raise ValueError("В индексе есть файл вне проекта · " + path)
+                continue
+            if "D" in code and (self.top / path).is_dir() and self.listing(
+                    "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", path):
+                raise ValueError("Вместо файла есть папка с игнорируемыми файлами · " + path)
+            paths.append(path)
+            if code[0] == "D":
+                deleted.append(path)
+        if not paths:
+            raise ValueError("Нет изменений в выбранном проекте.")
+        if not isinstance(message, str) or "\0" in message:
+            raise ValueError("Проверьте сообщение.")
+        spec = ("--pathspec-from-file=-", "--pathspec-file-nul")
+        if deleted:
+            # With --no-renames this includes the old name. Git needs it in the index for cleanup.
+            self.git("reset", "-q", *spec, data="\0".join(deleted).encode())
+        try:
+            self.git("stash", "push", "--include-untracked", *(["-m", message] if message else []),
+                     *spec, data="\0".join(paths).encode())
+        except ValueError as error:
+            raise ValueError("Git мог создать запись stash@{0}. Перед повтором проверьте git stash list и git status. "
+                             + str(error)) from None
+
     def stash(self, body):
         op = body["op"]
         reason = self.blocked()
         if reason or not self.head:
             raise ValueError(reason or "Сначала создайте коммит.")
         if op == "stash":
-            for path, code in self.changes.items():
-                if code[0] not in " ?" and self.outside(path):
-                    raise ValueError("В индексе есть файл вне проекта · " + path)
-            paths = [p for p in self.changes if not self.outside(p)]
-            if not paths:
-                raise ValueError("Нет изменений в выбранном проекте.")
-            message = body.get("message", "")
-            if not isinstance(message, str) or "\0" in message:
-                raise ValueError("Проверьте сообщение.")
-            self.git("stash", "push", "--include-untracked", *(["-m", message] if message else []),
-                     "--pathspec-from-file=-", "--pathspec-file-nul", data="\0".join(paths).encode())
+            self.push_stash(body.get("message", ""))
             return {}
         ref = body.get("ref")
         if not isinstance(ref, str) or not re.fullmatch(r"stash@\{\d+\}", ref):
@@ -306,7 +343,7 @@ class Operations:
         new = self.listing("ls-tree", "-r", "--name-only", "-z", parent, "--").split("\0") if parent else []
         existing = [p for p in new if p and os.path.lexists(self.top / p)]
         if existing:
-            raise ValueError("Файлы уже существуют · " + ", ".join(existing))
+            raise ValueError("Уже есть файлы или папки · " + ", ".join(existing))
         with self.trial() as trial:
             try:
                 trial("stash", "apply", value)
@@ -399,7 +436,7 @@ class Operations:
             raise ValueError("Разрешите конфликты и добавьте файлы в индекс.")
         if not abort:
             # Only Git can finish this sequencer operation in its original worktree.
-            hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "hooks").strip())
+            hooks = self.hooks_path()
             if any((hooks / name).is_file() for name in ("pre-commit", "prepare-commit-msg", "commit-msg")):
                 raise ValueError(f"Хук может изменить файлы. Проверьте индекс и выполните git {COMMANDS[action]} --continue.")
         try:

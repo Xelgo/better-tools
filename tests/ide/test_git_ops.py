@@ -210,13 +210,14 @@ class Operations(Repository):
         git(self.repo, "switch", "-q", "main")
         git(self.repo, "config", "commit.gpgsign", "true")
         git(self.repo, "config", "gpg.program", "missing-gpg-for-test")
+        before = git(self.repo, "worktree", "list", "--porcelain")
         for action, target in (("revert", first), ("pick", other), ("amend", first)):
             with self.assertRaisesRegex(ValueError, "gpg|sign"):
                 self.action(action, target, message="Подпись")
             self.assertEqual(git(self.repo, "status", "--porcelain"), "")
             self.assertEqual(git(self.repo, "rev-parse", "HEAD"), first)
             self.assertEqual(self.file.read_text(encoding="utf8"), "Свой\n")
-            self.assertEqual(git(self.repo, "worktree", "list").count("["), 1)
+            self.assertEqual(git(self.repo, "worktree", "list", "--porcelain"), before)
             self.assertFalse((self.repo / ".git/CHERRY_PICK_HEAD").exists())
 
     def test_empty_pick_reports_cause(self):
@@ -229,6 +230,50 @@ class Operations(Repository):
             self.action("pick", other)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    def test_sparse_trial_and_relative_hook(self):
+        run = git_workspace.run
+        config = self.repo / ".git/config"
+        before = config.read_bytes()
+        self.file.write_text("staged")
+        git(self.repo, "add", ".")
+
+        def inspect(root, args, **kwargs):
+            if "--amend" in args:
+                trial = Path(args[3])
+                self.assertTrue(trial.is_relative_to(self.workspace.runtime))
+                self.assertFalse((trial / "cf/Configuration.xml").exists())
+                self.assertIn("core.longpaths=true", args)
+            return run(root, args, **kwargs)
+
+        with patch.object(git_workspace, "run", inspect):
+            self.action("amend", message="Индекс")
+        self.assertEqual(git(self.repo, "show", "HEAD:cf/note.txt"), "staged")
+        self.assertEqual(config.read_bytes(), before)
+        git(self.repo, "config", "core.hooksPath", ".local-hooks")
+        (self.repo / ".git/info/exclude").write_text(".local-hooks/\n")
+        hook = self.repo / ".local-hooks/pre-commit"
+        hook.parent.mkdir()
+        hook.write_bytes(b"#!/bin/sh\ntest -f cf/Configuration.xml && echo checked >&2\nexit 1\n")
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "checked"):
+            self.action("amend", git(self.repo, "rev-parse", "HEAD"), message="Хук")
+
+    def test_locked_trial_cleanup_after_timeout(self):
+        before = git(self.repo, "worktree", "list", "--porcelain")
+        run = subprocess.run
+
+        def interrupt(args, **kwargs):
+            result = run(args, **kwargs)
+            if "worktree" in args and "add" in args:
+                git(self.repo, "worktree", "lock", args[-2])
+                raise subprocess.TimeoutExpired(args, git_workspace.TIMEOUT)
+            return result
+
+        with patch.object(subprocess, "run", interrupt), self.assertRaisesRegex(ValueError, "время ожидания"):
+            self.action("amend", message="Тайм-аут")
+        self.assertEqual(git(self.repo, "worktree", "list", "--porcelain"), before)
+        self.assertFalse(any((self.workspace.runtime / "tmp").iterdir()))
 
     def test_confirmation_and_worktree(self):
         with self.assertRaises(ValueError):
@@ -397,6 +442,71 @@ class Operations(Repository):
         git(self.repo, "remote", "set-url", "origin", str(self.folder / "missing"))
         with self.assertRaises(ValueError):
             self.action("amend", git(self.repo, "rev-parse", "HEAD"), message="Нет связи")
+
+    def test_stash_staged_deletion_and_rename(self):
+        deleted, old, new = (self.root / name for name in ("gone", "old name", "new name"))
+        for remove, rename in ((True, False), (False, True), (True, True)):
+            with self.subTest(remove=remove, rename=rename):
+                deleted.write_text("delete")
+                old.write_text("rename")
+                self.change("base")
+                if remove:
+                    deleted.rename(self.folder / str(rename))
+                if rename:
+                    old.rename(new)
+                git(self.repo, "add", "-A")
+                staged = git(self.repo, "diff", "--cached", "--name-status", "-M")
+                if remove:
+                    self.assertIn("D\tcf/gone", staged)
+                if rename:
+                    self.assertIn("R100\tcf/old name\tcf/new name", staged)
+                if remove and rename:
+                    self.file.write_text("edited")
+                self.call("stash")
+                self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+                self.assertEqual(git(self.repo, "stash", "list", "--format=%gd"), "stash@{0}")
+                self.call("stashApply", ref="stash@{0}")
+                self.assertEqual(deleted.exists(), not remove)
+                self.assertEqual((new if rename else old).read_text(), "rename")
+                self.assertEqual(old.exists(), not rename)
+                self.assertEqual(self.file.read_text(), "edited" if remove and rename else "base\n")
+                self.call("stashDrop", ref="stash@{0}")
+                if rename:
+                    new.rename(old)
+
+    def test_stash_error_names_saved_entry(self):
+        self.change("base")
+        self.file.write_text("keep")
+        run = git_workspace.run
+
+        def fail_cleanup(root, args, **kwargs):
+            if "stash" in args and "push" in args:
+                git(self.repo, "stash", "store", git(self.repo, "stash", "create"))
+                raise ValueError("cleanup failed")
+            return run(root, args, **kwargs)
+
+        with patch.object(git_workspace, "run", fail_cleanup), self.assertRaisesRegex(ValueError, r"stash@\{0\}.*cleanup"):
+            self.call("stash")
+        self.assertEqual(git(self.repo, "show", "stash@{0}:cf/note.txt"), "keep")
+        self.assertEqual(self.file.read_text(), "keep")
+
+    def test_stash_directory_collisions(self):
+        self.file.write_text("new")
+        self.call("stash")
+        self.file.mkdir()
+        with self.assertRaisesRegex(ValueError, "папки.*cf/note.txt"):
+            self.call("stashApply", ref="stash@{0}")
+        self.file.rename(self.folder / "empty")
+        self.change("tracked")
+        self.file.rename(self.folder / "original")
+        (self.repo / ".git/info/exclude").write_text("*.log\n")
+        write(self.file, "keep.log", "keep")
+        before = git(self.repo, "stash", "list")
+        with self.assertRaisesRegex(ValueError, "игнорируемыми.*cf/note.txt"):
+            self.call("stash")
+        self.assertEqual(git(self.repo, "stash", "list"), before)
+        self.assertEqual(git(self.repo, "diff", "--cached"), "")
+        self.assertTrue((self.file / "keep.log").is_file())
 
     def test_stash_message_and_conflict(self):
         self.change("Было")
