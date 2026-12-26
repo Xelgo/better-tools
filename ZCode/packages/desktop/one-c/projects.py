@@ -1130,9 +1130,10 @@ class Workspace:
                 if owner and (kind == "configuration" or self.require(projects, owner)["kind"] != "configuration"):
                     raise ValueError("Выберите основную конфигурацию для привязки")
                 if item:
-                    if kind != item["kind"] or b["path"] != item["path"]:
-                        raise ValueError("Нельзя менять папку или вид подключённого проекта")
                     root = Path(item["path"])
+                    path = Path(b["path"])
+                    if kind != item["kind"] or not path.is_absolute() or (path != root and path.resolve() != root):
+                        raise ValueError("Нельзя менять папку или вид подключённого проекта")
                     if item["owner"] != owner:
                         for app in apps:
                             app["updates"] = [x for x in app["updates"] if x != item["id"]]

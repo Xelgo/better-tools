@@ -21,6 +21,7 @@ async function saveTab(t, quiet = false) {
   }
   const body = { path: t.path, revision: t.revision };
   if (t.pictureDraft) body.picture = t.pictureDraft;
+  if (t.doc?.pictureStamps) body.pictureStamps = t.doc.pictureStamps;
   if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
   if (t.model) body.text = t.model.getValue();
   else Object.assign(body, { changes: t.changes, orders: t.orders, structure: t.structure, removeFormItems: t.removed?.length ? t.removed : undefined });
@@ -44,7 +45,10 @@ async function saveTab(t, quiet = false) {
     const data = await r.json();
     if (!r.ok) throw Error(data.error);
     usageSearch.changed(t.path);
-    if (t.mode === "object") subsystemEditor.saved(t);
+    if (t.mode === "object") {
+      t.n.stamp = data.stamp;
+      subsystemEditor.saved(t);
+    }
     if (t.model) {
       t.revision = data.revision;
       // An automatic save does not lock the editor: the text may have changed since it was sent.

@@ -270,23 +270,29 @@ window.pictureEditor = (() => {
     const box = document.createElement("div");
     box.className = "formatProperty pictureRef";
     field.readOnly = true;
-    field.placeholder = "Не задана";
-    if (!field.disabled) field.onpointerenter = () => { field.title = field.value; };
+    box.classList.toggle("mixed", !!p.mixed);
+    if (!p.mixed) field.placeholder = "Не задана";
+    if (!field.disabled) field.onpointerenter = () => { field.title = field.value || field.placeholder; };
     box.append(field);
     function action(title, glyph, run) {
       const button = document.createElement("button");
       button.innerHTML = icon(glyph);
       button.disabled = field.disabled;
-      button.title = field.title || title;
+      button.title = field.disabled && field.title || title;
       button.setAttribute("aria-label", title);
       button.onclick = run;
       box.append(button);
     }
-    function set(value) {
-      if (active !== t || t.saving || field.disabled || !field.isConnected || t.props.get(p.id) !== p ||
-          valueOfProp(t, p) === value) return;
+    function set(value, path, src) {
+      if (active !== t || t.saving || field.disabled || !field.isConnected ||
+          (!p.ids && t.props.get(p.id) !== p) ||
+          (p.ids || [p.id]).every(id => valueOfProp(t, t.props.get(id)) === value)) return;
+      if (path && t.mode === "form")
+        t.doc.layout.pictures[value] = src || "/api/thumbnail?path=" + encodeURIComponent(path);
       field.value = value;
       field.dispatchEvent(new Event("input"));
+      box.classList.remove("mixed");
+      field.placeholder = "Не задана";
     }
     field.onclick = () => chooseReference(t, field.value, set);
     action("Выбрать картинку", "ellipsis", field.onclick);
@@ -326,7 +332,7 @@ window.pictureEditor = (() => {
         option.innerHTML = (path ? nodeIcon("CommonPicture") : "") + esc(label);
         option.onclick = () => {
           dialog.close();
-          set(ref);
+          set(ref, path, option.querySelector("img")?.src);
         };
         section.append(option);
         options.push(option);

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
+from clean_dump import launch
 from rights import Rights, empty
 from metadata import Dump, object_path
 
@@ -73,7 +74,7 @@ def test(page, url, root, path):
         return page.locator(f'#roleRows tr[data-key="{key}"] [data-right="{r}"]')
 
     def save():
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         expect(page.locator("#status")).to_contain_text("Сохранено")
 
     initial = path.read_bytes()
@@ -162,7 +163,7 @@ def test(page, url, root, path):
     expect(page.locator("#metadataDialog")).not_to_be_visible()
     expect(page.locator("#crumbs")).to_contain_text("ПримерНовойРоли")
     expect(page.locator("#roleRows")).to_be_visible()
-    assert not (root / "Roles/ПримерНовойРоли/Ext/Rights.xml").exists()
+    assert (root / "Roles/ПримерНовойРоли/Ext/Rights.xml").read_bytes() == empty("2.20")
     role("НоваяРоль")
     new = root / "Roles/НоваяРоль/Ext/Rights.xml"
     expect(page.locator("#roleRows tr[data-key]")).to_have_count(0)
@@ -211,7 +212,7 @@ with tempfile.TemporaryDirectory() as name, sync_playwright() as pw:
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=name, ONEC_NO_LSP="1"),
     )
     try:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         test(
             browser.new_page(viewport={"width": 1536, "height": 910}),
             proc.stdout.readline().strip(),

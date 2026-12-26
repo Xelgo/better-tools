@@ -133,10 +133,11 @@ def inspect(page, url, data):
 
 
 if __name__ == "__main__":
+    from clean_dump import launch
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         root = Path(tmp) / "src"
         data = basis_project(root)
         with reader(root) as url:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             inspect(browser.new_page(viewport={"width":1760,"height":1100}), url, data)
             browser.close()

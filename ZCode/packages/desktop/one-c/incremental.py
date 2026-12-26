@@ -630,6 +630,16 @@ class VersionIndex:
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
+        # При замене локальной картинки 1С получает разметку и оставшиеся файлы формы.
+        for item in removed.copy():
+            prefix, sep, _ = item.partition("/Ext/Form/Items/")
+            if not sep or prefix not in self.forms or prefix + "/Ext/Form.xml" not in changed:
+                continue
+            try:
+                safe_file(root, item)
+            except ValueError:
+                continue
+            removed.remove(item)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:
@@ -640,6 +650,12 @@ class VersionIndex:
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
+        # 1С читает и другие свойства, например HeaderPicture поля.
+        if forms:
+            for item in current:
+                prefix, sep, _ = item.partition("/Ext/Form/Items/")
+                if sep and prefix + "/Ext/Form.xml" in forms:
+                    plan.dependencies.add(item)
         selected = added | changed | forms
         if RULES in changed:
             # 1С 按旧锁检查单独的对象。把根和规则放在同一份清单中，供应商 CF 只作为依赖。

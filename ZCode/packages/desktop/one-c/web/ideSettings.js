@@ -137,6 +137,12 @@ window.ideSettings = (() => {
     altUsed = false;
   }
 
+  function commandAlias(id, key) {
+    // keyName and saved bindings put Meta after Shift.
+    return ["save", "locate", "toggleProblems", "searchModules", "replaceModules"].includes(id) && bindings[id] === defaults[id] &&
+      key === defaults[id].replace(/^Ctrl\+(Shift\+)?/, "$1Meta+");
+  }
+
   function dispatch(e) {
     if (e.key === "Alt" && !e.repeat) altUsed = false;
     if (e.isComposing || e.defaultPrevented) return;
@@ -147,8 +153,7 @@ window.ideSettings = (() => {
     const key = keyName(e, navigator);
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
-      commands.find(([id]) => ["save", "locate", "toggleProblems", "searchModules", "replaceModules"].includes(id) &&
-        bindings[id] === defaults[id] && key.replace("Shift+Meta+", "Meta+Shift+") === defaults[id].replace("Ctrl+", "Meta+")) ||
+      commands.find(([id]) => commandAlias(id, key)) ||
       // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     const module = active?.mode === "bsl" && editor?.hasTextFocus();
@@ -743,7 +748,10 @@ window.ideSettings = (() => {
 
   return {
     init, open, dispatch, run, released, key: id => bindings[id], hint: id => displayKey(bindings[id]),
-    matches: (event, id) => !!bindings[id] && bindings[id] === keyName(event, inTree(id)),
+    matches(event, id) {
+      const key = keyName(event, inTree(id));
+      return !!key && (bindings[id] === key || commandAlias(id, key));
+    },
     saveHint: () => displayKey(bindings.save) || "Сохранить",
     profile, profilePicker, profileSummary,
     launched(index) {

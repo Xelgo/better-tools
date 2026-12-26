@@ -9,6 +9,7 @@ import tempfile
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 
 @contextmanager
@@ -236,7 +237,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             "<MetaDataObject><Configuration><Properties><Name>Example</Name></Properties>"
             "<ChildObjects/></Configuration></MetaDataObject>", "utf8",
         )
-    browser = pw.chromium.launch(channel="msedge")
+    browser = launch(pw)
     with session(browser, a, profile) as p:
         original = box(p, "#navigator")["width"]
         drag(p, "#navigator b", 1470, 410, cancel=True)

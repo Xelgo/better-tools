@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 from metadata import xml
 
 
@@ -20,7 +21,7 @@ def exercise(folder):
           "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose><NamePrefix>ТСТ_</NamePrefix>"))
     original = (main / body).read_bytes()
     with reader(main) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         p = browser.new_page(viewport={"width": 1560, "height": 940})
         errors = []
         p.on("pageerror", lambda error: errors.append(str(error)))
@@ -108,9 +109,9 @@ def exercise(folder):
             return node[1]
 
         first = add("UsualGroup", use="double")
-        p.keyboard.press("Control+z")
+        p.keyboard.press("ControlOrMeta+z")
         expect(p.locator("#outline .part").get_by_text(first, exact=True)).to_have_count(0)
-        p.keyboard.press("Control+y")
+        p.keyboard.press("ControlOrMeta+y")
         expect(p.locator("#outline .part").get_by_text(first, exact=True)).to_be_visible()
         created = {"UsualGroup": first}
         for key in ROOT_TYPES[1:]:
@@ -147,7 +148,7 @@ def exercise(folder):
         expect(dialog).to_be_hidden()
         panel_button = p.evaluate("active.byId.get(active.ref).name")
         assert (ext / body).read_bytes() == before
-        p.keyboard.press("Control+s")
+        p.keyboard.press("ControlOrMeta+s")
         p.wait_for_function("!active.dirty && !active.saving")
         result = xml(ext / body)
         assert result.find("BaseForm") is not None and (main / body).read_bytes() == original
