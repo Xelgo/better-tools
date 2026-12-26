@@ -98,7 +98,7 @@ class Toolbar(Browser):
         with self.session() as page:
             open_module(page, COMMON)
             page.click("#ideSettings")
-            for command, key in (("save", "F8"), ("update", "Backspace"), ("launch", "Control+F9")):
+            for command, key in (("searchNext", "Backspace"), ("save", "F8"), ("update", "Backspace"), ("launch", "Control+F9")):
                 page.click(f'[data-binding="{command}"]')
                 page.keyboard.press(key)
             page.click("#wsApply")

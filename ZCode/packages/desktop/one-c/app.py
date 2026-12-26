@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -745,6 +746,68 @@ class Handler(BaseHTTPRequestHandler):
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError('Нет такого запроса')
 
+    def search_panel(self, body, query, limit):
+        workspace = self.server.workspace
+        projects = body["projects"]
+        opened = body.get("opened")
+        folder = body.get("folder", "")
+        if (not isinstance(projects, list) or not all(isinstance(p, str) for p in projects)
+                or not isinstance(folder, str) or len(query) > 512
+                or opened is not None and (not isinstance(opened, list) or not all(isinstance(p, str) for p in opened))):
+            raise ValueError("Проверьте область поиска и длину строки (до 512 знаков)")
+        if opened is not None:
+            opened = set(opened)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+        pending = []
+        scanned = missed = unavailable_count = count = 0
+        last = time.monotonic()
+
+        def publish(hit=None, *, checked=False, skipped=False, unavailable=False, **end):
+            nonlocal scanned, missed, unavailable_count, last, count
+            scanned += checked
+            missed += skipped
+            unavailable_count += unavailable
+            if hit:
+                pending.append(hit)
+                count += 1
+            now = time.monotonic()
+            if not end and not (hit and count == 1) and len(pending) < 40 and now - last < 0.1:
+                return
+            if self.gone():
+                raise ConnectionAbortedError
+            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count, **end)
+            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
+            pending.clear()
+            last = now
+
+        try:
+            truncated = False
+            for address in dict.fromkeys(projects):
+                before = missed
+                try:
+                    dump, _, scope = workspace.resolve(address)
+                    result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
+                                         panel=publish, scope=scope, folder=folder, opened=opened,
+                                         whole_word=body.get("wholeWord"))
+                except ConnectionError:
+                    raise
+                except (OSError, ValueError, ET.ParseError):
+                    publish(failed=address)
+                    continue
+                if missed > before:
+                    publish(failed=address)
+                truncated = result["truncated"]
+                if truncated:
+                    break
+            publish(done=True, truncated=truncated)
+        except ConnectionError:
+            pass  # The page stopped the search or started a new one.
+
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
@@ -859,11 +922,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(qualify(payload, scope))
                 return
             if self.path=='/api/search':
-                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 query = body.get("query")
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
                     raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
+                if "projects" in body:
+                    self.search_panel(body, query, limit)
+                    return
+                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
             if self.path == '/api/usages':
@@ -897,6 +963,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
                 self.reply(workspace.change(body))
                 return
+            if self.path == '/api/workspace':
+                payload = workspace.change(body, writer=self.server.writer)
+                if not payload.get("missingBase") and not body.get("createBase"):
+                    workspace.events.completed(self.path, body, payload)
+                self.reply(payload)
+                return
             with self.server.writer:
                 if self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
@@ -908,8 +980,6 @@ class Handler(BaseHTTPRequestHandler):
                         stamp = metadata_stamp(dump, rel)
                         payload[address] = stamp if self.path == '/api/metadata-stamps' else dict(
                             subscriptions.execution(dump, rel), stamp=stamp)
-                elif self.path == '/api/workspace':
-                    payload=workspace.change(body)
                 elif self.path == '/api/session':
                     payload=write_session(workspace, body)
                 elif self.path == '/api/pins':

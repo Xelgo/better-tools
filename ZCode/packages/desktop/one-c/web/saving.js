@@ -52,6 +52,7 @@ async function saveTab(t, quiet = false) {
       t.revision = data.revision;
       // An automatic save does not lock the editor: the text may have changed since it was sent.
       t.saved = version;
+      moduleSearch.changed(t.path);
       debugTools.saved(t, body.text, version);
     } else {
       const moved = Object.keys(t.orders).length > 0;

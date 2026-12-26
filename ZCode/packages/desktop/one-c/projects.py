@@ -4,7 +4,7 @@ import os
 import re
 import threading
 import templates
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -32,7 +32,7 @@ from source_git import export_commit, history
 from sources import configuration_descriptor, configuration_source, directory, discover, external_source, identify, selected_source
 from platform1c import Platform, command_connection, connections, connection
 from creation import validate_name
-from project_setup import export_paths, export_xml
+from project_setup import create_file_base, export_paths, export_xml, file_base_exists
 from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
 from project_removal import delete_sources, removal_targets
 from reader_processes import BatchControl, OperationStopped
@@ -816,9 +816,12 @@ class Workspace:
             # Дальше с базой можно работать не тем способом, которым её импортировали.
             chosen = {key: work[key] for key in ("useStandalone", "keepConnection") if key in work}
             application = self.requested_base(dict(body["base"], **chosen))
-        folder = self.platform.platform_folder(base)
+        folder = self.platform.version_folder(base["version"]) if bind else self.platform.platform_folder(base)
+        create = body.get("createBase") is True
 
         def import_database(activity):
+            if create:
+                create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
             items, generations = export_projects(folder, base, parent, paths, activity)
             for name, item in zip(paths, items, strict=True):
@@ -835,9 +838,9 @@ class Workspace:
             return self.publish_import(state, activity, projects[index:], base, generations)
 
         count = len(paths)
-        total = 2 * count + 1
+        total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
-        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database)
+        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database, import_new=create)
         return self.progress(self.platform)
 
     def publish_import(self, state, activity, imported, base, generations):
@@ -995,10 +998,26 @@ class Workspace:
                     self.extension_query = None
 
     @workspace_method
-    def change(self, b):
-        if b.get("op") in ("listExtensions", "cancelExtensionList"):
+    def change(self, b, *, writer=None):
+        op = b.get("op")
+        if op in ("listExtensions", "cancelExtensionList"):
             return self.extension_list(b)
-        with self.guard:
+        binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
+        if b.get("createBase") is True:
+            if not binding or b["base"]["kind"] != "file":
+                raise ValueError("Создать можно только файловую базу при привязке")
+            # Both the import and the saved application connect without a user.
+            login = {"user", "password", "passwordFrom", "protectedPassword", "windowsAuth"}
+            b = dict(b, base={k: v for k, v in b["base"].items() if k not in login})
+        elif binding and b["base"]["kind"] == "file":
+            folder = Path(connection(b["base"])["folder"])
+            previous = None
+            if op == "bind" and b.get("id"):
+                with self.guard:
+                    previous = self.require(self.state["apps"], b["id"])["base"].get("folder")
+            if not (previous and Path(previous) == folder) and not file_base_exists(folder):
+                return dict(missingBase=True)
+        with writer or nullcontext(), self.guard:
             if b.get("op") == "databaseUpdate":
                 return database_update(self, b)
             if b.get("revision") != self.state["revision"]:
@@ -1161,6 +1180,21 @@ class Workspace:
                     apps.append(app)
                 app["base"] = base
                 defaults.setdefault(key, app["id"])
+                if b.get("createBase") is True:
+                    self.check_debugged_base(s)
+                    folder = self.platform.version_folder(base["version"])
+
+                    def create(activity):
+                        create_file_base(folder, base, activity)
+                        with self.guard:
+                            if self.platform.closed or s["revision"] != self.state["revision"]:
+                                raise ValueError("Рабочая область изменилась. Привяжите созданную базу заново.")
+                            activity.control.commit()
+                            self.save(s)
+                            return s["revision"]
+
+                    self.platform.start_transfer(f"Создание базы · {base['name']}", 1, create, create_base=True)
+                    return self.progress(self.platform)
             elif op in ("default", "unbind", "updates"):
                 app = self.require(apps, b["id"])
                 key = app["owner"]
