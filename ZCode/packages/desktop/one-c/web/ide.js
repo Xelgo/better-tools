@@ -492,7 +492,8 @@ function mark(t) {
   const dirty =
     t.model && t.mode !== "xml"
       ? t.model.getAlternativeVersionId() !== t.saved
-      : !!(t.pendingQuery || t.pictureDraft || t.scheduleDraft || t.structure || t.removed?.length || Object.keys(t.changes).length + Object.keys(t.orders).length);
+      : !!(t.pendingQuery || t.pictureDraft || t.scheduleDraft || t.subsystemMemberships || t.structure ||
+          t.removed?.length || Object.keys(t.changes).length + Object.keys(t.orders).length);
   if (dirty !== t.dirty) {
     t.dirty = dirty;
     window.objectCheck?.draftChanged(t.path);
