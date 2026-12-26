@@ -44,7 +44,14 @@ def field_chain(obj, wanted, parent="0.0", *, members_only=True):
 
 
 def object_name(obj):
-    return creation.validate_name(obj.findtext("Properties/Name"))
+    return existing_name(obj.findtext("Properties/Name"))
+
+
+def object_parts(rel, error):
+    parts = rel.removesuffix(".xml").split("/")
+    if not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2:
+        raise ValueError(error)
+    return [existing_name(part) for part in parts]
 
 
 def adoption_id(obj):
@@ -71,7 +78,7 @@ def reference(text):
     if sep and "." not in name:
         kind = ALL_GROUPS.get(kind, kind)
         if kind in KINDS:
-            return kind, creation.validate_name(name)
+            return kind, existing_name(name)
 
 
 def references(obj):
@@ -502,10 +509,7 @@ def borrow(source, extension, rel, body):
         prefix = plan.module(rel, mode)
         changed = plan.publish()
         return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects)
-    parts = rel.removesuffix(".xml").split("/")
-    if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
-            or not all(creation.NAME.fullmatch(p) for p in parts)):
-        raise ValueError("Ожидается путь к объекту основной конфигурации")
+    parts = object_parts(rel, "Ожидается путь к объекту основной конфигурации")
     plan = BorrowPlan(source, extension)
     doc = plan.descriptor(rel)
     if "sourceRevision" in body and body["sourceRevision"] != sha256(doc.raw).hexdigest():
@@ -578,10 +582,7 @@ def refresh_form(source, extension, body, request):
 def original_location(extension, rel, request):
     """Follow adopted metadata by UUID through each owner, resolving fresh XML refs."""
     source = extension.base_dump
-    parts = rel.removesuffix(".xml").split("/")
-    if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
-            or not all(creation.NAME.fullmatch(p) for p in parts)):
-        raise ValueError("Выберите заимствованный объект расширения")
+    parts = object_parts(rel, "Выберите заимствованный объект расширения")
     ext = xml(extension.path(CONFIG))[0]
     origin = xml(source.path(CONFIG))[0]
     if (ext.find("Properties/ConfigurationExtensionPurpose") is None
@@ -589,7 +590,7 @@ def original_location(extension, rel, request):
         raise ValueError("Неверная привязка расширения к основной конфигурации")
     for index in range(0, len(parts), 2):
         path = "/".join(parts[:index + 2]) + ".xml"
-        name = creation.validate_name(parts[index + 1])
+        name = parts[index + 1]
         for dump, owner in ((extension, ext), (source, origin)):
             if not any(item.text == name and object_path(item.tag, name) == "/".join(parts[index:index+2]) + ".xml"
                        for item in owner.findall("ChildObjects/*")):
