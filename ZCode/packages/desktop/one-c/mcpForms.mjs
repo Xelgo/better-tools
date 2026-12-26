@@ -34,6 +34,21 @@ function layout(doc, project) {
   return doc.layout;
 }
 
+function commandTooltip(doc, command) {
+  const commands = doc.nodes.filter(
+    (n) => n.kind === "Command" && n.parent === "0" && n.name === command,
+  );
+  if (commands.length !== 1) throw Error("Укажите имя команды, сохранённой в этой форме");
+  const props = commands[0].props.filter((p) => p.key === "ToolTip");
+  const russian = props.filter((p) => p.language === undefined);
+  if (russian.length !== 1 || russian[0].kind !== "multiline")
+    throw Error("Подсказка команды недоступна для редактирования");
+  return {
+    russian: russian[0],
+    translations: Object.fromEntries(props.filter((p) => p.language).map((p) => [p.language, p.value])),
+  };
+}
+
 export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType }) {
   async function formFile(project, formPath, schema) {
     const { path, kind } = await resolve(schema ?? await project.api("metadata"), formPath, project);
@@ -108,6 +123,32 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     const doc = await api("save", file, { revision, bindCommand });
     return { formPath, revision: doc.revision, ...bindings(doc, project) };
   }
+  tool(
+    "form_command_tooltip",
+    "Прочитать или изменить подсказку команды управляемой формы. Возьмите command и revision из get_form_layout_snapshot. Для связанной кнопки используйте имя после Form.Command. в buttons[].command. Без toolTip инструмент читает, строка меняет русский перевод, пустая строка убирает его. Другие переводы сохраняются.",
+    {
+      formPath: fqn,
+      command: z.string().min(1).max(80),
+      revision: z.string(),
+      toolTip: z.string().max(65535).optional(),
+    },
+    async ({ formPath, command, revision, toolTip }, project) => {
+      const { api } = project;
+      const file = await formFile(project, formPath);
+      const doc = await api("document", file);
+      if (doc.revision !== revision) throw Error("Версия формы изменилась");
+      let { russian, translations } = commandTooltip(doc, command);
+      if (toolTip !== undefined) {
+        const saved = await api("save", file, {
+          revision, changes: { [russian.id]: toolTip }, pictureStamps: doc.pictureStamps,
+        });
+        revision = saved.revision;
+        ({ russian, translations } = commandTooltip(saved, command));
+      }
+      return { formPath, command, revision, toolTip: russian.value, translations };
+    },
+    changedProject,
+  );
   tool(
     "form_element_properties",
     "Общие свойства элементов. Передайте refs и revision из снимка формы. Без changes только читает, с changes применяет пары name/value ко всему выделению.",

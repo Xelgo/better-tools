@@ -2203,6 +2203,22 @@ permissions and compatible handler → write module if needed → publish bound 
 Preserve unrelated XML and BSL, recover the module if publication fails and keep dirty drafts.
 Test creation, rebind, stale writes, module navigation, import, apply and export on a disposable base.
 
+### Подсказка команды управляемой формы
+
+Палитра команды и `form_command_tooltip` читают `Commands/Command/ToolTip` из сохранённой формы.
+Выбирать команду по имени из `get_form_layout_snapshot`. Для связанной кнопки взять имя из
+`buttons[].command` после `Form.Command.`. Кнопки, связанные с одной командой, используют общую подсказку.
+У кнопки есть собственное свойство `ToolTipRepresentation` и узел `ExtendedTooltip`. Обычный `ToolTip`
+файла формы принадлежит команде. Поля ввода продолжают использовать собственный `ToolTip`.
+
+Вызов принимает ревизию формы. Без `toolTip` он возвращает сохранённый русский текст и остальные
+переводы. Строка меняет русский перевод, пустая строка убирает его. При отсутствии переводов
+`ToolTip` отсутствует. Сохранять через общую проверку прав, ревизии и схему правки палитры.
+Сохранять остальные языки, заголовок, картинку, привязку и файл модуля.
+
+Проверить через MCP и загрузку с обратной выгрузкой в одноразовой ИБ. Отдельно проверить
+отображение подсказки в запущенном клиенте 1С.
+
 ### Form events, commands and direct manipulation
 
 Support commands before placement, dragging a command to the form to create its button,

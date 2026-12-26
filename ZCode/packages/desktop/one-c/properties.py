@@ -797,6 +797,20 @@ def _project(raw, changes=()):
                     continue
             items = field.findall("item")
             if items and items[0].find("lang") is not None:
+                command_tooltip = mapping and mapping.localized and el.tag == "Command" and key == "ToolTip" and form
+                if command_tooltip:
+                    languages = [item.findtext("lang", "") for item in items]
+                    # В подсказке команды можно менять каждый простой перевод отдельно.
+                    if (len(el.findall(key)) != 1 or field.attrib or len(field) != len(items) or
+                            "" in languages or len(set(languages)) != len(items) or any(
+                                item.attrib or [part.tag for part in item] != ["lang", "content"] or
+                                any(part.attrib or len(part) for part in item) for item in items)):
+                        add(field, key, "", "readonly")
+                        continue
+                    if "ru" not in languages:
+                        add(field, key, "", "multiline", suffix="@ru", insert_locale="item", mapping=mapping)
+                        if fields[-1]["id"] in changes:
+                            sparse[fields[-1]["id"]] = ("item", mapping, {"item": mapping}, field, None)
                 for item in sorted(items, key=lambda x: x.findtext("lang") != "ru"):
                     content = item.find("content")
                     if content is None or len(content):
@@ -811,8 +825,9 @@ def _project(raw, changes=()):
                               not item.attrib and not content.attrib and not item.find("lang").attrib
                               and (not field.attrib or field.attrib == {"formatted": "false"}))
                     localized = mapping.localized if mapping else key in _LOCALIZED
+                    reset = ids[field] if simple else ids[item] if command_tooltip else None
                     add(content, key, content.text or "", "multiline" if localized else "readonly", label,
-                        mapping=mapping if simple else None, reset=ids[field] if simple else None)
+                        mapping=mapping if reset else None, reset=reset)
                     if lang != "ru":
                         fields[-1]["language"] = lang
                 continue
@@ -1231,11 +1246,14 @@ def _apply_values(raw, editable, changes, sparse):
         if insert_locale:
             ns = "" if f'xmlns:v8="{_CORE}"'.encode() in raw else f' xmlns:v8="{_CORE}"'
             parts = _children_xml(raw, path + ".0", ["<v8:lang>ru</v8:lang>", f"<v8:content>{text}</v8:content>"])
-            text = _children_xml(raw, path, [f"<v8:item{ns}>{parts}</v8:item>"])
+            item = f"<v8:item{ns}>{parts}</v8:item>"
+            text = item if insert_locale == "item" else _children_xml(raw, path, [item])
         if key in sparse and reset is None:
             _, _, values = added.setdefault(path, (schema, element, {}))
             if tag == "XDTOPackages":
                 values[tag] = web_service.encode_packages(raw, None, "", value, _spans)
+            elif insert_locale == "item":
+                values[tag] = text.encode("utf-8")
             else:
                 values[tag] = spec.render(tag, text).encode("utf-8")
         else:
