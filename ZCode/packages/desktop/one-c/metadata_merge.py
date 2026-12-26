@@ -719,7 +719,7 @@ class Comparison:
                                   or is_xml and kind != "edit" and has_lock(ET.fromstring(left or right), rules)):
                 reason = support_reason(rules, left or right) if descriptor else ""
                 if not reason:
-                    reason = tr("Объект закрыт правилами поддержки или его описание не найдено.")
+                    reason = rel + " · " + tr("Объект закрыт правилами поддержки или его описание не найдено.")
             modes = support.file(rel, left, right) if support and (is_xml or is_bsl or resource) else None
             exact = bool(modes and (modes.exact or resource) and not invalid_owner)
             if is_xml and kind == "edit" and not exact:
