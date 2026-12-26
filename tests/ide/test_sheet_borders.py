@@ -79,9 +79,28 @@ def templates():
 
 
 SAMPLES = dict(templates())
+PARAMETER = SAMPLES["Новый"].replace(b"</document>", b"<format><fillType>Parameter</fillType></format></document>")
+PARAMETER_ROW = PARAMETER.replace(b"<empty>true</empty>", b"<formatIndex>1</formatIndex>")
 
 
 class SheetXML(unittest.TestCase):
+    def test_inherited_parameter(self):
+        for source in (
+            PARAMETER.replace(b"<height>", b"<defaultFormatIndex>1</defaultFormatIndex><height>"),
+            PARAMETER.replace(b"</columns>", b"<columnsItem><index>2</index><column><formatIndex>1</formatIndex>"
+                              b"</column></columnsItem></columns>"),
+            PARAMETER_ROW,
+        ):
+            self.assertEqual(patch(source, {"0:2": dict(value="")}), source)
+            with self.assertRaisesRegex(ValueError, "имя параметра"):
+                patch(source, {"0:2": dict(value="Два слова")})
+            saved = patch(source, {"0:2": dict(value="Сумма")})
+            self.assertIn("<parameter>Сумма</parameter>".encode(), saved)
+            cell = project(saved)["rows"][0]["cells"][2]
+            self.assertEqual((cell["type"], cell["value"], cell["f"]), ("Parameter", "Сумма", 0))
+            saved = patch(source, {"0:2": dict(type="Text", value="Два слова")})
+            self.assertEqual(project(saved)["rows"][0]["cells"][2]["value"], "Два слова")
+
     def test_cell_line_breaks(self):
         raw = patch(SAMPLES["Новый"], {"0:0": dict(value="А\r\nБ\rВ\n")})
         self.assertIn("А\r\nБ\r\nВ\r\n".encode(), raw)
@@ -260,6 +279,18 @@ class SheetCommands(Browser):
         write(self.root, TEMPLATE + ".xml", descriptor("CommonTemplate", "Печать", properties=
               "<TemplateType>SpreadsheetDocument</TemplateType>"))
         write(self.root, PATH, SHEET.decode("utf-8-sig"))
+
+    def test_parameter_in_spare_column(self):
+        (self.root / PATH).write_bytes(PARAMETER_ROW)
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="0:10"')
+            expect(page.locator("#sheetType")).to_have_value("Parameter")
+            page.fill("#sheetValue", "Итого")
+            save(page)
+            expect(page.locator('[data-cell="0:10"]')).to_have_text("<Итого>")
+            cell = project((self.root / PATH).read_bytes())["rows"][0]["cells"][10]
+            self.assertEqual(cell["value"], "Итого")
 
     def test_paste_line_breaks(self):
         (self.root / PATH).write_bytes(SAMPLES["Новый"])

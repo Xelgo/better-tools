@@ -767,6 +767,8 @@ On a disposable copy exercise editing and reopening BSL, nested object propertie
 
 При выборе области колонок перейти в первую строку её сетки. Пустой идентификатор обозначает основную сетку. Проверить ввод и сохранение, если первая строка листа относится к другой сетке, а следующая отсутствует в XML.
 
+Для новой ячейки определять тип заполнения по форматам листа, колонки и строки в том же порядке, что при чтении. Явный выбор в ячейке имеет приоритет. Проверить сохранение и повторное чтение имени параметра, в том числе за краем листа. Если введённое имя стёрли, не создавать пустую ячейку.
+
 The sheet tab keeps one undoable draft per border or name command. Header clicks select whole rows or grid columns, Shift extends the selection. Apply all, perimeter, internal, individual outer edges or no borders to the selected cells, treating a merge as one cell. Exclude unused spare space on the unselected axis. Preserve other edges, colors and shared formats. Check the six line presets, inherited borders, partial merges and untouched neighbours after save and reopen.
 
 Keep the selection between border commands. Ignore column settings beyond the declared width when outlining rows. Reject the entire command with a reason if it touches a whole-column merge (r=-1) on that grid. Clearing borders masks only inherited lines. Applying and clearing borders on blank cells in one draft leaves the XML intact. Expand indexTo groups for display and split them around edited rows on save. Show the reason in the lock tooltip for unsupported XML.

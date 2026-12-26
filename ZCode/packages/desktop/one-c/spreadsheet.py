@@ -395,6 +395,11 @@ class SheetWriter:
         prev=info.get('cells',{}).get(c,{})
         if prev.get('special'):
             raise ValueError('Ячейка со значением или картинкой доступна только для чтения')
+        if not prev and updates.get('value')=='' and 'type' not in updates:
+            updates=updates.copy()
+            del updates['value']
+            if not updates:
+                return False
         gid=info.get('grid','')
         grid=self.sheet['grids'][gid]
         inherited=[self.sheet['default'],grid['cols'].get(c,0),info.get('f',0)]
@@ -426,12 +431,16 @@ class SheetWriter:
         if first(cell,'f') is None:
             put(cell,'f',0,('tl','parameter','detailParameter'))
         font=0
+        # 新单元格没有旧类型，按读取时的顺序继承填充类型。
+        kind='Text'
         for ix in [*inherited,prev.get('f',0)]:
-            font=int(self.sheet['formats'][ix].get('font',font))
+            fmt=self.sheet['formats'][ix]
+            font=int(fmt.get('font',font))
+            kind=fmt.get('fillType',kind)
         self.style(cell,'f',updates,prev.get('f',0),font)
         if 'value' in updates or 'type' in updates:
             text=verify_text(updates.get('value',prev.get('value','')))
-            if updates.get('type',prev.get('type'))=='Parameter':
+            if updates.get('type',prev.get('type',kind))=='Parameter':
                 if not re.fullmatch(r'[^\W\d]\w*',text):
                     raise ValueError('Укажите имя параметра без пробелов и угловых скобок')
                 remove(cell,'tl')
