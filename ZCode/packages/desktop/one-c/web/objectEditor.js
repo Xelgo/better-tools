@@ -585,8 +585,9 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     const movements = page === "Движения";
     if (movements) objectFields(t, host, "Проведение", "Posting RealTimePosting RegisterRecordsDeletion RegisterRecordsWritingOnPost SequenceFilling PostInPrivilegedMode UnpostInPrivilegedMode");
     const group = objectGroup(host, movements ? "Регистры" : "Вводится на основании");
-    if (movements && prop("RegisterRecords")) metadataTools.movements(t,group,prop("RegisterRecords"));
-    objectReferences(group, prop(movements ? "RegisterRecords" : "BasedOn")?.items || []);
+    const links = prop(movements ? "RegisterRecords" : "BasedOn");
+    if (doc && t.support && links?.items) metadataTools.documentLinks(t, group, links);
+    objectReferences(group, links?.items || []);
   } else if (page === "Формы") {
     objectForms(t, host, related("Form"), members.includes("Form"));
   } else if (page === "Макеты") {
