@@ -12,22 +12,37 @@ window.formList = (() => {
         owner: t.path, listField: true, synonym: f.title, dataType: f.dataType || "Произвольный" }));
   }
   function warning(t, name) {
-    const known = new Set();
+    const info = t.doc.formPaths?.[name];
+    if (!info || info.unchecked) return { text: "Поля списка не удалось проверить. Проверьте запрос и пути к данным." };
+    const prefix = name.toLowerCase() + ".";
+    const known = new Set((info.implicitFields || []).map(f => prefix + f));
     for (const [path, f] of Object.entries(t.doc.formPaths || {}))
       if (f.table === name) for (const p of [path, f.alias || path]) known.add(p.toLowerCase());
-    const prefix = name.toLowerCase() + ".";
     const tables = new Set(t.doc.nodes.filter(n => n.kind === "Table" && formProp(t, n, "DataPath") === name)
       .map(n => n.name.toLowerCase()));
     const missing = new Set();
-    for (const n of t.doc.nodes) {
-      if (t.removed.includes(n.id)) continue;
-      const path = formProp(t, n, "DataPath"), key = path.toLowerCase(), parts = key.split(".");
+    function check(path, label) {
+      const key = path.trim().toLowerCase(), parts = key.split(".");
       const current = ["items", "элементы"].includes(parts[0]) && tables.has(parts[1]) &&
         ["currentdata", "текущиеданные"].includes(parts[2]);
       const field = current ? parts[3] : key.startsWith(prefix) && parts[1];
-      if (field && !known.has(prefix + field)) missing.add(path);
+      if (field && !known.has(prefix + field)) missing.add(label + path);
     }
-    return missing.size ? "В списке нет полей — " + [...missing].join(", ") : "";
+    for (const n of t.doc.nodes) {
+      if (t.removed.includes(n.id)) continue;
+      check(formProp(t, n, "DataPath"), "");
+      if (n.kind === "Table") check(formProp(t, n, "RowPictureDataPath"), "Данные картинки строки — ");
+    }
+    for (const path of info.lostAlways || []) missing.add('"Использовать всегда" — ' + path);
+    const messages = [];
+    if (missing.size) {
+      messages.push("1С не загрузит форму, пока путь не исправлен. " + [...missing].join(", ") + ".",
+        "Верните поле в запрос или исправьте привязку на форме.");
+      if (info.lostAlways?.length) messages.push('Чтобы убрать поле из "Использовать всегда", примените настройки списка.');
+    }
+    if (info.removedAlways?.length) messages.push('Убрано из "Использовать всегда" — ' + info.removedAlways.join(", ") + ".");
+    if (messages.length) messages.push("Проверьте отбор, порядок и условное оформление.");
+    return { text: messages.join(" "), error: missing.size > 0 };
   }
   function properties(t, node) {
     const s = settings(t, node);
@@ -39,7 +54,7 @@ window.formList = (() => {
       ["DynamicDataRead", "Динамическое считывание данных", s.read ? "Да" : "Нет"],
     ];
     const lost = node.extensionOrigin !== "source" && warning(t, node.name);
-    if (lost) rows.push(["MissingPaths", "Пути к данным", lost]);
+    if (lost?.text) rows.push([lost.error ? "MissingPaths" : "ListNotice", "Пути к данным", lost.text]);
     if (s.manual) {
       rows.push(["QueryText", "Текст запроса", s.query.length > 80 ? s.query.slice(0, 80) + "…" : s.query || "Открыть…"]);
       if (!s.table) rows.push(["KeyField", "Поля ключа", s.keys.join(", ") || "Не выбраны"]);
@@ -74,7 +89,8 @@ window.formList = (() => {
           keyType: customKey ? key.value : "",
           keys: customKey && key.value !== "RowNumber" ? keys.value.split(/[,\s]+/).filter(Boolean) : [],
         };
-        if (JSON.stringify(next) !== JSON.stringify(s))
+        const info = doc.formPaths?.[node.name];
+        if (JSON.stringify(next) !== JSON.stringify(s) || info?.lostAlways?.length)
           await formElementsDraft.changeList(t, { name: node.name, settings: next });
       });
     const table = $("listTable"), query = $("listQuery"), manual = $("listManual");
@@ -103,7 +119,8 @@ window.formList = (() => {
     manual.onchange = () => {
       if (manual.checked && !query.value && table.value) {
         const initial = table.value === s.table && !s.manual ? fields(t, node) : [];
-        const select = initial.map(f => "Т." + f.label + " КАК " + f.dataName).join(",\n    ");
+        const calculated = doc.formPaths?.[node.name]?.calculated || [];
+        const select = initial.filter(f => !calculated.includes(f.dataName)).map(f => "Т." + f.label).join(",\n    ");
         query.value = "ВЫБРАТЬ\n    " + (select || "*") + "\nИЗ\n    " + tableName(table.value) + " КАК Т";
       }
       refresh();

@@ -322,12 +322,14 @@ def catalog(dump):
     )
 
 
-def insert(raw, path, content, before=None, *, container="ChildObjects"):
+def insert(raw, path, content, before=None, *, container="ChildObjects", preserve_lf=False):
     target = path if before is None else f"{path}.{before}"
     start, end = _spans(raw, {target}, whole=True)[target]
     indent = b"\t" * path.count(".")
     line = b"\r\n" if b"\r\n" in raw else b"\n"
-    encoded = content.replace("\r\n", "\n").encode().replace(b"\n", line)
+    # Designer separates XML nodes with CRLF but keeps LF inside QueryText.
+    encoded = (content.encode().replace(b"\r\n", line) if preserve_lf else
+               content.replace("\r\n", "\n").encode().replace(b"\n", line))
     if before is not None:
         return raw[:start] + encoded + line + indent + b"\t" + raw[start:]
     if raw[end - 2 : end] == b"/>":

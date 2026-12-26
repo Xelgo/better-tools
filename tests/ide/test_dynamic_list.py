@@ -10,12 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/des
 from app import revision, save
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from dynamic_list import settings
-from form_elements import project as project_form
+from form_elements import data_paths, project as project_form
 from incremental import VersionIndex
 from managed_forms import list_settings
 from metadata import Dump, Support, xml
 from projects import Workspace
+from properties import inspect_xml, patch_xml
 from storage import workspace_scope
+from test_mcp_extension import support
 
 
 KEEP = '<ListSettings>\n\t<!-- keep -->\n\t<filter a="1"/><order/><conditionalAppearance/>\n</ListSettings>'
@@ -39,6 +41,7 @@ class DynamicList(unittest.TestCase):
         self.file = self.root / self.path
         write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
         field = "<Attribute><Properties><Name>Товар</Name><Type><Type>cfg:CatalogRef.Товары</Type></Type></Properties></Attribute>"
+        field += "<Attribute><Properties><Name>Артикул</Name></Properties></Attribute>"
         write(self.root, "Documents/Заказы.xml", descriptor("Document", "Заказы", field))
         body = list_settings("Document.Заказы").replace("<ListSettings/>", KEEP)
         self.attr = ('<Attribute name="Список" id="1"><Type><Type>cfg:DynamicList</Type></Type>'
@@ -68,7 +71,11 @@ class DynamicList(unittest.TestCase):
             self.assertIn(base.replace(b"\n", nl), result)
             self.assertEqual(result.count(KEEP.encode().replace(b"\n", nl)), 2)
             self.assertIn(b"&lt; &amp;", result)
-            self.assertEqual(result.count(b"\n"), result.count(nl))
+            self.assertIn(QUERY.encode().split(b"//")[0], result)
+            outside = result.split(b"<QueryText>")[0] + result.split(b"</QueryText>")[1]
+            self.assertEqual(outside.count(b"\n"), outside.count(nl))
+            changed, _, _ = self.edit(result, query=QUERY.replace("Граница", "Начало"))
+            self.assertEqual(changed, result.replace("Граница".encode(), "Начало".encode()))
             box = xml(result).find("Attributes/Attribute/Settings")
             self.assertEqual([n.tag for n in box], ["ManualQuery", "DynamicDataRead", "QueryText", "MainTable", "ListSettings"])
             self.assertEqual(box.findtext("QueryText"), QUERY)
@@ -90,9 +97,78 @@ class DynamicList(unittest.TestCase):
     def test_query_sources_without_main_table(self):
         query = "ВЫБРАТЬ Т.*, Д.Ссылка КАК Документ ИЗ Справочник.Товары КАК Т СОЕДИНЕНИЕ Документ.Заказы КАК Д ПО ИСТИНА"
         _, _, paths = self.edit(self.raw, table="", manual=True, query=query)
-        self.assertIn("Список.Наименование", paths)
-        self.assertNotIn("Список.Дата", paths)
+        self.assertEqual(paths["Список.Description"]["alias"], "Список.Наименование")
+        self.assertNotIn("Список.Date", paths)
         self.assertEqual(paths["Список.Документ"]["dataType"], "ДокументСсылка.Заказы")
+
+    def with_paths(self):
+        always = "<UseAlways><Field>Список.Ref</Field><Field>Список.Артикул</Field></UseAlways>"
+        picture = "<RowPictureDataPath>Список.Number</RowPictureDataPath>"
+        return self.raw.replace(b"<Settings ", always.encode() + b"<Settings ").replace(
+            b"</DataPath>", b"</DataPath>" + picture.encode(), 1)
+
+    def test_paths_and_last_selection(self):
+        raw = self.with_paths()
+        for select in ("Д.Ссылка, Д.Дата, Д.Артикул, Д.Номер", "Д.*", "*"):
+            result, _, paths = self.edit(raw, manual=True, query=f"ВЫБРАТЬ {select} ИЗ Документ.Заказы КАК Д")
+            self.assertEqual(paths["Список.Ref"]["alias"], "Список.Ссылка")
+            self.assertEqual(paths["Список.Date"]["listField"], "Дата")
+            self.assertFalse(paths["Список"]["unchecked"])
+            self.assertEqual([e.text for e in xml(result).iterfind(".//UseAlways/Field")], ["Список.Ref", "Список.Артикул"])
+        query = ('ВЫБРАТЬ Д.Ссылка КАК Временная ПОМЕСТИТЬ ВТ ИЗ Документ.Заказы КАК Д; // ;\n'
+                 'ВЫБРАТЬ Д.Ссылка, В.Временная КАК Итог, ";" КАК Знак ИЗ Документ.Заказы КАК Д '
+                 'СОЕДИНЕНИЕ ВТ КАК В ПО Д.Ссылка = В.Временная; ; // конец')
+        result, _, paths = self.edit(raw, manual=True, query=query)
+        self.assertEqual(set(paths), {"Список", "Список.Ref", "Список.Итог", "Список.Знак"})
+        self.assertEqual(paths["Список"]["removedAlways"], ["Список.Артикул"])
+        self.assertEqual([e.text for e in xml(result).iterfind(".//UseAlways/Field")], ["Список.Ref"])
+        self.assertEqual(xml(result).findtext(".//RowPictureDataPath"), "Список.Number")
+        prop = next(p for n in inspect_xml(result)["nodes"] for p in n["props"] if p["key"] == "RowPictureDataPath")
+        fixed = patch_xml(result, {prop["id"]: ""}, {}, [])
+        self.assertIsNone(xml(fixed).find(".//RowPictureDataPath"))
+        result, _, paths = self.edit(fixed, query="ВЫБРАТЬ Д.Ссылка КАК Ссылка ИЗ Документ.Заказы КАК Д")
+        self.assertEqual(set(paths), {"Список", "Список.Ссылка"})
+        self.assertIsNone(xml(result).find(".//UseAlways"))
+
+    def test_uncertain_selection_preserves_bindings(self):
+        raw = self.with_paths()
+        for query in ("ВЫБРАТЬ Д.Дата, Д.Номер + Д.Артикул ИЗ Документ.Заказы КАК Д",
+                      "ВЫБРАТЬ Д.Дата, ГОД(Д.Дата) ИЗ Документ.Заказы КАК Д",
+                      "ВЫБРАТЬ В.* ИЗ (ВЫБРАТЬ Д.Дата ИЗ Документ.Заказы КАК Д) КАК В",
+                      "ВЫБРАТЬ 1 КАК Номер ПОМЕСТИТЬ ВТ; ВЫБРАТЬ * ИЗ ВТ",
+                      "ВЫБРАТЬ 1 КАК Номер ПОМЕСТИТЬ ВТ; ВЫБРАТЬ * ИЗ ВТ СОЕДИНЕНИЕ Документ.Заказы КАК Д ПО ИСТИНА",
+                      "ВЫБРАТЬ 1 КАК Номер ПОМЕСТИТЬ ВТ;"):
+            with self.subTest(query=query):
+                result, _, paths = self.edit(raw, manual=True, query=query)
+                self.assertTrue(paths["Список"]["unchecked"])
+                self.assertNotIn("Список.Артикул", paths)
+                self.assertNotIn("Список.Поле2", paths)
+                self.assertIn(raw.split(b"<Settings ")[0], result)
+                self.assertIn(KEEP.encode(), result)
+
+    def test_implicit_fields_and_existing_stale_path(self):
+        write(self.root, "CommonAttributes/Область.xml", descriptor("CommonAttribute", "Область"))
+        fields = ["Список.DefaultPicture", "Список.SettingsComposer", "Список.Область", "Список.Товар.Код"]
+        always = "".join(f"<Field>{name}</Field>" for name in fields)
+        raw = self.with_paths().replace(b"</UseAlways>", always.encode() + b"</UseAlways>")
+        raw = raw.replace("Список.Артикул".encode(), "Список.Старое".encode())
+        before = data_paths(xml(raw), None, self.dump)["Список"]
+        self.assertEqual(before["lostAlways"], ["Список.Старое"])
+        self.assertIn("defaultpicture", before["implicitFields"])
+        result, _, paths = self.edit(raw)
+        self.assertEqual(paths["Список"]["removedAlways"], ["Список.Старое"])
+        self.assertIn(always.encode(), result)
+
+    def test_journal_and_calculated_fields(self):
+        column = "<Column><Properties><Name>Склад</Name></Properties></Column>"
+        write(self.root, "DocumentJournals/Учет.xml", descriptor("DocumentJournal", "Учет", column))
+        calc = "<CalculatedField><dataPath>Итог</dataPath><expression>1</expression></CalculatedField>"
+        raw = self.raw.replace(b"<MainTable>", calc.encode() + b"<MainTable>")
+        raw, _, paths = self.edit(raw, table="DocumentJournal.Учет")
+        self.assertIn("Список.Склад", paths)
+        result, _, paths = self.edit(raw, manual=True, query="ВЫБРАТЬ * ИЗ ЖурналДокументов.Учет")
+        self.assertIn("Список.Итог", paths)
+        self.assertLess(result.index(b"<QueryText>"), result.index(b"<CalculatedField>"))
 
     def test_extension_uses_linked_tables_and_can_add_missing_settings(self):
         extension = self.root.parent / "Расширение"
@@ -122,6 +198,15 @@ class DynamicList(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ДинамическийСписок"):
             self.edit(self.raw.replace(b"cfg:DynamicList", b"cfg:ValueTable"), read=False)
 
+        support(self.root, self.path.removesuffix("/Ext/Form.xml") + ".xml", 0)
+        self.assertEqual(self.dump.permission(self.path), (0, self.dump.owner_id(self.path)))
+        body = dict(path=self.path, revision=revision(self.raw), changes={},
+                    structure=dict(formSteps=[self.step(self.raw, manual=True, query=QUERY)]))
+        for preview in (True, False):
+            with self.assertRaisesRegex(ValueError, "правилам поддержки"):
+                save(self.dump, body, preview=preview)
+        self.assertEqual(self.file.read_bytes(), self.raw)
+
     def test_partial_load_outside_workspace(self):
         folder = self.root.parent / "Рабочая область"
         folder.mkdir()
@@ -148,6 +233,7 @@ class DynamicList(unittest.TestCase):
             self.assertEqual(plan.existing, {uid, "layout"})
 
     def test_form_editor(self):
+        self.file.write_bytes(self.with_paths())
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
@@ -159,7 +245,19 @@ class DynamicList(unittest.TestCase):
         row.dblclick()
         expect(page.locator("#listTable")).to_have_value("Document.Заказы")
         page.check("#listManual")
-        self.assertIn("Документ.Заказы", page.input_value("#listQuery"))
+        offer = page.input_value("#listQuery")
+        self.assertIn("Документ.Заказы", offer)
+        self.assertIn("Т.Ссылка", offer)
+        self.assertNotIn("КАК Ref", offer)
+        page.fill("#listQuery", "ВЫБРАТЬ Д.Дата, ГОД(Д.Дата) ИЗ Документ.Заказы КАК Д")
+        page.click("#wsApply")
+        expect(page.locator('#palette [data-key="ListNotice"]')).to_contain_text("не удалось проверить")
+        errors = page.locator('#palette [data-key="MissingPaths"]')
+        expect(errors).to_have_count(0)
+        self.assertIn("Список.Артикул", page.evaluate("active.doc.layout.always"))
+        page.click("#undoDraft")
+        row.dblclick()
+        page.check("#listManual")
         page.click("#listBuilder")
         expect(page.locator("#queryTables button")).to_have_count(1)
         page.click("#queryCancel")
@@ -180,10 +278,14 @@ class DynamicList(unittest.TestCase):
         expect(page.locator("#wsDialog")).to_be_hidden()
         field = page.locator('#formData [data-form-path="Список.Заказ"]')
         expect(field).to_be_visible()
-        expect(page.locator('#palette [data-key="MissingPaths"]')).to_contain_text("Список.Date")
+        for message in ("1С не загрузит форму, пока путь не исправлен", "Список.Date", "Данные картинки строки — Список.Number",
+                        'Убрано из "Использовать всегда"', "Список.Артикул", "Проверьте отбор"):
+            expect(errors).to_contain_text(message)
+        self.assertFalse(page.evaluate("active.doc.layout.always"))
         page.click("#undoDraft")
         expect(field).to_have_count(0)
         self.assertFalse(page.evaluate("active.dirty"))
+        self.assertIn("Список.Артикул", page.evaluate("active.doc.layout.always"))
         page.click("#redoDraft")
         expect(field).to_be_visible()
         page.locator('#palette [data-key="Settings"] button').click()

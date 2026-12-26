@@ -100,7 +100,9 @@ def data_paths(root, owner, dump=None):
             obj = sources.get((kind, name))
             if obj is None or obj.findtext("Properties/ObjectBelonging") == "Adopted":
                 obj = dynamic_list.source(dump, table)
-            for key, (label, title, datatype) in dynamic_list.columns(attr, obj, dump).items():
+            fields, complete = dynamic_list.columns(attr, obj, dump)
+            result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, dump))
+            for key, (label, title, datatype) in fields.items():
                 path = prefix + "." + key
                 result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
                                     table=prefix, member=False, enum=False, title=title, dataType=datatype,
@@ -294,7 +296,7 @@ def value_types(raw, table, name):
     return {(e.text or "").strip().split(":")[-1] for e in xml(raw).findall(path + "/Type/*") if not e.tag.endswith("Qualifiers")}
 
 
-def drop_lost_fields(raw, table, name, available):
+def drop_lost_fields(raw, table, name, available, *, lost_always=None):
     """1C refuses a form whose lists keep fields of an earlier type, so they go with the change of the type."""
     known = {p.casefold() for key, info in available.items() for p in (key, info.get("alias", key))}
     prefix = (f"{table}.{name}." if table else name + ".").casefold()
@@ -306,9 +308,15 @@ def drop_lost_fields(raw, table, name, available):
     for attr in root.findall("Attributes/Attribute"):
         if attr.get("name") != (table or name):
             continue
-        for box in attr.findall("Save") + attr.findall("UseAlways"):
-            lost = [field for field in box.findall("Field")
-                    if (path := (field.text or "").strip().casefold()).startswith(prefix) and path not in known]
+        boxes = attr.findall("UseAlways")
+        if lost_always is None:
+            boxes += attr.findall("Save")
+        for box in boxes:
+            if lost_always is not None:
+                lost = [field for field in box.findall("Field") if field.text in lost_always]
+            else:
+                lost = [field for field in box.findall("Field")
+                        if (path := (field.text or "").strip().casefold()).startswith(prefix) and path not in known]
             # A list without fields leaves no element, as the Designer writes it.
             if lost:
                 cuts.update(ids[x] for x in ([box] if len(lost) == len(box) else lost))
@@ -445,6 +453,10 @@ def project(dump, rel, raw, structure, draft, support, mode):
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
             raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
             available = paths(dump, rel, raw, draft)
+            info = available[name]
+            if not info["unchecked"] and info["lostAlways"]:
+                raw = drop_lost_fields(raw, None, name, available, lost_always=info["lostAlways"])
+                info["removedAlways"] = info.pop("lostAlways")
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)

@@ -310,6 +310,12 @@
   tab-size: 4;
 }
 #palette [data-key="MissingPaths"] button {color: light-dark(#ac3427, #ff9788)}
+#palette .eventProperty:is([data-key="MissingPaths"], [data-key="ListNotice"]) {grid-template-columns: minmax(0, 1fr)}
+#palette :is([data-key="MissingPaths"], [data-key="ListNotice"]) button {
+  max-height: none;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
 #palette .eventProperty {
   grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
 }
