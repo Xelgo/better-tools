@@ -468,6 +468,7 @@ window.metadataTools = (() => {
       editor = hasType ? dataTypeEditor(schema, initial, {
         numeric, focusType, formAttribute, objectOnly, adopted: prop?.adopted,
         extension: !locked && project.project.kind === "extension" && project.project.owner ? project : null,
+        external: project.project.kind === "external" ? project.project : null,
         borrowType,
       }) : null;
       showField("Template", ["Template","CommonTemplate"].includes(k));
