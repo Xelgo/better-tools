@@ -100,7 +100,9 @@ window.formElementsDraft = (() => {
     else if (operation.element?.dataPaths || operation.element?.paste) selected = doc.addedElement.names.map(name => controls.get(name));
     else if (attribute || attributeType || renameAttribute || removeAttribute || dynamicList) {
       const table = (attribute || attributeType || renameAttribute)?.table;
-      const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
+      const root = table?.includes(".")
+        ? doc.nodes.find(n => n.kind === "AdditionalColumns" && n.name === table)
+        : doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
       selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
         : removeAttribute && !root ? doc.nodes[0] : root];
     } else selected = [purpose ? doc.nodes[0] : controls.get(doc.addedElement)];
@@ -121,7 +123,10 @@ window.formElementsDraft = (() => {
       collapsed: before.collapsed,
     };
     // The first ChildItems section shifts the XML positions of all attributes.
-    if (node.kind === "Column") after.openFields.add(doc.nodes.find(n => n.id === node.parent).name);
+    if (node.kind === "Column") {
+      const table = doc.nodes.find(n => n.id === node.parent).name;
+      after.openFields.add(table.split(".")[0]).add(table);
+    }
     if (dynamicList || ((attribute || attributeType) && formAttributeSource(t, node))) after.openFields.add(node.name);
     if (renameAttribute && !renameAttribute.table && after.openFields.delete(renameAttribute.name))
       after.openFields.add(node.name);

@@ -535,7 +535,7 @@ function paintPalette(t) {
   $("foldMethods").onclick = null;
   const node = t.formMember || t.byId.get(t.ref);
   subject.textContent =
-    (kindNames[node.kind] || node.kind) + " · " + (node.parent ? node.name : t.n.label);
+    (t.mode === "form" && node.kind === "Column" ? "Колонка" : kindNames[node.kind] || node.kind) + " · " + (node.parent ? node.name : t.n.label);
   subject.title = subject.textContent;
   area.onclick = null;
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;

@@ -653,6 +653,9 @@ def _project(raw, changes=(), *, explicit=False):
 
         if prop_root.find("Name") is None:
             add(el, "Name", name, suffix="@name")
+            if form and el.tag == "AdditionalColumns":
+                fields[-1]["canAddColumn"] = True
+                value_tables.add(node_id)
         if "uuid" in el.attrib:
             add(el, "UUID", el.get("uuid"), category="Служебные", suffix="@uuid")
         if "id" in el.attrib:
