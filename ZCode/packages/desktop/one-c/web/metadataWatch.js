@@ -46,7 +46,7 @@ window.reloadText = (t, text, undoable = false) => {
   const { model } = t;
   const from = model.getLinesContent(), to = text.split(/\r\n|\r|\n/);
   const { start, end } = unchangedLines(from, to);
-  if (start === from.length && start === to.length) return;
+  if (start === from.length && start === to.length) return false;
   const shown = active === t && editor.getModel() === model;
   const view = shown ? editor.saveViewState() : t.view;
   const move = p => {
@@ -64,6 +64,7 @@ window.reloadText = (t, text, undoable = false) => {
     model.pushStackElement();
   } else model.setValue(text);
   if (shown) editor.restoreViewState(view);
+  return true;
 };
 
 window.reloadModule = (t, doc, agent = false) => {
@@ -74,7 +75,7 @@ window.reloadModule = (t, doc, agent = false) => {
   t.moduleEvents = doc.moduleEvents;
   const draft = agent && t.dirty;
   const text = draft ? mergeDraft(t, doc.text) : doc.text;
-  window.reloadText(t, text, agent);
+  const changed = window.reloadText(t, text, agent);
   t.savedText = doc.text;
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   t.saved = merged ? null : t.model.getAlternativeVersionId();
@@ -82,7 +83,7 @@ window.reloadModule = (t, doc, agent = false) => {
     t.outside = false;
     delete t.autosaveError;
     debugTools.saved(t, doc.text, t.saved);
-    if (draft) t.mcpNotice = merged
+    if (draft && changed) t.mcpNotice = merged
       ? "MCP обновил модуль. Ваши правки остались во вкладке."
       : "MCP обновил модуль. " + ideSettings.commandKey("Ctrl+Z") + " вернёт ваш черновик.";
   }

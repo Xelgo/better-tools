@@ -418,6 +418,11 @@ class McpModules(McpArea):
             self.assertEqual(self.text(self.extension), method("Агент"))
             page.evaluate("saveActive()")
             self.assertEqual(self.text(self.extension), "// Черновик")
+            # Saving exactly the user's draft does not create an edit to undo.
+            page.evaluate("editor.setValue('// Общая правка')")
+            self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source="// Общая правка")
+            page.wait_for_function("!active.dirty && !active.model.canUndo()")
+            expect(page.locator("#status")).not_to_contain_text(key)
 
     def test_two_windows_and_background_tab(self):
         path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
