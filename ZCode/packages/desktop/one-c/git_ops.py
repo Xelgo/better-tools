@@ -416,7 +416,7 @@ class Operations:
             return None
         pending = record[2]
         if record[:2] != (self.head, self.branch) or not self.in_progress(pending["action"], pending["value"]):
-            del self.workspace.git_pending[self.top]
+            self.workspace.git_pending.pop(self.top, None)
             return None
         changed = self.fingerprint(self.changes) != record[3]
         reason = "После конфликта файлы изменились. Сохраните правки и проверьте git status." if changed else ""
@@ -445,7 +445,7 @@ class Operations:
             if abort:
                 raise ValueError(f"Проверьте git status и повторите git {COMMANDS[action]} --abort. {error}") from None
             raise
-        del self.workspace.git_pending[self.top]
+        self.workspace.git_pending.pop(self.top, None)
         return {}
 
     def execute(self, body):

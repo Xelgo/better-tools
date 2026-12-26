@@ -890,7 +890,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/git':
-                if body.get("op") == "fetch":
+                if body.get("op") in ("fetch", "pull"):
                     self.reply(git_workspace.execute(workspace, body))
                     return
                 # Amend takes the writer itself after it has checked the remote branches.
