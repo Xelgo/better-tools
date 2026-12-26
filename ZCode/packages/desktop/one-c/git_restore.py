@@ -363,7 +363,8 @@ class Plan:
     def view(self):
         files = [dict(path=self.history.prefix + rel, name=rel,
                       status="A" if old is None else "D" if new is None else "M",
-                      label="строка в составе: " + Path(rel).stem if rel == self.parent else part_titles(self.descriptor, rel)[1])
+                      label=part_titles(self.descriptor, rel)[1] if rel != self.parent else
+                      "строка в составе " + ("конфигурации" if rel == CONFIG else "объекта"))
                  for rel, (old, new) in self.writes.items()]
         return dict(title=self.title, hash=self.commit, digest=self.digest, owner=self.descriptor, files=files,
                     missing=self.missing)

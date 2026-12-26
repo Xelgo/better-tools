@@ -166,3 +166,25 @@ async function saveTabs(list) {
       (reason || "Проверьте эту вкладку."));
   }
 }
+
+/** A crash may leave the files of one operation half written. Whether there is a question about it. */
+async function offerUnfinished() {
+  const [row] = await projects.post({ op: "unfinishedWrites" });
+  if (!row) return false;
+  const finish = async (keep) => {
+    const { message } = await projects.post({ op: "finishWrite", project: row.project, token: row.token, keep });
+    $("reload").click();
+    status(message || (keep ? "Файлы проекта оставлены как есть." : "Прежние файлы возвращены."));
+    return offerUnfinished();
+  };
+  const known = row.total > 0;
+  projects.modal("Запись файлов была прервана", "<p>" + esc(known
+    ? 'Проект "' + row.label + '"' + (row.title ? ', операция "' + row.title + '"' : "") + ": записано файлов " + row.done + " из " +
+      row.total + ". Можно вернуть прежние файлы. То, что изменилось позже, останется как есть."
+    : 'Проект "' + row.label + '": список записанных файлов повреждён, вернуть их автоматически нельзя. Проверьте проект.') +
+    "</p><p>Копии прежних файлов: " + esc(row.folder) + "</p>" +
+    (known ? '<button type="button" id="wsKeep">Оставить как есть</button>' : ""),
+    known ? "Вернуть прежние файлы" : "Больше не показывать", async () => { await finish(!known); });
+  if (known) $("wsKeep").onclick = () => finish(true).then((more) => more || $("wsDialog").close(), (e) => { $("wsError").textContent = e.message; });
+  return true;
+}
