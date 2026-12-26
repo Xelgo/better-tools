@@ -3,6 +3,8 @@
 from test_module_panel import Browser, CATALOG, COMMON, expect, open_module
 
 CARD = f"Catalogs/{CATALOG}.xml"
+OPEN_HELP = "async path => treeProperties.open(await resolveFileNode(path), 'Help')"
+BLOCKS_CLOSE = '() => !window.dispatchEvent(new Event("beforeunload", {cancelable: true}))'
 
 
 class ObjectCommands(Browser):
@@ -16,12 +18,49 @@ class ObjectCommands(Browser):
 
     def test_command_s_in_help(self):
         with self.session() as page:
-            page.evaluate("async path => treeProperties.open(await resolveFileNode(path), 'Help')", CARD)
+            page.evaluate(OPEN_HELP, CARD)
             page.fill("#helpSource", "<html><body>Проверка</body></html>")
+            page.keyboard.press("Escape")
             page.keyboard.press("Meta+s")
             expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertFalse(page.evaluate(BLOCKS_CLOSE))
             help_file = self.root / "Catalogs" / CATALOG / "Ext/Help/ru.html"
             self.assertIn("Проверка", help_file.read_text("utf-8-sig"))
+
+    def test_close_window_with_help_draft(self):
+        with self.session() as page:
+            page.evaluate(OPEN_HELP, CARD)
+            source = page.locator("#helpSource")
+            original = source.input_value()
+            self.assertFalse(page.evaluate(BLOCKS_CLOSE))
+            source.fill("Черновик")
+            self.assertTrue(page.evaluate(BLOCKS_CLOSE))
+            source.fill(original)
+            self.assertFalse(page.evaluate(BLOCKS_CLOSE))
+            source.fill("Ещё один черновик")
+            page.click("#wsCancel")
+            self.assertFalse(page.evaluate(BLOCKS_CLOSE))
+
+    def test_escape_with_help_draft(self):
+        with self.session() as page:
+            page.evaluate(OPEN_HELP, CARD)
+            source = page.locator("#helpSource")
+            original = source.input_value()
+            for text in ("Черновик", "Дополнение"):
+                source.fill(text)
+                page.keyboard.down("Escape")
+                page.keyboard.down("Escape")  # Holding the key must not discard the draft.
+                page.keyboard.up("Escape")
+                expect(source).to_be_visible()
+                expect(source).to_have_value(text)
+                expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
+            page.keyboard.press("Escape")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertFalse(page.evaluate(BLOCKS_CLOSE))
+            page.evaluate(OPEN_HELP, CARD)
+            expect(source).to_have_value(original)
+            page.keyboard.press("Escape")
+            expect(page.locator("#wsDialog")).to_be_hidden()
 
     def test_new_draft_before_watcher_sees_save(self):
         with self.session() as page:

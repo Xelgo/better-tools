@@ -189,6 +189,8 @@ def exercise(browser, base, linked):
         expect(page.locator("#wsError")).to_contain_text("изменилось на диске")
         assert index_path.read_bytes() == changed
         key("Escape")
+        expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
+        key("Escape")
         dialog("treeHelp")
         page.fill("#helpSource", "<html><body>Проверка</body></html>")
         key("ControlOrMeta+s")
@@ -199,6 +201,8 @@ def exercise(browser, base, linked):
         key("Escape")
         dialog("treeCharacteristics")
         page.click("#characteristicAdd")
+        key("Escape")
+        expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
         for selector in ["types", "values"]:
             page.fill(f'[data-source="{selector}"]', "Catalog." + catalog)
             page.locator(f'[data-source="{selector}"]').blur()
