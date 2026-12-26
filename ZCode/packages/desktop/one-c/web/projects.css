@@ -487,7 +487,8 @@
   background: #081e3544;
 }
 #wsMissingBase p {
-  margin: 0 var(--ui-inset) var(--ui-inset);
+  margin: var(--ui-inset);
+  line-height: 1.4;
   overflow-wrap: anywhere;
   color: var(--muted);
 }

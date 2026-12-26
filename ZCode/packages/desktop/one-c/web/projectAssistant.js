@@ -489,7 +489,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           })),
         }, folder => {
           const label = val("Label"), version = val("Version"), way = engine(), mode = work.value;
-          choose({ name: entry.name, kind: "file", folder });
+          choose({ name: entry.name, kind: "file", folder, keepConnection: $("wsKeepConnection").checked });
           $("wsLabel").value = label;
           $("wsVersion").value = version;
           $("wsEngine").value = way;
