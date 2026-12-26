@@ -12,7 +12,7 @@ import standard_attributes
 import web_service
 import configuration_fields as configuration
 from subscriptions import source_tag
-from form_resources import local_picture
+from form_resources import local_picture, picture_folder
 
 from metadata import LABELS, object_path, type_summary, validate_name, xml
 from data_types import adopted_types, attribute_source, read_types
@@ -512,12 +512,11 @@ def _saved_fields(field):
 
 
 def _picture_ref(field, item=None):
-    # Локальный файл можно заменить только у элемента формы.
     if field.attrib or (field.text or "").strip() or any(len(x) or (x.tail or "").strip() for x in field):
         return None
     if not len(field):
         return ""
-    link = "Abs" if item and field[0].tag == "Abs" else "Ref"
+    link = "Abs" if item is not None and field[0].tag == "Abs" else "Ref"
     if [x.tag for x in field] not in ([link], [link, "LoadTransparent"],
                                       [link, "LoadTransparent", "TransparentPixel"]):
         return None
@@ -525,7 +524,7 @@ def _picture_ref(field, item=None):
             set(field[2].attrib) != {"x", "y"} or (field[2].text or "").strip())):
         return None
     if link == "Abs":
-        return local_picture(item, field[0].text)
+        return local_picture(picture_folder(item), field[0].text)
     return field.findtext("Ref", "")
 
 
@@ -733,7 +732,7 @@ def _project(raw, changes=()):
                     editable[ids[field]] = (ids[field], "Field", selection.initial, key)
                     continue
             if (picture or form_picture) and key == "Picture" and ids[field] not in marked:
-                ref = _picture_ref(field, name if form_picture else None)
+                ref = _picture_ref(field, el if form_picture else None)
                 if ref is not None:
                     add(field, key, ref, "picture")
                     if form_picture and ids[field] in changes and not changes[ids[field]]:

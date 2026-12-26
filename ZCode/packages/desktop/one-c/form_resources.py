@@ -1,8 +1,8 @@
-"""Local 1C form pictures are stored under Ext/Form/Items/<control>/Picture.*."""
+"""Form commands share Ext/Form/Items/Picture.*, controls have their own folders."""
 
 import os
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 from xml.etree import ElementTree as ET
@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 from storage import checked, move_verified, project_data
 
 
-_FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|CommonForms)/\w+/Ext/Form\.xml")
+_FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|\w+/Forms|CommonForms)/\w+/Ext/Form\.xml")
 _IMAGE = re.compile(r"Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I | re.ASCII)
 
 
@@ -22,9 +22,16 @@ def valid_form(rel):
     return _FORM.fullmatch(rel) and all(valid_part(part) for part in rel.split("/")[:-1])
 
 
+def picture_folder(node):
+    return "" if node.tag.rpartition("}")[2] == "Command" else node.get("name") or None
+
+
 def local_picture(name, filename):
-    if valid_part(name) and _IMAGE.fullmatch(filename or ""):
-        return f"Items/{name}/{filename}"
+    if _IMAGE.fullmatch(filename or ""):
+        if name == "":
+            return f"Items/{filename}"
+        if valid_part(name):
+            return f"Items/{name}/{filename}"
 
 
 def picture_path(rel, name, filename):
@@ -37,7 +44,7 @@ def picture_path(rel, name, filename):
 def safe_file(root, rel):
     if not valid_form(rel):
         body, sep, item = rel.partition("/Ext/Form/Items/")
-        name, _, filename = item.partition("/")
+        name, _, filename = item.rpartition("/")
         if not sep or picture_path(body + "/Ext/Form.xml", name, filename) != rel:
             raise ValueError("Недопустимый путь ресурса формы · " + rel)
     path = checked(Path(root) / rel)
@@ -55,7 +62,7 @@ def picture_paths(raw, rel, *, borrowed_only=False):
         raise ValueError("Ошибка чтения XML формы · " + rel) from error
     if borrowed_only and root.find("{*}BaseForm") is None:
         return set()
-    paths = {picture_path(rel, item.get("name"), link.text)
+    paths = {picture_path(rel, picture_folder(item), link.text)
              for item in root.iter() for link in item.findall("{*}Picture/{*}Abs")}
     if len({os.path.normcase(item) for item in paths}) != len(paths):
         raise ValueError("Различается регистр имён ресурсов формы · " + rel)
@@ -69,9 +76,9 @@ def _stamp(path):
 
 def _editor_pictures(rel, form):
     # Неизвестная разметка не должна мешать открывать форму и менять другие свойства.
-    return {f"{rel[:-4]}/{item}": (node.tag, node.get("name"), node.get("id"))
+    return {f"{rel[:-4]}/{item}"
             for node in form.iter() for link in node.findall("{*}Picture/{*}Abs")
-            if (item := local_picture(node.get("name"), link.text))}
+            if (item := local_picture(picture_folder(node), link.text))}
 
 
 def picture_stamps(root, rel, raw):
@@ -87,14 +94,12 @@ def picture_stamps(root, rel, raw):
 @contextmanager
 def replace_pictures(root, rel, raw, updated, stamps, conflict):
     # Файлы, на которые по-прежнему ссылается BaseForm или команда, остаются в проекте.
-    form = ET.fromstring(updated)
-    retained = {item.casefold() for item in _editor_pictures(rel, form)}
-    owners = {(n.tag, n.get("name"), n.get("id")) for n in form.iter() if n.get("name")}
+    retained = {item.casefold() for item in _editor_pictures(rel, ET.fromstring(updated))}
     backup = project_data(root) / "Removed" / uuid4().hex
     moved = []
     try:
-        for item, owner in _editor_pictures(rel, ET.fromstring(raw)).items():
-            if item.casefold() in retained or owner not in owners:
+        for item in _editor_pictures(rel, ET.fromstring(raw)):
+            if item.casefold() in retained:
                 continue
             path = safe_file(root, item)
             if not path.exists():
@@ -109,6 +114,9 @@ def replace_pictures(root, rel, raw, updated, stamps, conflict):
             if not path.exists():
                 move_verified(saved, path)
         raise
+    for path, _ in moved:
+        with suppress(OSError, ValueError):
+            checked(path.parent).rmdir()
 
 
 def missing_pictures(root, rel, raw=None):

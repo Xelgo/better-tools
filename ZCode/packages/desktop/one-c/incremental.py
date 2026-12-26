@@ -631,33 +631,31 @@ class VersionIndex:
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
         # При замене локальной картинки 1С получает разметку и оставшиеся файлы формы.
-        dependencies = set()
-        layouts = {p.rpartition("/Items/")[0] + ".xml" for p in previous if "/Ext/Form/Items/" in p}
-        for layout in layouts & changed:
-            if not valid_form(layout) or layout.removesuffix("/Ext/Form.xml") not in self.forms:
+        for item in removed.copy():
+            prefix, sep, _ = item.partition("/Ext/Form/Items/")
+            if not sep or prefix not in self.forms or prefix + "/Ext/Form.xml" not in changed:
                 continue
             try:
-                required = picture_paths(checked(root / layout).read_bytes(), layout)
-            except ValueError as error:
-                return FullPlan(str(error))
-            dependencies.update(required)
-            for item in removed - required:
-                if item.startswith(layout[:-4] + "/Items/"):
-                    try:
-                        safe_file(root, item)
-                    except ValueError:
-                        continue
-                    removed.remove(item)
+                safe_file(root, item)
+            except ValueError:
+                continue
+            removed.remove(item)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:
             return FullPlan("удалён файл " + min(removed))
-        plan = PartialPlan([], set(), {}, deleted=deleted, dependencies=dependencies)
+        plan = PartialPlan([], set(), {}, deleted=deleted)
         if not added and not changed:
             return plan
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
+        # 1С читает и другие свойства, например HeaderPicture поля.
+        if forms:
+            for item in current:
+                prefix, sep, _ = item.partition("/Ext/Form/Items/")
+                if sep and prefix + "/Ext/Form.xml" in forms:
+                    plan.dependencies.add(item)
         selected = added | changed | forms
         if RULES in changed:
             # 1С 按旧锁检查单独的对象。把根和规则放在同一份清单中，供应商 CF 只作为依赖。

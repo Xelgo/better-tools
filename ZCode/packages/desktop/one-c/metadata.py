@@ -12,6 +12,7 @@ import zlib
 import templates
 from metadata_defaults import DESCRIPTORS
 from storage import is_service_path
+from form_resources import picture_folder, picture_path, safe_file
 from object_kinds import GENERAL, LABELS, object_path, plural, tree_order
 from data_types import ENUM_NAMES, FORM_NAMES, attribute_source
 
@@ -815,7 +816,6 @@ class Dump:
         return result
 
     def inline_picture(self, rel, name, filename):
-        from form_resources import picture_path, safe_file
         ext = Path(filename).suffix[1:].lower()
         if ext not in PICTURE_TYPES:
             return None
@@ -1132,9 +1132,10 @@ class Dump:
             filename = item.findtext("Picture/Abs")
             ref = item.findtext("Picture/Ref", "")
             if filename and item.get("name"):
-                ref = "Items." + item.get("name")
+                folder = picture_folder(item)
+                ref = "Items." + folder if folder else "Commands." + filename
                 if ref not in pictures and len(pictures) < 128:
-                    pictures[ref] = reader.inline_picture(rel, item.get("name"), filename)
+                    pictures[ref] = reader.inline_picture(rel, folder, filename)
             elif ref and ref not in pictures and len(pictures) < 128:
                 pictures[ref] = reader.preview_picture(ref)
             return ref

@@ -1,20 +1,28 @@
 """Pictures of managed forms in a synthetic Designer export."""
 
+from base64 import b64encode
 import unittest
+from unittest.mock import Mock
+from zipfile import ZipFile
 
 import test_reader
+import test_mcp_modules
 import test_subsystem_picture
 from test_mcp_extension import support
 from test_thumbnails import png
+from check_extension_archive import hashes
 from check_forms import descriptor, expect, write
-from form_resources import replace_pictures
-from incremental import VersionIndex
+from form_resources import picture_paths, replace_pictures
+from incremental import VersionIndex, zip_steps
 from metadata import xml
 from properties import inspect_xml, patch_xml
 
 FORM = "Catalogs/Товары/Forms/Карточка"
 LAYOUT = FORM + "/Ext/Form.xml"
 LOCAL = FORM + "/Ext/Form/Items/Знак/Picture.png"
+COMMAND = FORM + "/Ext/Form/Items/Picture.png"
+BUTTON = FORM + "/Ext/Form/Items/Общая/Picture.png"
+HEADER = FORM + "/Ext/Form/Items/Код/HeaderPicture.png"
 COMMON = "CommonPicture.Доставка"
 PRINT = "StdPicture.Print"
 PHOTO = '<Picture><xr:Abs>Picture.png</xr:Abs><xr:LoadTransparent>false</xr:LoadTransparent></Picture>'
@@ -30,10 +38,27 @@ ITEMS = f"""<ChildItems>
 SOURCE = f"""<Form xmlns:xr="xr" xmlns:v8="v8" version="2.20">{ITEMS}
     <Commands><Command name="Вывести" id="1"><Action>Печать</Action></Command></Commands>
 </Form>"""
+SHARED = f"""<Form xmlns="form" xmlns:xr="xr" version="2.20">
+    <ChildItems>
+        <Button name="Общая" id="1"><CommandName>Form.Command.Общая</CommandName>{PHOTO}</Button>
+        <Button name="Копия" id="2"><CommandName>Form.Command.Общая</CommandName></Button>
+        <Button name="Печать" id="3"><CommandName>Form.Command.Вывести</CommandName></Button>
+        <InputField name="Код" id="4">{PHOTO.replace("Picture", "HeaderPicture")}</InputField>
+    </ChildItems>
+    <Commands>
+        <Command name="Вывести" id="1">{PHOTO}</Command>
+        <Command name="Общая" id="2">{PHOTO}</Command>
+    </Commands>
+</Form>"""
 
 
-def pictures(doc):
-    return {n["name"]: p for n in doc["nodes"] for p in n["props"] if p["kind"] == "picture"}
+def pictures(doc, kind=None):
+    return {n["name"]: p for n in doc["nodes"] if not kind or n["kind"] == kind
+            for p in n["props"] if p["kind"] == "picture"}
+
+
+def inline(data):
+    return "data:image/png;base64," + b64encode(data).decode()
 
 
 class FormPicture(unittest.TestCase):
@@ -88,13 +113,17 @@ class FormPicture(unittest.TestCase):
                 raise ValueError("conflict")
         self.assertEqual(self.local.read_bytes(), png(220, 64, 32))
 
-    def test_stale_file_and_partial_load(self):
-        doc = self.api("document", path=LAYOUT)
+    def index(self):
         uid = xml(self.root / (FORM + ".xml"))[0].get("uuid")
         index = VersionIndex('<ConfigDumpInfo><ConfigVersions>'
             f'<Metadata name="Catalog.Товары.Form.Карточка" id="{uid}" configVersion="1"/>'
             '<Metadata name="Catalog.Товары.Form.Карточка.Form" id="layout" configVersion="1"/>'
             '</ConfigVersions></ConfigDumpInfo>')
+        return index, uid
+
+    def test_stale_file_and_partial_load(self):
+        doc = self.api("document", path=LAYOUT)
+        index, uid = self.index()
         previous = {FORM + ".xml": "same", LAYOUT: doc["revision"], LOCAL: "same"}
         saved = self.api("save", dict(path=LAYOUT, revision=doc["revision"],
                                      changes={pictures(doc)["Вывести"]["id"]: COMMON}))
@@ -111,11 +140,88 @@ class FormPicture(unittest.TestCase):
         self.assertEqual(self.local.read_bytes(), b"changed")
         change["pictureStamps"] = self.api("document", path=LAYOUT)["pictureStamps"]
         final = self.api("save", change)
-        self.assertFalse(self.local.exists())
+        self.assertFalse(self.local.parent.exists())
         plan = index.plan(self.root, current, {FORM + ".xml": "same", LAYOUT: final["revision"]})
         self.assertEqual(set(plan.files), {FORM + ".xml", LAYOUT})
         self.assertEqual(plan.existing, {uid, "layout"})
         self.assertFalse(plan.dependencies)
+
+    def shared(self):
+        write(self.root, LAYOUT, SHARED)
+        self.local.parent.rename((self.root / BUTTON).parent)
+        for path, color in ((COMMAND, (0, 0, 255)), (HEADER, (0, 255, 0))):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(png(*color))
+        return self.api("document", path=LAYOUT)
+
+    def test_partial_update_with_header_and_command(self):
+        doc = self.shared()
+        index, _ = self.index()
+        other = "CommonForms/Другая/Ext/Form/Items/Picture.png"
+        write(self.root, other, "other")
+        current = hashes(self.root)
+        for changed in (LAYOUT, FORM + ".xml"):
+            plan = index.plan(self.root, {**current, changed: "old"}, current)
+            self.assertEqual(plan.dependencies, {COMMAND, BUTTON, HEADER})
+            self.assertEqual(set(plan.files), {FORM + ".xml", LAYOUT})
+        archive = self.workspace.runtime / "tmp" / "form.zip"
+        zip_steps(self.root, "", "Товары", plan, current, True, archive, Mock())
+        with ZipFile(archive) as packed:
+            self.assertEqual(set(packed.namelist()), {FORM + ".xml", LAYOUT, COMMAND, BUTTON, HEADER})
+            self.assertEqual(packed.read(HEADER), png(0, 255, 0))
+        self.assertEqual(picture_paths(SHARED.encode(), LAYOUT), {COMMAND, BUTTON})
+        self.assertEqual(set(doc["pictureStamps"]), {COMMAND, BUTTON})
+
+    def test_command_and_button_with_same_name(self):
+        layout = self.shared()["layout"]
+        own, inherited, other = layout["children"][:3]
+        self.assertEqual(layout["pictures"][own["picture"]], inline(png(220, 64, 32)))
+        for button in (inherited, other):
+            self.assertEqual(layout["pictures"][button["picture"]], inline(png(0, 0, 255)))
+
+    def test_last_command_releases_shared_file(self):
+        doc = self.shared()
+        self.assertEqual(pictures(doc, "Command")["Общая"]["value"], "Items/Picture.png")
+
+        def change(current, name, value):
+            return self.api("save", dict(path=LAYOUT, revision=current["revision"], pictureStamps=current["pictureStamps"],
+                            changes={pictures(current, "Command")[name]["id"]: value}))
+
+        saved = change(doc, "Общая", PRINT)
+        self.assertEqual((self.root / COMMAND).read_bytes(), png(0, 0, 255))
+        self.assertEqual(saved["layout"]["children"][1]["picture"], PRINT)
+        inherited = saved["layout"]["children"][2]["picture"]
+        self.assertEqual(saved["layout"]["pictures"][inherited], inline(png(0, 0, 255)))
+        final = change(saved, "Вывести", "")
+        self.assertFalse((self.root / COMMAND).exists())
+        archived, = self.workspace.runtime.glob("projects/**/Removed/*/" + COMMAND)
+        self.assertEqual(archived.read_bytes(), png(0, 0, 255))
+        self.assertEqual((self.root / BUTTON).read_bytes(), png(220, 64, 32))
+        index, _ = self.index()
+        current = dict.fromkeys([FORM + ".xml", BUTTON, HEADER], "same")
+        plan = index.plan(self.root, {**current, LAYOUT: saved["revision"], COMMAND: "old"},
+                          {**current, LAYOUT: final["revision"]})
+        self.assertEqual(plan.dependencies, {BUTTON, HEADER})
+
+    def test_external_form_picture(self):
+        folder = self.root.parent / "Обработки"
+        write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен", "<Form>Карточка</Form>"))
+        write(folder, "Обмен/Forms/Карточка.xml", descriptor("Form", "Карточка"))
+        rel = "Обмен/Forms/Карточка/Ext/Form.xml"
+        write(folder, rel, SOURCE)
+        photo = folder / "Обмен/Forms/Карточка/Ext/Form/Items/Знак/Picture.png"
+        photo.parent.mkdir(parents=True)
+        photo.write_bytes(self.local.read_bytes())
+        project = self.api("workspace", dict(op="project", kind="external", owner="main", path=str(folder / "Обмен.xml"),
+                           revision=self.workspace.state["revision"]))["projects"][-1]
+        path = project["prefix"] + rel
+        doc = self.api("document", path=path)
+        self.assertEqual(doc["layout"]["pictures"]["Items.Знак"], inline(photo.read_bytes()))
+        self.api("save", dict(path=path, revision=doc["revision"], pictureStamps=doc["pictureStamps"],
+                              changes={pictures(doc)["Знак"]["id"]: PRINT}))
+        self.assertFalse(photo.exists())
+        self.assertFalse((folder / ".metadata").exists())
 
     def editor(self, prefix=""):
         page = self.open(prefix + FORM + ".xml")
@@ -217,3 +323,46 @@ class FormPicture(unittest.TestCase):
         self.assertEqual(result.findtext("BaseForm/ChildItems/PictureDecoration/Picture/Abs"), "Picture.png")
         self.assertEqual((ext / LOCAL).read_bytes(), self.local.read_bytes())
         self.assertIn(PHOTO.encode(), (self.root / LAYOUT).read_bytes())
+
+
+class McpPictures(test_mcp_modules.McpArea):
+    def setUp(self):
+        super().setUp()
+        main = self.folder / "Учёт"
+        write(main, "Configuration.xml", descriptor("Configuration", "Учёт", "<CommonPicture>Доставка</CommonPicture>"))
+        write(main, "CommonPictures/Доставка.xml", descriptor("CommonPicture", "Доставка"))
+        self.attach("configuration", main)
+        self.ext = self.folder / "Дополнение"
+        write(self.ext, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<Catalog>Товары</Catalog><CommonPicture>Склад</CommonPicture>", test_mcp_modules.PURPOSE))
+        write(self.ext, "CommonPictures/Склад.xml", descriptor("CommonPicture", "Склад"))
+        write(self.ext, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", "<Form>Карточка</Form>"))
+        write(self.ext, FORM + ".xml", descriptor("Form", "Карточка"))
+        write(self.ext, LAYOUT, SOURCE)
+        self.photo = self.ext / LOCAL
+        self.photo.parent.mkdir(parents=True)
+        self.photo.write_bytes(png(255, 0, 0))
+        self.attach("extension", self.ext, owner="main")
+        form = "Catalog.Товары.Form.Карточка"
+        state = self.ask("get_form_layout_snapshot", formPath=form)
+        self.args = dict(formPath=form, revision=state["revision"], refs=[state["children"][2]["ref"]])
+
+    def test_replace_local_picture(self):
+        result = self.ask("form_element_properties", **self.args, changes=[dict(name="Picture", value=PRINT)])
+        self.assertEqual(result.get("updated"), 1, result)
+        self.assertEqual(xml(self.ext / LAYOUT).findtext("ChildItems/PictureDecoration/Picture/Ref"), PRINT)
+        self.assertFalse(self.photo.exists())
+
+    def test_extension_requires_own_or_borrowed_picture(self):
+        result = self.ask("form_element_properties", **self.args, changes=[dict(name="Picture", value=COMMON)])
+        self.assertIn(COMMON, result.get("error", ""))
+        self.assertTrue(self.photo.exists())
+        result = self.ask("form_element_properties", **self.args, changes=[dict(name="Picture", value="CommonPicture.Склад")])
+        self.assertEqual(result.get("updated"), 1, result)
+
+    def test_remove_element_with_picture(self):
+        result = self.ask("remove_form_elements", **self.args)
+        self.assertEqual(result.get("removed"), 1, result)
+        self.assertFalse(self.photo.exists())
+        archived, = self.ws.runtime.glob("projects/**/Removed/*/" + LOCAL)
+        self.assertEqual(archived.read_bytes(), png(255, 0, 0))
