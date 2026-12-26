@@ -1,7 +1,7 @@
 // Tools of managed forms for MCP. They are registered in the order of mcp.mjs.
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
-import { changedProject, metadataProject } from "./mcpModules.mjs";
+import { changedObjectProject, changedProject, objectProject } from "./mcpModules.mjs";
 import "./web/formCommon.js";
 
 // Keep the reader's distinction between a borrowed member and a read-only member of the original.
@@ -58,7 +58,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "bind_form_command",
-    "Связать кнопку с командой формы и клиентской процедурой. Несуществующие кнопка и команда создаются. Для новой процедуры укажите createHandler. Сначала получите обе версии через get_form_layout_snapshot.",
+    "Связать кнопку с командой управляемой формы и клиентской процедурой, в том числе во внешнем объекте. Несуществующие кнопка и команда создаются. Для новой процедуры укажите createHandler. Сначала получите обе версии через get_form_layout_snapshot.",
     {
       formPath: fqn,
       button: z
@@ -77,7 +77,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       moduleRevision: z.string(),
     },
     saveBinding,
-    changedProject,
+    changedObjectProject,
   );
   tool(
     "bind_form_event",
@@ -155,7 +155,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "add_form_element",
-    "Добавить элемент по kind или dataPath из снимка. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита укажите kind=Attribute, name и type как в create_metadata.",
+    "Добавить элемент управляемой формы по kind или dataPath из снимка, в том числе во внешнем объекте. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata.",
     {
       formPath: fqn,
       revision: z.string(),
@@ -192,7 +192,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       });
       return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath };
     },
-    changedProject,
+    changedObjectProject,
   );
   tool(
     "remove_form_elements",
@@ -242,7 +242,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево формы и версии файлов. В расширении origin показывает источник, extensionForm.outdated — изменилась ли основная форма.",
+    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN его формы и projectName. В расширении origin показывает источник, extensionForm.outdated — изменилась ли основная форма.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
@@ -250,7 +250,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       return { ...layout(doc, project), dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
         revision: doc.revision, ...bindings(doc, project) };
     },
-    metadataProject,
+    objectProject,
   );
   tool(
     "refresh_form",
