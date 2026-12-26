@@ -466,10 +466,9 @@ class PythonForIde(Native):
                     self.assertIn("Обновите IDE", result.stderr)
                     self.assertFalse(mark.exists())
             (root / packages.resources("ide") / "package.json").write_text('{"profilePython": true}')
-        result = self.run_starter("launch", self.root)
+        result = self.run_starter("launch", self.root, path=self.parent)
         self.assertEqual(result.returncode, 0, result.stderr)
-        if os.name != "nt":
-            self.assertEqual(mark.read_text("utf8"), str(python))
+        self.assert_started(exe, mark, "" if os.name == "nt" else str(python))
 
     def test_launch(self):
         root = install(self.parent)
@@ -504,10 +503,13 @@ class PythonForIde(Native):
         self.assertFalse(mark.exists())
         result = self.run_starter("launch", project)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_started(exe, mark, "3.14" if os.name == "nt" else "")
+
+    def assert_started(self, exe, mark, expected):
         end = time.monotonic() + 30
         while True:  # Windows does not delete a running program.
             try:
-                self.assertEqual(mark.read_text(), "3.14" if os.name == "nt" else "")
+                self.assertEqual(mark.read_text("utf8"), expected)
                 exe.unlink()
                 break
             except (AssertionError, FileNotFoundError, PermissionError):
