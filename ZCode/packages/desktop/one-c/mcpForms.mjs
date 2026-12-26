@@ -41,7 +41,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   }
   tool(
     "add_form_fields",
-    "Добавить поля в форму элемента справочника. fields — имена реквизитов, например Наименование, СтепеньПрожарки. Повторы запрещены.",
+    "Добавить поля в сохранённую форму элемента справочника (OBJECT). fields — имена реквизитов, например Наименование. Для новой формы списка (LIST) задайте колонки через formFields в create_metadata. Готовую форму списка редактируйте через add_form_element. Повторы запрещены.",
     { formPath: fqn, fields: fieldNames, revision: z.string().optional() },
     async ({ formPath, fields, revision }, project) => {
       const { api } = project;

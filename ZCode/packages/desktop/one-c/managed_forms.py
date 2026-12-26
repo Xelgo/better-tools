@@ -122,7 +122,7 @@ def document_list(owner, name, purpose, form=()):
     return "".join(parts) + "</ChildItems></Table>"
 
 
-def build(spec, owner, version, ancestors=()):
+def build(spec, owner, version, ancestors=(), *, dump=None):
     purpose = purpose_for(spec, owner)
     if purpose != "CUSTOM" and (spec["kind"] != "Form" or purpose not in purposes_for(owner.tag)):
         raise ValueError("Недопустимое назначение формы")
@@ -173,6 +173,8 @@ def build(spec, owner, version, ancestors=()):
         version, versioned=True,
     )
     if "formFields" in spec:
+        if purpose == "LIST":
+            return _place_list_columns(raw, owner, attr, spec["formFields"], dump)
         return place_fields(raw, owner, spec["formFields"])
     return raw
 
@@ -295,6 +297,32 @@ def catalog_fields(owner):
     return result
 
 
+def _validate_field_selection(names):
+    if not isinstance(names, list) or not 1 <= len(names) <= 128:
+        raise ValueError("Выберите от 1 до 128 полей")
+
+
+def _place_list_columns(raw, owner, attribute, names, dump):
+    from form_elements import data_path, data_paths, place
+
+    _validate_field_selection(names)
+    available = data_paths(xml(raw), owner, dump)
+    selected = {attribute: available[attribute]}
+    # 动态列表的字段路径不同于对象属性。筛选公共布局生成器的字段后再按请求顺序生成整张表。
+    for name in names:
+        if not isinstance(name, str):
+            raise ValueError("Укажите имя колонки списка справочника")
+        path = data_path(attribute + "." + name, available)
+        field = available.get(path)
+        if not field or field["table"] != attribute:
+            raise ValueError("Нет такой колонки списка справочника — " + name)
+        if path in selected:
+            raise ValueError("Поле уже размещено — " + name)
+        selected[path] = field
+    result, _ = place(raw, dict(dataPath=attribute), selected)
+    return result
+
+
 def place_fields(raw, owner, names):
     # 向导与拖放共用布局规则，表格必须连同其列和数据路径一起生成。
     from form_elements import data_path, data_paths, place
@@ -306,8 +334,7 @@ def place_fields(raw, owner, names):
     expected = "cfg:CatalogObject." + owner.findtext("Properties/Name")
     if form.tag != "Form" or main is None or main.findtext("Type/Type") != expected:
         raise ValueError("Требуется форма с главным реквизитом объекта справочника")
-    if not isinstance(names, list) or not 1 <= len(names) <= 128:
-        raise ValueError("Выберите от 1 до 128 полей")
+    _validate_field_selection(names)
     paths = {(e.text or "").casefold() for e in form.findall("ChildItems//DataPath")}
     available = data_paths(form, owner)
     # 向导生成标准行号列，拖放单个属性时仍按用户选择生成。

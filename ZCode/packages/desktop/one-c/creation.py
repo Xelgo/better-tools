@@ -367,7 +367,7 @@ def insert(raw, path, content, before=None, *, container="ChildObjects", preserv
     return raw[:pos] + padding + encoded + line + indent + raw[pos:]
 
 
-def companion(spec, version, owner, ancestors=()):
+def companion(spec, version, owner, ancestors=(), *, dump=None):
     kind = spec["kind"]
     template = spec.get("templateType")
     if "templateFile" in spec:
@@ -386,7 +386,7 @@ def companion(spec, version, owner, ancestors=()):
 
         return "Rights.xml", empty(version)
     if kind in ("Form", "CommonForm"):
-        return "Form.xml", managed_forms.build(spec, owner, version, ancestors)
+        return "Form.xml", managed_forms.build(spec, owner, version, ancestors, dump=dump)
     if kind in ("Template", "CommonTemplate"):
         if spec.get("templateType") == "TextDocument":
             return "Template.txt", "\r\n".encode("utf-8-sig")
@@ -536,8 +536,10 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
         ):
             raise ValueError("Путь не соответствует владельцу")
         allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
-    if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
-        raise ValueError("Поля доступны для формы элемента справочника")
+    if "formFields" in body and (
+        kind != "Form" or cfg.tag != "Catalog" or body.get("formType") not in ("OBJECT", "LIST")
+    ):
+        raise ValueError("Поля доступны при создании формы элемента или списка справочника")
     if kind not in allowed:
         raise ValueError("Недопустимый вид метаданных для этого владельца")
     name = validate_name(body.get("name"))
@@ -566,7 +568,7 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
         updated = managed_forms.set_default(updated, body, ancestors)
     xml(updated)
     uid = xml(descriptor_bytes)[0].get("uuid")
-    extra = companion(body, root.get("version"), cfg, ancestors)
+    extra = companion(body, root.get("version"), cfg, ancestors, dump=dump)
     # 先发布独立文件，最后替换父描述。失败时只撤回本次创建且内容未变化的文件。
     with temporary_directory(prefix="bt-create-") as scratch:
         tmp = Path(scratch) / "owner"
