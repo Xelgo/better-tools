@@ -34,12 +34,29 @@ function objectNote(parent, text) {
   return note;
 }
 
-function objectReferences(group, items, kind) {
-  for (const item of items) {
+function objectReferences(group, items, kind, unlink) {
+  for (const [index, item] of items.entries()) {
     const action = item.target
       ? () => window.openReference(item.target).catch(e => status(e.message, true))
       : null;
-    objectLink(group, item.name, item.detail, action, { kind: kind || item.name.split(".")[0] });
+    const row = unlink ? document.createElement("div") : group;
+    objectLink(row, item.name, item.detail, action, { kind: kind || item.name.split(".")[0] });
+    if (unlink) {
+      row.className = "documentLink";
+      const remove = document.createElement("button");
+      remove.title = "Убрать связь";
+      remove.setAttribute("aria-label", remove.title + " с " + item.name);
+      remove.innerHTML = icon("x");
+      remove.onclick = () => unlink(index);
+      row.onkeydown = e => {
+        if (e.key !== "Delete" || e.repeat) return;
+        e.preventDefault();
+        e.stopPropagation();
+        remove.click();
+      };
+      row.append(remove);
+      group.append(row);
+    }
   }
   if (!items.length) objectNote(group, "В выгрузке нет связанных объектов");
 }
@@ -585,8 +602,9 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     const movements = page === "Движения";
     if (movements) objectFields(t, host, "Проведение", "Posting RealTimePosting RegisterRecordsDeletion RegisterRecordsWritingOnPost SequenceFilling PostInPrivilegedMode UnpostInPrivilegedMode");
     const group = objectGroup(host, movements ? "Регистры" : "Вводится на основании");
-    if (movements && prop("RegisterRecords")) metadataTools.movements(t,group,prop("RegisterRecords"));
-    objectReferences(group, prop(movements ? "RegisterRecords" : "BasedOn")?.items || []);
+    const links = prop(movements ? "RegisterRecords" : "BasedOn");
+    const unlink = doc && t.support && links?.items && metadataTools.documentLinks(t, group, links);
+    objectReferences(group, links?.items || [], null, unlink);
   } else if (page === "Формы") {
     objectForms(t, host, related("Form"), members.includes("Form"));
   } else if (page === "Макеты") {

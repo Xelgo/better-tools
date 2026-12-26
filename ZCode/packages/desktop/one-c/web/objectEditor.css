@@ -290,6 +290,8 @@
   border-radius: 0;
 }
 button.objectLink {color: var(--accent)}
+.documentLink {display: flex; align-items: center; border-bottom: 1px solid var(--line)}
+.documentLink .objectLink {min-width: 0; border: 0}
 .objectLink span {margin-right: auto}
 .objectLink small {font-size: var(--caption); max-width: 55%; color: var(--muted)}
 .objectSubsystems, .objectSubsystems ul {list-style: none; margin: 0; padding-inline-start: 16px}

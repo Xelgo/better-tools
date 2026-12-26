@@ -318,7 +318,7 @@ window.metadataTools = (() => {
     if (t?.saving || t?.previewing) return;
     const formAttribute = t?.mode === "form";
     if (t) projects.focus(t.n);
-    const revision = t
+    let revision = t
       ? null
       : api("metadata",configuration.path).then(
           (data) => data.revision,
@@ -368,6 +368,24 @@ window.metadataTools = (() => {
       suggested = "",
       busy = false;
     const prefix = t ? "" : schema.prefix;
+    const project = projects.forPath(configuration.path);
+    async function borrowType(node) {
+      if (busy || field("Done").disabled) return false;
+      busy = field("Form").inert = true;
+      field("Error").textContent = "";
+      try {
+        await projects.borrowType(node, project.workspaceId);
+        if (!projects.objects(node.kind, project).some(n => n.label === node.label))
+          throw Error("Не удалось обновить список типов");
+        if (!t) revision = project.schema.revision;
+        return true;
+      } catch (err) {
+        field("Error").textContent = err.message;
+        return false;
+      } finally {
+        busy = field("Form").inert = false;
+      }
+    }
     const suggest = () => {
       if (manual) return;
       const raw = name.value.startsWith(prefix) ? name.value.slice(prefix.length) : name.value;
@@ -442,6 +460,8 @@ window.metadataTools = (() => {
       const objectOnly = formAttribute && editing && formProp(t, editing, "MainAttribute") === "true";
       editor = hasType ? dataTypeEditor(schema, initial, {
         numeric, focusType, formAttribute, objectOnly, adopted: prop?.adopted,
+        extension: !locked && project.project.kind === "extension" && project.project.owner ? project : null,
+        borrowType,
       }) : null;
       showField("Template", ["Template","CommonTemplate"].includes(k));
       template.onchange();
@@ -569,35 +589,67 @@ window.metadataTools = (() => {
       name.select();
     }
   }
-  function movements(t, group, prop) {
-    if (!t.support) return;
-    const selected = (prop.items || []).map((x) => x.name);
+  function documentLinks(t, group, prop) {
+    const selected = prop.items.map(item => item.name);
+    const registers = prop.key === "RegisterRecords";
+    const key = registers ? "registers" : "basedOn";
     const picker = document.createElement("div");
     picker.className = "registerPicker";
-    picker.innerHTML =
-      '<input list="registerOptions" placeholder="Найти регистр" aria-label="Регистр"><datalist id="registerOptions"></datalist><button>Добавить</button>';
+    picker.innerHTML = '<input list="registerOptions"><datalist id="registerOptions"></datalist><button>Добавить</button>';
     const [input, list, button] = picker.children;
-    const sections = projects.forPath(t.path).children;
-    for (const folder of sections.filter((g) => g.type?.endsWith("Register"))) {
-      for (const n of folder.children) {
-        const ref = n.kind + "." + n.label;
-        if (!selected.includes(ref)) list.append(new Option(title(n.kind) + " · " + n.label, ref));
+    input.placeholder = registers ? "Найти регистр" : "Найти основание";
+    input.setAttribute("aria-label", registers ? "Регистр" : "Основание");
+    const choices = document.createElement("div");
+    const project = projects.forPath(t.path);
+    const options = [];
+    for (const kind of schema.documentLinks[prop.key]) {
+      for (const n of projects.objects(kind, project)) {
+        const ref = kind + "." + n.label;
+        const label = queryModel.types[kind] + "." + n.label;
+        options.push({ ref, label, name: n.label });
+        if (!selected.includes(ref)) list.append(new Option(label, ref));
       }
     }
-    button.onclick = async () => {
-      if (t.saving || t.previewing) return;
-      button.disabled = true;
+    async function change(refs, removed) {
+      if (t.saving || t.previewing || active !== t || !group.isConnected) return;
       try {
-        t.previewing = preview(t, { ...t.structure, registers: [...selected, input.value] });
+        const draft = { ...t.structure, [key]: refs };
+        if (removed) draft[key + "Duplicates"] = [...(draft[key + "Duplicates"] || []), removed];
+        t.previewing = preview(t, draft);
         await t.previewing;
       } catch (e) {
         status(e.message, true);
       } finally {
         t.previewing = null;
-        button.disabled = false;
       }
+    }
+    function add(ref) {
+      if (selected.includes(ref)) return status("Связь уже есть", true);
+      return change([...selected, ref]);
+    }
+    input.oninput = () => choices.replaceChildren();
+    button.onclick = () => {
+      const query = normalized(input.value);
+      const matches = options.filter(o => [o.name, o.ref, o.label].some(v => normalized(v) === query));
+      if (matches.length === 1) return add(matches[0].ref);
+      choices.replaceChildren();
+      if (!matches.length) return status("Выберите объект из списка", true);
+      objectNote(choices, "Уточните вид объекта");
+      for (const { ref, label } of matches) {
+        const choice = document.createElement("button");
+        choice.textContent = label;
+        choice.disabled = selected.includes(ref);
+        choice.onclick = () => add(ref);
+        choices.append(choice);
+      }
+      choices.querySelector("button:enabled")?.focus();
     };
-    group.append(picker);
+    group.append(picker, choices);
+    return index => {
+      const ref = selected[index], refs = selected.filter((_, i) => i !== index);
+      const occurrence = selected.slice(0, index).filter(name => name === ref).length;
+      return change(refs, refs.includes(ref) ? [ref, occurrence] : null);
+    };
   }
   return {
     init,
@@ -633,7 +685,7 @@ window.metadataTools = (() => {
     editCriterion: (t, criterionContent) => preview(t, { ...t.structure, criterionContent }),
     removeAttribute: (t,structure) => preview(t,structure,null,null,true),
     editForms: (t, forms) => preview(t, { ...t.structure, forms }),
-    movements,
+    documentLinks,
     editableType,
     changeType,
     chooseSources,

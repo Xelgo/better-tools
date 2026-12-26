@@ -25,6 +25,36 @@ class SubscriptionSources(Browser):
         page.locator("#tree").get_by_text(SUBSCRIPTION, exact=True).first.click()
         return page.locator('#palette [title="Выбрать источники"]'), page.locator("#metadataDialog")
 
+    def test_handler_name(self):
+        write(self.root, "Configuration.xml", descriptor(
+            "Configuration", "Проект", f"<Document>Приход</Document><EventSubscription>{SUBSCRIPTION}</EventSubscription>"
+            "<CommonModule>История</CommonModule>"))
+        write(self.root, "CommonModules/История.xml", descriptor("CommonModule", "История", properties="<Server>true</Server>"))
+        handler = "ОперацияПриЗаписи"
+        signature = f"Процедура {handler}(Источник, Отказ) Экспорт"
+        with self.session() as page:
+            self.open(page)
+            page.locator('#objectPage [data-key="Source"] select').select_option(label="ДокументОбъект.Приход")
+            page.locator('#objectPage [data-key="Event"] select').select_option("OnWrite")
+            page.evaluate('document.getElementById("eventSearch").value = "Фильтр"')
+            page.locator('#objectPage .createHandler').click()
+            page.locator("#wsDialog input").fill(handler)
+            expect(page.locator("#eventSignature")).to_have_text(signature)
+            page.click("#wsApply")
+            page.wait_for_function("active.mode === 'bsl' && active.dirty")
+            expect(page.locator("#eventSearch")).to_have_value("Фильтр")
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+            self.open(page)
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+        text = (self.root / "CommonModules/История/Ext/Module.bsl").read_text("utf-8-sig")
+        self.assertEqual(text.count("Процедура "), 1)
+        self.assertIn(signature, text)
+        with self.session() as page:
+            self.open(page)
+            expect(page.locator('#objectPage [data-key="Handler"] input')).to_have_value("CommonModule.История." + handler)
+
     def test_event_of_defined_type(self):
         with self.session() as page:
             edit, dialog = self.open(page)

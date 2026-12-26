@@ -28,6 +28,7 @@ from metadata import EXTERNAL_FORMATS, GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS
 from properties import _apply_order, _spans, inspect_xml, patch_xml
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
+DOCUMENT_LINKS = {"registers": ("RegisterRecords", REGISTERS), "basedOn": ("BasedOn", SECTIONS - {"Report", "DataProcessor"})}
 REFERENCE = "Object Ref Selection List Manager"
 REGISTER = "Record Manager Selection List RecordSet RecordKey"
 GENERATED = {
@@ -325,6 +326,7 @@ def catalog(dump):
         fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
         groups=groups,
         typed=["Attribute"] if dump.external else sorted(TYPED),
+        documentLinks={key: sorted(kinds) for key, kinds in DOCUMENT_LINKS.values()},
         refs=REFS,
         typeGroups=GROUPS,
         typeLabels={key: TYPE_NAMES[key] for key in (*PRIMITIVES, *GROUPS, "AnyIBRef")},
@@ -707,6 +709,10 @@ def write_members(raw, base, existing, selected, added):
     # 部分导出的引用可能是 UUID。原有条目直接复用原始字节，只有新增条目才生成 XML。
     # 保留已有重复引用的相对位置；一个复选框控制该引用的全部原始条目。
     keep = [f"{base}.{i}" for i, ref in enumerate(existing) if ref in selected]
+    return write_items(raw, base, "Content", keep, added)
+
+
+def write_items(raw, base, tag, keep, added):
     spans = _spans(raw, {base, *keep}, whole=True)
     start, end = spans[base]
     line = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -717,11 +723,33 @@ def write_members(raw, base, existing, selected, added):
         ns += ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
     items.extend(f'<xr:Item{ns} xsi:type="xr:MDObjectRef">{escape(ref)}</xr:Item>'.encode()
                  for ref in added)
-    replacement = b"<Content/>"
+    replacement = f"<{tag}/>".encode()
     if items:
         prefix = indent + b"\t"
-        replacement = b"<Content>" + prefix + prefix.join(items) + indent + b"</Content>"
+        replacement = f"<{tag}>".encode() + prefix + prefix.join(items) + indent + f"</{tag}>".encode()
     return raw[:start] + replacement + raw[end:]
+
+
+def document_rows(prop, refs, removed):
+    positions = {}
+    for i, item in enumerate(prop["items"]):
+        positions.setdefault(item["name"], []).append(i)
+    # Equal names can have different XML. Replay removals among occurrences of the same name.
+    if not isinstance(removed, list):
+        raise ValueError("Неверный список удалённых ссылок")
+    for pair in removed:
+        if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str):
+            raise ValueError("Неверная ссылка документа")
+        ref, occurrence = pair
+        indices = positions.get(ref, [])
+        if type(occurrence) is not int or len(indices) < 2 or not 0 <= occurrence < len(indices):
+            raise ValueError("Неверный номер ссылки документа")
+        indices.pop(occurrence)
+    wanted = Counter(refs)
+    if any(count > 1 and count > len(positions.get(ref, ())) for ref, count in wanted.items()):
+        raise ValueError("Связь уже есть")
+    rows = sorted(i for ref, indices in positions.items() for i in indices[:wanted[ref]])
+    return [f"{prop['id']}.{i}" for i in rows], [ref for ref in refs if ref not in positions]
 
 
 def patch_type_state(raw, root, ref, mode, updates):
@@ -920,7 +948,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
             if entry["id"] in initial_properties:
                 changes.update(property_changes(entry, initial_properties[entry["id"]]))
         raw = patch_xml(raw, changes)
-    if types or "registers" in draft:
+    if types or DOCUMENT_LINKS.keys() & draft.keys():
         nodes = inspect_xml(raw)["nodes"]
         data.annotate(nodes, mode)
         by_id = {n["id"]: n for n in nodes}
@@ -938,24 +966,28 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
                 updates[prop["id"]], type_states[ref] = adopted_description(spec, prop["types"], cfg, numeric)
             else:
                 updates[prop["id"]] = typed(spec, cfg, numeric)
-        if "registers" in draft:
-            refs = draft["registers"]
-            if owner.tag != "Document" or not isinstance(refs, list) or len(set(refs)) != len(refs):
-                raise ValueError("Неверный список регистров")
-            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in REGISTERS}
-            if not set(refs) <= known:
-                raise ValueError("Регистр отсутствует в конфигурации")
-            prop = next((p for p in nodes[0]["props"] if p["key"] == "RegisterRecords"), None)
-            if not prop:
-                raise ValueError("В документе нет свойства «Движения»")
-            # 导出按寄存器 UUID 排序，与选择顺序和寄存器类型无关。
-            def register_uuid(ref):
+        for field, (key, kinds) in DOCUMENT_LINKS.items():
+            if field not in draft:
+                continue
+            refs = draft[field]
+            if (owner.tag != "Document" or "0.0" not in writable or not isinstance(refs, list)
+                    or not all(isinstance(r, str) for r in refs)):
+                raise ValueError("Неверный список ссылок документа")
+            prop = next((p for p in nodes[0]["props"] if p["key"] == key), None)
+            if not prop or "items" not in prop:
+                raise ValueError("В документе нет списка " + key)
+            keep, added = document_rows(prop, refs, draft.get(field + "Duplicates", []))
+            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in kinds}
+            if not set(added) <= known:
+                raise ValueError("Объект отсутствует в конфигурации")
+
+            def object_uuid(ref):
                 path = object_path(*ref.split(".", 1))
                 return xml(dump.path(path))[0].get("uuid", "").lower()
 
-            items = "".join(f'<xr:Item xsi:type="xr:MDObjectRef">{escape(r)}</xr:Item>'
-                            for r in sorted(refs, key=register_uuid))
-            updates[prop["id"]] = "<RegisterRecords>" + items + "</RegisterRecords>"
+            if field == "registers":
+                added.sort(key=object_uuid)
+            raw = write_items(raw, prop["id"], key, keep, added)
         # 先替换 Type，再补 InternalInfo，避免新增节点造成原始 XML 位置标识偏移。
         spans = _spans(raw, updates, whole=True)
         for ref, (start, end) in sorted(spans.items(), key=lambda pair: pair[1], reverse=True):

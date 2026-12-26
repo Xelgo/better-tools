@@ -1,6 +1,6 @@
 """Method edits in the current Monaco model and the module comparison."""
 
-from test_module_panel import Browser, open_module
+from test_module_panel import Browser, descriptor, expect, open_module, write
 from form_commands import handler_source
 from module_methods import edit
 
@@ -89,6 +89,57 @@ def insertions():
 
 
 class ModuleEdits(Browser):
+    def test_command_handler(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Проект",
+              "<CommonCommand>Просмотр</CommonCommand><Catalog>Товары</Catalog>"))
+        write(self.root, "CommonCommands/Просмотр.xml", descriptor("CommonCommand", "Просмотр"))
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары",
+              '<Command uuid="11111111-2222-3333-4444-555555555555"><Properties><Name>Печать</Name></Properties></Command>'))
+        common = "CommonCommands/Просмотр/Ext/CommandModule.bsl"
+        local = "Catalogs/Товары/Commands/Печать/Ext/CommandModule.bsl"
+        write(self.root, common, "")
+        code = ("&НаКлиенте\nПроцедура ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)"
+                "\n\t\nКонецПроцедуры\n")
+        with self.session() as page:
+            action = page.get_by_role("button", name="Вставить обработчик команды")
+            for path in (common, local):
+                open_module(page, path)
+                expect(action).to_be_visible()
+                self.assertFalse(page.evaluate("active.dirty"))
+                self.assertEqual(page.evaluate("active.model.getValue()"), "")
+                action.click()
+                expect(action).to_be_hidden()
+                self.assertEqual(page.evaluate("active.model.getValue()").replace("\r\n", "\n"), code)
+                self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 3)
+                page.keyboard.press("ControlOrMeta+z")
+                expect(action).to_be_visible()
+                self.assertEqual(page.evaluate("active.model.getValue()"), "")
+                action.click()
+                page.click("#save")
+                page.wait_for_function("!active.saving && !active.dirty")
+                self.assertEqual((self.root / path).read_text("utf-8-sig"), code)
+
+    def test_borrowed_command(self):
+        ext = self.folder / "extension"
+        write(ext, "Configuration.xml", descriptor(
+            "Configuration", "Дополнение", "<CommonCommand>Просмотр</CommonCommand><CommonCommand>Доп_Отчёт</CommonCommand>",
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(ext, "CommonCommands/Просмотр.xml", descriptor(
+            "CommonCommand", "Просмотр", properties="<ObjectBelonging>Adopted</ObjectBelonging>"))
+        write(ext, "CommonCommands/Доп_Отчёт.xml", descriptor("CommonCommand", "Доп_Отчёт"))
+        with self.session() as page:
+            prefix = page.evaluate("""async path => (await projects.post({
+                op:"project", kind:"extension", owner:"main", path
+            })).projects.at(-1).prefix""", str(ext))
+            page.reload()
+            action = page.locator("#commandHandler")
+            open_module(page, prefix + "CommonCommands/Доп_Отчёт/Ext/CommandModule.bsl")
+            expect(action).to_be_visible()
+            open_module(page, prefix + "CommonCommands/Просмотр/Ext/CommandModule.bsl")
+            self.assertEqual(page.evaluate("active.n.parent.extensionOrigin"), "borrowed")
+            self.assertEqual(page.evaluate("active.model.getValue()"), "")
+            expect(action).to_be_hidden()
+
     def test_same_insertion_in_editor_and_mcp(self):
         method = "Процедура Новая()\nКонецПроцедуры"
 
