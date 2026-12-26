@@ -454,10 +454,7 @@ class PythonForIde(Native):
             fake_python(other, (3, 13, 1))
             self.assertEqual(self.python(ONEC_PYTHON=str(other))["note"], str(other))
 
-    def test_two_launches(self):
-        first, second = self.root / "Один", self.root / "Два"
-        first.mkdir()
-        second.mkdir()
+    def launch_profile(self):
         root = install(self.parent)
         (self.home / "applications.json").write_text(
             json.dumps(dict(directory=str(self.parent), ide={"1.2.3": str(self.parent)})), "utf8")
@@ -467,6 +464,28 @@ import os
 from pathlib import Path
 (Path(os.environ["ZCODE_1C_ROOT"]) / "started").touch()
 """)
+        env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.home.parent), PATH=str(self.folder))
+        return exe, env, self.home / "starter-request.json"
+
+    def test_request_from_old_shortcut(self):
+        exe, env, inbox = self.launch_profile()
+        first, second = self.root / "Один", self.root / "Два"
+        first.mkdir()
+        second.mkdir()
+        fake_python(self.file, (3, 12, 1))
+        # 1.1.14 has already exited. Nobody else can take this request.
+        inbox.write_text(json.dumps(str(second)), "utf8")
+        env["ZCODE_1C_ROOT"] = str(first)
+        subprocess.run([EXE, "--after-update"], env=env, check=True, timeout=60)
+        self.assertFalse(inbox.exists())
+        self.assert_started(exe, second / "started", "")
+        self.assertTrue((first / "started").exists())
+
+    def test_two_launches(self):
+        exe, env, inbox = self.launch_profile()
+        first, second = self.root / "Один", self.root / "Два"
+        first.mkdir()
+        second.mkdir()
         program(self.file, """
 import os, sys, time
 from pathlib import Path
@@ -479,8 +498,6 @@ for _ in range(500):
 exec(sys.argv[sys.argv.index("-c") + 1])
 """)
         profile = self.home.parent
-        env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), PATH=str(self.folder))
-        inbox = self.home / "starter-request.json"
 
         def wait_for(path):
             end = time.monotonic() + 10

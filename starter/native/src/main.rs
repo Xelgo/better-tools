@@ -317,6 +317,27 @@ fn theme_controls(web: &WebView, choice: Option<Theme>) {
     });
 }
 
+fn take_request(inbox: &Path) -> Option<Option<PathBuf>> {
+    let bytes = fs::read(inbox).ok()?;
+    fs::remove_file(inbox).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+// A shortcut can still run 1.1.14, which exits as soon as it writes the request.
+fn finish_launch(app: &mut app::App, inbox: &Path, mut result: Result<Value>) -> Result<Value> {
+    while app.exit {
+        let Some(request) = take_request(inbox) else {
+            break;
+        };
+        app.exit = false;
+        result = match request {
+            Some(path) => app.open(&path),
+            None => app.run("list", &Value::Null, &|_| ()),
+        };
+    }
+    result
+}
+
 fn run() -> Result<()> {
     let profile = profile()?;
     env::set_var("ZCODE_DATA_BASE_DIR", &profile);
@@ -366,7 +387,8 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if let Some(root) = root {
-        app.first = app.open(&root)?;
+        let result = app.open(&root);
+        app.first = finish_launch(&mut app, &inbox, result)?;
         if app.exit {
             return Ok(());
         }
@@ -456,29 +478,27 @@ fn run() -> Result<()> {
             let (id, result) = match recv.recv_timeout(Duration::from_millis(500)) {
                 Ok(request) => {
                     let action = request["action"].as_str().unwrap_or("");
-                    (
-                        request["id"].as_u64().unwrap_or(0),
-                        app.run(action, &request["data"], &|progress| {
-                            let _ = proxy.send_event(Ui::Reply(0, progress));
-                        }),
-                    )
+                    let result = app.run(action, &request["data"], &|progress| {
+                        let _ = proxy.send_event(Ui::Reply(0, progress));
+                    });
+                    let result = if action == "launch" {
+                        finish_launch(&mut app, &inbox, result)
+                    } else {
+                        result
+                    };
+                    (request["id"].as_u64().unwrap_or(0), result)
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if !inbox.is_file() {
-                        continue;
-                    }
-                    let Ok(bytes) = fs::read(&inbox) else {
+                    let Some(request) = take_request(&inbox) else {
                         continue;
                     };
-                    if fs::remove_file(&inbox).is_err() {
-                        continue;
-                    }
                     let _ = proxy.send_event(Ui::Focus);
-                    let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes) else {
+                    let Some(path) = request else {
                         continue;
                     };
-                    (0, app.open(&path))
+                    let result = app.open(&path);
+                    (0, finish_launch(&mut app, &inbox, result))
                 }
             };
             if app.exit {
@@ -571,6 +591,18 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_without_a_folder_keeps_the_picker_open() {
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app::App::new(home.path().into()).unwrap();
+        let inbox = home.path().join("starter-request.json");
+        fs::write(&inbox, "null").unwrap();
+        app.exit = true;
+        let reply = finish_launch(&mut app, &inbox, Ok(json!({}))).unwrap();
+        assert!(!app.exit && !inbox.exists());
+        assert!(reply["entries"].is_array());
+    }
 
     #[test]
     fn cancel_belongs_to_one_command() {
