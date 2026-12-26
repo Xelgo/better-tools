@@ -46,10 +46,15 @@
 #problemSubsystems:enabled {
   color: var(--accent);
 }
+#objectProgress,
 #projectProgress,
 #problemList span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+#objectProgress {
+  min-width: 0;
+  flex: 1;
 }
 #projectProgress,
 #problemList p,

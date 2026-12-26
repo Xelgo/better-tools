@@ -44,5 +44,5 @@ window.createDebugPlaces = (tracker) => {
       <td><button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button></td></tr>`;
   }
 
-  return { row };
+  return { row, place };
 };

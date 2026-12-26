@@ -360,6 +360,8 @@ window.watchMetadata = () => {
           if (stamps && stamps[path] !== stamp) contextChanges.add(project.workspaceId);
           try {
             await update(n, manual);
+            // 轮询可能只更新了配置树的时间戳，通知里没有路径，仍需清理已删除对象的检查结果。
+            if (n === project.cfg && n.stamp !== stamp) changed.add(path);
             if (n === project.cfg && project.offline) {
               project.offline = false;
               contextChanges.add(project.workspaceId);
@@ -411,6 +413,7 @@ window.watchMetadata = () => {
       }
     }
     void window.bslDiagnostics?.filesChanged(changed);
+    window.objectCheck?.changed(changed, reset);
     void serverCalls.refresh(changes, changed, manual);
     // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.
     if ($("metadataDialog").open) return;

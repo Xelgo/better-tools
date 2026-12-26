@@ -44,6 +44,7 @@ async function saveTab(t, quiet = false) {
     });
     const data = await r.json();
     if (!r.ok) throw Error(data.error);
+    window.objectCheck?.changed(new Set([t.path]));
     usageSearch.changed(t.path);
     if (t.mode === "object") {
       t.n.stamp = data.stamp;
