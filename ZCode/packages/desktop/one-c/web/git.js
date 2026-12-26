@@ -22,7 +22,7 @@ window.gitTree = (() => {
   }
 
   function filtering() {
-    button.hidden = !projects.nodes.some(n => n.project.gitRoot);
+    button.hidden = !projects.gitNodes.some(n => n.project.gitRoot);
     return !button.hidden && gitTree.changedOnly;
   }
 
@@ -71,7 +71,7 @@ window.gitTree = (() => {
 
   function empty() {
     if (!filtering()) return "<p>Объекты не найдены</p>";
-    const repos = projects.nodes.filter(n => n.project.gitRoot);
+    const repos = projects.gitNodes.filter(n => n.project.gitRoot);
     let message = "Незакоммиченных изменений нет";
     if (repos.some(n => n.git?.count)) message = "Объекты не найдены";
     else if (repos.some(n => !n.git)) message = "Проверяем изменения Git…";
@@ -85,7 +85,7 @@ window.gitTree = (() => {
   }
 
   async function refresh(changes, manual) {
-    const nodes = projects.nodes.filter(n => n.project.gitRoot);
+    const nodes = projects.gitNodes.filter(n => n.project.gitRoot);
     if (!nodes.length) return;
     // Finish the scheduled poll even if the watcher has since started. It
     // cannot report a write between the initial snapshot and its first watch.
@@ -262,8 +262,9 @@ window.gitTools = (() => {
       !ready ||
       !snapshot.unstagedChanges.some((c) => c.isConflicted && c.workspaceRelativePath === path());
     $("gitMessage").disabled = !ready;
-    const current = projects.nodes.find((n) => n.workspaceId === project);
-    $("gitConnect").hidden = !current || !!current.project.gitRoot;
+    const current = projects.gitNodes.find((n) => n.workspaceId === project);
+    $("gitConnect").hidden = !current || !!current.project.gitRoot ||
+      current.project.kind === "externalFolder" || !!current.project.externalFolder;
     $("gitConnect").disabled = !!current?.error || writing;
     for (const option of $("gitAction").options) {
       const op = option.value;
@@ -570,12 +571,12 @@ window.gitTools = (() => {
 
   function chosen(target) {
     const id = target || project || active?.n?.workspaceId || selected?.workspaceId;
-    return projects.nodes.find((n) => n.workspaceId === id) || projects.nodes[0];
+    return projects.gitNodes.find((n) => n.workspaceId === id) || projects.gitNodes[0];
   }
 
   async function open() {
     if (writing) return;
-    const nodes = projects.nodes;
+    const nodes = projects.gitNodes;
     const target = requested;
     requested = null;
     const next = chosen(target?.id);
@@ -610,7 +611,7 @@ window.gitTools = (() => {
 
   /** The project shown here may have been removed from the workspace. */
   function projectsChanged() {
-    if (!project || projects.nodes.some((n) => n.workspaceId === project)) return;
+    if (!project || projects.gitNodes.some((n) => n.workspaceId === project)) return;
     void gitHistory.open();
     if (!$("gitBar").hidden) void open();
   }
@@ -630,12 +631,12 @@ window.gitTools = (() => {
   /** Outside of Git a command belongs to the project of the active tab, without tabs to the one chosen in Git. */
   function commandProject() {
     const id = active ? active.n.workspaceId : project || chosen()?.workspaceId;
-    return projects.nodes.find((n) => n.workspaceId === id);
+    return projects.gitNodes.find((n) => n.workspaceId === id);
   }
 
   /** Why the command cannot run now, an empty line when it can. */
   function unavailable(id) {
-    if (!projects.nodes.length) return "Нет подключённых проектов";
+    if (!projects.gitNodes.length) return "Нет подключённых проектов";
     const outside = $("gitBar").hidden;
     if (!outside && !control(id).disabled) return "";
     if (writing) return "Выполняется операция Git";
@@ -698,14 +699,14 @@ window.gitTools = (() => {
     return items;
   }
 
-  $("gitConnect").onclick = () => projects.connectGit(projects.nodes.find((n) => n.workspaceId === project));
+  $("gitConnect").onclick = () => projects.connectGit(projects.gitNodes.find((n) => n.workspaceId === project));
   $("gitProject").onchange = (e) => select(e.target.value);
   $("gitRefresh").onclick = async () => {
-    const node = projects.nodes.find(n => n.workspaceId === project);
+    const node = projects.gitNodes.find(n => n.workspaceId === project);
     if (node && !node.project.gitRoot) {
       try {
         const state = await api("workspace");
-        if (node.workspaceId !== project || !projects.nodes.includes(node)) return;
+        if (node.workspaceId !== project || !projects.gitNodes.includes(node)) return;
         node.project.gitRoot = state.projects.find(p => p.id === project)?.gitRoot || "";
       } catch (error) {
         return message(error.message, true);

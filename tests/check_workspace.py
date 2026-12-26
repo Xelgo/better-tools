@@ -11,6 +11,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     base = Path(tmp).resolve()
     profile = base / "profile"
     appdata = base / "appdata"
+    (base / "db").mkdir()
+    (base / "db/1Cv8.1CD").touch()
     ini = appdata / ("1C/1CEStart" if os.name == "nt" else ".1C/1cestart") / "ibases.v8i"
     ini.parent.mkdir(parents=True)
     ini.write_text(
@@ -70,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator("#config")).to_be_disabled()
         expect(page.locator("#notice")).to_be_hidden()
         commands = page.locator("#projectAssistant button").all_text_contents()
-        assert len(commands) == 9
+        assert len(commands) == 8
         assert not page.request.get(url + "/api/tree").ok
         page.click("#addProject")
         expect(page.locator("#wsKind")).to_be_enabled()
@@ -110,7 +112,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.keyboard.press("Escape")
         expect(menu).to_be_hidden()
         for command, title in zip(commands, [
-            "Новая конфигурация", "Новое расширение", "Новая внешняя обработка", "Новый внешний отчёт",
+            "Новая конфигурация", "Новое расширение", "Внешние обработки и отчёты",
             "Помощник проектов", "Импорт конфигурации и расширений", "Импорт внешних объектов",
             "Импорт проектов из Git", "Поиск проектов 1С",
         ], strict=True):
