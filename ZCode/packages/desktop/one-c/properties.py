@@ -814,14 +814,15 @@ def _project(raw, changes=()):
                     if lang != "ru":
                         fields[-1]["language"] = lang
                 continue
-            if len(field):
+            references = parent is None and key in ("BasedOn", "RegisterRecords", "InputByString", "Owners")
+            if len(field) or (references and not (field.text or "").strip()):
                 # Avoid embedding entire configurations, DCS schemas and image contents.
                 value = ", ".join((v.text or "").strip() or v.get("name") or v.tag
                                   for v in field[:10])
                 if len(field) > 10 or len(value) > 500:
                     value = value[:500] + f" … ({len(field)})"
                 add(field, key, value)
-                if parent is None and key in ("BasedOn", "RegisterRecords", "InputByString"):
+                if references:
                     fields[-1]["items"] = [
                         dict(name=v.text, target=_target(v.text)) for v in field if v.text
                     ]
