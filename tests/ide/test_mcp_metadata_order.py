@@ -1,9 +1,10 @@
-"""Reorder existing enum values through the metadata writer and, with the SDK installed, real MCP stdio."""
+"""Reorder existing metadata through the IDE writer and, with the SDK installed, real MCP stdio."""
 
 from contextlib import contextmanager
 import subprocess
 import unittest
 from uuid import uuid4
+from xml.etree.ElementTree import tostring
 
 from check_forms import descriptor, write
 from check_metadata_scenarios import APP, MCP
@@ -13,6 +14,7 @@ from test_mcp_modules import McpArea, PURPOSE
 
 
 TOOL = "reorder_enum_values"
+COLUMN_TOOL = "reorder_tabular_section_columns"
 ENUM = "ТД_ВидОперации"
 FQN = "Enum." + ENUM
 REL = "Enums/" + ENUM + ".xml"
@@ -21,7 +23,7 @@ FIRST, SECOND, THIRD = "Поступление", "Выдача", "Возврат
 SDK = (APP.parent / "node_modules/@modelcontextprotocol/server/package.json").is_file()
 
 
-class McpEnumOrder(McpArea):
+class McpMetadataOrder(McpArea):
     def setUp(self):
         super().setUp()
         self.client = None
@@ -75,11 +77,11 @@ class McpEnumOrder(McpArea):
                 self.attach("configuration", root)
         return root
 
-    def details(self, project, client=None):
+    def details(self, project, client=None, *, fqn=FQN):
         if client:
-            result = client.call("get_metadata_details", projectName=project, objectFqns=[FQN])
+            result = client.call("get_metadata_details", projectName=project, objectFqns=[fqn])
         else:
-            result = self.ask("get_metadata_details", project, objectFqns=[FQN])
+            result = self.ask("get_metadata_details", project, objectFqns=[fqn])
         item, = result["objects"]
         return item
 
@@ -180,6 +182,73 @@ class McpEnumOrder(McpArea):
             page.locator("#save").click()
             page.wait_for_function("!active.dirty && !active.saving")
         self.assertEqual((main / REL).read_bytes(), (extension / REL).read_bytes())
+
+    def test_document_columns_in_extension(self):
+        main = self.project(MAIN)
+        extension = self.project(EXTENSION, extension=True)
+        document = "Document.ТД_ОперацияПроката"
+        path = "Documents/ТД_ОперацияПроката.xml"
+        positions = document + ".TabularSection.Позиции"
+        discounts = document + ".TabularSection.Скидки"
+        price = positions + ".Attribute.Цена"
+        operations = [dict(action="create", fqn=f) for f in (
+            document, positions, positions + ".Attribute.Товар", positions + ".Attribute.Количество",
+        )] + [dict(action="create", fqn=price, properties=[dict(name="Synonym", value="Цена проката"),
+                                                           dict(name="Type", value="Number(15,2)")])]
+        operations += [dict(action="create", fqn=f) for f in (discounts, discounts + ".Attribute.Процент")]
+        created = self.ask("apply_metadata_changes", EXTENSION, operations=operations)
+        self.assertNotIn("error", created)
+        self.assertNotIn("error", self.ask("create_metadata", MAIN, fqn=document))
+
+        guide, = self.call(("get_tool_guide", {"toolName": COLUMN_TOOL}))
+        self.assertIn(positions, guide["description"])
+        self.assertEqual(set(guide["schema"]["required"]), {"projectName", "fqn", "revision", "columns"})
+        before_main, before_extension = snapshot(main), snapshot(extension)
+        positions_state = self.details(EXTENSION, fqn=positions)
+        discounts_state = self.details(EXTENSION, fqn=discounts)
+        price_properties = self.details(EXTENSION, fqn=price)["properties"]
+        self.assertEqual(price_properties["Synonym"], "Цена проката")
+        self.assertEqual(positions_state["revision"], discounts_state["revision"])
+        self.assertNotEqual(positions_state["orderRevision"], discounts_state["orderRevision"])
+        self.assertEqual([n["name"] for n in positions_state["children"] if n["kind"] == "Attribute"],
+                         ["Товар", "Количество", "Цена"])
+
+        columns = ["Товар", "Цена", "Количество"]
+        reorder = dict(fqn=positions, columns=columns)
+        wrong_owner = self.ask(COLUMN_TOOL, EXTENSION, **reorder, revision=discounts_state["orderRevision"])
+        self.assertIn("orderRevision", wrong_owner["error"])
+        foreign_column = self.ask(COLUMN_TOOL, EXTENSION, fqn=positions, columns=["Товар", "Цена", "Процент"],
+                                  revision=positions_state["orderRevision"])
+        self.assertIn("Процент", foreign_column["error"])
+        self.assertEqual(snapshot(extension), before_extension)
+
+        saved = self.ask(COLUMN_TOOL, EXTENSION, **reorder, revision=positions_state["orderRevision"])
+        self.assertEqual(saved["order"], columns)
+        if SDK:
+            with self.stdio(self.origin, self.key) as reopened:
+                fresh = self.details(EXTENSION, reopened, fqn=positions)
+        else:
+            fresh = self.details(EXTENSION, fqn=positions)
+        self.assertEqual([n["name"] for n in fresh["children"] if n["kind"] == "Attribute"], columns)
+        self.assertEqual(fresh["orderRevision"], saved["orderRevision"])
+        self.assertEqual(self.details(EXTENSION, fqn=price)["properties"], price_properties)
+
+        expected = xml(before_extension[path])[0]
+        wanted = expected.find("ChildObjects/TabularSection/ChildObjects")
+        self.assertEqual([node.findtext("Properties/Name") for node in wanted], ["Товар", "Количество", "Цена"])
+        tails = [node.tail for node in wanted]
+        wanted[:] = [wanted[0], wanted[2], wanted[1]]
+        for node, tail in zip(wanted, tails):
+            node.tail = tail
+        self.assertEqual(wanted[1].findtext("Properties/Type/NumberQualifiers/FractionDigits"), "2")
+        self.assertEqual(tostring(xml(extension / path)[0]), tostring(expected))
+        current = snapshot(extension)
+        before_extension[path] = current[path]
+        self.assertEqual(current, before_extension)
+        self.assertEqual(snapshot(main), before_main)
+        stale = self.ask(COLUMN_TOOL, EXTENSION, **reorder, revision=positions_state["orderRevision"])
+        self.assertIn("orderRevision", stale["error"])
+        self.assertEqual(snapshot(extension), current)
 
     @unittest.skipUnless(SDK, "Direct MCP stdio needs the desktop MCP SDK")
     def test_direct_open(self):
