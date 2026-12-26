@@ -35,6 +35,12 @@ def integer(el, path, default=0):
     return int(el.findtext(path) or default)
 
 
+def grid_cells(height, rows, widths):
+    default = widths['']
+    return ((height - len(rows)) * max(1, default)
+            + sum(max(1, widths.get(row['grid'], default)) for row in rows.values()))
+
+
 def project(raw):
     if b'<!DOCTYPE' in raw or b'\0' in raw or NS.encode() not in raw[:4096]:
         raise ValueError(tr('Ожидался макет табличного документа'))
@@ -114,9 +120,9 @@ def project(raw):
     if height>MAX_ROWS or any(g['size']>MAX_COLUMNS for g in grids.values()):
         raise ValueError(tr('Размер листа превышает возможности редактора'))
     # 工作区留白不属于 XML 尺寸，接近渲染上限时先保留原表格。
-    used=sum(max(1,grids.get(rec['grid'],grids[''])['size']) for rec in rows.values())
+    used=grid_cells(height,rows,{gid:g['size'] for gid,g in grids.items()})
     default_width=max(1,grids['']['size'])
-    remaining=max(0,MAX_CELLS-used-(height-len(rows))*default_width)
+    remaining=max(0,MAX_CELLS-used)
     extra_rows=min(SPARE,MAX_ROWS-height,remaining//default_width)
     view_height=height+extra_rows
     extra_cols=min(SPARE,(remaining-extra_rows*default_width)//view_height)
@@ -395,7 +401,13 @@ class SheetWriter:
             self.grids[gid]=node
         return self.grids[gid]
 
-    def grow(self, height, widths):
+    def grow(self, height, widths, *, check_size=False):
+        if check_size:
+            current = {gid: grid['size'] for gid, grid in self.sheet['grids'].items()}
+            final = {gid: max(size, widths.get(gid, 0)) for gid, size in current.items()}
+            if ((height > self.sheet['height'] or final != current)
+                    and grid_cells(height, self.sheet['rows'], final) > MAX_CELLS):
+                raise ValueError(tr('Размер листа после расширения превышает {limit} позиций ячеек', {'limit': MAX_CELLS}))
         if height>self.sheet['height']:
             if first(self.root,'height') is None:
                 self.add(self.doc.createElement('height'))
@@ -478,17 +490,18 @@ class SheetWriter:
                 remove(cell,'detailParameter')
         return True
 
-    def area(self, index, edit, widths):
+    def area(self, index, edit, widths, row_limit, expand):
         if index.startswith('new'):
             if edit.keys()!={'name','r','end','c','right','grid'}:
                 raise ValueError(tr('Нужны координаты области'))
             gid=edit['grid']
             if not isinstance(gid,str) or gid not in self.sheet['grids']:
                 raise ValueError(tr('Неизвестная сетка колонок'))
-            r=bounded(edit['r'],-1,self.sheet['viewHeight']-1)
-            c=bounded(edit['c'],-1,self.sheet['grids'][gid]['viewSize']-1)
-            end=bounded(edit['end'],r,self.sheet['viewHeight']-1 if r>=0 else -1)
-            right=bounded(edit['right'],c,self.sheet['grids'][gid]['viewSize']-1 if c>=0 else -1)
+            col_limit=MAX_COLUMNS if expand else self.sheet['grids'][gid]['viewSize']
+            r=bounded(edit['r'],-1,row_limit-1)
+            c=bounded(edit['c'],-1,col_limit-1)
+            end=bounded(edit['end'],r,row_limit-1 if r>=0 else -1)
+            right=bounded(edit['right'],c,col_limit-1 if c>=0 else -1)
             if c<0 and (r<0 or gid):
                 raise ValueError(tr('Выберите строки или колонки'))
             if c>=0:
@@ -525,25 +538,26 @@ class SheetWriter:
         self.add(item,anchor)
         return end+1
 
-    def edit(self, changes):
+    def edit(self, changes, *, expand=False):
         if not isinstance(changes,dict) or len(changes)>MAX_CELLS:
             raise ValueError(tr('Неверный список изменений макета'))
         merges={(item['r'],item['c']):node for item,node in
                 zip(self.sheet['merges'],children(self.root,'merge'))}
         rects={(m['r'],m['c']):(m['h'],m['w']) for m in self.sheet['merges']}
         height=self.sheet['height']
+        row_limit=MAX_ROWS if expand else self.sheet['viewHeight']
         widths={}
         for key,v in changes.items():
             if not isinstance(v,dict) or not v:
                 raise ValueError(tr('Нет свойств для записи'))
             if re.fullmatch(r'area:(?:new)?\d+',key):
-                height=max(height,self.area(key.split(':')[1],v,widths))
+                height=max(height,self.area(key.split(':')[1],v,widths,row_limit,expand))
                 continue
             match=re.fullmatch(r'(?:(row|col|merge):)?(\d+)(?::(\d+))?',key)
             if not match:
                 raise ValueError(tr('Неверный адрес ячейки'))
             kind=match[1]
-            r=bounded(int(match[2]),0,self.sheet['viewHeight']-1)
+            r=bounded(int(match[2]),0,row_limit-1)
             info=self.sheet['rows'].get(r,{})
             gid=info.get('grid','')
             grid=self.sheet['grids'][gid]
@@ -552,7 +566,8 @@ class SheetWriter:
                 self.style(self.row(r),'formatIndex',v,info.get('f',0))
                 height=max(height,r+1)
                 continue
-            c=bounded(int(match[3] or '-1'),0,grid['viewSize']-1)
+            col_limit=MAX_COLUMNS if expand else grid['viewSize']
+            c=bounded(int(match[3] or '-1'),0,col_limit-1)
             h=w=0
             if not kind:
                 if (r>=self.sheet['height'] or c>=grid['size']) and v in ({'value':''},{'value':'','type':'Text'}):
@@ -571,8 +586,8 @@ class SheetWriter:
                 self.style(ensure(item,'column'),'formatIndex',v,grid['cols'].get(c,0))
                 self.changed.add(columns)
             elif kind=='merge' and v.keys()=={'w','h'}:
-                h=bounded(v['h'],0,self.sheet['viewHeight']-r-1)
-                w=bounded(v['w'],0,grid['viewSize']-c-1)
+                h=bounded(v['h'],0,row_limit-r-1)
+                w=bounded(v['w'],0,col_limit-c-1)
                 if (r,c) in merges:
                     self.removed.add(merges[r,c])
                     del rects[r,c]
@@ -593,7 +608,7 @@ class SheetWriter:
             if kind!='col':
                 height=max(height,r+h+1)
             widths[gid]=max(widths.get(gid,0),c+w+1)
-        self.grow(height,widths)
+        self.grow(height,widths,check_size=expand)
         names=Counter(value(a,'name').casefold() for a in children(self.root,'namedItem') if a not in self.removed)
         if any(names[value(a,'name').casefold()]>1 for a in self.changed if a.localName=='namedItem'):
             raise ValueError(tr('Имя области должно быть уникальным'))
@@ -654,8 +669,8 @@ class SheetWriter:
         return bytes(out)
 
 
-def patch(raw, changes):
+def patch(raw, changes, *, expand=False):
     if b'<!DOCTYPE' in raw or b'\0' in raw:
         raise ValueError(tr('Ожидался XML в UTF-8 без DTD'))
     with minidom.parseString(raw) as doc:
-        return SheetWriter(raw,doc).edit(changes)
+        return SheetWriter(raw,doc).edit(changes,expand=expand)

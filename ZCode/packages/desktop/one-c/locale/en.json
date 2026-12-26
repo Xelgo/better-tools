@@ -2366,6 +2366,7 @@
   "Размер картинки множественных значений": "Multiple values picture size",
   "Размер картинки превышает 16 МБ": "Picture exceeds 16 MB",
   "Размер картинок превышает 16 МБ": "Pictures exceed 16 MB",
+  "Размер листа после расширения превышает {limit} позиций ячеек": "The expanded sheet exceeds the limit of {limit} cells",
   "Размер листа превышает возможности редактора": "Sheet exceeds editor limits",
   "Размер текста": "Text size",
   "Разместите колонку в таблице с путём {value}": "Place the column in the table with path {value}",
