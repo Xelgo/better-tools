@@ -322,8 +322,11 @@ fn request_io<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let start = Instant::now();
     loop {
         match action() {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied
-                && start.elapsed() < Duration::from_secs(60) =>
+            // 32 is ERROR_SHARING_VIOLATION: std has no kind for it.
+            Err(e)
+                if (e.kind() == io::ErrorKind::PermissionDenied
+                    || cfg!(windows) && e.raw_os_error() == Some(32))
+                    && start.elapsed() < Duration::from_secs(60) =>
             {
                 thread::sleep(Duration::from_millis(100));
             }
@@ -631,6 +634,19 @@ mod tests {
         request_io(|| {
             if std::mem::take(&mut busy) {
                 return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retry_a_request_opened_by_a_scanner() {
+        let mut busy = true;
+        request_io(|| {
+            if std::mem::take(&mut busy) {
+                return Err(io::Error::from_raw_os_error(32));
             }
             Ok(())
         })
