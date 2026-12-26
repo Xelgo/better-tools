@@ -13,6 +13,7 @@ from tempfile import TemporaryFile
 from time import monotonic
 
 TESTS = Path("tests/ide")
+SHARDS = ("native", "a", "b", "c")
 LIMIT = 480  # Seconds for one file. A hanging test must show its output before CI stops the job.
 SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TESTS RAN)(?: \((.*)\))?\n")
 
@@ -46,11 +47,25 @@ def write(text):
     sys.stdout.flush()
 
 
-def main(options=()):
+def test_files(shard):
+    files = sorted(TESTS.glob("test_*.py"))
+    if shard == "all":
+        return files
+    # Only one runner builds the starter. Partition by name, independent of checkout order and line endings.
+    native = [file for file in files if file.name.startswith("test_starter_") or file.name == "test_proxy.py"]
+    if shard == "native":
+        return native
+    groups = SHARDS[1:]
+    return [file for file in files if file not in native][groups.index(shard)::len(groups)]
+
+
+def main(options=(), files=None):
     """`options` go to Python before "-m unittest". Return whether all tests have passed."""
     start, total, counts, failed = monotonic(), 0, {}, []
     # The largest files first: the longest of them must not start last.
-    files = sorted(TESTS.glob("test_*.py"), key=lambda file: -file.stat().st_size)
+    if files is None:
+        files = test_files("all")
+    files = sorted(files, key=lambda file: -file.stat().st_size)
     with ThreadPoolExecutor(int(os.environ.get("BT_TEST_JOBS") or os.cpu_count())) as pool:
         tasks = {pool.submit(run, file, options): file for file in files}
         for task in as_completed(tasks):
@@ -80,4 +95,4 @@ def main(options=()):
 
 
 if __name__ == "__main__":
-    sys.exit(not main())
+    sys.exit(not main(files=test_files(os.environ.get("BT_TEST_SHARD", "all"))))

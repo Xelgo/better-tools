@@ -22,9 +22,7 @@ def check_script(path):
     run("node", "--check", path)
 
 
-def main():
-    os.environ["COVERAGE_RCFILE"] = "ci/.coveragerc"
-    REPORTS.mkdir(exist_ok=True)
+def static_checks():
     run(
         PYTHON,
         "-m",
@@ -65,14 +63,46 @@ def main():
         check=True,
     )
 
+
+def tests(shard):
     # Use a fresh browser profile and overwrite the one V8 report on every run.
     (REPORTS / "v8/coverage-browser.json").unlink(missing_ok=True)
     run(PYTHON, "-m", "coverage", "erase")
     # Every process writes its own data.
-    if not run_ide.main(("-m", "coverage", "run", "--parallel-mode")):
+    files = run_ide.test_files(shard)
+    if not run_ide.main(("-m", "coverage", "run", "--parallel-mode"), files):
         sys.exit(1)
-    run(PYTHON, "-m", "coverage", "run", "--parallel-mode", "tests/check_storage.py")
+    if shard in ("all", "native"):
+        run(PYTHON, "-m", "coverage", "run", "--parallel-mode", "tests/check_storage.py")
     run(PYTHON, "-m", "coverage", "combine", "--quiet")
+    if shard != "all":
+        (REPORTS / ".coverage").replace(REPORTS / f"coverage-{shard}")
+        names = [file.name for file in files]
+        (REPORTS / f"files-{shard}.txt").write_text("\n".join(names), encoding="utf8")
+
+
+def combine():
+    # Require every file exactly once, even if a runner was missing a file or the matrix changed.
+    names = []
+    for shard in run_ide.SHARDS:
+        names.extend((REPORTS / f"files-{shard}.txt").read_text("utf8").splitlines())
+    if sorted(names) != [file.name for file in run_ide.test_files("all")]:
+        raise RuntimeError("Incomplete or duplicate IDE test files")
+    run(PYTHON, "-m", "coverage", "combine", *(REPORTS / f"coverage-{s}" for s in run_ide.SHARDS))
+
+
+def main():
+    os.environ["COVERAGE_RCFILE"] = "ci/.coveragerc"
+    REPORTS.mkdir(exist_ok=True)
+    shard = os.environ.get("BT_TEST_SHARD", "all")
+    if shard != "all":
+        tests(shard)
+        return
+    static_checks()
+    if sys.argv[1:] == ["--report"]:
+        combine()
+    else:
+        tests("all")
     run(PYTHON, "-m", "coverage", "xml")
     run(PYTHON, "-m", "coverage", "report", "--fail-under=27")
     run(
