@@ -94,9 +94,18 @@ def exercise(area, work, version, folder):
 
     db = Path(restored["folder"]) / "1Cv8.1CD"
     before = digest(db)
-    request = dict(folder=restored["folder"], version=version, projectName="Импорт", applicationName="Копия ИБ")
     with stdio(area) as client:
         assert client.call("list_projects") == {"projects": []}
+        registry, = (area / ".BetterTools").glob("*/workspace.json")
+        registry_before = registry.read_bytes()
+        status = client.call("get_server_status")
+        assert status["project"] is None and set(status["tools"]) == client.tools, status
+        assert {"get_server_status", "import_infobase", "get_infobase_import"} <= set(status["tools"]), status
+        selected_version = next((item for item in status["versions"] if item == version), None)
+        assert selected_version is not None, status
+        assert registry.read_bytes() == registry_before and digest(db) == before
+        request = dict(folder=restored["folder"], version=selected_version, projectName="Импорт", applicationName="Копия ИБ")
+        client.call("get_configuration_properties", error=True, projectName=request["projectName"])
         for tool in ("import_infobase", "get_infobase_import"):
             assert "schema" in client.call("get_tool_guide", toolName=tool)
         client.call("import_infobase", error=True, **dict(request, folder=str(work / "missing")))
@@ -138,15 +147,21 @@ def exercise(area, work, version, folder):
         assert (app["id"], app["name"], app["default"], app["updates"]) == (
             result["applicationId"], request["applicationName"], True, [project["name"]]
         )
+        after = digest(db)
+        registry_after, config_after = registry.read_bytes(), cfg.read_bytes()
+        populated = client.call("get_server_status")
+        assert populated == dict(status, project={key: project[key] for key in ("id", "name", "kind")}), populated
+        assert registry.read_bytes() == registry_after and cfg.read_bytes() == config_after and digest(db) == after
         client.call("import_infobase", error=True, **dict(request, projectName="Дубль"))
         assert not (area / "Дубль").exists()
-        after = digest(db)
     with stdio(area) as client:
         assert client.call("list_projects") == listing
         client.call("get_infobase_import", error=True, operationId=operation)
     with stdio(cfg.parent) as client:
         direct, = client.call("list_projects")["projects"]
         assert direct["kind"] == "configuration" and direct["id"] == "main"
+        direct_status = client.call("get_server_status")
+        assert direct_status == dict(status, project={key: direct[key] for key in ("id", "name", "kind")}), direct_status
     assert digest(db) == after, "Restart or direct open touched the file infobase"
     after_export = work / "after"
     export(folder, restored, after_export)

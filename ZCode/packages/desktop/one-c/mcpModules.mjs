@@ -1,18 +1,23 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
 import { findProject, findProjectByName } from "./mcpCheck.mjs";
 
+export function mainConfiguration(projects) {
+  const main = projects.find((p) => p.id === "main" && p.kind === "configuration");
+  return main ? { name: main.label, kind: main.kind, id: main.id } : null;
+}
+
 /** The main configuration. With projectName it also checks that the caller means this project. */
 export async function mainProject(api, projectName) {
   const { projects } = await api("workspace");
-  const main = projects.find((p) => p.id === "main" && p.kind === "configuration");
+  const main = mainConfiguration(projects);
   if (!main) throw Error("В рабочей области нет основной конфигурации.");
-  if (projectName !== undefined && projectName !== main.label)
+  if (projectName !== undefined && projectName !== main.name)
     throw Error(
       projects.some((p) => p.label === projectName)
-        ? `Инструмент работает только с основной конфигурацией "${main.label}".`
+        ? `Инструмент работает только с основной конфигурацией "${main.name}".`
         : "Проверьте projectName в list_projects.",
     );
-  return { name: main.label, kind: main.kind, id: main.id };
+  return main;
 }
 
 /** A configuration or an extension for the metadata tools. Its requests and answers use paths without a prefix. */
