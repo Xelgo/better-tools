@@ -9,7 +9,7 @@ import creation
 import module_slots
 from data_types import ALL_GROUPS
 from designer_xml import formatted
-from metadata import indexed, xml
+from metadata import existing_name, indexed, xml
 from metadata_merge import CONFIG, commit, read, validate_structure
 from object_kinds import KINDS, object_path
 from properties import _spans
@@ -242,10 +242,10 @@ class BorrowPlan:
         else:
             uid = adoption_id(obj)
             for item in siblings:
-                previous = creation.validate_name(item.text)
+                previous = existing_name((item.text or "").strip())
                 other = self.current(Path(rel).with_name(previous + ".xml").as_posix())
-                if other and xml(other).findtext(f"{kind}/Properties/ExtendedConfigurationObject", "").lower() == uid:
-                    raise ValueError(f'Объект "{name}" уже заимствован под именем "{previous}"')
+                if other and xml(other).findtext(f"{kind}/Properties/ExtendedConfigurationObject", "").strip().lower() == uid:
+                    raise ValueError(f'Объект уже заимствован. Переименуйте "{previous}" в "{name}" в расширении.')
             folder = checked(self.target.root / rel[:-4])
             if folder.exists() and any(folder.iterdir()):
                 raise ValueError("Каталог объекта уже содержит файлы: " + name)

@@ -546,9 +546,13 @@ class Check:
             tree = self.load(path)
             if tree and tree.root.findtext("CommonModule/Properties/ObjectBelonging") == "Adopted":
                 tree = self.base and self.base.load(path)
-            if tree and tree.root.findtext("CommonModule/Properties/Server", "").strip() in ("false", "0"):
+            props = tree and tree.root.find("CommonModule/Properties")
+            # In a file database the thick client may call the handler in its own context.
+            clients = ("ClientManagedApplication", "ClientOrdinaryApplication")
+            if (props is not None and props.findtext("Server", "").strip() in ("false", "0")
+                    and not any(props.findtext(key, "").strip() in ("true", "1") for key in clients)):
                 self.add("warning", "handler-context", rel, field, label,
-                         f'В общем модуле "{name}" выключено свойство "Сервер".')
+                         f'У общего модуля "{name}" выключено свойство "Сервер". Тонкий клиент не найдёт обработчик.')
         event = obj.findtext("Properties/Event", "").strip()
         sources = {text(n).partition(":")[2].partition(".")[0] for n in obj.findall("Properties/Source/*")}
         known = source_types()

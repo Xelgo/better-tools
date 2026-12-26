@@ -159,8 +159,8 @@ class McpExtension(McpArea):
         for path in ("Configuration.xml", "Catalogs/Виды.xml", CATALOG):
             write(self.main, path, self.text(self.main, path).replace("Виды", "Группы"))
         (self.main / "Catalogs/Виды.xml").rename(self.main / "Catalogs/Группы.xml")
-        self.refused("Виды", "borrow_metadata", fqn="Catalog.Группы")
-        self.refused("Виды", "borrow_metadata", fqn="Catalog.Товары.Attribute.Вид")
+        for fqn in ("Catalog.Группы", "Catalog.Товары.Attribute.Вид"):
+            self.refused('Переименуйте "Виды" в "Группы"', "borrow_metadata", fqn=fqn)
 
     def test_borrow_form(self):
         self.borrow(fqn="Catalog.Товары.Form.Карточка")
@@ -261,19 +261,23 @@ class McpExtension(McpArea):
         form = "Catalog.Товары.Form.Карточка"
         self.borrow(fqn=form)
         state = check_form(self.ok, form)
-        fields = ["Поле" * 18 + digit for digit in "12"]
+        fields = ["Поле" * size + digit for size in (18, 15) for digit in "12"]
         for name in fields:
             self.ok("add_form_element", formPath=form, revision=state["revision"], dataPath="Объект.Артикул", name=name)
             state = check_form(self.ok, form)
         handlers = []
-        for name in [*fields, fields[1]]:
+        for name in [fields[0], fields[1], fields[1], *fields[2:]]:
             ref = next(key for key, target in state["eventTargets"].items() if target["name"] == name)
             state = self.ok("bind_form_event", formPath=form, revision=state["revision"], moduleRevision=state["moduleRevision"],
-                            elementRef=ref, event="OnChange", createHandler=True)
+                            elementRef=ref, event="OnChange", createHandler=True,
+                            generation="serverNoContext" if name in fields[2:] else "client")
             handlers.append(state["eventTargets"][ref]["handlers"]["OnChange"])
-        self.assertNotEqual(handlers[0], handlers[1])
+        self.assertEqual(len(set(handlers)), 4)
+        self.assertTrue(handlers[1].endswith("2") and handlers[4].endswith("2"))
         self.assertEqual(handlers[1], handlers[2])
-        self.assertEqual({m["name"] for m in state["methods"]}, set(handlers))
+        helpers = {name + "НаСервереБезКонтекста" for name in handlers[3:]}
+        self.assertEqual({m["name"] for m in state["methods"]}, set(handlers) | helpers)
+        self.assertEqual(max(len(m["name"]) for m in state["methods"]), 80)
 
     def test_own_handlers_and_paths_in_borrowed_form(self):
         form = "Catalog.Товары.Form.Карточка"
