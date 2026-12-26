@@ -92,9 +92,15 @@ class RenameItem(unittest.TestCase):
         self.assertEqual([f.text for f in root.iter("field")], ["Новый", "КодТовара", "Код"])
         refs = [n["id"] for n in inspect_xml(raw)["nodes"] if n.get("orderGroup")]
         result = xml(patch_xml(raw, {}, remove_items=refs))
-        self.assertIsNone(result.find("MobileDeviceCommandBarContent/Item"))
+        self.assertIsNone(result.find("MobileDeviceCommandBarContent"))
         self.assertEqual(len(result.findall(".//selection/item")), 1)
         self.assertEqual([f.text for f in result.iter("field")], ["КодТовара", "Код"])
+        # Without fields the rule would paint the whole form.
+        single = raw.replace("КодТовара".encode(), "Новый".encode())
+        self.assertIsNone(xml(patch_xml(single, {}, remove_items=refs)).find("Attributes/ConditionalAppearance"))
+        rule = "<dcsset:item><dcsset:selection/></dcsset:item></ConditionalAppearance>"
+        both = xml(patch_xml(single.replace(b"</ConditionalAppearance>", rule.encode()), {}, remove_items=refs))
+        self.assertEqual(len(both.findall("Attributes/ConditionalAppearance/item")), 1)
 
     def test_validation_and_extension(self):
         base = '<ChildItems><UsualGroup name="Основа" id="1"/></ChildItems>'
