@@ -347,6 +347,7 @@ function closeOwners(owners, next, reopening = false){
   }
   for(const t of closed){
     clearTimeout(t.parseTimer);
+    clearTimeout(t.previewTimer);
     cancelAnimationFrame(t.frame);
     t.dcsFrame?.remove();
     t.model?.dispose();
