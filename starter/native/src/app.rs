@@ -123,19 +123,18 @@ fn show_folder(folder: &Path) -> Result<()> {
 }
 
 fn open_folder(program: &str, folder: &Path) -> Result<()> {
-    let failed = || apps::at("Не удалось открыть папку", folder);
+    let failed = || t!("Не удалось открыть папку \"{path}\"", path = folder.display());
     #[allow(unused_mut, unused_variables)]
     let mut child = Command::new(program)
         .arg(folder)
         .spawn()
-        .with_context(|| format!("{}. Программа {program} не запускается", failed()))?;
+        .with_context(|| t!("{reason}. Программа {program} не запускается", reason = failed(), program = program))?;
     // Explorer returns an error even after a success. A file manager may also work until its window closes.
     #[cfg(not(windows))]
     if let Some(status) = python::wait(&mut child, Duration::from_secs(3), || false)? {
         ensure!(
             status.success(),
-            "{}. Проверьте, установлен ли файловый менеджер.",
-            failed()
+            t!("{reason}. Проверьте, установлен ли файловый менеджер.", reason = failed())
         );
     }
     Ok(())
@@ -149,13 +148,12 @@ fn failure(errors: &str, status: &str, helper: &Path) -> Stopped {
         if errors.contains("No usable sandbox") || errors.contains("SUID sandbox") {
             let file = helper.to_string_lossy().replace('\'', r"'\''");
             (
-                "Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале \
-             и запустите IDE снова:"
+                t!("Система не разрешает IDE включить изоляцию окон (sandbox). Выполните в терминале и запустите IDE снова:")
                     .into(),
                 format!("sudo chown root:root '{file}' && sudo chmod 4755 '{file}'"),
             )
         } else {
-            let reason = format!("IDE завершила работу при запуске ({status}).");
+            let reason = t!("IDE завершила работу при запуске ({status}).", status = status);
             (reason, String::new())
         };
     Stopped {
@@ -255,7 +253,7 @@ impl App {
     /// The working folder of the newest IDE. Without the IDE the folder that holds it by default.
     pub fn python_folder(&self) -> Result<PathBuf> {
         match self.ide(&Value::Null) {
-            Some(exe) => Ok(exe.parent().context("Не найден каталог IDE")?.into()),
+            Some(exe) => Ok(exe.parent().context(t!("Не найден каталог IDE"))?.into()),
             None => Ok(self.cat.home.clone()),
         }
     }
@@ -264,10 +262,10 @@ impl App {
         self.apps = apps::list(&self.cat.home)?;
         let row = self.cat.index(root).map(|i| self.cat.entries[i].clone());
         let exe = self.ide(&row.unwrap_or_default());
-        let exe = exe.context("Сначала установите IDE.")?;
+        let exe = exe.context(t!("Сначала установите IDE."))?;
         let script =
             exe.parent()
-                .context("Не найден каталог IDE")?
+                .context(t!("Не найден каталог IDE"))?
                 .join(if cfg!(target_os = "macos") {
                     "../Resources/app/one-c/mcp.mjs"
                 } else {
@@ -290,7 +288,7 @@ impl App {
             result["manage"] = json!(true);
             return Ok(result);
         };
-        let dir = exe.parent().context("Не найден каталог IDE")?;
+        let dir = exe.parent().context(t!("Не найден каталог IDE"))?;
         let id = catalog::hash(&root);
         let mut command = Command::new(&exe);
         command.current_dir(dir).env("ZCODE_1C_ROOT", &root).env(
@@ -307,7 +305,7 @@ impl App {
                 let package = std::fs::read(file).ok().and_then(|data| apps::read(&data));
                 ensure!(
                     package.is_some_and(|p| p["profilePython"] == true),
-                    "Обновите IDE и выберите новую версию для этой рабочей области. Старая версия требует команду py."
+                    t!("Обновите IDE и выберите новую версию для этой рабочей области. Старая версия требует команду py.")
                 );
             }
             #[cfg(not(windows))]
@@ -349,11 +347,11 @@ impl App {
         if matches!(action, "settings" | "create") {
             ensure!(
                 !name.is_empty() && name.chars().count() <= 120,
-                "Введите название до 120 символов."
+                t!("Введите название до 120 символов.")
             );
             ensure!(
                 version.is_empty() || parse(version).is_some(),
-                "Некорректная версия IDE."
+                t!("Некорректная версия IDE.")
             );
         }
         match action {
@@ -381,7 +379,7 @@ impl App {
                 let feed = apps::catalog(&Source::new(&self.cat.home, source, &self.password)?)?;
                 self.releases = feed
                     .as_array()
-                    .context("Некорректный каталог")?
+                    .context(t!("Некорректный каталог"))?
                     .iter()
                     .filter(|r| r["kind"] == "ide" || self.release.is_some())
                     .cloned()
@@ -397,7 +395,7 @@ impl App {
                     .iter()
                     .find(|r| r["kind"] == d["kind"] && r["version"] == d["version"])
                     .filter(|r| self.offers(r))
-                    .context("Обновите список версий.")?;
+                    .context(t!("Обновите список версий."))?;
                 let [kind, version, digest] =
                     ["kind", "version", "digest"].map(|key| text(&r[key]));
                 let source = Source::new(&self.cat.home, &self.source, &self.password)?;
@@ -408,12 +406,12 @@ impl App {
                 let version = text(&d["version"]);
                 let exe = self.apps["ide"][version]
                     .as_str()
-                    .context("IDE не установлена.")?;
+                    .context(t!("IDE не установлена."))?;
                 if action == "ideFolder" {
-                    show_folder(Path::new(exe).parent().context("Нет папки IDE")?)?;
+                    show_folder(Path::new(exe).parent().context(t!("Нет папки IDE"))?)?;
                     return Ok(json!({}));
                 }
-                let index = self.cat.index(path).context("Выберите рабочую область.")?;
+                let index = self.cat.index(path).context(t!("Выберите рабочую область."))?;
                 let mut next = self.cat.entries.clone();
                 next[index]["ideVersion"] = json!(version);
                 self.cat.save(next, || Ok(()))?;
@@ -431,7 +429,7 @@ impl App {
             }
             "uninstall" => self.apps = apps::remove(&self.cat.home, text(&d["version"]))?,
             "restart" => {
-                let exe = self.update().context("Нет обновления")?;
+                let exe = self.update().context(t!("Нет обновления"))?;
                 let child = Command::new(exe)
                     .arg("--after-update")
                     .env_remove("ZCODE_1C_ROOT")
@@ -442,7 +440,7 @@ impl App {
             }
             "pythonInstall" => {
                 let folder = match self.cat.index(path).and_then(|i| self.ide(&self.cat.entries[i])) {
-                    Some(exe) => exe.parent().context("Не найден каталог IDE")?.to_owned(),
+                    Some(exe) => exe.parent().context(t!("Не найден каталог IDE"))?.to_owned(),
                     None => self.python_folder()?,
                 };
                 crate::setup::run(&self.cat.home, &self.password, &folder, report)?;
@@ -476,14 +474,14 @@ impl App {
                             .chars()
                             .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
                         && !name.ends_with('.'),
-                    "Укажите допустимое имя новой папки."
+                    t!("Укажите допустимое имя новой папки.")
                 );
                 let parent = directory(Path::new(text(&d["parent"]).trim()))?;
                 let dir = parent.join(name);
                 // `directory` would give the IDE such a path with the prefix `\\?\` and so another key.
                 ensure!(
                     dunce::simplified(&parent.canonicalize()?.join(name)) == dir,
-                    "Имя зарезервировано в Windows, или путь к папке длиннее 256 знаков. Измените название или место."
+                    t!("Имя зарезервировано в Windows, или путь к папке длиннее 256 знаков. Измените название или место.")
                 );
                 let mut args = vec!["--hash-threads", text(&d["hashThreads"])];
                 if !text(&d["port"]).is_empty() {
@@ -497,7 +495,7 @@ impl App {
                 return Ok(self.list(Some(&dir)));
             }
             _ => {
-                let index = self.cat.index(path).context("Выберите рабочую область.")?;
+                let index = self.cat.index(path).context(t!("Выберите рабочую область."))?;
                 match action {
                     "launch" => return self.open(path),
                     "readSettings" => {
@@ -553,7 +551,7 @@ impl App {
                         })?;
                         return Ok(self.list(None));
                     }
-                    _ => bail!("Неизвестная команда."),
+                    _ => bail!(t!("Неизвестная команда.")),
                 }
             }
         }

@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("oneCErrorArrival", {
 });
 
 if (process.argv.includes("--one-c-debug-menu")) {
+  contextBridge.exposeInMainWorld("oneCReload", () => ipcRenderer.send("one-c:reload"));
+  contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
   contextBridge.exposeInMainWorld("oneCTheme", (theme: string) => ipcRenderer.send("one-c:theme", theme));
   contextBridge.exposeInMainWorld("oneCPanelsMenu", {
     onCommand(handler: (id: string) => void) {

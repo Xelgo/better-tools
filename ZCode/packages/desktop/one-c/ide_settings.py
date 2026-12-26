@@ -4,6 +4,8 @@ from html import escape
 import json
 import re
 
+import language
+from language import _
 from storage import checked, write_json
 
 
@@ -145,9 +147,30 @@ def valid_colors(calls):
         for key, value in calls.items())
 
 
-def page(workspace, html):
+def preference(workspace):
+    value = stored(workspace, "language")
+    return value if value in ("ru", "en") else "system"
+
+
+def save_language(workspace, value, preferred):
+    if not language.enabled() or value not in ("ru", "en", "system"):
+        token = language.current.set(language.resolve(preference(workspace), preferred))
+        try:
+            raise ValueError(_("Выберите язык интерфейса"))
+        finally:
+            language.current.reset(token)
+    write_json(workspace.file.with_name("language.json"), {"language": value})
+    return {"language": value, "lang": language.resolve(value, preferred)}
+
+
+def page(workspace, html, preferred=""):
     """Put the chosen theme and buttons into the page itself: a request for them would come after the first paint."""
     attributes = ""
+    if language.enabled():
+        choice = preference(workspace)
+        attributes = f'data-language="{choice}" '
+        if language.resolve(choice, preferred) == "en":
+            html = language.english(html)
     theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
     if theme in ("light", "dark"):
         attributes += f'data-theme="{theme}" '

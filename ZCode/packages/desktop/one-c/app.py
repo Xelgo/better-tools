@@ -875,7 +875,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history')
+        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -1064,6 +1064,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload = breakpoints.write(workspace, body)
                 elif self.path == '/api/ide-settings':
                     payload = ide_settings.save(workspace, body.get('settings'))
+                elif self.path == '/api/language':
+                    payload = ide_settings.save_language(workspace, body.get('language'), self.preferred_language())
                 elif self.path == '/api/theme':
                     payload = ide_settings.save_theme(workspace, body.get('theme'))
                 elif self.path == '/api/form-look':
@@ -1137,6 +1139,9 @@ class Handler(BaseHTTPRequestHandler):
             self.failure(exc)
         except Exception as exc:
             self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
+
+    def preferred_language(self):
+        return os.environ.get("ONEC_SYSTEM_LANGUAGE") or self.headers.get("Accept-Language", "")
 
     def do_GET(self):
         if not self.local():
@@ -1238,7 +1243,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 content = file.read_bytes()
                 if file == WEB/'index.html':
-                    content = ide_settings.page(self.server.workspace, content)
+                    content = ide_settings.page(self.server.workspace, content, self.preferred_language())
                 self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
         except FileNotFoundError as exc:
             self.failure(exc, 404 if path in ("/api/branch", "/api/document", "/api/text") else 400)

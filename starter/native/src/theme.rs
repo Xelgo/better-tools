@@ -31,7 +31,7 @@ pub fn save(home: &Path, value: &str) -> Result<Option<Theme>> {
         "system" => None,
         "light" => Some(Theme::Light),
         "dark" => Some(Theme::Dark),
-        _ => bail!("Неизвестная тема."),
+        _ => bail!(t!("Неизвестная тема.")),
     };
     write(&home.join(FILE), &json!({"theme":value}))?;
     Ok(theme)

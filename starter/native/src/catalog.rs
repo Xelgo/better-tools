@@ -21,8 +21,7 @@ pub fn hash(p: &Path) -> String {
 pub fn directory(p: &Path) -> Result<PathBuf> {
     ensure!(
         p.is_absolute() && p.is_dir(),
-        "Папка недоступна.\n{}",
-        p.display()
+        t!("Папка недоступна.\n{path}", path = p.display())
     );
     Ok(dunce::canonicalize(p)?)
 }
@@ -44,14 +43,14 @@ impl Catalog {
         let file = cat.home.join("launcher.json");
         if file.try_exists()? {
             cat.entries = serde_json::from_slice(&fs::read(file)?)
-                .context("Не удалось прочитать список рабочих областей")?;
+                .context(t!("Не удалось прочитать список рабочих областей"))?;
             for row in &cat.entries {
                 ensure!(
                     row["name"].is_string()
                         && row["path"]
                             .as_str()
                             .is_some_and(|s| Path::new(s).is_absolute()),
-                    "Неверный формат списка рабочих областей."
+                    t!("Неверный формат списка рабочих областей.")
                 );
             }
         } else {
@@ -132,7 +131,7 @@ fn deletable(root: &Path, protected: &[PathBuf]) -> Result<PathBuf> {
             && !protected
                 .iter()
                 .any(|p| Path::new(&key(p)).starts_with(key(&real))),
-        "Эту папку можно удалить только из списка."
+        t!("Эту папку можно удалить только из списка.")
     );
     Ok(real)
 }
@@ -156,7 +155,7 @@ pub fn delete(root: &Path, area: &str, home: &Path, apps: &Value) -> Result<()> 
     if index.try_exists()? {
         ensure!(
             index.is_file() && key(&dunce::canonicalize(&index)?) == key(&index),
-            "Недопустимый путь к индексу."
+            t!("Недопустимый путь к индексу.")
         );
     }
     if let Some(real) = real {

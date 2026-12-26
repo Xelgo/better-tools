@@ -1,11 +1,12 @@
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme, screen, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createBslHost } from "./bslHost.js";
 import type { OneCWorkspace } from "./contract.js";
-import { savedTheme, themeChoice } from "./theme.js";
+import { savedLanguage, savedTheme, themeChoice } from "./theme.js";
 import { windowSize } from "./windowSize.js";
 
 export const workspaceBrand = {
@@ -13,6 +14,19 @@ export const workspaceBrand = {
   appId: "BetterTools.Desktop",
   icon: join(app.getAppPath(), "one-c", "web", "brand", "better-tools.png"),
 };
+
+let language = "ru";
+let words: Record<string, string> | undefined;
+
+export function prepareLanguage(folder?: string) {
+  language = savedLanguage(folder, app.getPreferredSystemLanguages()[0] ?? "");
+}
+
+export function t(text: string): string {
+  if (language !== "en") return text;
+  words ??= JSON.parse(readFileSync(join(app.getAppPath(), "one-c", "locale", "en.json"), "utf8"));
+  return words?.[text] ?? text;
+}
 
 let current: BrowserWindow | undefined;
 export function isOneCWindow(win: BrowserWindow) {
@@ -25,18 +39,18 @@ let quickPanels: { id: string; title: string; reason: string; icon?: string }[] 
 export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
   const show = (id: string) => () => current?.webContents.send("one-c:show-panel", id);
   return {
-    label: "Показать панель",
+    label: t("Показать панель"),
     enabled: quickPanels.length > 0,
     submenu: [
       ...quickPanels.map(({ id, title, reason, icon }) => ({
-        label: title,
+        label: t(title),
         icon: menuIcon(icon),
         enabled: !reason,
-        toolTip: reason,
+        toolTip: t(reason),
         click: show(id),
       })),
       { type: "separator" },
-      { label: "Другие…", click: show("others") },
+      { label: t("Другие…"), click: show("others") },
     ],
   };
 }
@@ -44,7 +58,7 @@ export function oneCPanelsMenu(): Electron.MenuItemConstructorOptions {
 // The page owns the buttons. A native menu cannot be dragged from, so the item opens the list of the page.
 export function oneCToolbarMenu(): Electron.MenuItemConstructorOptions {
   return {
-    label: "Кнопки панели…",
+    label: t("Кнопки панели…"),
     enabled: !!current,
     click: () => current?.webContents.send("one-c:toolbar"),
   };
@@ -93,34 +107,34 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
     click: () => current?.webContents.send("one-c:debug-command", id),
   });
   return {
-    label: "Отладка",
+    label: t("Отладка"),
     submenu: [
-      command("dbgStart", "Запустить отладку", !connected),
-      command("dbgCustom", "Запуск с параметрами…", !connected),
-      command("dbgProfiles", "Конфигурации запуска…"),
-      command("dbgContinue", "Продолжить", !!paused),
-      command("dbgStep", "Шаг через", !!paused),
-      command("dbgIn", "Шаг в", !!paused),
-      command("dbgOut", "Шаг из", !!paused),
-      command("dbgCursor", "Идти до курсора", !!paused),
+      command("dbgStart", t("Запустить отладку"), !connected),
+      command("dbgCustom", t("Запуск с параметрами…"), !connected),
+      command("dbgProfiles", t("Конфигурации запуска…")),
+      command("dbgContinue", t("Продолжить"), !!paused),
+      command("dbgStep", t("Шаг через"), !!paused),
+      command("dbgIn", t("Шаг в"), !!paused),
+      command("dbgOut", t("Шаг из"), !!paused),
+      command("dbgCursor", t("Идти до курсора"), !!paused),
       { type: "separator" },
-      command("dbgMeasure", recording ? "Завершить замер" : "Начать замер", !!connected),
-      command("dbgDisconnect", "Отключить", !!connected),
-      command("dbgTerminate", "Завершить", !!canTerminate),
+      command("dbgMeasure", recording ? t("Завершить замер") : t("Начать замер"), !!connected),
+      command("dbgDisconnect", t("Отключить"), !!connected),
+      command("dbgTerminate", t("Завершить"), !!canTerminate),
       { type: "separator" },
-      command("dbgShowTargets", "Предметы отладки"),
-      command("dbgShowPoints", "Точки останова"),
-      command("dbgDisableAll", "Отключить все точки останова", !!canDisable),
-      command("dbgEnableAll", "Включить все точки останова", !!canEnable),
-      command("dbgRemoveAll", "Убрать все точки останова", !!canDisable || !!canEnable),
-      command("dbgShowErrors", "Остановка по ошибке…"),
-      command("dbgShowStack", "Стек вызовов"),
-      command("dbgShowLocals", "Локальные переменные"),
-      command("dbgShowWatch", "Табло"),
-      command("dbgShowCollections", "Просмотр коллекций"),
-      command("dbgShowMeasure", "Замеры"),
+      command("dbgShowTargets", t("Предметы отладки")),
+      command("dbgShowPoints", t("Точки останова")),
+      command("dbgDisableAll", t("Отключить все точки останова"), !!canDisable),
+      command("dbgEnableAll", t("Включить все точки останова"), !!canEnable),
+      command("dbgRemoveAll", t("Убрать все точки останова"), !!canDisable || !!canEnable),
+      command("dbgShowErrors", t("Остановка по ошибке…")),
+      command("dbgShowStack", t("Стек вызовов")),
+      command("dbgShowLocals", t("Локальные переменные")),
+      command("dbgShowWatch", t("Табло")),
+      command("dbgShowCollections", t("Просмотр коллекций")),
+      command("dbgShowMeasure", t("Замеры")),
       { type: "separator" },
-      command("dbgSettings", "Настройки отладки…"),
+      command("dbgSettings", t("Настройки отладки…")),
     ],
   };
 }
@@ -131,18 +145,23 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     current.focus();
     return;
   }
+  prepareLanguage(root);
   const folder =
     root ||
     (
       await dialog.showOpenDialog({
-        title: "better tools — выберите папку рабочей области",
+        title: t("better tools — выберите папку рабочей области"),
         properties: ["openDirectory"],
       })
     ).filePaths[0];
   if (!folder || current) return;
 
   // Only in the application of the IDE: the theme also belongs to the other windows of ZCode.
-  if (refreshMenu) nativeTheme.themeSource = savedTheme(folder);
+  if (refreshMenu) {
+    nativeTheme.themeSource = savedTheme(folder);
+    if (!root) prepareLanguage(folder);
+    refreshMenu();
+  }
   const background = () => (nativeTheme.shouldUseDarkColors ? "#191c22" : "#f6f7f9");
   const win = new BrowserWindow({
     title: workspaceBrand.name,
@@ -164,6 +183,12 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   const repaint = () => win.setBackgroundColor(background());
   nativeTheme.on("updated", repaint);
   if (refreshMenu) {
+    win.webContents.ipc.on("one-c:language", (event, value: unknown) => {
+      if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
+      if (value !== "ru" && value !== "en") return;
+      language = value;
+      refreshMenu();
+    });
     win.webContents.ipc.on("one-c:theme", (event, theme: unknown) => {
       if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
       nativeTheme.themeSource = themeChoice(theme);
@@ -206,10 +231,10 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
       title: workspaceBrand.name,
-      message: "Остались несохранённые изменения",
+      message: t("Остались несохранённые изменения"),
       detail:
-        "Чтобы сохранить правки, вернитесь в редактор и нажмите Ctrl+S в изменённых вкладках.",
-      buttons: ["Вернуться в редактор", "Отбросить изменения"],
+        t("Чтобы сохранить правки, вернитесь в редактор и нажмите Ctrl+S в изменённых вкладках."),
+      buttons: [t("Вернуться в редактор"), t("Отбросить изменения")],
       defaultId: 0,
       cancelId: 0,
     });
@@ -241,7 +266,8 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     {
       windowsHide: true,
       stdio: ["pipe", "pipe", "ignore"],
-      env: { ...process.env, ONEC_NODE: process.execPath },
+      env: { ...process.env, ONEC_NODE: process.execPath,
+        ONEC_SYSTEM_LANGUAGE: app.getPreferredSystemLanguages()[0] ?? "en" },
     },
   );
   const analyzers = createBslHost(
@@ -257,7 +283,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         workspaceBrand.name,
         typeof message === "string"
           ? message
-          : "Не удалось запустить модуль чтения XML. Проверьте Python и путь к выгрузке.",
+          : t("Не удалось запустить модуль чтения XML. Проверьте Python и путь к выгрузке."),
       );
     }
   };
@@ -301,6 +327,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       }
     });
     if (win.isDestroyed()) return;
+    // Renderer-initiated navigation is blocked. Only reload this reader at its original URL.
+    win.webContents.ipc.on("one-c:reload", (event) => {
+      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url) return;
+      win.reload();
+    });
     win.webContents.ipc.handle("one-c:debug-error-raise", async (event) => {
       if (!errorPending || win !== current || win.isDestroyed() ||
           event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url) return;
@@ -342,9 +373,9 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     // Tk 的独立进程没有编辑器作为父窗口，目录对话框可能被编辑器遮住。
     win.webContents.ipc.handle("one-c:choose-folder", async (event) => {
       if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url)
-        throw new Error("Выбор папки доступен только в окне рабочей области");
+        throw new Error(t("Выбор папки доступен только в окне рабочей области"));
       const result = await dialog.showOpenDialog(win, {
-        title: "Выберите папку",
+        title: t("Выберите папку"),
         properties: ["openDirectory", "createDirectory"],
       });
       return result.canceled ? "" : result.filePaths[0] ?? "";
@@ -352,11 +383,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     win.webContents.ipc.handle("one-c:save-settings", async (event, name: unknown, text: unknown) => {
       if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url ||
           typeof name !== "string" || typeof text !== "string" || text.length > 65_536)
-        throw new Error("Экспорт настроек доступен только в окне рабочей области");
+        throw new Error(t("Экспорт настроек доступен только в окне рабочей области"));
       const { canceled, filePath } = await dialog.showSaveDialog(win, {
-        title: "Экспорт настроек IDE",
+        title: t("Экспорт настроек IDE"),
         defaultPath: name,
-        filters: [{ name: "Настройки IDE", extensions: ["json"] }],
+        filters: [{ name: t("Настройки IDE"), extensions: ["json"] }],
       });
       if (canceled || !filePath) return { canceled: true };
       try {

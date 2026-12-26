@@ -1,4 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[macro_use]
+mod language;
 mod analyzer;
 mod app;
 mod apps;
@@ -110,8 +112,8 @@ fn pick_folder(win: &Window, title: &str) -> Option<PathBuf> {
         Some(title),
         Some(win.gtk_window()),
         gtk::FileChooserAction::SelectFolder,
-        Some("Выбрать"),
-        Some("Отмена"),
+        Some(t!("Выбрать")),
+        Some(t!("Отмена")),
     );
     // Otherwise the list of recent files comes first, usually an empty one.
     if let Some(home) = dirs::home_dir() {
@@ -150,7 +152,7 @@ fn open_lock(home: &Path, name: &str) -> Result<fs::File> {
         .create(true)
         .truncate(false)
         .open(&file)
-        .with_context(|| apps::at("Не удалось открыть", &file))
+        .with_context(|| t!("Не удалось открыть \"{path}\"", path = file.display()))
 }
 
 fn try_lock(home: &Path, name: &str) -> Result<Option<fs::File>> {
@@ -173,7 +175,7 @@ fn lock_window(home: &Path) -> Result<Option<fs::File>> {
 
 fn free_of_commands(home: &Path) -> Result<fs::File> {
     try_lock(home, COMMAND)?.context(
-        "Другая команда стартера сейчас меняет список версий IDE. Дождитесь её окончания и повторите.",
+        t!("Другая команда стартера сейчас меняет список версий IDE. Дождитесь её окончания и повторите."),
     )
 }
 
@@ -181,7 +183,7 @@ fn free_of_commands(home: &Path) -> Result<fs::File> {
 fn lock_command(home: &Path) -> Result<[fs::File; 2]> {
     let command = free_of_commands(home)?;
     let window = try_lock(home, WINDOW)?
-        .context("Стартер уже открыт. Закройте его окно и повторите команду.")?;
+        .context(t!("Стартер уже открыт. Закройте его окно и повторите команду."))?;
     Ok([window, command])
 }
 
@@ -216,6 +218,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     };
     let session = form["session"].as_str().unwrap_or("");
     let home = profile()?.join("one-c");
+    language::init(&home);
     let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
     let changes = matches!(
         args.first(),
@@ -223,6 +226,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     );
     let _locks = changes.then(|| lock_command(&home)).transpose()?;
     match args[..] {
+        ["page"] if language::enabled() => Ok(json!(language::page(&home, theme::page(theme::load(&home))))),
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
         ["catalog", folder] => apps::catalog(&apps::Source::new(&home, folder, session)?),
@@ -257,7 +261,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         }
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         ["open", folder] => app::App::new(home)?.open(Path::new(folder)),
-        _ => bail!("Неизвестная команда."),
+        _ => bail!(t!("Неизвестная команда.")),
     }
 }
 
@@ -265,9 +269,9 @@ fn profile() -> Result<PathBuf> {
     let profile = env::var_os("ZCODE_DATA_BASE_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join("BetterTools")))
-        .context("Нет каталога профиля")?;
+        .context(t!("Нет каталога профиля"))?;
     let home = profile.join("one-c");
-    fs::create_dir_all(&home).with_context(|| apps::at("Не удалось создать папку", &home))?;
+    fs::create_dir_all(&home).with_context(|| t!("Не удалось создать папку \"{path}\"", path = home.display()))?;
     Ok(dunce::canonicalize(profile)?)
 }
 
@@ -278,7 +282,7 @@ fn show_python(home: PathBuf, folder: Result<PathBuf>, window: EventLoopProxy<Ui
     thread::spawn(move || {
         let status = match folder {
             Ok(folder) => python::status(&home, &folder),
-            Err(e) => json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")}),
+            Err(e) => json!({"state":"error","status":t!("Не удалось проверить"),"note":format!("{e:#}")}),
         };
         // A slow answer must not replace the one for a window opened later.
         if LAST.load(SeqCst) == number {
@@ -321,6 +325,7 @@ fn run() -> Result<()> {
     let profile = profile()?;
     env::set_var("ZCODE_DATA_BASE_DIR", &profile);
     let home = profile.join("one-c");
+    language::init(&home);
     let arg = env::args_os().nth(1);
     let restarting = arg.as_deref() == Some("--after-update".as_ref());
     let root = env::var_os("ZCODE_1C_ROOT")
@@ -360,7 +365,7 @@ fn run() -> Result<()> {
     let mut choice = theme::load(&home);
     let win = WindowBuilder::new()
         .with_theme(choice)
-        .with_title("Рабочие области · better tools")
+        .with_title(t!("Рабочие области · better tools"))
         .with_inner_size(LogicalSize::new(620., 600.))
         .with_min_inner_size(LogicalSize::new(510., 390.))
         .build(&events)?;
@@ -370,14 +375,15 @@ fn run() -> Result<()> {
     let mut context = WebContext::new(Some(home.join("starter-web")));
     // Without it the dark window starts with a white flash.
     paint(&win, None, win.theme());
-    let page = theme::page(choice);
+    let page_home = home.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color(theme::background(win.theme()))
         .with_devtools(false)
         .with_custom_protocol("btstarter".into(), move |_, request| {
             let (mime, content): (&str, Cow<'static, [u8]>) = match request.uri().path() {
                 "/" | "/index.html" => {
-                    ("text/html; charset=utf-8", page.clone().into_bytes().into())
+                    let page = language::page(&page_home, theme::page(theme::load(&page_home)));
+                    ("text/html; charset=utf-8", page.into_bytes().into())
                 }
                 "/style.css" => ("text/css", include_bytes!("../../style.css")[..].into()),
                 "/dark.css" => ("text/css", include_bytes!("../../dark.css")[..].into()),
@@ -429,7 +435,7 @@ fn run() -> Result<()> {
     #[cfg(not(target_os = "linux"))]
     let web = builder
         .build(&win)
-        .context("Проверьте установку системного WebView")?;
+        .context(t!("Проверьте установку системного WebView"))?;
     #[cfg(windows)]
     theme_controls(&web, choice);
     let proxy = events.create_proxy();
@@ -510,6 +516,18 @@ fn run() -> Result<()> {
                 }
                 let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
             }
+            Event::UserEvent(Ui::Request(req)) if req["action"] == "language" => {
+                let value = req["data"]["language"].as_str().unwrap_or("");
+                let result = match language::save(&home, value) {
+                    Ok(()) => {
+                        win.set_title(t!("Рабочие области · better tools"));
+                        json!({"language":value})
+                    }
+                    Err(e) => json!({"error":format!("{e:#}")}),
+                };
+                let id = req["id"].as_u64().unwrap_or(0);
+                let _ = web.evaluate_script(&format!("window.starter.receive({id},{result})"));
+            }
             // Not a command: it neither waits for a running one nor changes its cancellation.
             Event::UserEvent(Ui::Request(req)) if req["action"] == "theme" => {
                 let value = req["data"]["theme"].as_str().unwrap_or("");
@@ -532,10 +550,10 @@ fn run() -> Result<()> {
             }
             Event::UserEvent(Ui::Request(mut req)) => {
                 let title = match req["action"].as_str().unwrap_or("") {
-                    "choose" => Some("Где создать рабочую область?"),
-                    "add" => Some("Добавить рабочую область"),
-                    "directory" => Some("Куда устанавливать новые версии IDE?"),
-                    "local" => Some("Папка с пакетами и контрольными суммами"),
+                    "choose" => Some(t!("Где создать рабочую область?")),
+                    "add" => Some(t!("Добавить рабочую область")),
+                    "directory" => Some(t!("Куда устанавливать новые версии IDE?")),
+                    "local" => Some(t!("Папка с пакетами и контрольными суммами")),
                     _ => None,
                 };
                 if let Some(title) = title {

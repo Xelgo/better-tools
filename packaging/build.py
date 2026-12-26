@@ -52,6 +52,7 @@ def build_app(app, kind, version):
         main = "out/main/ide.js"
         reader = app / "one-c"
         shutil.copytree(READER / "web", reader / "web")
+        shutil.copytree(READER / "locale", reader / "locale")
         for file in READER.iterdir():
             if file.suffix in (".json", ".mjs", ".py"):
                 shutil.copyfile(file, reader / file.name)

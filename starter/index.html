@@ -119,6 +119,13 @@
         </select>
       </label>
     </div>
+    <label id="languageField" hidden>Язык интерфейса
+      <select id="language">
+        <option value="system">Как в системе</option>
+        <option value="ru">Русский</option>
+        <option value="en">English</option>
+      </select>
+    </label>
     <div id="options">
       <div class="versionHeading">
         <div id="summary"></div>
@@ -150,6 +157,12 @@
       <div class="actions"><button id="cancel" hidden>Отменить</button><button id="done" class="primary">Готово</button></div>
     </div>
   </dialog>
+  <dialog id="reloadLanguage" aria-labelledby="reloadTitle">
+    <form method="dialog">
+      <h2 id="reloadTitle">Перезагрузить окно на выбранном языке?</h2>
+      <div class="actions"><button value="cancel">Отмена</button><button class="primary" value="reload">Перезагрузить</button></div>
+    </form>
+  </dialog>
   <dialog id="updates" aria-labelledby="updatesTitle">
     <div class="dialogTitle"><h2 id="updatesTitle">Версии</h2></div>
     <p id="source"></p>
@@ -168,7 +181,7 @@
   <dialog id="pythonSetup" aria-labelledby="pythonTitle">
     <h2 id="pythonTitle"></h2>
     <p id="pythonReason"></p>
-    <p>Стартер скачает сборку Astral с GitHub (<span id="pythonSize"></span>&nbsp;МБ), проверит её и распакует в профиль Better Tools. Права администратора не нужны. Системный Python не изменится. Лицензия Python — PSF.</p>
+    <p id="pythonSize"></p>
     <p id="pythonNext">После установки стартер попробует открыть IDE.</p>
     <div class="foot">
       <p id="pythonStep" role="status"></p>

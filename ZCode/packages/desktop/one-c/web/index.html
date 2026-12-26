@@ -5,6 +5,7 @@
     <title>better tools</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" href="brand/better-tools.svg" type="image/svg+xml" />
+    <link rel="preload" as="script" href="theme.js" />
     <link href="ide.css" rel="stylesheet" />
     <link href="projects.css" rel="stylesheet" />
     <link href="processes.css" rel="stylesheet" />
@@ -899,7 +900,7 @@
       <div class="metadataInputs">
         <div id="bslReason" role="status"></div>
         <div id="bslManual">
-          <p>Для ручной установки скачайте файл <strong id="bslAsset"></strong> со страницы выпуска.</p>
+          <p>Скачайте файл со страницы выпуска и установите его вручную. <strong id="bslAsset"></strong></p>
           <a id="bslRelease" target="_blank" rel="noopener noreferrer"></a>
           <p>Можно выбрать сам файл или ZIP с ним. IDE проверит SHA-256 и установит анализатор для всех рабочих областей.</p>
           <input id="bslFile" type="file" aria-label="Файл анализатора или ZIP с ним" hidden />
@@ -1260,13 +1261,13 @@
           <div class="qbar"><b>Отбор записей</b></div>
           <div class="qbar qcondition">
             <select id="queryOperand" aria-label="Поле"></select>
-            <select id="queryCompare" aria-label="Оператор"><option>=</option><option>&lt;&gt;</option><option>&gt;</option><option>&lt;</option><option>&gt;=</option><option>&lt;=</option><option>ПОДОБНО</option><option>В</option><option>В ИЕРАРХИИ</option><option>МЕЖДУ</option><option>ССЫЛКА</option><option>ЕСТЬ NULL</option><option>ЕСТЬ НЕ NULL</option></select>
+            <select id="queryCompare" aria-label="Оператор"><option>=</option><option>&lt;&gt;</option><option>&gt;</option><option>&lt;</option><option>&gt;=</option><option>&lt;=</option><option translate="no">ПОДОБНО</option><option translate="no">В</option><option translate="no">В ИЕРАРХИИ</option><option translate="no">МЕЖДУ</option><option translate="no">ССЫЛКА</option><option translate="no">ЕСТЬ NULL</option><option translate="no">ЕСТЬ НЕ NULL</option></select>
             <input id="queryValue" placeholder="&amp;Параметр или выражение" aria-label="Значение отбора">
             <button id="queryAddFilter"><span data-icon="plus"></span>Добавить</button>
           </div>
           <div id="queryCriteria"></div>
-          <label>ГДЕ<textarea id="queryWhere" spellcheck="false" placeholder="Условие отбора"></textarea></label>
-          <label>ИМЕЮЩИЕ<textarea id="queryHaving" spellcheck="false" placeholder="Условие после группировки"></textarea></label>
+          <label><span translate="no">ГДЕ</span><textarea id="queryWhere" spellcheck="false" placeholder="Условие отбора"></textarea></label>
+          <label><span translate="no">ИМЕЮЩИЕ</span><textarea id="queryHaving" spellcheck="false" placeholder="Условие после группировки"></textarea></label>
         </div>
         </div>
         <div class="qpage qsingle" data-section="group" hidden><div class="qbar"><b>Поля группировки и агрегатные функции</b></div><div id="queryGroups"></div></div>
@@ -1359,6 +1360,7 @@
         </div>
       </div>
     </dialog>
+    <!--translations-->
     <script src="icons.js"></script>
     <script src="ideSettings.js"></script>
     <script src="toolbar.js"></script>

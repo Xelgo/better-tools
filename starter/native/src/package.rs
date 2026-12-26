@@ -1,6 +1,6 @@
 //! The archive of a program and its unpacked folder.
 use crate::{
-    apps::{at, executable, main, read, resources, MARKER},
+    apps::{executable, main, read, resources, MARKER},
     download::{check, Pace},
 };
 use anyhow::{anyhow, ensure, Context, Error, Result};
@@ -13,7 +13,9 @@ use std::{
 };
 use zip::{result::ZipError, ZipArchive};
 
-const REFUSED: &str = "Недопустимое содержимое пакета.";
+fn invalid_package() -> &'static str {
+    t!("Недопустимое содержимое пакета.")
+}
 const MAX_SIZE: u64 = 2 << 30;
 
 /// The archive is to blame for these errors, but not for a full disk.
@@ -26,9 +28,9 @@ fn refused(error: impl Into<ZipError>, path: &Path) -> Error {
                 AlreadyExists | InvalidData | InvalidInput | NotADirectory | UnexpectedEof
             ) =>
         {
-            Error::from(e).context(at("Не удалось распаковать", path))
+            Error::from(e).context(t!("Не удалось распаковать \"{path}\"", path = path.display()))
         }
-        _ => anyhow!(REFUSED),
+        _ => anyhow!(invalid_package()),
     }
 }
 
@@ -58,12 +60,12 @@ pub fn allow_run(file: &Path) -> io::Result<()> {
 #[cfg(unix)]
 pub fn create_links(dest: &Path, links: &[(PathBuf, String)]) -> Result<()> {
     for (file, to) in links {
-        std::os::unix::fs::symlink(to, file).ok().context(REFUSED)?;
+        std::os::unix::fs::symlink(to, file).ok().context(invalid_package())?;
     }
-    let dest = fs::canonicalize(dest).with_context(|| at("Не удалось прочитать", dest))?;
+    let dest = fs::canonicalize(dest).with_context(|| t!("Не удалось прочитать \"{path}\"", path = dest.display()))?;
     for (file, _) in links {
         let real = fs::canonicalize(file).ok();
-        ensure!(real.is_some_and(|p| p.starts_with(&dest)), REFUSED);
+        ensure!(real.is_some_and(|p| p.starts_with(&dest)), invalid_package());
     }
     Ok(())
 }
@@ -77,13 +79,13 @@ fn extract(
 ) -> Result<Vec<String>> {
     let mut package = ZipArchive::new(archive).map_err(|e| refused(e, dest))?;
     // The crate keeps only the last of the entries with one name.
-    ensure!(!package.has_duplicate_names(), REFUSED);
+    ensure!(!package.has_duplicate_names(), invalid_package());
     let mut files = vec![];
     let mut links = vec![];
     let mut total = 0u64;
     let mut pace = Pace::new();
     let show = |percent| {
-        report(json!({"progress":{"step":"Проверяем и распаковываем пакет…","percent":percent}}))
+        report(json!({"progress":{"step":t!("Проверяем и распаковываем пакет…"),"percent":percent}}))
     };
     show(0);
     for index in 0..package.len() {
@@ -100,19 +102,19 @@ fn extract(
         total = total.saturating_add(entry.size());
         ensure!(
             safe(path) && !(link && cfg!(windows)) && total <= max_size && files.len() <= 20000,
-            REFUSED
+            invalid_package()
         );
         if name.ends_with('/') {
             continue;
         }
         let target = dest.join(path);
         let failed = |e: io::Error| refused(e, &target);
-        fs::create_dir_all(target.parent().context(REFUSED)?).map_err(failed)?;
+        fs::create_dir_all(target.parent().context(invalid_package())?).map_err(failed)?;
         if link {
             let mut to = String::new();
-            ensure!(entry.size() <= 1024, REFUSED);
+            ensure!(entry.size() <= 1024, invalid_package());
             entry.read_to_string(&mut to).map_err(failed)?;
-            ensure!(safe(&to), REFUSED);
+            ensure!(safe(&to), invalid_package());
             links.push((target.clone(), to));
         } else {
             let file = File::create_new(&target).map_err(failed)?;
@@ -120,7 +122,7 @@ fn extract(
             // The crate checks CRC and stops after the declared size.
             let size = io::copy(&mut entry, &mut out).map_err(failed)?;
             out.flush().map_err(failed)?;
-            ensure!(size == entry.size(), REFUSED);
+            ensure!(size == entry.size(), invalid_package());
             #[cfg(unix)]
             if mode & 0o111 != 0 {
                 allow_run(&target).map_err(failed)?;
@@ -151,7 +153,7 @@ pub fn unpack(
             && metadata["main"] == main(kind)
             && files.contains(&exe)
             && files.contains(&format!("{app}/{}", main(kind))),
-        "Пакет не соответствует выбранной версии."
+        t!("Пакет не соответствует выбранной версии.")
     );
     #[cfg(unix)]
     {
@@ -167,7 +169,7 @@ pub fn unpack(
 
 /// Never erase unrelated content even if a workspace was put in the application folder.
 pub fn check_own(root: &Path) -> Result<()> {
-    let failed = |path: &Path| at("Не удалось прочитать", path);
+    let failed = |path: &Path| t!("Не удалось прочитать \"{path}\"", path = path.display());
     let marker = root.join(MARKER);
     let marker = fs::read(&marker).with_context(|| failed(&marker))?;
     let marker = read(&marker).unwrap_or_default();
@@ -214,8 +216,7 @@ pub fn check_own(root: &Path) -> Result<()> {
             };
             ensure!(
                 known,
-                "В папке IDE есть посторонние файлы. Перенесите их перед удалением.\n{}",
-                path.display()
+                t!("В папке IDE есть посторонние файлы. Перенесите их перед удалением.\n{path}", path = path.display())
             );
             if info.is_dir() {
                 queue.push(path);
