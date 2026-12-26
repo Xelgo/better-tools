@@ -112,6 +112,7 @@ async function saveTab(t, quiet = false) {
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
+    if (data.languageWarning) projects.offerLanguage(projects.forPath(t.path), data.languageWarning);
     if (data.skippedReferences?.length)
       status("Форма сохранена. Проверьте пропущенные замены в модуле · " + data.skippedReferences.join(", "), true);
     else if (!quiet && !data.build) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));

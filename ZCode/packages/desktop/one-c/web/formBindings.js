@@ -52,6 +52,7 @@ window.formBindings = (() => {
       });
       window.prepareDocument(t, result, true);
       await syncModule(t);
+      if (result.languageWarning) projects.offerLanguage(projects.forPath(t.path), result.languageWarning);
       const selected = options.event
         ? t.byId.get(options.elementRef || "0")
         : t.doc.nodes.find(

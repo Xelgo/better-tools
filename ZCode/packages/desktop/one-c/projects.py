@@ -961,7 +961,8 @@ class Workspace:
                     attach_new(source)
                     self.save(state, on_commit=commit)
 
-                new_project(self.platform, body, target, compatibility=compatibility, register=register)
+                new_project(self.platform, body, target, compatibility=compatibility, register=register,
+                            base=Dump(parent["path"]) if owner else None)
             else:
                 attach_new(new_project(self.platform, body, target))
             return

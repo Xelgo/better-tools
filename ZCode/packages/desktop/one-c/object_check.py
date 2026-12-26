@@ -15,6 +15,7 @@ from xml.parsers import expat
 import dynamic_list
 from creation import GENERATED
 from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribute_source
+from extension_borrow import missing_language
 from extension_forms import borrowed_items, original
 from form_events import CATALOG, definitions, form_types, table_source
 from metadata import EXTERNAL_FORMATS
@@ -183,7 +184,7 @@ class Check:
     def add(self, severity, code, rel, node, element, message, line=None, module=None, start=0):
         # Only incomplete reads are actionable warnings in the IDE. MCP also reports uncertain references,
         # repeated form item names and ids, and other constructs accepted by the platform.
-        if self.ide and severity == "warning" and code not in ("unread", "module"):
+        if self.ide and severity == "warning" and code not in ("unread", "module", "language"):
             return
         tree = self.trees.get(rel)
         if tree and node is not None:
@@ -927,6 +928,14 @@ def check(dump, body):
 
 
 def inspect_object(run, fqn, offset=0, limit=None):
+    if run.extension and (not run.ide or fqn == "Configuration"):
+        warning = missing_language(run.dump).get("languageWarning")
+        if warning:
+            run.add("warning", "language", "Configuration.xml", None, "Основной язык", warning["message"])
+            if run.ide:
+                run.findings[-1]["name"] = warning["name"]
+        if run.ide:
+            return run.result("extension", fqn, 0, len(run.findings))
     rel, kind, name, label = run.target(fqn)
     run.descriptor(rel, kind, name, label)
     if not run.dump.external and rel.count("/") == 1:

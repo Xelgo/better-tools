@@ -46,7 +46,7 @@ import form_rename
 import form_resources
 import extension_forms
 import extension_fields
-from extension_borrow import form_stamp
+from extension_borrow import form_stamp, missing_language
 import attribute_removal
 import attribute_rename
 import breakpoints
@@ -627,6 +627,8 @@ def save(dump, body, preview=False):
             raise ValueError("Сначала сохраните форму")
         result = form_commands.save(dump, rel, raw, body["bindCommand"], data, revision, document, commit, conflict)
         result["stamp"] = metadata_stamp(dump, rel)
+        if "title" in body["bindCommand"]:
+            result.update(missing_language(dump))
         return result
     added_name = method_lines = None
     renames, copied = [], {}
@@ -692,6 +694,12 @@ def save(dump, body, preview=False):
         creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
     result = document(dump, rel, updated, renames=renames, copied=copied)
+    if "layout" in result and getattr(dump, "base_dump", None) and b"<Title" in updated:
+        def captions(content):
+            return [p.text for p in creation.xml(content).findall(".//Title/item/content") if p.text]
+
+        if captions(updated) != captions(raw):
+            result.update(missing_language(dump))
     if skipped:
         result["skippedReferences"] = skipped
     if method_lines:
