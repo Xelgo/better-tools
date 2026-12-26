@@ -20,11 +20,11 @@ const MISSING = "Не найден Python 3.11 или новее. Установ
 const check = (file, env) => spawnSync(file, ["-I", "-c", CHECK], { env, stdio: "ignore", timeout: 15000, windowsHide: true }).status;
 
 /** `py` starts the found Python in this process and its children, for the user nothing changes. */
-function selectLine(env) {
+function selectLine(file, env) {
   // The install manager must not download Python without consent.
   const quiet = { ...env, PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" };
   for (const name of ["PYLAUNCHER_ALLOW_INSTALL", "PYLAUNCHER_ALWAYS_INSTALL"]) delete quiet[name];
-  let status = check("py", quiet);
+  let status = check(file, quiet);
   if (status === 0) return true;
   // An active environment is stronger than the variables.
   delete quiet.VIRTUAL_ENV;
@@ -32,7 +32,7 @@ function selectLine(env) {
     // `py` is absent, or it hangs and would hang every time.
     if (status === null) return false;
     const variables = { PY_PYTHON: line, PYTHON_MANAGER_DEFAULT: line };
-    status = check("py", { ...quiet, ...variables });
+    status = check(file, { ...quiet, ...variables });
     if (status === 0) {
       Object.assign(env, variables);
       delete env.VIRTUAL_ENV;
@@ -74,13 +74,22 @@ function profilePython(env, platform) {
 }
 
 export function findPython(env = process.env, platform = process.platform) {
+  extendPath(env, platform);
+  const folders = (env.PATH || env.Path || "").split(delimiter).map((entry) => entry.replace(/^"|"$/g, "")).filter(isAbsolute);
   if (platform === "win32") {
-    if (selectLine(env)) return "py";
-  } else {
-    extendPath(env, platform);
-    if (env.ONEC_PYTHON) return env.ONEC_PYTHON;
+    for (const folder of folders) {
+      const file = join(folder, process.platform === "win32" ? "py.exe" : "py");
+      try {
+        accessSync(file, constants.X_OK);
+      } catch {
+        continue;
+      }
+      if (selectLine(file, env)) return file;
+      break;
+    }
+  } else if (env.ONEC_PYTHON) {
+    return env.ONEC_PYTHON;
   }
-  const folders = (env.PATH || "").split(delimiter).filter(isAbsolute);
   const names = platform === "win32" ? ["python.exe"] : ["python3", ...LINES.map((line) => "python" + line)];
   for (const name of names) {
     for (const folder of folders) {

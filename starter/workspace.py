@@ -14,6 +14,7 @@ from types import SimpleNamespace
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
 import proxy
+from platform_paths import executable
 from storage import prepare_private_dir, profile, root_key, runtime, workspace_scope
 from workspace_mcp import client_config, reader_lock, settings
 
@@ -187,7 +188,7 @@ def main():
     if args.action == "mcp":
         server = config["mcpServers"]["better-tools"]
         script, url, key = server["args"]
-        returncode = subprocess.call([server["command"], script, url if running else root, key])
+        returncode = subprocess.call([executable(server["command"]), script, url if running else root, key])
         raise SystemExit(returncode)
     if not running:
         with reader_lock(root):

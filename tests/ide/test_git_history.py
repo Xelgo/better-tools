@@ -320,7 +320,9 @@ class HistoryData(Repository):
         started = []
         popen = subprocess.Popen
 
-        def start(_, **options):
+        def start(args, **options):
+            if "config" in args:
+                return popen(args, **options)
             started.append(popen([sys.executable, "-c", code], **options))
             return started[-1]
         with patch.object(git_workspace.subprocess, "Popen", start):

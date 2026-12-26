@@ -9,6 +9,7 @@ import re
 from unicodedata import normalize
 from uuid import uuid4
 
+from git_command import status_rows
 from storage import is_service_path, temporary_directory
 
 DIRTY = "Сначала зафиксируйте или спрячьте изменения"
@@ -66,9 +67,9 @@ class Operations:
         return self.status()
 
     def status(self):
-        rows = self.listing("--no-optional-locks", "status", "--porcelain", "--no-renames", "-z",
-                            "--untracked-files=all", "--ignore-submodules=none")
-        return {row[3:]: row[:2] for row in rows.split("\0") if row}
+        rows = self.listing("--no-optional-locks", "status", "--porcelain=v2", "--no-renames", "-z",
+                            "--untracked-files=all")
+        return {path: code for code, path in status_rows(self.top, rows)}
 
     def listing(self, *args, git=None):
         from git_workspace import STATUS_LIMIT
@@ -170,7 +171,7 @@ class Operations:
         return self.listing(command, "--no-renames", "--name-only", "-z", *revisions, "--").split("\0")
 
     def hooks_path(self):
-        return Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "hooks").strip())
+        return self.top / self.git("rev-parse", "--git-path", "hooks").rstrip("\n")
 
     @contextmanager
     def trial(self, *, amend=False):

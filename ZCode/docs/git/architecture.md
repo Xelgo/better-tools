@@ -311,41 +311,39 @@ expandedPaths: Set<path>
 - 提交
   - `git commit -m <message>`
 
-### Git 子进程安全调用约定
+### Git 子进程调用约定
 
 产品构造的 git 子进程必须经过 `GitCommandProvider.run`（`packages/services/src/git/providers/gitCommandProvider.ts`）。
-调用方只传子命令与参数，不再自行拼接安全参数；入口统一做以下加固（`buildProductGitArgs` 与只读 filter 覆写）：
+调用方传子命令与参数，入口通过 `buildProductGitArgs` 和进程环境统一设置读取参数。
 
-1. 固定前缀 `-c core.fsmonitor=`：自动查询不执行仓库配置的 fsmonitor 脚本。打开工作区不等于授权运行该脚本。
-2. 子命令为 `diff`、`show`、`log` 时，紧跟子命令追加 `--no-ext-diff --no-textconv`。
+1. 读取使用 `safe.bareRepository=explicit`、`GIT_ALLOW_PROTOCOL=none`、`GIT_NO_LAZY_FETCH=1`，仅访问本地已有对象。解析工作树时检查根目录下的 `.git` 文件或目录。保留内置文件监视器和用户配置的监视器，仅在仓库指定外部命令时覆写 `core.fsmonitor=false`。
+2. `diff`、`diff-files`、`diff-index`、`diff-tree`、`show`、`log` 追加 `--no-ext-diff --no-textconv`。`blame` 追加 `--no-textconv`，`log` 和 `show` 关闭签名检查。
    - `--no-ext-diff` 只禁止 external diff driver（`diff.external` 与 `diff.<driver>.command`），不禁止 `diff.<driver>.textconv`。
    - textconv 在输出 patch 时执行：`diff -p`、`--binary`、`--no-index`、`show`、`log -p`。
      `--numstat`、`--stat`、`--name-only`、`show <ref>:<path>` 不执行，追加参数对它们无副作用。
    - 两个参数必须同时带上，`--binary` 不会关闭 textconv。
-3. 子命令为 `status`、`diff`、`diff-files`、`diff-index`、`diff-tree`、`show`、`log` 时，执行前按当前 `cwd` 与有效环境变量探测全部作用域（`local`、`worktree`、`global`、`system` 及 `include`/`includeIf`）下已声明的 filter driver，并在本次命令中全部禁用：
-   - 探测命令：`git config --includes --null --name-only --get-regexp '^filter\..*\.(clean|smudge|process|required)$'`。只读取键名，避免超大配置值触发输出截断绕过。
-   - 退出码 `1` 表示未配置任何 filter，直接执行目标命令；其他非 `0` 退出、超时、输出截断或键名不可解析时 fail-closed，不启动目标命令。
-   - 对每个发现的 `<driver>` 同时覆写 4 个键：`filter.<driver>.clean=""`、`filter.<driver>.process=""`、`filter.<driver>.smudge=""`、`filter.<driver>.required="false"`。Git 将该 filter 视为无副作用直通（no-op passthrough），不会因 `required=true` 报错，且差异统计与预览基于原始内容。
+3. `status`、上述差异和历史查询使用系统及用户的过滤器。只要某个驱动有一个键来自 `local` 或 `worktree`，本次读取就停用该驱动。包含文件沿用来源的作用域。
+   - Git 2.26 及以上使用 `git config --includes --null --show-origin --show-scope --list` 一次读取配置，再按键名选择过滤器与文件监视器。`local` 或 `worktree` 中的 `lfs.extension.*` 也属于仓库的 LFS 设置。
+   - 退出码非 `0`、超时、输出超过 512 KB 或过滤器名称不能按 UTF-8 解析时，返回错误，不启动目标命令。
+   - 对每个仓库指定的驱动清空 `clean`、`process`、`smudge`，将 `required` 设为 `false`。
    - 覆写通道：Git ≥ 2.31 通过环境变量 `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` 注入（避免 `-c key=value` 按首个 `=` 切分导致含 `=` 的 driver 名绕过，也避免触碰 Windows 命令行长度限制）；Git < 2.31 或版本未知时，不含 `=` 的 driver 改用 `-c` 注入，含 `=` 的 driver 则 fail-closed。
    - `getGitCommandEnv()` 大小写无关地清理继承的 `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>` 等仓库级环境变量，防止外部注入干扰。
    - 并发复用：仅在 `command.env` 为空时合并同一 `cwd` 的进行中探测请求（例如 `getStatus()` 的 3 条并行命令共用一次探测），请求结束后立即移除，不跨轮缓存。
 4. 调用方不重复声明上述参数，避免漏加。`GitCommandExecutionResult.args` 保留调用方原始参数，只有实际 spawn 的 argv 与环境带加固配置。
 
-预览与统计使用原始内容，worktree 补丁必须可应用到原始文件，不接受转换后的展示文本。
-显式用户写操作（`add`、`restore`、`commit`、`switch`、`push`、`worktree`、`apply`）与用户显式执行的终端/Bash 命令不禁用 filter，保留用户的 LFS / 自定义 clean 与 smudge 流程。
+显式写操作（如 `add`、`restore`、`commit`、`switch`、`push`、`worktree add`、`apply`）沿用 Git 的过滤器与钩子。读取参数不传给这些命令及其子进程。
 
 已知边界与范围外：
 
-- Git LFS 仓库中，未修改且命中 index stat 缓存的文件仍显示干净；若 LFS 文件仅 `mtime` 变化而内容未变，自动 `status` 在禁用 filter 下会短暂将其标记为已修改，执行常规 Git 操作后恢复。
-- 子模块自带的 `.git/modules/<name>/config` 不在父仓库 `git config` 探测范围内。
-
+- 系统或用户安装的 Git LFS 按指针生成补丁。仓库指定 LFS 过滤器或扩展时，`status --porcelain=v2 -z` 用文件的大小与 SHA-256 重建标准指针，与索引对象名比较，保留暂存的变化。Python 的工作树比较使用提交中的对象名。此时补丁显示工作树的原始内容。
+- 父仓库只显示子模块的提交变化，子模块内的文件在单独打开后查看。
 - CLI 工作流（`apps/zcode-cli` 的 `workflow-git-world-read.ts`）是非自动执行的独立进程，沿用其固定 argv 契约（`--no-ext-diff --no-textconv`）。
-- CLI 自动 git 快照（`apps/zcode-cli/packages/adapters/src/context/git-snapshot.ts`）使用自己的固定环境与配置覆写，并在执行自动 `status` 前采用同款全作用域 filter 探测与禁用逻辑。
+- CLI 自动 git 快照（`apps/zcode-cli/packages/adapters/src/context/git-snapshot.ts`）使用自己的固定环境与配置覆写，并在执行自动 `status` 前采用独立的全作用域 filter 探测与禁用逻辑。
 
 回归验收：`pnpm test:git-invocation`，在临时目录创建同时带 `diff.external`、`diff.<driver>.textconv`、`core.fsmonitor`
 以及 `filter.<driver>.clean` / `filter.<driver>.process`（覆盖 local、global、`include.path`、含 `=` 的 driver 名、`required=true`）
 脚本的仓库；脚本只写调用标记并输出可区分的文本。先用原生 git 确认未加防护时标记会出现，再经 provider 调用
-`diff`、`diff --numstat`、`show`、`log -p`、`--no-index`、`status`，即使调用方自带 `--no-ext-diff`，断言无标记、patch 与统计来自原文；并验证显式写操作（如 `git add`）仍保留 filter 语义。
+`diff`、`diff --numstat`、`show`、`log -p`、`--no-index`、`status`，确认只有用户过滤器的标记，差异统计与过滤后的内容一致。显式 `git add` 仍使用仓库过滤器。
 
 ## 仓库根目录与 workspace 路径
 

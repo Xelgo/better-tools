@@ -3,17 +3,18 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 from urllib.parse import urlsplit
 
+from platform_paths import executable
 from storage import process_env, temp_parent
 
 
 def github_api(endpoint, payload=None):
-    cli = shutil.which("gh")
-    if not cli:
-        raise ValueError("Для создания на GitHub установите GitHub CLI и выполните gh auth login.")
+    try:
+        cli = executable("gh")
+    except ValueError:
+        raise ValueError("Для создания на GitHub установите GitHub CLI и выполните gh auth login.") from None
     args = [cli, "api", "--hostname", "github.com", endpoint]
     if payload is not None:
         args += ["--method", "POST", "--input", "-"]

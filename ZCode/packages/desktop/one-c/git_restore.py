@@ -205,7 +205,7 @@ def committed(history, commit, file, folder):
     with temporary_directory(prefix="bt-git-") as temp:
         out = Path(temp).resolve() / "files"
         out.mkdir()
-        options = ("-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true")
+        options = ("-c", "core.splitIndex=false", "-c", "core.longpaths=true", "-c", "core.hooksPath=" + temp)
         check_filters(history, paths, commit, out.with_name("attributes"), options)
         index = out.with_name("index")
         history.git(*options, "update-index", "-z", "--index-info", index=index,

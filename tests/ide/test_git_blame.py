@@ -88,7 +88,8 @@ class History(unittest.TestCase):
         self.assertEqual((found["name"], found["message"]), ("Автор & код", "Начало"))
 
     def test_cancel_running_command(self):
-        with patch("git_workspace.subprocess.Popen") as popen:
+        with patch("git_workspace.subprocess.Popen") as popen, patch("git_command.read_settings") as settings:
+            settings.return_value.drivers = ()
             child = popen.return_value.__enter__.return_value
             # The output comes only after Git is stopped.
             stopped = threading.Event()

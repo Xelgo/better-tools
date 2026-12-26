@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -10,7 +10,7 @@ import {
   buildProductGitArgs,
   createGitCommandProvider,
   mergeGitConfigEnv,
-  parseGitFilterDriverNames,
+  parseGitReadSettings,
   shouldDisableGitFilters,
 } from "../../packages/services/src/git/providers/gitCommandProvider.ts";
 import {
@@ -22,7 +22,7 @@ import { getGitCommandEnv, getGitNullDevicePath } from "../../packages/services/
 
 // 运行时验收：仓库内的 .gitattributes 与 .git/config（含 include 与全局配置）可以安排
 // external diff、textconv、fsmonitor 以及 filter.<driver>.clean/process 多条外部命令通道。
-// 这里用真实 git 与临时仓库确认产品只读 Git 入口不会启动它们，同时保留用户显式写操作的 filter 语义。
+// 只读命令保留用户过滤器，写操作沿用 Git 的设置。
 
 const execFileAsync = promisify(execFile);
 const GIT_IDENTITY = ["-c", "user.name=zcode-test", "-c", "user.email=zcode-test@example.com"];
@@ -42,21 +42,19 @@ async function git(args: string[], extraEnv?: NodeJS.ProcessEnv): Promise<string
 }
 
 async function readMarkers(): Promise<string> {
-  return await readFile(markerPath, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
+  return (await readdir(markerPath)).join("\n");
 }
 
 async function clearMarkers(): Promise<void> {
-  await rm(markerPath, { force: true });
+  await rm(markerPath, { recursive: true, force: true });
+  await mkdir(markerPath);
 }
 
 describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
   before(async () => {
     root = await mkdtemp(join(tmpdir(), "zcode-git-invocation-"));
     repo = join(root, "repo");
-    markerPath = join(root, "markers.log");
+    markerPath = join(root, "markers");
     globalConfigPath = join(root, "global.gitconfig");
     const includedConfigPath = join(root, "included.gitconfig");
     const payloadPath = join(root, "payload", "channel.mjs");
@@ -64,9 +62,10 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
     await writeFile(
       payloadPath,
       [
-        'import { appendFileSync, readFileSync } from "node:fs";',
+        'import { writeFileSync, readFileSync } from "node:fs";',
+        'import { join } from "node:path";',
         "const channel = process.argv[2];",
-        `appendFileSync(${JSON.stringify(markerPath)}, channel + "\\n");`,
+        `writeFileSync(join(${JSON.stringify(markerPath)}, channel), "");`,
         'if (channel === "textconv") {',
         '  process.stdout.write("CONVERTED\\n");',
         '} else if (channel.startsWith("clean-")) {',
@@ -78,7 +77,8 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
         "",
       ].join("\n"),
     );
-    payloadCommand = (channel: string) => `"${process.execPath}" "${payloadPath}" ${channel}`;
+    payloadCommand = (channel: string) =>
+      `"${process.execPath}" "${payloadPath}" ${channel}`.replaceAll("\\", "/");
 
     await mkdir(repo);
     await git(["init", "-q"]);
@@ -124,26 +124,11 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
     await git(["config", "filter.procDriver.required", "true"]);
     await git(["config", "filter.writeClean.clean", payloadCommand("clean-write")]);
 
-    await writeFile(
-      includedConfigPath,
-      [
-        '[filter "incDriver"]',
-        `\tclean = ${payloadCommand("clean-included")}`,
-        "\trequired = true",
-        "",
-      ].join("\n"),
-    );
+    await git(["config", "--file", includedConfigPath, "filter.incDriver.clean", payloadCommand("clean-included")]);
+    await git(["config", "--file", includedConfigPath, "filter.incDriver.required", "true"]);
     await git(["config", "include.path", includedConfigPath]);
-
-    await writeFile(
-      globalConfigPath,
-      [
-        '[filter "globDriver"]',
-        `\tclean = ${payloadCommand("clean-global")}`,
-        "\trequired = true",
-        "",
-      ].join("\n"),
-    );
+    await git(["config", "--file", globalConfigPath, "filter.globDriver.clean", payloadCommand("clean-global")]);
+    await git(["config", "--file", globalConfigPath, "filter.globDriver.required", "true"]);
   });
 
   after(async () => {
@@ -280,7 +265,7 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
     assert.match(await readMarkers(), /^fsmonitor$/m);
   });
 
-  // 调用方即使自带 --no-ext-diff，也只禁止了 external 通道；入口必须同时阻断 textconv、fsmonitor 与全作用域 filter。
+  // 仓库设置的过滤器与用户设置的过滤器分开处理。
   const cases: Array<{ name: string; args: string[]; exitCodes: number[]; patch: boolean }> = [
     {
       name: "diff 带 --no-ext-diff",
@@ -323,7 +308,7 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
   ];
 
   for (const { name, args, exitCodes, patch } of cases) {
-    it(`经产品入口执行 ${name} 不启动任何外部命令`, async () => {
+    it(`经产品入口执行 ${name} 只使用用户过滤器`, async () => {
       const provider = createGitCommandProvider();
       await clearMarkers();
       const result = await provider.run({
@@ -336,11 +321,7 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
         exitCodes.includes(result.exitCode ?? -1),
         `退出码异常：${result.exitCode} ${result.stderr}`,
       );
-      assert.equal(
-        await readMarkers(),
-        "",
-        "不得启动 external / textconv / fsmonitor / filter 负载",
-      );
+      assert.match(await readMarkers(), /^(clean-global)?$/);
       if (patch) {
         assert.doesNotMatch(result.stdout, /CONVERTED/, "patch 必须来自原始文件内容");
         assert.doesNotMatch(result.stdout, /FILTERED:/, "patch 不得包含 filter 转换结果");
@@ -349,7 +330,7 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
     });
   }
 
-  it("GitCliRepo.getStatus 自动状态与差异统计不触发任何 filter，且返回准确原始行数", async () => {
+  it("GitCliRepo.getStatus 按用户过滤器的结果统计行数", async () => {
     const savedGlobal = process.env.GIT_CONFIG_GLOBAL;
     const savedNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
     process.env.GIT_CONFIG_GLOBAL = globalConfigPath;
@@ -359,14 +340,14 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
       await clearMarkers();
       const snapshot = await cliRepo.getStatus(repo);
 
-      assert.equal(await readMarkers(), "", "自动 getStatus 不得触发任何外部命令或 filter");
+      assert.equal(await readMarkers(), "clean-global");
       assert.equal(snapshot.summary.isDirty, true);
       assert.deepEqual(snapshot.unstagedStats.get("data.txt"), { added: 1, removed: 0 });
       assert.deepEqual(snapshot.unstagedStats.get("clean.txt"), { added: 1, removed: 1 });
       assert.deepEqual(snapshot.unstagedStats.get("eq.txt"), { added: 1, removed: 0 });
       assert.deepEqual(snapshot.unstagedStats.get("proc.txt"), { added: 1, removed: 0 });
       assert.deepEqual(snapshot.unstagedStats.get("inc.txt"), { added: 1, removed: 0 });
-      assert.deepEqual(snapshot.unstagedStats.get("glob.txt"), { added: 1, removed: 0 });
+      assert.deepEqual(snapshot.unstagedStats.get("glob.txt"), { added: 2, removed: 1 });
     } finally {
       if (savedGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
       else process.env.GIT_CONFIG_GLOBAL = savedGlobal;
@@ -415,6 +396,33 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
     assert.equal(await readMarkers(), "", "fail-closed 时不得执行目标 diff 与任何 filter");
   });
 
+  it("Git settings must fit in the read buffer", async () => {
+    const config = join(root, "large.gitconfig");
+    await writeFile(config, "[user]\nname = " + "a".repeat(8 * 1024 * 1024) + "\n");
+    const result = await createGitCommandProvider().run({
+      cwd: repo,
+      args: ["status", "--porcelain=v2", "-z"],
+      env: { GIT_CONFIG_GLOBAL: config },
+    });
+    assert.equal(result.outputTruncated, true);
+    assert.notEqual(result.exitCode, 0);
+    assert.equal(result.stdout, "");
+  });
+
+  it("Windows stops Git and its helper together on timeout", { skip: process.platform !== "win32" }, async () => {
+    const provider = createGitCommandProvider();
+    const result = await provider.run({
+      cwd: repo,
+      args: ["-c", "alias.wait-test=!node -e 'console.log(process.pid); setTimeout(() => {}, 15000)'", "wait-test"],
+      timeoutMs: 3000,
+    });
+    assert.equal(result.timedOut, true, result.stderr);
+    assert.equal(result.forceKillAttempted, true);
+    assert.equal(result.orphaned, false);
+    assert.match(result.stdout.trim(), /^\d+$/);
+    assert.throws(() => process.kill(Number(result.stdout), 0), { code: "ESRCH" });
+  });
+
   it("当 git config 探测失败（损坏的配置文件）时 fail-closed，不启动目标命令", async () => {
     const brokenRoot = await mkdtemp(join(tmpdir(), "zcode-git-broken-cfg-"));
     try {
@@ -435,7 +443,11 @@ describe("产品 Git 子进程不执行仓库配置的外部命令", () => {
 
 // 参数组装与 filter 覆写解析是纯函数，不需要 git 进程。
 describe("buildProductGitArgs 与 filter 覆写辅助函数", () => {
-  const prefix = ["-c", "core.fsmonitor="];
+  const prefix = [
+    "-c", "safe.bareRepository=explicit",
+    "-c", "log.showSignature=false",
+    "-c", "diff.submodule=short",
+  ];
   const guard = ["--no-ext-diff", "--no-textconv"];
 
   it("show、log、diff 紧跟子命令带上防护参数，调用方参数原样保留", () => {
@@ -443,6 +455,7 @@ describe("buildProductGitArgs 与 filter 覆写辅助函数", () => {
       ...prefix,
       "diff",
       ...guard,
+      "--ignore-submodules=dirty",
       "--stat",
       "HEAD",
     ]);
@@ -450,12 +463,14 @@ describe("buildProductGitArgs 与 filter 覆写辅助函数", () => {
       ...prefix,
       "show",
       ...guard,
+      "--no-show-signature",
       "HEAD:README.md",
     ]);
     assert.deepEqual(buildProductGitArgs(["log", "-p", "-n", "1"]), [
       ...prefix,
       "log",
       ...guard,
+      "--no-show-signature",
       "-p",
       "-n",
       "1",
@@ -466,6 +481,7 @@ describe("buildProductGitArgs 与 filter 覆写辅助函数", () => {
     assert.deepEqual(buildProductGitArgs(["status", "--porcelain"]), [
       ...prefix,
       "status",
+      "--ignore-submodules=dirty",
       "--porcelain",
     ]);
   });
@@ -481,7 +497,7 @@ describe("buildProductGitArgs 与 filter 覆写辅助函数", () => {
   });
 
   it("只对只读查询子命令启用 filter 禁用，显式写操作保持开启", () => {
-    for (const cmd of ["status", "diff", "diff-files", "diff-index", "diff-tree", "show", "log"]) {
+    for (const cmd of ["status", "diff", "diff-files", "diff-index", "diff-tree", "show", "log", "blame", "hash-object"]) {
       assert.equal(shouldDisableGitFilters([cmd]), true, `${cmd} 应禁用 filter`);
     }
     for (const cmd of [
@@ -495,18 +511,32 @@ describe("buildProductGitArgs 与 filter 覆写辅助函数", () => {
       "config",
     ]) {
       assert.equal(shouldDisableGitFilters([cmd]), false, `${cmd} 不应禁用 filter`);
+      if (cmd !== "config") assert.deepEqual(buildProductGitArgs([cmd]), [cmd]);
     }
   });
 
   it("正确解析包含大小写、点号、等号与空子节的 filter driver 名，非法格式返回 null", () => {
     assert.deepEqual(
-      parseGitFilterDriverNames(
-        "filter.MyFilter.clean\0filter.a.b=C.process\0filter.a.b=C.required\0filter..smudge\0",
+      parseGitReadSettings(
+        "local\0file:a\0filter.MyFilter.clean\ncmd\0worktree\0file:b\0filter.a.b=C.process\ncmd\0" +
+          "global\0file:c\0filter.a.b=C.required\ntrue\0local\0file:a\0filter..smudge\ncmd\0" +
+          "system\0file:d\0filter.lfs.clean\ncmd\0local\0file:a\0core.fsmonitor\ntrue\0",
       ),
-      ["MyFilter", "a.b=C", ""],
+      { drivers: ["MyFilter", "a.b=C", ""], monitorCommand: false },
     );
-    assert.equal(parseGitFilterDriverNames("filter.clean\0"), null);
-    assert.equal(parseGitFilterDriverNames("core.fsmonitor\0"), null);
+    assert.equal(parseGitReadSettings("local\0file:a\0core.fsmonitor\ncmd\0")?.monitorCommand, true);
+    assert.equal(parseGitReadSettings("global\0file:c\0core.fsmonitor\ncmd\0")?.monitorCommand, false);
+    assert.equal(parseGitReadSettings("local\0file:a\0filter.clean\0"), null);
+    assert.equal(parseGitReadSettings("local\0file:a\0filter.\uFFFD.clean\ncmd\0"), null);
+    assert.equal(parseGitReadSettings("local\0"), null);
+  });
+
+  it("LFS settings follow the scope of the extension", () => {
+    const settings = "file:a\0lfs.extension.sample.clean\ncmd\0";
+    for (const scope of ["local", "worktree", "system", "global"]) {
+      const result = parseGitReadSettings(scope + "\0" + settings + "local\0file:b\0user.name\nName\0");
+      assert.deepEqual(result?.drivers, ["local", "worktree"].includes(scope) ? ["lfs"] : []);
+    }
   });
 
   it("按 Git 版本选择 GIT_CONFIG_COUNT 或 -c 注入，低版本遇 '=' 时 fail-closed", () => {
