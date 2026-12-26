@@ -310,7 +310,8 @@ window.watchMetadata = () => {
       if (!project) continue;
       const rel = path.slice(project.project.prefix.length);
       if (/\.(bsl|xml)$/i.test(rel)) contextChanges.add(project.workspaceId);
-      if (rel.endsWith(".xml") || rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
+      if ((rel.endsWith(".xml") && !rel.endsWith("/Ext/Rights.xml") && !rel.endsWith("/Ext/Form.xml")) ||
+          rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
         forms.add(project);
       if (rel.startsWith("Ext/") && project.project.kind === "configuration") affected.add(project.cfg.path);
       if (rel.endsWith("/Ext/Form.xml") || rel.endsWith("/Ext/Form/Module.bsl")) continue;
@@ -350,7 +351,8 @@ window.watchMetadata = () => {
         const base = form && project.project.kind === "extension" &&
           projects.nodes.find(p => p.workspaceId === project.project.owner);
         const dependency = form && (forms.has(project) || changed.has(path.slice(0, -4) + "/Module.bsl") ||
-          (base && (reset(base) || forms.has(base))));
+          (base && (reset(base) || forms.has(base) ||
+            changed.has(base.project.prefix + path.slice(project.project.prefix.length)))));
         const stamp = form ? n.doc.stamp : n.stamp;
         const contextRoot = n === project.cfg && project.project.kind === "extension";
         const availabilityChanged = contextRoot && stamps && (stamps[path] === null) !== !!project.offline;
