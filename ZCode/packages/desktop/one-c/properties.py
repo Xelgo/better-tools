@@ -811,13 +811,15 @@ def _project(raw, changes=()):
                     localized = mapping.localized if mapping else key in _LOCALIZED
                     add(content, key, content.text or "", "multiline" if localized else "readonly", label,
                         mapping=mapping if simple else None, reset=ids[field] if simple else None)
+                    if lang != "ru":
+                        fields[-1]["language"] = lang
                 continue
             if len(field):
                 # Avoid embedding entire configurations, DCS schemas and image contents.
                 value = ", ".join((v.text or "").strip() or v.get("name") or v.tag
-                                  for v in field[:10])[:500]
-                if len(field) > 10:
-                    value += f" … ({len(field)})"
+                                  for v in field[:10])
+                if len(field) > 10 or len(value) > 500:
+                    value = value[:500] + f" … ({len(field)})"
                 add(field, key, value)
                 if parent is None and key in ("BasedOn", "RegisterRecords", "InputByString"):
                     fields[-1]["items"] = [

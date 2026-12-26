@@ -48,8 +48,8 @@ class McpProperties(McpArea):
         path = "Documents/Заказ/Forms/Карточка"
         write(self.root, path + ".xml", descriptor("Form", "Карточка"))
         controls = "".join(f'<LabelDecoration name="Текст{i}" id="{i}"><Title>'
-                           + translation("en", f"Label {i}") + translation("ru", "Подпись")
-                           + "</Title></LabelDecoration>" for i in (1, 2))
+                           + translation("en", f"Label {i}") + (translation("ru", "Подпись") if i < 3 else "")
+                           + "</Title></LabelDecoration>" for i in (1, 2, 3))
         write(self.root, path + "/Ext/Form.xml", f'<Form xmlns:v8="v8"><ChildItems>{controls}</ChildItems></Form>')
         return path
 
@@ -57,13 +57,19 @@ class McpProperties(McpArea):
         path = self.form() + "/Ext/Form.xml"
         form = "Document.Заказ.Form.Карточка"
         snap = self.ask("get_form_layout_snapshot", "Учёт", formPath=form)
-        args = dict(formPath=form, refs=[item["ref"] for item in snap["children"]], revision=snap["revision"])
+        refs = [item["ref"] for item in snap["children"]]
+        args = dict(formPath=form, revision=snap["revision"])
+        changes = [dict(name="Title", value="Цена", language="ru")]
+        before = self.text(self.root, path)
+        reply = self.ask("form_element_properties", "Учёт", **args, refs=refs, changes=changes)
+        self.assertIn("Недоступное общее свойство Title", reply.get("error", ""))
+        self.assertEqual(self.text(self.root, path), before)
+        args["refs"] = refs[:2]
         props = self.ask("form_element_properties", "Учёт", **args)["properties"]
         with self.subTest("translations"):
             self.assertEqual([(p.get("language"), p["value"], p["mixed"]) for p in props if p["key"] == "Title"],
                              [(None, "Подпись", False), ("en", None, True)])
-        before = self.text(self.root, path)
-        self.ask("form_element_properties", "Учёт", **args, changes=[dict(name="Title", value="Цена", language="ru")])
+        self.ask("form_element_properties", "Учёт", **args, changes=changes)
         self.assertEqual(self.text(self.root, path), before.replace("Подпись", "Цена"))
 
     def test_palette_translations(self):

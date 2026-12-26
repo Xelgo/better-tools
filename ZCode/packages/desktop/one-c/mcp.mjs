@@ -225,6 +225,7 @@ async function change(
           throw Error(
             "Нет свойства " + field.name + (borrowed ? ". Объект заимствован, остальные его свойства заданы в основной конфигурации." : ""),
           );
+        if (p.language !== undefined) throw Error("У свойства " + field.name + " нет русского перевода.");
         body.changes[p.id] = value;
       }
     }
@@ -320,6 +321,14 @@ tool(
   },
   metadataProject,
 );
+function briefProperties(props) {
+  const values = Object.create(null);
+  // The reader puts the Russian translation first.
+  for (const p of props) {
+    if (!Object.hasOwn(values, p.key)) values[p.key] = p.items ? p.items.map((item) => item.name) : p.value;
+  }
+  return values;
+}
 tool(
   "get_metadata_details",
   "Свойства, состав и редакция каждого объекта.",
@@ -340,7 +349,7 @@ tool(
         fqn: address,
         revision,
         ...origin(project, node),
-        properties: full ? node.props : Object.fromEntries(node.props.map((p) => [p.key, p.value])),
+        properties: full ? node.props : briefProperties(node.props),
         children: children.map((n) => ({
           kind: n.kind,
           name: n.name || n.label,
