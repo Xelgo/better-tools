@@ -81,7 +81,7 @@ class Member(usages.Member):
             return None
         if self.kind == "TabularSection" and (path := re.search(r"\b(\w+)\s*\.\s*(\w+)\s*\.\s*$", left)):
             return "запрос" if self.owns(*path.groups()) else None
-        alias = re.search(r"(\w+)\s*\.\s*$", left)
+        alias = re.search(r"\b(\w+)\s*\.\s*$", left)
         statement = left + self.field.name + right
         if not alias and re.match(r"\s*\.", right):
             return None

@@ -26,7 +26,7 @@ window.attributeRename = (() => {
   async function checkDrafts(ids) {
     const drafts = new Set([...(await allDrafts()), ...draftPaths()]);
     const names = [...drafts].filter(path => ids.includes(projects.forPath(path)?.workspaceId));
-    if (names.length) throw Error("Сначала сохраните или отмените правки. " + names.map(projects.displayPath).join(", "));
+    if (names.length) throw Error("Сначала сохраните или отмените правки. " + names.map(path => projects.displayPath(path)).join(", "));
   }
 
   function open(t, node, name = node.name) {
