@@ -3,6 +3,7 @@
 import unittest
 
 from test_module_panel import Browser, descriptor, expect, write
+from app import Dump, revision, save
 
 
 class DocumentLinks(Browser):
@@ -62,6 +63,60 @@ class DocumentLinks(Browser):
         self.assertEqual(text.count("AccumulationRegister.Запасы"), 1)
         self.assertEqual(text.count("InformationRegister.История"), 1)
         self.assertNotIn("Document.Счёт", text)
+
+    def test_partial_dump(self):
+        path = "Documents/Заказ.xml"
+        first = "<xr:Item>InformationRegister.Удалён</xr:Item>"
+        second = "<xr:Item>InformationRegister.Утрачен</xr:Item>"
+        uuid = '<xr:Item xsi:type="xr:MDObjectRef">11111111-2222-3333-4444-555555555555</xr:Item>'
+        missing = "<xr:Item>InformationRegister.БезФайла</xr:Item>"
+        duplicate = "<xr:Item>InformationRegister.Цен&#x44B;</xr:Item>"
+        other = "<xr:Item>InformationRegister.Цены</xr:Item>"
+        cfg = (self.root / "Configuration.xml").read_text("utf-8-sig")
+        write(self.root, "Configuration.xml", cfg.replace("</ChildObjects>",
+              "<InformationRegister>БезФайла</InformationRegister></ChildObjects>"))
+        write(self.root, path, descriptor("Document", "Заказ", properties=(
+            f"<RegisterRecords>{first}{second}{duplicate}{uuid}{other}{missing}</RegisterRecords>"
+            f"<BasedOn>{uuid}<xr:Item>Document.Счёт</xr:Item></BasedOn>")))
+        with self.session() as page:
+            rows = self.open(page)
+            page.get_by_role("button", name="Убрать связь с InformationRegister.Удалён").click()
+            expect(rows).to_have_count(5)
+            self.add(page, "Запасы")
+            expect(rows).to_have_count(6)
+            page.locator("#objectTabs").get_by_text("Ввод на основании", exact=True).click()
+            rows.filter(has_text="Счёт").press("Delete")
+            expect(rows).to_have_count(1)
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+        raw = (self.root / path).read_bytes()
+        self.assertNotIn(first.encode(), raw)
+        kept = [raw.index(item.encode()) for item in (second, duplicate, uuid, other, missing)]
+        self.assertEqual(kept, sorted(kept))
+        self.assertEqual(raw.count(uuid.encode()), 2)
+        self.assertIn("AccumulationRegister.Запасы".encode(), raw)
+        self.assertNotIn("Document.Счёт".encode(), raw)
+        with self.session() as page:
+            rows = self.open(page)
+            rows.filter(has_text="Цены").last.press("Delete")
+            expect(rows.filter(has_text="Цены")).to_have_count(1)
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+        raw = (self.root / path).read_bytes()
+        self.assertIn(duplicate.encode(), raw)
+        self.assertNotIn(other.encode(), raw)
+
+    def test_validate_only_added(self):
+        path = "Documents/Заказ.xml"
+        dead, live = "InformationRegister.Удалён", "InformationRegister.Цены"
+        write(self.root, path, descriptor("Document", "Заказ", properties=(
+            f"<RegisterRecords><xr:Item>{dead}</xr:Item></RegisterRecords>")))
+        dump = Dump(self.root)
+        body = dict(path=path, changes={}, revision=revision(dump.path(path).read_bytes()))
+        for refs in ([dead, dead], [dead, live, live], [dead, "InformationRegister.Нет"], [dead, "Document.Счёт"]):
+            with self.subTest(refs=refs), self.assertRaises(ValueError):
+                save(dump, dict(body, structure=dict(registers=refs)), preview=True)
+        save(dump, dict(body, structure=dict(registers=[dead, live])), preview=True)
 
     def test_borrowed_document(self):
         ext = self.folder / "extension"

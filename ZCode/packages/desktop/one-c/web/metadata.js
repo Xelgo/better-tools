@@ -639,7 +639,7 @@ window.metadataTools = (() => {
       choices.querySelector("button:enabled")?.focus();
     };
     group.append(picker, choices);
-    return ref => change(selected.filter(name => name !== ref));
+    return index => change(selected.filter((_, i) => i !== index));
   }
   return {
     init,

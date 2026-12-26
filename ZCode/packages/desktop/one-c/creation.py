@@ -658,6 +658,10 @@ def write_members(raw, base, existing, selected, added):
     # 部分导出的引用可能是 UUID。原有条目直接复用原始字节，只有新增条目才生成 XML。
     # 保留已有重复引用的相对位置；一个复选框控制该引用的全部原始条目。
     keep = [f"{base}.{i}" for i, ref in enumerate(existing) if ref in selected]
+    return write_items(raw, base, "Content", keep, added)
+
+
+def write_items(raw, base, tag, keep, added):
     spans = _spans(raw, {base, *keep}, whole=True)
     start, end = spans[base]
     line = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -668,10 +672,10 @@ def write_members(raw, base, existing, selected, added):
         ns += ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
     items.extend(f'<xr:Item{ns} xsi:type="xr:MDObjectRef">{escape(ref)}</xr:Item>'.encode()
                  for ref in added)
-    replacement = b"<Content/>"
+    replacement = f"<{tag}/>".encode()
     if items:
         prefix = indent + b"\t"
-        replacement = b"<Content>" + prefix + prefix.join(items) + indent + b"</Content>"
+        replacement = f"<{tag}>".encode() + prefix + prefix.join(items) + indent + f"</{tag}>".encode()
     return raw[:start] + replacement + raw[end:]
 
 
@@ -890,22 +894,33 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
                 continue
             refs = draft[field]
             if (owner.tag != "Document" or "0.0" not in writable or not isinstance(refs, list)
-                    or not all(isinstance(r, str) for r in refs) or len(set(refs)) != len(refs)):
+                    or not all(isinstance(r, str) for r in refs)):
                 raise ValueError("Неверный список ссылок документа")
-            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in kinds}
-            if not set(refs) <= known:
-                raise ValueError("Объект отсутствует в конфигурации")
             prop = next((p for p in nodes[0]["props"] if p["key"] == key), None)
             if not prop or "items" not in prop:
                 raise ValueError("В документе нет списка " + key)
+            existing = [item["name"] for item in prop["items"]]
+            wanted = Counter(refs)
+            original = Counter(existing)
+            if any(count > max(1, original[ref]) for ref, count in wanted.items()):
+                raise ValueError("Связь уже есть")
+            added = [ref for ref in refs if ref not in original]
+            known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in kinds}
+            if not set(added) <= known:
+                raise ValueError("Объект отсутствует в конфигурации")
 
             def object_uuid(ref):
                 path = object_path(*ref.split(".", 1))
                 return xml(dump.path(path))[0].get("uuid", "").lower()
 
-            ordered = sorted(refs, key=object_uuid) if field == "registers" else refs
-            items = "".join(f'<xr:Item xsi:type="xr:MDObjectRef">{escape(r)}</xr:Item>' for r in ordered)
-            updates[prop["id"]] = f"<{key}>{items}</{key}>" if items else f"<{key}/>"
+            if field == "registers":
+                added.sort(key=object_uuid)
+            keep = []
+            for i, ref in enumerate(existing):
+                if wanted[ref]:
+                    keep.append(f"{prop['id']}.{i}")
+                    wanted[ref] -= 1
+            raw = write_items(raw, prop["id"], key, keep, added)
         # 先替换 Type，再补 InternalInfo，避免新增节点造成原始 XML 位置标识偏移。
         spans = _spans(raw, updates, whole=True)
         for ref, (start, end) in sorted(spans.items(), key=lambda pair: pair[1], reverse=True):

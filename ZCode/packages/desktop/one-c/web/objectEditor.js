@@ -35,7 +35,7 @@ function objectNote(parent, text) {
 }
 
 function objectReferences(group, items, kind, unlink) {
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const action = item.target
       ? () => window.openReference(item.target).catch(e => status(e.message, true))
       : null;
@@ -47,7 +47,7 @@ function objectReferences(group, items, kind, unlink) {
       remove.title = "Убрать связь";
       remove.setAttribute("aria-label", remove.title + " с " + item.name);
       remove.innerHTML = icon("x");
-      remove.onclick = () => unlink(item.name);
+      remove.onclick = () => unlink(index);
       row.onkeydown = e => {
         if (e.key !== "Delete" || e.repeat) return;
         e.preventDefault();
