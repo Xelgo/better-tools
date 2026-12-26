@@ -1,5 +1,6 @@
 """Pictures, help, templates and packages taken from the base as whole files."""
 
+import json
 import sys
 import unittest
 from itertools import product
@@ -229,10 +230,10 @@ class TransferFiles(unittest.TestCase):
         last = local / review.rows[-1]["file"]
         put = project_writes.put
 
-        def fail(path, old, new):
+        def fail(path, old, new, **options):
             if path == last and new == after[review.rows[-1]["file"]]:
                 raise OSError("test")
-            put(path, old, new)
+            put(path, old, new, **options)
 
         with patch.object(project_writes, "put", fail), self.assertRaises(OSError):
             review.apply(ids)
@@ -247,9 +248,11 @@ class TransferFiles(unittest.TestCase):
         self.assertEqual(self.content(local), before)
         changed.write_bytes(raw)
         self.assertEqual(review.apply(ids), len(ids))
-        for row in review.rows:
-            backup = project_data(local) / "merge" / review.token / row["file"]
-            self.assertEqual(backup.read_bytes(), before[row["file"]])
+        folder = project_data(local) / "merge" / review.token
+        files = json.loads((folder / "written.json").read_bytes())["files"]
+        self.assertEqual({item[1] for item in files}, {row["file"] for row in review.rows})
+        for i, item in enumerate(files):
+            self.assertEqual((folder / f"{i}.copy").read_bytes(), before[item[1]])
 
     def test_large_binary(self):
         key = ("CommonTemplate", "Data")

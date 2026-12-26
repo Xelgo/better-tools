@@ -1,13 +1,13 @@
 """The panel with the history of Git: graph, objects of a commit, filters and changes made outside."""
 
 from contextlib import contextmanager
-from hashlib import sha256
-import json
 import os
 import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
-from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, expect, open_module, write
+from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, ROOT, Tree, expect, open_module, write
 
 
 class GitPanel(Tree):
@@ -298,11 +298,24 @@ class GitPanel(Tree):
             expect(rows.first).to_contain_text(".xml")
             expect(page.locator("#gitComposition [data-restore]")).to_have_count(0)
             # The history from the menu of the navigator offers the whole object.
-            page.evaluate("path => gitTools.showHistory('main', path, true)", path)
+            page.click("#perspective button[value=development]")
+            self.row(page, "Справочники").locator(".arrow").click()
+            self.menu(page, CATALOG).get_by_text("Показать историю", exact=True).click()
             expect(self.subjects(page)).to_have_text(["Справочник", "Начало"])
             self.choose(page, "Начало")
             page.click('#gitCommitInfo [data-restore="filter"]')
             expect(page.locator("#gitRestoreFile option")).to_have_count(3)
+            expect(page.locator("#gitRestoreApply")).to_be_enabled()
+            held = []
+            page.route("**/api/git-history", lambda route: held.append(route) if route.request.post_data_json["op"] == "restorePair"
+                       else route.fallback())
+            page.select_option("#gitRestoreFile", index=1)
+            expect(page.locator("#gitRestoreApply")).to_be_disabled()
+            page.wait_for_function("() => document.getElementById('gitRestoreApply').disabled")
+            while not held:
+                page.wait_for_timeout(50)
+            held[0].continue_()
+            expect(page.locator("#gitRestoreApply")).to_be_enabled()
         self.git("mv", COMMON.split("/")[0] + "/ОбщегоНазначения.xml", "CommonModules/Другое.xml")
         with self.panel() as page:
             self.choose(page, "Справочник")
@@ -327,29 +340,46 @@ class GitPanel(Tree):
             expect(page.locator("#gitRestorePlan")).to_be_hidden()
 
     def test_interrupted_writing_is_offered_at_the_start(self):
+        sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+        import project_writes
+        from metadata import Dump
+        from projects import Workspace
+        from storage import workspace_scope
         file = self.root / COMMON
-        old, config = file.read_bytes(), (self.root / "Configuration.xml").read_bytes()
-        with self.session():
-            pass
-        # The copies and the list that a crash leaves behind.
-        [runtime] = self.folder.rglob(".metadata/BetterTools")
-        [area] = [folder.parent.name for folder in self.root.rglob("workspace.json")]
-        folder = runtime / "projects" / area / "main/merge" / ("0" * 32)
-        (folder / COMMON).parent.mkdir(parents=True)
-        (folder / COMMON).write_bytes(old)
-        (folder / "Configuration.xml").write_bytes(config)
-        file.write_bytes(b"// new")
-        digests = {COMMON: [sha256(old).hexdigest(), sha256(b"// new").hexdigest()],
-                   "Configuration.xml": [sha256(config).hexdigest(), "0" * 64]}
-        (folder / "unfinished.json").write_text(json.dumps(dict(title="Проверка", files=digests)), "utf8")
+        old, config = file.read_bytes(), self.root / "Configuration.xml"
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")):
+            ws = Workspace(Dump(self.root))
+            try:
+                real = project_writes.put
+
+                def crash(path, *args, **options):
+                    if path == config.resolve():
+                        raise KeyboardInterrupt
+                    real(path, *args, **options)
+
+                with workspace_scope(ws), patch.object(project_writes, "put", crash), self.assertRaises(KeyboardInterrupt):
+                    project_writes.commit({file.resolve(): (old, b"// new"), config.resolve(): (config.read_bytes(), b"new")},
+                                          "0" * 32, title="Проверка")
+            finally:
+                ws.close()
         with self.session() as page:
             fields = page.locator("#wsFields")
-            expect(fields).to_contain_text('операция "Проверка": записано файлов 1 из 2')
+            expect(fields).to_contain_text('операция "Проверка". Записано файлов 1 из 2')
+            page.click("#wsCancel")
+            page.evaluate("""() => {
+                const pending = offerUnfinished();
+                projects.modal("Настройки", "<p>Настройки проекта</p>", "Готово", () => {});
+                return pending;
+            }""")
+            expect(fields).to_contain_text("Настройки проекта")
+            page.click("#wsApply")
             page.get_by_role("button", name="Вернуть прежние файлы").click()
             expect(page.locator("#wsDialog")).to_be_hidden()
             self.assertEqual(file.read_bytes(), old)
-            page.reload()
-            page.wait_for_function("() => projects.nodes.length")
+            with page.expect_response(lambda response: response.url.endswith("/api/workspace") and response.request.method == "POST"
+                                      and response.request.post_data_json.get("op") == "unfinishedWrites") as answer:
+                page.reload()
+            self.assertEqual(answer.value.json()["writes"], [])
             expect(page.locator("#wsDialog")).to_be_hidden()
 
     def test_deleted_object_from_its_history(self):

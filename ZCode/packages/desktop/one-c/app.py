@@ -1,7 +1,7 @@
 """Local editor for 1C Designer XML exports. Python 3.11+."""
 import argparse
 import codecs
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
@@ -55,7 +55,7 @@ import standalone
 import stop_rules
 from projects import Workspace, qualify
 from sources import configuration_descriptor, encode_text
-from storage import (checked, project_data, publication_dir, publish_new, remember_source, root_key, temporary_directory,
+from storage import (checked, project_data, project_lock, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
@@ -890,11 +890,14 @@ class Handler(BaseHTTPRequestHandler):
                 except (RuntimeError, OSError) as exc:
                     self.failure(exc, 503, 'Сервер BSL не ответил')
                 return
+            if self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
+                self.reply(dict(writes=project_writes.unfinished(workspace)))
+                return
             # 取消不写入项目，不能在合并写锁后面等待。
             if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
                 self.reply(workspace.change(body))
                 return
-            with self.server.writer:
+            with self.server.writer, ExitStack() as locks:
                 if self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
                     if not isinstance(paths, list) or len(paths) > 128:
@@ -905,8 +908,6 @@ class Handler(BaseHTTPRequestHandler):
                         stamp = metadata_stamp(dump, rel)
                         payload[address] = stamp if self.path == '/api/metadata-stamps' else dict(
                             subscriptions.execution(dump, rel), stamp=stamp)
-                elif self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
-                    payload = dict(writes=project_writes.unfinished(workspace))
                 elif self.path == '/api/workspace' and body.get('op') == 'finishWrite':
                     payload = project_writes.finish(workspace, body)
                 elif self.path == '/api/workspace':
@@ -936,6 +937,8 @@ class Handler(BaseHTTPRequestHandler):
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
+                    if not dump.external and self.path in ('/api/save', '/api/create', '/api/remove-object', '/api/support'):
+                        locks.enter_context(project_lock(dump.root))
                     if self.path!='/api/preview' and workspace.busy(project):
                         raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
                     if self.path in ('/api/create', '/api/remove-object') or (

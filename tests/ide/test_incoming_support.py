@@ -291,10 +291,10 @@ class IncomingSupport(unittest.TestCase):
             review.apply([row["id"]])
         import project_writes
         original = project_writes.put
-        def fail(path, old, data):
+        def fail(path, old, data, **options):
             if path == self.local / RULES and data == rules(2):
                 raise OSError("test")
-            original(path, old, data)
+            original(path, old, data, **options)
         with patch.object(project_writes, "put", fail), self.assertRaises(OSError):
             review.apply(row["linked"])
         self.assertEqual((self.local / MODULE).read_bytes(), b"// original")

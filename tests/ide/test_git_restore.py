@@ -1,6 +1,7 @@
 """Restoring objects, modules, forms and templates from a commit: only the working copy changes, and all or nothing."""
 
 import errno
+import json
 import os
 from pathlib import Path
 import shutil
@@ -19,7 +20,7 @@ import git_restore
 import project_writes
 from metadata import Dump, xml
 from projects import Workspace
-from storage import project_data
+from storage import project_data, workspace_scope
 
 COMMON = "CommonModules/ОбщегоНазначения"
 FORM_PATH = f"Documents/{DOCUMENT}/Forms/{FORM}"
@@ -319,6 +320,11 @@ class Restore(unittest.TestCase):
         self.git("config", "filter.test.smudge", "exit 1")
         (self.repo / ".gitattributes").write_bytes(b"*.bin filter=test\n")
         self.refused("фильтр Git", COMMON + ".xml", commit=commit)
+        historical = self.commit()
+        (self.repo / ".gitattributes").unlink()
+        self.commit()
+        file.write_bytes(b"\0changed")
+        self.refused("фильтр Git", COMMON + ".xml", commit=historical)
         write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
         self.restore(COMMON + "/Ext/Module.bsl")
 
@@ -376,6 +382,7 @@ class Restore(unittest.TestCase):
         file.parent.mkdir(parents=True)
         file.write_bytes(b"\0png")
         whole = self.commit()
+        self.refused("нет картинки", path, commit=broken)
         file.unlink()
         write(self.root, path, "<Form/>")
         before = self.snapshot()
@@ -410,6 +417,9 @@ class Restore(unittest.TestCase):
         self.edit(path, "xs:string", f"cfg:CatalogRef.{CATALOG}")
         commit = self.commit()
         self.drop(f"Documents/{DOCUMENT}", "Configuration.xml", f"<Document>{DOCUMENT}</Document>")
+        self.edit("Configuration.xml", f"<Catalog>{CATALOG}</Catalog>", "")
+        self.assertIn("Справочник " + CATALOG, self.plan(path, commit)[0]["missing"])
+        self.edit("Configuration.xml", "<ChildObjects>", f"<ChildObjects><Catalog>{CATALOG}</Catalog>")
         self.drop(f"Catalogs/{CATALOG}", "Configuration.xml", f"<Catalog>{CATALOG}</Catalog>")
         self.assertEqual(self.plan(path, commit)[0]["missing"], ["Документ РеализацияТоваровУслуг", "Справочник " + CATALOG])
 
@@ -425,6 +435,17 @@ class Restore(unittest.TestCase):
         commit = self.commit()
         self.project = self.attach(extension, "extension", owner=main)
         source, self.root = self.root, extension
+        self.drop(f"Catalogs/{CATALOG}", "Configuration.xml", f"<Catalog>{CATALOG}</Catalog>")
+        token = self.restore(path, commit)
+        module = f"Catalogs/{CATALOG}/Ext/ObjectModule.bsl"
+        original = (source / path).read_bytes()
+        current = (extension / module).read_bytes()
+        write(extension, module, "// Изменение")
+        write(source, path, descriptor("Catalog", CATALOG))
+        self.refused("основной конфигурации", module, commit=commit)
+        (source / path).write_bytes(original)
+        (extension / module).write_bytes(current)
+        self.refused_undo("изменились", token)
         self.drop(f"Catalogs/{CATALOG}", "Configuration.xml", f"<Catalog>{CATALOG}</Catalog>")
         token = self.restore(path, commit)
         self.undo(token)
@@ -467,8 +488,21 @@ class Restore(unittest.TestCase):
         write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
         with patch.object(git_restore, "SIZE", 10):
             self.refused("слишком большой", COMMON + ".xml")
+        module = COMMON + "/Ext/Module.bsl"
+        with patch.object(git_restore, "SIZE", 4096):
+            write(self.root, module, "x" * 5000)
+            self.refused("слишком большой", module)
+            write(self.root, module, "// Правка")
+            write(self.root, COMMON + ".xml", "x" * 5000)
+            self.refused("слишком большой", module)
+        if hasattr(os, "mkfifo"):
+            (self.root / module).unlink()
+            os.mkfifo(self.root / module)
+            with self.assertRaisesRegex(ValueError, "обычный файл"):
+                self.plan(module)
 
     def test_comparison_shows_what_is_written(self):
+        self.assertIn("BOM", git_restore.sides("test", b"", b"\xef\xbb\xbf")["note"])
         module = COMMON + "/Ext/Module.bsl"
         file = self.root / module
         raw = file.read_bytes()
@@ -511,7 +545,6 @@ class Restore(unittest.TestCase):
                     if "r" not in mode:
                         count.append(path)
                         if len(count) == step or lasting and len(count) > step:
-                            real(path, mode, *args, **options).close()
                             raise OSError(errno.ENOSPC, "Диск заполнен")
                     return real(path, mode, *args, **options)
 
@@ -552,11 +585,11 @@ class Restore(unittest.TestCase):
         for keep in (False, True):
             real, count = project_writes.put, []
 
-            def crash(*args):
+            def crash(*args, **options):
                 count.append(args)
                 if len(count) == 4:
                     raise KeyboardInterrupt
-                real(*args)
+                real(*args, **options)
 
             with patch.object(project_writes, "put", crash), self.assertRaises(KeyboardInterrupt):
                 self.restore(COMMON + ".xml", commit)
@@ -568,11 +601,18 @@ class Restore(unittest.TestCase):
                 self.finish(row, keep=True)
                 self.assertEqual(self.snapshot(), after)
             else:
-                # What the user has written after the crash stays.
+                # Even the other files must remain untouched.
                 write(self.root, COMMON + "/Ext/Module.bsl", "// Новая работа")
-                self.assertIn("Module.bsl", self.finish(row)["message"])
+                changed = self.snapshot()
+                with self.assertRaisesRegex(ValueError, "изменились"):
+                    self.finish(row)
+                self.assertEqual(self.snapshot(), changed)
+                self.assertEqual(project_writes.unfinished(self.workspace)[0]["total"], 0)
                 self.assertEqual(module.read_text("utf-8-sig"), "// Новая работа")
-                write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+                self.finish(row, keep=True)
+                for name, raw in before.items():
+                    if raw is not None:
+                        (self.repo / name).write_bytes(raw)
                 self.assertEqual(self.snapshot(), before)
             self.assertEqual(project_writes.unfinished(self.workspace), [])
 
@@ -584,6 +624,215 @@ class Restore(unittest.TestCase):
         self.assertEqual((row["total"], row["folder"]), (0, str(folder)))
         self.finish(row, keep=True)
         self.assertEqual(project_writes.unfinished(self.workspace), [])
+
+    def test_single_module_and_undo_check_the_ancestors(self):
+        module = COMMON + "/Ext/Module.bsl"
+        write(self.root, module, "// Правка")
+        token = self.restore(module)
+        marker = self.root / COMMON / "Ext/.git"
+        marker.mkdir()
+        self.refused_undo("другой репозиторий", token)
+        write(self.root, module, "// Другая правка")
+        self.refused("другой репозиторий", module)
+        marker.rmdir()
+        token = self.restore(module)
+        write(self.root, COMMON + ".xml", descriptor("CommonModule", "ОбщегоНазначения"))
+        self.refused_undo("изменились", token)
+
+    def test_moved_subsystem(self):
+        parent = "Subsystems/СтандартныеПодсистемы"
+        child = f"{parent}/Subsystems/{CATALOG}.xml"
+        write(self.root, f"Subsystems/Другая/Subsystems/{CATALOG}.xml", (self.root / child).read_text("utf-8-sig"))
+        (self.root / child).unlink()
+        self.edit(parent + ".xml", f"<Subsystem>{CATALOG}</Subsystem>", "")
+        self.refused("называется", child)
+
+    def test_reorder_locked_form(self):
+        doc = f"Documents/{DOCUMENT}.xml"
+        self.edit(doc, f"<Form>{FORM}</Form>", f"<Form>{FORM}</Form><Form>Вторая</Form>")
+        write(self.root, f"Documents/{DOCUMENT}/Forms/Вторая.xml", descriptor("Form", "Вторая"))
+        commit = self.commit()
+        self.edit(doc, f"<Form>{FORM}</Form><Form>Вторая</Form>", f"<Form>Вторая</Form><Form>{FORM}</Form>")
+        self.protect(xml((self.root / (FORM_PATH + ".xml")).read_bytes())[0].get("uuid"))
+        self.refused("на замке", doc, commit=commit)
+
+    def test_rights_change_during_copy(self):
+        module = COMMON + "/Ext/Module.bsl"
+        write(self.root, module, "// Осталось")
+        save = project_writes.remember_source
+
+        def protect(*args):
+            self.protect(xml((self.root / (COMMON + ".xml")).read_bytes())[0].get("uuid"))
+            save(*args)
+
+        with patch.object(project_writes, "remember_source", protect), self.assertRaisesRegex(ValueError, "изменились"):
+            self.restore(module)
+        self.assertEqual((self.root / module).read_text("utf-8-sig"), "// Осталось")
+
+    def test_pages_and_html(self):
+        for name in ("Help", "Template"):
+            write(self.root, f"{COMMON}/Ext/{name}.xml", f"<{name}><Page>ru</Page></{name}>")
+            commit = self.commit()
+            write(self.root, f"{COMMON}/Ext/{name}/ru.html", "<html/>")
+            self.refused("нет страницы", COMMON + ".xml", commit=commit)
+        write(self.root, f"{COMMON}/Ext/Template/ru.html", '<img src="_files/missing.png">')
+        self.refused("ресурс", COMMON + ".xml", commit=self.commit())
+
+    @unittest.skipIf(os.name == "nt", "Git executable bit")
+    def test_git_mode_and_undo_deletion(self):
+        module = COMMON + "/Ext/Module.bsl"
+        self.git("update-index", "--chmod=+x", "src/" + module)
+        commit = self.commit(add=False)
+        file = self.root / module
+        file.unlink()
+        extra = self.root / COMMON / "Ext/gone.txt"
+        extra.write_bytes(b"old")
+        extra.chmod(0o750)
+        before = extra.stat()
+        token = self.restore(COMMON + ".xml", commit)
+        self.assertEqual(file.stat().st_mode & 0o777, 0o755)
+        self.undo(token)
+        self.assertEqual((extra.stat().st_mode, extra.stat().st_mtime_ns), (before.st_mode, before.st_mtime_ns))
+
+    def interrupt(self, writes, step, **options):
+        put = project_writes.put
+        token = os.urandom(16).hex()
+
+        def crash(path, *args, **kwargs):
+            if path == step:
+                raise KeyboardInterrupt
+            put(path, *args, **kwargs)
+
+        with workspace_scope(self.workspace), patch.object(project_writes, "put", crash), self.assertRaises(KeyboardInterrupt):
+            project_writes.commit(writes, token, **options)
+        return project_data(self.root, self.workspace) / "merge" / token
+
+    def test_whole_package_and_unconfirmed_step(self):
+        extension = self.repo / "ext"
+        write(extension, "Configuration.xml", descriptor("Configuration", "Доп", "",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        self.attach(extension, "extension", owner=self.project)
+        module = self.root / COMMON / "Ext/Module.bsl"
+        before = module.read_bytes()
+        other = extension / "Ext/Module.bsl"
+        other.parent.mkdir(exist_ok=True)
+        writes = {module: (before, b"new"), other: (None, b"")}
+        self.interrupt(writes, other)
+        [row] = project_writes.unfinished(self.workspace)
+        self.assertEqual((row["done"], row["total"]), (1, 2))
+        other.write_bytes(b"")
+        with self.assertRaises(ValueError):
+            self.finish(row)
+        self.assertEqual(module.read_bytes(), b"new")
+        self.assertTrue(other.is_file())
+        other.unlink()
+        self.finish(row)
+        self.assertEqual(module.read_bytes(), before)
+        # Even with all files written, a crash before the registry update is not success.
+        self.interrupt(writes, None, identities={"main": "new"}, update_identities=lambda _: self.crash())
+        [row] = project_writes.unfinished(self.workspace)
+        self.assertEqual(row["total"], 0)
+        with self.assertRaises(ValueError):
+            self.finish(row)
+
+    @staticmethod
+    def crash():
+        raise KeyboardInterrupt
+
+    def test_process_exits_between_publications(self):
+        code = """import os, sys
+from pathlib import Path
+import project_writes
+from metadata import Dump
+from projects import Workspace
+from storage import workspace_scope
+root, area, index = map(Path, sys.argv[1:4])
+ws = Workspace(Dump(area), index)
+a, b, c = [root / p for p in sys.argv[5:]]
+writes = {a: (a.read_bytes(), b"new"), b: (None, b"new"), c: (c.read_bytes(), None)}
+real = project_writes.put
+target = int(sys.argv[4])
+def stop(path, *args, **options):
+    if list(writes).index(path) == target:
+        os._exit(37)
+    real(path, *args, **options)
+project_writes.put = stop
+with workspace_scope(ws):
+    project_writes.commit(writes, "1"*32, update_identities=lambda _: os._exit(37), identities={"main":"new"} if target == 3 else {})
+"""
+        paths = [COMMON + "/Ext/Module.bsl", COMMON + "/Ext/new.txt", f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl"]
+        for i in range(4):
+            before = self.snapshot()
+            result = subprocess.run([sys.executable, "-B", "-c", code, str(self.root), self.workspace.state["workspacePath"],
+                                     str(self.workspace.index), str(i), *paths], cwd=ROOT / "ZCode/packages/desktop/one-c")
+            self.assertEqual(result.returncode, 37)
+            rows = project_writes.unfinished(self.workspace)
+            if i == 0:
+                self.assertEqual(rows, [])
+            elif i < 3:
+                self.assertEqual(rows[0]["done"], i)
+                self.finish(rows[0])
+            else:
+                self.assertEqual(rows[0]["total"], 0)
+                self.finish(rows[0], keep=True)
+            if i < 3:
+                self.assertEqual(self.snapshot(), before)
+            for path in paths:
+                target = self.root / path
+                if "src/" + path in before:
+                    target.write_bytes(before["src/" + path])
+                else:
+                    target.unlink(missing_ok=True)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_untrusted_journal_and_retry(self):
+        module = self.root / COMMON / "Ext/Module.bsl"
+        target = self.root / COMMON / "Ext/Next.bsl"
+        folder = self.interrupt({module: (module.read_bytes(), b"new"), target: (None, b"")}, target)
+        path = folder / project_writes.JOURNAL
+        good = path.read_bytes()
+        outside = self.base / "outside"
+        outside.write_bytes(b"new")
+        row = dict(project=self.project, token=folder.name)
+        for rel in (str(outside), "../outside", "Ext/../outside", ".git/config", "Ext/NUL.xml",
+                    "Ext/.metadata/BetterTools/work"):
+            data = json.loads(good)
+            data["files"][0][1] = rel
+            data["files"][0][2] = data["files"][0][4] = None
+            path.write_text(json.dumps(data), "utf8")
+            with self.assertRaises(ValueError):
+                self.finish(row)
+            self.assertEqual(outside.read_bytes(), b"new")
+        for change in ({"files": []}, {"version": 999}, {"projects": []}):
+            path.write_text(json.dumps(dict(json.loads(good), **change)), "utf8")
+            with self.assertRaises(ValueError):
+                self.finish(row)
+        path.write_bytes(good)
+        bad = folder.with_name("0" * 32)
+        bad.mkdir()
+        (bad / project_writes.JOURNAL).write_text('{"files":[]}', "utf8")
+        with patch.object(project_writes, "fingerprint", side_effect=PermissionError):
+            first, second = project_writes.unfinished(self.workspace)
+        self.assertEqual(first["total"], 0)
+        self.assertTrue(second["retry"])
+        self.assertTrue(path.is_file())
+        self.finish(row)
+
+    def test_completed_before_rename(self):
+        module = COMMON + "/Ext/Module.bsl"
+        write(self.root, module, "// Правка")
+        replace = os.replace
+
+        def deny(source, target):
+            if Path(target).name == project_writes.WRITTEN:
+                raise PermissionError
+            replace(source, target)
+
+        with patch("os.replace", deny), self.assertRaises(PermissionError):
+            self.restore(module)
+        write(self.root, module, "// Позже")
+        self.assertEqual(project_writes.unfinished(self.workspace), [])
+        self.assertEqual((self.root / module).read_text("utf-8-sig"), "// Позже")
 
 
 if __name__ == "__main__":

@@ -167,24 +167,38 @@ async function saveTabs(list) {
   }
 }
 
-/** A crash may leave the files of one operation half written. Whether there is a question about it. */
+/** A late answer must never take over another question or the settings form. */
+let unfinishedRequest = 0;
 async function offerUnfinished() {
+  const request = ++unfinishedRequest, dialog = $("wsDialog");
+  const next = () => dialog.addEventListener("close", () => {
+    if (request === unfinishedRequest) void offerUnfinished().catch((error) => status(error.message, true));
+  }, { once: true });
   const { writes: [row] } = await projects.post({ op: "unfinishedWrites" });
-  if (!row) return false;
-  const finish = async (keep) => {
-    const { message } = await projects.post({ op: "finishWrite", project: row.project, token: row.token, keep });
-    $("reload").click();
-    status(message || (keep ? "Файлы проекта оставлены как есть." : "Прежние файлы возвращены."));
-    return offerUnfinished();
-  };
+  if (!row || request !== unfinishedRequest) return;
+  if (dialog.open) return next();
   const known = row.total > 0;
-  projects.modal("Запись файлов была прервана", "<p>" + esc(known
-    ? 'Проект "' + row.label + '"' + (row.title ? ', операция "' + row.title + '"' : "") + ": записано файлов " + row.done + " из " +
-      row.total + ". Можно вернуть прежние файлы. То, что изменилось позже, останется как есть."
-    : 'Проект "' + row.label + '": список записанных файлов повреждён, вернуть их автоматически нельзя. Проверьте проект.') +
+  let keep = !known;
+  const finish = async () => {
+    const leave = keep;
+    if (!row.retry) {
+      await projects.post({ op: "finishWrite", project: row.project, token: row.token, keep: leave });
+      if (!leave) $("reload").click();
+      status(leave ? "Файлы проекта оставлены как есть." : "Прежние файлы возвращены.");
+    }
+    next();
+  };
+  const text = known ? "Записано файлов " + row.done + " из " + row.total + ". Вернуть прежние файлы?"
+    : row.retry ? "Не удалось прочитать или переименовать файл. Закройте программы, которые могут его использовать, и повторите проверку."
+      : "Нельзя безопасно вернуть все файлы. Проверьте проект и копии.";
+  projects.modal("Проверка записи файлов", "<p>" + esc('Проект "' + row.label + '"' +
+    (row.title ? ', операция "' + row.title + '"' : "") + ". " + text) +
     "</p><p>Копии прежних файлов: " + esc(row.folder) + "</p>" +
     (known ? '<button type="button" id="wsKeep">Оставить как есть</button>' : ""),
-    known ? "Вернуть прежние файлы" : "Больше не показывать", async () => { await finish(!known); });
-  if (known) $("wsKeep").onclick = () => finish(true).then((more) => more || $("wsDialog").close(), (e) => { $("wsError").textContent = e.message; });
-  return true;
+    known ? "Вернуть прежние файлы" : row.retry ? "Повторить" : "Больше не показывать", finish);
+  if (known) $("wsKeep").onclick = () => {
+    keep = true;
+    $("wsApply").click();
+    keep = false;
+  };
 }

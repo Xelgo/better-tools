@@ -426,6 +426,6 @@ def exercise(base):
 if __name__ == "__main__":
     check_folder_picker()
     with tempfile.TemporaryDirectory() as tmp:
-        check_form_selection(Path(tmp))
-        exercise(Path(tmp))
+        check_form_selection(Path(tmp).resolve())
+        exercise(Path(tmp).resolve())
     print("merge OK")

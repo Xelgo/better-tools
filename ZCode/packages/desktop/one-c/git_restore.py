@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from unicodedata import normalize
 from uuid import uuid4
 from xml.etree import ElementTree as ET
@@ -17,12 +18,12 @@ from form_resources import picture_paths
 from git_history import MAX_FILES, History, commit_hash, part_titles, repository_path, split_owner
 from git_workspace import LIMIT, STATUS_LIMIT, file_path
 from metadata import NAME, validate_name, xml
-from metadata_merge import CONFIG, UUID, accepted, descriptor_path, foreign, has_lock, read, validate_structure
+from metadata_merge import CONFIG, UUID, accepted, descriptor_path, foreign, has_lock, references, validate_structure
 from object_kinds import KINDS, object_path
-from project_writes import WRITTEN, commit as publish, copy_of, digest, folder_of, prune, written_files
+from project_writes import RULES, commit as publish, dependencies, digest, fingerprint, folder_of, recover
 from projects import prefix
-from sources import linked
-from storage import checked, temporary_directory, workspace_method
+from sources import METADATA_DIRS, linked
+from storage import checked, project_lock, temporary_directory, workspace_method
 
 SIZE = 64 * 1024 * 1024
 CHANGED = "Файлы изменились после сравнения. Откройте его ещё раз."
@@ -62,8 +63,36 @@ def unit(rel):
     return found[0] + ".xml", found[0] + "/", title + ": " + part_titles(descriptor, found[0] + ".xml")[0], descriptor
 
 
+def read(root, rel, remaining=None):
+    path = checked(root / rel)
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("Нужен обычный файл без ссылок: " + str(rel))
+    limit = SIZE if remaining is None else remaining
+    if info.st_size <= limit:
+        with path.open("rb") as stream:
+            raw = stream.read(min(info.st_size, limit) + 1)
+        if len(raw) == info.st_size:
+            return raw
+    raise ValueError("Файл слишком большой или изменился: " + str(rel))
+
+
+def boundary(root, path):
+    checked(path)
+    for folder in path.parents:
+        if folder == root:
+            return
+        if os.path.lexists(folder / ".git") or os.path.lexists(folder / CONFIG):
+            raise ValueError("В каталоге объекта находится другой репозиторий или проект: " + folder.name)
+    raise ValueError("Файл вне проекта")
+
+
 def present_files(root, file, folder):
     """The files of the object on the disk. Another repository or project inside belongs to somebody else."""
+    boundary(root, root / file)
     names = [file] if (root / file).exists() else []
     queue = [checked(root / folder)] if folder and (root / folder).is_dir() else []
     size = 0
@@ -85,7 +114,13 @@ def present_files(root, file, folder):
                     size += entry.stat().st_size
         if len(names) > MAX_FILES or size > SIZE:
             raise ValueError("Объект слишком большой для восстановления")
-    return {rel: read(root, rel) for rel in names}
+    found, left = {}, SIZE
+    for rel in names:
+        found[rel] = read(root, rel, left)
+        if found[rel] is None:
+            raise ValueError(CHANGED)
+        left -= len(found[rel])
+    return found
 
 
 def check_names(root, names):
@@ -112,9 +147,9 @@ def check_names(root, names):
         file_path(root, rel, literal=True)
 
 
-def check_filters(history, names):
+def check_filters(history, names, *options):
     """A filter is a command of the user, and its result cannot be foreseen."""
-    rows = history.git("check-attr", "-z", "--stdin", "filter", "working-tree-encoding", "ident",
+    rows = history.git("check-attr", *options, "-z", "--stdin", "filter", "working-tree-encoding", "ident",
                        data=("\0".join(names) + "\0").encode()).split("\0")
     for path, _, value in zip(*[iter(rows)] * 3):
         if value not in ("unspecified", "unset"):
@@ -124,7 +159,7 @@ def check_filters(history, names):
 def committed(history, commit, file, folder):
     """The files of the commit with the line endings of an ordinary checkout."""
     scope = [history.prefix + name for name in (file, folder.rstrip("/")) if name]
-    rows, size = {}, 0
+    rows, modes, size = {}, {}, 0
     for row in history.git("ls-tree", "-r", "-l", "-z", commit, "--", *scope, limit=STATUS_LIMIT).split("\0"):
         if not row:
             continue
@@ -137,13 +172,17 @@ def committed(history, commit, file, folder):
         if mode not in ("100644", "100755") or "\ufffd" in path:
             raise ValueError("В коммите вместо файла ссылка, подмодуль или недопустимое имя: " + rel)
         rows[rel] = f"{mode} {kind} {oid}\t{path}"
+        if mode == "100755":
+            modes[rel] = [0, 0, None, 0o755]
         size += int(length)
     if len(rows) > MAX_FILES or size > SIZE:
         raise ValueError("Объект слишком большой для восстановления")
     if file not in rows:
         raise ValueError("В этом коммите нет файла " + file)
     check_names(history.folder, rows)
-    check_filters(history, [history.prefix + rel for rel in rows])
+    paths = [history.prefix + rel for rel in rows]
+    check_filters(history, paths)
+    check_filters(history, paths, "--source=" + commit)
     with temporary_directory(prefix="bt-git-") as temp:
         out = Path(temp).resolve() / "files"
         out.mkdir()
@@ -152,11 +191,11 @@ def committed(history, commit, file, folder):
         history.git(*options, "update-index", "-z", "--index-info", index=index,
                     data=("\0".join(rows.values()) + "\0").encode())
         history.git(*options, "checkout-index", "--all", "--prefix=" + out.as_posix() + "/", index=index)
-        found = {rel: (out / (history.prefix + rel)).read_bytes() for rel in rows}
+        found = {rel: read(out, history.prefix + rel) for rel in rows}
     for rel, raw in found.items():
         if raw.startswith(STANDINS):
             raise ValueError("В коммите вместо файла его замена, например указатель LFS: " + rel)
-    return found
+    return found, modes
 
 
 def identities(raw, field="uuid"):
@@ -165,7 +204,10 @@ def identities(raw, field="uuid"):
 
     def visit(item, path):
         path += item.tag, item.findtext("Properties/Name", "")
-        found[path] = (item.get("uuid") if field == "uuid" else item.findtext("Properties/" + field) or "").lower()
+        uid = item.get("uuid") if field == "uuid" else item.findtext("Properties/" + field)
+        if field != "uuid" and item.findtext("Properties/ObjectBelonging") == "Adopted" and not uid:
+            raise ValueError("В описании нет идентификатора объекта основной конфигурации.")
+        found[path] = (uid or "").lower()
         for child in item.findall("ChildObjects/*"):
             if child.get("uuid"):
                 visit(child, path)
@@ -189,7 +231,7 @@ def check_support(dump, writes, parent):
     for rel, (old, new) in writes.items():
         owner = descriptor_path(rel)
         if owner not in known:
-            before, after = writes.get(owner, (read(dump.root, owner),) * 2)
+            before, after = writes[owner] if owner in writes else (read(dump.root, owner),) * 2
             known[owner] = identities(after) | identities(before)
         ids = known[owner]
         top = next(iter(ids), None)
@@ -197,6 +239,19 @@ def check_support(dump, writes, parent):
         if rel != owner and not rel.startswith(owner[:-4] + "/Ext/") and owner != CONFIG:
             needed.append(ids.get((top or ()) + ("Command", rel.split("/")[-3])))
         closed = not all(uid and rules.mode(uid) for uid in needed)
+        if rel == owner and old and new and rel != parent:
+            # References in ChildObjects carry only names. A move also changes the protected part.
+            before, after = (references(xml(raw)[0].find("ChildObjects") or ()) for raw in (old, new))
+            if before != after:
+                for child in set(before) & set(after):
+                    if child.startswith("#") or before.index(child) == after.index(child):
+                        continue
+                    name = child if owner == CONFIG else owner[:-4] + "/" + child
+                    if not accepted(name):
+                        raise ValueError(CHANGED)
+                    raw = read(dump.root, name)
+                    if not raw or not rules.mode(xml(raw)[0].get("uuid", "").lower()):
+                        closed = True
         # A closed attribute could change its type or place together with the open object.
         if closed or rel == owner and rel != parent and any(raw and has_lock(xml(raw)[0], rules) for raw in (old, new)):
             raise ValueError("Объект или его часть на замке поддержки, восстановить нельзя: " + rel)
@@ -204,16 +259,97 @@ def check_support(dump, writes, parent):
 
 def check(workspace, project, dump, writes, parent):
     """What has to be true for the restoring as well as for its undoing."""
-    workspace.check_kind(project)
     paths = {dump.root / rel: pair for rel, pair in writes.items()}
     for other in workspace.nested(dump):
         if any(path.is_relative_to(other) for path in paths):
             raise ValueError("Файл принадлежит другому проекту рабочей области: " + Path(other).name)
     for path, (old, _) in paths.items():
-        if old is not None and not os.access(path, os.W_OK):
+        boundary(dump.root, path)
+        if old is not None and (not path.stat().st_mode & 0o222 or not os.access(path, os.W_OK)):
             raise ValueError("Файл доступен только для чтения: " + path.name)
+    workspace.check_kind(project)
     check_support(dump, writes, parent)
+    check_adoption(dump, writes)
     validate_structure(dump.root, paths)
+
+
+def check_unique(root, writes):
+    """A subsystem can change parents. Look beyond the directory of the restored descriptor."""
+    returned = {}
+    for rel, (old, new) in writes.items():
+        if old is None and new and described(rel):
+            uid = xml(new)[0].get("uuid", "").lower()
+            if uid in returned:
+                raise ValueError("В коммите повторяется идентификатор объекта: " + rel)
+            returned[uid] = rel
+    if not returned:
+        return
+    folders = [root]
+    while folders:
+        folder = folders.pop()
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.startswith(".") or entry.name == "Ext":
+                    continue
+                if folder == root and entry.name.lower() not in METADATA_DIRS:
+                    continue
+                if linked(entry):
+                    raise ValueError("В метаданных обнаружена ссылка: " + entry.name)
+                path = Path(entry.path)
+                if entry.is_dir():
+                    folders.append(path)
+                elif path.suffix == ".xml":
+                    rel = path.relative_to(root).as_posix()
+                    raw = writes[rel][1] if rel in writes else read(root, rel)
+                    if raw and xml(raw)[0].get("uuid", "").lower() in returned:
+                        raise ValueError(f'Этот объект сейчас называется "{path.stem}". Под прежним именем он не восстанавливается.')
+
+
+def check_adoption(dump, writes):
+    """An unchanged description also owns its modules."""
+    for rel in dependencies(writes) | writes.keys():
+        if not described(rel) or rel == CONFIG:
+            continue
+        raw = writes[rel][1] if rel in writes else read(dump.root, rel)
+        adopted = {key: uid for key, uid in identities(raw, "ExtendedConfigurationObject").items() if uid}
+        if adopted:
+            base = getattr(dump, "base_dump", None)
+            origin = identities(read(base.root, rel)) if base else {}
+            if any(origin.get(key) != uid for key, uid in adopted.items()):
+                raise ValueError("Объект основной конфигурации, который заимствован в этой версии, удалён, создан заново "
+                                 "или недоступен: " + rel)
+
+
+def publication_guard(workspace, roots, writes):
+    """Compare the currently applicable descriptions and rules just before every publication."""
+    expected, guards = {}, {}
+    for root in roots:
+        project = next(p for p in workspace.state["projects"] if Path(p["path"]) == root)
+        dump = workspace.resolve(prefix(project["id"]) + CONFIG)[0]
+        base = getattr(dump, "base_dump", None)
+        for path in writes:
+            if not path.is_relative_to(root):
+                continue
+            rel = path.relative_to(root).as_posix()
+            owners = dependencies([rel]) | {RULES}
+            watched = {root / name for name in owners}
+            if base:
+                watched.update(base.root / name for name in owners | {rel} if described(name))
+            guards[path] = root, watched
+            for owner in watched - expected.keys():
+                expected[owner] = digest(writes[owner][0]) if owner in writes else fingerprint(owner)
+
+    def verify(path):
+        root, watched = guards[path]
+        boundary(root, path)
+        if any(fingerprint(owner) != expected[owner] for owner in watched):
+            raise ValueError(CHANGED)
+
+    def wrote(path):
+        if path in expected:
+            expected[path] = digest(writes[path][1])
+
+    return verify, wrote
 
 
 class Plan:
@@ -224,23 +360,24 @@ class Plan:
         if history.external:
             raise ValueError("Внешние обработки и отчёты восстановите средствами Git.")
         project = history.project["id"]
+        read(history.folder, CONFIG)
         self.dump = workspace.resolve(prefix(project) + CONFIG)[0]
         self.root, self.parent = self.dump.root, ""
         self.commit = commit_hash(body["hash"])
         self.file, self.folder, self.title, self.descriptor = unit(repository_path(body["path"]))
         if self.folder and any(Path(other).is_relative_to(self.root / self.folder) for other in workspace.nested(self.dump)):
             raise ValueError("В каталоге объекта находится другой проект рабочей области")
-        self.new = committed(history, self.commit, self.file, self.folder)
+        self.new, self.modes = committed(history, self.commit, self.file, self.folder)
         old = present_files(self.root, self.file, self.folder)
         self.writes = {rel: (old.get(rel), self.new.get(rel)) for rel in sorted(old.keys() | self.new.keys())
                        if not same(rel, old.get(rel), self.new.get(rel))}
         self.check_content()
         self.check_owners()
         self.register()
-        self.check_adoption()
+        check_unique(self.root, self.writes)
         check(workspace, project, self.dump, self.writes, self.parent)
         self.missing = self.missing_references()
-        state = [self.commit, self.file, self.missing,
+        state = [self.commit, self.file, self.missing, self.owners,
                  [(rel, digest(old), digest(new)) for rel, (old, new) in self.writes.items()]]
         self.digest = sha256(json.dumps(state).encode()).hexdigest()
 
@@ -248,12 +385,10 @@ class Plan:
         """The description of an owner in the commit."""
         if not self.history.git("ls-tree", self.commit, "--", self.history.prefix + rel):
             raise ValueError("В этом коммите нет файла " + rel)
-        return self.history.git("cat-file", "blob", self.commit + ":" + self.history.prefix + rel, limit=STATUS_LIMIT).encode()
+        return self.history.git("cat-file", "blob", self.commit + ":" + self.history.prefix + rel, limit=SIZE).encode()
 
     def check_content(self):
-        for rel, (_, new) in self.writes.items():
-            if new is None:
-                continue
+        for rel, new in self.new.items():
             try:
                 if rel.endswith(".bsl"):
                     new.decode("utf-8-sig")
@@ -269,6 +404,17 @@ class Plan:
             elif rel.endswith("/Ext/Form.xml") and root.tag == "Form":
                 if lost := picture_paths(new, rel) - self.new.keys():
                     raise ValueError("В коммите нет картинки формы: " + min(lost))
+            if rel.endswith(("/Ext/Help.xml", "/Ext/Template.xml")):
+                for page in root.iter("Page"):
+                    lang = (page.text or "").strip()
+                    if not re.fullmatch(r"[\w-]+", lang) or f"{rel[:-4]}/{lang}.html" not in self.new:
+                        raise ValueError("В коммите нет страницы справки или макета: " + rel)
+            if described(rel) and root[0].findtext("Properties/TemplateType") == "HTMLDocument":
+                folder = rel[:-4] + "/Ext/Template/"
+                if not any(name.startswith(folder) and name.endswith(".html") for name in self.new):
+                    raise ValueError("В коммите нет страницы HTML-макета: " + rel)
+            if rel.endswith(".html") and re.search(rb"(?:src|href)\s*=|url\s*\(", new, re.I):
+                raise ValueError("Восстановите страницу со ссылками на ресурсы средствами Git: " + rel)
 
     def check_owners(self):
         """The commit and the project must hold the same objects, from the configuration down to each part."""
@@ -277,12 +423,14 @@ class Plan:
         above = [CONFIG, *("/".join(names[:size]) + ".xml" for size in range(2, len(names) + 1, 2))]
         if self.folder:
             above.pop()
+        self.owners = {}
         for rel in dict.fromkeys(above):
             raw = read(self.root, rel)
             if raw is None:
                 raise ValueError("Объекта этого файла сейчас нет. Сначала восстановите объект целиком.")
             ids, former = identities(raw), identities(self.before(rel))
-            if next(iter(ids.values())) != next(iter(former.values())):
+            self.owners[rel] = digest(raw)
+            if not next(iter(ids.values())) or next(iter(ids.items())) != next(iter(former.items())):
                 raise ValueError("В коммите другая конфигурация." if rel == CONFIG else
                                  "В коммите другой объект с таким же именем: у него другой идентификатор")
         if above[-1] != CONFIG:
@@ -303,14 +451,9 @@ class Plan:
             return
         parent = CONFIG if self.file.count("/") == 1 else self.file.rsplit("/", 2)[0] + ".xml"
         described_now = xml(self.new[self.file])[0]
-        kind, name, uid = described_now.tag, Path(self.file).stem, described_now.get("uuid").lower()
+        kind, name = described_now.tag, Path(self.file).stem
         raw = read(self.root, parent)
         names = reference_names(raw, kind)
-        returned = self.file in self.writes and self.writes[self.file][0] is None
-        for other in (self.root / self.file).parent.glob("*.xml") if returned else ():
-            rel = other.relative_to(self.root).as_posix()
-            if rel != self.file and self.dump.owner_id(rel) == uid:
-                raise ValueError(f'Этот объект сейчас называется "{other.stem}". Под прежним именем он не восстанавливается.')
         if any(other != name and other.casefold() == name.casefold() for other in names) or names.count(name) > 1:
             raise ValueError(f'В составе уже есть "{name}" с другим регистром букв или дважды.')
         if name in names:
@@ -321,26 +464,16 @@ class Plan:
         self.parent = parent
         self.writes[parent] = raw, creation.register(raw, kind, name, followers)
 
-    def check_adoption(self):
-        """An adopted object belongs to the object of the main configuration with that identifier."""
-        for rel, (_, new) in self.writes.items():
-            if not new or not described(rel) or rel in (self.parent, CONFIG):
-                continue
-            adopted = {key: uid for key, uid in identities(new, "ExtendedConfigurationObject").items() if uid}
-            if not adopted:
-                continue
-            base = getattr(self.dump, "base_dump", None)
-            origin = identities(read(base.root, rel)) if base else {}
-            if any(origin.get(key) != uid for key, uid in adopted.items()):
-                raise ValueError("Объект основной конфигурации, который заимствован в этой версии, удалён, создан заново "
-                                 "или недоступен: " + rel)
-
     def missing_references(self):
         """The objects that the restored descriptions name and the project does not have."""
-        def exists(rel):
-            return self.writes[rel][1] is not None if rel in self.writes else (self.root / rel).is_file()
+        def exists(rel, kind, name, owner=CONFIG):
+            present = self.writes[rel][1] is not None if rel in self.writes else (self.root / rel).is_file()
+            if (owner, kind) not in registered:
+                raw = self.writes[owner][1] if owner in self.writes else read(self.root, owner)
+                registered[owner, kind] = set(reference_names(raw, kind)) if raw else set()
+            return present and name in registered[owner, kind]
 
-        found = {}
+        found, registered = {}, {}
 
         def visit(item):
             if item.tag == "BaseForm":  # The form of the main configuration, its objects are not here.
@@ -349,9 +482,9 @@ class Plan:
             kind = match and ALL_GROUPS.get(match[1], match[1])
             if kind in KINDS and NAME.fullmatch(match[2]):
                 rel, part, name = object_path(kind, match[2]), match[3], match[4]
-                if not exists(rel):
+                if not exists(rel, kind, match[2]):
                     found[KINDS[kind] + " " + match[2]] = None
-                elif part and not exists(rel[:-4] + "/" + object_path(part, name)):
+                elif part and not exists(rel[:-4] + "/" + object_path(part, name), part, name, rel):
                     found[f"{KINDS[kind]} {match[2]}: {'форма' if part == 'Form' else 'макет'} {name}"] = None
             for child in item:
                 visit(child)
@@ -384,7 +517,7 @@ def sides(rel, old, new):
     if left is None or right is None:
         size = ["нет" if raw is None else f"{len(raw):,} Б".replace(",", " ") for raw in (old, new)]
         return dict(note=f"Содержимое этого файла не показывается. В рабочей копии: {size[0]}, в коммите: {size[1]}.")
-    marks = [raw.startswith(b"\xef\xbb\xbf") for raw in (old, new) if raw]
+    marks = [raw.startswith(b"\xef\xbb\xbf") for raw in (old, new) if raw is not None]
     only = left.replace("\r\n", "\n") == right.replace("\r\n", "\n")
     note = f"Меняется {'только' if only else 'и'} отметка UTF-8 (BOM) в начале файла." if len(set(marks)) > 1 else ""
     return dict(left=left, right=right, note=note)
@@ -409,47 +542,29 @@ def plan(workspace, body, gone):
     return result.view()
 
 
-def write(workspace, dump, writes, **about):
-    """All or nothing. The replaced files stay in the workspace, so the restoring can be undone."""
-    token = uuid4().hex
-    if any(old is None or new is None for old, new in writes.values()):
-        workspace.release_indexer(dump)
-    publish({dump.root / rel: pair for rel, pair in writes.items()}, token, source=dump.root, **about)
-    for rel, (_, new) in writes.items():
-        if new is None:
-            prune(dump.root / rel)
-    return dict(token=token)
-
-
-def undo(workspace, project, body):
-    dump = workspace.resolve(prefix(project) + CONFIG)[0]
-    folder = folder_of(dump.root, body["token"])
-    try:
-        saved, files = written_files(dump.root, folder, WRITTEN)
-    except FileNotFoundError:
-        raise ValueError("Это восстановление уже отменено или не закончено.") from None
-    if "parent" not in saved:
-        raise ValueError("Это не восстановление из коммита")
-    changed = [path.relative_to(dump.root).as_posix() for path, _, new, raw in files if digest(raw) != new]
-    if changed:
-        raise ValueError("Файлы изменились после восстановления, вернуть прежние нельзя: " + ", ".join(changed))
-    writes = {path.relative_to(dump.root).as_posix(): (raw, copy_of(dump.root, folder, path, old))
-              for path, old, _, raw in reversed(files)}
-    check(workspace, project, dump, writes, saved["parent"])
-    return write(workspace, dump, writes, title="Отмена. " + saved["title"])
-
-
 @workspace_method
 def execute(workspace, body):
     """Runs under the lock of the editor."""
-    project = workspace.require(workspace.state["projects"], body["project"])["id"]
+    project = workspace.require(workspace.state["projects"], body["project"])
+    root = Path(project["path"])
     if body.get("confirm") is not True:
         raise ValueError("Подтвердите операцию Git")
-    if workspace.busy(project):
+    if workspace.busy(project["id"]):
         raise ValueError("Дождитесь завершения операции платформы 1С.")
     if body["op"] == "undoRestore":
-        return undo(workspace, project, body)
-    current = prepare(workspace, body)
-    if not current.writes or current.digest != body.get("digest"):
-        raise ValueError(CHANGED)
-    return write(workspace, current.dump, current.writes, title=current.title, parent=current.parent)
+        try:
+            return recover(workspace, project, folder_of(root, body["token"]), undo=True)
+        except FileNotFoundError:
+            raise ValueError("Это восстановление уже отменено или не закончено.") from None
+    with project_lock(root):
+        current = prepare(workspace, body)
+        if not current.writes or current.digest != body.get("digest"):
+            raise ValueError(CHANGED)
+        writes = {root / rel: pair for rel, pair in current.writes.items()}
+        modes = {root / rel: mode for rel, mode in current.modes.items() if current.writes.get(rel, (False,))[0] is None}
+        if any(old is None or new is None for old, new in writes.values()):
+            workspace.release_indexer(current.dump)
+        token = uuid4().hex
+        publish(writes, token, source=root, title=current.title, parent=current.parent, held=True,
+                modes=modes, guard=publication_guard(workspace, [root], writes))
+        return dict(token=token)

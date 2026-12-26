@@ -508,9 +508,11 @@ window.gitHistory = (() => {
   }
 
   async function showRestoredFile() {
+    $("gitRestoreApply").disabled = true;
     const job = restoring, file = job.plan.files[$("gitRestoreFile").value];
     const seen = await showPair(file, { ...job.request, digest: job.plan.digest, name: file.name }, "restorePair");
-    if (seen && restoring === job && !job.writing) $("gitRestoreApply").disabled = false;
+    if (seen && restoring === job && !job.writing && job.plan.files[$("gitRestoreFile").value] === file)
+      $("gitRestoreApply").disabled = false;
   }
 
   async function writeRestored(op, data, done) {

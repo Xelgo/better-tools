@@ -170,6 +170,25 @@ def project_data(source, workspace=None, projects=None):
     return checked(ws.runtime / "projects" / root_key(source))
 
 
+def project_identity(root):
+    """A project may move, or another dump may take its place under the same name."""
+    ws = _workspace.get()
+    key = next((p["id"] for p in ws.state["projects"] if Path(p["path"]) == root), None) if ws else None
+    info = checked(root).stat()
+    return [key, str(root), info.st_dev, info.st_ino]
+
+
+def project_lock(root):
+    # All workspaces use the same settings folder. Lock its existing marker at EOF,
+    # without writing to it. Standalone dumps have only their local runtime.
+    marker = local_dir(root) / ".gitignore"
+    if not marker.is_file():
+        if workspace_runtime():
+            raise ValueError("Папка настроек проекта недоступна. Откройте проект заново.")
+        marker = runtime(root) / "write.lock"
+    return exclusive_lock(marker, "Другая операция записывает файлы проекта. Повторите позже.")
+
+
 def temp_parent():
     workspace = _workspace.get()
     if workspace is None:  # Standalone CLI tools have no active workspace.
