@@ -11,6 +11,7 @@ import git_restore
 import object_links
 import project_writes
 import tree_edits
+from extension_borrow import verify_adoption
 from form_resources import picture_paths
 from member_clipboard import free_name
 from metadata import existing_name, indexed, validate_name, xml
@@ -170,10 +171,18 @@ def allocate(dump, data, target, raw, obj, requested):
     if not top and old[0] == obj.tag:
         names[old] = obj.findtext("Properties/Name")
     prefix, owners = "", [obj]
-    if top and obj.find("Properties/ConfigurationExtensionPurpose") is not None:
-        prefix = obj.findtext("Properties/NamePrefix", "")
-        if base := getattr(dump, "base_dump", None):
-            owners.append(xml(base.path(CONFIG))[0])
+    adopted = obj.findtext("Properties/ObjectBelonging") == "Adopted"
+    if adopted or top and obj.find("Properties/ConfigurationExtensionPurpose") is not None:
+        cfg = obj if top else xml(dump.path(CONFIG))[0]
+        prefix = cfg.findtext("Properties/NamePrefix", "")
+        base = getattr(dump, "base_dump", None)
+        if adopted and (not base or not base.path(target).is_file()):
+            raise ValueError(f'Подключите основную конфигурацию с объектом "{obj.findtext("Properties/Name")}".')
+        if base:
+            original = xml(base.path(target))[0]
+            if adopted:
+                verify_adoption(obj, original)
+            owners.append(original)
     for item in items:
         kind, name = item["kind"], existing_name(item["name"])
         if (kind not in allowed or not top and kind not in PARTS or kind == "Form" and old[0] != obj.tag):
@@ -269,7 +278,8 @@ def prepare(dump, data, target, requested=None):
     xml(updated)
     writes = {p: (None, content) for p, content in output.items()}
     writes[target] = raw, updated
-    return writes, dict(names=chosen, missing=sorted(links.missing), blocked=sorted(links.blocked))
+    return writes, dict(names=chosen, missing=sorted(links.missing), blocked=sorted(links.blocked),
+                        removedColumns=sorted(links.removed_columns))
 
 
 @workspace_method
@@ -307,7 +317,7 @@ def execute(workspace, body):
         if body["op"] == "preview":
             return view
         if view["blocked"]:
-            raise ValueError("Нельзя удалить ссылки на " + ", ".join(view["blocked"]))
+            raise ValueError("Вставка невозможна. " + "\n".join(view["blocked"]))
         if body.get("digest") != view["digest"]:
             raise ValueError(CHANGED)
         token = uuid4().hex

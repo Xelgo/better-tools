@@ -20,9 +20,13 @@ for role in creation.GENERATED["ChartOfCalculationTypes"].split():
     if role.endswith(("CalculationTypes", "CalculationTypesRow")):
         _TYPES[role] = "ChartOfCalculationTypes"
 _TEXT = {"Comment", "content", "Name", "Description", "QueryText", "query", "Text", "Expression", "Title"}
-_LISTS = {"Content", "BasedOn", "Owners", "RegisterRecords", "FunctionalOptions", "Characteristics",
-          "Documents", "References", "Use", "ChoiceList", "ChoiceParameters", "UserVisible", "UserEnabled",
-          "AvailableTypes", "BaseCalculationTypes", "InputByString", "DefaultRoles"}
+_LISTS = {"Content", "BasedOn", "RegisterRecords", "FunctionalOptions", "Characteristics", "AvailableTypes",
+          "Use", "ChoiceList", "ChoiceParameters", "UserVisible", "UserEnabled", "InputByString", "DefaultRoles"}
+# Do not silently turn a populated collection into an empty one. Content also occurs in subsystems.
+_REQUIRED = {("DocumentJournal", "RegisteredDocuments"), ("Catalog", "Owners"),
+             ("FilterCriterion", "Content"), ("FunctionalOption", "Content"),
+             ("FunctionalOptionsParameter", "Use"), ("ChartOfCalculationTypes", "BaseCalculationTypes"),
+             ("Sequence", "Documents"), ("Sequence", "RegisterRecords")}
 _OPTIONAL = {"ChoiceForm", "ChoiceParameterLinks", "LinkByType", "TypeLink", "FillValue", "UnfilledParentValue",
              "Numerator", "CommandName", "AuxiliaryForm", "DefaultForm", "CharacteristicExtValues"}
 _REF = re.compile(r"(?:(\w+):)?(\w+)\.(\w+)((?:\.\w+)*)")
@@ -97,6 +101,7 @@ class Links:
     def __init__(self, dump, files, owner):
         self.check = check = Check(dump)
         self.missing, self.blocked = set(), set()
+        self.removed_columns, self.journal_edits = [], {}
         for rel, raw in files.items():
             if rel.endswith(".xml") and "/Ext/" not in rel:
                 check.trees[rel] = Tree(raw)
@@ -106,17 +111,46 @@ class Links:
                 check.objects[item.tag, item.text.casefold()] = [item.text]
         self.exists = cache(self._exists)
         self.nested = owner != "Configuration.xml"
+        self.adopted = check.trees[owner].root[0].findtext("Properties/ObjectBelonging") == "Adopted"
         if not self.nested:
             # Only a new document can register a new register. Paste never edits existing documents.
-            objects = [tree.root[0] for rel, tree in check.trees.items() if rel.count("/") == 1]
-            recorded = {item.text for obj in objects if obj.tag == "Document"
+            objects = {rel: tree.root[0] for rel, tree in check.trees.items() if rel.count("/") == 1}
+            recorded = {link_text(item).casefold() for obj in objects.values() if obj.tag == "Document"
                         for item in obj.findall("Properties/RegisterRecords/Item")}
-            for obj in objects:
+            for rel, obj in objects.items():
+                if obj.tag == "DocumentJournal":
+                    self.journal(rel, obj)
                 if (obj.tag in ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
                         or obj.findtext("Properties/WriteMode") == "RecorderSubordinate"):
-                    name = obj.tag + "." + obj.findtext("Properties/Name")
-                    if name not in recorded:
-                        self.blocked.add(name + " — добавьте документ-регистратор")
+                    name = obj.findtext("Properties/Name")
+                    if (obj.tag + "." + name).casefold() not in recorded:
+                        self.blocked.add(f'Скопируйте регистр "{name}" вместе с документом, который делает по нему движения.')
+
+    def journal(self, rel, obj):
+        """Prune the staged tree first so other objects cannot retain links to a removed column."""
+        tree = self.check.trees[rel]
+        edits = self.journal_edits[rel] = {}
+        name = obj.findtext("Properties/Name")
+        docs = {link_text(n).casefold() for n in obj.findall("Properties/RegisteredDocuments/Item")}
+        if not any(docs):
+            self.blocked.add(f'Укажите документы журнала "{name}".')
+        for column in obj.findall("ChildObjects/Column"):
+            label = name + "." + column.findtext("Properties/Name")
+            items = column.findall("Properties/References/Item")
+            if not items:
+                self.blocked.add(f'Укажите ссылки графы "{label}".')
+                continue
+            for item in items:
+                value = link_text(item)
+                ref = reference(value)
+                if ref and ".".join(ref[:2]).casefold() in docs and self.exists(*ref):
+                    continue
+                self.missing.add(value or label)
+                edits[tree.address(item)] = b""
+            if all(tree.address(n) in edits for n in items):
+                self.removed_columns.append(label)
+                edits[tree.address(column)] = b""
+                obj.find("ChildObjects").remove(column)
 
     def _exists(self, kind, name, tail):
         check = self.check
@@ -137,7 +171,7 @@ class Links:
 
     def clean(self, rel, raw):
         root = xml(raw)
-        edits, required = {}, {}
+        edits, required = self.journal_edits.get(rel, {}), {}
 
         def missing(value, stack):
             ref = reference(value)
@@ -155,6 +189,11 @@ class Links:
                 if tag == "Item" and i >= 2 and stack[i - 2][0].tag == "CommandInterface":
                     edits[path] = b""
                     return
+                if i >= 2 and i + 1 < len(stack) and (stack[i - 2][0].tag, tag) in _REQUIRED:
+                    entry = stack[i + 1][1]
+                    required.setdefault((prop, path), {})[entry] = label
+                    edits[entry] = b""
+                    return
                 if tag in _LISTS and i + 1 < len(stack):
                     edits[stack[i + 1][1]] = b""
                     return
@@ -171,7 +210,7 @@ class Links:
                 if tag == "object" and root.tag == "Rights" or tag == "Item" and root.tag == "ExchangePlanContent":
                     edits[path] = b""
                     return
-            if len(stack) > 1 and (node.tag in ("Type", "TypeSet") or stack[-2][0].tag == "RegisteredDocuments"):
+            if len(stack) > 1 and node.tag in ("Type", "TypeSet"):
                 parent, pos = stack[-2]
                 required.setdefault((parent, pos), {})[key] = label
                 edits[key] = b""
@@ -179,6 +218,8 @@ class Links:
                 self.blocked.add(label)
 
         def visit(node, path, stack):
+            if path in edits:
+                return
             stack.append((node, path))
             if value := link_text(node):
                 missing(value, stack)
@@ -191,8 +232,8 @@ class Links:
 
         visit(root, "0", [])
         for (parent, pos), removed in required.items():
-            tags = ("Item",) if parent.tag == "RegisteredDocuments" else ("Type", "TypeSet")
-            if not any(c.tag in tags and path not in removed for c, path in indexed(parent, pos)):
+            if not any(c.tag in ("Item", "Object", "Type", "TypeSet") and link_text(c) and path not in removed
+                       for c, path in indexed(parent, pos)):
                 if parent.tag == "CommandParameterType":
                     edits[pos] = b"<CommandParameterType/>"
                 else:
@@ -204,7 +245,7 @@ class Links:
             # A field path can look local while its second component belongs to the new owner.
             check = self.check
             check.trees[rel] = Tree(result)
-            FormCheck(check, rel, check.trees[rel].root, rel).run()
+            FormCheck(check, rel, check.trees[rel].root, rel, local_fields=self.adopted).run()
             self.blocked.update(row["message"] for row in check.findings
                                 if row["code"] == "data-path" and row["severity"] == "error")
         return result

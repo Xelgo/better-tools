@@ -581,8 +581,9 @@ class Check:
 
 
 class FormCheck:
-    def __init__(self, check, rel, root, label):
+    def __init__(self, check, rel, root, label, *, local_fields=False):
         self.check, self.rel, self.root, self.label = check, rel, root, label
+        self.local_fields = local_fields
         # A changed form of an extension keeps a copy of the original in BaseForm.
         self.inherited = borrowed_items(root)
         self.borrowed = bool(self.inherited)
@@ -725,7 +726,14 @@ class FormCheck:
             if fields[attr]:
                 severity, *known = fields[attr]
                 if lost := self.lost(attr, parts[1:], *known):
-                    self.add(severity, "data-path", node, label, f'"{short(content)}": не найдено поле "{short(lost)}".')
+                    self.missing_field(severity, node, label, content, lost)
+
+    def missing_field(self, severity, node, label, content, lost):
+        if self.local_fields:
+            message = f'Для пути "{short(content)}" сначала заимствуйте поле "{short(lost)}".'
+        else:
+            message = f'"{short(content)}": не найдено поле "{short(lost)}".'
+        self.add(severity, "data-path", node, label, message)
 
     def saved_fields(self, attr, fields):
         """1C refuses a form whose list of saved data has a field which the type does not have."""
@@ -747,8 +755,7 @@ class FormCheck:
                     if severity == "error" or not attribute_source(attr):
                         lost = self.lost(attr, parts, *known)
             if lost:
-                self.add(severity, "data-path", node, f"{self.name(attr)}, Save",
-                         f'"{short(content)}": не найдено поле "{short(lost)}".')
+                self.missing_field(severity, node, f"{self.name(attr)}, Save", content, lost)
 
     def fields(self, attr):
         """The severity of a missing field, names inside an attribute, columns of its tables and whether it may
@@ -771,7 +778,7 @@ class FormCheck:
             return None
         members = tree.root[0].findall("ChildObjects/*")
         complete = True
-        if self.check.extension:
+        if self.check.extension and not self.local_fields:
             # An extension describes only what it has borrowed, the rest is in the main configuration.
             base = self.check.base
             names = base and base.objects.get((kind, name.casefold()))
@@ -790,12 +797,13 @@ class FormCheck:
                 tables, kind in ("Report", "DataProcessor", *EXTERNAL_FORMATS))
 
     def lost(self, attr, path, names, tables, own):
-        common = [c.objects for c in (self.check, self.check.base) if c and c.objects is not None]
+        sources = (self.check,) if self.local_fields else (self.check, self.check.base)
+        common = [c.objects for c in sources if c and c.objects is not None]
 
         def known(name, group):
             # The footer of a table shows TotalСумма.
             keys = {name.casefold(), name.casefold().removeprefix("total")}
-            return bool(keys & group or keys & STANDARD or own and name.isascii()
+            return bool(keys & group or keys & STANDARD or own and name.isascii() and not self.local_fields
                         or any(("CommonAttribute", key) in objects for objects in common for key in keys))
 
         if not known(path[0], names):

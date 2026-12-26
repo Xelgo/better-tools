@@ -55,17 +55,21 @@ window.objectClipboard = (() => {
     const request = duplicate ? {path, duplicate:{kind:n.kind, name:n.label}} : {path, paste, group};
     const plan = await post({...request, op:"preview"});
     saved([plan.path]);
-    const field = duplicate ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
+    const blocked = plan.blocked.length > 0;
+    const field = duplicate && !blocked ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
       esc(plan.names[0]) + '"></label>' : '<div style="overflow-wrap:anywhere"><b>' + esc(plan.names.join(", ")) + "</b></div>";
     const missing = [...new Set([...plan.missing, ...plan.blocked])];
-    const warning = plan.blocked.length ? "Нельзя удалить обязательные ссылки или перенести поля формы." :
+    const warning = blocked ? "Вставка невозможна." :
       "В проекте нет этих объектов. При вставке IDE уберёт ссылки на них.";
+    const columns = !blocked && plan.removedColumns.length ?
+      '<p class="warning">В копию не войдут графы без ссылок</p><ul class="wsUnsaved">' +
+      plan.removedColumns.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
     const details = missing.length ? '<p class="warning">' + warning + '</p><ul class="wsUnsaved">' +
       missing.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
     const button = missing.length ? "Вставить без них" : duplicate ? "Скопировать" : "Вставить";
-    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + details + note,
-      plan.blocked.length ? "" : button, async () => {
-        if (plan.blocked.length) return false;
+    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + columns + details + note,
+      blocked ? "" : button, async () => {
+        if (blocked) return false;
         if (duplicate) request.name = $("treeCopyName").value.trim();
         let {digest} = plan;
         if (duplicate && request.name !== plan.names[0]) {
@@ -87,7 +91,7 @@ window.objectClipboard = (() => {
         if (node) { locate(node); reveal(); }
         status("Вставлено объектов — " + result.names.length + ". Отменить вставку можно в меню проекта.");
       });
-    if (duplicate) $("treeCopyName").select();
+    if (duplicate && !blocked) $("treeCopyName").select();
   }
 
   async function paste(n, fallback) {
