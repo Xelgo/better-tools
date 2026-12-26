@@ -17,6 +17,7 @@ window.formRemoval = (() => {
     if (!t.doc.canRemoveFormItems || !t.support) return "Форма доступна только для чтения";
     for (const id of selection(t)) {
       const node = t.byId.get(id);
+      if (node?.extensionOrigin === "source") return 'Чтобы изменить элемент, нажмите "Добавить разметку"';
       const owner = t.byId.get(node?.parent);
       if (owner && !node.orderGroup && ["Элементы", "Командная панель"].includes(node.group))
         return (owner.id === "0" ? "Это часть формы" : 'Это часть элемента "' + owner.name + '", она удаляется вместе с ним') +
@@ -34,7 +35,7 @@ window.formRemoval = (() => {
   function toolbar(t) {
     attributeRemoval.toolbar(t);
     $("addFormElement").hidden = t.mode !== "form" || t.leftPane === "interface";
-    $("addFormElement").disabled = !t.support || !t.doc.formPaths;
+    $("addFormElement").disabled = !t.support || !t.doc.formPaths || t.byId.get(t.ref)?.extensionOrigin === "source";
     button.hidden = t.mode !== "form" || t.leftPane === "interface";
     const reason = t.mode === "form" ? obstacle(t) : "";
     button.disabled = !!reason;

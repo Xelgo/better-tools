@@ -268,7 +268,7 @@ window.formElementsDraft = (() => {
     const place = placement(t, current, true, inside, new Set(Object.keys(kinds)));
     const byPath = host.id === "0" || containers.has(host.kind)
       ? kind => openByPath(t, () => open(t, kind)) : null;
-    const tables = t.doc.nodes.filter(n => n.kind === "Table" && !t.removed.includes(n.id)).map(n => n.name);
+    const tables = t.doc.nodes.filter(n => n.kind === "Table" && n.extensionOrigin !== "source" && !t.removed.includes(n.id)).map(n => n.name);
     const commands = t.doc.nodes.filter(n => n.kind === "Command").map(n => n.name);
     window.chooseFormElementKind(allowed, spec => change(t, { element: {...spec, ...place} }), byPath, selected, tables, commands);
   }

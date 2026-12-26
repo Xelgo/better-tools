@@ -323,7 +323,8 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
-            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames), copied=copied)
+            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
+                                      copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False))
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
@@ -821,9 +822,9 @@ class Handler(BaseHTTPRequestHandler):
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError('Нет такого запроса')
 
-    def start_stream(self):
+    def start_stream(self, mime="application/x-ndjson; charset=utf-8"):
         self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Content-Type", mime)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -1059,6 +1060,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path=='/api/bsl':
                 try:
+                    if body.get("action") == "tabState":
+                        self.server.modules.answer(body["check"], body["state"])
+                        self.reply({})
+                        return
                     dump,body['path'],scope=workspace.resolve(body.get('path','Configuration.xml'))
                     if body.get("action") in ("install", "retry"):
                         self.reply(workspace.retry_analyzer(body["action"] == "install"))
@@ -1070,6 +1075,15 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('action')!='close':
                         language.status()
                     result=language.assist(body)
+                    if body.get("action") == "checkFile" and body.get("saved"):
+                        digest = result.pop("textHash", None)
+                        if not digest and self.server.modules.windows:
+                            file = dump.path(body["path"])
+                            if file.is_file():
+                                digest = revision(file.read_text("utf-8-sig").encode())
+                        result["tabs"] = self.server.modules.states(scope + body["path"], digest)
+                        if result.get("state") == "missing" and os.environ.get("ONEC_NO_LSP"):
+                            result["disabled"] = True
                     self.reply(qualify(result,scope) if body.get('action')=='projectFiles' else result)
                 except (RuntimeError, OSError) as exc:
                     self.failure(exc, 503, 'Сервер BSL не ответил')
@@ -1174,6 +1188,13 @@ class Handler(BaseHTTPRequestHandler):
                                     payload['build'] = build
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
+                    if self.path == '/api/save' and 'X-Better-Tools-Workspace' in self.headers:
+                        if address.lower().endswith(".bsl") and payload["revision"] != body["revision"]:
+                            self.server.modules.changed(address, payload["revision"])
+                        elif "bindCommand" in body:
+                            current = payload["bindingInfo"]["moduleRevision"]
+                            if current != body["bindCommand"]["moduleRevision"]:
+                                self.server.modules.changed(address[:-4] + "/Module.bsl", current)
                     qualify(payload,scope)
                 workspace.events.completed(self.path, body, payload)
             self.reply(payload)
@@ -1198,6 +1219,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(SEARCH_WASM.read_bytes(), 200, "application/wasm")
                 return
             if path.startswith('/api/'):
+                if path == '/api/module-events':
+                    if not self.server.mcp_enabled:
+                        self.reply(b"", 204)
+                        return
+                    self.start_stream("text/event-stream")
+                    self.server.modules.listen(self.connection)
+                    return
                 if path == '/api/source-changes':
                     guard = self.server.workspace.sources
                     params = parse_qs(url.query)
@@ -1312,12 +1340,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class WorkspaceServer(ThreadingHTTPServer):
+    mcp_enabled = False
     # Windows 的 SO_REUSEADDR 允许第二个进程抢占正在监听的端口。
     allow_reuse_address = os.name != "nt"
     # Страница открывает много коротких соединений. При полной очереди Windows сразу отказывает браузеру.
     request_queue_size = 128
 
     def server_bind(self):
+        self.modules = workspace_mcp.ModuleWindows()
         # HTTPServer спрашивает у DNS имя адреса 127.0.0.1. Без ответа (macOS, VPN, нет сети) запуск ждёт десятки секунд.
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
