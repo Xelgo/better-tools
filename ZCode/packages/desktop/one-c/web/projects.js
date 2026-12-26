@@ -190,46 +190,11 @@ window.projects = (() => {
     window.bslDiagnostics?.forgetProject(id);
     tabBar.forgetProject(id, reopening);
   }
-  function missingBase(body) {
-    const prompt = document.createElement("dialog");
-    prompt.id = "wsMissingBase";
-    prompt.setAttribute("aria-labelledby", "wsMissingTitle");
-    const standalone = (body.application || body.base).useStandalone;
-    prompt.innerHTML = '<form method="dialog"><div class="wsBar"><strong id="wsMissingTitle">' +
-      'В этой папке нет базы 1С</strong></div>' + note(body.base.folder) +
-      note("Для новой базы нужна пустая папка. Базу создаст " + (standalone ? "ibcmd." : "Конфигуратор.")) +
-      '<div class="wsFoot"><button value="create">Создать пустую базу</button>' +
-      '<button value="browse">Выбрать другую папку</button><button value="cancel" autofocus>Отмена</button></div></form>';
-    document.body.append(prompt);
-    return new Promise(resolve => {
-      prompt.onclose = () => {
-        prompt.remove();
-        resolve(prompt.returnValue);
-      };
-      prompt.showModal();
-    });
-  }
-  async function browse(mode) {
-    return mode === "folder" && window.oneCChooseFolder
-      ? window.oneCChooseFolder()
-      : (await post({ mode }, "browse")).path;
-  }
   async function change(body, chooseFolder) {
     const previousCount = data.projects.length;
     const revision = data.revision;
     const result = await post(body);
-    if (result.missingBase) {
-      const action = await missingBase(body);
-      if (action === "create") {
-        progress(await post({ revision, ...body, createBase: true }), true);
-        return;
-      }
-      if (action === "browse") {
-        const path = await browse("folder");
-        if (path) chooseFolder(path);
-      }
-      return false;
-    }
+    if (result.missingBase) return offerCreation({ revision, ...body }, chooseFolder);
     if (body.op === "databaseImport" || body.op === "databaseExport") {
       processes.show(true);
       progress(result);
@@ -407,7 +372,8 @@ window.projects = (() => {
     );
   }
   const note = (s) => "<p>" + esc(s) + "</p>";
-  const { loginFields, loginControls } = window.createPlatformLogin(field, val, dialog, () => data?.windowsAuthSupported);
+  const { loginFields, loginControls, browse, offerCreation } = window.createPlatformLogin(
+    field, val, dialog, () => data?.windowsAuthSupported, { note, post, progress });
   const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
   const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({

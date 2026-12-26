@@ -224,7 +224,44 @@ window.platformOperation = (app, command, title, helpers) => {
 };
 
 // Shared by application properties and the database import assistant.
-window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
+window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, post, progress }) => {
+  function missingBase(body) {
+    const prompt = document.createElement("dialog");
+    prompt.id = "wsMissingBase";
+    prompt.setAttribute("aria-labelledby", "wsMissingTitle");
+    const standalone = (body.application || body.base).useStandalone;
+    prompt.innerHTML = '<form method="dialog"><div class="wsBar"><strong id="wsMissingTitle">' +
+      'В этой папке нет базы 1С</strong></div>' + note(body.base.folder) +
+      note("Для новой базы нужна пустая папка. Базу создаст " + (standalone ? "ibcmd." : "Конфигуратор.")) +
+      '<div class="wsFoot"><button value="create">Создать пустую базу</button>' +
+      '<button value="browse">Выбрать другую папку</button><button value="cancel" autofocus>Отмена</button></div></form>';
+    document.body.append(prompt);
+    return new Promise(resolve => {
+      prompt.onclose = () => {
+        prompt.remove();
+        resolve(prompt.returnValue);
+      };
+      prompt.showModal();
+    });
+  }
+  async function browse(mode) {
+    return mode === "folder" && window.oneCChooseFolder
+      ? window.oneCChooseFolder()
+      : (await post({ mode }, "browse")).path;
+  }
+  async function offerCreation(body, chooseFolder) {
+    const action = await missingBase(body);
+    if (action === "create") {
+      progress(await post({ ...body, createBase: true }), true);
+      return;
+    }
+    if (action === "browse") {
+      const path = await browse("folder");
+      if (path) chooseFolder(path);
+    }
+    return false;
+  }
+
   const loginFields = (application) =>
     (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
       "Использовать автономный сервер</label>" +
@@ -300,5 +337,5 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth) => {
   dialog.onclose = () => {
     if (!dialog.open && $("wsPassword")) $("wsPassword").value = "";
   };
-  return { loginFields, loginControls };
+  return { loginFields, loginControls, browse, offerCreation };
 };
