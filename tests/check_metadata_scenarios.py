@@ -192,15 +192,21 @@ def matrix(version):
 def reader(root):
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(root.parent / "profile"))
     with subprocess.Popen(
-        [sys.executable, "-I", "-B", APP / "app.py", root, "--port", "0"],
+        [sys.executable, "-I", "-B", APP / "app.py", root, "--port", "0", "--stdio-parent"],
         env=env,
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
     ) as proc:
         try:
             yield proc.stdout.readline().strip().rstrip("/")
         finally:
-            proc.terminate()
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise
 
 
 class MCP:
