@@ -1,4 +1,4 @@
-"""Verify external folder creation using actual MCP stdio on disposable sources.
+"""Verify external folder creation and build settings in MCP and IDE on disposable sources.
 
 python -X utf8 -B tests/check_mcp_external_folder.py -v
 Set BT_TEST_EXTERNAL_PARENT to a directory on another volume to test publication there.
@@ -9,11 +9,15 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 import unittest
 from unittest.mock import patch
 
-from check_metadata_scenarios import APP, MCP
-from check_forms import descriptor, write
+from check_external_build import create_base
+from check_forms import descriptor, expect, sync_playwright, write
+from check_mcp_external_build import ide, roundtrip, saved_module, snapshot, wait_for
+from check_metadata_scenarios import APP, MCP, reader
+from clean_dump import launch
 from metadata import Dump
 from platform_paths import installed
 from projects import Workspace
@@ -83,7 +87,7 @@ class ExternalFolderMcp(unittest.TestCase):
             self.owner, self.other, self.extension = main["id"], other["id"], extension["id"]
             for name, owner, version in (("Основное", self.owner, self.version), ("Сборка", self.owner, ""),
                                          ("Чужое", self.other, self.version)):
-                # The registry checks the path. No Designer command should run in these tests.
+                # These registry entries are only used to check application selection.
                 base = runtime(self.area) / "tmp" / name / "1Cv8.1CD"
                 write(base.parent, base.name, name)
                 self.bases[base] = base.read_bytes()
@@ -183,6 +187,100 @@ class ExternalFolderMcp(unittest.TestCase):
                             owner=self.owner, version=self.version)
             self.assertEqual(area.external_build_application(result["projects"][-1])["id"], self.application)
         self.assertFalse((self.area / "Откат").exists())
+
+    def test_settings_reselect_rebound_build_application(self):
+        db = runtime(self.area) / "tmp" / "ПроверкаПерепривязки"
+        platform = installed()[self.version]
+        create_base(platform, db)
+        base = dict(kind="file", name="Проверка", version=self.version, folder=str(db))
+        name, member = "Общая папка", "Отчёт"
+        address = f"{member}/Ext/ObjectModule.bsl"
+        with workspace(self.area) as area:
+            original = change(area, op="bind", owner=self.owner, base=base)["apps"][-1]["id"]
+            folder = change(area, op="newProject", label=name, kind="externalFolder", path=str(self.root),
+                            owner=self.owner, applicationId=original)["projects"][-1]
+            change(area, op="newExternalMember", id=folder["id"], kind="report", name=member)
+        update = dict(op="project", id=folder["id"], path=folder["path"])
+        output = Path(folder["path"]) / "bin" / f"{member}.erf"
+
+        def settings(page, menu):
+            page.wait_for_function("name => projects.roots.some(root => root.label === name)", arg=name)
+            page.locator("#tree").evaluate("tree => { tree.scrollTop = tree.scrollHeight; }")
+            page.locator("#tree .projectRow").get_by_text(name, exact=True).click(button="right")
+            page.locator("#wsMenu").get_by_text(menu, exact=True).click()
+            return page.locator("#wsBuildApplication")
+
+        with sync_playwright() as pw:
+            browser = launch(pw)
+            page = browser.new_page(viewport={"width": 1570, "height": 940})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            with reader(self.area) as url, stdio(url) as client:
+                first = saved_module(client, member, address, "// Первая сборка")
+                self.assertEqual(wait_for(client, member, first["build"])["outputPath"], str(output))
+                original_output = snapshot(output)
+                ide(url, op="unbind", id=original)
+                failed = saved_module(client, member, address, "// Сохранено без приложения")
+                status = wait_for(client, member, failed["build"], "error")
+                self.assertEqual(status["lastSuccessfulPath"], str(output))
+                self.assertEqual(snapshot(output), original_output)
+                rebound = ide(url, op="bind", owner=self.owner, base=base)["apps"][-1]["id"]
+                self.assertNotEqual(rebound, original)
+                failed = saved_module(client, member, address, "// Сохранено до выбора нового приложения")
+                wait_for(client, member, failed["build"], "error")
+                self.assertEqual(snapshot(output), original_output)
+                with self.assertRaises(HTTPError) as forbidden:
+                    ide(url, **update, owner=self.owner, applicationId=self.foreign)
+                with forbidden.exception as error:
+                    self.assertEqual(error.code, 400)
+
+                ide(url, "language", language="ru")
+                page.goto(url)
+                choice = settings(page, "Настроить папку…")
+                expect(choice).to_have_value(original)
+                expect(choice.locator("option:checked")).to_have_text("Недоступное приложение сборки")
+                page.click("#wsCancel")
+                ide(url, "language", language="en")
+                page.reload()
+                choice = settings(page, "Folder settings…")
+                expect(choice.locator("option:checked")).to_have_text("Unavailable build application")
+                page.select_option("#wsParent", self.other)
+                expect(choice.locator(f'option[value="{rebound}"]')).to_have_count(0)
+                expect(choice.locator(f'option[value="{self.foreign}"]')).to_have_count(1)
+                expect(choice).to_have_value(original)
+                page.select_option("#wsParent", self.owner)
+                choice.select_option(rebound)
+                page.click("#wsApply")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+                page.goto("about:blank")
+
+            with reader(self.area) as url, stdio(url) as client:
+                page.goto(url)
+                choice = settings(page, "Folder settings…")
+                expect(choice).to_have_value(rebound)
+                page.click("#wsCancel")
+                source = "// Сборка после повторного открытия"
+                changed = saved_module(client, member, address, source)
+                self.assertEqual(wait_for(client, member, changed["build"])["outputPath"], str(output))
+                self.assertNotEqual(snapshot(output), original_output)
+                descriptor = roundtrip(platform, output, db.parent / "ПроверкаВыгрузки")
+                self.assertIn(source, (descriptor.parent / address).read_text("utf-8-sig"))
+
+                choice = settings(page, "Folder settings…")
+                page.select_option("#wsParent", self.other)
+                page.click("#wsApply")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+                configured = next(p for p in ide(url)["projects"] if p["id"] == folder["id"])
+                self.assertEqual((configured["owner"], configured["buildApplicationId"]), (self.other, rebound))
+                choice = settings(page, "Folder settings…")
+                expect(choice.locator("option:checked")).to_have_text("Unavailable build application")
+                choice.select_option("")
+                page.click("#wsApply")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+                configured = next(p for p in ide(url)["projects"] if p["id"] == folder["id"])
+                self.assertNotIn("buildApplicationId", configured)
+            self.assertEqual(errors, [])
+            browser.close()
 
 
 if __name__ == "__main__":

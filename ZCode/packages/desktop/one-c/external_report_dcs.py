@@ -1,5 +1,6 @@
 """Rules for registering the first composition schema in an external report."""
 
+from language import tr
 from metadata import validate_name, xml
 from properties import _spans
 
@@ -9,29 +10,29 @@ PROPERTY = 'MainDataCompositionSchema'
 
 def request(dump, body):
     if not dump.external or body.get('path') != dump.external:
-        raise ValueError('Выберите описание внешнего отчёта')
+        raise ValueError(tr('Выберите описание внешнего отчёта'))
     if set(body) != {'path', 'revision', 'name', 'externalMainDcs'} or body['externalMainDcs'] is not True:
-        raise ValueError('Нужны имя макета и ревизия внешнего отчёта')
+        raise ValueError(tr('Нужны имя макета и ревизия внешнего отчёта'))
     return dict(body, kind='Template', templateType='DataCompositionSchema')
 
 
 def validate(dump, report):
     props = report.find('Properties')
     if report.tag != 'ExternalReport' or props is None or report.find('ChildObjects') is None:
-        raise ValueError('Основную СКД можно создать только во внешнем отчёте')
+        raise ValueError(tr('Основную СКД можно создать только во внешнем отчёте'))
     name = validate_name(props.findtext('Name'))
     if dump.external != name + '.xml':
-        raise ValueError('Имя внешнего отчёта не соответствует файлу')
+        raise ValueError(tr('Имя внешнего отчёта не соответствует файлу'))
     main = props.findall(PROPERTY)
     if len(main) > 1 or any((node.text or '').strip() or len(node) for node in main):
-        raise ValueError('У отчёта уже назначена основная СКД')
+        raise ValueError(tr('У отчёта уже назначена основная СКД'))
     for template in report.findall('ChildObjects/Template'):
         rel = f'{name}/Templates/{validate_name(template.text)}.xml'
         path = dump.path(rel)
         if path != dump.root / rel or not path.is_file():
-            raise ValueError('Не найдено описание зарегистрированного макета: ' + template.text)
+            raise ValueError(tr('Не найдено описание зарегистрированного макета: {name}', {'name': template.text}))
         if xml(path)[0].findtext('Properties/TemplateType') == 'DataCompositionSchema':
-            raise ValueError('В отчёте уже есть макет СКД')
+            raise ValueError(tr('В отчёте уже есть макет СКД'))
     return (name,)
 
 

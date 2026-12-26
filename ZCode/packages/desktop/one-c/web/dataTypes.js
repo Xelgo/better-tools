@@ -1,7 +1,11 @@
 // The dialog owns the selection until OK. Filtering only changes visible rows.
 window.dataTypeEditor = (schema, initial, {
-  numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups, extension, borrowType,
+  numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups, extension, external, borrowType,
 }) => {
+  // 1C builds an external file only with the objects of the main configuration.
+  const linked = external && projects.nodes.find(n => n.workspaceId === external.owner);
+  const extensions = linked ? projects.nodes.filter(n => n.project.kind === "extension" && n.project.owner === external.owner) : [];
+  const typeSource = external ? linked || null : extension || undefined;
   const field = key => $("metadata" + key);
   const tree = field("Types"), search = field("Search"), compound = field("Compound");
   const labels = sourceGroups ? Object.create(null) : { ...schema.typeLabels };
@@ -10,7 +14,7 @@ window.dataTypeEditor = (schema, initial, {
   const enums = formAttribute ? schema.systemEnums : {};
   if (sourceGroups) {
     for (const [key, group] of sourceGroups) {
-      labels[key] = group.label;
+      labels[key] = group.title;
       if (group.names.length) groups[key] = group.kind;
       if (!group.generic && !initial.some(item => item.type === key && !item.reference)) folders.add(key);
     }
@@ -19,7 +23,7 @@ window.dataTypeEditor = (schema, initial, {
   if (formAttribute) {
     for (const [key, label] of Object.entries(schema.formTypeLabels)) {
       labels[key] = label;
-      if (key === "StandardPeriod") labels.SystemEnums = "Системные перечисления";
+      if (key === "StandardPeriod") labels.SystemEnums = tr("Системные перечисления");
     }
     Object.assign(groups, schema.formTypeGroups);
     for (const key of Object.keys(schema.formTypeGroups)) folders.add(key);
@@ -30,11 +34,12 @@ window.dataTypeEditor = (schema, initial, {
   const keyOf = item => [item.type, item.reference].filter(Boolean).join(".");
   const selected = new Set(initial.map(keyOf));
   const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
-  const modeNames = { Extend:"＋ Расширяемое", Check:"✓✓ Проверять, не подключать", Notify:"✓ Проверять, подключать" };
+  const modeNames = { Extend:tr("＋ Расширяемое"), Check:tr("✓✓ Проверять, не подключать"), Notify:tr("✓ Проверять, подключать") };
+  // undefined 会切换当前状态，所以每次打开都显式设置模式。
   field("Dialog").classList.toggle("adoptedType", !!adopted);
-  field("TypeEditor").setAttribute("aria-label", sourceGroups ? "Источник" : "Тип данных");
-  tree.setAttribute("aria-label", sourceGroups ? "Источники" : "Типы данных");
-  search.setAttribute("aria-label", sourceGroups ? "Поиск источника" : "Поиск типа данных");
+  field("TypeEditor").setAttribute("aria-label", sourceGroups ? tr("Источник") : tr("Тип данных"));
+  tree.setAttribute("aria-label", sourceGroups ? tr("Источники") : tr("Типы данных"));
+  search.setAttribute("aria-label", sourceGroups ? tr("Поиск источника") : tr("Поиск типа данных"));
   compound.parentElement.hidden = field("TypeEditor").querySelector(".typeOptions").hidden = !!sourceGroups;
   field("ModeHint").hidden = !adopted;
   const expanded = new Set(initial.filter(item => item.reference).map(item => item.type));
@@ -62,18 +67,18 @@ window.dataTypeEditor = (schema, initial, {
 
   function read() {
     if (sourceGroups) return [...selected];
-    if (!selected.size) throw Error("Выберите хотя бы один тип данных");
+    if (!selected.size) throw Error(tr("Выберите хотя бы один тип данных"));
     const entries = Array.from(selected, key => {
       const [type, reference] = key.split(".");
       if (type === "string") {
-        if (!unlimited.checked && !length.validity.valid) throw Error("Укажите длину строки от 1 до 1024");
+        if (!unlimited.checked && !length.validity.valid) throw Error(tr("Укажите длину строки от 1 до 1024"));
         return { type, length: unlimited.checked ? 0 : length.valueAsNumber,
           allowedLength: unlimited.checked ? "Variable" : allowed.value };
       }
       if (type === "decimal") {
         const digits = field("Digits"), fraction = field("Fraction");
         if (!digits.validity.valid || !fraction.validity.valid || fraction.valueAsNumber > digits.valueAsNumber)
-          throw Error("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа");
+          throw Error(tr("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа"));
         return { type, digits: digits.valueAsNumber, fraction: fraction.valueAsNumber,
           sign: field("Nonnegative").checked ? "Nonnegative" : "Any" };
       }
@@ -99,7 +104,7 @@ window.dataTypeEditor = (schema, initial, {
         else if (!mode) {
           mode = document.createElement("select");
           mode.className = "typeMode";
-          mode.setAttribute("aria-label", "Режим · " + input.getAttribute("aria-label"));
+          mode.setAttribute("aria-label", tr("Режим · {value}", { value: (input.getAttribute("aria-label")) + "" }));
           for (const [value, label] of Object.entries(modeNames)) mode.add(new Option(label, value));
           mode.value = modes.get(key) || "Extend";
           mode.title = modeNames[mode.value];
@@ -113,17 +118,19 @@ window.dataTypeEditor = (schema, initial, {
     const key = esc(name ? type + "." + name : type);
     const folder = !name && folders.has(type);
     const branch = !name && (folder || groups[type]);
-    const label = esc(title);
+    const typeLabel = sourceGroups ? labels[type] : tr(name ? labels[type] : title);
+    const label = esc(name ? title : typeLabel);
     const kind = sourceGroups ? sourceGroups.get(type)?.kind || "Type" : groups[type] || (enums[type] ? "Enum" : type);
     const glyph = nodeIcon(kind);
     const twist = branch ? '<button type="button" data-toggle="' + esc(type) + '" aria-expanded="' + open +
-      '" aria-label="' + (open ? "Свернуть " : "Развернуть ") + label + '">' +
+      '" aria-label="' + esc(open ? tr("Свернуть {name}", { name: typeLabel }) : tr("Развернуть {name}", { name: typeLabel })) + '">' +
       icon(open ? "circle-minus" : "circle-plus") + '</button>' : '<i></i>';
     const check = folder ? "" : '<input type="checkbox" value="' + key + '" aria-label="' +
-      (name ? esc(labels[type]) + "." : "") + label + '">';
+      (name ? esc(typeLabel) + "." : "") + label + '">';
     return '<div class="typeRow' + (name || enums[type] ? " child" : "") + '" data-type="' + key + '">' +
       twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
   }
+  const unlinked = tr("Внешний объект не связан с конфигурацией. Выберите её в настройках проекта или папки, чтобы указать ссылочный тип.");
   const candidates = new Map();
   const hint = field("Hint"), defaultHint = hint.textContent, hideHint = hint.hidden;
   function render() {
@@ -132,7 +139,8 @@ window.dataTypeEditor = (schema, initial, {
     const rows = [];
     for (const type of keys) {
       const label = labels[type];
-      const match = normalized(label).includes(query) || (!!sourceGroups && normalized(type).includes(query));
+      const aliases = sourceGroups ? [type, sourceGroups.get(type)?.label].filter(Boolean) : [];
+      const match = normalized(label).includes(query) || aliases.some(alias => normalized(alias).includes(query));
       const open = query ? !collapsedSearch.has(type) : expanded.has(type);
       if (!sourceGroups && type === "SystemEnums") {
         const items = Object.entries(enums).filter(([, text]) => match || normalized(text).includes(query));
@@ -140,11 +148,13 @@ window.dataTypeEditor = (schema, initial, {
         if (open) for (const [key, text] of items) rows.push(row(key, text));
         continue;
       }
-      let names = [], available = [];
+      let names = [], available = [], refused = [];
       if (groups[type] && (open || query)) {
         if (sourceGroups) names = sourceGroups.get(type).names;
         else {
-          names = projects.objects(groups[type], extension || undefined).map(n => n.label);
+          names = projects.objects(groups[type], typeSource).map(n => n.label);
+          refused = [...new Set(extensions.flatMap(p => projects.objects(groups[type], p).map(n => n.label)))]
+            .filter(name => !names.includes(name) && (match || normalized(label + "." + name).includes(query)));
           if (query && extension) {
             available = projects.group(groups[type], extension).filter(n =>
               n.workspaceId === extension.project.owner && n.exists !== false &&
@@ -155,9 +165,9 @@ window.dataTypeEditor = (schema, initial, {
           }
         }
         if (!match) names = names.filter(n => normalized(label + "." + n).includes(query) ||
-          (!!sourceGroups && normalized(type + "." + n).includes(query)));
+          aliases.some(alias => normalized(alias + "." + n).includes(query)));
       }
-      if (!match && !names.length && !available.length) continue;
+      if (!match && !names.length && !available.length && !refused.length) continue;
       rows.push(row(type, label, "", open));
       if (!open) continue;
       for (const name of names) rows.push(row(type, name, name));
@@ -166,14 +176,17 @@ window.dataTypeEditor = (schema, initial, {
         candidates.set(key, node);
         rows.push('<div class="typeRow child typeCandidate" data-borrow="' + esc(key) + '">' +
           nodeIcon(node.kind) + '<span title="' + esc(node.label) + '">' + esc(node.label) + '</span>' +
-          '<small>Основная конфигурация</small><button type="button">Добавить в расширение</button></div>');
+          `<small>${esc(tr("Основная конфигурация"))}</small><button type="button">${esc(tr("Добавить в расширение"))}</button></div>`);
       }
-      if (groups[type] && !names.length && !available.length) rows.push('<div class="typeEmpty">Нет объектов</div>');
+      if (refused.length) rows.push(`<div class="typeEmpty">${esc(tr("Есть только в расширении: {names}. 1С не принимает такие типы во внешних отчётах и обработках.", {
+        names: refused.slice(0, 5).join(", ") + (refused.length > 5 ? "…" : "") }))}</div>`);
+      else if (groups[type] && !names.length && !available.length)
+        rows.push(`<div class="typeEmpty">${esc(external && !linked ? unlinked : tr("Нет объектов"))}</div>`);
     }
-    tree.innerHTML = rows.join("") || '<div class="typeEmpty">Ничего не найдено</div>';
+    tree.innerHTML = rows.join("") || `<div class="typeEmpty">${esc(external && !linked ? unlinked : tr("Ничего не найдено"))}</div>`;
     hint.hidden = !candidates.size && hideHint;
     hint.textContent = candidates.size
-      ? '"Добавить в расширение" сразу запишет файлы. Если нажать "Отмена", объект останется в расширении.'
+      ? tr('"Добавить в расширение" сразу запишет файлы. Если нажать "Отмена", объект останется в расширении.')
       : defaultHint;
     refresh();
   }

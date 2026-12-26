@@ -1,5 +1,6 @@
 """Data-bound controls in a managed form. XML addresses are local to each draft step."""
 
+from language import tr
 import re
 from hashlib import sha256
 from xml.sax.saxutils import escape
@@ -29,13 +30,13 @@ def paths(dump, rel, raw, draft=None):
             if draft:
                 mode, _ = dump.permission(path, source, dump.support)
                 if not mode:
-                    raise ValueError("Нет доступа к изменению владельца формы")
+                    raise ValueError(tr("Нет доступа к изменению владельца формы"))
                 source = creation.project(dump, source, draft, dump.support, mode, path)
             owner = xml(source)[0]
     return data_paths(xml(raw), owner, dump)
 
 
-def data_paths(root, owner, dump=None):
+def data_paths(root, owner, dump=None, *, only=None):
     result = {}
     sources = {}
     if owner is not None:
@@ -72,6 +73,8 @@ def data_paths(root, owner, dump=None):
                 alias=prefix + "." + field["label"])
 
     for attr in root.findall("Attributes/Attribute"):
+        if only is not None and attr is not only:
+            continue
         prefix = attr.get("name")
         if not prefix:
             continue
@@ -94,6 +97,11 @@ def data_paths(root, owner, dump=None):
                     add(path + "." + col.findtext("Name", ""), col, table=path, member=True)
                 if obj.tag == "TabularSection":
                     add_standard(path, obj, path)
+                    # 配置器把附加列存到表单属性下，用完整路径区分同名的表体列。
+                    for group in attr.findall("Columns/AdditionalColumns"):
+                        if group.get("table") == path:
+                            for col in group.findall("Column"):
+                                add(path + "." + col.get("name", ""), col, table=path)
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
@@ -115,6 +123,18 @@ def data_paths(root, owner, dump=None):
     return result
 
 
+def main_paths(dump, source, doc):
+    if not source or not doc.get("baseFormAttributes") or doc.get("extensionForm", {}).get("minimal"):
+        return
+    root = xml(source[1])
+    main = next((a for a in root.findall("Attributes/Attribute") if a.findtext("MainAttribute") == "true"), None)
+    if main is None or not any(a["name"] == main.get("name") for a in doc["baseFormAttributes"]):
+        return
+    # 只列出扩展中已保存的字段，不能把原配置的所有字段都当作可用路径。
+    prefix = main.get("name") + "."
+    doc["mainPaths"] = {key: info for key, info in data_paths(root, None, dump, only=main).items() if key.startswith(prefix)}
+
+
 def data_path(path, available):
     """Return the stored path for the Russian name of a standard attribute, other paths as they are."""
     return path if path in available else next((key for key, info in available.items() if info.get("alias") == path), path)
@@ -129,7 +149,7 @@ def insert(raw, root, parent, before, content, moving=(), section="ChildItems", 
     wrap = items is None
     if wrap:
         if before:
-            raise ValueError("Нет элемента для вставки перед ним")
+            raise ValueError(tr("Нет элемента для вставки перед ним"))
         items = parent
         later = ("Attributes", "Commands", "Parameters", "CommandInterface", "BaseForm")
         if section in later:
@@ -140,7 +160,7 @@ def insert(raw, root, parent, before, content, moving=(), section="ChildItems", 
         if section == "Attributes" and not before:
             anchor = items.find("ConditionalAppearance")
         if before and anchor is None:
-            raise ValueError("Элемент для вставки не найден в выбранной группе")
+            raise ValueError(tr("Элемент для вставки не найден в выбранной группе"))
     if not moving:
         if wrap:
             content = f"<{section}>{content}</{section}>"
@@ -174,12 +194,12 @@ def insert(raw, root, parent, before, content, moving=(), section="ChildItems", 
 
 def move(raw, spec, support, mode):
     if not isinstance(spec, dict):
-        raise ValueError("Укажите элементы для переноса")
+        raise ValueError(tr("Укажите элементы для переноса"))
     names = spec.get("names")
     destination, before = spec.get("parent", ""), spec.get("before", "")
     if (not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names)
             or len(set(names)) != len(names) or not isinstance(destination, str) or not isinstance(before, str)):
-        raise ValueError("Неверный набор элементов формы")
+        raise ValueError(tr("Неверный набор элементов формы"))
     root = xml(raw)
     # 只遍历普通布局层级。表格列、命令栏和上下文菜单不属于这些容器。
     wanted = set(names)
@@ -193,21 +213,21 @@ def move(raw, spec, support, mode):
             parents[child] = owner
             if key in wanted or key == destination:
                 if key in found:
-                    raise ValueError("Имя элемента неоднозначно")
+                    raise ValueError(tr("Имя элемента неоднозначно"))
                 found[key] = child
             if child.tag in ("UsualGroup", "Pages", "Page"):
                 pending.append(child)
     target = found.get(destination) if destination else root
     if target is None or target.tag not in ("Form", "UsualGroup", "Page") or not wanted <= found.keys():
-        raise ValueError("Выберите элементы и обычную группу, страницу или форму")
+        raise ValueError(tr("Выберите элементы и обычную группу, страницу или форму"))
     source = parents[found[names[0]]]
     if (source is target or source.tag not in ("Form", "UsualGroup", "Page")
             or any(parents[found[n]] is not source or found[n].tag == "Page" for n in names)):
-        raise ValueError("Переносить можно элементы одной группы в другую")
+        raise ValueError(tr("Переносить можно элементы одной группы в другую"))
     ancestor = target
     while ancestor is not root:
         if ancestor.get("name") in wanted:
-            raise ValueError("Нельзя перенести группу внутрь себя")
+            raise ValueError(tr("Нельзя перенести группу внутрь себя"))
         ancestor = parents[ancestor]
     if support.rules:
         nodes = inspect_xml(raw)["nodes"]
@@ -216,7 +236,7 @@ def move(raw, spec, support, mode):
         affected = wanted | {destination, source.get("name")}
         if any(not n["support"] and (n["id"] == "0" or n["name"] in affected or n["id"].startswith(moved))
                for n in nodes):
-            raise ValueError("Перемещение запрещено правилами поддержки")
+            raise ValueError(tr("Перемещение запрещено правилами поддержки"))
     # 先前的排序和属性变更已经应用，按当前 XML 顺序搬移完整子树。
     moving = [child for child in source.findall("ChildItems/*") if child.get("name") in wanted]
     return insert(raw, root, target, before, "", moving)
@@ -225,11 +245,11 @@ def move(raw, spec, support, mode):
 def form_field(nodes, parent, kind, name, support, mode):
     matches = [n for n in nodes if n["parent"] == parent and n["kind"] == kind and n["name"] == name]
     if len(matches) != 1:
-        raise ValueError("Не удалось однозначно определить реквизит формы")
+        raise ValueError(tr("Не удалось однозначно определить реквизит формы"))
     if support.rules:
         support.annotate(nodes, mode)
         if not matches[0]["support"]:
-            raise ValueError("Изменение реквизита запрещено правилами поддержки")
+            raise ValueError(tr("Изменение реквизита запрещено правилами поддержки"))
     return matches[0]
 
 
@@ -237,7 +257,7 @@ def check_name(name, siblings):
     reserved = {"элементы", "команды", "параметры", "этаформа", "этотобъект",
                 "items", "commands", "parameters", "thisform", "thisobject"}
     if name.casefold() in reserved or any(s.casefold() == name.casefold() for s in siblings):
-        raise ValueError("Имя реквизита уже занято — " + name)
+        raise ValueError(tr("Имя реквизита уже занято — {name}", {'name': name}))
 
 
 CURRENT_ROW = re.compile(r"(?:Items|Элементы)\.(\w+)\.(?:CurrentData|ТекущиеДанные)", re.I)
@@ -257,7 +277,8 @@ def attribute_references(root, target, name, table, remove):
             path = item.findtext("DataPath", "").strip().lstrip("~")
             sources[item.get("name", "").casefold()] = re.sub(r"\[[^]]*\]", "", path).casefold()
 
-    prefix = rf"{table}(?:\[[^]]*\])*\." if table else ""
+    # Путь к табличной части объекта состоит из двух имён, индекс может стоять после каждого.
+    prefix = "".join(rf"{part}(?:\[[^]]*\])*\." for part in table.split(".")) if table else ""
     suffix = rf"(?P<name>{name})(?=\.|\[|$)"
     direct = re.compile(r"\s*~*" + prefix + suffix, re.I)
     current = re.compile(r"\s*~*" + CURRENT_ROW.pattern + r"\." + suffix, re.I) if sources else None
@@ -291,38 +312,62 @@ def attribute_references(root, target, name, table, remove):
                     owners[item] = item.get("name") or owners[parent]
             attribute = parent.tag == "Columns" and item.tag == "AdditionalColumns"
             if attribute:
-                value, place = item.get("table", ""), "дополнительные колонки"
+                value, place = item.get("table", ""), tr("дополнительные колонки")
             elif item.tag in DATA_PATHS:
                 value, place = item.text, item.tag
             elif parent.tag in ("Save", "UseAlways") and item.tag == "Field":
                 value, place = item.text, parent.tag
             elif item.tag in ("left", "right", "value") and item in conditions and item.get(FIELD_TYPE, "").split(":")[-1] == "Field":
-                value, place = item.text, "условное оформление"
+                value, place = item.text, tr("условное оформление")
             else:
                 continue
             if match := matches((value or "").rstrip()):
                 if remove:
                     if owner := owners[parent]:
                         place = f'"{owner}", {place}'
-                    raise ValueError(f"Реквизит используется на форме ({place}) — {value.strip()}")
+                    raise ValueError(tr("Реквизит используется на форме ({place}) — {path}",
+                                        {"place": place, "path": value.strip()}))
                 yield ref, attribute, match
 
 
-def update_attribute(raw, spec, remove, support, mode):
+def column_parent(nodes, table, support, mode, available, proposed=None):
+    parts = [existing_name(p) for p in table.split(".", 2)] if isinstance(table, str) else []
+    if len(parts) not in (1, 2):
+        raise ValueError(tr("Укажите таблицу реквизита формы"))
+    owner = form_field(nodes, "0", "Attribute", parts[0], support, mode)
+    if len(parts) == 1:
+        if not any(p.get("canAddColumn") for p in owner["props"]):
+            raise ValueError(tr("Нужна таблица или дерево значений"))
+        return owner
+    info = (available or {}).get(table, {})
+    if not info.get("member") or info["kind"] != "Table":
+        raise ValueError(tr("Табличная часть не найдена — {table}", {"table": table}))
+    if proposed:
+        check_name(proposed, (path.split(".")[-1] for key, field in available.items()
+                              if field["table"] == table for path in (key, field.get("alias", key))))
+    if any(n["parent"] == owner["id"] and n["kind"] == "AdditionalColumns" and n["name"] == table for n in nodes):
+        return form_field(nodes, owner["id"], "AdditionalColumns", table, support, mode)
+    return None
+
+
+def update_attribute(raw, spec, remove, support, mode, available=None):
     keys = {"name", "table"} if remove else {"name", "table", "newName"}
     if not isinstance(spec, dict) or spec.keys() - keys:
-        raise ValueError("Укажите реквизит формы")
+        raise ValueError(tr("Укажите реквизит формы"))
     name = existing_name(spec.get("name"))
     new_name = None if remove else creation.validate_name(spec.get("newName"))
-    table = existing_name(spec["table"]) if spec.get("table") else None
+    table = spec.get("table")  # column_parent 分段校验表单属性和表体名称。
     nodes = inspect_xml(raw)["nodes"]
-    node = form_field(nodes, "0", "Attribute", table or name, support, mode)
     if table:
-        if not any(p.get("canAddColumn") for p in node["props"]):
-            raise ValueError("Нужна таблица или дерево значений")
-        node = form_field(nodes, node["id"], "Column", name, support, mode)
-    elif remove and any(p["key"] == "MainAttribute" and p["value"] == "true" for p in node["props"]):
-        raise ValueError("Нельзя удалить основной реквизит формы")
+        proposed = new_name if new_name and new_name.casefold() != name.casefold() else None
+        parent = column_parent(nodes, table, support, mode, available, proposed)
+        if not parent:
+            raise ValueError(tr("Дополнительная колонка не найдена"))
+        node = form_field(nodes, parent["id"], "Column", name, support, mode)
+    else:
+        node = form_field(nodes, "0", "Attribute", name, support, mode)
+        if remove and any(p["key"] == "MainAttribute" and p["value"] == "true" for p in node["props"]):
+            raise ValueError(tr("Нельзя удалить основной реквизит формы"))
     if new_name:
         check_name(new_name, (n["name"] for n in nodes if n["parent"] == node["parent"]
                               and n["kind"] == node["kind"] and n is not node))
@@ -332,6 +377,16 @@ def update_attribute(raw, spec, remove, support, mode):
     spans = _spans(raw, whole.union(ref for ref, _, _ in links), whole=whole)
     start, end = spans[target]
     if remove:
+        if table and "." in table:
+            columns = xml(raw).find(f"Attributes/Attribute[@name='{table.split('.')[0]}']/Columns")
+            group = columns.find(f"AdditionalColumns[@table='{table}']")
+            if len(group) == 1 and group.attrib.keys() == {"table"}:
+                ref = node["parent"]
+                if len(columns) == 1 and not columns.attrib:
+                    ref = ref.rsplit(".", 1)[0]
+                left, right = _spans(raw, {ref}, whole=True)[ref]
+                if b"<!" not in raw[left:right] and b"<?" not in raw[left:right]:
+                    start, end = left, right
         return raw[:start] + raw[end:], table
     edits = [form_rename.name_edit(raw, start, end, new_name)]
     for ref, attribute, match in links:
@@ -357,7 +412,10 @@ def update_attribute(raw, spec, remove, support, mode):
 
 
 def value_types(raw, table, name):
-    path = f"Attributes/Attribute[@name='{table or name}']" + (f"/Columns/Column[@name='{name}']" if table else "")
+    path = f"Attributes/Attribute[@name='{(table or name).split('.')[0]}']"
+    if table:
+        group = f"/AdditionalColumns[@table='{table}']" if "." in table else ""
+        path += f"/Columns{group}/Column[@name='{name}']"
     return {(e.text or "").strip().split(":")[-1] for e in xml(raw).findall(path + "/Type/*") if not e.tag.endswith("Qualifiers")}
 
 
@@ -371,7 +429,7 @@ def drop_lost_fields(raw, table, name, available, *, lost_always=None):
         ids.update((child, f"{ids[parent]}.{i}") for i, child in enumerate(parent))
     cuts = set()
     for attr in root.findall("Attributes/Attribute"):
-        if attr.get("name") != (table or name):
+        if attr.get("name") != (table or name).split(".")[0]:
             continue
         boxes = attr.findall("UseAlways")
         if lost_always is None:
@@ -391,12 +449,12 @@ def drop_lost_fields(raw, table, name, available, *, lost_always=None):
     return raw
 
 
-def attribute_step(raw, spec, cfg, editing, support, mode):
+def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
     if not isinstance(spec, dict) or not ("types" in spec or "type" in spec):
-        raise ValueError("Выберите тип реквизита формы")
+        raise ValueError(tr("Выберите тип реквизита формы"))
     keys = {"types"} if "types" in spec else {"type", "reference", "length", "digits", "fraction", "allowedLength", "sign"}
     if spec.keys() - keys - {"name", "table"}:
-        raise ValueError("Неизвестные параметры реквизита формы")
+        raise ValueError(tr("Неизвестные параметры реквизита формы"))
     name = existing_name(spec.get("name")) if editing else creation.validate_name(spec.get("name"))
     datatype = description(spec, cfg, form=True)
     table = spec.get("table")
@@ -405,31 +463,31 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
     if table or editing:
         nodes = inspect_xml(raw)["nodes"]
     if table:
-        owner = form_field(nodes, "0", "Attribute", table, support, mode)
-        if not any(p.get("canAddColumn") for p in owner["props"]):
-            raise ValueError("Нужна таблица или дерево значений")
-        parent = next(a for a in root.findall("Attributes/Attribute") if a.get("name") == table)
-        section, kind, parent_id = "Columns", "Column", owner["id"]
+        owner = column_parent(nodes, table, support, mode, available, None if editing else name)
+        parent = root.find(f"Attributes/Attribute[@name='{table.split('.')[0]}']")
+        section, kind, parent_id = "Columns", "Column", owner and owner["id"]
+        if owner and owner["kind"] == "AdditionalColumns":
+            section += f"/AdditionalColumns[@table='{table}']"
     if editing:
         node = form_field(nodes, parent_id, kind, name, support, mode)
         field = next((p for p in node["props"] if p["key"] == "Type" and p.get("types") is not None), None)
         if not field:
-            raise ValueError("Тип реквизита формы недоступен для изменения")
+            raise ValueError(tr("Тип реквизита формы недоступен для изменения"))
         # 已绑定的复选框和新建复选框必须使用相同的布尔类型约束。
         types = xml(datatype.encode())
         if any(p["key"] == "MainAttribute" and p["value"] == "true" for p in node["props"]):
             if not form_object(read_types(types, form=True)):
-                raise ValueError("Выберите один тип объекта для основного реквизита")
+                raise ValueError(tr("Выберите один тип объекта для основного реквизита"))
         if len(types) != 1 or types.findtext("Type") != "xs:boolean":
             path = table + "." + name if table else name
             for node in nodes:
                 if node["kind"] == "CheckBoxField" and any(
                         p["key"] == "DataPath" and p["value"].casefold() == path.casefold() for p in node["props"]):
-                    raise ValueError(f"Поле флажка «{node['name']}» требует тип Булево")
+                    raise ValueError(tr("Поле флажка «{value}» требует тип Булево", {'value': format(node['name'])}))
         ref = field["id"]
         start, end = _spans(raw, {ref}, whole=True)[ref]
         return raw[:start] + creation.formatted(datatype, ref.count(".")).encode() + raw[end:], name
-    attrs = parent.findall(section + "/" + kind)
+    attrs = parent.findall(section + "/" + kind) if parent_id else []
     check_name(name, (a.get("name", "") for a in attrs))
     ids = [int(a.get("id")) for a in attrs if a.get("id", "").isdigit()]
     if not table and root.find("BaseForm") is not None:
@@ -437,6 +495,8 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
         ids.extend(int(a.get("id")) for a in root.findall("BaseForm/Attributes/Attribute") if a.get("id", "").isdigit())
     index = 1 + max(ids, default=0)
     content = f'<{kind} name="{name}" id="{index}">{datatype}</{kind}>'
+    if not parent_id:
+        content = f'<AdditionalColumns table="{table}">{content}</AdditionalColumns>'
     return insert(raw, root, parent, "", content, section=section), name
 
 
@@ -471,9 +531,9 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
         pictures = {}
     steps = structure.get("formSteps") if isinstance(structure, dict) else None
     if not isinstance(steps, list) or not steps or len(steps) > 128:
-        raise ValueError("От 1 до 128 структурных изменений формы за одно сохранение")
+        raise ValueError(tr("От 1 до 128 структурных изменений формы за одно сохранение"))
     available = paths(dump, rel, raw, draft)
-    original = None
+    original = source = None
     source_names = ()
     if b"<BaseForm" in raw and any(isinstance(s, dict) and "element" in s for s in steps):
         source = extension_forms.original(dump, rel)
@@ -484,36 +544,36 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
     cfg = None
     for step in steps:
         if not isinstance(step, dict):
-            raise ValueError("Неверные параметры добавления")
+            raise ValueError(tr("Неверные параметры добавления"))
         changes, orders, removed = step.get("changes", {}), step.get("orders", {}), step.get("removed", [])
         if not isinstance(changes, dict) or not isinstance(orders, dict) or not isinstance(removed, list):
-            raise ValueError("Неверные изменения формы")
+            raise ValueError(tr("Неверные изменения формы"))
         if changes or orders or removed:
             if not all(isinstance(s, str) for s in removed):
-                raise ValueError("Неверные элементы для удаления")
+                raise ValueError(tr("Неверные элементы для удаления"))
             if support.rules:
                 nodes = inspect_xml(raw)["nodes"]
                 support.annotate(nodes, mode)
                 for n in nodes:
                     if not n["support"] and (n["id"] in orders or n["id"] in removed or
                                              any(p["id"] in changes for p in n["props"])):
-                        raise ValueError("Изменение запрещено правилами поддержки")
+                        raise ValueError(tr("Изменение запрещено правилами поддержки"))
             raw = patch_xml(raw, changes, orders, removed)
         if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "appearance", "renameItem", "element"}) != 1:
-            raise ValueError("За один шаг можно выполнить только одну операцию формы")
+            raise ValueError(tr("За один шаг можно выполнить только одну операцию формы"))
         if b"<BaseForm" in raw:
             if "purpose" in step:
-                raise ValueError("Назначение заимствованной формы определено основной конфигурацией")
+                raise ValueError(tr("Назначение заимствованной формы определено основной конфигурацией"))
             spec = step.get("attribute", step.get("renameAttribute"))
             if isinstance(spec, dict) and not spec.get("table"):
                 check_name(creation.validate_name(spec.get("newName", spec.get("name"))),
                            (n["name"] for n in extension_forms.base_attributes(dump, rel, xml(raw))))
         if "attribute" in step or "attributeType" in step:
-            if cfg is None and not dump.external:
-                cfg = xml(dump.path("Configuration.xml"))[0]
+            if cfg is None:
+                cfg = creation.type_owner(dump)
             editing = "attributeType" in step
             before = raw
-            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode)
+            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available)
             available = paths(dump, rel, raw, draft)
             if editing:
                 table = step["attributeType"].get("table")
@@ -527,21 +587,21 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
         elif "dynamicList" in step:
             spec = step["dynamicList"]
             if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
-                raise ValueError("Настройки списка недоступны для изменения")
+                raise ValueError(tr("Настройки списка недоступны для изменения"))
             name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
             if "removeAlways" in spec:
                 available = paths(dump, rel, raw, draft)
                 lost = available.get(name, {}).get("lostAlways")
                 if not lost or lost != spec["removeAlways"]:
-                    raise ValueError("Состав полей изменился. Проверьте список заново.")
+                    raise ValueError(tr("Состав полей изменился. Проверьте список заново."))
                 raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
             else:
                 raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
             available = paths(dump, rel, raw, draft)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
-            raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)
+            raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode, available)
             available = paths(dump, rel, raw, draft)
         elif "renameItem" in step:
             spec = step["renameItem"]
@@ -560,35 +620,43 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             parts = rel.split("/")
             if (dump.external or len(parts) != 6 or parts[0] != "Documents" or parts[2] != "Forms"
                     or "element" in step):
-                raise ValueError("Нужна форма документа")
+                raise ValueError(tr("Нужна форма документа"))
             creation.owner_chain(dump, "/".join(parts[:4]) + ".xml")
             owner = xml(dump.path("Documents/" + parts[1] + ".xml"))[0]
             if owner.findtext("Properties/Name") != parts[1]:
-                raise ValueError("Неверный владелец формы")
+                raise ValueError(tr("Неверный владелец формы"))
             raw = managed_forms.change_document_purpose(raw, owner, step["purpose"])
             available = paths(dump, rel, raw, draft)
             name = None
         else:
             element = step["element"]
+            if "borrowMain" in step:
+                main = creation.validate_name(step["borrowMain"])
+                if (not source or original is None or extension_forms.empty_snapshot(xml(raw).find("BaseForm"))
+                        or not any(a.get("name") == main and a.findtext("MainAttribute") == "true"
+                                   for a in original.findall("Attributes/Attribute"))):
+                    raise ValueError(tr("Проверьте главный реквизит и обновите заимствованную форму"))
+                raw = extension_forms.borrowed_form_xml(source[0].path(rel), "Form", raw, main)
+                available = paths(dump, rel, raw, draft)
             command = element.get("command") if isinstance(element, dict) else None
             if command and original is not None:
                 own, main = ({c.get("name", "").casefold() for c in part.findall("Commands/Command")}
                              for part in (xml(raw), original))
                 if str(command).casefold() in main - own:
-                    raise ValueError(f'Команда "{command}" принадлежит основной форме. Укажите другое имя.')
+                    raise ValueError(tr("Команда \"{command}\" принадлежит основной форме. Укажите другое имя.", {'command': format(command)}))
             if support.rules and isinstance(element, dict) and element.get("parent"):
                 nodes = inspect_xml(raw)["nodes"]
                 support.annotate(nodes, mode)
                 if any(n["kind"] in form_controls.KINDS and n["name"] == element["parent"] and not n["support"] for n in nodes):
-                    raise ValueError("Размещение в этом контейнере запрещено правилами поддержки")
+                    raise ValueError(tr("Размещение в этом контейнере запрещено правилами поддержки"))
             if isinstance(element, dict) and "paste" in element:
                 if not mode:
-                    raise ValueError("Форма доступна только для чтения")
+                    raise ValueError(tr("Форма доступна только для чтения"))
                 root, parent, content, name = form_clipboard.paste(dump, rel, raw, element, available, pictures)
                 raw = insert(raw, root, parent, element.get("before", ""), content, preserve_lf=True)
             else:
                 raw, name = place(raw, element, available, source_names)
         # Later property and selection IDs are positional. Owner edits can change generated columns.
         if "previewRevision" in step and step["previewRevision"] != sha256(raw).hexdigest():
-            raise ValueError("Состав реквизитов изменился. Отмените добавление элемента и повторите его.")
+            raise ValueError(tr("Состав реквизитов изменился. Отмените добавление элемента и повторите его."))
     return raw, name, available

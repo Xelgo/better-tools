@@ -1,5 +1,6 @@
 """Explicit Git checkout for discovery. Never update an existing worktree."""
 
+from language import tr
 from pathlib import Path
 import re
 import subprocess
@@ -23,7 +24,7 @@ def repository_address(value):
                     (url.scheme == "ssh" and re.fullmatch(r"[\w.][\w.-]*", url.username)))
                 and not any(c.isspace() for c in value)):
             return value, url.scheme
-    raise ValueError("Укажите HTTPS- или SSH-адрес без пароля и токена либо полный путь к репозиторию.")
+    raise ValueError(tr("Укажите HTTPS- или SSH-адрес без пароля и токена либо полный путь к репозиторию."))
 
 
 def clone(parent, repository, folder):
@@ -31,16 +32,16 @@ def clone(parent, repository, folder):
     if (not isinstance(folder, str) or not folder or not folder.isprintable()
             or folder.rstrip(". ") != folder or re.search(r'[<>:"/\\|?*]', folder)
             or folder.casefold() == ".git"):
-        raise ValueError("Укажите имя новой подпапки без пути.")
+        raise ValueError(tr("Укажите имя новой подпапки без пути."))
     target = parent / folder
     if protocol == "file" and target.is_relative_to(Path(source)):
-        raise ValueError("Выберите папку вне исходного репозитория.")
+        raise ValueError(tr("Выберите папку вне исходного репозитория."))
     args, env = git_command(parent, ["clone", "--quiet", "--no-local", "--no-recurse-submodules", "--template=",
                                      "--", source, str(target)], protocol=protocol)
     try:
         target.mkdir()
     except FileExistsError:
-        raise ValueError("Папка уже существует. Выберите другое имя или используйте «Найти в папке».") from None
+        raise ValueError(tr("Папка уже существует. Выберите другое имя или используйте «Найти в папке».")) from None
 
     try:
         result = subprocess.run(
@@ -48,14 +49,14 @@ def clone(parent, repository, folder):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=900,
         )
     except subprocess.TimeoutExpired:
-        raise ValueError("Git не завершил клонирование за 15 минут. Проверьте соединение и папку назначения.") from None
+        raise ValueError(tr("Git не завершил клонирование за 15 минут. Проверьте соединение и папку назначения.")) from None
     if result.returncode:
         # Only remove an empty directory created by this attempt. Never echo Git credentials.
         try:
             target.rmdir()
         except OSError:
             pass
-        raise ValueError("Не удалось клонировать репозиторий. Проверьте адрес, доступ Git и место на диске.")
+        raise ValueError(tr("Не удалось клонировать репозиторий. Проверьте адрес, доступ Git и место на диске."))
     return target
 
 
@@ -68,9 +69,9 @@ def git_read(root, *args, output=None, request=None):
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
-        raise ValueError("Не удалось запустить Git или превышено время ожидания") from None
+        raise ValueError(tr("Не удалось запустить Git или превышено время ожидания")) from None
     if result.returncode:
-        raise ValueError("Проверьте локальный репозиторий и выбранный коммит")
+        raise ValueError(tr("Проверьте локальный репозиторий и выбранный коммит"))
     return result.stdout
 
 
@@ -84,7 +85,7 @@ def export_commit(root, ref, destination):
     from metadata_merge import accepted
 
     if not isinstance(ref, str) or not re.fullmatch("[a-fA-F0-9]{4,64}", ref):
-        raise ValueError("Укажите хеш коммита")
+        raise ValueError(tr("Укажите хеш коммита"))
     commit = git_read(root, "rev-parse", "--verify", ref+"^{commit}").decode().strip()
     # Read raw objects. 'git archive' may drop files marked export-ignore or alter module text.
     files = []
@@ -97,7 +98,7 @@ def export_commit(root, ref, destination):
             continue
         mode, kind, sha = meta.split()
         if kind != b"blob" or mode not in (b"100644",b"100755"):
-            raise ValueError("В коммите есть ссылка в метаданных")
+            raise ValueError(tr("В коммите есть ссылка в метаданных"))
         files.append((rel,sha))
     with tempfile.TemporaryFile(dir=temp_parent()) as blobs:
         git_read(root,"cat-file","--batch",output=blobs,request=b"".join(sha+b"\n" for _,sha in files))
@@ -105,7 +106,7 @@ def export_commit(root, ref, destination):
         for rel,sha in files:
             oid,kind,size = blobs.readline().split()
             if oid!=sha or kind!=b"blob":
-                raise ValueError("Не удалось прочитать файл из Git")
+                raise ValueError(tr("Не удалось прочитать файл из Git"))
             path = destination/rel
             path.parent.mkdir(parents=True,exist_ok=True)
             with path.open("xb") as out:
@@ -113,9 +114,9 @@ def export_commit(root, ref, destination):
                 while remaining:
                     chunk = blobs.read(min(remaining,1024*1024))
                     if not chunk:
-                        raise ValueError("Неполный объект Git")
+                        raise ValueError(tr("Неполный объект Git"))
                     out.write(chunk)
                     remaining-=len(chunk)
             if blobs.read(1)!=b"\n":
-                raise ValueError("Неверная граница объекта Git")
+                raise ValueError(tr("Неверная граница объекта Git"))
     return commit

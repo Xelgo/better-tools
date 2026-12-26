@@ -3,6 +3,8 @@ import codecs
 import re
 from dataclasses import dataclass
 
+from language import tr
+
 # A string continues on the next line with "|". Comments and directives may stand in between.
 TOKEN = re.compile(r"""//[^\r\n]*|\#[^\r\n]*|["|](?:[^"\r\n]|"")*(?P<close>"?)|'[^'\r\n]*'|\w+|[^\w\s]""")
 EOL = re.compile(r"\r\n|\r|\n")
@@ -272,7 +274,7 @@ def insertion(module, after, region):
         before = before.rstrip()
         pos = line_end(text, len(before)) if before else 0
     if pos < module.variables or module.body and pos > module.body.start:
-        raise ValueError("Метод должен стоять после объявлений переменных и до кода тела модуля. Укажите другое место.")
+        raise ValueError(tr("Метод должен стоять после объявлений переменных и до кода тела модуля. Укажите другое место."))
     return pos
 
 

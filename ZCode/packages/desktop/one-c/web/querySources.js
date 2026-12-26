@@ -73,13 +73,13 @@ window.createQuerySources = (ctx, ui, views) => {
                 add,
               );
           } catch {
-            message("Не удалось загрузить поля ссылки");
+            message(tr("Не удалось загрузить поля ссылки"));
           } finally {
             toggle.disabled = false;
           }
         },
         "",
-        "Раскрыть " + item.name,
+        tr("Раскрыть {name}", { name: (item.name) + "" }),
       );
       row.append(toggle, b);
       host.append(row, sub);
@@ -112,14 +112,14 @@ window.createQuerySources = (ctx, ui, views) => {
     if (alphabet) list.sort((a, b) => a.name.localeCompare(b.name, "ru"));
     if (term) {
       fill(host, list.slice(0, 300));
-      if (list.length > 300) host.append(empty("Показано 300 таблиц. Уточните поиск."));
-      if (!list.length) host.append(empty("Таблицы не найдены"));
+      if (list.length > 300) host.append(empty(tr("Показано 300 таблиц. Уточните поиск.")));
+      if (!list.length) host.append(empty(tr("Таблицы не найдены")));
     } else
-      for (const [kind, label] of Object.entries({ ...types, Temporary: "Временные таблицы" })) {
+      for (const [kind, label] of Object.entries({ ...types, Temporary: tr("Временные таблицы") })) {
         const items = list.filter((x) => (x.node?.kind || "Temporary") === kind);
         if (!items.length) continue;
         const details = el("details"),
-          summary = el("summary", "", label);
+          summary = el("summary", "", document.documentElement.lang === "en" && kind !== "Temporary" ? metadataTools.title(kind) : label);
         summary.insertAdjacentHTML("afterbegin", icon("chevron-right") + nodeIcon(kind));
         details.append(summary);
         details.ontoggle = () => {
@@ -142,7 +142,7 @@ window.createQuerySources = (ctx, ui, views) => {
       const section = children.find(
         (n) => n.kind === "TabularSection" && normalized(n.label) === normalized(nested),
       );
-      if (!section) throw Error("Неизвестная табличная часть");
+      if (!section) throw Error(tr("Неизвестная табличная часть"));
       t.fields = [linkField, { name: "НомерСтроки", kind: "StandardAttribute" }, ...bslContext.children(section).map(field)];
       return;
     }
@@ -176,7 +176,7 @@ window.createQuerySources = (ctx, ui, views) => {
     }
     if (virtual)
       for (const name of virtual)
-        t.fields.push({ name, kind: "VirtualTable", tip: "Виртуальная таблица", virtual: true });
+        t.fields.push({ name, kind: "VirtualTable", tip: tr("Виртуальная таблица"), virtual: true });
     for (const section of children.filter((n) => n.kind === "TabularSection")) {
       const name = t.name + "." + section.label;
       const sub = {
@@ -184,7 +184,7 @@ window.createQuerySources = (ctx, ui, views) => {
         node: t.node,
         fields: [linkField, { name: "НомерСтроки", kind: "StandardAttribute" }, ...bslContext.children(section).map(field)],
       };
-      t.fields.push({ name: section.label, kind: section.kind, tip: "Добавить табличную часть", sub });
+      t.fields.push({ name: section.label, kind: section.kind, tip: tr("Добавить табличную часть"), sub });
     }
   }
   function linkTables(a, b) {
@@ -229,7 +229,7 @@ window.createQuerySources = (ctx, ui, views) => {
           }
         })
         .catch(() => {
-          if (owner === ctx.draft) message("Описание таблицы недоступно");
+          if (owner === ctx.draft) message(tr("Описание таблицы недоступно"));
         });
     }
   }
@@ -239,8 +239,8 @@ window.createQuerySources = (ctx, ui, views) => {
     const prefix = t.alias + ".";
     const draft = ctx.draft;
     if (draft.fields.some((f) => f.expr.includes(prefix))) {
-      const accepted = await ask("Удалить таблицу и связанные поля выборки?",
-        { title: "Конструктор запроса", yes: "Удалить", danger: true });
+      const accepted = await ask(tr("Удалить таблицу и связанные поля выборки?"),
+        { title: tr("Конструктор запроса"), yes: tr("Удалить", {}, "remove"), danger: true });
       if (!accepted || ctx.draft !== draft || !ctx.dialog.open || !draft.tables.includes(t)) return;
     }
     const used = draft.fields.filter((f) => f.expr.includes(prefix));
@@ -257,7 +257,7 @@ window.createQuerySources = (ctx, ui, views) => {
         v.includes(prefix),
       )
     )
-      message("Проверьте условия после удаления таблицы");
+      message(tr("Проверьте условия после удаления таблицы"));
   }
   function paintTables() {
     const host = $("queryTables"),
@@ -273,7 +273,7 @@ window.createQuerySources = (ctx, ui, views) => {
         { kind: tableKind(t) },
       );
       b.append(el("small", "", t.name));
-      b.title = t.name + " КАК " + t.alias + "\nПеретащите на другую таблицу, чтобы задать связь";
+      b.title = t.name + " КАК " + t.alias + tr("\nПеретащите на другую таблицу, чтобы задать связь");
       drag(b, "table", t);
       drop(b, "table", (other) => linkTables(other, t));
       b.classList.toggle("chosen", selectedTable === t);
@@ -285,10 +285,10 @@ window.createQuerySources = (ctx, ui, views) => {
     selectedField = selectedTable?.fields?.[0];
     $("queryAddField").disabled = $("queryAddAll").disabled = !selectedField;
     if (!selectedTable) {
-      host.append(empty("Добавьте таблицу двойным щелчком слева"));
+      host.append(empty(tr("Добавьте таблицу двойным щелчком слева")));
       return;
     }
-    if (!selectedTable.fields) fields.append(empty("Загрузка полей…"));
+    if (!selectedTable.fields) fields.append(empty(tr("Загрузка полей…")));
     else
       options(
         selectedTable.fields,
@@ -304,18 +304,18 @@ window.createQuerySources = (ctx, ui, views) => {
       const t = selectedTable;
       const name = t.name + "." + item.name;
       edit(
-        "Параметры виртуальной таблицы",
+        tr("Параметры виртуальной таблицы"),
         { Параметры: "" },
         (v) => {
           const alias = t.alias + item.name;
-          if (setAlias(t, alias)) return "Проверьте псевдоним";
+          if (setAlias(t, alias)) return tr("Проверьте псевдоним");
           t.name = name;
           t.params = v;
           fetchTable(t)
             .then(() => {
               if (ctx.dialog.open && selectedTable === t) paintTables();
             })
-            .catch(() => message("Таблица недоступна"));
+            .catch(() => message(tr("Таблица недоступна")));
         },
         fieldNames(),
       );
@@ -345,7 +345,7 @@ window.createQuerySources = (ctx, ui, views) => {
     $("queryEditField").disabled = $("queryRemoveField").disabled = !ctx.draft.fields.length;
     if (!ctx.draft.fields.length)
       host.append(
-        empty("Дважды щёлкните по полю таблицы. Без списка полей запрос выбирает все поля."),
+        empty(tr("Дважды щёлкните по полю таблицы. Без списка полей запрос выбирает все поля.")),
       );
     for (const f of ctx.draft.fields) {
       const row = el("div", "qline");
@@ -356,9 +356,9 @@ window.createQuerySources = (ctx, ui, views) => {
       };
       row.classList.toggle("chosen", chosen === f);
       row.append(
-        ui.hints.bind(input(f.expr, "Выражение", (v) => (f.expr = v), "expr")),
+        ui.hints.bind(input(f.expr, tr("Выражение"), (v) => (f.expr = v), "expr")),
         el("small", "", "КАК"),
-        input(f.alias, "Псевдоним", (v) => (f.alias = v), "alias"),
+        input(f.alias, tr("Псевдоним"), (v) => (f.alias = v), "alias"),
         moveButtons(ctx.draft.fields, f, () => removeField(ctx.draft, f), paintFields),
       );
       row.querySelector(".expr").title = f.expr;
@@ -371,7 +371,7 @@ window.createQuerySources = (ctx, ui, views) => {
       !ident.test(alias) ||
       ctx.draft.tables.some((x) => x !== t && x.alias.toLowerCase() === alias.toLowerCase())
     )
-      return "Проверьте псевдоним";
+      return tr("Проверьте псевдоним");
     const rename = (s) =>
       s.replace(/"(?:""|[^"])*"|[\p{L}_][\p{L}\d_]*(?=\.)/gu, (x) =>
         x.toLowerCase() === t.alias.toLowerCase() ? alias : x,
@@ -390,16 +390,16 @@ window.createQuerySources = (ctx, ui, views) => {
     if (mode === "external" || (mode === "rename" && t?.external)) {
       const active = mode === "rename" ? t : null;
       edit(
-        "Внешний источник",
+        tr("Внешний источник"),
         {
           Источник: active?.name || "&Таблица",
           Псевдоним: active?.alias || "Таблица",
-          "Поля через запятую": active?.fields.map((f) => f.name).join(", ") || "",
+          [tr.mark("Поля через запятую")]: active?.fields.map((f) => f.name).join(", ") || "",
         },
         (v, a, s) => {
           const fields = s ? s.split(/\s*,\s*/).map((name) => ({ name })) : [];
           if (!ident.test(v.replace(/^&/, "")) || fields.some((f) => !ident.test(f.name)))
-            return "Проверьте имена источника и полей";
+            return tr("Проверьте имена источника и полей");
           const item = active || { external: true, alias: a, on: "", join: "" };
           const problem = setAlias(item, a);
           if (problem) return problem;
@@ -413,10 +413,10 @@ window.createQuerySources = (ctx, ui, views) => {
     if (mode === "params") {
       if (t)
         edit(
-          "Параметры виртуальной таблицы",
+          tr("Параметры виртуальной таблицы"),
           { Таблица: t.name, Параметры: t.params || "" },
           (name, v) => {
-            if (!name) return "Укажите таблицу";
+            if (!name) return tr("Укажите таблицу");
             t.name = name;
             t.params = v;
           },
@@ -428,20 +428,20 @@ window.createQuerySources = (ctx, ui, views) => {
     const nested = mode === "nested" || (mode === "rename" && t.name.startsWith("("));
     const name = mode === "rename" ? t.name : nested ? "(ВЫБРАТЬ\n    1 КАК Значение)" : "&Таблица";
     edit(
-      nested ? "Вложенный запрос" : "Таблица",
+      nested ? tr("Вложенный запрос") : tr("Таблица"),
       {
         [nested ? "Текст запроса" : "Источник"]: nested ? name.slice(1, -1) : name,
         Псевдоним: mode === "rename" ? t.alias : nested ? "ВложенныйЗапрос" : "Таблица",
       },
       (v, alias) => {
-        if (!v || !ident.test(alias)) return "Заполните источник и псевдоним";
+        if (!v || !ident.test(alias)) return tr("Заполните источник и псевдоним");
         if (nested) v = "(" + v + ")";
         if (mode === "rename") {
           const problem = setAlias(t, alias);
           if (problem) return problem;
           if (v === t.name) return;
         } else if (ctx.draft.tables.some((x) => normalized(x.alias) === normalized(alias)))
-          return "Псевдоним уже используется";
+          return tr("Псевдоним уже используется");
         const parsed = nested ? decode(v.slice(1, -1), ctx.catalog) : null;
         const item = {
           name: v,
@@ -463,10 +463,10 @@ window.createQuerySources = (ctx, ui, views) => {
     const f = ctx.draft.fields.includes(chosen) ? chosen : ctx.draft.fields[0];
     if (f)
       edit(
-        "Выражение поля",
+        tr("Выражение поля"),
         { Выражение: f.expr, Псевдоним: f.alias },
         (v, a) => {
-          if (!v || (a && !ident.test(a))) return "Проверьте выражение и псевдоним";
+          if (!v || (a && !ident.test(a))) return tr("Проверьте выражение и псевдоним");
           f.expr = v;
           f.alias = a;
         },
@@ -483,7 +483,7 @@ window.createQuerySources = (ctx, ui, views) => {
       const list = Array.from($("queryCatalog").querySelectorAll("button")).filter(
         (b) => b.offsetParent !== null,
       );
-      if (list.length > 30) return message("Уточните поиск до 30 таблиц");
+      if (list.length > 30) return message(tr("Уточните поиск до 30 таблиц"));
       for (const b of list) b.ondblclick();
     };
     actions(
@@ -494,8 +494,8 @@ window.createQuerySources = (ctx, ui, views) => {
       async () => {
         const draft = ctx.draft;
         if (!draft.tables.length) return;
-        const accepted = await ask("Убрать все таблицы и выбранные поля?",
-          { title: "Конструктор запроса", yes: "Убрать всё", danger: true });
+        const accepted = await ask(tr("Убрать все таблицы и выбранные поля?"),
+          { title: tr("Конструктор запроса"), yes: tr("Убрать всё"), danger: true });
         if (!accepted || ctx.draft !== draft || !ctx.dialog.open) return;
         ctx.draft.tables = [];
         ctx.draft.locks = [];
@@ -543,9 +543,9 @@ window.createQuerySources = (ctx, ui, views) => {
         .toLowerCase();
       const used = (t) =>
         text.includes(t.alias.toLowerCase() + ".") || ctx.draft.locks.includes(t.name);
-      if (!ctx.draft.fields.length) return message("Без списка полей запрос выбирает все поля");
+      if (!ctx.draft.fields.length) return message(tr("Без списка полей запрос выбирает все поля"));
       const keep = ctx.draft.tables.filter(used);
-      if (keep.length === ctx.draft.tables.length) return message("Все таблицы используются");
+      if (keep.length === ctx.draft.tables.length) return message(tr("Все таблицы используются"));
       ctx.draft.tables = keep;
       selectedTable = keep[0];
       paintTables();

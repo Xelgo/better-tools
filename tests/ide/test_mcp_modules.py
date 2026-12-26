@@ -487,6 +487,21 @@ class McpModules(McpArea):
                 self.assertEqual(page.evaluate("active.model.getValue(1)"), after)
                 self.assertFalse(page.evaluate("active.dirty"))
 
+    def test_language_change_keeps_a_replaced_draft(self):
+        with self.page() as page:
+            self.open_module(page, f"@{self.ws.state['projects'][-1]['id']}/{COMMON}")
+            page.evaluate("editor.setValue('// Черновик')")
+            page.wait_for_function("active.dirty")
+            self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
+            page.wait_for_function("active.replacedDraft && !active.dirty")
+            page.evaluate('() => { void ideLanguage.change("en"); }')
+            expect(page.locator("#questionText")).to_contain_text("Сохраните правки")
+            page.click(".question .yes")
+            expect(page.locator("html")).to_have_attribute("lang", "ru")
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            page.wait_for_function("active.dirty && editor.getValue() === '// Черновик'")
+
     def test_closing_asks_about_a_replaced_draft(self):
         path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
         with self.page() as page:

@@ -1,6 +1,7 @@
 """Breakpoints of a workspace. Windows and agents change single points by ID, field by field.
 The server applies the changes one after another, and every window replays its log of the resulting points."""
 
+from language import tr
 import json
 import re
 from pathlib import Path
@@ -14,20 +15,20 @@ CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]
 
 def check_condition(text):
     if CONTROL.search(text):
-        raise ValueError("Удалите управляющий символ из условия точки останова")
+        raise ValueError(tr("Удалите управляющий символ из условия точки останова"))
 
 
 def record(entry):
     """The line belongs to the saved text. The code finds it again after a change outside the IDE."""
     if not isinstance(entry, dict):
-        raise ValueError("Недопустимая точка останова")
+        raise ValueError(tr("Недопустимая точка останова"))
     uid, rel, line, base = (entry.get(key) for key in ("id", "path", "line", "base"))
     if (not isinstance(uid, str) or not 0 < len(uid) <= 64
             or not isinstance(rel, str) or not rel.endswith(".bsl") or Path(rel).is_absolute() or ".." in Path(rel).parts
             or type(line) is not int or line < 1 or type(entry.get("enabled")) is not bool
             or not all(isinstance(entry.get(key), str) for key in ("condition", "code"))
             or base is not None and (type(base) is not int or base < 0)):
-        raise ValueError("Недопустимая точка останова")
+        raise ValueError(tr("Недопустимая точка останова"))
     check_condition(entry["condition"])
     point = {key: entry[key] for key in ("id", "path", "line", "condition", "enabled", "code")}
     return point if base is None else dict(point, base=base)
@@ -88,7 +89,7 @@ def apply(workspace, changes, author, size=None):
     """A change has the ID and only the changed fields, "remove" or all fields of a new point.
     The size is the number of lines in the text that the line belongs to. The caller holds the writer."""
     if not isinstance(changes, list) or not all(isinstance(change, dict) for change in changes):
-        raise ValueError("Недопустимый список точек останова")
+        raise ValueError(tr("Недопустимый список точек останова"))
     log = workspace.point_log
     points = {point["id"]: point for point in read(workspace)}
     entries = []
@@ -115,7 +116,7 @@ def apply(workspace, changes, author, size=None):
                 entries.append(dict(id=other["id"], by="", point=None, size=None))
         entries.append(dict(id=uid, by=author, point=point, size=change.get("size", size)))
     if len(points) > MAX_BREAKPOINTS:
-        raise ValueError("Недопустимый список точек останова")
+        raise ValueError(tr("Недопустимый список точек останова"))
     if entries:
         rows = list(points.values())
         write_json(workspace.file.with_name("breakpoints.json"), rows)

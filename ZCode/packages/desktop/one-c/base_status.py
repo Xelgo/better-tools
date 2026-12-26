@@ -3,6 +3,7 @@
 The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C.
 """
 
+from language import current, error_text, render, tr
 import threading
 from hashlib import sha256
 from pathlib import Path
@@ -143,10 +144,27 @@ class BaseStatus:
 
     def view(self):
         with self.wake:
-            return {"revision": self.revision, "bases": [
+            result = {"revision": self.revision, "bases": [
                 dict(self.results.get(a["id"]) or {"state": "unknown", "mode": update_mode(a["base"]), "groups": []},
                      applicationId=a["id"], calculating=a["id"] in self.calculating)
                 for a in self.workspace.state["apps"]]}
+
+        if current.get() == "en":
+            for base in result["bases"]:
+                base["groups"] = [self.translated(group) for group in base["groups"]]
+        return result
+
+    @staticmethod
+    def translated(group):
+        result = group.copy()
+        for name in ("reasons", "unjudged"):
+            if name in group:
+                result[name] = [dict(object=render(row["object"]), text=render(row["text"])) for row in group[name]]
+        if "kinds" in group:
+            result["kinds"] = [dict(row, title=tr(row["title"])) for row in group["kinds"]]
+        if "details" in group:
+            result["details"] = render(group["details"])
+        return result
 
     def changes(self, key, project, version, kind, owner, offset, limit):
         """One page of the diagram. Pages of different calculations are never mixed."""
@@ -184,7 +202,7 @@ class BaseStatus:
             if not found or found.version != version or not saved or key in self.calculating:
                 return dict(outdated=True)
         if rel not in found.texts:
-            raise ValueError("Нет такого файла в списке изменений")
+            raise ValueError(tr("Нет такого файла в списке изменений"))
         before, after = found.texts[rel]
         state = self.workspace.state
         app = next((a for a in state["apps"] if a["id"] == key and project in a["updates"]), None)
@@ -195,13 +213,13 @@ class BaseStatus:
         root = Path(entry["path"])
         path = checked(root / rel)
         if not path.is_relative_to(root) or path.relative_to(root).as_posix() != rel:
-            raise ValueError("Недопустимый путь файла")
+            raise ValueError(tr("Недопустимый путь файла"))
 
         def read(file):
             with open_shared(file) as stream:
                 raw = stream.read(MAX_DIFF_BYTES + 1)
             if len(raw) > MAX_DIFF_BYTES:
-                raise ValueError("Файл больше 32 МБ. Предпросмотр недоступен.")
+                raise ValueError(tr("Файл больше 32 МБ. Предпросмотр недоступен."))
             return raw
 
         try:
@@ -215,9 +233,9 @@ class BaseStatus:
             try:
                 original = read(source_version(self.workspace, before))
             except FileNotFoundError:
-                return dict(unavailable="Текст до первой правки не сохранён для этого приложения.")
+                return dict(unavailable=tr("Текст до первой правки не сохранён для этого приложения."))
             if sha256(original).hexdigest() != before:
-                return dict(unavailable="Сохранённая версия повреждена.")
+                return dict(unavailable=tr("Сохранённая версия повреждена."))
         with self.wake:
             if self.lists.get(key, {}).get(project) is not found or key in self.calculating:
                 return dict(outdated=True)
@@ -378,7 +396,7 @@ class BaseStatus:
                 result.update(changes=changes, version=changes.version, kinds=changes.kinds)
         except Exception as error:
             # Любая ошибка чтения оставляет состояние неизвестным. Поток нужен остальным базам.
-            return dict(group, problem="failed", details=str(error))
+            return dict(group, problem="failed", details=error_text(error))
         return dict(group, state="changed" if objects else "none", files=sum(map(len, objects.values())),
                     counts=dict(count_changes(objects, saved.files, hashes), restructure=len(forecast.objects)),
                     baselineAt=saved.stamp[1] / 1e9, **result)

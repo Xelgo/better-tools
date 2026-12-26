@@ -1,7 +1,7 @@
 // Tools of managed forms for MCP. They are registered in the order of mcp.mjs.
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
-import { changedObjectProject, changedProject, objectProject } from "./mcpModules.mjs";
+import { changedObjectProject, changedProject, languageHint, objectProject } from "./mcpModules.mjs";
 import { registerFormRenameTool } from "./mcpFormRename.mjs";
 import "./web/formCommon.js";
 
@@ -145,7 +145,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     if (bindCommand.createHandler && bindCommand.handler === undefined)
       bindCommand.handler = globalThis.formHandler.generated(bindingInfo, bindCommand);
     const doc = await api("save", file, { revision, bindCommand });
-    return { formPath, revision: doc.revision, ...bindings(doc, project) };
+    return { formPath, revision: doc.revision, ...bindings(doc, project), ...languageHint(project.name, doc) };
   }
   tool(
     "form_command_tooltip",
@@ -218,7 +218,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         for (const id of prop.ids) patch[id] = String(value);
       }
       const saved = await api("save", file, { revision, changes: patch, pictureStamps: doc.pictureStamps });
-      return { revision: saved.revision, updated: selected.length };
+      return { revision: saved.revision, updated: selected.length, ...languageHint(project.name, saved) };
     },
     changedProject,
   );
@@ -264,7 +264,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         changes: {},
         structure: { formSteps: [step] },
       });
-      return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath };
+      return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath, ...languageHint(project.name, saved) };
     },
     changedObjectProject,
   );
@@ -342,7 +342,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN его формы и projectName. extensionForm.outdated показывает, изменилась ли основная форма. При extensionForm.minimal разметка не заимствована. Элементы с origin=source доступны только для чтения. Для правки вызовите borrow_metadata с mainAttribute=Form.",
+    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN формы и projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. При extensionForm.minimal разметка не заимствована, элементы с origin=source доступны только для чтения. Для правки вызовите borrow_metadata с mainAttribute=Form.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));

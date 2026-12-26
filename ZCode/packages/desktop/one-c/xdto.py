@@ -1,4 +1,5 @@
 """Read the XML in Package.bin and edit known nodes without rebuilding foreign extensions."""
+from language import tr
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -28,20 +29,20 @@ def matches(path):
 
 def read(raw):
     if b"<!DOCTYPE" in raw or b"\0" in raw:
-        raise ValueError("Пакет XDTO должен быть XML в UTF-8 без DTD")
+        raise ValueError(tr("Пакет XDTO должен быть XML в UTF-8 без DTD"))
     try:
         dom = minidom.parseString(raw)
     except ExpatError as exc:
-        raise ValueError(f"Ошибка XML пакета XDTO, строка {exc.lineno}: {exc}") from exc
+        raise ValueError(tr("Ошибка XML пакета XDTO, строка {lineno}: {exc}", {'lineno': format(exc.lineno), 'exc': format(exc)})) from exc
     root = dom.documentElement
     if root.localName != "package" or root.namespaceURI != XDTO:
-        raise ValueError("Неизвестный формат Package.bin")
+        raise ValueError(tr("Неизвестный формат Package.bin"))
     own = root.getAttribute("targetNamespace")
     nodes = {}
 
     def visit(el, namespaces, parent="", depth=0):
         if depth > 90:
-            raise ValueError("Слишком глубокая вложенность определений XDTO")
+            raise ValueError(tr("Слишком глубокая вложенность определений XDTO"))
         kind = el.localName
         if kind == "typeDef":
             kind = {"ObjectType": "objectType", "ValueType": "valueType"}.get(
@@ -98,19 +99,19 @@ def verify_tree(tree, nodes):
 
     def visit(row, parent, originals, depth):
         if depth > 90 or not isinstance(row, dict):
-            raise ValueError("Неверная структура XDTO")
+            raise ValueError(tr("Неверная структура XDTO"))
         ref, kind, values, children = (row.get(k) for k in ("id", "kind", "values", "children"))
         if (not isinstance(ref, str) or ref in seen or not isinstance(kind, str)
                 or kind not in CHILDREN.get(parent, ("package",) if not parent else ())
                 or not isinstance(children, list) or not isinstance(values, dict)
                 or values.keys() - set(FIELDS[kind].split())
                 or any(not isinstance(v, str) or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", v) for v in values.values())):
-            raise ValueError("Некорректные свойства узла XDTO")
+            raise ValueError(tr("Некорректные свойства узла XDTO"))
         if ref in nodes:
             if ref not in originals or kind != nodes[ref][1]["kind"]:
-                raise ValueError("Изменился родитель или вид узла XDTO")
+                raise ValueError(tr("Изменился родитель или вид узла XDTO"))
         elif not parent or not re.fullmatch(r"n\d+", ref):
-            raise ValueError("Неизвестный узел XDTO")
+            raise ValueError(tr("Неизвестный узел XDTO"))
         seen.add(ref)
         old = {c["id"] for c in nodes[ref][1]["children"]} if ref in nodes else set()
         for child in children:
@@ -222,7 +223,7 @@ class PackageIndex:
         self.members = [(e.tag, (e.text or "").strip()) for e in cfg.findall("Configuration/ChildObjects/*")]
         names = [name for kind, name in self.members if kind == "XDTOPackage"]
         if key and key not in names:
-            raise ValueError("Пакет XDTO не зарегистрирован")
+            raise ValueError(tr("Пакет XDTO не зарегистрирован"))
         for name in names:
             if name == key or not re.fullmatch(r"\w+", name):
                 continue
@@ -297,13 +298,13 @@ class PackageIndex:
 class Package(PackageIndex):
     def __init__(self, dump, rel):
         if dump.external or not matches(Path(rel)) or Path(rel).as_posix() != rel:
-            raise ValueError("Неверный путь пакета XDTO")
+            raise ValueError(tr("Неверный путь пакета XDTO"))
         self.dump, self.rel = dump, rel
         key = Path(rel).parts[1]
         self.descriptor = f"XDTOPackages/{key}.xml"
         self.path, self.owner = dump.path(rel), dump.path(self.descriptor)
         if self.path != dump.root / rel or self.owner != dump.root / self.descriptor:
-            raise ValueError("Недопустимая ссылка на пакет")
+            raise ValueError(tr("Недопустимая ссылка на пакет"))
         self.source = self.owner.read_bytes()
         self.raw = self.path.read_bytes()
         self.support = dump.support
@@ -311,7 +312,7 @@ class Package(PackageIndex):
         self.tree, self.nodes = read(self.raw)
         self.revision = sha256(self.source).hexdigest() + ":" + sha256(self.raw).hexdigest()
         if xml(self.source).findtext("XDTOPackage/Properties/Name") != key:
-            raise ValueError("Пакет XDTO не зарегистрирован")
+            raise ValueError(tr("Пакет XDTO не зарегистрирован"))
         super().__init__(dump, key)
 
     def document(self):
@@ -331,7 +332,7 @@ class Package(PackageIndex):
 
     def save(self, changes, commit, conflict):
         if not self.mode or self.path.stat().st_nlink != 1 or self.owner.stat().st_nlink != 1:
-            raise ValueError("Пакет недоступен для записи")
+            raise ValueError(tr("Пакет недоступен для записи"))
         problems = self.check(changes)["issues"]
         if problems:
             raise ValueError(problems[0]["message"])
@@ -345,7 +346,7 @@ class Package(PackageIndex):
         ns = tree["values"]["targetNamespace"]
         source = self.source
         if field is None or len(field):
-            raise ValueError("Не найдено простое свойство Namespace")
+            raise ValueError(tr("Не найдено простое свойство Namespace"))
         if ns != field.text:
             ref = f"0.{list(descriptor).index(obj)}.{list(obj).index(props)}.{list(props).index(field)}"
             start, end, prefix, suffix = _spans(source, {ref})[ref]

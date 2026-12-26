@@ -1,11 +1,16 @@
 """Projected list forms and the metadata needed by a partial extension import."""
 
+import os
+from pathlib import Path
+import re
+from shutil import copytree, ignore_patterns
+from unittest.mock import patch
 from xml.etree.ElementTree import tostring
 
 from test_mcp_modules import McpArea, PURPOSE
 import app
 from check_extension_borrow import describe, descriptor, files
-from check_forms import write
+from check_forms import expect, write
 from extension_forms import borrowed_form_xml, refresh
 from metadata import xml
 
@@ -290,6 +295,102 @@ class BorrowForm(McpArea):
         form = self.add(fqn=FQN)
         self.assertCountEqual([b.get("name") for b in form.findall("ChildItems/Button")], ["кнопка1", "Кнопка2"])
 
+    def test_offer_main_attribute(self):
+        write(self.src, BODY, '<Form version="2.21"><AutoCommandBar name="Панель" id="-1"/>'
+              '<ChildItems><UsualGroup name="Раздел" id="1"/></ChildItems><Attributes>'
+              '<Attribute name="Запись" id="1"><Type><Type>cfg:CatalogObject.Краски</Type></Type>'
+              '<MainAttribute>true</MainAttribute></Attribute></Attributes></Form>')
+        self.add(fqn=FQN, mainAttribute="Layout")
+        owner = "Catalogs/Краски.xml"
+        field = descriptor("Attribute", "Доступен", BOOLEAN)
+        write(self.ext, owner, self.text(self.ext, owner).replace("<Form>", field + "<Form>"))
+        before = files(self.ext)
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.locator("#formData .mainAttribute [data-expand]").click()
+            source = page.locator('#formData [data-form-path="Запись.Доступен"]')
+            group = page.locator('#outline [title^="Раздел"]').first
+            expect(source).to_be_visible()
+            for action in ("drag", "path"):
+                if action == "drag":
+                    source.drag_to(group)
+                    expect(page.locator("#wsFields")).to_contain_text('"Запись"')
+                    page.click("#wsCancel")
+                    self.assertFalse(page.evaluate("active.dirty"))
+                    self.assertEqual(files(self.ext), before)
+                    source.drag_to(group)
+                else:
+                    group.click()
+                    page.click("#addFormElement")
+                    page.click("#elementByPath")
+                    page.fill("#newDataPath", "Запись.Доступен")
+                    page.click("#wsApply")
+                expect(page.locator("#wsFields")).to_contain_text('"Запись"')
+                page.get_by_role("button", name="Заимствовать и добавить").click()
+                expect(page.locator("#wsDialog")).not_to_be_visible()
+                self.assertEqual(page.evaluate("active.doc.layout.children[0].children[0].name"), "Доступен")
+                self.assertEqual(files(self.ext), before)
+                if action == "drag":
+                    page.evaluate("historyStep(false)")
+                    self.assertFalse(page.evaluate("active.dirty"))
+                    self.assertTrue(page.evaluate("active.doc.baseFormAttributes.some(n => n.name === 'Запись')"))
+            page.evaluate("saveActive()")
+            self.assertFalse(page.evaluate("active.dirty"))
+        form = xml(self.ext / BODY)
+        self.assertEqual(form.findtext("ChildItems/UsualGroup/ChildItems/CheckBoxField/DataPath"), "Запись.Доступен")
+        for root in (form, form.find("BaseForm")):
+            self.assertEqual(root.findtext("Attributes/Attribute/MainAttribute"), "true")
+        self.assertEqual((self.ext / owner).read_bytes(), before[Path(owner)])
+
+    def test_offered_attribute_adopts_the_fields_of_the_form(self):
+        owner = "Catalogs/Краски.xml"
+        reference = "<Type><v8:Type>cfg:CatalogRef.Отделы</v8:Type></Type>"
+        write(self.src, "Configuration.xml", self.text(self.src, "Configuration.xml").replace(
+            "<Catalog>Краски</Catalog>", "<Catalog>Краски</Catalog><Catalog>Отделы</Catalog>"))
+        describe(self.src, "Catalogs/Отделы.xml", descriptor("Catalog", "Отделы"))
+        write(self.src, owner, self.text(self.src, owner).replace(
+            "<Form>", descriptor("Attribute", "Отдел", reference) + descriptor("Attribute", "Лишний", BOOLEAN) + "<Form>"))
+        write(self.src, BODY, '<Form version="2.21"><AutoCommandBar name="Панель" id="-1"/>'
+              '<ChildItems><UsualGroup name="Раздел" id="1"/><InputField name="Отдел" id="2">'
+              '<DataPath>Запись.Отдел</DataPath></InputField></ChildItems><Attributes>'
+              '<Attribute name="Запись" id="1"><Type><Type>cfg:CatalogObject.Краски</Type></Type>'
+              '<MainAttribute>true</MainAttribute></Attribute></Attributes></Form>')
+        self.add(fqn=FQN, mainAttribute="Layout")
+        write(self.ext, owner, self.text(self.ext, owner).replace(
+            "<Form>", descriptor("Attribute", "Доступен", BOOLEAN) + "<Form>"))
+        self.assertNotIn("Отдел", self.text(self.ext, owner))
+        before = files(self.ext)
+        sample = copytree(self.ext, self.folder / "Образец", ignore=ignore_patterns(".*"))
+        copy = self.attach("extension", sample, owner="main")
+        self.ws.change(dict(op="borrow", revision=self.ws.state["revision"], id=copy, path=FORM + ".xml",
+                            kind="Form", name="Палитра", formAttribute="Запись", mainAttribute="Form"))
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            page.evaluate("""() => { void formElementsDraft.paste(active,
+                {dataPath: "Запись.Доступен", parent: "Раздел", before: ""}); }""")
+            page.get_by_role("button", name="Заимствовать и добавить").click()
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            self.assertEqual(files(self.ext), before)
+            self.assertIsNone(page.evaluate("saveTab(active)"))
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertIn("Запись.Отдел", page.evaluate("Object.keys(active.doc.formPaths)"))
+        known = {uid for raw in files(self.src).values() for uid in re.findall(rb'uuid="([^"]+)"', raw)}
+
+        def content(root):
+            """New identifiers are random. The links to the main configuration must be the same."""
+            return {path: re.sub(rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                                 lambda m: m[0] if m[0] in known else b"new", raw)
+                    for path, raw in files(root).items() if path != Path(BODY)}
+
+        self.assertEqual(content(self.ext), content(sample))
+        self.assertIn("Отдел", self.text(self.ext, owner))
+        self.assertNotIn("Лишний", self.text(self.ext, owner))
+        self.assertTrue((self.ext / "Catalogs/Отделы.xml").is_file())
+        form = xml(self.ext / BODY)
+        self.assertEqual(form.findtext("ChildItems/UsualGroup/ChildItems/CheckBoxField/DataPath"), "Запись.Доступен")
+        self.assertEqual(form.findtext("BaseForm/ChildItems/InputField/DataPath"), "Запись.Отдел")
+
     def test_borrowed_layout_actions(self):
         self.add(fqn=FQN, mainAttribute="Layout")
         with self.page() as page:
@@ -309,6 +410,38 @@ class BorrowForm(McpArea):
                 page.click("#bindCommand")
                 page.wait_for_selector("#bindName")
                 page.click("#wsCancel")
+
+    def test_unbind_selected_event(self):
+        self.add(modulePath=MODULE)
+        for call, handler in (("before", "ДоОткрытия"), ("after", "ПослеОткрытия")):
+            state = self.ask("get_form_layout_snapshot", formPath=FQN)
+            result = self.ask("bind_form_event", formPath=FQN, event="OnOpen", handler=handler,
+                              createHandler=True, callType=call, revision=state["revision"],
+                              moduleRevision=state["moduleRevision"])
+            self.assertNotIn("error", result)
+        module = (self.ext / MODULE).read_bytes()
+        before = (self.ext / BODY).read_bytes()
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            page.click("#formEvents")
+            page.check('input[name="callType"][value="after"]')
+            expect(page.locator("#bindMethod")).to_have_value("ПослеОткрытия")
+            expect(page.locator("#bindEvent option:checked")).to_contain_text("ПослеОткрытия")
+            page.fill("#bindMethod", "")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Снять привязку")
+            self.assertEqual((self.ext / BODY).read_bytes(), before)
+            page.get_by_role("button", name="Снять привязку").click()
+            expect(page.locator("#wsFields")).to_contain_text("ПослеОткрытия")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            page.click("#formEvents")
+            page.check('input[name="callType"][value="after"]')
+            expect(page.get_by_role("button", name="Снять привязку")).not_to_be_visible()
+        events = xml(self.ext / BODY).findall("Events/Event")
+        self.assertEqual([e.text for e in events], ["ДоОткрытия"])
+        self.assertEqual((self.ext / MODULE).read_bytes(), module)
 
     def test_minimal_global_commands(self):
         group = ('<ButtonGroup name="Группа" id="4"><CommandSource>FormCommandPanelGlobalCommands</CommandSource>'
@@ -369,6 +502,26 @@ class BorrowForm(McpArea):
             self.assertIn("Таблица", page.inner_text("#outline"))
             self.assertEqual(xml(self.ext / BODY).findtext("BaseForm/ChildItems/Table/DataPath"), "Список")
             self.assertEqual((self.ext / MODULE).read_bytes(), module)
+
+    def test_minimal_form_in_english(self):
+        from test_language import shot
+
+        with patch.dict(os.environ, BETTER_TOOLS_LANGUAGE="1", ONEC_SYSTEM_LANGUAGE="en"):
+            self.add(modulePath=MODULE)
+            reply = self.ask("borrow_metadata", modulePath=MODULE)
+            self.assertIn("Чтобы исправить ранее заимствованную форму", reply["hint"])
+            with self.page() as page:
+                page.evaluate("async path => { await show(await resolveFileNode(path), 'form'); }",
+                              f"@{self.target}/{FORM}.xml")
+                page.wait_for_function("active?.mode === 'form' && active.ready")
+                self.assertIn("Only the module was adopted", page.inner_text("#extensionFormStatus"))
+                button = page.get_by_role("button", name="Add layout")
+                self.assertEqual(button.get_attribute("title"), "Add the form items and the fields they use to the extension")
+                shot(page, "add-layout")
+                button.click()
+                page.wait_for_function("active?.doc?.extensionForm && !active.doc.extensionForm.minimal")
+                self.assertIn("Base form up to date", page.inner_text("#extensionFormStatus"))
+                self.assertIn("Таблица", page.inner_text("#outline"))
 
     def test_minimal_interception_with_english_annotations(self):
         write(self.src, MODULE, "&AtClient\nProcedure ReadData()\nEndProcedure\n")

@@ -7,7 +7,7 @@ window.bslContext = (() => {
     try {
       if (!body.path && configuration) body.path=configuration.path;
       const current = body.path && serverFor(body.path);
-      const response = await fetch("/api/bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
+      const response = await apiFetch("bsl", {method:"POST",headers:{"Content-Type":"application/json","X-1C-Editor":"1"},body:JSON.stringify(body),keepalive});
       if (!response.ok) return {};
       const result = await response.json();
       if (result.state === "failed" && current?.state === "ready" && current === serverFor(body.path)) {
@@ -33,22 +33,22 @@ window.bslContext = (() => {
     badge.disabled = !unavailable(info);
     if (info.state === "ready") {
       badge.textContent = engineName + " " + (info.version || "");
-      badge.title = "Ctrl+Пробел — подсказки";
+      badge.title = tr("Ctrl+Пробел — подсказки");
     } else if (info.state === "starting") {
-      badge.textContent = engineName + " · запуск…";
+      badge.textContent = tr("{engineName} · запуск…", { engineName: (engineName) + "" });
       badge.title = "";
     } else {
       badge.textContent = engineName + " · " + actionLabel(active.path);
-      badge.title = info.reason || "Сервер BSL недоступен";
+      badge.title = info.reason || tr("Сервер BSL недоступен");
     }
   }
   let installing = false;
   const unavailable = info => info?.state === "missing" || info?.state === "failed";
   function actionLabel(path) {
     const info = serverFor(path);
-    if (installing) return "Установка…";
-    if (info?.state === "missing" && info.asset) return "Не установлен · Установить…";
-    return info?.state === "missing" ? "Недоступен · Подробнее…" : "Ошибка · Подробнее…";
+    if (installing) return tr("Установка…");
+    if (info?.state === "missing" && info.asset) return tr("Не установлен · Установить…");
+    return info?.state === "missing" ? tr("Недоступен · Подробнее…") : tr("Ошибка · Подробнее…");
   }
   const dialog = document.getElementById("bslDialog");
   const file = document.getElementById("bslFile");
@@ -58,8 +58,11 @@ window.bslContext = (() => {
     if (installing) return projects.showProcesses();
     if (!unavailable(info)) return;
     $("bslTitle").textContent = engineName + " " + (info.release || "");
-    $("bslReason").textContent = info.reason || "Не удалось связаться с сервером BSL.";
-    $("bslAsset").textContent = info.asset || "";
+    $("bslReason").textContent = info.reason || tr("Не удалось связаться с сервером BSL.");
+    const [before, after] = tr("Для ручной установки скачайте файл {file} со страницы выпуска.").split("{file}");
+    const fileName = $("bslAsset");
+    fileName.textContent = info.asset || "";
+    fileName.parentElement.replaceChildren(before, fileName, after);
     const link = $("bslRelease");
     link.href = link.textContent = "https://github.com/itrous/bsl-analyzer/releases/tag/v" + info.release;
     $("bslManual").hidden = $("bslOffline").hidden = $("bslDownload").hidden = !info.asset;
@@ -81,14 +84,14 @@ window.bslContext = (() => {
     showServer();
     projects.showProcesses();
     try {
-      const request = archive ? fetch("/api/bsl", {
+      const request = archive ? apiFetch("bsl", {
         method: "POST", headers: {"Content-Type":"application/octet-stream", "X-1C-Editor":"1"},
         body: archive,
       }).then(response => response.json()) : rpc({action, path:root});
       projects.processStarted();
       const result = await request;
       if (!result.retry) {
-        status(result.error || "Нет ответа от службы рабочей области.", true);
+        status(result.error || tr("Нет ответа от службы рабочей области."), true);
         return;
       }
       // 旧的 Promise 已经以 missing 结束。仅重建失败的项目，重新检查 Monaco 中的草稿。
@@ -132,8 +135,8 @@ window.bslContext = (() => {
     const problems = $("toggleProblems");
     if (!window.bslDiagnostics && problems) {
       problems.disabled = true;
-      problems.textContent = "Диагностика недоступна";
-      problems.title = "Не удалось загрузить диагностику BSL. Перечитайте выгрузку.";
+      problems.textContent = tr("Диагностика недоступна");
+      problems.title = tr("Не удалось загрузить диагностику BSL. Перечитайте выгрузку.");
     }
     const root = rootOf(path);
     if (!root) return Promise.resolve("failed");
@@ -286,6 +289,37 @@ window.bslContext = (() => {
       if (field) return field;
     }
   }
+  async function rowColumn(tab, line, before, variable, name) {
+    const {model, formTab} = tab;
+    // Only a direct iteration over a known tabular section establishes the row type.
+    for (; line >= variable.line; line--) {
+      const code = bslCodeLine(before ?? model.getLineContent(line));
+      before = null;
+      if (/^\s*(?:КонецЦикла|EndDo)(?=[;\s]|$)/iu.test(code)) return;
+      if ([...code.matchAll(bslAssignment)].some(m => key(m[1]) === key(variable.name))) return;
+      const loop = [...code.matchAll(bslLoop)].find(m => key(m[1]) === key(variable.name));
+      if (!loop) continue;
+      const tail = code.slice(loop.index + loop[0].length);
+      const match = /^\s*(?:Из|In)\s+(?:([\p{L}_][\p{L}\d_]*)\s*\.\s*)?([\p{L}_][\p{L}\d_]*)\s+(?:Цикл|Do)\s*$/iu.exec(tail);
+      if (!match || variableAt(model, line, key(match[1] || match[2]))) return;
+      const receiver = key(match[1]);
+      let owner = tab.n.parent;
+      if (formTab) {
+        await ensureLoaded(formTab);
+        const attribute = formTab.doc.nodes.find(n => n.parent === "0" && n.kind === "Attribute" && key(n.name) === receiver);
+        owner = attribute && formAttributeSource(formTab, attribute);
+      } else if (!tab.path.endsWith("/ObjectModule.bsl") || !["","этотобъект","thisobject"].includes(receiver)) return;
+      if (!owner) return;
+      for (const source of [owner, originalObject(owner)]) {
+        if (!source) continue;
+        await expandMetadata(source);
+        const section = children(source).find(n => n.kind === "TabularSection" && key(n.label) === key(match[2]));
+        const column = children(section).find(n => key(n.label) === name);
+        if (column) return column;
+      }
+      return;
+    }
+  }
   async function definition(model,pos,token) {
     const word=model.getWordAtPosition(pos);
     if (!word) return [];
@@ -319,8 +353,10 @@ window.bslContext = (() => {
       (tab && (projects.forPath(tab.path)!==project || server!==serverFor(tab.path))) ||
       model.isDisposed() || model.getVersionId()!==version;
     try {
-      if (tab && !shadow && (!member || chain.length) && (!call || literal)) {
-        const node = await metadataAt(tab, [...chain, key(word.word)], literal);
+      if (tab && (!member || chain.length) && (!call || literal)) {
+        const node = shadow
+          ? member && chain.length === 1 && await rowColumn(tab, pos.lineNumber, before, shadow, key(word.word))
+          : await metadataAt(tab, [...chain, key(word.word)], literal);
         if (stale()) return [];
         if (node) {
           clearPreview();
@@ -334,11 +370,12 @@ window.bslContext = (() => {
       if (!member && shadow && group("CommonModule",tab?.n).some(n => key(n.label) === key(word.word)))
         return [{uri:model.uri, range:new monaco.Range(shadow.line,shadow.column,shadow.line,shadow.column+shadow.name.length)}];
       if (!owner) {
-        if (token.usages) return [];
+        if (token.usages || (member && chain.length !== 1)) return [];
         const variable = member ? chain[0] : key(word.word);
         const expression = variable && chain.length <= 1 &&
           lastAssignment(model, pos.lineNumber, before, variable);
         const type = expression && /^(?:Новый|New)\s+([\p{L}_][\p{L}\d_]*)/iu.exec(expression)?.[1];
+        if (member && shadow && !type) return [];
         const name = !member && type ? type : word.word;
         const constructor = !member && (type || /(?:^|[^\p{L}\d_])(?:Новый|New)\s+$/iu.test(before));
         const kind = member ? "" : constructor ? "type" : "global";
@@ -371,7 +408,8 @@ window.bslContext = (() => {
   async function goToDefinition() {
     const model = editor.getModel();
     const [place] = await definition(model, editor.getPosition(), {});
-    if (!place || editor.getModel() !== model) return;
+    if (editor.getModel() !== model) return;
+    if (!place) return status(tr("Определение не найдено"), true);
     if (place.uri === model.uri) jumpLine(place.range.startLineNumber, place.range.startColumn);
     else await openDefinition(editor, place.uri, place.range);
   }
@@ -410,7 +448,7 @@ window.bslContext = (() => {
     // 悬停后文件可能已改变，按实际打开的版本重新定位。
     const location=exportLocation(tab.model,name);
     if (location) jumpLine(location.range.startLineNumber,location.range.startColumn);
-    else status("Не найдено определение «"+name+"»",true);
+    else status(tr("Не найдено определение «{name}»", { name: (name) + "" }),true);
     return true;
   }
   const selectionTypes = {
@@ -530,15 +568,27 @@ window.bslContext = (() => {
         for (const n of doc.nodes) {
           if ((elements && n.group==="Элементы") || (commands && n.kind==="Command") ||
               (!attribute && n.kind==="Attribute" && n.parent==="0"))
-            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || n.group);
+            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || tr(n.group));
         }
         if (!attribute) for (const label of ["Элементы","Команды","Параметры","Модифицированность"])
-          add(label,k.Property,"Форма");
+          add(label,k.Property,tr("Форма"));
         return;
       }
     }
     if (!owner || (!form && !isObject)) return;
-    const own = !!form || ["этотобъект","thisobject","ссылка"].includes(first);
+    const self = ["этотобъект","thisobject"].includes(first);
+    if (owner.kind === "Document" && isObject) {
+      const records = ["Движения", "RegisterRecords"];
+      if (!first || (self && chain.length === 1)) {
+        for (const label of records) add(label, k.Property, owner.label);
+      } else if (chain.length === (self ? 2 : 1) && records.some(label => key(label) === chain.at(-1)) &&
+                 !variableAt(model, line, first)) {
+        for await (const module of modulesOf(owner, "ObjectModule"))
+          for (const name of module.registerRecords || []) add(name, k.Field, owner.label);
+        return;
+      }
+    }
+    const own = !!form || self || first === "ссылка";
     if (first && !own) return;
     let data=owner;
     for (const name of chain.slice(isForm?2:1)) {
@@ -580,7 +630,7 @@ window.bslContext = (() => {
         const filterText = word && id.startsWith(key(word)) ? word + name.slice(word.length) : name;
         suggestions.set(id, {
           label: name, insertText: name, filterText, kind: monaco.languages.CompletionItemKind.Variable,
-          detail: (typed && old.detail) || (kind === "Параметр" ? kind : "Переменная") + " · " + variable.line,
+          detail: (typed && old.detail) || (kind === "Параметр" ? tr("Параметр") : tr("Переменная")) + " · " + variable.line,
           documentation: typed ? old.documentation : undefined, sortText: priority + id, range,
         });
       }
@@ -656,16 +706,16 @@ window.bslContext = (() => {
       if (args!=null) {
         entry.insertText=label+(args?"($0)":"()");
         entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
-        if(args) entry.command={id:"editor.action.triggerParameterHints",title:"Параметры"};
+        if(args) entry.command={id:"editor.action.triggerParameterHints",title:tr("Параметры", {}, "parameters")};
       }
       suggestions.set(key(label),entry);
     }
     const response=scope ? null : request("completion",model,position,token);
     const runtime = scope && dot && expressionMembers(scope, before);
     if(!dot) {
-      for(const n of group("CommonModule",t?.n)) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,"Общий модуль");
+      for(const n of group("CommonModule",t?.n)) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,tr("Общий модуль"));
       if (scope && t) for (const method of bslOutline(source).methods) {
-        if (method.kind !== "Область") add(method.name, kinds.Method, method.kind + " · " + method.line, true);
+        if (method.kind !== "Область") add(method.name, kinds.Method, tr(method.kind) + " · " + method.line, true);
       }
     }
     try {if (t) await members(t,before,add,source,line);} catch { /* Incomplete export: keep server results. */ }
@@ -689,7 +739,7 @@ window.bslContext = (() => {
       // Monaco always accepts a snippet on Enter, even when it is just the word already typed.
       if (item.insertTextFormat===2 && !/^\p{L}+$/u.test(entry.insertText))
         entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
-      if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:"Параметры"};
+      if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:tr("Параметры", {}, "parameters")};
       suggestions.set(name,entry);
     }
     if (!dot && t) prioritizeVariables(source, line, scope ? 1 : startColumn, word, suggestions, range);

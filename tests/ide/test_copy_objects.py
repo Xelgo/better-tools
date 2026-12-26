@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 import clipboard_data
 import creation
+import language
 from designer_xml import namespaces
 from metadata import Dump, object_path, xml
 import object_check
@@ -192,6 +193,11 @@ class Objects(unittest.TestCase):
                 self.assertEqual(plan["blocked"], [])
                 address = "Заявки11" + suffix
                 self.assertIn(address, plan["publication"])
+                with language.using("en"):
+                    english = execute(ws, dict(body, op="preview"))
+                label = "Publication file" if suffix else "Root URL"
+                self.assertEqual(english["publication"], f'{label} "{address}"')
+                self.assertEqual(english["digest"], plan["digest"])
                 execute(ws, dict(body, op="paste", digest=plan["digest"]))
                 for name, value in (("Заявки", "api" + suffix), ("Заявки1", address)):
                     self.assertEqual(xml(root / object_path(kind, name)).findtext(".//" + prop), value)
@@ -795,6 +801,22 @@ class Objects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "поддержки"):
             execute(ws, dict(op="preview", path=CAT, paste=self.copy(ws, [dict(kind="Form", name="Карточка")], CAT)))
 
+    def test_interrupted_paste_title(self):
+        data = self.copy(self.area(sample(self.src)))
+        target = self.area(configuration(self.dst))
+        original_put = project_writes.put
+
+        def interrupt(path, old, new, **opts):
+            if path.name == CONFIG:
+                raise KeyboardInterrupt
+            original_put(path, old, new, **opts)
+
+        with patch.object(project_writes, "put", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.paste(target, data)
+        with language.using("en"):
+            self.assertEqual(project_writes.unfinished(target)[0]["title"], "Paste objects")
+        self.assertEqual(project_writes.unfinished(target)[0]["title"], "Вставка объектов")
+
     def test_profile(self):
         with ThreadPoolExecutor(8) as pool:
             values = list(pool.map(lambda _: clipboard_data.pack("objects", {}), range(24)))
@@ -807,6 +829,20 @@ class Objects(unittest.TestCase):
             clipboard_data.unpack("objects", values[0])
         with patch.object(clipboard_data, "LIMIT", 2), self.assertRaises(ValueError):
             clipboard_data.unpack("objects", values[0])
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows refuses a file that another process has open")
+    def test_busy_profile_key(self):
+        rename, refused = os.rename, []
+
+        def busy(*args):
+            if not refused:
+                refused.append(args)
+                raise PermissionError
+            rename(*args)
+
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "busy")), patch.object(clipboard_data.os, "rename", busy):
+            self.assertEqual(clipboard_data.unpack("objects", clipboard_data.pack("objects", {})), {})
+        self.assertEqual(len(refused), 1)
 
     def test_two_servers(self):
         controls = '<PictureDecoration name="Знак" id="1"><Picture><xr:Abs>Picture.png</xr:Abs></Picture></PictureDecoration>'
@@ -893,8 +929,7 @@ class Objects(unittest.TestCase):
         def select(name):
             page.fill("#filter", name)
             tree.get_by_text(name, exact=True).first.click()
-            # The button shows the object of the active tab, and a new tab opens after an answer of the server.
-            page.wait_for_function("name => pathOf(active?.n).some(n => n.label === name)", arg=name)
+            page.wait_for_function("path => active?.ready && active.path === path", arg=MOD if name == "Обмен" else CAT)
             page.click("#locate")
             tree.focus()
 
@@ -935,6 +970,8 @@ class Objects(unittest.TestCase):
         expect(page.locator("#wsFields")).to_contain_text("ОбменДанными1")
         page.click("#wsCancel")
         select("Товары")
+        # Only the visible rows are drawn, and an open branch of the catalog moves the next one below them.
+        tree.evaluate("node => { node.scrollTop = node.scrollHeight; }")
         tree.get_by_text("Заказы", exact=True).first.click(modifiers=["ControlOrMeta"])
         tree.focus()
         page.keyboard.press("ControlOrMeta+c")

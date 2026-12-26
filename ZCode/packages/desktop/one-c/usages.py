@@ -1,4 +1,5 @@
 """Where a method is called and where a metadata object is used, by saved files of a configuration and its extensions."""
+from language import current as ui_language, localized, tr
 from bisect import bisect_right
 from codecs import BOM_UTF8
 from collections import Counter, OrderedDict
@@ -27,7 +28,7 @@ REASONS = {LITERAL: "имя в строке", MEMBER: "неизвестен ти
            QUERY_FIELD: "совпало имя поля в запросе",
            "форма по имени": "короткое имя формы", "по имени": "совпало имя поля", "строка кода": "имя в строке",
            "Выполнить": "код в Выполнить", "Вычислить": "код в Вычислить"}
-EXCLUDED = ("Поиск не учитывает несохранённые правки, защищённые модули без текста, "
+EXCLUDED = tr.mark("Поиск не учитывает несохранённые правки, защищённые модули без текста, "
             "обычные формы (Form.bin) и имена, собранные из частей.")
 _LOCK = threading.Lock()
 _SEARCHES = OrderedDict()
@@ -328,9 +329,9 @@ class Method:
     def __init__(self, dump, rel, name, commons, code=None):
         path = dump.path(rel)
         if path.suffix.lower() != ".bsl" or not path.is_file():
-            raise ValueError("Модуль не найден. Возьмите modulePath из list_modules.")
+            raise ValueError(tr("Модуль не найден. Возьмите modulePath из list_modules."))
         if not isinstance(name, str) or not NAME.fullmatch(name):
-            raise ValueError("Укажите имя метода в method.")
+            raise ValueError(tr("Укажите имя метода в method."))
         rel = path.relative_to(dump.root).as_posix()
         self.rel, self.name, self.key, self.commons = rel, name, name.casefold(), commons
         self.words = [name]
@@ -491,12 +492,12 @@ class Object:
 
     def __init__(self, dump, fqn, objects, dumps, commons):
         if dump.external:
-            raise ValueError("Во внешних обработках и отчётах можно искать использования методов.")
+            raise ValueError(tr("Во внешних обработках и отчётах можно искать использования методов."))
         kind, dot, name = fqn.partition(".") if isinstance(fqn, str) else ("", "", "")
         kind = KIND_BY_NAME.get(kind.casefold().replace("ё", "е"))
         name = objects.get((kind, name.casefold()))
         if not name:
-            raise ValueError("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects.")
+            raise ValueError(tr("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects."))
         self.kind, self.name, self.key = kind, name, name.casefold()
         self.dumps = dumps
         self.rel = object_path(kind, name)
@@ -703,12 +704,12 @@ class Member:
         else:
             name = body["member"]
             if not any((e.text or "").strip() == name for e in xml(raw)[0].findall("ChildObjects/Form")):
-                raise ValueError("Форма не найдена. Обновите дерево.")
+                raise ValueError(tr("Форма не найдена. Обновите дерево."))
             self.fqn = owner.fqn + ".Form." + name
             self.rel = owner.rel[:-4] + "/" + object_path("Form", name)
             uid = xml(dump.path(self.rel))[0].get("uuid")
         if name != body.get("member"):
-            raise ValueError("Состав объекта изменился. Обновите дерево.")
+            raise ValueError(tr("Состав объекта изменился. Обновите дерево."))
         self.words = [name, uid] if uid else [name]
         self.qualified = re.compile(r"(?<![\w.])(?:" + "|".join(SINGULAR[owner.kind]) + r")\." +
                                     re.escape(owner.name) + r"\.(?:(Форма|Form)\.)?\Z", re.I)
@@ -897,7 +898,7 @@ class Search:
                             if rel != "ConfigDumpInfo.xml":
                                 names.append(rel)
                             if self.over():
-                                raise ValueError("Поиск остановлен.")
+                                raise ValueError(tr("Поиск остановлен."))
                 except (OSError, ValueError):
                     if not order or self.over():
                         raise
@@ -911,10 +912,10 @@ class Search:
                 if self.scanned > 10 * CHUNK and self.reading > SLOW * self.scanned:
                     break
             with ThreadPoolExecutor(max_workers=4) as pool:
-                for rows in pool.map(lambda job: self.scan(*job), jobs):
+                for rows in pool.map(localized(lambda job: self.scan(*job)), jobs):
                     self.rows += rows
             if self.over():
-                raise ValueError("Поиск остановлен.")
+                raise ValueError(tr("Поиск остановлен."))
             self.rows.sort(key=lambda row: row[0])
             self.rows = [row for _, row in self.rows]
             self.unread.sort()
@@ -940,7 +941,7 @@ class Search:
                     continue
                 text = raw.decode("utf-16" if utf16 else "utf-8-sig")
                 if "\0" in text:
-                    raise ValueError("Неизвестная кодировка.")
+                    raise ValueError(tr("Неизвестная кодировка."))
                 if missed:
                     continue
             except (OSError, ValueError):
@@ -959,7 +960,7 @@ class Search:
                 if kind in REASONS:
                     note, kind = REASONS[kind], POSSIBLE
                 if kind == POSSIBLE and not note:
-                    note = "неизвестен тип значения" if method else "совпало имя в XML"
+                    note = tr.mark("неизвестен тип значения") if method else tr.mark("совпало имя в XML")
                 if key in seen:
                     seen[key]["mentions"] = seen[key].get("mentions", 1) + 1
                     continue
@@ -975,8 +976,9 @@ class Search:
                     row["project"] = project
                 if method:
                     row["method" if found == self.code else "element"] = method
-                if note:
-                    row["note"] = note
+                # Grouping, paging and MCP use the original kind. The page shows the note first.
+                if note or ui_language.get() == "en":
+                    row["note"] = tr(note or kind)
                 seen[key] = row
                 result.append(((kind == POSSIBLE, kind == OWN, kind, order, rel, line), row))
         return result
@@ -1004,9 +1006,9 @@ class Search:
                 if kind == "расширение":
                     # The annotation stands before the declaration it belongs to.
                     i = next((n for n, head in enumerate(code.heads) if head[2] > match.start()), None)
-                method = code.heads[i][1] if i is not None else BODY
+                method = code.heads[i][1] if i is not None else tr(BODY)
                 if code.deleted(match.start()):
-                    yield match, POSSIBLE, method, "в блоке #Удаление, не выполняется"
+                    yield match, POSSIBLE, method, tr.mark("в блоке #Удаление, не выполняется")
                 else:
                     yield match, kind, method, ""
 
@@ -1086,10 +1088,10 @@ def start(workspace, body, key):
         while len(_SEARCHES) >= KEEP:
             old = next((k for k, s in _SEARCHES.items() if s.done.is_set() or s.over()), None)
             if old is None:
-                raise ValueError("Слишком много поисков одновременно. Дождитесь завершения одного из них и повторите.")
+                raise ValueError(tr("Слишком много поисков одновременно. Дождитесь завершения одного из них и повторите."))
             del _SEARCHES[old]
         _SEARCHES[key] = search
-    threading.Thread(target=search.run, daemon=True).start()
+    threading.Thread(target=localized(search.run), daemon=True).start()
     return search
 
 
@@ -1097,7 +1099,7 @@ def request(workspace, body):
     key, offset, limit, wait = (body.get(k, d) for k, d in (("searchId", None), ("offset", 0), ("limit", 100), ("wait", WAIT)))
     if (not isinstance(key, str) or not re.fullmatch(r"[\w-]{8,64}", key) or type(offset) is not int or offset < 0
             or type(limit) is not int or not 1 <= limit <= 1000 or type(wait) is not int or not 0 <= wait <= WAIT):
-        raise ValueError("Неверный запрос поиска.")
+        raise ValueError(tr("Неверный запрос поиска."))
     with _LOCK:
         search = _SEARCHES.get(key)
         if search:
@@ -1108,16 +1110,16 @@ def request(workspace, body):
         return {}
     if not search:
         if body.get("fqn") is None and body.get("modulePath") is None:
-            raise ValueError("Поиск не найден или устарел. Укажите fqn объекта или modulePath и method, без searchId.")
+            raise ValueError(tr("Поиск не найден или устарел. Укажите fqn объекта или modulePath и method, без searchId."))
         if offset:
             raise ValueError("Поиск не найден или устарел. Начните его заново без searchId и offset.")
         search = start(workspace, body, key)
     elif any(requested(body)) and requested(body) != search.requested:
         raise ValueError("Этот searchId относится к поиску другого объекта или метода. Начните новый поиск без searchId.")
     elif body.get("projectId") and body["projectId"] != search.project_id:
-        raise ValueError("Поиск относится к другому проекту.")
+        raise ValueError(tr("Поиск относится к другому проекту."))
     if search.dumps[0][0] is not workspace.resolve(search.entry)[0]:
-        raise ValueError("Поиск относится к другому проекту.")
+        raise ValueError(tr("Поиск относится к другому проекту."))
     kind = body.get("kind")
     if kind is None and (offset or not search.shown):
         kind = search.kind  # The next page and a repeated request keep the group.
@@ -1140,7 +1142,7 @@ def request(workspace, body):
         raise ValueError(f'Группы "{kind}" в результате нет. Есть: {", ".join(kinds) or "ничего не найдено"}.')
     rows = [row for row in search.rows if kind is None or row["kind"] == kind]
     more, search.shown = offset + limit < len(rows), True
-    result.update(state="done", files=search.files, kinds=kinds, total=len(rows), excluded=EXCLUDED,
+    result.update(state="done", files=search.files, kinds=kinds, total=len(rows), excluded=tr(EXCLUDED),
                   groups=Counter(row["group"] for row in rows),
                   results=rows[offset:offset + limit], hasMore=more, nextOffset=offset + limit if more else None)
     if search.unread:

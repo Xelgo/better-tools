@@ -5,6 +5,7 @@ from functools import cache
 import creation
 from data_types import attribute_source
 from extension_forms import PLATFORM_STYLES
+from language import tr, using
 from member_clipboard import free_name
 from metadata import indexed, xml
 from xml.sax.saxutils import escape
@@ -26,8 +27,8 @@ _LISTS = {"Content", "BasedOn", "RegisterRecords", "Owners", "FunctionalOptions"
           "Use", "ChoiceList", "ChoiceParameters", "UserVisible", "UserEnabled", "InputByString", "DefaultRoles"}
 _REQUIRED = {("DocumentJournal", "RegisteredDocuments"), ("FunctionalOptionsParameter", "Use"),
              ("ChartOfCalculationTypes", "BaseCalculationTypes"), ("Sequence", "Documents")}
-_PUBLICATION = {"HTTPService": ("RootURL", "", "Корневой URL"),
-                "WebService": ("DescriptorFileName", ".1cws", "Файл публикации")}
+_PUBLICATION = {"HTTPService": ("RootURL", "", tr.mark("Корневой URL")),
+                "WebService": ("DescriptorFileName", ".1cws", tr.mark("Файл публикации"))}
 _OPTIONAL = {"ChoiceForm", "ChoiceParameterLinks", "LinkByType", "TypeLink", "FillValue", "UnfilledParentValue",
              "Numerator", "CommandName", "AuxiliaryForm", "DefaultForm", "CharacteristicExtValues"}
 _REF = re.compile(r"(?:(\w+):)?(\w+)\.(\w+)((?:\.\w+)*)")
@@ -140,7 +141,8 @@ class Links:
                         or obj.findtext("Properties/WriteMode") == "RecorderSubordinate"):
                     name = obj.findtext("Properties/Name")
                     if (obj.tag + "." + name).casefold() not in recorded:
-                        self.blocked.add(f'Скопируйте регистр "{sources[rel]}" вместе с документом, который делает по нему движения.')
+                        self.blocked.add(tr('Скопируйте регистр "{name}" вместе с документом, который делает по нему движения.',
+                                            {"name": sources[rel]}))
 
     def services(self, kind, services, sources, duplicate):
         # The main configuration and its extensions publish services together.
@@ -167,11 +169,15 @@ class Links:
                 if duplicate:
                     # 原服务仍占用手填的地址，副本的默认地址也可能已被其他服务使用。
                     name = free_name(name, (), {v.removesuffix(suffix) for v in used if v.endswith(suffix)})
-                    self.publication = f'{label} "{name}{suffix}"'
+                    # Keep the original text in the preview digest until the response is ready.
+                    with using("ru"):
+                        self.publication = tr.shared('{label} "{address}"',
+                                                     {"label": tr.shared(label), "address": name + suffix})
                 value = name + suffix
                 self.service_edits[rel] = {self.check.trees[rel].address(field): value.encode()}
             if value.casefold() in used:
-                self.blocked.add(f'{KINDS[kind]} "{sources[rel]}". {label} "{value}" уже используется.')
+                self.blocked.add(tr('{kind} "{name}". {label} "{value}" уже используется.',
+                                    {"kind": tr(KINDS[kind]), "name": sources[rel], "label": tr(label), "value": value}))
             used.add(value.casefold())
 
     def check_owner(self, rel, form):
@@ -188,8 +194,9 @@ class Links:
                 parts = FormCheck.split(node.text.strip())
                 if len(parts) > 1 and parts[0].casefold() in attrs and parts[1].casefold() in ("owner", "владелец"):
                     catalog = attrs[parts[0].casefold()]
-                    self.blocked.add(f'Форма "{rel.split("/")[-3]}" использует путь "{node.text}". '
-                                     f'Скопируйте хотя бы одного владельца справочника "{catalog}".')
+                    self.blocked.add(tr('Форма "{form}" использует путь "{path}". '
+                                        'Скопируйте хотя бы одного владельца справочника "{catalog}".',
+                                        {"form": rel.split("/")[-3], "path": node.text, "catalog": catalog}))
 
     def journal(self, rel, obj):
         """Prune the staged tree first so other objects cannot retain links to a removed column."""
@@ -198,12 +205,12 @@ class Links:
         name = obj.findtext("Properties/Name")
         docs = {link_text(n).casefold() for n in obj.findall("Properties/RegisteredDocuments/Item")}
         if not any(docs):
-            self.blocked.add(f'Укажите документы журнала "{name}".')
+            self.blocked.add(tr('Укажите документы журнала "{name}".', {"name": name}))
         for column in obj.findall("ChildObjects/Column"):
             label = name + "." + column.findtext("Properties/Name")
             items = column.findall("Properties/References/Item")
             if not items:
-                self.blocked.add(f'Укажите ссылки графы "{label}".')
+                self.blocked.add(tr('Укажите ссылки графы "{label}".', {"label": label}))
                 continue
             for item in items:
                 value = link_text(item)

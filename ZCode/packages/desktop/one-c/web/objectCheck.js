@@ -2,7 +2,7 @@
 window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   const results = new Map();
   const progress = $("objectProgress"), stop = $("stopObjectCheck");
-  const title = "Проверить объект";
+  const title = tr("Проверить объект");
   let job;
 
   function available(n) {
@@ -12,6 +12,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   function ownerPath(path) {
     const project = projects.forPath(path);
     if (!project) return;
+    if (path === project.cfg?.path) return path;
     const {prefix} = project.project;
     const [folder, file] = path.slice(prefix.length).split("/");
     return file && prefix + folder + "/" + file.replace(/\.xml$/, "") + ".xml";
@@ -22,7 +23,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   }
   function item(row, owner) {
     const severity = {error: 1, warning: 2, stale: 3}[row.severity];
-    const kind = ["", "Ошибка", "Предупреждение", "Изменено"][severity];
+    const kind = ["", tr("Ошибка"), tr("Предупреждение"), tr("Изменено")][severity];
     const prefix = owner && owner.kind + "." + owner.label;
     const place = row.element?.startsWith(prefix) ? row.element.slice(prefix.length).replace(/^[.:] ?/, "") : row.element;
     const message = [kind, place, row.message].filter(Boolean).join(" · ");
@@ -32,11 +33,11 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   function replace(n, project, rows) {
     const object = ownerPath(n.path);
     const previous = results.get(object);
-    const owner = n.top ? n : pathOf(n).find(p => p.top);
-    const objectName = (project.schema.kinds[owner.kind] || owner.kind) + "." + owner.label;
+    const owner = n.top || n === project.cfg ? n : pathOf(n).find(p => p.top);
+    const objectName = (tr(project.schema.kinds[owner.kind]) || owner.kind) + "." + owner.label;
     const report = {project, object, kind: owner.kind, objectName, path: object,
-      moduleName: "Проверка объекта", metadata: true, items: []};
-    if (!n.top && previous)
+      moduleName: tr("Проверка объекта"), metadata: true, items: []};
+    if (!n.top && n !== project.cfg && previous)
       report.items = previous.items.filter(r => formPath(r.path) !== n.path);
     for (const row of rows) report.items.push(item({...row, path: project.project.prefix + row.path}, owner));
     results.set(object, report);
@@ -51,7 +52,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       if (!draft) existing.draft = false;
       return false;
     }
-    report.items.push(item({path, draft, code: "stale", severity: "stale", message: "Проверено до изменения"}));
+    report.items.push(item({path, draft, code: "stale", severity: "stale", message: tr("Проверено до изменения")}));
     return true;
   }
   function drafts(report) {
@@ -106,8 +107,9 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   }
 
   async function* read(path, list, signal) {
-    const targets = list.map(n => pathOf(n).filter(p => p.top || isForm(p)).map(p => p.kind + "." + p.label).join("."));
-    const response = await fetch("/api/check-object", {
+    const targets = list.map(n => n.kind === "Configuration" ? n.kind :
+      pathOf(n).filter(p => p.top || isForm(p)).map(p => p.kind + "." + p.label).join("."));
+    const response = await apiFetch("check-object", {
       method: "POST", signal,
       headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
       body: JSON.stringify({path, targets, ide: true}),
@@ -122,7 +124,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   }
   stop.onclick = () => job?.controller.abort();
   async function run(n) {
-    if (job) return status("Уже идёт проверка объекта");
+    if (job) return status(tr("Уже идёт проверка объекта"));
     const project = projects.forPath(n.path);
     projects.focus(n);
     const all = n === project.cfg;
@@ -131,15 +133,18 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       if (p.top && available(p)) list.push(p);
     });
     else list.push(n);
+    // 扩展的语言检查属于项目本身，不应增加已检查的元数据对象数。
+    const total = list.length;
+    if (project.project.kind === "extension") list.unshift(project.cfg);
     const controller = new AbortController();
     job = {project, controller, changed: new Set()};
     const {signal} = controller;
-    let count = 0, done = 0, failed = 0, failure, skipped = false, timer;
+    let count = 0, done = 0, checked = 0, failed = 0, failure, skipped = false, timer;
     progress.parentNode.hidden = false;
     stop.hidden = !all;
     showProblems(true);
     function update() {
-      progress.textContent = "Проверено " + done + " из " + list.length + " · " + (list[done]?.label || n.label);
+      progress.textContent = tr("Проверено {done} из {length} · {value}", { done: (checked) + "", length: (total) + "", value: (list[done]?.label || n.label) + "" });
     }
     update();
     try {
@@ -149,9 +154,10 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
         const object = ownerPath(target.path);
         if (result.error || job.owners && !job.owners.has(object)) {
           failed++;
-          failure ??= target.label + " · " + (result.error || "Объект удалён");
+          failure ??= target.label + " · " + (result.error || tr("Объект удалён"));
         } else {
           const report = replace(target, project, result.findings);
+          if (target !== project.cfg) checked++;
           count += result.findings.length;
           if (drafts(report)) skipped = true;
           if (job.reset || job.changed.has(object)) markStale(report, object);
@@ -163,7 +169,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
           refresh();
         }, 1000);
       }
-      if (!signal.aborted && done < list.length) throw Error("Проверка прервана");
+      if (!signal.aborted && done < list.length) throw Error(tr("Проверка прервана"));
     } catch (error) {
       if (!signal.aborted) {
         failed += list.length - done;
@@ -174,17 +180,18 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       clearTimeout(timer);
       job = null;
       stop.hidden = true;
-      const clean = all ? "Ошибок нет" : isForm(n) ? "Форма проверена, ошибок нет" : "Объект и его формы проверены, ошибок нет";
-      const result = count ? "Замечаний " + count : clean;
-      progress.textContent = n.label + " · " + (signal.aborted ? "Остановлено" : failed ? "Не проверено " + failed : result) +
-        (all ? " · Проверено " + (done - failed) + " из " + list.length : "") +
-        (skipped ? " · Несохранённые изменения не проверены" : "") + (failure ? " · " + failure : "");
+      const clean = all ? tr("Ошибок нет") : isForm(n) ? tr("Форма проверена, ошибок нет") : tr("Объект и его формы проверены, ошибок нет");
+      const result = count ? tr("Замечаний {count}", { count: (count) + "" }) : clean;
+      progress.textContent = n.label + " · " + (signal.aborted ? tr("Остановлено") : failed ? tr("Не проверено {failed}", { failed: (failed) + "" }) : result) +
+        (all && total ? tr(" · Проверено {done} из {length}", { done: (checked) + "", length: (total) + "" }) : "") +
+        (skipped ? tr(" · Несохранённые изменения не проверены") : "") + (failure ? " · " + failure : "");
       status(progress.textContent, !!failed, false);
       refresh();
     }
   }
   async function navigate(row) {
     const path = row.path;
+    if (row.code === "language") return projects.offerLanguage(projects.forPath(path), row);
     const project = projects.forPath(path);
     const file = row.module ? project.project.prefix + row.module : path;
     const node = await resolveFileNode(file);

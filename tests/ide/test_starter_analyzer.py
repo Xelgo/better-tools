@@ -227,6 +227,7 @@ class Native(Command):
     def setUp(self):
         super().setUp()
         self.home.mkdir(parents=True)
+        (self.home / "starter-language.json").write_text('{"language":"ru"}', "utf8")
         # Nothing here may need the network.
         self.enterContext(patch.dict(os.environ, https_proxy="http://127.0.0.1:1", no_proxy=""))
 

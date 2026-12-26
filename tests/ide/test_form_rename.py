@@ -16,6 +16,7 @@ from app import Conflict, commit, revision, save
 from form_elements import DATA_PATHS, attribute_step, update_attribute
 from form_rename import rename
 from incremental import VersionIndex, zip_steps
+from language import using
 from metadata import Dump, xml
 from properties import inspect_xml, patch_xml
 from storage import runtime, workspace_scope
@@ -139,6 +140,14 @@ class RenameItem(unittest.TestCase):
         raw = f"<Form><Attributes>{attr}</Attributes></Form>".encode()
         self.assertEqual(update_attribute(raw, dict(name="Т"), True, self.dump.support, 1)[0],
                          b"<Form><Attributes></Attributes></Form>")
+
+    def test_english_error_keeps_attribute_path(self):
+        raw = ('<Form><Attributes><Attribute name="Заказ" id="1"/>'
+               '<Attribute name="Строки" id="2"><Columns><AdditionalColumns table="Заказ.Товары"/>'
+               '</Columns></Attribute></Attributes></Form>').encode()
+        with using("en"), self.assertRaises(ValueError) as error:
+            update_attribute(raw, dict(name="Заказ"), True, self.dump.support, 1)
+        self.assertEqual(str(error.exception), 'Attribute used on the form ("Строки", additional columns) — Заказ.Товары')
 
     def test_shorten_imported_names(self):
         old = "А" * 81

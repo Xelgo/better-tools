@@ -5,7 +5,7 @@ window.listedBaseRow = (base, kind, address, bind, menu) => {
   row.dataset.base = base.listedId;
   row.innerHTML = icon(base.kind === "file" ? "database" : "server") +
     "<span>" + esc(base.name) + "</span><small>" + kind + "</small>";
-  row.title = address + (bind ? " · Двойной щелчок для привязки" : "");
+  row.title = address + (bind ? tr(" · Двойной щелчок для привязки") : "");
   row.ondblclick = bind;
   row.oncontextmenu = menu;
   row.onkeydown = e => {
@@ -24,7 +24,7 @@ window.platformMenu = (e, app, helpers, listed) => {
   function configure() {
     const options = data.projects.filter((p) => p.id === app.owner || linkedExtension(p, app.owner));
     modal(
-      "Обновляемые проекты",
+      tr("Обновляемые проекты"),
       note(app.base.name + " · " + details(app.base)) +
         options
           .map(
@@ -35,14 +35,14 @@ window.platformMenu = (e, app, helpers, listed) => {
               (app.updates.includes(p.id) ? "checked" : "") +
               ">" +
               esc(p.label) +
-              (p.owner ? " · расширение" : " · конфигурация") +
+              (p.owner ? tr(" · расширение") : tr(" · конфигурация")) +
               "</label>",
           )
           .join("") +
         note(
-          "Сначала обновляется конфигурация, затем выбранные расширения. При ошибке следующие шаги не выполняются.",
+          tr("Сначала обновляется конфигурация, затем выбранные расширения. При ошибке следующие шаги не выполняются."),
         ),
-      "Сохранить",
+      tr("Сохранить"),
       () =>
         change({
           op: "updates",
@@ -58,87 +58,85 @@ window.platformMenu = (e, app, helpers, listed) => {
     const run = target => operation(target, command, title.replace("…", ""));
     function start() {
       if (!project || app.owner) return run(app);
-      modal("Привязать базу к проекту и продолжить?",
-        note('База "' + app.base.name + '" · проект "' + owner.label + '"'),
-        "Привязать и продолжить", () => helpers.bindListed(listed, run));
+      modal(tr("Привязать базу к проекту и продолжить?"),
+        note(tr("База \"{name}\" · проект \"{label}\"", { name: (app.base.name) + "", label: (owner.label) + "" })),
+        tr("Привязать и продолжить"), () => helpers.bindListed(listed, run));
     }
-    const reason = project && !key ? "Выберите конфигурацию" : "";
+    const reason = project && !key ? tr("Выберите конфигурацию") : "";
     const update = command === "update";
     return [title, glyph, start, disabled || !!reason || busy(project && app.owner ? app : null),
       reason || (update && appFor(key) === app ? ideSettings.hint("update") : ""), update ? "wsUpdateIcon" : ""];
   }
   const management = listed ? [
-    ["Привязать к " + (owner?.label || "проекту"), "plug", () => helpers.bindListed(listed), !owner || !!app.owner],
-    ["Параметры подключения…", "settings", () => app.owner ? bind(app) : bind(null, listed), !owner],
+    [tr("Привязать к {value}", { value: (owner?.label || tr("проекту")) + "" }), "plug", () => helpers.bindListed(listed), !owner || !!app.owner],
+    [tr("Параметры подключения…"), "settings", () => app.owner ? bind(app) : bind(null, listed), !owner],
   ] : [
-    cmd("Отладка…", "bug", "debug"),
-    ["Назначить по умолчанию", "star", () => change({ op: "default", id: app.id }), appFor(key) === app],
+    cmd(tr("Отладка…"), "bug", "debug"),
+    [tr("Назначить по умолчанию"), "star", () => change({ op: "default", id: app.id }), appFor(key) === app],
     [
-      "Удалить привязку…",
+      tr("Удалить привязку…"),
       "unlink",
       () =>
         modal(
-          "Удалить привязку",
+          tr("Удалить привязку"),
           note(
-            "Отвязать «" +
-              app.base.name +
-              "» от проекта «" +
-              owner.label +
-              "»? Сама база и запись в списке запуска сохранятся.",
+            tr(
+              "Отвязать «{name}» от проекта «{label}»? Сама база и запись в списке запуска сохранятся.",
+              { name: (app.base.name) + "",
+                label: (owner.label) + "" }
+            ),
           ),
-          "Отвязать",
+          tr("Отвязать"),
           () => change({ op: "unbind", id: app.id }),
         ),
     ],
-    ["Открыть свойства…", "settings", () => bind(app)],
+    [tr("Открыть свойства…"), "settings", () => bind(app)],
   ];
   menuAt(e, [
-    ["Запустить", "play", () => launch(app), busy()],
+    [tr("Запустить", {}, "start"), "play", () => launch(app), busy()],
     ...management,
     null,
-    ["Запустить Конфигуратор", "panels-top-left", () => launch(app, "designer"), busy()],
+    [tr("Запустить Конфигуратор"), "panels-top-left", () => launch(app, "designer"), busy()],
     null,
-    cmd("Обновить", "database", "update"),
-    cmd("Полное сравнение с базой", "git-compare", "compare"),
-    cmd("Полное обновление из проекта", "database", "full"),
-    cmd("Обновить расширение…", projectNode("extension"), "extension", !data.projects.some((p) => linkedExtension(p, key))),
-    ...(listed ? [] : [["Настроить обновляемые проекты…", "list-checks", configure]]),
+    cmd(tr("Обновить", {}, "update"), "database", "update"),
+    cmd(tr("Полное сравнение с базой"), "git-compare", "compare"),
+    cmd(tr("Полное обновление из проекта"), "database", "full"),
+    cmd(tr("Обновить расширение…"), projectNode("extension"), "extension", !data.projects.some((p) => linkedExtension(p, key))),
+    ...(listed ? [] : [[tr("Настроить обновляемые проекты…"), "list-checks", configure]]),
     null,
-    cmd("Выгрузить конфигурацию/расширение в XML…", "folder-output", "exportXml"),
-    cmd("Импортировать конфигурацию/расширение в проект…", "folder-input", "importProject"),
+    cmd(tr("Выгрузить конфигурацию/расширение в XML…"), "folder-output", "exportXml"),
+    cmd(tr("Импортировать конфигурацию/расширение в проект…"), "folder-input", "importProject"),
     null,
-    cmd("Сохранить конфигурацию в файл…", "file-down", "cf"),
-    cmd("Выгрузить информационную базу…", "archive", "backup"),
-    cmd("Загрузить информационную базу…", "archive-restore", "restore"),
+    cmd(tr("Сохранить конфигурацию в файл…"), "file-down", "cf"),
+    cmd(tr("Выгрузить информационную базу…"), "archive", "backup"),
+    cmd(tr("Загрузить информационную базу…"), "archive-restore", "restore"),
     null,
     [
-      "Администрирование…",
+      tr("Администрирование…"),
       "shield-check",
       () =>
         menuAt(e, [
-          cmd("Проверка конфигурации…", "list-checks", "check"),
-          cmd("Проверка целостности базы…", "database", "integrity"),
+          cmd(tr("Проверка конфигурации…"), "list-checks", "check"),
+          cmd(tr("Проверка целостности базы…"), "database", "integrity"),
         ]),
     ],
-    ...(listed ? [] : [["Изменить размещение приложения…", "map-pin", () => bind(app)]]),
+    ...(listed ? [] : [[tr("Изменить размещение приложения…"), "map-pin", () => bind(app)]]),
   ]);
 };
 
 window.platformCommand = (command) => {
   const modes = {
-    cf: "cf",
     backup: "backup",
     restore: "restore",
   };
   const mode = modes[command];
   const info = {
     restore:
-      "Файл DT → база. Конфигурация и данные базы будут полностью заменены. Убедитесь, что есть резервная копия.",
-    backup: "База → новый файл DT вместе с данными.",
-    cf: "Конфигурация базы → новый файл CF.",
-    check: "Проверить логическую целостность конфигурации.",
+      tr("Файл DT → база. Конфигурация и данные базы будут полностью заменены. Убедитесь, что есть резервная копия."),
+    backup: tr("База → новый файл DT вместе с данными."),
+    check: tr("Проверить логическую целостность конфигурации."),
     integrity:
-      "Только тестирование без исправлений. Может потребоваться монопольный доступ.",
+      tr("Только тестирование без исправлений. Может потребоваться монопольный доступ."),
   };
   return { mode, description: info[command] };
 };
@@ -147,7 +145,7 @@ function syncOperation(app, command, title, helpers) {
   const { projects, current, details, linkedExtension, modal, note, select, val, run } = helpers;
   const mode = command === "compare" || command === "full" ? command : "auto";
   const compare = mode === "compare";
-  const finish = compare ? "Сохранить и сравнить" : "Сохранить и обновить";
+  const finish = compare ? tr("Сохранить и сравнить") : tr("Сохранить и обновить");
   const saveAndStart = async (ids, target) => {
     await saveTabs(unsavedTabs(ids));
     return start(target);
@@ -172,17 +170,17 @@ function syncOperation(app, command, title, helpers) {
   if (command === "update") return direct();
   const extensions = projects.filter((p) => linkedExtension(p, app.owner));
   if (compare && !extensions.length) return direct(app.owner);
-  const targets = extensions.map((p) => [p.id, "Расширение · " + p.label]);
+  const targets = extensions.map((p) => [p.id, tr("Расширение · {label}", { label: (p.label) + "" })]);
   if (command !== "extension") {
     const owner = projects.find((p) => p.id === app.owner);
-    targets.unshift([owner.id, "Конфигурация · " + owner.label]);
+    targets.unshift([owner.id, tr("Конфигурация · {label}", { label: (owner.label) + "" })]);
   }
   const content = note(mode === "full"
-    ? 'В базе "' + app.base.name + '" будет заменена конфигурация или выбранное расширение. ' + details(app.base)
+    ? tr("В базе \"{name}\" будет заменена конфигурация или выбранное расширение. {value}", { name: (app.base.name) + "", value: (details(app.base)) + "" })
     : app.base.name + " · " + details(app.base)) +
-    select(compare ? "Что сравнить" : "Что обновить", "SyncTarget", targets, current.workspaceId) +
+    select(compare ? tr("Что сравнить") : tr("Что обновить"), "SyncTarget", targets, current.workspaceId) +
     '<div id="wsDrafts"></div>';
-  const action = compare ? "Сравнить" : mode === "full" ? "Обновить полностью" : "Обновить";
+  const action = compare ? tr("Сравнить") : mode === "full" ? tr("Обновить полностью") : tr("Обновить", {}, "update");
   modal(title, content, action, () => saveAndStart([val("SyncTarget")], val("SyncTarget")));
   // The same window lists what is not saved in the chosen project.
   function listUnsaved() {
@@ -194,26 +192,109 @@ function syncOperation(app, command, title, helpers) {
   listUnsaved();
 }
 
+/** The configuration or an extension goes straight from the base into a CF or CFE. */
+function saveConfiguration(app, title, helpers) {
+  const { projects: list, details, linkedExtension, modal, note, select, field, val, run, post } = helpers;
+  const engines = [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")]];
+  const known = list.filter(p => app.owner && linkedExtension(p, app.owner))
+    .map(p => projects.nodes.find(n => n.workspaceId === p.id)?.data?.name).filter(Boolean);
+  modal(title, note(app.base.name + " · " + details(app.base)) +
+    select(tr("Что сохранить"), "Source", [], "") +
+    `<button type="button" id="wsReadExtensions">${esc(tr("Получить список расширений базы"))}</button>` +
+    (app.base.kind === "file" ? select(tr("Выполнить через"), "Engine", engines, app.base.useStandalone ? "ibcmd" : "designer") : "") +
+    field(tr("Файл"), "Target", "", "cf") +
+    `<label class="wsCheck warning" hidden><input id="wsReplace" type="checkbox">${esc(tr("Заменить существующий файл"))}</label>`,
+  tr("Начать"), async () => {
+    const path = val("Target"), extension = source.value;
+    if (!path) throw Error(tr("Укажите путь к файлу."));
+    const { exists } = await post({ op: "dumpFile", id: app.id, extension, path });
+    if (exists && !replace.checked) {
+      replace.closest("label").hidden = false;
+      throw Error(tr("Файл уже существует. Подтвердите замену или укажите другой путь."));
+    }
+    await run(app, "cf", { path, extension, engine: engine(), replace: exists });
+  });
+  const source = $("wsSource"), target = $("wsTarget"), replace = $("wsReplace"), read = $("wsReadExtensions");
+  const engine = () => $("wsEngine")?.value;
+  let proposed = "", reading;
+  function offer(names) {
+    const chosen = source.value;
+    source.replaceChildren(new Option(tr("Конфигурация"), ""),
+      ...names.map(name => new Option(tr("Расширение · {label}", { label: name }), name)));
+    source.value = names.includes(chosen) ? chosen : "";
+  }
+  function ask() {
+    replace.checked = false;
+    replace.closest("label").hidden = true;
+  }
+  async function propose() {
+    const extension = source.value;
+    ask();
+    target.nextElementSibling.dataset.browse = extension ? "cfe" : "cf";
+    const own = target.value !== proposed;
+    if (own) target.value = target.value.replace(/\.cfe?$/i, extension ? ".cfe" : ".cf");
+    try {
+      const { path } = await post({ op: "dumpFile", id: app.id, extension });
+      if (!target.isConnected || source.value !== extension || own || target.value !== proposed) return;
+      target.value = proposed = path;
+    } catch (error) {
+      if (target.isConnected) $("wsError").textContent = error.message;
+    }
+  }
+  source.onchange = propose;
+  target.oninput = ask;
+  function stop() {
+    if (!reading) return;
+    const requestId = reading;
+    reading = null;
+    post({ op: "cancelExtensionList", requestId }).catch(error => status(error.message, true));
+  }
+  $("wsDialog").addEventListener("close", stop, { once: true });
+  read.onclick = async () => {
+    const requestId = reading = crypto.randomUUID();
+    read.disabled = $("wsApply").disabled = true;
+    read.textContent = tr("Получение списка расширений…");
+    $("wsError").textContent = "";
+    try {
+      const { extensions } = await post({ op: "listExtensions", requestId, id: app.id, engine: engine() });
+      if (reading !== requestId || !source.isConnected) return;
+      offer(extensions);
+      read.textContent = extensions.length ? tr("Расширений в базе: {count}", { count: extensions.length }) : tr("Расширений нет");
+      await propose();
+    } catch (error) {
+      if (reading !== requestId || !source.isConnected) return;
+      read.textContent = tr("Получить список расширений базы");
+      $("wsError").textContent = error.message;
+    } finally {
+      if (reading === requestId) {
+        reading = null;
+        if (source.isConnected) read.disabled = $("wsApply").disabled = false;
+      }
+    }
+  };
+  offer(known);
+  void propose();
+}
+
 window.platformOperation = (app, command, title, helpers) => {
   if (projectCommand(command))
     return syncOperation(app, command, title, helpers);
 
   if (command === "debug") return debugTools.launchDialog(app, helpers);
+  if (command === "cf") return saveConfiguration(app, title, helpers);
   const { details, modal, note, select, field, val, run } = helpers;
   const overwrite = command === "restore";
   const { mode, description } = window.platformCommand(command);
   let content = note(app.base.name + " · " + details(app.base)) + note(description);
   const chooseEngine = app.base.kind === "file" && mode;
-  if (chooseEngine) content += select("Выполнить через", "Engine", [
-    ["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер (ibcmd)"],
+  if (chooseEngine) content += select(tr("Выполнить через"), "Engine", [
+    ["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")],
   ], app.base.useStandalone ? "ibcmd" : "designer");
-  if (mode) content += field("Файл", "Target", "", mode);
+  if (mode) content += field(tr("Файл"), "Target", "", mode);
   if (overwrite)
     content +=
-      '<label class="wsCheck warning"><input id="wsConfirm" required type="checkbox">Подтверждаю изменение базы "' +
-      esc(app.base.name) +
-      '"</label>';
-  modal(title, content, overwrite ? "Выполнить" : "Начать", async () => {
+      `<label class="wsCheck warning"><input id="wsConfirm" required type="checkbox">${esc(tr('Подтверждаю изменение базы "{name}"', { name: app.base.name }))}</label>`;
+  modal(title, content, overwrite ? tr("Выполнить") : tr("Начать"), async () => {
     const target = mode ? val("Target") : "";
     await run(app, command, {
       path: target,
@@ -231,11 +312,11 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     prompt.setAttribute("aria-labelledby", "wsMissingTitle");
     const standalone = (body.application || body.base).useStandalone;
     prompt.innerHTML = '<form method="dialog"><div class="wsBar"><strong id="wsMissingTitle">' +
-      'В этой папке нет базы 1С</strong></div>' + note(body.base.folder) +
-      note("Базу создаст " + (standalone ? "ibcmd." : "Конфигуратор.")) +
-      note("В новой базе нет пользователей. IDE не сохранит имя пользователя и пароль для этой базы.") +
-      '<div class="wsFoot"><button value="create">Создать пустую базу</button>' +
-      '<button value="browse">Выбрать другую папку</button><button value="cancel" autofocus>Отмена</button></div></form>';
+      `${esc(tr("В этой папке нет базы 1С"))}</strong></div>` + note(body.base.folder) +
+      note(standalone ? tr("Базу создаст ibcmd.") : tr("Базу создаст Конфигуратор.")) +
+      note(tr("В новой базе нет пользователей. IDE не сохранит имя пользователя и пароль для этой базы.")) +
+      `<div class="wsFoot"><button value="create">${esc(tr("Создать пустую базу"))}</button>` +
+      `<button value="browse">${esc(tr("Выбрать другую папку"))}</button><button value="cancel" autofocus>${esc(tr("Отмена"))}</button></div></form>`;
     document.body.append(prompt);
     return new Promise(resolve => {
       prompt.onclose = () => {
@@ -265,15 +346,15 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
 
   const loginFields = (application) =>
     (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
-      "Использовать автономный сервер</label>" +
+      `${esc(tr("Использовать автономный сервер"))}</label>` +
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
-      "Держать соединение с базой</label>" : "") +
-    '<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">Вход Windows (в том числе доменный)</label>' +
-    field("Пользователь 1С", "User", "", "", "По умолчанию") +
-    '<label class="wsField"><span>Пароль 1С</span><span class="wsInput">' +
+      `${esc(tr("Держать соединение с базой"))}</label>` : "") +
+    `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
+    field(tr("Пользователь 1С"), "User", "", "", tr("По умолчанию")) +
+    `<label class="wsField"><span>${esc(tr("Пароль 1С"))}</span><span class="wsInput">` +
     '<input id="wsPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
-    '<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">Использовать сохранённый пароль</label>' +
-    '<p id="wsLoginHint">Пароль будет зашифрован для текущего пользователя.</p>';
+    `<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">${esc(tr("Использовать сохранённый пароль"))}</label>` +
+    `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>`;
 
   // The import assistant has no application checkboxes and passes usesStandalone instead.
   function loginControls(changed, usesStandalone) {
@@ -289,7 +370,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       password.closest("label").hidden = $("wsLoginHint").hidden = !explicit;
       keep.closest("label").hidden = !explicit || !savedId;
       password.disabled = keep.checked;
-      password.placeholder = keep.checked ? "Пароль сохранён" : "";
+      password.placeholder = keep.checked ? tr("Пароль сохранён") : "";
     }
     function resetSecret() {
       password.value = "";
