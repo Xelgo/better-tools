@@ -18,6 +18,7 @@ import { metadataOrderRevision, registerMetadataOrderTools } from "./mcpMetadata
 import { registerRoleRightsTools } from "./mcpRoleRights.mjs";
 import { registerPictureWriteTool } from "./mcpPictureWrite.mjs";
 import { registerSheetTemplateTools } from "./mcpSheetTemplate.mjs";
+import { registerAttributeRename } from "./mcpAttributeRename.mjs";
 import {
   borrowMetadata,
   changedObjectProject,
@@ -624,6 +625,7 @@ registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
 registerRoleRightsTools(tool, fqn);
 registerPictureWriteTool(tool, resolve);
 registerSheetTemplateTools(tool, { fqn, resolve });
+registerAttributeRename(tool, { fqn, page, changedProject });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
   "create_external_report_dcs",
