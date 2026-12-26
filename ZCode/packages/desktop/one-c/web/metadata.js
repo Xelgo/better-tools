@@ -579,6 +579,12 @@ window.metadataTools = (() => {
     addFormColumn: (t, parent) => open(t, "Attribute", null, null, null, parent),
     additions,
     created,
+    historyStep(t, state) {
+      restore(t, state);
+      if (t.mode !== "object" || !t.doc.draftChildren) return;
+      selected = walkTree(t.n.children, n => n.ref === t.ref) || t.n;
+      paint();
+    },
     paste(t, items) {
       return preview(t, {...t.structure, add:[...(t.structure?.add || []), ...items]}, items.at(-1));
     },

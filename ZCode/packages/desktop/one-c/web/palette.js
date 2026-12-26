@@ -165,13 +165,7 @@ window.historyStep = function historyStep(redo) {
   }
   else if (h.batch) formSelection.history(t,h,redo);
   else if (h.removed) formRemoval.history(t,h,redo);
-  else if (h.structure) {
-    metadataTools.restore(t, redo ? h.after : h.before);
-    if (t.mode === "object" && t.doc.draftChildren) {
-      selected = walkTree(t.n.children, n => n.ref === t.ref) || t.n;
-      paint();
-    }
-  }
+  else if (h.structure) metadataTools.historyStep(t, redo ? h.after : h.before);
   else if (h.orders) {
     t.orders = redo ? h.orders : h.previous;
     if (t.mode === "object") paint();
