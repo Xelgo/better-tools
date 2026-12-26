@@ -23,23 +23,34 @@ window.moduleEvents = (() => {
     function refuse() {
       throw Error("Не удалось выбрать место для метода. Проверьте переменные и границы блоков.");
     }
-    const stack = [];
-    let first, last, branches, body, beforeBody, region, variables = -1;
-    let conditional = false, method = false, variable = false;
+    const stack = [], regions = [];
+    let first, last, branches, body, beforeBody, head, tail, guard, variables = -1;
+    let method = false, variable = false;
     for (let i = 0; i < lines.length; i++) {
       const text = lines[i].trimStart();
       if (!text || text.startsWith("//")) continue;
+      head ??= i;
+      tail = i;
       if (text.startsWith("#")) {
         const directive = codeFolding.keyword(text.replace(/^#\s*/, "#").split(/[\s/]/, 1)[0]);
         if (!directive) continue;
         const { kind, role } = directive;
-        if (kind === "#if") conditional = true;
-        if (!method && /^#\s*(?:Область\s+ОбработчикиСобытий|Region\s+EventHandlers)/i.test(text))
-          region ??= i;
-        if (role === "open") stack.push({ kind, start: i });
-        else if (stack.at(-1)?.kind !== kind) refuse();
-        else if (role === "mid") stack.at(-1).start = i;
-        else stack.pop().end = i;
+        if (role === "open") {
+          const block = { kind, start: i };
+          if (kind === "#if" && i === head) guard = block;
+          if (!method && /^#\s*(?:Область\s+ОбработчикиСобытий|Region\s+EventHandlers)/i.test(text)) {
+            const condition = stack.findLast(b => b.kind === "#if");
+            regions.push({ index: i, condition, start: condition?.start });
+          }
+          stack.push(block);
+        } else {
+          const block = stack.at(-1);
+          if (block?.kind !== kind) refuse();
+          if (role === "mid") {
+            block.otherwise ??= i;
+            block.start = i;
+          } else stack.pop().end = i;
+        }
         continue;
       }
       let declaration = method || variable || text.startsWith("&");
@@ -67,13 +78,24 @@ window.moduleEvents = (() => {
       }
     }
     if (stack.length || method || variable) refuse();
+    if (guard && guard.end !== tail) guard = undefined;
     let line = beforeBody ?? lines.length;
     if (last !== undefined) {
       const local = branches.find(({ block, start }) => first < start || body > block.end);
       line = (local ? local.block.end : last) + 1;
-    } else if (conditional && body === undefined) refuse();
-    // An explicit event region must not move a handler across a condition or a declaration.
-    if (!conditional && region > variables && (body === undefined || region < body)) line = region + 1;
+    } else if (guard && body === undefined) {
+      line = guard.otherwise > variables ? guard.otherwise : guard.end;
+    }
+    const region = regions.find(({ index, condition, start }) => {
+      if (index <= variables || index > body) return false;
+      if (!condition) return true;
+      if (!branches) return condition === guard && index < (guard.otherwise ?? guard.end);
+      // All methods must share the region's branch. The outer #Else may raise an exception.
+      if (first < start || !branches.some(b => b.start === start)) return false;
+      return body === undefined || body < condition.end ||
+        (condition.end < guard?.otherwise && body > guard.otherwise);
+    });
+    if (region) line = region.index + 1;
     if (line <= variables || line > body) refuse();
     return line + 1;
   }

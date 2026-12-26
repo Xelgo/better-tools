@@ -2043,6 +2043,12 @@ to existing declarations. Otherwise insert one undoable scaffold into the unsave
 preserve surrounding code and prevent edits in read-only models. Check catalog/document
 differences, table and control events, navigation and dirty editors on file fixtures only.
 
+Prefer the start of an ОбработчикиСобытий or EventHandlers region after variable declarations
+and before initialization. Ignore conditions inside methods. A region in a conditional branch
+is eligible when all methods share that branch and initialization does not follow the condition
+in the same branch of the enclosing module. For a template wrapped in one #If, keep the first
+handler inside the guard, before #Else or #EndIf if there is no handler region.
+
 
 ### Module slots on creation
 

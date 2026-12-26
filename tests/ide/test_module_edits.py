@@ -59,6 +59,8 @@ def insertions():
         f"{server}\n{server}\n{events}\n@\n{a}\n{close}\n{end}\n^\n{fallback}",
         f"{a}\n{client}\n{events}\n{b}\n{close}\n{end}\n@",
         f"{server}\n{events}\n{a}\n{close}\n#Иначе\n{b}\n{end}\n@",
+        f"{server}\n{a}\n@\n#Иначе\n{events}\n{close}\nВызватьИсключение 1;\n{end}",
+        f"{server}\n{events}\n{a}\n{close}\n{end}\n{events}Формы\n@\n{b}\n^\n{close}",
         f"{server}\n{events}\n{close}\nПерем Х;\n{a}\n@\n{end}",
         f"{server}\n{events}\n@\n{close}\n^\n{end}",
         f"{server}\n{events}\n@\n{close}\n^\n{fallback}",
