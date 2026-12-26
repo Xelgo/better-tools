@@ -21,7 +21,7 @@ window.moduleEvents = (() => {
 
   function insertionLine(lines) {
     function refuse() {
-      throw Error("Не удалось выбрать место для метода. Проверьте переменные и границы блоков.");
+      throw Error(tr("Не удалось выбрать место для метода. Проверьте переменные и границы блоков."));
     }
     const stack = [], regions = [];
     let first, last, branches, body, beforeBody, head, tail, guard, variables = -1;

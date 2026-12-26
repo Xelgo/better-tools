@@ -35,6 +35,7 @@ FIELD = re.compile(r"\{\w+\}")
 def sources():
     yield WEB, list(WEB.glob("*.js"))
     yield READER, [*READER.glob("*.py"), *READER.glob("*.mjs"), *DESKTOP.glob("*.ts"),
+                   ROOT / "ZCode/packages/services/src/git/providers/gitCommandProvider.ts",
                    DESKTOP.parent / "desktopApplicationMenu.ts", ROOT / "packaging/ide.mjs"]
     yield STARTER, [STARTER / "window.js", STARTER / "workspace.py", *(STARTER / "native/src").glob("*.rs")]
 
@@ -298,6 +299,24 @@ class Workspace(browser.Browser):
             page.click("#formEvents")
             expect(page.locator('#bindEvent option[value="OnOpen"]')).to_have_text("OnOpen")
             expect(page.locator("#bindMethod")).to_have_value("ПриОткрытии")
+
+    def test_ambiguous_module_in_english(self):
+        with self.window() as page:
+            browser.open_module(page)
+            message = page.evaluate(r"""() => {
+                editor.setValue("#Если Сервер Тогда");
+                try { moduleEvents.insertMethod(editor, editor.getModel(), []); }
+                catch (err) { return err.message; }
+            }""")
+            self.assertIn("where to insert the method", message)
+            method = "Процедура А()\nКонецПроцедуры"
+            page.evaluate("""pair => openModuleMerge({ pair, row: { path: ["Модуль"] },
+                source: "Копия", mode: "skip" })""", {"left": method, "right": "&НаКлиенте " + method})
+            page.select_option("#moduleMode", "preferLeft")
+            expect(page.locator("#moduleHint")).to_contain_text("Use manual merge")
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "module-merge-en-" + theme)
 
     def test_borrowed_event_labels_follow_the_call_table(self):
         with self.window() as page:
@@ -594,6 +613,19 @@ class Workspace(browser.Browser):
             expect(page.locator("html")).to_have_attribute("lang", "en")
             expect(page.locator("html")).to_have_attribute("data-language", "system")
         self.assertEqual(theme.read_bytes(), original)
+
+    def test_profile_without_local_settings_follows_system(self):
+        with self.window("en-US") as page:
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+        settings = self.root / ".BetterTools"
+        marker = (settings / "workspace-id.json").read_bytes()
+        settings.rename(self.folder / "previous-settings")
+        for system, lang in (("en-US", "en"), ("ru-RU", "ru")):
+            self.assertEqual(self.desktop_language(system), lang)
+            with self.window(system, ONEC_SYSTEM_LANGUAGE=system) as page:
+                expect(page.locator("html")).to_have_attribute("lang", lang)
+                expect(page.locator("html")).to_have_attribute("data-language", "system")
+            self.assertEqual((settings / "workspace-id.json").read_bytes(), marker)
 
     def test_broken_language_file_follows_system(self):
         with self.window() as page:

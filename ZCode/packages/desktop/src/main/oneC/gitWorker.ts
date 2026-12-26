@@ -8,7 +8,7 @@ let tr = translator(folder, "ru");
 type Request = { op: string; path: string; branch: string; message: string; staged: boolean };
 
 async function execute({ op, path, branch, message, staged }: Request) {
-  const git = createGitService({ statusOutputBytes: 64 * 1024 * 1024 });
+  const git = createGitService({ statusOutputBytes: 64 * 1024 * 1024, tr });
   const workspacePath = process.cwd();
   const request = { workspacePath };
   switch (op) {

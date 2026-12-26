@@ -72,6 +72,7 @@ window.ideTheme = (() => {
 // A normal tab session remembers paths only. Carry unsaved module text across this one reload
 // in the same browser tab, without writing it to the project or marking it saved.
 window.ideLanguage = (() => {
+  window.oneCLanguage?.(document.documentElement.lang);
   const key = "language-reload";
   const pending = new Map();
   const stored = () => document.documentElement.dataset.language && sessionStorage.getItem(key);

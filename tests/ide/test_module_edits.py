@@ -119,8 +119,12 @@ class ModuleEdits(Browser):
                     self.assertEqual((place(js), place(py)), (expected, generic))
 
     def test_form_handler_refuses_to_append_after_initialization(self):
+        from language import using
+
         text = "Процедура А()\nКонецПроцедуры\n#Если Клиент Тогда\nПроцедура Б()\nКонецПроцедуры\nХ = 1;\n#КонецЕсли"
         with self.assertRaisesRegex(ValueError, "до кода тела"):
+            handler_source(text.encode(), "Новая", True, "НаКлиенте", "")
+        with using("en"), self.assertRaisesRegex(ValueError, "module initialization code"):
             handler_source(text.encode(), "Новая", True, "НаКлиенте", "")
 
     def test_priority_adds_methods_after_variables(self):

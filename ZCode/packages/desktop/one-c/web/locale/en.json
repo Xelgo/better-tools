@@ -1487,6 +1487,7 @@
   "Не сохранены изменения:": "Unsaved changes:",
   "Не удалось восстановить правки": "Could not restore changes",
   "Не удалось вставить обработчик": "Could not insert handler",
+  "Не удалось выбрать место для метода. Проверьте переменные и границы блоков.": "Could not determine where to insert the method. Check the variable declarations and block boundaries.",
   "Не удалось выполнить проверку": "Check failed",
   "Не удалось загрузить диагностику BSL. Перечитайте выгрузку.": "Could not load BSL diagnostics. Reload the dump.",
   "Не удалось загрузить поля ссылки": "Could not load reference fields",

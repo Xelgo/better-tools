@@ -246,7 +246,8 @@ class BorrowPlan:
                 previous = existing_name((item.text or "").strip())
                 other = self.current(Path(rel).with_name(previous + ".xml").as_posix())
                 if other and xml(other).findtext(f"{kind}/Properties/ExtendedConfigurationObject", "").strip().lower() == uid:
-                    raise ValueError(f'Объект уже заимствован. Переименуйте "{previous}" в "{name}" в расширении через Конфигуратор.')
+                    raise ValueError(tr('Объект уже заимствован. Переименуйте "{previous}" в "{name}" в расширении через Конфигуратор.',
+                                        {"previous": previous, "name": name}))
             folder = checked(self.target.root / rel[:-4])
             if folder.exists() and any(folder.iterdir()):
                 raise ValueError(tr("Каталог объекта уже содержит файлы: {name}", {'name': name}))

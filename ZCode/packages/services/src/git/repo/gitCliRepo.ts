@@ -732,9 +732,10 @@ function parseGitIndexEntries(stdout: string): GitIndexEntry[] {
 export function createGitCliRepo(options?: {
   commandProvider?: GitCommandProvider;
   statusOutputBytes?: number;
+  tr?: (text: string) => string;
 }): GitCliRepo {
   const statusOutputBytes = options?.statusOutputBytes ?? DEFAULT_GIT_OUTPUT_BYTES;
-  const commandProvider = options?.commandProvider ?? createGitCommandProvider();
+  const commandProvider = options?.commandProvider ?? createGitCommandProvider({ tr: options?.tr });
   const repositoryResolutionRequests = new Map<string, Promise<GitResolvedRepository>>();
   const workspaceRepositoryInfoRequests = new Map<string, Promise<GitWorkspaceRepositoryInfo>>();
   const statusRequests = new Map<string, Promise<GitStatusSnapshot>>();

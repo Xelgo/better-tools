@@ -4,7 +4,7 @@ Data paths, companions in the item id space, names of standard attributes, metho
 are adapted from BSLEdit 8e1558cf (object-check.mjs and form-validate.js, the latter a port of cc-1c-skills
 form-validate 1.19). Both are under MIT: licenses/BSLEdit/LICENSE, licenses/cc-1c-skills/LICENSE.
 """
-from language import tr
+from language import current as ui_language, tr
 from collections import defaultdict
 from difflib import get_close_matches
 import re
@@ -564,7 +564,8 @@ class Check:
             if (props is not None and props.findtext("Server", "").strip() in ("false", "0")
                     and not any(props.findtext(key, "").strip() in ("true", "1") for key in clients)):
                 self.add("warning", "handler-context", rel, field, label,
-                         f'У общего модуля "{name}" выключено свойство "Сервер". Тонкий клиент не найдёт обработчик.')
+                         tr('У общего модуля "{name}" выключено свойство "Сервер". Тонкий клиент не найдёт обработчик.',
+                            {"name": name}))
         event = obj.findtext("Properties/Event", "").strip()
         sources = {text(n).partition(":")[2].partition(".")[0] for n in obj.findall("Properties/Source/*")}
         known = source_types()
@@ -573,11 +574,13 @@ class Check:
         if event and missing:
             node = obj.find("Properties/Event")
             if missing == sources:
-                self.add("error", "event", rel, node, label, f'У источника подписки нет события "{short(event)}".')
+                self.add("error", "event", rel, node, label,
+                         tr('У источника подписки нет события "{short}".', {"short": short(event)}))
             elif missing != resolved:
-                types = ", ".join(sorted(known[s]["label"] for s in missing))
+                types = ", ".join(sorted(missing if ui_language.get() == "en" else (known[s]["label"] for s in missing)))
                 self.add("warning", "event", rel, node, label,
-                         f'У следующих источников подписки нет события "{short(event)}": {short(types)}.')
+                         tr('У следующих источников подписки нет события "{event}": {types}.',
+                            {"event": short(event), "types": short(types)}))
 
     def handler(self, name, found, context, rel, node, label, where, export=False, module=None):
         """The number of parameters is free: 1C drops the values that have no parameter and fills extra ones with Undefined."""

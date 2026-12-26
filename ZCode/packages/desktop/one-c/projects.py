@@ -153,9 +153,11 @@ class Workspace:
         if self.file == self.index:
             prepare_private_dir(local_dir(dump.root))
             self.file = initialize_registry(self.index, dump.root, self.state)
-        if not checked(self.file.with_name("language.json")).exists():
-            ide_settings.save_language(self, "system" if saved is None else "ru", "")
         prepare_source(dump.root, self)
+        if not checked(self.file.with_name("language.json")).exists():
+            # A profile snapshot can outlive the entire local settings folder.
+            previous = saved is not None and self.file.parent.is_dir()
+            ide_settings.save_language(self, "ru" if previous else "system", "")
         self.prepare_projects(self.state["projects"])
         if not self.file.exists():
             write_json(self.file, self.state)

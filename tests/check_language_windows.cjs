@@ -16,9 +16,11 @@ function page(lang) {
     document, kindNames: {}, dataEditors: {}, $: () => ({}), matchMedia: () => ({ addEventListener() {} }),
   });
   context.window = context;
+  context.oneCLanguage = value => { context.menuLanguage = value; };
   for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "queryModel", "querySyntax", "tabs", "scheduledJobs"]) {
     vm.runInContext(read(file + ".js"), context, { filename: file + ".js" });
   }
+  assert.equal(context.menuLanguage, lang);
   return context;
 }
 
