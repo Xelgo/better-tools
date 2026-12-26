@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape
 
 from metadata import LABELS, object_path, xml
 from properties import _spans
+import standard_attributes
 
 NS = "http://v8.1c.ru/8.2/roles"
 FLAGS = dict(setForNewObjects=False, setForAttributesByDefault=True, independentRightsOfChildObjects=False)
@@ -85,9 +86,10 @@ def fields(dump, rel):
     result = []
 
     def collect(node, base, path):
-        for attr in node.findall("Properties/StandardAttributes/StandardAttribute"):
-            if attr.get("name"):
-                result.append(base + ".StandardAttribute." + attr.get("name"))
+        attrs = node.find("Properties/StandardAttributes")
+        names = (standard_attributes.defaults(node) if attrs is None else
+                 [attr.get("name") for attr in attrs.findall("StandardAttribute")])
+        result.extend(base + ".StandardAttribute." + name for name in names if name)
         for el in node.findall("ChildObjects/*"):
             title = el.findtext("Properties/Name") or (el.text or "").strip()
             if not title or (el.tag not in TYPES and el.tag != "URLTemplate"):

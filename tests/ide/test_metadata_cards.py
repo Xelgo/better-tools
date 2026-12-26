@@ -73,3 +73,18 @@ class Cards(unittest.TestCase):
         self.assertTrue(role.assigned[key]["View"])
         with self.assertRaises(ValueError):
             role.patch({key + ".Subsystem.Лишняя/View": True})
+
+    def test_standard_attributes(self):
+        role = self.role("<Catalog>Товары</Catalog><DocumentJournal>Сводный</DocumentJournal>")
+        path = "Catalogs/Товары.xml"
+        table = "<TabularSection><Properties><Name>Цены</Name></Properties></TabularSection>"
+        write(self.root, path, descriptor("Catalog", "Товары", table, "<DescriptionLength>0</DescriptionLength>"))
+        write(self.root, "DocumentJournals/Сводный.xml", descriptor("DocumentJournal", "Сводный"))
+        keys = ["Catalog.Товары.StandardAttribute.Code", "Catalog.Товары.TabularSection.Цены.StandardAttribute.LineNumber",
+                "DocumentJournal.Сводный.StandardAttribute.Date"]
+        role.patch({key + "/View": True for key in keys})
+        self.assertEqual(set(role.assigned), set(keys))
+        self.assertNotIn("Catalog.Товары.StandardAttribute.Description", rights.fields(self.dump, path))
+        attrs = '<StandardAttributes><StandardAttribute name="Ref"/></StandardAttributes>'
+        write(self.root, path, descriptor("Catalog", "Товары", properties=attrs))
+        self.assertEqual(rights.fields(self.dump, path), ["Catalog.Товары.StandardAttribute.Ref"])
