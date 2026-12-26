@@ -13,6 +13,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
 from check_forms import descriptor, write
 import app
 import metadata
+import rights
 
 
 class Cards(unittest.TestCase):
@@ -52,3 +53,23 @@ class Cards(unittest.TestCase):
         self.assertEqual(parsed, [False])
         self.assertEqual(replies, [dict(missing=1, items=[
             dict(name="Просмотр", target=scope + "Roles/Просмотр.xml", detail="Read — да")])])
+
+    def role(self, members):
+        self.configuration("<Role>Новая</Role>" + members)
+        write(self.root, "Roles/Новая.xml", descriptor("Role", "Новая"))
+        return rights.Rights(self.dump, "Roles/Новая/Ext/Rights.xml")
+
+    def test_nested_subsystem(self):
+        role = self.role("<Subsystem>Учёт</Subsystem>")
+        path = "Subsystems/Учёт.xml"
+        write(self.root, path, descriptor("Subsystem", "Учёт",
+              "<Subsystem>НетФайла</Subsystem><Subsystem>Склад</Subsystem>"))
+        child = "Subsystems/Учёт/Subsystems/Склад"
+        write(self.root, child + ".xml", descriptor("Subsystem", "Склад", "<Subsystem>Приёмка</Subsystem>"))
+        write(self.root, child + "/Subsystems/Приёмка.xml", descriptor("Subsystem", "Приёмка"))
+        key = "Subsystem.Учёт.Subsystem.Склад.Subsystem.Приёмка"
+        self.assertIn(key, rights.fields(self.dump, path))
+        role.patch({key + "/View": True})
+        self.assertTrue(role.assigned[key]["View"])
+        with self.assertRaises(ValueError):
+            role.patch({key + ".Subsystem.Лишняя/View": True})

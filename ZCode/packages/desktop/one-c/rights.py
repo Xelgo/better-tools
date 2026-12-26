@@ -84,7 +84,7 @@ def fields(dump, rel):
         raise ValueError("Не найдено описание объекта")
     result = []
 
-    def collect(node, base):
+    def collect(node, base, path):
         for attr in node.findall("Properties/StandardAttributes/StandardAttribute"):
             if attr.get("name"):
                 result.append(base + ".StandardAttribute." + attr.get("name"))
@@ -95,9 +95,17 @@ def fields(dump, rel):
             key = f"{base}.{el.tag}.{title}"
             if el.tag in TYPES:
                 result.append(key)
-            collect(el, key)
+            if el.tag == "Subsystem":
+                nested = path[:-4] + "/" + object_path("Subsystem", title)
+                try:
+                    child = xml(dump.path(nested))[0]
+                except FileNotFoundError:
+                    continue
+                collect(child, key, nested)
+            else:
+                collect(el, key, path)
 
-    collect(obj, f"{obj.tag}.{name}")
+    collect(obj, f"{obj.tag}.{name}", rel)
     return result
 
 
