@@ -29,8 +29,9 @@ if (process.argv.includes("--one-c-debug-menu")) {
     onCommand(handler: (id: string) => void) {
       ipcRenderer.on("one-c:debug-command", (_event, id: string) => handler(id));
     },
-    update(connected: boolean, paused: boolean, recording: boolean, canTerminate: boolean) {
-      ipcRenderer.send("one-c:debug-state", { connected, paused, recording, canTerminate });
+    update(connected: boolean, paused: boolean, recording: boolean, canTerminate: boolean,
+      canDisable: boolean, canEnable: boolean) {
+      ipcRenderer.send("one-c:debug-state", { connected, paused, recording, canTerminate, canDisable, canEnable });
     },
     look(look: { keys?: Record<string, string>; icons?: Record<string, string> }) {
       ipcRenderer.send("one-c:debug-look", look);

@@ -55,6 +55,8 @@ type DebugMenuState = {
   paused: boolean;
   recording: boolean;
   canTerminate: boolean;
+  canDisable: boolean;
+  canEnable: boolean;
 };
 let debugMenuState: DebugMenuState | undefined;
 // Current key combinations and PNG data URLs by command, both owned by the page and not checked yet.
@@ -78,7 +80,7 @@ function menuIcon(data: unknown) {
 }
 
 export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
-  const { connected, paused, recording, canTerminate } = debugMenuState ?? {};
+  const { connected, paused, recording, canTerminate, canDisable, canEnable } = debugMenuState ?? {};
   const command = (id: string, label: string, enabled = true) => ({
     label,
     enabled: !!debugMenuState && enabled,
@@ -100,6 +102,7 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
       command("dbgStep", "Шаг через", !!paused),
       command("dbgIn", "Шаг в", !!paused),
       command("dbgOut", "Шаг из", !!paused),
+      command("dbgCursor", "Идти до курсора", !!paused),
       { type: "separator" },
       command("dbgMeasure", recording ? "Завершить замер" : "Начать замер", !!connected),
       command("dbgDisconnect", "Отключить", !!connected),
@@ -107,6 +110,9 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
       { type: "separator" },
       command("dbgShowTargets", "Предметы отладки"),
       command("dbgShowPoints", "Точки останова"),
+      command("dbgDisableAll", "Отключить все точки останова", !!canDisable),
+      command("dbgEnableAll", "Включить все точки останова", !!canEnable),
+      command("dbgRemoveAll", "Убрать все точки останова", !!canDisable || !!canEnable),
       command("dbgShowErrors", "Остановка по ошибке…"),
       command("dbgShowStack", "Стек вызовов"),
       command("dbgShowLocals", "Локальные переменные"),

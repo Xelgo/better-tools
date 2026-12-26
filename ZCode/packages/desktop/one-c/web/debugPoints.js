@@ -193,6 +193,9 @@ window.createDebugPoints = ({ changed, save }) => {
     ...[...modules.values()].flatMap(stored),
   ];
 
+  // Include new points in drafts and saved points whose lines a draft has deleted.
+  const all = () => [...new Set([...points, ...storedAll().map(([p]) => p)])];
+
   function rows() {
     const saved = new Map([...modules.keys()].map((path) => [path, split(texts.get(path))]));
     return new Map(storedAll().map(([p, line]) => [idOf(p), { id: p.id, path: p.path, line: p.ahead?.line ?? line,
@@ -455,6 +458,6 @@ window.createDebugPoints = ({ changed, save }) => {
     return locate(split(text), model.getLinesContent(), line) || Math.min(line, model.getLineCount());
   }
 
-  return { points, available, missing: (p) => missing.has(p.path), method, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
+  return { points, all, available, missing: (p) => missing.has(p.path), method, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
     shown, texts: () => new Map(texts) };
 };
