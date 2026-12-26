@@ -194,6 +194,8 @@ def _standard_command(command, main, source, same):
     return main == source
 
 
+# Fields with standard commands of their own, such as printing the map of a business process.
+_COMMAND_FIELDS = ("DocumentField", "GraphicalSchemaField")
 _LISTS = ("ChoiceParameters", "ChoiceList", "UserVisible", "UserEnabled", "AvailableTypes")
 
 
@@ -237,7 +239,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     controls = form_rename.controls(root)
     targets = {n.get("name").casefold(): n.get("name") for n in controls} | names
     tables = {n.get("name"): n.findtext("DataPath", "") for n in controls if n.tag == "Table"}
-    documents = {n.get("name") for n in controls if n.tag.endswith("DocumentField")}
+    documents = {n.get("name") for n in controls if n.tag.endswith(_COMMAND_FIELDS)}
     attributes = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
     paths = {key.casefold(): key for key in available}
     for key, info in available.items():
@@ -258,6 +260,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     def known_missing(value):
         # A complete dynamic list can disprove a missing column, even in the original form.
         first, _, tail = value.lstrip("~").partition(".")
+        first = first.partition("[")[0]  # A row of a value table, as in Товары[0].Цена.
         if first.casefold() not in attributes:
             return True
         info = available.get(first, {})
@@ -266,7 +269,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     container = next((tables[n.get("name")] for n in controls if n.tag == "Table" and parent in n.iter()), None)
     for item in items:
         for node in (item, *_items(item)):
-            if node.tagName.endswith("DocumentField"):
+            if node.tagName.endswith(_COMMAND_FIELDS):
                 documents.add(_name(node))
             elif node.tagName == "Table":
                 path = _section(node, "DataPath")
@@ -306,7 +309,8 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
                 ref = ".".join(parts[:2]) if "StandardCommand" in parts else value
                 return value if exists(ref) else None
         if tag == "CommandSource" and parts[0] == "Item":
-            return item_link(parts, 1)
+            # 1C has accepted the source in this form, whatever its kind.
+            return item_link(parts, 1, same)
         if tag == "Item" and node.parentNode.localName == "AdditionSource":
             return targets.get(value.casefold())
         if tag == "AssociatedTableElementId":
