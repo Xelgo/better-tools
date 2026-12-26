@@ -770,6 +770,16 @@ class RunToCursor(Debugger):
         self.assertEqual(self.fake.temporary, [2])
         self.assertEqual(self.fake.steps, ["Continue", "Continue"])
 
+    def test_another_stopped_target_reaches_the_cursor(self):
+        self.fake.targets.append(OTHER)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: "u" in self.session1c.stops, True)
+        self.post("/api/debug", **self.request)
+        self.assertEqual(self.fake.temporary, [7])
+        self.fake.stop(7, target=OTHER)
+        self.wait(lambda: self.session1c.stops["u"]["frames"][0]["line"], 7)
+        self.assertEqual(self.fake.temporary, [])
+
     def test_lost_connection(self):
         self.proceed()
         self.fake.events.put("<broken")

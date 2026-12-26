@@ -308,7 +308,9 @@ class DebugSession:
                 # The wire stack starts at the caller. Evaluation levels count from the callee.
                 frames.reverse()
                 newly_stopped = uid not in self.stops
-                if newly_stopped:
+                # 1C can release a second client without telling, so its old stop is still here.
+                reached = self.cursor and (frames[0]["path"], frames[0]["line"]) == (self.cursor["path"], self.cursor["line"])
+                if newly_stopped or reached:
                     self.cancel_cursor()
                     if self.error == CURSOR_INTERRUPTED:
                         self.error = ""
