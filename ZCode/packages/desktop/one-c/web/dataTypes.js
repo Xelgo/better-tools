@@ -29,7 +29,7 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
   const selected = new Set(initial.map(keyOf));
   const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
   const modeNames = { Extend:tr("＋ Расширяемое"), Check:tr("✓✓ Проверять, не подключать"), Notify:tr("✓ Проверять, подключать") };
-  field("Dialog").classList.toggle("adoptedType", adopted);
+  field("Dialog").classList.toggle("adoptedType", !!adopted);
   field("TypeEditor").setAttribute("aria-label", sourceGroups ? tr("Источник") : tr("Тип данных"));
   tree.setAttribute("aria-label", sourceGroups ? tr("Источники") : tr("Типы данных"));
   search.setAttribute("aria-label", sourceGroups ? tr("Поиск источника") : tr("Поиск типа данных"));
