@@ -1,5 +1,10 @@
 """Definition lookups from saved BSL through the MCP tool and IDE reader."""
 
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from check_forms import descriptor, name, project, write
 from test_mcp_modules import McpArea, PURPOSE, method
 

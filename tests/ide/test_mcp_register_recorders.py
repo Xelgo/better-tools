@@ -1,10 +1,13 @@
 """Exercise reverse RegisterRecords, optionally through the real MCP stdio transport."""
 
 import os
+import sys
 import subprocess
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from check_forms import descriptor, name, write
 from check_metadata_scenarios import APP, MCP
