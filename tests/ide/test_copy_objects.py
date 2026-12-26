@@ -36,6 +36,8 @@ PREDEFINED = "Catalogs/Товары/Ext/Predefined.xml"
 TEMPLATE = "Catalogs/Товары/Templates/Бланк/Ext/Template.bin"
 ITEMS = [dict(kind="CommonModule", name="Обмен"), dict(kind="Catalog", name="Товары")]
 JOURNAL = "DocumentJournals/Сводный.xml"
+EXTENSION = ("<ObjectBelonging>Adopted</ObjectBelonging>"
+             "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>")
 
 
 def refs(*names):
@@ -57,7 +59,8 @@ def journal(root):
 
 
 def configuration(root, entries=(), props="", version="2.20"):
-    text = descriptor("Configuration", "Учёт", "".join(f"<{k}>{n}</{k}>" for k, n in entries), props)
+    name = "Дополнение" if "ConfigurationExtensionPurpose" in props else "Учёт"
+    text = descriptor("Configuration", name, "".join(f"<{k}>{n}</{k}>" for k, n in entries), props)
     spaces = namespaces("app cfg cmi ent lf style sys v8 v8ui web win xr xs xsi pal", version)
     write(root, CONFIG, f'<MetaDataObject version="{version}"{spaces}>' + text.partition(">")[2])
     return Dump(root)
@@ -143,6 +146,39 @@ class Objects(unittest.TestCase):
                     result = object_check.check(dest, {"fqn": kind + "." + name + suffix})
                     self.assertEqual(result["errors"], 0, result["findings"])
 
+        addon = self.folder / "Расширение"
+        props = EXTENSION + "<NamePrefix>Пр_</NamePrefix>" + (
+            "<ConfigurationExtensionCompatibilityMode>Version8_5_1</ConfigurationExtensionCompatibilityMode>")
+        configuration(addon, props=props, version="2.21")
+        ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", owner="main", path=str(addon)))
+        path = prefix(ws.state["projects"][-1]["id"]) + CONFIG
+        refused = {"Language", "Interface", "CommonAttribute", "WebSocketClient", "SettingsStorage", "Bot",
+                   "PaletteColor", "Sequence"}
+        plan = execute(ws, dict(op="preview", path=path, paste=data))
+        for kind in refused:
+            self.assertIn("Тест" + kind, " ".join(plan["blocked"]))
+        with self.assertRaisesRegex(ValueError, "8.5.1"):
+            execute(ws, dict(op="paste", path=path, paste=data, digest=plan["digest"]))
+        self.assertFalse(list(addon.glob("*/*.xml")))
+        selected = [i for i in items if i["kind"] not in refused]
+        result = self.paste(ws, self.copy(ws, selected), path)
+        self.assertEqual(result["names"], ["Пр_" + i["name"] for i in selected])
+        for kind, tag, suffix in (("HTTPService", "RootURL", ""), ("WebService", "DescriptorFileName", ".1cws")):
+            name = "Пр_Тест" + kind
+            self.assertEqual(xml(addon / object_path(kind, name)).findtext(".//" + tag), name + suffix)
+
+    def test_service_publication_conflict(self):
+        ws = self.area(configuration(self.src, [("HTTPService", "Обмен")]))
+        rel = object_path("HTTPService", "Обмен")
+        write(self.src, rel, descriptor("HTTPService", "Обмен", properties="<RootURL>api</RootURL>"))
+        data = self.copy(ws, [dict(kind="HTTPService", name="Обмен")])
+        target = self.area(configuration(self.dst))
+        self.paste(target, data)
+        self.assertEqual(xml(self.dst / rel).findtext(".//RootURL"), "api")
+        plan = execute(target, dict(op="preview", path=CONFIG, paste=data))
+        self.assertRegex(" ".join(plan["blocked"]), "Обмен.*api")
+        self.assertFalse((self.dst / object_path("HTTPService", "Обмен1")).exists())
+
     def test_whole_and_parts(self):
         ws = self.area(sample(self.src))
         data = self.copy(ws)
@@ -200,7 +236,7 @@ class Objects(unittest.TestCase):
         ws = self.area(configuration(self.src, [("CommonModule", "Обмен"), ("CommonModule", "доп_Обмен")]))
         for name in ("Обмен", "доп_Обмен"):
             write(self.src, object_path("CommonModule", name), descriptor("CommonModule", name))
-        props = "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose><NamePrefix>Доп_</NamePrefix>"
+        props = EXTENSION + "<NamePrefix>Доп_</NamePrefix>"
         configuration(self.dst, [("CommonModule", "Доп_Обмен1")], props)
         write(self.dst, "CommonModules/Доп_Обмен1.xml", descriptor("CommonModule", "Доп_Обмен1"))
         ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", owner="main", path=str(self.dst)))
@@ -210,14 +246,15 @@ class Objects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "уже существует"):
             execute(ws, dict(op="preview", paste=data, path=path, name="Доп_Обмен"))
 
-    def adopted(self, ws, children="", name_prefix="Пр_"):
-        props = f"<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose><NamePrefix>{name_prefix}</NamePrefix>"
-        configuration(self.dst, [("Catalog", "Товары")], props)
-        uid = xml(self.src / CAT)[0].get("uuid")
+    def adopted(self, ws, children="", name_prefix="Пр_", kind="Catalog", name="Товары", extra=()):
+        props = EXTENSION + f"<NamePrefix>{name_prefix}</NamePrefix>"
+        configuration(self.dst, [(kind, name), *extra], props)
+        rel = object_path(kind, name)
+        uid = xml(self.src / rel)[0].get("uuid")
         adopted = f"<ObjectBelonging>Adopted</ObjectBelonging><ExtendedConfigurationObject>{uid}</ExtendedConfigurationObject>"
-        write(self.dst, CAT, descriptor("Catalog", "Товары", children, adopted))
+        write(self.dst, rel, descriptor(kind, name, children, adopted))
         ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", owner="main", path=str(self.dst)))
-        return prefix(ws.state["projects"][-1]["id"]) + CAT
+        return prefix(ws.state["projects"][-1]["id"]) + rel
 
     def test_adopted_part_names(self):
         ws = self.area(sample(self.src))
@@ -279,6 +316,65 @@ class Objects(unittest.TestCase):
         write(self.dst, CAT, before.replace("</ChildObjects>", children + "</ChildObjects>"))
         self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Карточка"])
 
+    def form_source(self, kind, name, attr, datatype, column, settings="", children="", extra=()):
+        ws = self.area(configuration(self.src, [(kind, name), *extra]))
+        rel = object_path(kind, name)
+        write(self.src, rel, descriptor(kind, name, children + "<Form>Вид</Form>"))
+        form = rel[:-4] + "/Forms/Вид"
+        write(self.src, form + ".xml", descriptor("Form", "Вид"))
+        write(self.src, form + "/Ext/Form.xml",
+              '<Form xmlns:v8="v8" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">'
+              f'<ChildItems><LabelField name="Значение" id="2"><DataPath>{attr}.{column}</DataPath>'
+              f'</LabelField></ChildItems><Attributes><Attribute name="{attr}" id="1">'
+              f'<Type><v8:Type>cfg:{datatype}</v8:Type></Type><MainAttribute>true</MainAttribute>'
+              f'{settings}</Attribute></Attributes></Form>')
+        return ws, self.copy(ws, [dict(kind="Form", name="Вид")], rel)
+
+    def test_adopted_list_and_record_set(self):
+        for kind, name, attr, datatype, tag in (
+                ("Catalog", "Товары", "Список", "DynamicList", "Attribute"),
+                ("InformationRegister", "Цены", "Список", "DynamicList", "Dimension"),
+                ("InformationRegister", "Цены", "Набор", "InformationRegisterRecordSet.Цены", "Resource")):
+            with self.subTest(kind=kind, attr=attr):
+                self.src, self.dst = self.folder / (kind + attr), self.folder / ("Пр_" + kind + attr)
+                settings = ('<Settings xsi:type="DynamicList"><ManualQuery>false</ManualQuery>'
+                            f'<DynamicDataRead>true</DynamicDataRead><MainTable>{kind}.{name}</MainTable>'
+                            '</Settings>') if datatype == "DynamicList" else ""
+                member = field("Марка", kind=tag)
+                ws, data = self.form_source(kind, name, attr, datatype, "Марка", settings, member)
+                path = self.adopted(ws, kind=kind, name=name)
+                rel = self.dst / object_path(kind, name)
+                before = rel.read_text("utf-8-sig")
+                view = execute(ws, dict(op="preview", paste=data, path=path))
+                self.assertIn(attr + ".Марка", " ".join(view["blocked"]))
+                with self.assertRaisesRegex(ValueError, 'заимствуйте поле "Марка"'):
+                    execute(ws, dict(op="paste", paste=data, path=path, digest=view["digest"]))
+                self.assertEqual(before, rel.read_text("utf-8-sig"))
+                self.assertFalse(rel.with_suffix("").exists())
+                write(self.dst, rel, before.replace("</ChildObjects>", member + "</ChildObjects>"))
+                self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Вид"])
+
+    def test_adopted_manual_query(self):
+        settings = ('<Settings xsi:type="DynamicList"><ManualQuery>true</ManualQuery>'
+                    '<QueryText>ВЫБРАТЬ Код КАК Метка ИЗ Справочник.Товары</QueryText>'
+                    '<MainTable>Catalog.Товары</MainTable></Settings>')
+        ws, data = self.form_source("Catalog", "Товары", "Список", "DynamicList", "Метка", settings)
+        self.assertEqual(self.paste(ws, data, self.adopted(ws))["names"], ["Пр_Вид"])
+
+    def test_adopted_report_settings(self):
+        ws, data = self.form_source("Report", "Продажи", "Отчет", "ReportObject.Продажи",
+                                    "SettingsComposer.Settings.Filter")
+        path = self.adopted(ws, kind="Report", name="Продажи")
+        self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Вид"])
+
+    def test_adopted_common_attribute(self):
+        common = [("CommonAttribute", "Зона")]
+        ws, data = self.form_source("Catalog", "Товары", "Объект", "CatalogObject.Товары", "Зона", extra=common)
+        path = self.adopted(ws, extra=common)
+        view = execute(ws, dict(op="preview", paste=data, path=path))
+        self.assertIn("Объект.Зона", " ".join(view["blocked"]))
+        self.assertNotIn("заимствуйте", " ".join(view["blocked"]))
+
     def test_journal_loses_a_column(self):
         entries = [("DocumentJournal", "Сводный"), ("Document", "Заказ"), ("Document", "Возврат")]
         ws = self.area(configuration(self.src, entries))
@@ -326,27 +422,38 @@ class Objects(unittest.TestCase):
         self.assertEqual(self.paste(target, data)["missing"], ["Catalog.Группы"])
         self.assertEqual([n.text for n in xml(self.dst / rel).iter("Object")], ["Catalog.Товары"])
 
-    def test_required_collections(self):
+    def test_optional_collections(self):
         ref = "Catalog.Группы"
-        item = refs(ref)
         cases = [
-            ("Catalog", f"<Owners>{item}</Owners><CodeSeries>WithinOwnerSubordination</CodeSeries>", ref),
+            ("Catalog", "Owners", ref, "<CodeSeries>WithinOwnerSubordination</CodeSeries>"),
+            ("FilterCriterion", "Content", ref + ".Attribute.Метка", "<Type><v8:Type>xs:string</v8:Type></Type>"),
+            ("FunctionalOption", "Content", ref, "<Location>Constant.Флаг</Location>"),
+            ("Sequence", "RegisterRecords", "InformationRegister.Цены", "<Documents>" + refs("Document.Чек") + "</Documents>"),
+        ]
+        ws = self.area(configuration(self.src, [(kind, "Новый") for kind, *_ in cases]))
+        target = self.area(configuration(self.dst, [("Constant", "Флаг"), ("Document", "Чек")]))
+        write(self.dst, "Constants/Флаг.xml", descriptor("Constant", "Флаг"))
+        write(self.dst, "Documents/Чек.xml", descriptor("Document", "Чек"))
+        for kind, tag, label, props in cases:
+            with self.subTest(kind=kind):
+                item = f"<xr:Object>{label}</xr:Object>" if kind == "FunctionalOption" else refs(label)
+                rel = object_path(kind, "Новый")
+                write(self.src, rel, descriptor(kind, "Новый", properties=props + f"<{tag}>{item}</{tag}>"))
+                data = self.copy(ws, [dict(kind=kind, name="Новый")])
+                self.assertEqual(self.paste(target, data)["missing"], [label])
+                self.assertEqual(len(xml(self.dst / rel).find(".//" + tag)), 0)
+
+    def test_required_collections(self):
+        cases = [
             ("DefinedType", "<Type><v8:TypeSet>cfg:DefinedType.Код</v8:TypeSet></Type>", "DefinedType.Код"),
-            ("FilterCriterion", "<Type><v8:Type>xs:string</v8:Type></Type><Content>"
-             + refs(ref + ".Attribute.КодГруппы") + "</Content>", ref + ".Attribute.КодГруппы"),
-            ("FunctionalOption", "<Location>Constant.Флаг</Location><Content>"
-             f"<xr:Object>{ref}</xr:Object></Content>", ref),
             ("FunctionalOptionsParameter", "<Use>" + refs("InformationRegister.Цены.Dimension.Товар")
              + "</Use>", "InformationRegister.Цены.Dimension.Товар"),
             ("ChartOfCalculationTypes", "<BaseCalculationTypes>" + refs("ChartOfCalculationTypes.База")
              + "</BaseCalculationTypes>", "ChartOfCalculationTypes.База"),
             ("Sequence", "<Documents>" + refs("Document.Чек") + "</Documents>", "Document.Чек"),
-            ("Sequence", "<RegisterRecords>" + refs("InformationRegister.Цены") + "</RegisterRecords>",
-             "InformationRegister.Цены"),
         ]
         ws = self.area(configuration(self.src, sorted({(kind, "Новый") for kind, _, _ in cases})))
-        target = self.area(configuration(self.dst, [("Constant", "Флаг")]))
-        write(self.dst, "Constants/Флаг.xml", descriptor("Constant", "Флаг"))
+        target = self.area(configuration(self.dst))
         for kind, props, label in cases:
             with self.subTest(kind=kind, label=label):
                 rel = object_path(kind, "Новый")
@@ -459,7 +566,7 @@ class Objects(unittest.TestCase):
         area = self.folder / "Область"
         area.mkdir()
         ws = self.area(Dump(area))
-        configuration(self.dst, props="<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>")
+        configuration(self.dst, props=EXTENSION)
         ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", path=str(self.dst)))
         path = prefix(ws.state["projects"][-1]["id"]) + CONFIG
         result = self.paste(ws, data, path)
