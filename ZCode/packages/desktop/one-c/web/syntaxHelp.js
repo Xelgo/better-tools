@@ -45,6 +45,7 @@ window.syntaxHelp = (() => {
     if (!hits?.length) return;
     const type = owner?.toLowerCase();
     const match = type && hits.find(n => ancestors(n).some(p => p.keys.includes(type)));
+    if (type && !match) return;
     return { version, text: match ? owner + "." + word : word, kind };
   }
 

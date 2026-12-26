@@ -85,6 +85,43 @@ class UsagePanel(Browser):
             page.keyboard.press("F12")
             page.wait_for_function("editor.getPosition().lineNumber === 13")
 
+    def test_row_column_and_unknown_member(self):
+        form = f"{DOC}/Forms/{FORM}/Ext/Form/Module.bsl"
+        write(self.root, form, """Процедура Проверить(Другое)
+    Для Каждого СтрокаТЧ Из Объект.Товары Цикл
+        Итог = СтрокаТЧ.Количество;
+    КонецЦикла;
+    Итог = Другое.Цена;
+    Итог = Получить().Цена;
+    М = Новый Массив;
+    М.Добавить(1);
+    Итог = Неизвестный.Цена;
+    Итог = М.Цена;
+КонецПроцедуры""")
+        def help_index(route):
+            if "page" in route.request.post_data_json:
+                route.fulfill(json={"html": "<p>Метод массива</p>"})
+                return
+            route.fulfill(json={"version": "8.5.1", "rows": [
+                [-1, "Покупка", "Purchase", "type"], [0, "Цена", "Price", "property"],
+                [-1, "Массив", "Array", "type"], [2, "Добавить", "Add", "method"]]})
+
+        with self.session(route=("**/api/syntax-help", help_index)) as page:
+            open_module(page, form)
+            page.evaluate("projects.versions.unshift('8.5.1')")
+            for line in (5, 6, 9, 10):
+                self.at(page, line, "Цена")
+                self.assertEqual(page.evaluate("bslContext.definition(editor.getModel(), editor.getPosition(), {})"), [])
+            page.evaluate("bslContext.goToDefinition()")
+            expect(page.locator("#status")).to_contain_text("Определение не найдено")
+            self.at(page, 8, "Добавить")
+            page.keyboard.press("F12")
+            expect(page.locator("#syntaxArticle")).to_have_text("Метод массива")
+            page.keyboard.press("Escape")
+            self.at(page, 3, "Количество")
+            page.keyboard.press("F12")
+            self.card(page, DOC + ".xml", "Количество")
+
     def test_metadata_and_type_names(self):
         path = self.root / "Configuration.xml"
         write(self.root, path.name, path.read_text("utf-8-sig").replace("</ChildObjects>",
