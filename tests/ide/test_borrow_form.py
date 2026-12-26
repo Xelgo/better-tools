@@ -96,21 +96,73 @@ class BorrowForm(McpArea):
         self.assertEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")], ["Вес", "Место"])
         self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
 
-    def test_accounting_list_and_unknown_table(self):
-        self.register_form(("Итоги", "AccountingRegister.Счета.BalanceAndTurnovers", "СуммаOpeningBalanceDr", ""),
-                           ("Проводки", "AccountingRegister.Счета.DrCrTurnovers", "ИтогОборот", ""),
-                           ("Прочее", "AccountingRegister.Прочее.Unknown", "Итог", ""))
+    def accounting_form(self, fields, *lists, main=False, existing=""):
+        self.register_form(*lists, main=main)
         config = "Configuration.xml"
-        write(self.src, config, self.text(self.src, config).replace(
-            "</ChildObjects>", "<AccountingRegister>Счета</AccountingRegister></ChildObjects>"))
+        members = "<ChartOfAccounts>План</ChartOfAccounts><AccountingRegister>Счета</AccountingRegister>"
+        write(self.src, config, self.text(self.src, config).replace("</ChildObjects>", members + "</ChildObjects>"))
+        describe(self.src, "ChartsOfAccounts/План.xml", descriptor("ChartOfAccounts", "План"))
         path = "AccountingRegisters/Счета.xml"
-        describe(self.src, path, descriptor("AccountingRegister", "Счета", "<Correspondence>true</Correspondence>",
-                                            descriptor("Resource", "Сумма") + descriptor("Resource", "Итог")))
+        props = "<ChartOfAccounts>ChartOfAccounts.План</ChartOfAccounts><Correspondence>true</Correspondence>"
+        describe(self.src, path, descriptor("AccountingRegister", "Счета", props, fields))
+        if existing:
+            self.assertTrue(self.ask("borrow_metadata", fqn="AccountingRegister.Счета." + existing)["created"])
         self.add(fqn=FQN)
-        register = xml(self.ext / path)[0]
+        return xml(self.ext / path)[0]
+
+    def test_accounting_list_and_unknown_table(self):
+        register = self.accounting_form(
+            descriptor("Resource", "Сумма") + descriptor("Resource", "Итог"),
+            ("Итоги", "AccountingRegister.Счета.BalanceAndTurnovers", "СуммаOpeningBalanceDr", ""),
+            ("Проводки", "AccountingRegister.Счета.DrCrTurnovers", "ИтогОборот", ""),
+            ("Прочее", "AccountingRegister.Прочее.Unknown", "Итог", ""))
         self.assertEqual(register.findtext("Properties/Correspondence"), "true")
         self.assertEqual([p.text for p in register.findall("ChildObjects/Resource/Properties/Name")], ["Сумма", "Итог"])
         self.assertFalse((self.ext / "AccountingRegisters/Прочее.xml").exists())
+
+    def test_accounting_splitted_balances(self):
+        resources = ("Сумма", "Вес", "Итог", "Размер", "Цена", "ЦенаОборот", "СуммаSplitted")
+        register = self.accounting_form(
+            "".join(descriptor("Resource", name) for name in resources),
+            ("Дебет", "AccountingRegister.Счета.Balance", "СуммаSplittedBalanceDr", ""),
+            ("Кредит", "AccountingRegister.Счета.Balance", "ВесРазвернутыйОстатокКт", ""),
+            ("Начало", "AccountingRegister.Счета.BalanceAndTurnovers", "ИтогOpeningSplittedBalanceCr", ""),
+            ("Конец", "AccountingRegister.Счета.BalanceAndTurnovers", "РазмерКонечныйРазвернутыйОстатокДт", ""),
+            ("Обороты", "AccountingRegister.Счета.Turnovers", "ЦенаОборот", ""))
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/Resource/Properties/Name")],
+                              ["Сумма", "Вес", "Итог", "Размер", "ЦенаОборот"])
+        self.assertFalse((self.ext / "ChartsOfAccounts/План.xml").exists())
+
+    def check_accounting_columns(self, table, quantity, currency, *, main=False):
+        columns = f"<Field><field>{quantity}</field></Field><Field><field>{currency}</field></Field>"
+        register = self.accounting_form(
+            descriptor("Resource", "Количество", "<Balance>false</Balance>") +
+            descriptor("Dimension", "Валюта", "<Balance>false</Balance>") + descriptor("Resource", "Итог"),
+            ("Список", "AccountingRegister.Счета" + table, "AccountDr", columns), main=main)
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertTrue((self.ext / "ChartsOfAccounts/План.xml").exists())
+        self.assertEqual([p.text for p in register.findall("ChildObjects/*/Properties/Balance")], ["false", "false"])
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")],
+                              ["Количество", "Валюта"])
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+
+    def test_accounting_register_columns(self):
+        self.check_accounting_columns("", "КоличествоDr", "ВалютаCr", main=True)
+
+    def test_accounting_records_columns(self):
+        self.check_accounting_columns(".RecordsWithExtDimensions", "КоличествоКт", "ВалютаДт")
+
+    def test_accounting_dr_cr_turnovers_columns(self):
+        self.check_accounting_columns(".DrCrTurnovers", "КоличествоDr", "ВалютаCr")
+
+    def test_accounting_existing_dimension(self):
+        register = self.accounting_form(
+            descriptor("Dimension", "Валюта", "<Balance>false</Balance>"),
+            ("Движения", "AccountingRegister.Счета", "ВалютаCr", ""), existing="Dimension.Валюта")
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertEqual(register.findtext("ChildObjects/Dimension/Properties/Balance"), "false")
+        self.assertFalse((self.ext / "ChartsOfAccounts/План.xml").exists())
 
     def test_additional_lists_in_layout(self):
         self.register_form(

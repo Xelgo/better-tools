@@ -90,16 +90,47 @@ def references(obj):
                 yield pair
 
 
-def register_paths(obj, paths):
-    """Resolve generated columns such as ВесОстаток only when no actual field has that name."""
+ACCOUNT_COLUMNS = {"accountdr", "accountcr", "счетдт", "счеткт", "счётдт", "счёткт"}
+SIDES = ("dr", "cr", "дт", "кт")
+BALANCES = (
+    "balance", "balancedr", "balancecr", "splittedbalancedr", "splittedbalancecr",
+    "остаток", "остатокдт", "остатоккт", "развернутыйостатокдт", "развернутыйостатоккт",
+    "развёрнутыйостатокдт", "развёрнутыйостатоккт",
+)
+TURNOVERS = ("turnover", "turnoverdr", "turnovercr", "receipt", "expense",
+             "оборот", "оборотдт", "обороткт", "приход", "расход")
+RESOURCE_SUFFIXES = {
+    "Balance": BALANCES,
+    "Turnovers": TURNOVERS,
+    "DrCrTurnovers": TURNOVERS,
+    "BalanceAndTurnovers": TURNOVERS + tuple(
+        prefix + suffix for suffix in BALANCES
+        for prefix in (("opening", "closing") if suffix.isascii() else ("начальный", "конечный"))
+    ),
+}
+
+
+def register_paths(obj, paths, virtual):
+    """Match whole generated names. A literal field wins, then the longest suffix."""
     fields = {object_name(c).casefold(): c.tag for c in obj.findall("ChildObjects/*") if c.tag in FIELDS}
-    for name, *tail in paths:
-        if name not in fields:
-            resource = re.sub(r"(?:(?:начальный|конечный)?остаток|оборот|приход|расход|"
-                              r"(?:opening|closing)?balance|turnover|receipt|expense)(?:дт|кт|dr|cr)?$", "", name)
-            if fields.get(resource) == "Resource":
-                name = resource
-        yield (name, *tail)
+    columns = {}
+    sides = obj.tag == "AccountingRegister" and virtual in ("", "RecordsWithExtDimensions", "DrCrTurnovers")
+    required = set()
+    names = {p[0] for p in paths if p} - fields.keys()
+    if virtual == "DrCrTurnovers":
+        required.add("Correspondence")
+    if sides and names & ACCOUNT_COLUMNS:
+        required.update({"ChartOfAccounts", "Correspondence"})
+    for name in sorted(fields, key=len):
+        suffixes = RESOURCE_SUFFIXES.get(virtual, ()) if fields[name] == "Resource" else ()
+        if sides and fields[name] in ("Dimension", "Resource"):
+            suffixes += SIDES
+        for suffix in suffixes:
+            if name + suffix in names:
+                columns.setdefault(name + suffix, name)
+                if suffix in SIDES:
+                    required.add("Correspondence")
+    return {(columns.get(p[0], p[0]), *p[1:]) for p in paths if p}, required
 
 
 class Descriptor:
@@ -316,16 +347,14 @@ class BorrowPlan:
                 self.dependency(*pair)
         return ref
 
-    def form_owner(self, rel, doc, virtual):
+    def form_owner(self, rel, doc, required):
         # Справочник мог уже попасть в расширение как тип ссылки без свойств владельца.
         # Связанные поля формы требуют свойств, определяющих стандартные реквизиты.
         raw = self.current(rel)
         parent = xml(raw)[0]
-        required = doc.owner_properties()
+        required.update(doc.owner_properties())
         if parent.tag in ("Document", "Task", "BusinessProcess"):
             required.update({"NumberType", "NumberLength", "NumberAllowedLength"})
-        if virtual == "DrCrTurnovers":
-            required.add("Correspondence")
         props = parent.find("Properties")
         missing = required.difference(c.tag for c in props)
         if not missing:
@@ -333,9 +362,13 @@ class BorrowPlan:
         parts = "".join(doc.properties(doc.obj, "0.0", missing))
         if not parts:
             return
-        anchor = next((i for i, child in enumerate(props) if child.tag == "RegisterRecords"), None)
+        anchor = next((i for i, child in enumerate(props) if child.tag in ("RegisterRecords", "Correspondence")), None)
         key = "0.0." + str(list(parent).index(props))
         self.files[rel] = creation.insert(raw, key, formatted(parts, 3), anchor)
+        if "ChartOfAccounts" in missing:
+            pair = reference(doc.obj.findtext("Properties/ChartOfAccounts", ""))
+            if pair:
+                self.dependency(*pair)
         if "Owners" in missing:
             for item in doc.obj.findall("Properties/Owners/Item"):
                 pair = reference(item.text or "")
@@ -344,9 +377,10 @@ class BorrowPlan:
 
     def form_fields(self, rel, paths, all_members, *, virtual=""):
         doc = self.descriptor(rel)
-        self.form_owner(rel, doc, virtual)
-        if virtual and doc.obj.tag != "InformationRegister":
-            paths = set(register_paths(doc.obj, paths))
+        required = set()
+        if doc.obj.tag == "AccountingRegister" or (virtual and doc.obj.tag == "AccumulationRegister"):
+            paths, required = register_paths(doc.obj, paths, virtual)
+        self.form_owner(rel, doc, required)
         for obj, ref in indexed(doc.obj, "0.0", "ChildObjects"):
             if obj.tag not in FIELDS or obj.tag == "EnumValue":
                 continue
@@ -355,7 +389,13 @@ class BorrowPlan:
             if not all_members and not remaining:
                 continue
             chain = [(obj, ref)]
-            self.field(rel, chain)
+            target_ref = self.field(rel, chain)
+            if doc.obj.tag == "AccountingRegister" and obj.findtext("Properties/Balance") == "false":
+                raw = self.current(rel)
+                target = next(c for c, key in indexed(xml(raw)[0], "0.0", "ChildObjects") if key == target_ref)
+                if target.find("Properties/Balance") is None:
+                    key = target_ref + "." + str(list(target).index(target.find("Properties")))
+                    self.files[rel] = creation.insert(raw, key, "<Balance>false</Balance>")
             if obj.tag == "TabularSection":
                 # cfe-borrow §5.3：表单关联整张表，单列命令则只走 field()。
                 for column, key in indexed(obj, ref, "ChildObjects"):

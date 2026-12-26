@@ -51,6 +51,10 @@ def _attribute_paths(root, main, *, virtual=False):
             paths.update(e.text[len(prefix):] for e in root.iter("DataPath") if (e.text or "").startswith(prefix))
     settings = main.find("Settings")
     if settings is not None:
+        if virtual or main.findtext("MainAttribute") != "true" or settings.findtext("MainTable", "").startswith("AccountingRegister."):
+            for field in settings.findall("Field/field"):
+                if field.text:
+                    paths.add(field.text.removeprefix(name + "."))
         for section in ("Selection", "ListSettings"):
             for field in settings.findall(f".//{section}//field"):
                 if field.text:
@@ -94,9 +98,6 @@ def list_field_paths(base):
         if not virtual and attr.findtext("MainAttribute") == "true":
             continue  # The ordinary main table follows the form's Form/All mode.
         paths = _attribute_paths(base, attr, virtual=bool(virtual))
-        for field in attr.findall("Settings/Field/field"):
-            if field.text:
-                paths.add(field.text.removeprefix(attr.get("name", "") + "."))
         yield kind, name, virtual, {tuple(p.casefold().split(".")) for p in paths}
 
 
