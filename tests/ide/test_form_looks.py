@@ -599,10 +599,17 @@ class MeasuredForms(unittest.TestCase):
                         self.assertAlmostEqual(w, width - (40 if i == 3 else 0), delta=1)
                     self.assertAlmostEqual(boxes[4][2], 451, delta=1)
                     self.assertAlmostEqual(boxes[5][2], room - 451 - 16, delta=1)
-                    self.assertEqual(boxes[5][1], 530)
+                    # Only visible in the wide reference. The toolbar wraps in the narrow preview.
+                    if room == 1704:
+                        self.assertEqual(boxes[5][1], 530)
                     self.assertEqual(page.locator(".viewStatus").count(), 0)
                 show(page, "Шапка отдельно", [header], room=804, look=look)
                 self.assertEqual(page.locator(".stackGroup").count(), 0)
+            show(page, "Панели", [grid, table("Список", field("Код"), bar=True),
+                                 table("Отбор", field("Вид"), bar=True, ViewStatusLocation="Bottom")],
+                 dict(Список=dict(dataType="ДинамическийСписок")), room=867)
+            self.assertEqual(page.locator(".viewStatus").evaluate_all("els => els.map(e => e.parentElement.dataset.control)"),
+                             ["Список", "Отбор"])
             browser.close()
 
     def test_field_appearance(self):
