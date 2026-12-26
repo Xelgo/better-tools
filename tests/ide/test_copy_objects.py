@@ -243,7 +243,9 @@ class Objects(unittest.TestCase):
         ws = self.area(sample(self.src))
         target = self.area(configuration(self.dst, [("Catalog", "Товары")],
                            "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
-        write(self.dst, CAT, descriptor("Catalog", "Товары", properties="<ObjectBelonging>Adopted</ObjectBelonging>"))
+        uid = xml(self.src / CAT)[0].get("uuid")
+        props = f"<ObjectBelonging>Adopted</ObjectBelonging><ExtendedConfigurationObject>{uid}</ExtendedConfigurationObject>"
+        write(self.dst, CAT, descriptor("Catalog", "Товары", properties=props))
         data = self.copy(ws, [dict(kind="Template", name="Бланк")], CAT)
         with self.assertRaisesRegex(ValueError, "основную конфигурацию.*Товары"):
             execute(target, dict(op="preview", path=CAT, paste=data))
@@ -383,8 +385,9 @@ class Objects(unittest.TestCase):
                 write(self.src, object_path(kind, "Остатки"), descriptor(kind, "Остатки", properties=mode))
                 body = dict(path=CONFIG, duplicate=dict(kind=kind, name="Остатки"))
                 plan = execute(ws, dict(body, op="preview"))
-                self.assertIn("вместе с документом", " ".join(plan["blocked"]))
-                with self.assertRaisesRegex(ValueError, "Скопируйте регистр .*вместе с документом"):
+                message = 'Скопируйте регистр "Остатки" вместе с документом'
+                self.assertIn(message, " ".join(plan["blocked"]))
+                with self.assertRaisesRegex(ValueError, message):
                     execute(ws, dict(body, op="paste", digest=plan["digest"]))
                 self.assertFalse((self.src / object_path(kind, "Остатки1")).exists())
 
@@ -648,6 +651,7 @@ class Objects(unittest.TestCase):
             else:
                 expect(page.locator("#wsApply")).to_be_hidden()
                 expect(page.locator("#wsFields")).not_to_contain_text("Нельзя удалить")
+                expect(page.locator("#wsFields")).not_to_contain_text("Остатки1")
             if shots := os.getenv("BT_COPY_SHOTS"):
                 for theme in ("light", "dark"):
                     page.evaluate("theme => ideTheme.set(theme)", theme)
