@@ -491,8 +491,10 @@ window.metadataTools = (() => {
         const purpose = box.querySelector(":checked").value;
         field("Default").checked = false;
         const fields = field("Fields");
-        fields.hidden = !(form && t?.n.kind === "Catalog" && purpose === "OBJECT" && schema.catalogFormFields);
-        if (!fields.hidden) catalogFormFields.render(fields, t.doc.catalogFields, t.doc);
+        const names = form && t.doc.formFields?.[purpose];
+        fields.hidden = !names;
+        // An element form keeps its empty start. A list and a document start with all their fields.
+        if (names) catalogFormFields.render(fields, names, t.doc, t.n.kind === "Document" || purpose === "LIST");
         showField("Default", form && !["CUSTOM","RECORD_SET"].includes(purpose));
         if (form && t.n.kind === "Document" && (!name.value || name.value === suggested)) {
           const base = {OBJECT:"ФормаДокумента",LIST:"ФормаСписка",CHOICE:"ФормаВыбора",CUSTOM:"Форма"}[purpose];

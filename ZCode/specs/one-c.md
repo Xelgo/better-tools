@@ -661,7 +661,7 @@ Scope Electron's single-instance lock to the canonical workspace directory via Z
 
     Запрошенные FQN регистров → читатель выбранного проекта → сохранённые RegisterRecords документов → recorders
 
-Читатель проверяет только документы, перечисленные в `Configuration.xml` выбранного проекта, и пропускает отсутствующие дескрипторы. За один запрос он читает каждый такой дескриптор один раз. Список вычисляется в памяти при каждом запросе, без записи свойств, индексов и кешей. После изменения движений следующий запрос показывает новое состояние. Проверить пакет регистров, удаление и возврат связи, несколько регистраторов, пустой список, изоляцию расширения от основной конфигурации и прямое открытие выгрузки.
+Читатель проверяет только документы, перечисленные в `Configuration.xml` выбранного проекта, и пропускает отсутствующие дескрипторы. За один запрос он читает каждый такой дескриптор один раз. Список вычисляется при каждом запросе, на диск ничего не пишется. Читатель помнит движения документов в памяти и заново читает только дескрипторы, у которых изменились время, размер или номер файла. Раздел **Регистраторы** карточки регистра берёт список из того же чтения при открытии раздела, а не карточки. У независимого регистра сведений раздела нет. После изменения движений следующий запрос показывает новое состояние. Проверить пакет регистров, удаление и возврат связи, несколько регистраторов, пустой список, изоляцию расширения от основной конфигурации и прямое открытие выгрузки.
 
 Для самой формы палитра показывает все переводы заголовка и даёт править их отдельно. Палитра и `form_element_properties` объединяют свойства по ключу и языку. Для каждого языка определять `mixed` отдельно. MCP возвращает `language` для переводов на другие языки и меняет только свойства без этой отметки. Если у элементов есть общий перевод только на другом языке, при записи сообщать, что общего русского перевода нет.
 
@@ -2262,7 +2262,9 @@ place a table with the standard row number and its metadata columns in declarati
 order. Reject unknown or duplicate bindings and names of individual table columns
 before publishing the form or updating the default-form reference.
 `setAsDefault` assigns `DefaultObjectForm`. Omitting `formFields` keeps the
-existing empty object layout. Verify the MCP snapshot, source XML, and default
+existing empty object layout. The wizard sends the same `formFields`, in the order
+set by the user: list columns of a catalog, header fields and tabular sections of a
+document. Both start selected, up to the limit of 128. Value storages are not offered. Verify the MCP snapshot, source XML, and default
 reference in a standalone project and in an extension outside the active workspace.
 
 ### Managed form command bindings

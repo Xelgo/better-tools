@@ -119,7 +119,8 @@ class McpRegisterRecorders(McpArea):
         batch = [*registers, registers[0]]
         with patch.object(metadata, "xml", track_xml):
             rows = self.details(extension.name, *batch, full=True)
-        self.assertEqual(reads, Counter(extension / metadata.object_path("Document", doc) for doc in registered))
+        # A document without a descriptor is noticed by its missing file and is not read.
+        self.assertEqual(reads, Counter(extension / metadata.object_path("Document", doc) for doc in (first, second)))
         expected = [[f"Document.{first}", f"Document.{second}"], [], [f"Document.{first}"], []]
         self.assertEqual([row["fqn"] for row in rows], batch)
         self.assertEqual([row["recorders"] for row in rows], [*expected, expected[0]])

@@ -3,6 +3,7 @@ const objectRelations = {
   "Функциональные опции": "FunctionalOption",
   "Последовательности": "Sequence",
   "Журналы": "DocumentJournal",
+  "Регистраторы": "Document",
   "Права": "Role",
   "Обмен данными": "ExchangePlan",
 };
@@ -516,6 +517,9 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
   const dataFile = children.find(n => ["predefined", "exchange", "xdto"].includes(n.kind));
   if (dataFile) sections.push(dataFile.label);
   if (doc) sections.push(tr.mark("Движения"), tr.mark("Последовательности"), tr.mark("Журналы"));
+  // An adopted register may leave its write mode to the main configuration.
+  if (/^(Accumulation|Accounting|Calculation|Information)Register$/.test(root.kind) && prop("WriteMode")?.value !== "Independent")
+    sections.push(tr.mark("Регистраторы"));
   const members = metadataTools.members(root.kind);
   if (members.includes("Form") || related("Form").length || root.props.some(p => p.key.endsWith("Form"))) sections.push("Формы");
   if (members.includes("Command") || related("Command").length) sections.push("Команды");

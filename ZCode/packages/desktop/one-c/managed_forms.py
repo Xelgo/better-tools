@@ -298,6 +298,28 @@ def catalog_fields(owner):
     return result
 
 
+def wizard_fields(owner, dump):
+    """Fields of the form wizard by purpose. A value storage cannot be shown on a form."""
+    import dynamic_list
+    from standard_attributes import available
+
+    def children(kind):
+        return [p.findtext("Name") for p in owner.findall(f"ChildObjects/{kind}/Properties")
+                if not any(t.text == "v8:ValueStorage" for t in p.findall("Type/Type"))]
+
+    if owner.tag == "Document":
+        standard = ["Номер"] if available(owner, "Number") else []
+        return dict(OBJECT=[*standard, "Дата", *children("Attribute"), *children("TabularSection")])
+    source = owner
+    if owner.findtext("Properties/ObjectBelonging") == "Adopted":
+        source = dynamic_list.source(dump, reference(owner, ()))
+    # The same columns that the reader accepts for a list.
+    columns = {info[0] for info in dynamic_list.table_fields(source).values()}
+    fields = catalog_fields(owner)
+    shown = {"Код", "Наименование", *children("Attribute")}
+    return dict(OBJECT=fields, LIST=[name for name in fields if name in columns & shown])
+
+
 def _validate_field_selection(names):
     if not isinstance(names, list) or not 1 <= len(names) <= 128:
         raise ValueError(tr("Выберите от 1 до 128 полей"))
