@@ -20,6 +20,10 @@ window.codeFolding = (() => {
   const directive = /^#\s*([\w\u0400-\u04ff]+)/;
 
   const preprocessor = text => keywords.get("#" + directive.exec(text)?.[1].toLowerCase());
+  function headerEnd(word) {
+    if (word === "тогда" || word === "then") return "if";
+    if (word === "цикл" || word === "do") return "loop";
+  }
 
   // Shared with indentation. Return whether Enter here would split a string.
   function scan(text, visit) {
@@ -49,14 +53,18 @@ window.codeFolding = (() => {
     };
     // Regions and preprocessor conditions may hold parts of the code blocks, so they are counted apart.
     const code = [], directives = [];
+    let statement = 0;
     function block(stack, { kind, role }, line, first) {
       if (role === "open") {
         // Methods are not nested: a method without its end does not take the next one.
         if (kind === "method") {
           stack.length = 0;
-          if (levels) levels[line] = directives.length;
+          if (levels) levels[line] = { level: 0, start: line };
         }
-        stack.push({ kind, line, branch: line });
+        const item = { kind, line, branch: line };
+        // 预处理分支互斥，下一分支应从 #If 之前的代码层级开始。
+        if (levels && kind === "#if") item.saved = code.slice();
+        stack.push(item);
         return;
       }
       const index = stack.findLastIndex(item => item.kind === kind);
@@ -64,7 +72,11 @@ window.codeFolding = (() => {
       if (index < 0) return;
       // The blocks inside have no end of their own, they are dropped.
       const [item] = stack.splice(index);
-      if (levels && first) levels[line] = code.length + directives.length;
+      if (levels && first) levels[line].level = code.length;
+      if (item.saved && role === "mid") {
+        code.splice(0, code.length, ...item.saved);
+        statement = 0;
+      }
       if (kind === "#region") {
         add(item.line, line);
         return;
@@ -79,6 +91,7 @@ window.codeFolding = (() => {
       call = 0, depth = 0; // The line of the outer bracket and the number of open brackets.
     lines.forEach((source, index) => {
       const line = index + 1, text = source.trimStart();
+      if (levels && text && text[0] !== "#") levels[line] = { level: code.length, start: statement || line };
       if (text.startsWith("//")) {
         comment ||= line;
         if (line - comment + 1 >= longComment) add(comment, line);
@@ -93,8 +106,11 @@ window.codeFolding = (() => {
       }
       if (text[0] !== "|") string = 0;
       else if (string) add(string, line);
-      if (levels && text[0] !== "|") levels[line] = code.length + directives.length;
+      if (levels && text[0] === "&") levels[line] = { level: 0, start: line };
+      let complete = text[0] === "&" || text[0] === "~", closing = true;
       const open = scan(text, (word, keyword, offset) => {
+        if (word === ";" || headerEnd(word)) complete = true;
+        if (word !== ";" && keyword?.role !== "close") closing = false;
         if (word === "(") {
           if (!depth++) call = line;
         } else if (word === ")") {
@@ -105,10 +121,20 @@ window.codeFolding = (() => {
         else if (keyword) {
           // A bracket that was not closed ends at the next statement.
           depth = 0;
-          block(code, keyword, line, !offset);
+          if (levels && !offset) levels[line].start = line;
+          complete = keyword.kind === "method" || keyword.kind === "try" || keyword.role === "close" ||
+            word === "иначе" || word === "else";
+          block(code, keyword, line, !offset || closing);
         }
       });
       string = open ? string || line : 0;
+      // 续行跟随语句首行移动，不能按块深度逐行重排。
+      if (levels) {
+        const start = levels[line].start;
+        const method = code.at(-1);
+        const declaration = method?.kind === "method" && method.line === start;
+        statement = open || depth || (!complete && !declaration) ? start : 0;
+      }
     });
     return { ends, closers };
   }
@@ -192,5 +218,5 @@ window.codeFolding = (() => {
     find(lines, levels);
     return levels;
   }
-  return { install, ranges, scan, preprocessor, indentLevels, keyword: word => keywords.get(word.toLowerCase()) };
+  return { install, ranges, scan, headerEnd, indentLevels, keyword: word => keywords.get(word.toLowerCase()) };
 })();

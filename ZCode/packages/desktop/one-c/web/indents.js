@@ -8,21 +8,25 @@ window.bslIndents = (() => {
   }
 
   // Count Then and Do instead of If and While: the condition can span several lines.
-  function continuation(text, step) {
-    if (text.startsWith("#")) {
-      const directive = codeFolding.preprocessor(text);
-      return directive && directive.role !== "close" ? step : "";
-    }
-    let extra = 0;
+  function continuation(model, line) {
+    const previous = model.getLineContent(line), text = previous.trimStart();
+    if (text.startsWith("#")) return;
+    let extra = 0, start, wrapped;
     const string = codeFolding.scan(text, (word, keyword) => {
+      const end = codeFolding.headerEnd(word);
+      if (keyword && keyword.role !== "close") start = keyword.kind;
+      if (end && start !== end) wrapped = end;
       if (keyword?.role === "close") extra = Math.max(0, extra - 1);
-      else if (["тогда", "then", "цикл", "do"].includes(word) ||
-          keyword?.kind === "method" || keyword?.kind === "try" || word === "иначе" || word === "else") {
+      else if (end || keyword?.kind === "method" || keyword?.kind === "try" || word === "иначе" || word === "else") {
         if (keyword?.role === "mid") extra = Math.max(1, extra);
         else extra++;
       }
     });
-    return string ? "|" : step.repeat(extra);
+    if (string) return leading(previous) + "|";
+    if (!extra) return;
+    // 多行条件的最后一行可能手动对齐，正文缩进以首行为准。
+    const base = wrapped ? opener(model, line, wrapped) : undefined;
+    return (base ?? leading(previous)) + unit(model).repeat(extra);
   }
 
   function enter() {
@@ -30,21 +34,18 @@ window.bslIndents = (() => {
     if (!writable(model) || editor.getSelections().length !== 1) return;
     const { lineNumber: line, column } = editor.getPosition();
     if (line < 2) return;
-    const previous = model.getLineContent(line - 1);
-    const extra = continuation(previous.trimStart(), unit(model));
-    if (!extra) return;
-    const text = leading(previous) + extra;
+    const text = continuation(model, line - 1);
+    if (!text) return;
     editor.executeEdits("bsl.enter", [{ range: new monaco.Range(line, 1, line, column), text }],
       [new monaco.Selection(line, text.length + 1, line, text.length + 1)]);
   }
 
-  // Only a complete branch or closing word needs a backward search. Stop at the nearest matching opener.
+  // Stop at the nearest matching opener.
   function opener(model, line, kind) {
     let depth = 1;
-    const directive = kind.startsWith("#");
     for (let i = line - 1; i > 0; i--) {
       const source = model.getLineContent(i), text = source.trimStart();
-      if (text.startsWith("#") !== directive) continue;
+      if (text.startsWith("#")) continue;
       let method = false, opens = 0, closes = 0;
       function count(keyword) {
         if (keyword?.kind === "method") method = true;
@@ -55,31 +56,37 @@ window.bslIndents = (() => {
           else closes++;
         }
       }
-      if (directive) count(codeFolding.preprocessor(text));
-      else codeFolding.scan(text, (_, keyword) => count(keyword));
+      codeFolding.scan(text, (_, keyword) => count(keyword));
       if (opens >= depth) return leading(source);
       depth += closes - opens;
       if (method) break;
     }
   }
 
+  let aligned;
   function align(event) {
+    const last = aligned;
+    aligned = undefined;
     if (event.isFlush || event.isUndoing || event.isRedoing || event.changes.length !== 1) return;
     const { text, range } = event.changes[0];
-    if (!/[\p{L}];?$/u.test(text) || range.startLineNumber !== range.endLineNumber) return;
+    if (!/^[\p{L}\d_]+;?$/u.test(text) || range.startLineNumber !== range.endLineNumber || !editor.hasTextFocus()) return;
     const model = editor.getModel(), line = range.startLineNumber;
     if (!writable(model)) return;
     const source = model.getLineContent(line), end = range.startColumn - 1 + text.length;
-    if (/[\p{L}\d_]/u.test(source[end] || "")) return;
-    const word = source.slice(0, end).trimStart().replace(/;$/, "").replace(/^#\s+/, "#");
-    const keyword = codeFolding.keyword(word);
-    if (!keyword || keyword.role === "open") return;
-    const indent = opener(model, line, keyword.kind);
-    if (indent === undefined || indent === leading(source)) return;
+    if (source.trimStart().startsWith("#") || /[\p{L}\d_]/u.test(source[end] || "")) return;
+    const word = source.slice(0, end).trimStart().replace(/;$/, "");
+    const keyword = codeFolding.keyword(word), old = leading(source);
+    // 关键字可能只是标识符的前缀，继续输入时撤销上一次自动对齐。
+    let indent;
+    if (keyword && keyword.role !== "open") indent = opener(model, line, keyword.kind);
+    else if (last?.model === model && last.line === line && last.column === range.startColumn &&
+        range.startColumn === range.endColumn) indent = last.old;
+    if (indent === undefined || indent === old) return;
     // Monaco finishes moving the cursor after the content event.
     queueMicrotask(() => {
-      if (model === editor.getModel() && writable(model) && model.getLineContent(line) === source)
-        editor.executeEdits("bsl.align", [{ range: new monaco.Range(line, 1, line, leading(source).length + 1), text: indent }]);
+      if (model !== editor.getModel() || !writable(model) || model.getLineContent(line) !== source) return;
+      editor.executeEdits("bsl.align", [{ range: new monaco.Range(line, 1, line, old.length + 1), text: indent }]);
+      if (keyword) aligned = { model, line, column: indent.length + word.length + 1, old };
     });
   }
 
@@ -92,6 +99,20 @@ window.bslIndents = (() => {
 
   function lastLine(selection) {
     return selection.endColumn === 1 && !selection.isEmpty() ? selection.endLineNumber - 1 : selection.endLineNumber;
+  }
+
+  function width(indent, tabSize) {
+    let size = 0;
+    for (const char of indent) size += char === "\t" ? tabSize - size % tabSize : 1;
+    return size;
+  }
+
+  function shifted(old, base, target, tabSize) {
+    if (base === target) return old;
+    if (old.startsWith(base) && (!old.includes("\t") || width(base, tabSize) % tabSize === 0))
+      return target + old.slice(base.length);
+    const shift = width(target, tabSize) - width(base, tabSize);
+    return " ".repeat(Math.max(0, width(old, tabSize) + shift));
   }
 
   async function formatBlock() {
@@ -118,10 +139,12 @@ window.bslIndents = (() => {
       }
     }
     const lines = model.getLinesContent(), levels = codeFolding.indentLevels(lines);
-    const step = unit(model), edits = [];
+    const step = unit(model), { tabSize } = model.getOptions(), edits = [];
     for (let line = first; line <= last; line++) {
-      if (levels[line] === undefined) continue;
-      const old = leading(lines[line - 1]), text = step.repeat(levels[line]);
+      const start = levels[line]?.start;
+      if (!start || start < first) continue;
+      const old = leading(lines[line - 1]), target = step.repeat(levels[start].level);
+      const text = line === start ? target : shifted(old, leading(lines[start - 1]), target, tabSize);
       if (old !== text) edits.push({ range: new monaco.Range(line, 1, line, old.length + 1), text });
     }
     apply(edits);

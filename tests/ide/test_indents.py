@@ -34,28 +34,50 @@ class Indents(Browser):
     def test_enter(self):
         with self.session() as page:
             open_module(page, COMMON)
-            # Enter accepts an open suggestion instead of starting a new line.
-            page.evaluate("editor.updateOptions({quickSuggestions: false})")
             for code in ("Если А Тогда // Б", "ИначеЕсли Б Тогда", "Иначе", "Пока А Цикл", "Попытка",
-                         "Исключение", "Процедура А()", "Функция Б()", "#Область В", "if A then", "else",
+                         "Исключение", "Процедура А()", "Функция Б()", "if A then", "else",
                          "elsif B then", "For Each A In B Do", "try", "Except", "Procedure A()", "Function B()",
-                         "#Region A", "А(); Если Б Тогда", "Если А\n  И Б Тогда"):
+                         "А(); Если Б Тогда", "Если А\n      И Б Тогда", "While A\n    And B\n    Do"):
                 with self.subTest(code):
                     self.draft(page, "  " + code)
                     page.keyboard.press("Enter")
                     self.assertEqual(page.evaluate(TEXT), "  " + code + "\n    ")
                     self.assertEqual(page.evaluate("editor.getPosition().column"), 5)
-            for code in ('А = "Тогда";', "Если А Тогда Б(); КонецЕсли;", "// Тогда", "А.Цикл", '|КонецЕсли";'):
+            for code in ('А = "Тогда";', "Если А Тогда Б(); КонецЕсли;", "// Тогда", "А.Цикл", '|КонецЕсли";',
+                         "#Область В", "#Region A", "#Если Сервер Тогда", "#Иначе", "#КонецЕсли"):
                 with self.subTest(code):
-                    self.draft(page, code)
+                    self.draft(page, "  " + code)
                     page.keyboard.press("Enter")
-                    self.assertEqual(page.evaluate(TEXT), code + "\n")
+                    self.assertEqual(page.evaluate(TEXT), "  " + code + "\n  ")
             for code in ('  Текст = "Имя ""А""', '  |ГДЕ А = ""Б""'):
                 self.draft(page, code + ' конец";')
                 page.evaluate("column => editor.setPosition({lineNumber: 1, column})", len(code) + 1)
                 page.keyboard.press("Enter")
                 self.assertEqual(page.evaluate(TEXT), code + '\n  | конец";')
                 self.assertEqual(page.evaluate("editor.getPosition().column"), 4)
+
+    def test_enter_with_suggestions(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            popup = page.locator("#editor .suggest-widget.visible")
+            self.draft(page, "  Если А\n      И Б\n      И В\n      И Г ")
+            page.keyboard.type("Тог")
+            page.keyboard.press("Control+Space")
+            expect(popup.locator(".monaco-list-row.focused")).to_contain_text("Тогда")
+            page.keyboard.press("Enter")
+            condition = "  Если А\n      И Б\n      И В\n      И Г Тогда"
+            self.assertEqual(page.evaluate(TEXT), condition)
+            expect(popup).to_have_count(0)
+            page.keyboard.press("Enter")
+            self.assertEqual(page.evaluate(TEXT), condition + "\n    ")
+            self.draft(page, "  Пока А ")
+            page.keyboard.type("Цикл")
+            page.keyboard.press("Control+Space")
+            expect(popup).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(popup).to_have_count(0)
+            page.keyboard.press("Enter")
+            self.assertEqual(page.evaluate(TEXT), "  Пока А Цикл\n    ")
 
     def test_align(self):
         with self.session() as page:
@@ -66,8 +88,7 @@ class Indents(Browser):
                                ("Попытка", "КонецПопытки"), ("Процедура А()", "КонецПроцедуры"),
                                ("Функция Б()", "КонецФункции"), ("If A Then", "eLsIf"), ("If A Then", "Else"),
                                ("If A Then", "EndIf"), ("While A Do", "EndDo"), ("Try", "Except"),
-                               ("Try", "EndTry"), ("Procedure A()", "EndProcedure"), ("Function A()", "EndFunction"),
-                               ("#Область А", "#КонецОбласти"), ("#Region A", "#EndRegion")):
+                               ("Try", "EndTry"), ("Procedure A()", "EndProcedure"), ("Function A()", "EndFunction")):
                 with self.subTest(end):
                     before = "  " + start + '\n// КонецЕсли\n    |If";\n'
                     self.draft(page, before + "      ")
@@ -78,6 +99,23 @@ class Indents(Browser):
                 self.draft(page, prefix)
                 page.keyboard.type("КонецЕсли")
                 self.assertEqual(page.evaluate(TEXT), prefix + "КонецЕсли")
+            for start, word in (("#Область А", "#КонецОбласти"), ("#If A Then", "#Else"),
+                                ("Если А Тогда", "ИначеОбработка")):
+                self.draft(page, start + "\n  ")
+                page.keyboard.type(word)
+                self.assertEqual(page.evaluate(TEXT), start + "\n  " + word)
+            self.draft(page, "Если А Тогда\n    ")
+            page.keyboard.insert_text("Иначе\n      Б();\n    КонецЕсли")
+            self.assertEqual(page.evaluate(TEXT), "Если А Тогда\n    Иначе\n      Б();\n    КонецЕсли")
+            self.draft(page, "Если А Тогда\n    Ветка")
+            page.evaluate("""() => {
+                editor.getAction("editor.action.startFindReplaceAction").run();
+            }""")
+            expect(page.locator("#editor .find-widget.visible")).to_be_visible()
+            page.evaluate("""editor.executeEdits("replace", [
+                {range: new monaco.Range(2, 5, 2, 10), text: "Иначе"}
+            ])""")
+            self.assertEqual(page.evaluate(TEXT), "Если А Тогда\n    Иначе")
 
     def test_selection_and_undo(self):
         with self.session() as page:
@@ -95,8 +133,17 @@ class Indents(Browser):
    КонецПроцедуры"""
             self.draft(page, original)
             self.select(page, 2, 11)
-            expected = "\n".join("  " * level + (row.lstrip() if level else row)
-                                 for level, row in zip([0, 1, 2, 2, 0, 0, 0, 1, 2, 1, 0], original.splitlines()))
+            expected = """Процедура А()
+  Если А Тогда // Если
+    Б(); Если В Тогда Г(); КонецЕсли;
+    Запрос.Текст = "ВЫБРАТЬ
+     |  ""Иначе"" // Тогда
+    |КонецЕсли";
+    // Иначе
+  Иначе
+    Д();
+  КонецЕсли;
+   КонецПроцедуры"""
             page.keyboard.press(FORMAT)
             self.assertEqual(page.evaluate(TEXT), expected)
             version = page.evaluate("active.model.getVersionId()")
@@ -142,7 +189,81 @@ class Indents(Browser):
             self.draft(page, directives)
             page.keyboard.press(FORMAT)
             answer()
-            self.assertEqual(page.evaluate(TEXT), directives.replace("А();", "    А();").replace("Б();", "  Б();"))
+            self.assertEqual(page.evaluate(TEXT), directives)
+            self.draft(page, "Процедура А()\nЕсли А Тогда\nЕсли Б Тогда\nКонецЕсли; КонецЕсли;\n"
+                             "  &НаКлиенте\nПроцедура Б()\nКонецПроцедуры\n")
+            self.select(page, 1, 8)
+            page.keyboard.press(FORMAT)
+            self.assertEqual(page.evaluate(TEXT), "Процедура А()\n  Если А Тогда\n    Если Б Тогда\n"
+                             "  КонецЕсли; КонецЕсли;\n&НаКлиенте\nПроцедура Б()\nКонецПроцедуры\n")
+
+    def test_common_module(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            module = """#Если Сервер Или ТолстыйКлиентОбычноеПриложение Тогда
+ #Область ПрограммныйИнтерфейс
+&НаСервере
+Процедура Проверить() Экспорт
+#Если Сервер Тогда
+  Если Доступно Тогда
+#Иначе
+  Если Готово Тогда
+#КонецЕсли
+    ВыполнитьПроверку();
+  КонецЕсли;
+  Завершить();
+КонецПроцедуры
+ #КонецОбласти
+#Область СлужебныеПроцедуры
+Процедура Завершить()
+  Возврат;
+КонецПроцедуры
+#КонецОбласти
+#КонецЕсли
+"""
+            self.draft(page, module.replace("  ", "").replace("&НаСервере", "  &НаСервере"))
+            self.select(page, 1, len(module.splitlines()) + 1)
+            page.keyboard.press(FORMAT)
+            self.assertEqual(page.evaluate(TEXT), module)
+            self.draft(page, module.replace("  Возврат;", "Возврат;"))
+            self.select(page, 17, 17)
+            page.keyboard.press(FORMAT)
+            page.click(".question .yes")
+            expect(page.locator(".question")).to_have_count(0)
+            self.assertEqual(page.evaluate(TEXT), module)
+
+    def test_wrapped_statements(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            condition = "Если А\n      И Б\n      И В\n      И Г Тогда\n"
+            query = '''Запрос.Текст =
+    "ВЫБРАТЬ
+    |  Т.Код,
+    |  Т.Имя
+    |ИЗ
+    |  Данные КАК Т
+    |ГДЕ
+    |  Т.Активен
+    |УПОРЯДОЧИТЬ ПО
+    |  Т.Код,
+    |  Т.Имя";
+'''
+            call = 'Параметры = Новый Структура("А,Б",\n         1,\n         2);\n'
+            total = "Сумма = А\n    + Б;\n"
+
+            def shift(text, spaces):
+                return "".join(" " * spaces + row for row in text.splitlines(True))
+
+            def module(a, b, c, d):
+                return ("Процедура Проба()\n" + shift(condition, a) + shift(query, b) + shift(call, c)
+                        + shift(total, d) + "  КонецЕсли;\nКонецПроцедуры\n")
+
+            self.draft(page, module(6, 0, 8, 0))
+            self.select(page, 1, len(module(6, 0, 8, 0).splitlines()) + 1)
+            page.keyboard.press(FORMAT)
+            self.assertEqual(page.evaluate(TEXT), module(2, 4, 4, 4))
+            page.keyboard.press(FORMAT)
+            self.assertEqual(page.evaluate(TEXT), module(2, 4, 4, 4))
 
     def test_keys_and_menu(self):
         with self.session() as page:
@@ -193,6 +314,13 @@ class Indents(Browser):
             self.draft(page, "\tЕсли А Тогда")
             page.keyboard.press("Enter")
             self.assertEqual(page.evaluate(TEXT), "\tЕсли А Тогда\n\t\t")
+            self.draft(page, "Пока А\n  Цикл\n\t\tТекст =\n\t\t\t\"Имя\n\t\t\t|Код\";\nКонецЦикла;\n")
+            self.select(page, 4, 6)
+            page.keyboard.press(FORMAT)
+            self.assertEqual(page.evaluate(TEXT).splitlines()[3:5], ['\t\t\t"Имя', '\t\t\t|Код";'])
+            self.select(page, 1, 7)
+            page.keyboard.press(FORMAT)
+            self.assertEqual(page.evaluate(TEXT), 'Пока А\n  Цикл\n\tТекст =\n\t\t"Имя\n\t\t|Код";\nКонецЦикла;\n')
             self.draft(page, "Попытка\nА();\nКонецПопытки;\n")
             self.select(page, 1, 4)
             page.keyboard.press(FORMAT)
