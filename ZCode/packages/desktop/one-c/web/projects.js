@@ -97,7 +97,7 @@ window.projects = (() => {
           ? tr("Расширение · {value}", { value: (data.projects.find((x) => x.id === p.owner)?.label || tr("Без конфигурации")) + "" })
           : p.kind === "external"
             ? externalName(n) + " · " + externalBuild(p)
-            : appFor(p.id)?.base.name,
+            : p.buildApplicationId ? externalBuild(p) : appFor(p.id)?.base.name,
       ]
         .filter(Boolean)
         .join("\n");
@@ -171,7 +171,12 @@ window.projects = (() => {
     apps();
   }
   function externalBuild(p) {
-    return appFor(p.owner)?.base.name || (p.externalFolder ? (p.owner ? tr("назначьте приложение") : tr("без ИБ")) : tr("без сборки"));
+    const folder = p.externalFolder ? data.projects.find((item) => item.id === p.externalFolder) : p;
+    const selected = folder?.buildApplicationId;
+    const app = selected ? data.apps.find((a) => a.id === selected && a.owner === folder.owner) : appFor(p.owner);
+    if (app) return tr("база сборки «{value}»", { value: app.base.name });
+    if (selected) return tr("приложение сборки недоступно");
+    return p.externalFolder ? (p.owner ? tr("назначьте приложение") : tr("без ИБ")) : tr("без сборки");
   }
   function folder(type, project = current) {
     const parent = type === "DocumentNumerator" || type === "Sequence" ? "Document" : "General";

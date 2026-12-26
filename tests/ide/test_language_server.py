@@ -151,7 +151,7 @@ class ServerLanguage(unittest.TestCase):
             log = EventLog(Path(folder))
             finished, ready, resume = threading.Event(), threading.Event(), threading.Event()
             platform = Platform(events=log, versions=[], on_finish=finished.set)
-            seen = []
+            seen, builds = [], []
 
             def transfer(activity):
                 ready.set()
@@ -159,22 +159,30 @@ class ServerLanguage(unittest.TestCase):
                     raise TimeoutError
                 activity.step(tr("Подключение к базе"))
 
-            def build(path, base, returned, *, version=""):
+            def build(path, base, returned, *, on_publish, version=""):
                 seen.append((path.name, tr("Имя"), version))
                 returned(0)
+                on_publish(path)
                 return "ok"
+
+            def report(state, message, *_):
+                if state == "done":
+                    with language.using("ru"):
+                        builds.append((str(message), language.render(message)))
 
             platform.build_external = build
             try:
                 with language.using("en"):
                     platform.start_transfer("Имя", 1, transfer, files_only=True)
                 self.assertTrue(ready.wait(10))
-                platform.enqueue_build(Path("Да"), {"name": "Имя"})
+                platform.enqueue_build(Path("Да"), {"name": "Имя"}, report=report)
                 with language.using("en"):
-                    platform.enqueue_build(Path("Нет"), None, version="8.3.27")
+                    platform.enqueue_build(Path("Нет"), None, report=report, version="8.3.27")
                 resume.set()
                 self.assertTrue(finished.wait(10))
                 self.assertEqual(seen, [("Да", "Имя", ""), ("Нет", "Name", "8.3.27")])
+                self.assertEqual(builds, [("Сборка завершена", "Сборка завершена"),
+                                          ("Build completed", "Сборка завершена")])
                 steps = platform.progress["process"]["steps"]
                 self.assertEqual([s["title"] for s in steps], ["Connecting to infobase", "Сборка Да", "Build Нет"])
                 rows = log.read(0)["entries"]

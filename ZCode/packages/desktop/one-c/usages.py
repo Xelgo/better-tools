@@ -124,6 +124,23 @@ def word_pattern(names):
     return re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, names)) + r")(?!\w)", re.I)
 
 
+def module_members(dump, rel):
+    """Names visible in a form or object module without a qualifier."""
+    try:
+        if rel.endswith("/Ext/Form/Module.bsl"):
+            path = dump.path(rel.removesuffix("/Module.bsl") + ".xml")
+            names = FORM_ATTRIBUTE.findall(path.read_text("utf-8-sig"))
+        elif rel.endswith("/Ext/ObjectModule.bsl"):
+            path = dump.path(rel.removesuffix("/Ext/ObjectModule.bsl") + ".xml")
+            names = [item.findtext("Properties/Name", "") for item in xml(path)[0].findall("ChildObjects/*")
+                     if item.tag in ("Attribute", "TabularSection", "AddressingAttribute")]
+        else:
+            return frozenset()
+    except (OSError, ValueError, IndexError, SyntaxError):
+        return frozenset()
+    return frozenset(name.casefold() for name in names)
+
+
 class Code:
     """Tokens near a match. Only a continuation line starts with "|", so any line is read without the whole module."""
 
@@ -948,29 +965,10 @@ class Search:
 
     def members(self, rel):
         """Names of attributes and tabular sections which a module sees without a qualifier."""
-        if rel.endswith("/Ext/Form/Module.bsl"):
-            path = rel.removesuffix("/Module.bsl") + ".xml"
-        elif rel.endswith("/Ext/ObjectModule.bsl"):
-            path = rel.removesuffix("/Ext/ObjectModule.bsl") + ".xml"
-        else:
-            return frozenset()
-        if path not in self.attributes:
-            names = set()
-            for dump, _, extends in self.dumps:
-                file = os.path.join(dump.root, path)
-                if not extends or not os.path.isfile(file):
-                    continue
-                try:
-                    if path.endswith("/Ext/Form.xml"):
-                        with open(file, encoding="utf-8-sig") as stream:
-                            names.update(FORM_ATTRIBUTE.findall(stream.read()))
-                    else:
-                        names.update(item.findtext("Properties/Name", "") for item in xml(file)[0].findall("ChildObjects/*")
-                                     if item.tag in ("Attribute", "TabularSection", "AddressingAttribute"))
-                except (OSError, ValueError, IndexError, SyntaxError):
-                    pass  # The scan reports a file that cannot be read.
-            self.attributes[path] = frozenset(name.casefold() for name in names)
-        return self.attributes[path]
+        if rel not in self.attributes:
+            self.attributes[rel] = frozenset().union(*(module_members(dump, rel)
+                                                       for dump, _, extends in self.dumps if extends))
+        return self.attributes[rel]
 
     def code(self, rel, text, extends):
         code = None

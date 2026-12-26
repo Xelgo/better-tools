@@ -133,6 +133,9 @@ class Rights:
         self.support = dump.support
         self.mode, self.uid = dump.permission(rel, support=self.support)
         cfg = xml(dump.path("Configuration.xml"))
+        self.registered = any(
+            (role.text or "").strip() == self.owner.stem for role in cfg[0].findall("ChildObjects/Role")
+        )
         self.version = desc.get("version", cfg.get("version", ""))
         self.objects = ["Configuration." + cfg[0].findtext("Properties/Name", "")]
         self.objects.extend(
@@ -200,6 +203,7 @@ class Rights:
             support=self.mode,
             supportId=self.uid,
             exists=self.raw is not None,
+            roleRegistered=self.registered,
             rights=dict(
                 objects=self.objects,
                 types=TYPES,

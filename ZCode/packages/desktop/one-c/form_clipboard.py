@@ -104,6 +104,46 @@ def copy_items(dump, rel, raw, names, renames, pictures):
     return dict(paste=clipboard_data.pack("form", data), text="\n".join(lines), kinds=[_kind(n) for n in selected if n not in nested])
 
 
+def group_step(dump, rel, raw, spec):
+    """Place a saved group with the same paste step as the form editor."""
+    if (not isinstance(spec, dict) or spec.keys() - {"element", "parent", "before"}
+            or not all(isinstance(value, str) for value in spec.values()) or not spec.get("element")):
+        raise ValueError("Укажите группу формы и место вставки")
+    root = clipboard_data.checked_xml(raw)
+    if root.tag != "Form":
+        raise ValueError("Выберите управляемую форму")
+    controls = form_controls.controls(root)
+    source = form_controls.find(controls, spec["element"])
+    parents = {child: node for node in root.iter() for child in node}
+    section = parents[source]
+    groups = ("UsualGroup", "InvisibleGroup", "Pages", "Page", "ColumnGroup", "ButtonGroup", "CommandBar", "Popup")
+    if section.tag != "ChildItems" or source.tag not in groups:
+        raise ValueError("Выберите группу элементов формы")
+    owner = parents[section]
+    parent = owner
+    if "parent" in spec:
+        parent = form_controls.find(controls, spec["parent"]) if spec["parent"] else root
+    if parent in source.iter() or source.tag not in form_controls.KINDS.get(parent.tag, ()):
+        raise ValueError("Укажите допустимое место вставки за пределами исходной группы")
+
+    def table(node):
+        while node is not root and node.tag != "Table":
+            node = parents[node]
+        return node
+
+    if table(owner) is not table(parent):
+        raise ValueError("Копия группы должна остаться в той же таблице")
+    before = spec.get("before", "")
+    if "parent" not in spec and "before" not in spec:
+        siblings = list(section)
+        before = next((n.get("name") for n in siblings[siblings.index(source) + 1:] if n.get("name")), "")
+    if before and sum(n.get("name") == before for n in parent.findall("ChildItems/*")) != 1:
+        raise ValueError("Элемент для вставки не найден в выбранной группе или его имя неоднозначно")
+    data = copy_items(dump, rel, raw, [spec["element"]], [], {})
+    destination = "" if parent is root else parent.get("name", "")
+    return {"element": dict(paste=data["paste"], parent=destination, before=before)}
+
+
 def _unpack(source, raw):
     target = _namespaces(minidom.parseString(raw).documentElement)
     items = []

@@ -1,11 +1,11 @@
 """Workspace registry and project associations."""
 
-from language import localized, tr, using
+from language import localized, render, tr, using
 import os
 import re
 import threading
 import templates
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from copy import deepcopy
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -21,6 +21,7 @@ from metadata import Dump, EXTERNAL_FORMATS
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
+from database_dump import database_dump
 from database_update import database_update
 from workspace_mcp import keep_main_connection, workspace_threads
 from platform_session import WorkspaceConnection, identity as session_identity
@@ -34,13 +35,14 @@ from sources import configuration_descriptor, configuration_source, directory, d
 from sources import (EXTERNAL_FOLDER, EXTERNAL_FOLDER_MARKER, external_bin, external_folder,
                      external_member, external_members, external_tree)
 from platform1c import Platform, command_connection, connections, connection
+from platform_paths import build_number
 from creation import validate_name
 from project_setup import create_file_base, export_paths, export_xml, file_base_exists
 from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
 from project_setup import EXTERNAL, create_external_folder, external_destination, import_external_member
 from project_removal import delete_sources, removal_targets
 from reader_processes import BatchControl, OperationStopped
-from storage import checked, in_workspace, local_dir, prepare_private_dir, runtime, workspace_method
+from storage import checked, in_workspace, is_service_path, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
 
 
@@ -115,6 +117,8 @@ class Workspace:
         self.guard = threading.RLock()
         self.writer = threading.Lock()
         self.extension_query = None
+        self.dump_ticket = None
+        self.mcp_import = None
         self.compare_progress = None
         self.git_transfer = None
         self.git_paths = {}
@@ -178,6 +182,7 @@ class Workspace:
                                  on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
                                  before_update=self.stop_debug_clients, on_finish=self.bases_changed)
         self.parallel = []
+        self.external_builds = {}
         self.point_log = []  # Changes of breakpoints by windows and agents, see breakpoints.py.
         self.points = None  # The present breakpoints, None before the first reading.
         self.agent_points = {}  # The points that an agent has set, as it knows them.
@@ -365,6 +370,13 @@ class Workspace:
         app = self.default_application(owner)
         return app["base"] if app else None
 
+    def external_build_application(self, project):
+        selected = project.get("buildApplicationId")
+        if selected:
+            return next((app for app in self.state["apps"]
+                         if app["id"] == selected and app["owner"] == project["owner"]), None)
+        return self.default_application(project["owner"])
+
     def main_application(self, state=None):
         state = state or self.state
         configurations = [p for p in state["projects"] if p["kind"] == "configuration"]
@@ -467,12 +479,14 @@ class Workspace:
         project = self.require(self.state["projects"], key)
         if project["kind"] != "external":
             return
-        base = self.default_base(project["owner"])
         group_id = project.get("externalFolder")
+        group = self.require(self.state["projects"], group_id) if group_id else None
+        app = self.external_build_application(group or project)
+        base = app["base"] if app else None
         options = {}
-        if group_id:
-            group = self.require(self.state["projects"], group_id)
-            options.update(root=Path(group["path"]), version=group["version"], bound=bool(group["owner"]))
+        if group:
+            options.update(root=Path(group["path"]), version=group["version"],
+                           bound=bool(group["owner"] or group.get("buildApplicationId")))
         if base or options:
             address = database_address(base) if base else None
             worker = next((p for p in self.platforms() if address and p.sync_app and
@@ -487,8 +501,29 @@ class Workspace:
                     worker = Platform(self.guard, self.events, versions=self.platform.versions,
                                       on_finish=self.bases_changed)
                     self.parallel.append(worker)
-            worker.enqueue_build(Path(project["path"]), base, **options)
+            previous = self.external_builds.get(key, {})
+            current = dict(buildId=uuid4().hex, state="queued", lastSuccessfulPath=previous.get("lastSuccessfulPath"))
+            self.external_builds[key] = current
+
+            def report(state, message="", output=None):
+                # 新保存覆盖待构建项时，旧任务不能覆盖这个对象的新状态。
+                if self.external_builds.get(key) is current:
+                    current.update(state=state, message=message)
+                    if output is not None:
+                        current.update(outputPath=str(output), lastSuccessfulPath=str(output))
+
+            worker.enqueue_build(Path(project["path"]), base, report=report, **options)
             return self.progress()
+
+    def external_build_status(self, key):
+        with self.guard:
+            project = self.require(self.state["projects"], key)
+            if project["kind"] != "external":
+                raise ValueError("Выберите внешний отчёт или обработку из list_projects")
+            result = dict(self.external_builds.get(key, {"state": "idle"}))
+            if "message" in result:
+                result["message"] = render(result["message"])
+            return result
 
     def retry_analyzer(self, download, stream=None, size=0):
         # 下载不能占用工作区写锁。只淘汰失败的会话，保留其他项目的索引和草稿。
@@ -661,7 +696,7 @@ class Workspace:
             self.platform.discard_review()
             self.start_main_connection()
 
-    def save(self, state):
+    def save(self, state, *, on_commit=None):
         self.check_debugged_base(state)
         normalize_contexts(state["projects"])
         self.select_new_extensions(state)
@@ -676,6 +711,8 @@ class Workspace:
         removed = {row["id"] for row in previous + self.state["apps"]} - {
             row["id"] for row in state["projects"] + state["apps"]}
         self.state = state
+        if on_commit:
+            on_commit()
         if removed:
             self.snapshots.start()
         current = {p["id"]: p for p in state["projects"]}
@@ -743,11 +780,15 @@ class Workspace:
             self.attach_external_member(projects, group, path, item)
         return group
 
-    def attach_external_member(self, projects, group, path, item, original=None):
-        name = path.stem.casefold()
-        if any(p.get("externalFolder") == group["id"] and Path(p["path"]).stem.casefold() == name
+    @staticmethod
+    def check_external_member_name(projects, group, name):
+        key = name.casefold()
+        if any(p.get("externalFolder") == group["id"] and Path(p["path"]).stem.casefold() == key
                for p in projects):
-            raise ValueError(tr("Объект «{name}» уже подключён в этой папке", {"name": path.stem}))
+            raise ValueError(tr("Объект «{name}» уже подключён в этой папке", {"name": name}))
+
+    def attach_external_member(self, projects, group, path, item, original=None):
+        self.check_external_member_name(projects, group, path.stem)
         member = self.attach(projects, path, "external")
         member.update(label=label(item["name"]), owner=group["owner"], version=group["version"],
                       externalFolder=group["id"], sourceUuid=item["uuid"])
@@ -767,7 +808,10 @@ class Workspace:
         if body["op"] == "newExternalMember":
             if body["kind"] not in EXTERNAL:
                 raise ValueError(tr("Выберите обработку или отчёт"))
-            target = external_destination(root, validate_name(body["name"]))
+            name = validate_name(body["name"])
+            target = external_destination(root, name)
+            # 已登记的目录可能暂时不可用，必须在发布 XML 之前拒绝重复名称。
+            self.check_external_member_name(projects, group, name)
             item = new_project(self.platform, dict(body, version=version, synonym="", comment=""), target,
                                external_member=True)
             file = target / (target.name + ".xml")
@@ -821,11 +865,50 @@ class Workspace:
             if kind == "configuration":
                 owners["new:" + source["relative"]] = project["id"]
 
-    def setup(self, state, body):
+    def import_infobase(self, body, writer):
+        if body.get("action") == "status":
+            return self.infobase_import_status(body.get("operationId"))
+        if body.get("action") != "start":
+            raise ValueError("Неизвестное действие импорта ИБ")
+        name = label(body.get("projectName"))
+        version = body.get("version")
+        if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+){3}", version):
+            raise ValueError("Укажите полную версию установленной платформы 1С")
+        base = connection(dict(kind="file", name=label(body.get("applicationName", name)),
+                               folder=body.get("folder"), version=version))
+        folder = Path(base["folder"])
+        if folder.anchor.startswith(("//", "\\\\")):
+            raise ValueError("Укажите локальный каталог файловой базы")
+        folder = folder.resolve()
+        if folder.anchor.startswith(("//", "\\\\")):
+            raise ValueError("Укажите локальный каталог файловой базы")
+        checked(folder / "1Cv8.1CD")
+        base["folder"] = str(folder)
+        with self.guard:
+            root, revision = self.state["workspacePath"], self.state["revision"]
+        if Path(root).is_relative_to(folder):
+            raise ValueError("Рабочая область не должна находиться внутри каталога ИБ")
+        return self.change(dict(op="databaseImport", revision=revision, path=root, label=name, base=base,
+                                extensions=[], importConfiguration=True, bind=True), writer=writer, import_ticket={})
+
+    def infobase_import_status(self, operation_id):
+        with self.guard:
+            ticket = self.mcp_import
+            if not ticket or ticket["operationId"] != operation_id:
+                raise ValueError("Импорт ИБ не найден или устарел. Проверьте list_projects.")
+            job = ticket.get("outcome", self.platform.progress)
+            process = job.get("process", {})
+            result = dict(operationId=operation_id, state=job["state"], message=job["message"],
+                          steps=process.get("steps", []), done=process.get("done", 0), total=process.get("total", 0))
+            if job["state"] == "done":
+                result.update(ticket["imported"])
+            return result
+
+    def setup(self, state, body, *, import_ticket=None):
         projects = state["projects"]
         if body["op"] == "newProject":
             title = label(body["label"])
-            target = destination(body["path"], title)
+            target = destination(body.get("path", state["workspacePath"]), title)
             owner = body.get("owner", "")
             compatibility = None
             if owner:
@@ -838,17 +921,58 @@ class Workspace:
                     compatibility = cfg.findtext("Properties/CompatibilityMode", "").strip()
                     if extension or not compatibility:
                         raise ValueError(tr("Не найден режим совместимости базовой конфигурации"))
+            if body["kind"] == "extension":
+                name = validate_name(body["name"])
+                if is_service_path(target) or external_bin(target):
+                    raise ValueError(tr("Выберите расположение вне служебных каталогов IDE"))
+                for project in projects:
+                    if project["label"].strip().casefold() == title.casefold():
+                        raise ValueError(tr("Проект с именем «{title}» уже есть в рабочей области", {"title": title}))
+                    root = Path(project["path"])
+                    if target.is_relative_to(root):
+                        raise ValueError(tr("Выберите расположение вне исходников подключённых проектов"))
+                    if project["kind"] == "extension" and project["owner"] == owner:
+                        try:
+                            cfg, _ = configuration_descriptor(root)
+                        except (OSError, ValueError, ET.ParseError):
+                            continue  # У отключённой выгрузки доступно только имя проекта.
+                        if cfg.findtext("Properties/Name").casefold() == name.casefold():
+                            raise ValueError(tr("Расширение с именем «{name}» уже подключено к этой конфигурации", {"name": name}))
             if body["kind"] == EXTERNAL_FOLDER:
-                version = body["version"]
-                if not version:
-                    raise ValueError(tr("Выберите установленную платформу 1С"))
-                self.platform.version_folder(version)
-                create_external_folder(target, version)
-                self.attach_external_folder(projects, target, title, owner)
+                application_id = None
+                if "applicationId" in body:
+                    application_id = body["applicationId"]
+                    app = next((app for app in state["apps"] if app["owner"] == owner
+                                and app["id"] == application_id), None)
+                    if not app:
+                        raise ValueError(tr("Выберите applicationId приложения этой конфигурации из list_projects"))
+                    version = build_number(self.platform.version_folder(app["base"]["version"]))
+                else:
+                    version = body["version"]
+                    if not version:
+                        raise ValueError(tr("Выберите установленную платформу 1С"))
+                    self.platform.version_folder(version)
+
+                def register(commit):
+                    group = self.attach_external_folder(projects, target, title, owner)
+                    if application_id:
+                        group["buildApplicationId"] = application_id
+                    self.save(state, on_commit=commit)
+
+                create_external_folder(target, version, register=register)
                 return
-            source = new_project(self.platform, body, target, compatibility=compatibility)
-            self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
-                                               version=body["version"]))
+            def attach_new(source):
+                self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
+                                                   version=body["version"]))
+
+            if body["kind"] == "extension":
+                def register(source, commit):
+                    attach_new(source)
+                    self.save(state, on_commit=commit)
+
+                new_project(self.platform, body, target, compatibility=compatibility, register=register)
+            else:
+                attach_new(new_project(self.platform, body, target))
             return
 
         if body.get("id") or body.get("confirm"):
@@ -904,6 +1028,10 @@ class Workspace:
         else:
             paths = {name: destination(parent, title) for name, title in labels.items()}
         base = self.requested_base(body["base"])
+        if import_ticket is not None:
+            address = database_address(base)
+            if any(database_address(app["base"]) == address for app in state["apps"]):
+                raise ValueError("Эта файловая ИБ уже привязана к проекту рабочей области. Проверьте list_projects.")
         self.release_connection(base)
         bind = main and body.get("bind", True)
         application = base
@@ -918,24 +1046,39 @@ class Workspace:
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
-            items, generations = export_projects(folder, base, parent, paths, activity)
-            for name, item in zip(paths, items, strict=True):
-                item["label"] = labels[name]
-                if name:
-                    item["owner"] = "new:" + items[0]["relative"] if main else owner
-            index = len(projects)
-            self.import_projects(projects, dict(root=parent, items=items, version=base["version"]))
-            if bind:
-                key = projects[index]["id"]
-                app = dict(id=uuid4().hex, owner=key, updates=[key], base=application)
-                state["apps"].append(app)
-                state["defaults"][key] = app["id"]
-            return self.publish_import(state, activity, projects[index:], base, generations)
+            with export_projects(folder, base, parent, paths, activity) as (items, generations):
+                for name, item in zip(paths, items, strict=True):
+                    item["label"] = labels[name]
+                    if name:
+                        item["owner"] = "new:" + items[0]["relative"] if main else owner
+                index = len(projects)
+                self.import_projects(projects, dict(root=parent, items=items, version=base["version"]))
+                if bind:
+                    key = projects[index]["id"]
+                    app = dict(id=uuid4().hex, owner=key, updates=[key], base=application)
+                    state["apps"].append(app)
+                    state["defaults"][key] = app["id"]
+                    if import_ticket is not None:
+                        path = paths[""] / "Configuration.xml"
+                        import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
+                                                         configurationPath=path.relative_to(parent).as_posix())
+                return self.publish_import(state, activity, projects[index:], base, generations)
+
+        def on_result(result):
+            if result["state"] == "cancelled":
+                result = dict(result, message="Импорт ИБ остановлен. Проект и приложение не зарегистрированы.")
+            import_ticket["outcome"] = result
 
         count = len(paths)
         total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
-        self.platform.start_transfer(tr("Импорт · {value} · {title}", {'value': format(base['name']), 'title': format(title)}), total, import_database, import_new=create)
+        self.platform.start_transfer(tr("Импорт · {value} · {title}", {"value": base["name"], "title": title}), total, import_database, import_new=create,
+                                     on_result=on_result if import_ticket is not None else None)
+        if import_ticket is not None:
+            operation_id = self.platform.chain_id
+            import_ticket["operationId"] = operation_id
+            self.mcp_import = import_ticket
+            return self.infobase_import_status(operation_id)
         return self.progress(self.platform)
 
     def publish_import(self, state, activity, imported, base, generations):
@@ -952,9 +1095,22 @@ class Workspace:
             if self.platform.closed or state["revision"] != self.state["revision"]:
                 raise ValueError(tr("Рабочая область изменилась. Повторите импорт."))
             activity.control.commit()
-            for name, index in snapshot.indexes.items():
-                snapshot.record(name, index, snapshot.inputs[name])
-            self.save(state)
+            new_snapshots = []
+            try:
+                for name, index in snapshot.indexes.items():
+                    file = snapshot.state_file(name)
+                    if not file.exists():
+                        new_snapshots.append(file)
+                    snapshot.record(name, index, snapshot.inputs[name])
+                self.save(state)
+            except Exception as exc:
+                # Если реестр уже сохранён, сбой обновления наблюдателей не отменяет публикацию исходников.
+                if self.state is not state:
+                    for file in new_snapshots:
+                        with suppress(OSError):
+                            file.unlink(missing_ok=True)
+                    raise
+                self.events.add("warning", "Проекты", "Проект импортирован. Не удалось обновить наблюдателей.", str(exc))
             return state["revision"]
 
     def export_attachment(self, state, app, body):
@@ -989,6 +1145,7 @@ class Workspace:
         return attachment
 
     def release_project(self, key):
+        self.external_builds.pop(key, None)
         dump = self.dumps.pop(key, None)
         if dump is not None:
             self.release_indexer(dump)
@@ -1093,8 +1250,10 @@ class Workspace:
                     self.extension_query = None
 
     @workspace_method
-    def change(self, b, *, writer=None):
+    def change(self, b, *, writer=None, import_ticket=None):
         op = b.get("op")
+        if op == "mcpImportInfobase":
+            return self.import_infobase(b, writer)
         if op in ("listExtensions", "cancelExtensionList"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
@@ -1110,11 +1269,17 @@ class Workspace:
             if op == "bind" and b.get("id"):
                 with self.guard:
                     previous = self.require(self.state["apps"], b["id"])["base"].get("folder")
-            if not (previous and Path(previous) == folder) and not file_base_exists(folder):
+            if not (previous and Path(previous) == folder) and not file_base_exists(
+                folder, existing_only=import_ticket is not None
+            ):
+                if import_ticket is not None:
+                    raise ValueError("Файл 1Cv8.1CD не найден в каталоге базы")
                 return dict(missingBase=True)
         with writer or nullcontext(), self.guard:
             if b.get("op") == "databaseUpdate":
                 return database_update(self, b)
+            if b.get("op") == "databaseDump":
+                return database_dump(self, b)
             if b.get("revision") != self.state["revision"]:
                 raise ValueError(tr("Настройки уже изменены. Перечитайте рабочую область."))
             if b.get("op") == "original":
@@ -1140,7 +1305,8 @@ class Workspace:
             if not sync and self.parallel:
                 if any(p.review for p in self.platforms()):
                     raise ValueError(tr("Сначала завершите открытые сравнения"))
-                self.parallel.clear()
+                if op != "previewBorrow":
+                    self.parallel.clear()
             s = deepcopy(self.state)
             projects, apps, defaults = s["projects"], s["apps"], s["defaults"]
             op = b["op"]
@@ -1152,7 +1318,7 @@ class Workspace:
                     raise ValueError(tr("У формы нет связанной основной конфигурации"))
                 result = refresh_form(extension.base_dump, extension, rel, b)
                 return qualify(dict(result, project=target["id"]), scope)
-            if op == "borrow":
+            if op in ("borrow", "previewBorrow"):
                 source, rel, scope = self.resolve(b["path"])
                 owner = self.require(projects, scope[1:-1] if scope else "main")
                 target = self.require(projects, b["id"])
@@ -1161,7 +1327,10 @@ class Workspace:
                     raise ValueError(tr("Выберите расширение, связанное с этой конфигурацией"))
                 scope = prefix(target["id"])
                 extension, _, _ = self.resolve(scope + "Configuration.xml")
-                result = borrow(source, extension, rel, b)
+                if op == "previewBorrow":
+                    result = borrow(source, extension, rel, b, preview=True)
+                else:
+                    result = borrow(source, extension, rel, b)
                 return qualify(dict(result, project=target["id"]), scope)
             if op in ("compare", "commits"):
                 return self.compare(self.require(projects, b["id"]), b)
@@ -1202,7 +1371,7 @@ class Workspace:
             if op in ("project", "databaseImport") and "hashThreads" in b:
                 raise ValueError(tr("Число потоков SHA-256 задаётся в настройках рабочей области (F2)"))
             if op == "databaseImport":
-                return self.setup(s, b)
+                return self.setup(s, b, import_ticket=import_ticket)
             if op == "newProject":
                 self.setup(s, b)
             elif op in ("newExternalMember", "importExternalMember"):
@@ -1234,6 +1403,7 @@ class Workspace:
                     if kind != item["kind"] or not path.is_absolute() or (path != root and path.resolve() != root):
                         raise ValueError(tr("Нельзя менять папку или вид подключённого проекта"))
                     if item["owner"] != owner:
+                        item.pop("buildApplicationId", None)
                         for app in apps:
                             app["updates"] = [x for x in app["updates"] if x != item["id"]]
                 else:
@@ -1334,7 +1504,8 @@ class Workspace:
                             defaults[key] = other["id"]
             else:
                 raise ValueError(tr("Неизвестное действие с рабочей областью"))
-            self.save(s)
+            if self.state is not s:
+                self.save(s)
             self.platform.discard_review()
             if op == "detach":
                 existing = {p["id"] for p in self.state["projects"]}

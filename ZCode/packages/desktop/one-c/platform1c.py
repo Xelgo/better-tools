@@ -19,7 +19,7 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # The isolated native path picker runs this file without sibling imports.
 if __name__ != "__main__":
-    from language import localized, tr, current, using
+    from language import current, error_text, localized, tr, using
     from storage import (atomic_write, checked, external_build_records, in_workspace, move_verified, process_env, project_data, project_lock,
                          publish_base, replace_file, temporary_directory, write_json)
     from platform_paths import installed, available, bases_file, program
@@ -168,6 +168,14 @@ def update_targets(app, body):
     return [app["owner"]] if body.get("syncMode") == "compare" else app["updates"]
 
 
+def configuration_dump_flags(path, *, extension="", autonomous=False):
+    if autonomous:
+        options = ["--extension=" + extension] if extension else []
+        return ["config", "save", *options, path]
+    options = ["-Extension", extension] if extension else []
+    return ["/DumpCfg", str(path), *options]
+
+
 def batch(app, projects, body, autonomous=False):
     if autonomous:
         # The isolated native path picker runs this module without sibling imports.
@@ -242,9 +250,10 @@ def batch(app, projects, body, autonomous=False):
             raise ValueError(tr("Файл DT не найден"))
     elif path.exists() or not path.parent.is_dir():
         raise ValueError(tr("Выберите новое имя файла в существующей папке"))
+    if cmd == "cf":
+        return [(str(path), configuration_dump_flags(path, autonomous=autonomous))]
     if autonomous:
-        operation = {"backup": "dump", "restore": "restore", "cf": "save"}[cmd]
-        return [(str(path), ["config" if cmd == "cf" else "infobase", operation, path])]
+        return [(str(path), ["infobase", "dump" if cmd == "backup" else "restore", path])]
     return [(str(path), [flag, str(path)])]
 
 
@@ -407,10 +416,11 @@ class Platform:
     @staticmethod
     def _cancelled(activity, *, creating=False):
         if creating:
-            return dict(state="cancelled", message=tr("{title} · Создание остановлено. Привязка не изменилась.", {'title': activity.title}))
+            return dict(state="cancelled", message=tr.shared(
+                "{title} · Создание остановлено. Привязка не изменилась.", {"title": activity.title}))
         return {
             "state": "cancelled",
-            "message": tr("{title} · Операция остановлена принудительно. Изменения могут быть записаны частично. Проверьте результат перед повторным запуском.", {
+            "message": tr.shared("{title} · Операция остановлена принудительно. Изменения могут быть записаны частично. Проверьте результат перед повторным запуском.", {
                 'title': activity.title}),
         }
 
@@ -553,7 +563,13 @@ class Platform:
             raise ValueError(tr("Не удалось запустить объединение · {str}", {'str': (str(exc))})) from exc
         return initial
 
-    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False):
+    def dump_configuration(self, folder, base, output, extension, activity):
+        flags = configuration_dump_flags(output, extension=extension, autonomous=base.get("useStandalone", False))
+        title = "Выгрузка расширения · " + extension if extension else "Выгрузка основной конфигурации"
+        self._plan_step(folder, base, arguments(base), title, flags, None, activity)
+
+    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False,
+                       on_result=None):
         def execute():
             try:
                 revision = operation(activity)
@@ -569,6 +585,9 @@ class Platform:
                 result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
                           else {"state": "error", "message": title + " · " + str(exc)})
             result["process"] = activity.finish(result["state"])
+            if on_result:
+                with self.guard:
+                    on_result(result)
             self.drain_builds(result)
 
         self.discard_review()
@@ -802,9 +821,9 @@ class Platform:
         result["process"] = activity.finish(result["state"])
         self.drain_builds(result)
 
-    def enqueue_build(self, source, base, **options):
+    def enqueue_build(self, source, base, *, report, **options):
         with self.guard:
-            self.pending[source] = base, options, current.get()
+            self.pending[source] = base, options, report, current.get()
             if not self.busy():
                 self.update_ticket = None
                 self.chain_id = uuid4().hex
@@ -814,7 +833,9 @@ class Platform:
                     threading.Thread(target=in_workspace(localized(self.drain_builds)), daemon=True).start()
                 except RuntimeError as exc:
                     self.pending.pop(source)
-                    self.progress = dict(state="error", build=True, message=tr("Не удалось запустить сборку · {str}", {'str': (str(exc))}))
+                    self.progress = dict(state="error", build=True, message=tr.shared(
+                        "Не удалось запустить сборку · {str}", {"str": error_text(exc)}))
+                    report("error", self.progress["message"])
                     self._event("error", self.progress["message"])
             return self.progress
 
@@ -862,14 +883,17 @@ class Platform:
                     self._finish(summary)
                     return
                 source = next(iter(self.pending))
-                base, options, lang = self.pending.pop(source)
+                base, options, report, lang = self.pending.pop(source)
                 current.set(lang)
                 name = base["name"] if base else source.stem
-                title = tr("{value} · Сборка {name}", {"value": name, "name": source.name})
+                title = tr.shared("{value} · Сборка {name}", {"value": name, "name": source.name})
+                report("running", title)
                 activity = self._activity(name, 1, process, build=True, **published)
                 activity.step(tr("Сборка {name}", {"name": source.name}), "1cv8 DESIGNER /LoadExternalDataProcessorOrReportFromFiles")
             try:
-                output = activity.control.run(self.build_external, source, base, activity.returned, **options)
+                output = activity.control.run(self.build_external, source, base, activity.returned,
+                                              on_publish=lambda path: report("done", tr.shared("Сборка завершена"), path),
+                                              **options)
                 process = activity.finish("done")
                 if output:
                     self._event("info", tr("Сборка завершена · {name}", {'name': source.name}))
@@ -877,19 +901,23 @@ class Platform:
             except reader_processes.OperationStopped:
                 process = activity.finish("cancelled")
                 results[source] = self._cancelled(activity)
+                with self.guard:
+                    report("cancelled", results[source]["message"])
             except (ValueError, OSError, ET.ParseError, RuntimeError) as exc:
                 process = activity.finish("error")
                 self._event("error", tr("Ошибка сборки · {name}", {'name': source.name}), str(exc))
                 with self.guard:
                     if source not in self.pending:
-                        results[source] = dict(state="error", message=f"{title} · {exc}")
+                        results[source] = dict(state="error", message=tr.shared(
+                            "{title} · {error}", {"title": title, "error": error_text(exc)}))
+                        report("error", results[source]["message"])
 
-    def build_external(self, source, base, on_return=None, *, root=None, version="", bound=False):
+    def build_external(self, source, base, on_return=None, *, root=None, version="", bound=False, on_publish=None):
         from metadata import EXTERNAL_FORMATS, external_object
         from sources import external_folder, external_member, external_tree
 
         if bound and not base:
-            raise ValueError(tr("Назначьте приложение по умолчанию для базовой конфигурации"))
+            raise ValueError(tr.shared("Для папки недоступно приложение сборки. Проверьте приложения базовой конфигурации и настройки папки"))
         if base:
             base = command_connection(base, {"command": "build"})
             folder, connection_args = self.platform_folder(base), arguments(base)
@@ -950,6 +978,8 @@ class Platform:
                 else:
                     checked(target).mkdir(parents=True, exist_ok=True)
                     replace_file(output, checked(destination))
+                if on_publish:
+                    on_publish(destination)
                 return destination
 
     @staticmethod

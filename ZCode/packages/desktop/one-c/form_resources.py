@@ -4,6 +4,7 @@ from language import tr
 import os
 import re
 from contextlib import contextmanager, suppress
+from hashlib import file_digest
 from pathlib import Path
 from uuid import uuid4
 from xml.etree import ElementTree as ET
@@ -104,6 +105,27 @@ def picture_stamps(root, rel, raw):
             stamps[item] = _stamp(safe_file(root, item))
         except (OSError, ValueError):
             continue
+    return stamps
+
+
+def rename_stamps(root, rel, changes):
+    """Include both folders and every file the rename can move or archive."""
+    names = set(changes) | set(changes.values())
+    pending = [(root / picture_path(rel, name, "Picture.png")).parent for name in sorted(names)]
+    stamps = {}
+    for path in pending:
+        checked(path)
+        key = path.relative_to(root).as_posix()
+        if path.is_dir():
+            pending.extend(sorted(path.iterdir()))
+            stamps[key] = _stamp(path)
+        elif path.exists():
+            if not path.is_file() or path.stat().st_nlink != 1:
+                raise ValueError("Недопустимый ресурс формы · " + key)
+            with path.open("rb") as stream:
+                stamps[key] = file_digest(stream, "sha256").hexdigest()
+        else:
+            stamps[key] = None
     return stamps
 
 

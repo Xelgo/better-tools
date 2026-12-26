@@ -35,6 +35,58 @@ def image_type(data):
     raise ValueError(tr("Поддерживаются PNG, JPG, GIF, BMP, ICO и SVG"))
 
 
+def valid_png(data):
+    chunks = memoryview(data)
+    offset = len(SIGNATURES["png"])
+    if data[offset:offset + 8] != b"\0\0\0\rIHDR" or not all(
+            int.from_bytes(data[start:start + 4], "big") for start in (16, 20)):
+        return False
+    has_pixels = False
+    while offset + 12 <= len(data):
+        size = int.from_bytes(chunks[offset:offset + 4], "big")
+        end = offset + 8 + size
+        if end + 4 > len(data) or zlib.crc32(chunks[offset + 4:end]) != int.from_bytes(chunks[end:end + 4], "big"):
+            return False
+        kind = data[offset + 4:offset + 8]
+        if kind == b"IEND":
+            return has_pixels and size == 0 and end + 4 == len(data)
+        has_pixels |= kind == b"IDAT" and size > 0
+        offset = end + 4
+    return False
+
+
+def valid_ico(data):
+    count = int.from_bytes(data[4:6], "little")
+    end = 6 + count * 16
+    if not count or end > len(data):
+        return False
+    for idx in range(6, end, 16):
+        size = int.from_bytes(data[idx + 8:idx + 12], "little")
+        start = int.from_bytes(data[idx + 12:idx + 16], "little")
+        if not size or start < end or start + size > len(data):
+            return False
+    return True
+
+
+def check_image(data, ext):
+    # 浏览器从文件选取时会解码图片；经 MCP 提交的字节也必须在写入前检查。
+    if ext == "png":
+        valid = valid_png(data)
+    elif ext == "jpg":
+        valid = b"\xff\xda" in data and data.endswith(b"\xff\xd9")
+    elif ext == "gif":
+        valid = len(data) >= 14 and data[:6] in (b"GIF87a", b"GIF89a") and data.endswith(b";")
+    elif ext == "bmp":
+        valid = (len(data) >= 26 and int.from_bytes(data[2:6], "little") <= len(data)
+                 and 14 <= int.from_bytes(data[10:14], "little") < len(data))
+    elif ext == "ico":
+        valid = valid_ico(data)
+    else:
+        valid = True  # SVG was parsed by image_type.
+    if not valid:
+        raise ValueError("Повреждённое изображение " + ext.upper())
+
+
 def resource(dump, rel):
     owner = checked(dump.root / rel)
     folder = owner.with_suffix("") / "Ext"
@@ -180,6 +232,8 @@ def encode(draft, previous, extras):
         if total > LIMIT:
             raise ValueError(tr("Размер картинок превышает 16 МБ"))
         ext = image_type(content)
+        if index is None or content != previous[index][1]:
+            check_image(content, ext)
         attrs.update(screenDensity=density)
         items.append((attrs, content, ext))
     if len(items) == 1 and not draft.get("archive") and items[0][0]["screenDensity"] == "ldpi":

@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 
 from designer_xml import ext_xml
 from properties import _spans
-from metadata import xml
+from metadata import EXTERNAL_FORMATS, xml
 
 PURPOSES = {
     **{
@@ -41,7 +41,7 @@ for kind in ("Catalog", "ChartOfCharacteristicTypes"):
 def slot(tag, purpose):
     if purpose in ("CUSTOM", "RECORD_SET"):
         return None
-    if tag in ("Report", "DataProcessor", "DocumentJournal", "FilterCriterion"):
+    if tag in ("Report", "DataProcessor", "DocumentJournal", "FilterCriterion") or tag in EXTERNAL_FORMATS:
         return "DefaultForm"
     return "Default" + purpose.title().replace("_", "") + "Form"
 
@@ -54,7 +54,11 @@ def reference(owner, ancestors):
 
 
 def purpose_for(spec, owner):
-    return spec.get("formType", "OBJECT" if owner.tag == "Document" else "CUSTOM")
+    return spec.get("formType", "OBJECT" if owner.tag == "Document" or owner.tag in EXTERNAL_FORMATS else "CUSTOM")
+
+
+def purposes_for(kind):
+    return ("OBJECT",) if kind in EXTERNAL_FORMATS else PURPOSES.get(kind, ())
 
 
 def list_settings(table):
@@ -119,9 +123,9 @@ def document_list(owner, name, purpose, form=()):
     return "".join(parts) + "</ChildItems></Table>"
 
 
-def build(spec, owner, version, ancestors=()):
+def build(spec, owner, version, ancestors=(), *, dump=None):
     purpose = purpose_for(spec, owner)
-    if purpose != "CUSTOM" and (spec["kind"] != "Form" or purpose not in PURPOSES.get(owner.tag, ())):
+    if purpose != "CUSTOM" and (spec["kind"] != "Form" or purpose not in purposes_for(owner.tag)):
         raise ValueError(tr("Недопустимое назначение формы"))
     # 平台根据 TableDataType 只注册 Object 或 RecordManager，错误的类型会导致 XDTO 导入失败。
     if owner.tag == "Table":
@@ -139,7 +143,7 @@ def build(spec, owner, version, ancestors=()):
             tag, name = "ExternalDataSourceTable", ".".join(ancestors)
         datatype = f"{tag}Object.{name}"
         attr = "Объект"
-        tail = "" if tag in ("Report", "DataProcessor") else "<SavedData>true</SavedData>"
+        tail = "" if tag in ("Report", "DataProcessor") or tag in EXTERNAL_FORMATS else "<SavedData>true</SavedData>"
         if purpose in ("LIST", "CHOICE", "FOLDER_CHOICE"):
             attr, datatype = "Список", "DynamicList"
             tail = list_settings(reference(owner, ancestors))
@@ -155,7 +159,7 @@ def build(spec, owner, version, ancestors=()):
         elif tag == "Document":
             settings = ("<AutoTime>CurrentOrLast</AutoTime><UsePostingMode>Auto</UsePostingMode>"
                         "<RepostOnWrite>true</RepostOnWrite>")
-        elif tag == "Report":
+        elif tag in ("Report", "ExternalReport"):
             settings = ("<ReportFormType>Main</ReportFormType><AutoShowState>Auto</AutoShowState>"
                         "<ReportResultViewMode>Auto</ReportResultViewMode>"
                         "<ViewModeApplicationOnSetReportResult>Auto</ViewModeApplicationOnSetReportResult>")
@@ -170,6 +174,8 @@ def build(spec, owner, version, ancestors=()):
         version, versioned=True,
     )
     if "formFields" in spec:
+        if purpose == "LIST":
+            return _place_list_columns(raw, owner, attr, spec["formFields"], dump)
         return place_fields(raw, owner, spec["formFields"])
     return raw
 
@@ -292,19 +298,45 @@ def catalog_fields(owner):
     return result
 
 
+def _validate_field_selection(names):
+    if not isinstance(names, list) or not 1 <= len(names) <= 128:
+        raise ValueError(tr("Выберите от 1 до 128 полей"))
+
+
+def _place_list_columns(raw, owner, attribute, names, dump):
+    from form_elements import data_path, data_paths, place
+
+    _validate_field_selection(names)
+    available = data_paths(xml(raw), owner, dump)
+    selected = {attribute: available[attribute]}
+    # 动态列表的字段路径不同于对象属性。筛选公共布局生成器的字段后再按请求顺序生成整张表。
+    for name in names:
+        if not isinstance(name, str):
+            raise ValueError(tr("Укажите имя колонки списка справочника"))
+        path = data_path(attribute + "." + name, available)
+        field = available.get(path)
+        if not field or field["table"] != attribute:
+            raise ValueError(tr("Нет такой колонки списка справочника — {name}", {"name": name}))
+        if path in selected:
+            raise ValueError(tr("Поле уже размещено — {name}", {"name": name}))
+        selected[path] = field
+    result, _ = place(raw, dict(dataPath=attribute), selected)
+    return result
+
+
 def place_fields(raw, owner, names):
     # 向导与拖放共用布局规则，表格必须连同其列和数据路径一起生成。
     from form_elements import data_path, data_paths, place
 
     form = xml(raw)
-    allowed = catalog_fields(owner)
+    catalog = owner.tag == "Catalog"
+    allowed = catalog_fields(owner) if catalog else None
     main = next((a for a in form.findall("Attributes/Attribute")
                  if a.findtext("MainAttribute") == "true"), None)
-    expected = "cfg:CatalogObject." + owner.findtext("Properties/Name")
+    expected = f"cfg:{owner.tag}Object." + owner.findtext("Properties/Name")
     if form.tag != "Form" or main is None or main.findtext("Type/Type") != expected:
-        raise ValueError(tr("Требуется форма с главным реквизитом объекта справочника"))
-    if not isinstance(names, list) or not 1 <= len(names) <= 128:
-        raise ValueError(tr("Выберите от 1 до 128 полей"))
+        raise ValueError(tr("Требуется форма с главным реквизитом объекта"))
+    _validate_field_selection(names)
     paths = {(e.text or "").casefold() for e in form.findall("ChildItems//DataPath")}
     available = data_paths(form, owner)
     # 向导生成标准行号列，拖放单个属性时仍按用户选择生成。
@@ -317,13 +349,19 @@ def place_fields(raw, owner, names):
     # Повторное слияние оставляет номер строки первой колонкой со значениями мастера.
     available = numbers | available | numbers
     for name in names:
-        if not isinstance(name, str) or name not in allowed:
-            raise ValueError(tr("Нет такого реквизита или табличной части справочника"))
+        if not isinstance(name, str) or (catalog and name not in allowed):
+            raise ValueError(tr("Нет такого реквизита или табличной части"))
         path = data_path(main.get("name") + "." + name, available)
+        field = available.get(path)
+        if field is None or field["table"]:
+            raise ValueError(tr("Нет такого реквизита или табличной части — {name}", {"name": name}))
         if path.casefold() in paths:
             raise ValueError(tr("Поле уже размещено — {name}", {'name': name}))
         paths.add(path.casefold())
-        raw, _ = place(raw, dict(name=name, dataPath=path), available)
+        spec = dict(dataPath=path)
+        if catalog:
+            spec["name"] = name
+        raw, _ = place(raw, spec, available)
     return raw
 
 
@@ -352,7 +390,7 @@ def _write_default(raw, owner, prop, value):
 
 
 def default_slots(owner):
-    purposes = PURPOSES.get(owner.tag, ())
+    purposes = purposes_for(owner.tag)
     if owner.tag == "Table":
         purposes = ("OBJECT", "LIST", "CHOICE") if owner.findtext("Properties/TableDataType") == "ObjectData" else ("RECORD", "LIST")
     order = ("OBJECT", "FOLDER", "RECORD", "LIST", "CHOICE", "FOLDER_CHOICE", "SAVE", "LOAD")

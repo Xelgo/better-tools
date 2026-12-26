@@ -8,8 +8,7 @@ window.workspaceActions = ({
     const b = appFor(n.project.owner || n.workspaceId)?.base;
     if (n.error) return `<small class="wsMissing">${esc(tr("Недоступен"))}</small>`;
     if (n.project.kind === "external") {
-      const build = b ? tr(" · база сборки «{value}»", { value: (esc(b.name)) + "" }) : " · " + esc(externalBuild(n.project));
-      return "<small>" + externalName(n) + build + "</small>";
+      return "<small>" + externalName(n) + " · " + esc(externalBuild(n.project)) + "</small>";
     }
     if (n.project.kind === "externalFolder") return "<small>" + n.children.length + "</small>";
     if (n.project.kind === "extension" && !n.project.owner) return `<small>${esc(tr("Без конфигурации"))}</small>`;

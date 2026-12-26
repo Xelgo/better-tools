@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from language import current as ui_language, tr, using
 from metadata import Dump, ET, Support
 import spreadsheet
+import sheet_template
 import templates
 import dcs
 import predefined
@@ -32,7 +33,9 @@ import pictures
 import scheduled_jobs
 import xdto
 import rights
+import role_right_edits
 import creation
+from data_types import MissingTypeReference
 import member_clipboard
 import xml_conversion
 import managed_forms
@@ -46,6 +49,7 @@ import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
 import attribute_removal
+import attribute_rename
 import breakpoints
 import debug_agent
 import debug_measures
@@ -53,6 +57,7 @@ import object_removal
 import module_methods
 import object_check
 import module_slots
+import bsl_definition
 import usages
 import tree_edits
 import tree_properties
@@ -65,7 +70,7 @@ from storage import (checked, project_data, project_lock, publication_dir, publi
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
-from properties import inspect_xml, translate_properties
+from properties import configuration_changes, inspect_xml, translate_properties
 from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
@@ -314,11 +319,12 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             doc['picture'] = pictures.read(dump, rel)
         if not dump.external and doc['nodes'][0]['kind'] == 'ScheduledJob' and scheduled_jobs.matches(rel):
             doc['schedule'] = scheduled_jobs.read(dump, rel)
-        if not dump.external and 'Form' in creation.SEPARATE.get(doc['nodes'][0]['kind'], ()):
+        if 'Form' in creation.SEPARATE.get(doc['nodes'][0]['kind'], ()):
             doc['formSlots'] = managed_forms.default_slots(creation.xml(raw)[0])
         if rel.replace('\\','/').endswith('/Ext/Form.xml'):
             doc['stamp'] = metadata_stamp(dump, rel)
             doc['canRemoveFormItems'] = True
+            doc['canCopyFormGroup'] = True
             doc['formPaths'] = form_elements.paths(dump, rel, raw)
             doc['formElementKinds'] = form_controls.KINDS
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
@@ -328,8 +334,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
-            if not dump.external:
-                doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
+            doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
         elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
             doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))
     if "nodes" in doc:
@@ -480,6 +485,11 @@ def save(dump, body, preview=False):
     rel = body.get('path')
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
         raise ValueError(tr('Нужен относительный путь к существующему файлу'))
+    sheet_owner = None
+    if 'sheetChanges' in body:
+        if preview or set(body) != {'path', 'revision', 'sheetChanges'}:
+            raise ValueError(tr('Сохраните изменения табличного макета отдельно'))
+        sheet_owner = sheet_template.Template(dump, rel)
     removals = body.get('removeFormItems', [])
     if 'removeFormItems' in body and (
             preview or not rel.endswith('/Ext/Form.xml') or not isinstance(removals, list)
@@ -489,6 +499,12 @@ def save(dump, body, preview=False):
         raise ValueError(tr("Укажите элементы одной управляемой формы"))
     path = dump.path(rel)
     conflict = tr('Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.')
+    role_flags = "roleRightChanges" in body
+    if role_flags:
+        if (preview or dump.external or not rights.matches(Path(rel))
+                or set(body) != {"path", "revision", "roleRightChanges"}):
+            raise ValueError("Флаги прав сохраняются отдельно в карточке роли")
+        conflict = "Файл прав изменён на диске. Перечитайте роль через get_role_rights и повторите с новой revision."
     memberships = 'subsystemMemberships' in body
     if memberships and (preview or dump.external or not rel.endswith(".xml") or rel.count("/") != 1
                         or set(body) - {"path", "revision", "changes", "orders", "structure",
@@ -552,7 +568,10 @@ def save(dump, body, preview=False):
             raise Conflict(conflict)
         if raw is not None and path.stat().st_nlink != 1:
             raise ValueError(tr('Файл является ссылкой'))
-        result = model.patch(body['changes']['rows'] if isinstance(model, predefined.Predefined) else body['changes'])
+        if role_flags:
+            result = role_right_edits.patch(model, body["roleRightChanges"])
+        else:
+            result = model.patch(body['changes']['rows'] if isinstance(model, predefined.Predefined) else body['changes'])
         commit(dump, rel, path, raw, model.raw, model.support, conflict, model)
         return result
     if not path.exists() and rel.endswith(".bsl") and not preview:
@@ -592,6 +611,17 @@ def save(dump, body, preview=False):
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
         raise ValueError(data.error or tr('Объект не редактируется по правилам поддержки'))
+    if sheet_owner is not None:
+        updated = sheet_template.patch(raw, body['sheetChanges'])
+        commit(dump, rel, path, raw, updated, data, conflict, sheet_owner)
+        return dict(revision=revision(updated), changed=updated != raw)
+    if 'configurationProperties' in body:
+        body = dict(body, changes=configuration_changes(raw, body['configurationProperties']))
+    if "copyFormGroup" in body:
+        if preview or not rel.endswith("/Ext/Form.xml") or set(body) != {"path", "revision", "copyFormGroup"}:
+            raise ValueError("Копирование группы сохраняется отдельным изменением управляемой формы")
+        step = form_clipboard.group_step(dump, rel, raw, body["copyFormGroup"])
+        body = {"path": rel, "revision": body["revision"], "changes": {}, "structure": {"formSteps": [step]}}
     if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
         return document(dump, rel, raw)
     if 'bindCommand' in body:
@@ -609,7 +639,8 @@ def save(dump, body, preview=False):
         projected, added_name, available = form_elements.project(
             dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames, copied)
         if renames:
-            module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped)
+            module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped,
+                                            form_revision=body["revision"], conflict=Conflict)
         if preview:
             result = document(dump, rel, projected, renames=renames, copied=copied)
             element = body["structure"]["formSteps"][-1].get("element", {})
@@ -751,7 +782,8 @@ class Handler(BaseHTTPRequestHandler):
         message = message or str(exc)
         if route.startswith('/api/') and route not in ('/api/events', '/api/debug'):
             self.server.workspace.events.failure(route, status, exc, message)
-        self.reply({'error': message}, status)
+        details = {'missingTypeReference': exc.fqn} if isinstance(exc, MissingTypeReference) else {}
+        self.reply({'error': message, **details}, status)
 
     def api(self,path,rel):
         workspace=self.server.workspace
@@ -765,6 +797,8 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.compare_progress or {}
         if path=='/api/progress':
             return workspace.progress()
+        if path=='/api/external-build':
+            return workspace.external_build_status(rel)
         if path=='/api/session':
             return read_session(workspace)
         if path=='/api/pins':
@@ -934,7 +968,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects')
+        if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
+                                                 '/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -956,6 +991,20 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError(tr('Неверный формат запроса'))
             workspace=self.server.workspace
+            if self.path == '/api/register-recorders':
+                fqns = body.get('objectFqns')
+                if not isinstance(fqns, list) or not 1 <= len(fqns) <= 100 or not all(
+                        isinstance(fqn, str) and 0 < len(fqn) <= 1024 for fqn in fqns):
+                    raise ValueError('Укажите FQN регистров')
+                with self.server.writer:
+                    dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
+                    result = dump.register_recorders(fqns)
+                self.reply(result)
+                return
+            if self.path == '/api/document':
+                dump, body['path'], _ = workspace.resolve(body['path'])
+                self.reply(sheet_template.read(dump, body, revision))
+                return
             if self.path == '/api/git-tree':
                 self.reply(git_workspace.navigator(workspace, body))
                 return
@@ -1069,6 +1118,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
                 return
+            if self.path == '/api/bsl-definition':
+                self.reply(bsl_definition.request(workspace, body))
+                return
+            if self.path == '/api/attribute-rename-review':
+                self.reply(attribute_rename.run(workspace, body))
+                return
             if self.path == '/api/check-object':
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 if body.get("ide") is True and "targets" in body:
@@ -1112,6 +1167,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.writer, ExitStack() as locks:
                 if self.path == '/api/objects':
                     payload = object_clipboard.execute(workspace, body)
+                elif self.path == '/api/attribute-rename':
+                    payload = attribute_rename.run(workspace, body, apply=True)
                 elif self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
                     if not isinstance(paths, list) or len(paths) > 128:
@@ -1149,10 +1206,19 @@ class Handler(BaseHTTPRequestHandler):
                     payload={'saved': True}
                 else:
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
+                    if 'configurationProperties' in body or 'configurationProject' in body:
+                        if (self.path != '/api/save' or address != 'Configuration.xml'
+                                or set(body) != {'path', 'revision', 'configurationProject', 'configurationProperties'}):
+                            raise ValueError('Требуется запись свойств основной конфигурации')
+                        # 名称与写入在同一工作区写锁内检查，避免在检查之后切换项目。
+                        projects = [p for p in workspace.state['projects'] if p['label'] == body['configurationProject']]
+                        if len(projects) != 1 or projects[0]['id'] != 'main' or projects[0]['kind'] != 'configuration':
+                            raise ValueError('Укажите однозначное имя основной конфигурации из list_projects в projectName')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
                     module_preview = self.path == '/api/preview' and body["path"].lower().endswith(".bsl")
-                    if module_preview or (not dump.external and self.path in (
+                    external_main_dcs = self.path == '/api/create' and body.get('externalMainDcs') is True
+                    if module_preview or external_main_dcs or (not dump.external and self.path in (
                             '/api/save', '/api/create', '/api/remove-object', '/api/support')):
                         locks.enter_context(project_lock(dump.root))
                     if (self.path != '/api/preview' or module_preview) and workspace.busy(project):
@@ -1175,9 +1241,13 @@ class Handler(BaseHTTPRequestHandler):
                         workspace.check_removal(dump, body["path"])
                         payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/create':
-                        if dump.external:
-                            raise ValueError(tr('Для создания объекта выберите конфигурацию или расширение'))
-                        payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
+                        with workspace.guard if dump.external else nullcontext():
+                            payload = creation.create(dump, body, Conflict, lambda: workspace.release_indexer(dump),
+                                                      external_main_dcs=external_main_dcs)
+                            if dump.external:
+                                build = workspace.build_external(project)
+                                if build:
+                                    payload['build'] = build
                     elif self.path == '/api/support':
                         # 路径仅用于定位项目，不能作为规则字段传给严格校验器。
                         if dump.external or body.pop('path') != 'Configuration.xml':
@@ -1196,6 +1266,7 @@ class Handler(BaseHTTPRequestHandler):
                                 build = workspace.build_external(project)
                                 if build:
                                     payload['build'] = build
+                                    payload['externalBuild'] = workspace.external_build_status(project)
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
                     qualify(payload,scope)
@@ -1299,7 +1370,7 @@ class Handler(BaseHTTPRequestHandler):
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = (dump.subsystem_synonyms(self.server.writer, ('CommonPicture',))
                                if path == '/api/picture-synonyms' else dump.subsystem_synonyms(self.server.writer))
-                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/modules'):
+                elif path in ('/api/workspace','/api/progress','/api/external-build','/api/compare-progress','/api/modules'):
                     payload = self.api(path,rel)
                 else:
                     with self.server.writer:

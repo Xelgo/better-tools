@@ -119,7 +119,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       '<div class="wsWizard">' +
         (external ? "" : note(type) + field(tr("Имя"), "Name", name) +
           field(tr("Синоним"), "Synonym", synonym(name)) + field(tr("Комментарий"), "Comment")) +
-        (extension ? field(tr("Префикс"), "Prefix", "Расш1_") : "") +
+        (extension ? field(tr("Префикс"), "Prefix", "Расш1_") + select(tr("Назначение", {}, "extension"), "Purpose", [
+          ["", tr("По умолчанию")], ["Patch", tr("Исправление")], ["Customization", tr("Адаптация")], ["AddOn", tr("Дополнение")],
+        ], "") : "") +
         (external ? "" : "<hr>") +
         field(tr("Имя проекта"), "Label", name) +
         check("DefaultPath", tr("Расположение по умолчанию")) +
@@ -138,6 +140,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
             kind,
             ...(external ? {} : { name: val("Name"), synonym: val("Synonym"), comment: val("Comment") }),
             prefix: extension ? val("Prefix") : "",
+            ...(extension && val("Purpose") ? { purpose: val("Purpose") } : {}),
             label: val("Label"),
             path: val("Path"),
             owner: kind === "configuration" ? "" : val("Parent"),
