@@ -83,6 +83,7 @@ window.formElementsDraft = (() => {
     )
       throw Error("Форма изменилась. Повторите действие.");
     step.previewRevision = doc.previewRevision;
+    if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
     if (rename && doc.renameReview) {
       const review = doc.renameReview;
       delete doc.renameReview;

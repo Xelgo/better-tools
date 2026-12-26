@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from app import Conflict, revision, save
-from check_forms import expect, project, reader, sync_playwright
+import clipboard_data
+from app import Conflict, document, revision, save
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from incremental import VersionIndex
 from managed_forms import list_settings
 from metadata import Dump, xml
@@ -100,19 +101,26 @@ class CopyItems(unittest.TestCase):
         dump, path = self.target('<Pages name="Разделы" id="1"><ChildItems><Page name="Лист" id="2"/></ChildItems></Pages>')
         module = dump.path(path).with_suffix("") / "Module.bsl"
         before = module.read_bytes()
-        data = self.copy("Состав", "Строки")
+        menu = ('<ContextMenu name="Меню" id="90"><ChildItems><Button name="НоваяСтрока" id="91">'
+                '<CommandName>Form.Item.Строки.StandardCommand.Add</CommandName></Button></ChildItems></ContextMenu>')
+        bar = '<AutoCommandBar name="СтрокиПанель"'
+        self.file.write_bytes(self.file.read_bytes().replace(bar.encode(), (menu + bar).encode()))
+        data = self.copy("Состав", "Строки", "Добавить", "Панель")
         request = paste(dump, path, data, parent="Лист")
         preview = save(dump, request, True)
         message = " ".join(preview["addedElement"]["cleared"])
         for value in ("Items.Строки.CurrentData.Цена", "Образец", "Обновить", "Form.Command.Вывести", "Данные.Цена"):
             self.assertIn(value, message)
+        for name in ("Добавить", "НоваяСтрока"):
+            self.assertIn(name + " — Form.Item.Строки.StandardCommand.Add", preview["addedElement"]["cleared"])
         request["structure"]["formSteps"][0]["previewRevision"] = preview["previewRevision"]
         save(dump, request)
         form = xml(dump.path(path))
         page = form.find(".//Page")
         for tag in ("DataPath", "RowPictureDataPath", "TypeLink", "Link", "Event"):
             self.assertIsNone(page.find(".//" + tag))
-        self.assertEqual(page.findtext(".//Button/CommandName"), "0")
+        self.assertEqual([c.text for c in page.iter("CommandName")], ["0", "0", "0"])
+        self.assertEqual(page.findtext(".//CommandSource"), "Item.Строки")
         self.assertEqual(module.read_bytes(), before)
         self.assertEqual(len(form.findall("Commands/Command")), 1)
         data = self.copy("Добавить", "Панель", "Поиск")
@@ -124,6 +132,92 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(form.findtext(".//Button/CommandName"), "0")
         self.assertIsNone(form.find(".//AdditionSource"))
         self.assertIsNone(form.find(".//CommandSource"))
+
+    def test_commands_require_the_right_target(self):
+        commands = {"Запись": "Form.StandardCommand.WriteAndClose", "Создание": "Form.StandardCommand.Create",
+                    "Склады": "Catalog.Склады.StandardCommand.OpenList"}
+        buttons = "".join(f'<Button name="{name}" id="{i}"><CommandName>{value}</CommandName></Button>'
+                          for i, (name, value) in enumerate(commands.items(), 70))
+        self.file.write_bytes(self.file.read_bytes().replace(b"</ChildItems>", buttons.encode() + b"</ChildItems>", 1))
+        data = self.copy(*commands, "Добавить", "Панель", "Закрыть")
+        dump, path = self.target('<UsualGroup name="Строки" id="1"/>')
+        file = dump.path(path)
+        before = file.read_bytes()
+        file.write_bytes('<Form><ChildItems><UsualGroup name="Строки" id="1"/></ChildItems></Form>'.encode())
+        result = save(dump, paste(dump, path, data))
+        expected = commands | {"Добавить": "Form.Item.Строки.StandardCommand.Add", "Панель": "Item.Строки"}
+        self.assertCountEqual(result["addedElement"]["cleared"], [f"{n} — {v}" for n, v in expected.items()])
+        form = xml(file)
+        self.assertIsNone(form.find(".//CommandSource"))
+        self.assertEqual(form.findtext('.//Button[@name="Закрыть"]/CommandName'), "Form.StandardCommand.Close")
+        for name in (*commands, "Добавить"):
+            self.assertEqual(form.findtext(f'.//Button[@name="{name}"]/CommandName'), "0")
+        file.write_bytes(before)
+        save(dump, paste(dump, path, data))
+        self.assertEqual(xml(file).findtext('.//Button[@name="Запись"]/CommandName'), commands["Запись"])
+        self.assertEqual(xml(file).findtext('.//Button[@name="Создание"]/CommandName'), "0")
+
+    def test_configuration_links(self):
+        value = '<Value xsi:type="xr:DesignTimeRef">Enum.Виды.EnumValue.А</Value>'
+        choice = f'<app:value xsi:type="FormChoiceListDesTimeValue"><Presentation/>{value}</app:value>'
+        props = f"""<TextColor>style:Цвет1</TextColor><Font ref="style:Шрифт1" kind="StyleItem"/>
+        <BackColor>style:FormBackColor</BackColor><ChoiceForm>Catalog.Склады.Form.Выбор</ChoiceForm>
+        <ChoiceParameters><app:item name="Отбор.Вид">{choice}</app:item></ChoiceParameters>
+        <ChoiceList><xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>
+        <xr:Value xsi:type="FormChoiceListDesTimeValue"><Presentation/>{value}</xr:Value></xr:Item></ChoiceList>
+        <UserVisible><xr:Common>true</xr:Common><xr:Value name="Role.Роль1">false</xr:Value></UserVisible>
+        <AvailableTypes><v8:Type>cfg:CatalogRef.Склады</v8:Type></AvailableTypes>"""
+        self.file.write_bytes(f"""<Form xmlns:xr="xr" xmlns:app="app" xmlns:v8="v8"
+            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><ChildItems>
+            <InputField name="П" id="1">{props}</InputField>
+            <Button name="Список" id="2"><CommandName>Catalog.Склады.StandardCommand.OpenList</CommandName></Button>
+            </ChildItems></Form>""".encode())
+        data = self.copy("П", "Список")
+        dump, path = self.target('<UsualGroup name="Группа" id="1"/>')
+        file = dump.path(path)
+        original = file.read_bytes()
+        result = save(dump, paste(dump, path, data))
+        missing = ["style:Цвет1", "style:Шрифт1", "Catalog.Склады.Form.Выбор", "Enum.Виды.EnumValue.А",
+                   "Enum.Виды.EnumValue.А", "Role.Роль1", "cfg:CatalogRef.Склады"]
+        self.assertCountEqual(result["addedElement"]["cleared"], ["П — " + v for v in missing] +
+                              ["Список — Catalog.Склады.StandardCommand.OpenList"])
+        field = xml(file).find(".//InputField")
+        self.assertEqual([n.tag for n in field], ["BackColor"])
+        cfg = dump.path("Configuration.xml")
+        extra = ("<StyleItem>Цвет1</StyleItem><StyleItem>Шрифт1</StyleItem><Catalog>Склады</Catalog>"
+                 "<Role>Роль1</Role><Enum>Виды</Enum>")
+        cfg.write_bytes(cfg.read_bytes().replace(b"</ChildObjects>", extra.encode() + b"</ChildObjects>"))
+        write(dump.root, "Catalogs/Склады.xml", descriptor("Catalog", "Склады", "<Form>Выбор</Form>"))
+        write(dump.root, "Enums/Виды.xml", descriptor("Enum", "Виды", "<EnumValue><Properties><Name>А</Name></Properties></EnumValue>"))
+        file.write_bytes(original)
+        self.assertEqual(save(dump, paste(dump, path, data))["addedElement"]["cleared"], [])
+        self.assertEqual(len(xml(file).find(".//InputField")), 8)
+        write(dump.root, "Enums/Виды.xml", descriptor("Enum", "Виды"))
+        write(dump.root, "Catalogs/Склады.xml", descriptor("Catalog", "Склады"))
+        file.write_bytes(original)
+        self.assertCountEqual(save(dump, paste(dump, path, data))["addedElement"]["cleared"],
+                              ["П — " + v for v in missing[2:5]])
+
+    def test_module_edits_after_paste(self):
+        data = self.copy("Текущее")
+        dump, path = self.target('<UsualGroup name="Группа" id="1"/>')
+        module = dump.path(path).with_suffix("") / "Module.bsl"
+        for present in (False, True):
+            preview = save(dump, paste(dump, path, data), True)
+            self.assertEqual(preview["clearedHandlers"], [] if present else ["обновить"])
+            module.write_bytes(b"" if present else self.module.read_bytes())
+            request = paste(dump, path, data, clearedHandlers=preview["clearedHandlers"])
+            request["structure"]["formSteps"][0]["previewRevision"] = preview["previewRevision"]
+            save(dump, request)
+            field = xml(dump.path(path)).findall(".//InputField")[-1]
+            self.assertEqual(field.findtext("Events/Event"), "Обновить" if present else None)
+
+    def test_snapshot_kinds(self):
+        data = self.copy("Поле")
+        with self.assertRaisesRegex(ValueError, "буфера"):
+            clipboard_data.unpack("member", data["paste"])
+        with self.assertRaisesRegex(ValueError, "буфера"):
+            save(self.dump, paste(self.dump, self.rel, dict(paste=clipboard_data.pack("member", {}))))
 
     def test_page_and_list(self):
         raw = f"""<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
@@ -143,6 +237,40 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(page.findtext(".//RowPictureDataPath"), "Список.DefaultPicture")
         self.assertEqual(page.findtext(".//LabelField/DataPath"), "Список.Date")
         self.assertIsNone(page.find(".//InputField/DataPath"))
+
+    def test_same_form_keeps_paths_and_text(self):
+        write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
+        paths = ["Объект.Банк.Code", "Объект.Товары.Номенклатура.Code", "НаборКонстант.X",
+                 "Период.StartDate", "КомпоновщикНастроек.Settings.Filter", "Items.СписокЗначений.CurrentData.Value"]
+        fields = "".join(f'<InputField name="Поле{i}" id="{i}"><DataPath>{path}</DataPath></InputField>'
+                         for i, path in enumerate(paths, 1))
+        raw = f"""<Form xmlns:v8="v8"><ChildItems><UsualGroup name="Группа" id="20">
+        <Title><v8:item><v8:lang>ru</v8:lang><v8:content>Раз&#10;Два "три"</v8:content></v8:item></Title>
+        <ChildItems>{fields}<Table name="СписокЗначений" id="30"><DataPath>Знач</DataPath>
+        <ChildItems><InputField name="Колонка" id="31"><DataPath>Знач.Value</DataPath></InputField></ChildItems></Table>
+        <PDFDocumentField name="Документ" id="40"><DataPath>Файл</DataPath></PDFDocumentField>
+        <SearchStringAddition name="Поиск" id="41"><AdditionSource><Item>Документ</Item></AdditionSource></SearchStringAddition>
+        <Table name="Таблица" id="50"><DataPath>Список</DataPath><ChildItems>
+        <LabelField name="Источник" id="51"><DataPath>Список.Регистратор</DataPath></LabelField></ChildItems></Table>
+        </ChildItems></UsualGroup></ChildItems>
+        <Attributes><Attribute name="Знач" id="1"><Type><v8:Type>v8:ValueListType</v8:Type></Type></Attribute>
+        <Attribute name="Файл" id="2"><Type><v8:Type>pdfdoc:PDFDocument</v8:Type></Type></Attribute>
+        <Attribute name="Список" id="3"><Type><v8:Type>cfg:DynamicList</v8:Type></Type>
+        <Settings><ManualQuery>true</ManualQuery><QueryText>ВЫБРАТЬ Д.Регистратор ИЗ РегистрНакопления.Остатки КАК Д</QueryText>
+        <MainTable>AccumulationRegister.Остатки</MainTable></Settings>
+        </Attribute></Attributes></Form>"""
+        self.file.write_bytes(raw.replace("\n", "\r\n").replace("&#10;", "\n").encode())
+        result = save(self.dump, paste(self.dump, self.rel, self.copy("Группа")))
+        self.assertIn("Список.Recorder", result["formPaths"])
+        self.assertEqual(result["addedElement"]["cleared"], [])
+        group = xml(self.file).find('.//UsualGroup[@name="Группа1"]')
+        paths[-1] = "Items.СписокЗначений1.CurrentData.Value"
+        self.assertEqual([n.text for n in group.iter("DataPath")],
+                         paths + ["Знач", "Знач.Value", "Файл", "Список", "Список.Регистратор"])
+        self.assertEqual(group.findtext(".//AdditionSource/Item"), "Документ1")
+        self.assertEqual(self.file.read_bytes().count('Раз\nДва "три"'.encode()), 2)
+        result = save(self.dump, paste(self.dump, self.rel, self.copy("Колонка"), parent="Таблица"))
+        self.assertEqual(result["addedElement"]["cleared"], ["Колонка2 — Знач.Value"])
 
     def test_command_bar(self):
         data = self.copy("Закрыть")
@@ -175,6 +303,35 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(result["addedElement"]["names"], ["Своя2"])
         self.assertIn(base.encode(), self.file.read_bytes())
         self.assertGreater(int(xml(self.file).find('.//InputField[@name="Своя2"]').get("id")), 90)
+
+    def test_reuse_picture_name_and_rollback(self):
+        workspace = self.root.parent / "Область"
+        self.enterContext(workspace_scope(SimpleNamespace(runtime=runtime(workspace), state={"projects": []})))
+        self.file.write_bytes(f'<Form xmlns:xr="xr"><ChildItems>{PICTURE}</ChildItems></Form>'.encode())
+        folder = self.module.parent / "Items"
+        picture = folder / "Знак/Picture.png"
+        picture.parent.mkdir(parents=True)
+        picture.write_bytes(b"snapshot")
+        data = self.copy("Знак")
+        picture.write_bytes(b"before")
+        doc = document(self.dump, self.rel, self.file.read_bytes())
+        ref = next(n["id"] for n in doc["nodes"] if n["name"] == "Знак")
+        request = paste(self.dump, self.rel, data)
+        request["pictureStamps"] = doc["pictureStamps"]
+        request["structure"]["formSteps"][0]["removed"] = [ref]
+        with patch("app.commit", side_effect=Conflict("Сбой")), self.assertRaisesRegex(Conflict, "Сбой"):
+            save(self.dump, request)
+        self.assertEqual(picture.read_bytes(), b"before")
+        save(self.dump, request)
+        self.assertEqual(picture.read_bytes(), b"snapshot")
+        leftover = folder / "Знак1/Picture.png"
+        leftover.parent.mkdir()
+        leftover.write_bytes(b"old")
+        save(self.dump, paste(self.dump, self.rel, data))
+        self.assertEqual(leftover.read_bytes(), b"snapshot")
+        backups = runtime(workspace).glob("projects/**/Removed/**/Picture.png")
+        self.assertCountEqual([file.read_bytes() for file in backups], [b"before", b"old"])
+        self.assertFalse((self.root / ".metadata").exists())
 
     def test_pictures(self):
         self.file.write_bytes(f'<Form xmlns:xr="xr"><ChildItems>{PICTURE}</ChildItems></Form>'.encode())
@@ -258,6 +415,15 @@ class CopyItems(unittest.TestCase):
         key("ControlOrMeta+v")
         expect(page.locator("#filterOutline")).to_have_value("Поле1")
         page.fill("#filterOutline", "")
+        part("Состав").click()
+        key("ControlOrMeta+c")
+        key("ControlOrMeta+v")
+        expect(part("Состав1")).to_be_visible()
+        page.locator("#outline").focus()
+        key("ControlOrMeta+v")
+        expect(part("Состав2")).to_be_visible()
         page.evaluate("saveActive()")
         page.wait_for_function("!active.dirty && !active.saving")
         self.assertIsNotNone(xml(self.file).find('.//UsualGroup/ChildItems/InputField[@name="Поле11"]'))
+        self.assertEqual([g.get("name") for g in xml(self.file).findall("ChildItems/UsualGroup")],
+                         ["Состав", "Состав1", "Состав2"])

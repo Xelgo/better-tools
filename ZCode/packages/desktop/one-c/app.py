@@ -595,6 +595,9 @@ def save(dump, body, preview=False):
             module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped)
         if preview:
             result = document(dump, rel, projected, renames=renames, copied=copied)
+            element = body["structure"]["formSteps"][-1].get("element", {})
+            if "clearedHandlers" in element:
+                result["clearedHandlers"] = element["clearedHandlers"]
             if renames and isinstance(module, dict):
                 result["renameReview"] = module
             result.update(revision=revision(raw), previewRevision=result["revision"],

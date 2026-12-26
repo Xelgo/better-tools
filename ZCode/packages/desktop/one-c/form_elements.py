@@ -118,7 +118,7 @@ def data_path(path, available):
     return path if path in available else next((key for key, info in available.items() if info.get("alias") == path), path)
 
 
-def insert(raw, root, parent, before, content, moving=(), section="ChildItems"):
+def insert(raw, root, parent, before, content, moving=(), section="ChildItems", preserve_lf=False):
     refs = {root: "0"}
     for node in root.iter():
         for i, child in enumerate(node):
@@ -144,7 +144,8 @@ def insert(raw, root, parent, before, content, moving=(), section="ChildItems"):
             content = f"<{section}>{content}</{section}>"
         path = refs[items]
         index = list(items).index(anchor) if anchor is not None else None
-        return creation.insert(raw, path, creation.formatted(content, path.count(".") + 1), index, container=items.tag)
+        return creation.insert(raw, path, creation.formatted(content, path.count(".") + 1), index, container=items.tag,
+                               preserve_lf=preserve_lf)
     ref = refs[items if anchor is None else anchor]
     # 同一份 XML 的偏移量必须一起计算。倒序修改可避免跨父组时目标位置发生偏移。
     spans = _spans(raw, {ref, *(refs[node] for node in moving)}, whole=True)
@@ -506,7 +507,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 if not mode:
                     raise ValueError("Форма доступна только для чтения")
                 root, parent, content, name = form_clipboard.paste(dump, rel, raw, element, available, pictures)
-                raw = insert(raw, root, parent, element.get("before", ""), content)
+                raw = insert(raw, root, parent, element.get("before", ""), content, preserve_lf=True)
             else:
                 raw, name = place(raw, element, available)
         # Later property and selection IDs are positional. Owner edits can change generated columns.

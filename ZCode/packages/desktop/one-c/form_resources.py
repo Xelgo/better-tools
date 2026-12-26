@@ -159,7 +159,9 @@ def replace_pictures(root, rel, raw, updated, stamps, conflict, renames=(), copi
                     item = picture_path(rel, name, filename)
                     path = safe_file(root, item)
                     if path.exists():
-                        raise conflict("Файл картинки уже существует · " + item)
+                        saved = backup / "pictures" / item
+                        move_verified(path, saved)
+                        moved.append((path, saved))
                     stage.write_bytes(content)
                     path.parent.mkdir(parents=True, exist_ok=True)
                     publish_copy(stage, path)
