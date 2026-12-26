@@ -264,6 +264,26 @@ window.moduleEvents = (() => {
     input.focus();
   }
   function install(instance) {
+    const command = $("commandHandler");
+    const readOnly = monaco.editor.EditorOption.readOnly;
+    function showCommand() {
+      command.hidden = active?.mode !== "bsl" || !active.path.endsWith("/Ext/CommandModule.bsl") ||
+        !active.model || instance.getModel() !== active.model || instance.getOption(readOnly) ||
+        active.support === 0 || !!active.model.getValue().trim();
+    }
+    instance.onDidChangeModel(showCommand);
+    instance.onDidChangeModelContent(showCommand);
+    instance.onDidChangeConfiguration(e => { if (e.hasChanged(readOnly)) showCommand(); });
+    command.onclick = () => {
+      showCommand();
+      if (command.hidden || active.saving) return;
+      const line = insertMethod(instance, active.model, [
+        "&НаКлиенте", "Процедура ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)",
+        "\t", "КонецПроцедуры",
+      ]);
+      updateMethods(active);
+      window.jumpLine(line + 2, 2);
+    };
     const key = instance.createContextKey("oneCModuleEvents", false);
     instance.onDidChangeModel(() => key.set(!!instance.getModel() && !!entries(active).length));
     instance.addAction({

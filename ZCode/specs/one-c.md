@@ -2094,6 +2094,8 @@ sections, and show only compatible module procedures. Jump to existing handlers 
 change and remove the XML binding without deleting code. Scope element bindings by ref
 and form revision. Do not attach table control events to the metadata descriptor.
 
+В пустом модуле общей команды и команды объекта кнопка "Вставить обработчик команды" добавляет в черновик процедуру `ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)` с директивой `&НаКлиенте`. Вставка отменяется одним действием. При открытии код не меняется. В непустом модуле и при запрете редактирования кнопка скрыта.
+
 Provide Добавить обработчик события from the Monaco context menu and Ctrl+Alt+E on
 supported object and manager modules. Choose signatures by owner and module type. Jump
 to existing declarations. Otherwise insert one undoable scaffold into the unsaved model,
