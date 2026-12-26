@@ -51,7 +51,7 @@ jobs:
         run: python vendor.py --download-grammar
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: &native matrix.shard == 'native' || matrix.shard == 'all'
-        with:
+        with: &cargo
           # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
           key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
@@ -59,11 +59,17 @@ jobs:
             ~/.cargo/registry
             ${{ runner.temp }}/starter-target
             ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
-      - name: Build the reader and compare Rust with Python and JS
-        if: *native
+      # Other groups need the same Rust reader, but must not save a cache without the starter.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.shard != 'native' && matrix.shard != 'all'
+        with: *cargo
+      - name: Build the reader
         run: |
           rustup target add wasm32-unknown-unknown
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
+      - name: Compare Rust with Python and JS
+        if: *native
+        run: |
           python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
       - name: Native starter
