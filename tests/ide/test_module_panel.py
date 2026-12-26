@@ -390,7 +390,8 @@ class CommonModuleTree(Tree):
                                   "selected: 0 } }, 'ide-settings')", saved)
                     page.reload()
                     open_module(page, COMMON)
-                expect(button).to_have_attribute("title", "Показать в дереве (Ctrl+T)")
+                key = "⌘T" if sys.platform == "darwin" else "Ctrl+T"
+                expect(button).to_have_attribute("title", f"Показать в дереве ({key})")
                 # The key works inside the code too, and the old one stays for the browser.
                 for key in ("Control+t", "Control+Alt+t"):
                     page.locator("#collapse").click()

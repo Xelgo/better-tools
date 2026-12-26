@@ -2,8 +2,12 @@
 window.gitHistory = (() => {
   const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, LANES = 16, ITEM = 24, WORK = "work";
   const marks = { A: "добавлен", M: "изменён", D: "удалён", R: "переименован" };
-  const stamp = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
-  const date = (seconds) => stamp.format(seconds * 1000).replace(",", "");
+  function date(seconds) {
+    const d = new Date(seconds * 1000);
+    const two = n => String(n).padStart(2, "0");
+    return two(d.getDate()) + "." + two(d.getMonth() + 1) + "." + d.getFullYear() + " " +
+      two(d.getHours()) + ":" + two(d.getMinutes());
+  }
   const short = (hash) => hash === WORK ? "рабочая копия" : hash.slice(0, 8);
   const empty = () => ({ ref: "", title: "", paths: [], text: "", author: "", since: "", until: "", path: "" });
   const fields = { text: "gitSearch", author: "gitAuthor", since: "gitSince", until: "gitUntil", path: "gitHistoryPath" };

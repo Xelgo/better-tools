@@ -162,7 +162,15 @@ const manage = (...args) =>
   JSON.parse(run(starter, ["--cli", ...args], { env: { ...env, PATH: join(base, "empty") } }));
 const starter = join(starterFolder, mac ? "Better Tools Starter.app/Contents/MacOS/Better Tools Starter"
   : win ? "Better Tools Starter.exe" : "better-tools-starter");
-const signature = (path) => mac && run("codesign", ["--verify", "--deep", "--strict", path.split("/Contents/")[0]]);
+function signature(path) {
+  if (!mac) return;
+  const contents = dirname(dirname(path));
+  run("codesign", ["--verify", "--deep", "--strict", dirname(contents)]);
+  const info = JSON.parse(run("plutil", ["-convert", "json", "-o", "-", join(contents, "Info.plist")]));
+  assert.deepEqual(info.CFBundleLocalizations, ["ru"]);
+  assert.equal(info.CFBundleDevelopmentRegion, "ru");
+  assert.ok(existsSync(join(contents, "Resources/ru.lproj/InfoPlist.strings")));
+}
 
 async function openIde(exe) {
   const child = start(exe, ["--remote-debugging-port=9333"], { ZCODE_1C_ROOT: project });

@@ -80,6 +80,13 @@ class Look(starter.Window):
         self.reply(self.request(action), info=info, refreshed=True)
         expect(self.page.locator("#updates")).to_be_visible()
 
+    def test_mac_labels(self):
+        self.page.add_init_script("Object.defineProperty(navigator, 'platform', {value:'MacIntel'})")
+        self.list(AREAS)
+        for button, title in (("folder", "Открыть папку в Finder"), ("create", "Создать рабочую область (⌘N)"),
+                              ("search", "Поиск по имени или пути (⌘F)")):
+            expect(self.page.locator("#" + button)).to_have_attribute("title", title)
+
     def check_list(self):
         self.list([])
         self.shot("empty")

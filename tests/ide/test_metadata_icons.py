@@ -25,6 +25,13 @@ class MetadataIcons(unittest.TestCase):
         self.assertEqual(self.icons["Document"], ("file-text", "green"))
         self.assertEqual(self.icons["General"], ("blocks", "tree-rose"))
 
+    def test_no_global_styles_on_icons(self):
+        classes = set()
+        for path in (ONEC / "web").glob("*.css"):
+            css = re.sub(r"/\*.*?\*/", "", path.read_text("utf8"), flags=re.S)
+            classes.update(re.findall(r"(?:^|[{},])\s*\.([\w-]+)(?=\s*[{,])", css))
+        self.assertEqual(classes.intersection(self.icons), set())
+
     def test_themes(self):
         css = "".join((ONEC / "web" / name).read_text("utf8") for name in ("ide.css", "workspace.css"))
         for color in {color for _, color in self.icons.values()}:

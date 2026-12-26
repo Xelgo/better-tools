@@ -12,15 +12,17 @@ from test_module_panel import Browser, COMMON, MANAGER, descriptor, expect, open
 LINE = "|"
 # The keys of the editor itself differ on macOS.
 UNDO, REDO, HELP = ("⌘Z", "⇧⌘Z", "⌘F1") if sys.platform == "darwin" else ("Ctrl+Z", "Ctrl+Y", "Ctrl+F1")
+MOD = "⌘" if sys.platform == "darwin" else "Ctrl+"
+PROBLEMS = "⇧⌘M" if sys.platform == "darwin" else "Ctrl+Shift+M"
 SETS = {
-    "development": ["Сохранить (Ctrl+S)", f"Отменить ({UNDO})", f"Повторить ({REDO})", LINE, "Обновить базу (F7)",
-                    "Запустить отладку (F5)", "Запустить без отладки", LINE, "Поиск по метаданным (Ctrl+P)",
-                    "Показать в дереве (Ctrl+T)", "Проблемы (Ctrl+Shift+M)", f"Синтакс-помощник ({HELP})"],
+    "development": [f"Сохранить ({MOD}S)", f"Отменить ({UNDO})", f"Повторить ({REDO})", LINE, "Обновить базу (F7)",
+                    "Запустить отладку (F5)", "Запустить без отладки", LINE, f"Поиск по метаданным ({MOD}P)",
+                    f"Показать в дереве ({MOD}T)", f"Проблемы ({PROBLEMS})", f"Синтакс-помощник ({HELP})"],
     "debug": ["Продолжить (F5)", "Шаг через (F10)", "Шаг в (F11)", "Шаг из (Shift+F11)", "Идти до курсора", "Завершить", LINE,
               "Точка останова (F9)", "Остановка по ошибке", "Добавить в табло (Shift+F9)", "Замер", LINE,
-              "Сохранить (Ctrl+S)", "Обновить базу (F7)"],
+              f"Сохранить ({MOD}S)", "Обновить базу (F7)"],
     "git": ["Обновить состояние", "Получить изменения", "Получить и обновить", "Отправить", LINE, "Закоммитить",
-            "Новая ветка", "Сравнить", "Спрятать изменения", LINE, "Сохранить (Ctrl+S)"],
+            "Новая ветка", "Сравнить", "Спрятать изменения", LINE, f"Сохранить ({MOD}S)"],
 }
 DEVELOPMENT = ["save", "undoDraft", "redoDraft", LINE, "update", "wsDebug", "launch", LINE, "searchTree", "locate",
                "toggleProblems", "syntaxButton"]
@@ -93,6 +95,29 @@ class Toolbar(Browser):
                     for glyph in page.locator("#toolbar use").evaluate_all("all => all.map(u => u.href.baseVal.split('#')[1])"):
                         self.assertIn(f'id="{glyph}"', sprite)
             self.assertFalse(list((self.root / ".BetterTools").glob("*/toolbar.json")))
+
+    def test_search_and_sidebar_keys(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            expect(page.locator("#find")).to_have_attribute("title", f"Найти ({MOD}F)")
+            expect(page.locator("#sidebar")).to_have_attribute("title", f"Панель метаданных ({MOD}B)")
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+b")
+            expect(page.locator("#navigator")).to_be_hidden()
+            page.keyboard.press("ControlOrMeta+p")
+            expect(page.locator("#filter")).to_be_focused()
+            page.click("#ideSettings")
+            expect(page.locator('[data-binding="toggleProblems"]')).to_have_text(PROBLEMS)
+            expect(page.locator('[data-binding="searchTree"]')).to_have_text(MOD + "P")
+            page.click('[data-binding="searchTree"]')
+            page.keyboard.press("Control+KeyJ")
+            page.click("#wsApply")
+            expect(self.tool(page, "searchTree").locator("kbd")).to_have_text("Ctrl+J")
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+p")
+            expect(page.locator("#filter")).not_to_be_focused()
+            page.keyboard.press("Control+KeyJ")
+            expect(page.locator("#filter")).to_be_focused()
 
     def test_combinations_follow_the_settings(self):
         with self.session() as page:
@@ -348,7 +373,7 @@ class Toolbar(Browser):
             expect(menu).to_be_visible()
             expect(menu.locator("[aria-checked=true]")).to_have_count(10)
             expect(self.row(page, "save").locator("span")).to_have_text("Сохранить")
-            expect(self.row(page, "save").locator("kbd")).to_have_text("Ctrl+S")
+            expect(self.row(page, "save").locator("kbd")).to_have_text(MOD + "S")
             self.row(page, "gitCommit").click()
             expect(self.row(page, "gitCommit")).to_have_attribute("aria-checked", "true")
             self.assertEqual(self.shown(page), [*DEVELOPMENT, "gitCommit"])

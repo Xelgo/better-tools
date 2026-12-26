@@ -74,10 +74,7 @@ class Indents(Browser):
             self.assertEqual(page.evaluate(TEXT), condition + "\n    ")
             self.draft(page, "  Пока А ")
             page.keyboard.type("Цикл")
-            page.keyboard.press("Control+Space")
-            expect(popup).to_be_visible()
-            page.keyboard.press("Escape")
-            expect(popup).to_have_count(0)
+            expect(popup.locator(".monaco-list-row.focused")).to_contain_text("Цикл")
             page.keyboard.press("Enter")
             self.assertEqual(page.evaluate(TEXT), "  Пока А Цикл\n    ")
 

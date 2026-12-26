@@ -113,8 +113,14 @@ class FormElements(unittest.TestCase):
 
                     page.locator('#outline [data-ref="0"]').click()
                     for command in ("Команда1", ""):
+                        page.evaluate("theme => ideTheme.set(theme)", "dark" if command else "light")
                         page.click("#addFormElement")
                         page.select_option("#formElementKinds", "Button")
+                        selected = page.locator("#formElementKinds option:checked")
+                        for focus in ("#formElementKinds", "#formButtonCommand"):
+                            page.focus(focus)
+                            expect(selected).to_have_css("-webkit-text-fill-color", "rgb(255, 255, 255)")
+                            expect(selected).to_have_css("background-image", re.compile(r"rgb\(23, 104, 183\)"))
                         expect(page.locator("#formButtonCommand")).to_have_value("Команда1" if command else "Команда2")
                         page.fill("#formButtonCommand", command)
                         page.click("#wsApply")

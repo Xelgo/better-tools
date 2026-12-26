@@ -120,6 +120,17 @@ class ShowPanel(Browser):
                     git = page.locator("#perspective button[value=git]")
                     expect(git).to_have_attribute("aria-pressed", str(title.endswith(" Git")).lower())
 
+    def test_problems_button_follows_the_visible_tab(self):
+        with self.session() as page:
+            toggle = page.locator("#toggleProblems")
+            self.choose(page, "Проблемы")
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            self.choose(page, "Журнал событий")
+            expect(page.locator("#problems")).to_be_hidden()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            page.click('[data-panel="problems"]')
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+
     def test_open_panel_is_activated_in_its_place(self):
         with self.session() as page:
             open_module(page, COMMON)

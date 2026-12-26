@@ -527,7 +527,7 @@ function paintPalette(t) {
     subject.textContent = t.title;
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
-    const click = /Mac/.test(navigator.platform) ? "Cmd+клик" : "Ctrl+клик";
+    const click = ideSettings.commandKey("Ctrl+клик");
     help.textContent = [click, ideSettings.hint("definition")].filter(Boolean).join(" или ") + " · Перейти к определению";
     return;
   }

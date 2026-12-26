@@ -86,7 +86,7 @@ sudo chown root:root '…/chrome-sandbox' && sudo chmod 4755 '…/chrome-sandbox
 
 1. Установите Python 3.11 или новее с [python.org](https://www.python.org/downloads/macos/) или командой `brew install python`. Python 3.9 из инструментов разработчика Apple не подходит.
 2. Скачайте архив `mac-arm64`, распакуйте его и откройте **Better Tools Starter**.
-3. У приложений нет подписи Apple Developer ID, поэтому macOS остановит первый запуск. Откройте **Системные настройки** → **Конфиденциальность и безопасность**, найдите сообщение о Better Tools Starter, нажмите **Всё равно открыть** и подтвердите запуск. Соглашайтесь, только если скачали архив из [выпусков Better Tools](https://github.com/Xelgo/better-tools/releases). [Инструкция Apple](https://support.apple.com/ru-ru/guide/mac-help/mh40616/mac).
+3. У приложений нет подписи Apple Developer ID, поэтому macOS остановит первый запуск. В macOS 14 появится сообщение **Файл "Better Tools Starter.app" невозможно открыть, так как Apple не может проверить его на наличие вредоносного ПО.** Нажмите **ОК**. Затем откройте **Системные настройки** → **Конфиденциальность и безопасность**, найдите сообщение о Better Tools Starter, нажмите **Всё равно открыть** и подтвердите запуск. Соглашайтесь, только если скачали архив из [выпусков Better Tools](https://github.com/Xelgo/better-tools/releases). [Инструкция Apple](https://support.apple.com/ru-ru/guide/mac-help/mh40616/mac).
 4. Откройте **Настройки**, нажмите **Проверить обновления** и установите IDE. Профиль хранится в `~/Library/Application Support/BetterTools`.
 
 ### Python и Node.js в Linux и macOS

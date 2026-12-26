@@ -107,7 +107,7 @@ window.memberClipboard = (() => {
         !(member(n) || n === owner || n.kind === "group" && kinds.includes(n.type))) return [];
     const locked = !owner.support || pathOf(n.parent).some(p => p.kind === "TabularSection" && !p.support);
     const items = [];
-    const mod = /Mac/.test(navigator.platform) ? "Cmd+" : "Ctrl+";
+    const mod = ideSettings.commandKey("Ctrl+");
     if (member(n)) items.push(["Копировать","copy",() => copy(n,owner),false,mod+"C"]);
     items.push(["Вставить","clipboard-paste",() => paste(n,owner,tab),locked,mod+"V"]);
     return items;

@@ -134,7 +134,7 @@ window.formElementsDraft = (() => {
     if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
-    else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
+    else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — " + ideSettings.commandKey("Ctrl+Z"));
     else if (attributeType) {
       const missing = doc.nodes.flatMap(n => n.props)
         .filter(p => p.key === "DataPath" && p.value.startsWith(node.name + ".") &&

@@ -315,7 +315,7 @@ zh_TW`.split(/\s+/);
       } catch {
         text.focus();
         text.select();
-        message("Нажмите Ctrl+C, чтобы скопировать строку");
+        message("Нажмите " + ideSettings.commandKey("Ctrl+C") + ", чтобы скопировать строку");
       }
     };
     dialog.onkeydown = (e) => {

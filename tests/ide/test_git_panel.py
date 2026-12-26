@@ -560,10 +560,49 @@ class GitPanel(Tree):
             expect(page.locator("#gitCommitInfo")).to_contain_text("Копия репозитория неполная")
             expect(page.locator("#gitCommitInfo [data-patch]")).to_have_count(0)
 
+    def test_date_without_russian_locale(self):
+        self.commit("Первый коммит")
+        with self.session() as page:
+            # Electron without Russian locale data falls back to English.
+            page.add_init_script("""const Formatter = Intl.DateTimeFormat;
+                Intl.DateTimeFormat = class extends Formatter {
+                    constructor(locale, options) { super("en-US", options); }
+                };""")
+            page.reload()
+            page.wait_for_function("() => projects.nodes.length")
+            page.click("#perspective button[value=git]")
+            expected = page.evaluate("""() => {
+                const d = new Date("2026-12-01T03:00:00Z");
+                return d.toLocaleDateString("ru-RU") + " " + d.toTimeString().slice(0, 5);
+            }""")
+            expect(page.locator(".gitDate")).to_have_text(expected)
+            self.choose(page, "Первый коммит")
+            expect(page.locator("#gitCommitInfo")).to_contain_text(expected)
+
     def test_no_repository(self):
         (self.root / ".git").rename(self.folder / "git")
         with self.panel() as page:
             expect(page.locator("#gitHistoryStatus")).to_have_text("Проект ещё не подключён к Git")
+
+            self.git("init", "-q", "-b", "main")
+            self.commit("Первый коммит")
+            page.click("#gitRefresh")
+            expect(page.locator("#gitConnect")).to_be_hidden()
+            expect(self.subjects(page)).to_have_text(["Первый коммит"])
+
+    def test_unsaved_tab_named_before_connecting(self):
+        (self.root / ".git").rename(self.folder / "git")
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("editor.setValue('// draft')")
+            title = page.evaluate("active.title")
+            page.click("#perspective button[value=git]")
+            page.click("#gitConnect")
+            page.click("#gitNewRepo")
+            page.fill("#wsNewGitRoot", str(self.folder / "new"))
+            page.click("#wsApply")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text(f'"{title}"')
 
     def test_narrow_panel(self):
         self.history()

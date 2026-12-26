@@ -86,6 +86,16 @@ class SessionTabs(Browser):
             page.wait_for_function("path => active?.ready && active.path === path", arg=modules[3])
             expect(page.locator("#tabs .tab")).to_have_count(len(names))
 
+    def test_form_icon_before_loading_its_branch(self):
+        with self.session() as page:
+            self.open_form(page)
+            open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            self.reload(page)
+            tab = page.locator("#tabs .tab").filter(has_text=FORM)
+            expect(tab.locator(".tabType.Form use")).to_have_attribute("href", "vendor/lucide-static/sprite.svg#panel-top")
+            self.assertTrue(tab.evaluate("el => !!el.doc.n.deferred"))
+
     def test_order_pins_form_module_and_rollback(self):
         with self.session() as page:
             open_module(page, COMMON)

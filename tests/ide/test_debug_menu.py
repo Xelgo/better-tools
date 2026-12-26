@@ -381,7 +381,7 @@ class DebugMenu(unittest.TestCase):
             self.ready(page)
             page.wait_for_function("window.looks?.keys")
             self.assertEqual(page.evaluate(SHOWN), KEYS)
-            self.assertEqual(page.evaluate("looks.keys"), KEYS)
+            self.assertEqual(page.evaluate("looks.keys"), dict(KEYS, save="⌘S" if sys.platform == "darwin" else "Ctrl+S"))
             self.assertIn("(F5)", page.locator("#wsDebug").get_attribute("title"))
 
 

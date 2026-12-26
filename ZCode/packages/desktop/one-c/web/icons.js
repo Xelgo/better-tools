@@ -130,7 +130,7 @@ window.nodeIcon = (() => {
     Page: ["panel-top"],
     AutoCommandBar: ["panel-top-dashed"],
     Popup: ["menu"],
-    sheet: ["sheet", "green"],
+    sheetIcon: ["sheet", "green"],
     plaintext: ["file-text"],
     html: ["file-code-2", "tree-purple"],
     templateFile: ["file-box"],
@@ -188,6 +188,7 @@ window.nodeIcon = (() => {
     Unknown: ["box"],
   };
   const aliases = {
+    sheet: "sheetIcon",
     xdto: "XDTOPackage",
     "xd-package": "XDTOPackage",
     "xd-enumeration": "EnumValue",

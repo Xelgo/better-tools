@@ -32,7 +32,7 @@ window.subsystemEditor = (() => {
     pane.innerHTML =
       '<div class="subSearchBar">' + icon("search") +
       '<input type="search" id="subsystemSearch" placeholder="Поиск по имени или синониму" ' +
-      'aria-label="Поиск по имени или синониму" title="Поиск по имени или синониму (Ctrl+F)">' +
+      'aria-label="Поиск по имени или синониму" title="Поиск по имени или синониму (' + ideSettings.commandKey("Ctrl+F") + ')">' +
       '<small role="status"></small></div>' +
       '<div id="subsystemAvailable" class="subTree" aria-label="Доступные объекты"></div>' +
       '<h3>Входящие в подсистему объекты <span></span></h3>' +

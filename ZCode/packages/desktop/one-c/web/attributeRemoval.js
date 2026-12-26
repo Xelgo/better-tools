@@ -322,7 +322,7 @@ window.attributeRemoval = (() => {
             status(
               (table ? "Табличная часть «" : "Реквизит «") +
                 node.name +
-                (table ? "» удалена" : "» удалён") + " из черновика · Ctrl+Z — отменить · " + ideSettings.saveHint() + " — сохранить",
+                (table ? "» удалена" : "» удалён") + " из черновика · " + ideSettings.commandKey("Ctrl+Z") + " — отменить · " + ideSettings.saveHint() + " — сохранить",
             );
           } catch (err) {
             fail(err);

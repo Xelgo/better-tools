@@ -357,7 +357,7 @@ class Clipboard(unittest.TestCase):
             page.fill("#filterOutline", "")
             show("Цены")
             tree.get_by_text("Измерения", exact=True).first.click(button="right")
-            mod = "Cmd+" if page.evaluate("/Mac/.test(navigator.platform)") else "Ctrl+"
+            mod = "⌘" if page.evaluate("/Mac/.test(navigator.platform)") else "Ctrl+"
             paste = page.locator("#context").get_by_role("menuitem", name="Вставить", exact=True)
             expect(paste.locator("small")).to_have_text(mod + "V")
             paste.click()
