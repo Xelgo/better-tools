@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from test_base_status import move
 from test_dcs_defaults import schema
 from test_module_panel import (CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Browser, descriptor, expect, open_module,
                                wait_for_ide, write)
@@ -91,7 +92,7 @@ class OutsideChanges(Browser):
         self.assertIn(old, text)
         stage = self.folder / "stage"
         stage.write_bytes(text.replace(old, new).encode("utf-8-sig"))
-        stage.replace(self.root / path)
+        move(stage, self.root / path)
 
     def agent(self, page, path, text):
         """The request of an MCP tool to the reader of this IDE."""

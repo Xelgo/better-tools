@@ -8,6 +8,8 @@ from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
+from html import unescape
+from itertools import chain
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -122,8 +124,11 @@ class PartialPlan:
             self.repeated = self.repeated or name
 
     def verify_added(self, result):
-        if self.deleted and (left := next((name for name, _ in result.rows.values() if erased(name, self.deleted)), None)):
-            raise ValueError("Платформа не подтвердила удаление · " + left)
+        if self.deleted:
+            # A command has no row of its own, it is listed with its owner.
+            names = chain((name for name, _ in result.rows.values()), *(children.values() for children in result.children.values()))
+            if left := next((name for name in names if name and erased(name, self.deleted)), None):
+                raise ValueError("Платформа не подтвердила удаление · " + left)
         for rel in sorted(self.new_modules - result.modules.keys()):
             raise ValueError("Платформа не подтвердила добавление модуля · " + rel)
         for uid, name in self.added.items():
@@ -182,6 +187,9 @@ def mentioned(root, current, names):
     for rel in current:
         if rel.endswith(".xml"):
             raw = checked(root / rel).read_bytes()
+            if b"&#" in raw:
+                # Other programs may write letters as their numbers.
+                raw = unescape(raw.decode("utf-8-sig", "replace")).encode()
             if any(needle in raw for needle in needles) and pattern.search(raw.decode("utf-8-sig", "replace")):
                 return True
     return False
