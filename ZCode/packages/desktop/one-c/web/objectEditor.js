@@ -12,7 +12,7 @@ function objectGroup(parent, title) {
   const group = document.createElement("div");
   group.className = "objectGroup";
   const heading = document.createElement("h3");
-  heading.textContent = title;
+  heading.textContent = tr(title);
   group.append(heading);
   parent.append(group);
   return group;
@@ -41,13 +41,13 @@ function objectReferences(group, items, kind) {
       : null;
     objectLink(group, item.name, item.detail, action, { kind: kind || item.name.split(".")[0] });
   }
-  if (!items.length) objectNote(group, "В выгрузке нет связанных объектов");
+  if (!items.length) objectNote(group, tr("В выгрузке нет связанных объектов"));
 }
 
 async function objectMemberships(t, parent, page) {
   const kind = objectRelations[page];
-  const group = objectGroup(parent, page === "Права" ? "Явно заданные права ролей" : page);
-  const loading = objectNote(group, "Загрузка…");
+  const group = objectGroup(parent, page === "Права" ? tr("Явно заданные права ролей") : page);
+  const loading = objectNote(group, tr("Загрузка…"));
   try {
     let result;
     if (kind === "Subsystem") {
@@ -63,7 +63,7 @@ async function objectMemberships(t, parent, page) {
     loading.remove();
     if (kind==="Role") roleEditor.links(t, group, result.items);
     else objectReferences(group, result.items, kind);
-    if (result.missing) objectNote(group, "В выгрузке отсутствует файлов: " + result.missing);
+    if (result.missing) objectNote(group, tr("В выгрузке отсутствует файлов: {missing}", { missing: (result.missing) + "" }));
   } catch (err) {
     loading.textContent = err.message;
   }
@@ -83,7 +83,7 @@ window.objectHandlerField = function objectHandlerField(t, node, p, field) {
     if (!items.length) return field;
     const box = document.createElement("div"), picker = document.createElement("select");
     box.className = "rootReferences";
-    const title = p.referenceKind === "Role" ? "Добавить роль" : "Добавить общий макет";
+    const title = p.referenceKind === "Role" ? tr("Добавить роль") : tr("Добавить общий макет");
     picker.setAttribute("aria-label", title + " · " + p.label);
     picker.add(new Option(title + "…", ""));
     for (const item of items) picker.add(new Option(item.label, p.referenceKind + "." + item.label));
@@ -107,9 +107,9 @@ window.objectHandlerField = function objectHandlerField(t, node, p, field) {
   if (!http && !service) return field;
   const box = document.createElement("div"), go = document.createElement("button");
   box.className = "formatProperty";
-  field.placeholder = "Не задано";
-  if (!field.disabled) field.title = "Для импорта в 1С укажите имя или нажмите стрелку для создания обработчика";
-  go.title = "Перейти к обработчику или создать его";
+  field.placeholder = tr("Не задано");
+  if (!field.disabled) field.title = tr("Для импорта в 1С укажите имя или нажмите стрелку для создания обработчика");
+  go.title = tr("Перейти к обработчику или создать его");
   go.setAttribute("aria-label", go.title);
   go.innerHTML = icon("arrow-up-right");
   go.onclick = () => moduleEvents.openServiceHandler(t, p).catch(err => status(err.message, true));
@@ -123,7 +123,7 @@ window.addModuleProperties = function addModuleProperties(t, props) {
   const anchor = props.findIndex(p => p.key === key);
   const modules = (t.n.children || []).filter(child => child.kind === "bsl").map(child => ({
     kind: "readonly", id: child.path, key: "Module", label: child.label,
-    value: "Открыть", group: "Основные", target: child.path,
+    value: tr("Открыть"), group: "Основные", target: child.path,
   }));
   props.splice(anchor < 0 ? props.length : anchor + 1, 0, ...modules);
 };
@@ -155,7 +155,7 @@ window.serviceTypeList = function serviceTypeList(t, row, field) {
   const list = document.createElement("datalist");
   list.id = field.id + "-types";
   field.setAttribute("list", list.id);
-  field.title = field.value || "Имя типа (URI пространства имен)";
+  field.title = field.value || tr("Имя типа (URI пространства имен)");
   row.append(list);
   const {references, types, standard} = t.doc.webService;
   const packages = t.doc.nodes[0].props.find(p => p.key === "XDTOPackages");
@@ -186,14 +186,14 @@ window.serviceTypeList = function serviceTypeList(t, row, field) {
 };
 
 function servicePackages(t, parent) {
-  const group = objectFields(t, parent, "Схема данных", "XDTOPackages");
+  const group = objectFields(t, parent, tr("Схема данных"), "XDTOPackages");
   const area = group?.querySelector("textarea");
   const entries = Object.entries(t.doc.webService?.references || {});
   if (!area || area.disabled || !entries.length) return;
   const picker = document.createElement("select");
   picker.className = "servicePackages";
-  picker.setAttribute("aria-label", "Добавить пакет XDTO из конфигурации");
-  picker.add(new Option("Добавить пакет из конфигурации…", ""));
+  picker.setAttribute("aria-label", tr("Добавить пакет XDTO из конфигурации"));
+  picker.add(new Option(tr("Добавить пакет из конфигурации…"), ""));
   for (const [ref, uri] of entries) picker.add(new Option(ref.split(".")[1] + " · " + uri, uri));
   picker.onchange = () => {
     const uri = picker.value;
@@ -220,8 +220,8 @@ function objectMain(t, parent) {
     columns.classList.add("configurationCard");
     const root = t.doc.nodes[0];
     for (const [side, titles] of [
-      [left, ["Основные", "Представление"]],
-      [right, ["Разработка", "Справочная информация", "Совместимость", "Функциональность мобильного приложения"]],
+      [left, ["Основные", tr.mark("Представление")]],
+      [right, [tr.mark("Разработка"), tr.mark("Справочная информация"), tr.mark("Совместимость"), tr.mark("Функциональность мобильного приложения")]],
     ]) {
       for (const title of titles) {
         const props = root.props.filter(p => p.configuration && p.group === title);
@@ -229,7 +229,7 @@ function objectMain(t, parent) {
         const group = objectGroup(side, title);
         if (title === "Функциональность мобильного приложения") {
           const details = document.createElement("details"), summary = document.createElement("summary");
-          summary.textContent = title;
+          summary.textContent = tr(title);
           group.firstChild.remove();
           side.append(details);
           details.append(summary, group);
@@ -238,7 +238,7 @@ function objectMain(t, parent) {
         if (title === "Основные" && !root.props.some(p => p.key === "ConfigurationExtensionPurpose")) {
           const general = projects.forPath(t.path)?.children.find(n => n.type === "General");
           for (const mod of general?.children || [])
-            if (mod.kind === "bsl") objectLink(group, mod.label, "Открыть", () => choose(mod), mod);
+            if (mod.kind === "bsl") objectLink(group, tr(mod.label), tr("Открыть"), () => choose(mod), mod);
         }
       }
     }
@@ -255,49 +255,49 @@ function objectMain(t, parent) {
   if (t.doc.schedule) {
     columns.classList.add("jobCard");
     right.remove();
-    const run = fields(left, "Выполнение", "MethodName Description Key");
+    const run = fields(left, tr("Выполнение"), "MethodName Description Key");
     run.append(propertyRow(t, t.doc.nodes[0], scheduledJobs.property(t), true));
     for (const p of t.doc.nodes[0].props.filter(p => ["Use", "Predefined"].includes(p.key)))
       run.append(propertyRow(t, t.doc.nodes[0], p, true));
-    fields(left, "Повторный запуск", "RestartCountOnFailure RestartIntervalOnFailure");
+    fields(left, tr("Повторный запуск"), "RestartCountOnFailure RestartIntervalOnFailure");
     return;
   }
   if (t.n.kind === "FilterCriterion") {
     columns.classList.add("criterionCard");
     right.remove();
-    fields(left, "Отбор", "Type Content");
+    fields(left, tr("Отбор"), "Type Content");
     const manager = t.n.children?.find(n => n.kind === "bsl" && /\/ManagerModule\.bsl$/i.test(n.path));
-    if (manager) objectLink(left, manager.label, "Открыть", () => choose(manager), manager);
-    fields(left, "Представление", "UseStandardCommands DefaultForm ListPresentation ExtendedListPresentation Explanation");
+    if (manager) objectLink(left, tr(manager.label), tr("Открыть"), () => choose(manager), manager);
+    fields(left, tr("Представление"), "UseStandardCommands DefaultForm ListPresentation ExtendedListPresentation Explanation");
     return;
   }
   if (t.n.kind === "WebService") {
     servicePackages(t, left);
-    const publication = objectFields(t, right, "Публикация", "Namespace DescriptorFileName");
+    const publication = objectFields(t, right, tr("Публикация"), "Namespace DescriptorFileName");
     const mod = t.n.children?.find(c => c.kind === "bsl" && /\/Module\.bsl$/i.test(c.path));
-    if (mod) objectLink(publication || right, "Модуль", "Открыть", () => choose(mod), mod);
-    fields(right, "Сеансы", "ReuseSessions SessionMaxAge");
+    if (mod) objectLink(publication || right, tr("Модуль"), tr("Открыть"), () => choose(mod), mod);
+    fields(right, tr("Сеансы"), "ReuseSessions SessionMaxAge");
     return;
   }
   const composition = t.n.children?.find(n => n.kind === "exchange");
-  if (composition) objectLink(left, "Состав", "Объекты и авторегистрация", () => choose(composition), composition);
-  if (t.n.kind === "CommonCommand") fields(right, "Командный интерфейс", "Picture");
+  if (composition) objectLink(left, tr("Состав"), tr("Объекты и авторегистрация"), () => choose(composition), composition);
+  if (t.n.kind === "CommonCommand") fields(right, tr("Командный интерфейс"), "Picture");
   if (t.n.kind === "Subsystem") {
-    fields(right, "Командный интерфейс", "IncludeInCommandInterface UseOneCommand Explanation Picture");
+    fields(right, tr("Командный интерфейс"), "IncludeInCommandInterface UseOneCommand Explanation Picture");
     return;
   }
-  fields(left, "Представление", "DefaultPresentation ObjectPresentation ExtendedObjectPresentation RecordPresentation ExtendedRecordPresentation ListPresentation ExtendedListPresentation Explanation");
-  fields(left, "Прочее", "DataLockFields DataLockControlMode FullTextSearch DataHistory UpdateDataHistoryImmediatelyAfterWrite ExecuteAfterWriteDataHistoryVersionProcessing IncludeHelpInContents");
+  fields(left, tr("Представление"), "DefaultPresentation ObjectPresentation ExtendedObjectPresentation RecordPresentation ExtendedRecordPresentation ListPresentation ExtendedListPresentation Explanation");
+  fields(left, tr("Прочее"), "DataLockFields DataLockControlMode FullTextSearch DataHistory UpdateDataHistoryImmediatelyAfterWrite ExecuteAfterWriteDataHistoryVersionProcessing IncludeHelpInContents");
   const help = t.n.children?.find(n => n.kind === "xml" && n.label === "Справка");
-  if (help) objectLink(left, "Справочная информация", "Открыть", () => choose(help), "book-open");
+  if (help) objectLink(left, tr("Справочная информация"), tr("Открыть"), () => choose(help), "book-open");
   if (t.n.kind === "Catalog" || t.n.kind === "ChartOfCharacteristicTypes") {
-    fields(right, "Код и наименование", "CodeType CodeLength CodeAllowedLength CodeSeries DescriptionLength Autonumbering CheckUnique");
-    fields(right, "Иерархия", "Hierarchical HierarchyType LimitLevelCount LevelCount FoldersOnTop Owners SubordinationUse");
+    fields(right, tr("Код и наименование"), "CodeType CodeLength CodeAllowedLength CodeSeries DescriptionLength Autonumbering CheckUnique");
+    fields(right, tr("Иерархия"), "Hierarchical HierarchyType LimitLevelCount LevelCount FoldersOnTop Owners SubordinationUse");
   } else {
-    fields(right, "Нумерация", "NumberType NumberLength NumberAllowedLength Autonumbering CheckUnique NumberPeriodicity Numerator");
+    fields(right, tr("Нумерация"), "NumberType NumberLength NumberAllowedLength Autonumbering CheckUnique NumberPeriodicity Numerator");
   }
-  fields(right, "Поле ввода", "QuickChoice ChoiceMode CreateOnInput InputByString SearchStringModeOnInputByString ChoiceDataGetModeOnInputByString FullTextSearchOnInputByString ChoiceHistoryOnInput");
-  fields(right, "Настройки", "RegisterType InformationRegisterPeriodicity WriteMode Periodicity Type RegisteredDocuments Documents Source Event Handler MethodName Location Task ChartOfAccounts ChartOfCalculationTypes RootURL Namespace LanguageCode Use DependenceOnCalculationTypes BaseCalculationTypes NameInDataSource TableDataType KeyFields Vendor Version CompatibilityMode Global Server ServerCall ClientManagedApplication ClientOrdinaryApplication ExternalConnection Privileged");
+  fields(right, tr("Поле ввода"), "QuickChoice ChoiceMode CreateOnInput InputByString SearchStringModeOnInputByString ChoiceDataGetModeOnInputByString FullTextSearchOnInputByString ChoiceHistoryOnInput");
+  fields(right, tr("Настройки"), "RegisterType InformationRegisterPeriodicity WriteMode Periodicity Type RegisteredDocuments Documents Source Event Handler MethodName Location Task ChartOfAccounts ChartOfCalculationTypes RootURL Namespace LanguageCode Use DependenceOnCalculationTypes BaseCalculationTypes NameInDataSource TableDataType KeyFields Vendor Version CompatibilityMode Global Server ServerCall ClientManagedApplication ClientOrdinaryApplication ExternalConnection Privileged");
   if (!right.children.length) right.remove();
 }
 
@@ -305,7 +305,7 @@ function objectForms(t, host, forms, canCreate) {
   const columns = document.createElement("div");
   columns.className = "formsColumns";
   host.append(columns);
-  const left = objectGroup(columns, "Формы"), right = objectGroup(columns, "Основные формы");
+  const left = objectGroup(columns, tr("Формы")), right = objectGroup(columns, tr("Основные формы"));
   left.id = "ownerForms";
   right.id = "mainForms";
   const root = t.doc.nodes[0], editable = !!t.support && !!t.doc.formSlots;
@@ -341,7 +341,7 @@ function objectForms(t, host, forms, canCreate) {
   const list = document.createElement("div");
   list.className = "ownerFormList";
   list.setAttribute("role","listbox");
-  list.setAttribute("aria-label","Формы");
+  list.setAttribute("aria-label",tr("Формы"));
   left.append(list);
   const header = left.querySelector("h3");
   let index;
@@ -357,19 +357,19 @@ function objectForms(t, host, forms, canCreate) {
     [names[index], names[other]] = [names[other], names[index]];
     return update({order:names});
   }
-  const add = tool(header,"file-plus","Создать форму…", () => metadataTools.add(t,"Form"));
+  const add = tool(header,"file-plus",tr("Создать форму…"), () => metadataTools.add(t,"Form"));
   add.disabled = !editable || !canCreate;
-  const remove = tool(header,"trash-2","Удалить форму…", () => attributeRemoval.fromTree(rows[index]));
+  const remove = tool(header,"trash-2",tr("Удалить форму…"), () => attributeRemoval.fromTree(rows[index]));
   remove.className = "removeOwnerForm";
-  const up = tool(header,"arrow-up","Переместить вверх", () => move(-1));
-  const down = tool(header,"arrow-down","Переместить вниз", () => move(1));
-  const sort = tool(header,"arrow-down-a-z","По алфавиту", () => {
+  const up = tool(header,"arrow-up",tr("Переместить вверх"), () => move(-1));
+  const down = tool(header,"arrow-down",tr("Переместить вниз"), () => move(1));
+  const sort = tool(header,"arrow-down-a-z",tr("По алфавиту"), () => {
     t.sortForms = !t.sortForms;
     window.renderObjectEditor(t);
   });
   sort.setAttribute("aria-pressed",String(!!t.sortForms));
   sort.disabled = rows.length < 2;
-  const launch = tool(header,"external-link","Открыть выбранную форму", () => open(rows[index]));
+  const launch = tool(header,"external-link",tr("Открыть выбранную форму"), () => open(rows[index]));
   function select(i, focus = false) {
     index = i;
     const n = rows[i];
@@ -388,7 +388,7 @@ function objectForms(t, host, forms, canCreate) {
   rows.forEach((n,i) => {
     const row = document.createElement("button");
     row.setAttribute("role","option");
-    row.title = n.label + " · Двойной щелчок или Enter для открытия";
+    row.title = tr("{label} · Двойной щелчок или Enter для открытия", { label: (n.label) + "" });
     row.innerHTML = projects.metadataIcon(n) + esc(n.label);
     row.onclick = () => select(i);
     row.oncontextmenu = e => projects.borrowMenu(e, n, () => select(i, true), [attributeRemoval.formAction(n)]);
@@ -405,13 +405,13 @@ function objectForms(t, host, forms, canCreate) {
     list.append(row);
   });
   select(Math.max(0, rows.findIndex(n => n.path === t.selectedForm)));
-  if (!rows.length) objectNote(list, "У объекта пока нет форм");
+  if (!rows.length) objectNote(list, tr("У объекта пока нет форм"));
   const titles = {
-    DefaultObjectForm:"Основная форма объекта", DefaultFolderForm:"Основная форма группы",
-    DefaultListForm:"Основная форма списка", DefaultChoiceForm:"Основная форма выбора",
-    DefaultFolderChoiceForm:"Основная форма выбора группы", DefaultForm:"Основная форма",
-    DefaultRecordForm:"Основная форма записи", DefaultSaveForm:"Основная форма сохранения",
-    DefaultLoadForm:"Основная форма загрузки",
+    DefaultObjectForm:tr("Основная форма объекта"), DefaultFolderForm:tr("Основная форма группы"),
+    DefaultListForm:tr("Основная форма списка"), DefaultChoiceForm:tr("Основная форма выбора"),
+    DefaultFolderChoiceForm:tr("Основная форма выбора группы"), DefaultForm:tr("Основная форма"),
+    DefaultRecordForm:tr("Основная форма записи"), DefaultSaveForm:tr("Основная форма сохранения"),
+    DefaultLoadForm:tr("Основная форма загрузки"),
   };
   for (const key of slots) {
     const prop = root.props.find(p => p.key === key);
@@ -424,7 +424,7 @@ function objectForms(t, host, forms, canCreate) {
     label.textContent = titles[key] || prop?.label || key;
     const field = document.createElement("div"), picker = document.createElement("select");
     label.htmlFor = picker.id = "pick" + key;
-    picker.title = name || "Выбрать форму";
+    picker.title = name || tr("Выбрать форму");
     picker.add(new Option("", ""));
     for (const n of rows) picker.add(new Option(n.label, n.label));
     if (name && !chosen) picker.add(new Option(name,name));
@@ -437,18 +437,18 @@ function objectForms(t, host, forms, canCreate) {
     picker.onchange = () => assign(picker.value);
     field.append(picker);
     field.insertAdjacentHTML("beforeend", icon("ellipsis","formPickerMark"));
-    tool(field,"x","Очистить", () => assign("")).disabled = !name || !editable;
-    tool(field,"search","Открыть форму", () => open(chosen)).disabled = !chosen;
+    tool(field,"x",tr("Очистить"), () => assign("")).disabled = !name || !editable;
+    tool(field,"search",tr("Открыть форму"), () => open(chosen)).disabled = !chosen;
     row.append(label,field);
     right.append(row);
   }
   const other = root.props.filter(p => p.key.endsWith("Form") && !slots.includes(p.key));
   if (other.length) {
     const details = document.createElement("details");
-    details.innerHTML = "<summary>Другие назначения</summary>";
+    details.innerHTML = `<summary>${esc(tr("Другие назначения"))}</summary>`;
     for (const p of other) details.append(propertyRow(t,root,p,true));
     right.append(details);
-  } else if (!slots.length) objectNote(right,"У объекта нет назначений основных форм");
+  } else if (!slots.length) objectNote(right,tr("У объекта нет назначений основных форм"));
 }
 
 function isObjectModule(n) {
@@ -474,7 +474,7 @@ function refreshObjectChanges() {
   for (const button of $("objectTabs").querySelectorAll("[data-module-path]")) {
     const changed = tabs.some(t => t.dirty && t.mode === "bsl" && t.path === button.dataset.modulePath);
     button.classList.toggle("changed", changed);
-    button.setAttribute("aria-label", button.textContent + (changed ? ", есть изменения" : ""));
+    button.setAttribute("aria-label", button.textContent + (changed ? tr(", есть изменения") : ""));
   }
 }
 
@@ -493,18 +493,18 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     : root.kind === "FilterCriterion" ? ["Основные", "Состав", ...modules.filter(isObjectModule).map(n => n.label)]
     : service ? ["Основные", "Подсистемы", "Операции", "Права", "Прочее", ...modules.map(n => n.label)]
     : ["Основные", ...(http || numerator ? [] : ["Данные"]), ...modules.filter(isObjectModule).map(n => n.label)];
-  if (showRelations) sections.push("Подсистемы", "Функциональные опции");
+  if (showRelations) sections.push(tr.mark("Подсистемы"), tr.mark("Функциональные опции"));
   const dataFile = children.find(n => ["predefined", "exchange", "xdto"].includes(n.kind));
   if (dataFile) sections.push(dataFile.label);
-  if (doc) sections.push("Движения", "Последовательности", "Журналы");
+  if (doc) sections.push(tr.mark("Движения"), tr.mark("Последовательности"), tr.mark("Журналы"));
   const members = metadataTools.members(root.kind);
   if (members.includes("Form") || related("Form").length || root.props.some(p => p.key.endsWith("Form"))) sections.push("Формы");
   if (members.includes("Command") || related("Command").length) sections.push("Команды");
   if (members.includes("Template") || related("Template").length) sections.push("Макеты");
-  if (prop("BasedOn")) sections.push("Ввод на основании");
+  if (prop("BasedOn")) sections.push(tr.mark("Ввод на основании"));
   if (showRelations) sections.push("Права");
   if (!service) sections.push(...modules.filter(n => !isObjectModule(n)).map(n => n.label));
-  if (showRelations) sections.push("Обмен данными");
+  if (showRelations) sections.push(tr.mark("Обмен данными"));
 
   let item = t.byId.get(t.ref);
   while (item?.parent && item.parent !== root.id) item = t.byId.get(item.parent);
@@ -538,12 +538,12 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     const button = document.createElement("button");
     button.setAttribute("role", "tab");
     button.setAttribute("aria-selected", String(name === page));
-    button.textContent = name;
+    button.textContent = tr(name);
     const mod = modules.find(n => n.label === name);
     if (mod) button.dataset.modulePath = mod.path;
     button.onclick = () => choosePage(name);
     strip.append(button);
-    menu.add(new Option(name, name, false, name === page));
+    menu.add(new Option(tr(name), name, false, name === page));
   }
   refreshObjectChanges();
   strip.scrollLeft = offset;
@@ -566,7 +566,7 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     t.doc.nodes.some(n => n.parent === root.id && ["Attribute", "TabularSection", "StandardAttribute"].includes(n.kind))
   ));
   host.hidden = outline;
-  $("crumbs").innerHTML = [...pathOf(t.n).map(n => n.label), page]
+  $("crumbs").innerHTML = [...pathOf(t.n).map(n => n.kind === "group" ? tr(n.label) : n.label), tr(page)]
     .map(label => "<span>" + esc(label) + "</span>").join(icon("chevron-right"));
   const same = host.dataset.view === t.key + "#" + page;
   const scroll = same ? host.scrollTop : 0;
@@ -575,23 +575,23 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
   if (outline) return;
   if (page === "Основные") objectMain(t, host);
   else if (page === "Состав" && root.kind === "FilterCriterion") {
-    objectFields(t, host, "Отбор", "Type Content");
+    objectFields(t, host, tr("Отбор"), "Type Content");
     criterionEditor.selected(host, prop("Content").criterionRefs);
   } else if (page === "Состав") subsystemEditor.render(t, host, prop("Content"));
   else if (page === "Прочее") {
-    if (service) objectFields(t, host, "Служебные", "UUID");
-    objectFields(t, host, "Справка", "IncludeHelpInContents");
+    if (service) objectFields(t, host, tr("Служебные"), "UUID");
+    objectFields(t, host, tr("Справка"), "IncludeHelpInContents");
     const help = children.find(n => n.kind === "xml" && n.label === "Справка");
-    if (help) objectLink(host, "Справочная информация", "Открыть", () => choose(help), "book-open");
-    if (!host.children.length) objectNote(host, "В выгрузке нет дополнительных свойств");
+    if (help) objectLink(host, tr("Справочная информация"), tr("Открыть"), () => choose(help), "book-open");
+    if (!host.children.length) objectNote(host, tr("В выгрузке нет дополнительных свойств"));
   } else if (objectRelations[page]) {
     // 异步读取在组内显示错误，不能阻塞下面的滚动位置恢复。
     void objectMemberships(t, host, page);
   }
   else if (page === "Движения" || page === "Ввод на основании") {
     const movements = page === "Движения";
-    if (movements) objectFields(t, host, "Проведение", "Posting RealTimePosting RegisterRecordsDeletion RegisterRecordsWritingOnPost SequenceFilling PostInPrivilegedMode UnpostInPrivilegedMode");
-    const group = objectGroup(host, movements ? "Регистры" : "Вводится на основании");
+    if (movements) objectFields(t, host, tr("Проведение"), "Posting RealTimePosting RegisterRecordsDeletion RegisterRecordsWritingOnPost SequenceFilling PostInPrivilegedMode UnpostInPrivilegedMode");
+    const group = objectGroup(host, movements ? tr("Регистры") : tr("Вводится на основании"));
     if (movements && prop("RegisterRecords")) metadataTools.movements(t,group,prop("RegisterRecords"));
     objectReferences(group, prop(movements ? "RegisterRecords" : "BasedOn")?.items || []);
   } else if (page === "Формы") {
@@ -599,10 +599,10 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
   } else if (page === "Макеты") {
     const kind = "Template";
     const group = objectGroup(host, page);
-    if (members.includes(kind)) objectLink(group, "Создать макет…",
+    if (members.includes(kind)) objectLink(group, tr("Создать макет…"),
       "", () => metadataTools.add(t, kind), "plus");
     for (const n of related(kind)) objectLink(group, n.label, "", () => choose(n), n);
-    if (!related(kind).length) objectNote(group, "В объекте нет макетов");
+    if (!related(kind).length) objectNote(group, tr("В объекте нет макетов"));
   }
   host.scrollTop = scroll;
 };

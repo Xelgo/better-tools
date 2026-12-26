@@ -1,14 +1,14 @@
 // The history of the repository: branches, the graph of commits and the objects that a commit has changed.
 window.gitHistory = (() => {
   const PAGE = 200, MAX = 2000, REFS = 300, LANE = 12, LANES = 16, ITEM = 24, WORK = "work";
-  const marks = { A: "добавлен", M: "изменён", D: "удалён", R: "переименован" };
+  const marks = { A: tr("добавлен"), M: tr("изменён"), D: tr("удалён"), R: tr("переименован") };
   function date(seconds) {
     const d = new Date(seconds * 1000);
     const two = n => String(n).padStart(2, "0");
     return two(d.getDate()) + "." + two(d.getMonth() + 1) + "." + d.getFullYear() + " " +
       two(d.getHours()) + ":" + two(d.getMinutes());
   }
-  const short = (hash) => hash === WORK ? "рабочая копия" : hash.slice(0, 8);
+  const short = (hash) => hash === WORK ? tr("рабочая копия") : hash.slice(0, 8);
   const empty = () => ({ ref: "", title: "", paths: [], text: "", author: "", since: "", until: "", path: "" });
   const fields = { text: "gitSearch", author: "gitAuthor", since: "gitSince", until: "gitUntil", path: "gitHistoryPath" };
   const running = {};
@@ -74,7 +74,7 @@ window.gitHistory = (() => {
     '<span class="gitLabel ' + kind + '" title="' + esc(title + " " + text) + '">' + esc(text) + "</span>";
   function badges(value, limit) {
     const list = labels.get(value) || [];
-    return list.slice(0, limit).join("") + (list.length > limit ? badge("more", "+" + (list.length - limit), "Ещё меток:") : "");
+    return list.slice(0, limit).join("") + (list.length > limit ? badge("more", "+" + (list.length - limit), tr("Ещё меток:")) : "");
   }
 
   function drawing(row, height) {
@@ -105,7 +105,7 @@ window.gitHistory = (() => {
       (c.hash === hash || c.hash === second) + '" style="height:' + rowHeight() + 'px" title="' +
       esc([c.subject, c.author + " · " + date(c.time), c.hash].join("\n")) + '">' + drawing(graph[i], rowHeight()) +
       '<div class="gitCommitText"><span class="gitSubject">' + badges(c.hash, narrow ? 2 : 4) +
-      "<span>" + esc(c.subject || "Без сообщения") + '</span></span><small class="gitAuthorName">' + esc(c.author) +
+      "<span>" + esc(c.subject || tr("Без сообщения")) + '</span></span><small class="gitAuthorName">' + esc(c.author) +
       '</small><small class="gitDate">' + date(c.time) + "</small><code>" + short(c.hash) + "</code></div></div>";
   });
 
@@ -136,9 +136,9 @@ window.gitHistory = (() => {
       .map((name) => "<option>" + esc(name) + "</option>").join("");
     list.draw();
     const count = commits.length.toLocaleString("ru");
-    if (commits.length) note((more ? "Загружено " : "Всего ") + count + (more ? ", при прокрутке загрузятся следующие" : "") +
-      (info.shallow && !more ? ". Копия неполная: более старых коммитов на этом компьютере нет" : ""));
-    else note(filtered() ? "По этому отбору ничего не найдено" : "Коммитов ещё нет");
+    if (commits.length) note(more ? tr("Загружено {count}, при прокрутке загрузятся следующие", { count }) :
+      info.shallow ? tr("Всего {count}. Копия неполная: более старых коммитов на этом компьютере нет", { count }) : tr("Всего {count}", { count }));
+    else note(filtered() ? tr("По этому отбору ничего не найдено") : tr("Коммитов ещё нет"));
   }
 
   const query = () => ({
@@ -150,7 +150,7 @@ window.gitHistory = (() => {
   async function load(keep = false) {
     const pane = $("gitCommits"), top = pane.scrollTop;
     const limit = keep ? Math.min(MAX, Math.max(PAGE, commits.length)) : PAGE;
-    if (!keep) note("Чтение истории…");
+    if (!keep) note(tr("Чтение истории…"));
     running.pages?.abort();
     loading = true;
     try {
@@ -209,17 +209,17 @@ window.gitHistory = (() => {
     const current = "refs/heads/" + info.branch;
     labels = new Map();
     const label = (value, html) => labels.set(value, [...(labels.get(value) || []), html]);
-    if (info.head) label(info.head, badge("head", "HEAD", "Рабочая копия"));
+    if (info.head) label(info.head, badge("head", "HEAD", tr("Рабочая копия")));
     const order = (ref) => ref.name === current ? 0 : { heads: 1, remotes: 2, tags: 3 }[refKind(ref.name)];
-    const names = { heads: "Ветка", remotes: "Удалённая ветка", tags: "Метка" };
+    const names = { heads: tr("Ветка"), remotes: tr("Удалённая ветка"), tags: tr("Метка") };
     for (const ref of [...info.refs].sort((a, b) => order(a) - order(b)))
       label(ref.hash, badge(refKind(ref.name) + (ref.name === current ? " current" : ""), refName(ref.name), names[refKind(ref.name)]));
     const term = $("gitRefSearch").value.trim().toLowerCase();
     const button = (name, text, extra = "") => '<button data-ref="' + esc(name) + '" aria-pressed="' + (filter.ref === name) +
       '" title="' + esc(text) + '"><span>' + esc(text) + "</span>" + extra + "</button>";
-    let html = button("", "Все ветки");
-    if (info.head && !info.branch) html += button("HEAD", "HEAD вне ветки · " + short(info.head));
-    for (const [kind, title] of [["heads", "Локальные"], ["remotes", "Удалённые"], ["tags", "Метки"]]) {
+    let html = button("", tr("Все ветки"));
+    if (info.head && !info.branch) html += button("HEAD", tr("HEAD вне ветки · {value}", { value: (short(info.head)) + "" }));
+    for (const [kind, title] of [["heads", tr("Локальные")], ["remotes", tr("Удалённые")], ["tags", tr("Метки")]]) {
       const all = info.refs.filter((ref) => refKind(ref.name) === kind);
       const found = all.filter((ref) => refName(ref.name).toLowerCase().includes(term));
       if (!found.length) continue;
@@ -227,11 +227,11 @@ window.gitHistory = (() => {
       const open = term || (pane ? pane.open : kind !== "tags" || all.length <= 10);
       html += '<details data-kind="' + kind + '"' + (open ? " open" : "") + "><summary>" + title + " <small>" + found.length +
         "</small></summary>" + found.slice(0, REFS).map((ref) => button(ref.name, refName(ref.name), ref.name !== current ?
-          (ref.track ? '<small class="gitTrack" title="К отправке и получению">' + esc(ref.track) + "</small>" : "") :
-          '<small class="gitCurrent" title="' + esc(!info.upstream ? "Текущая ветка" : "Текущая ветка. К отправке: " + info.ahead +
-            ", к получению: " + info.behind + " (" + refName(info.upstream) + ")") + '">' +
-          (info.upstream ? "↑" + info.ahead + " ↓" + info.behind : "текущая") + "</small>")).join("") +
-        (found.length > REFS ? "<p>Ещё " + (found.length - REFS) + ". Уточните поиск.</p>" : "") + "</details>";
+          (ref.track ? `<small class="gitTrack" title="${esc(tr("К отправке и получению"))}">` + esc(ref.track) + "</small>" : "") :
+          '<small class="gitCurrent" title="' + esc(!info.upstream ? tr("Текущая ветка") : tr("Текущая ветка. К отправке: {ahead}, к получению: {behind} ({value})",
+            { ahead: (info.ahead) + "", behind: (info.behind) + "", value: (refName(info.upstream)) + "" })) + '">' +
+          (info.upstream ? "↑" + info.ahead + " ↓" + info.behind : tr("текущая")) + "</small>")).join("") +
+        (found.length > REFS ? `<p>${esc(tr("Ещё {count}. Уточните поиск.", { count: found.length - REFS }))}</p>` : "") + "</details>";
     }
     $("gitRefList").innerHTML = html;
   }
@@ -250,9 +250,9 @@ window.gitHistory = (() => {
   }
 
   function drawFilter() {
-    const chip = (key, text) => '<button data-clear="' + key + '" title="Убрать отбор"><span>' + esc(text) + "</span>" + icon("x") + "</button>";
+    const chip = (key, text) => '<button data-clear="' + key + `" title="${esc(tr("Убрать отбор"))}"><span>` + esc(text) + "</span>" + icon("x") + "</button>";
     $("gitChips").innerHTML = (filter.title ? chip("title", filter.title) : "") +
-      (filter.ref ? chip("ref", "Ветка: " + refName(filter.ref)) : "");
+      (filter.ref ? chip("ref", tr("Ветка: {value}", { value: (refName(filter.ref)) + "" })) : "");
     $("gitResetFilter").hidden = !filtered();
   }
 
@@ -282,8 +282,8 @@ window.gitHistory = (() => {
     list.draw();
     forget();
     const line = (item) => '<dd><code>' + short(item) + "</code> " + esc(commits.find((c) => c.hash === item)?.subject || "") + "</dd>";
-    $("gitCommitInfo").innerHTML = "<h3>Выбраны два коммита</h3><dl><dt>1</dt>" + line(hash) + "<dt>2</dt>" + line(second) +
-      '</dl><div class="gitRow"><button data-compare>Сравнить коммиты</button></div>';
+    $("gitCommitInfo").innerHTML = `<h3>${esc(tr("Выбраны два коммита"))}</h3><dl><dt>1</dt>` + line(hash) + "<dt>2</dt>" + line(second) +
+      `</dl><div class="gitRow"><button data-compare>${esc(tr("Сравнить коммиты"))}</button></div>`;
   }
 
   async function readCommit(parent = "") {
@@ -317,7 +317,7 @@ window.gitHistory = (() => {
     running.details?.abort();
     details = null;
     rows = [];
-    $("gitCommitInfo").innerHTML = '<p class="gitDetailsHint">Выберите коммит, чтобы увидеть изменённые объекты</p>';
+    $("gitCommitInfo").innerHTML = `<p class="gitDetailsHint">${esc(tr("Выберите коммит, чтобы увидеть изменённые объекты"))}</p>`;
     composition.draw();
     $("gitDetails").inert = false;
   }
@@ -325,44 +325,44 @@ window.gitHistory = (() => {
   /** Which versions are compared. The left one is older until the user swaps them. */
   function comparedSides() {
     const side = (title, info) => "<dt>" + title + "</dt><dd>" + (info
-      ? '<button class="gitParent" data-commit="' + info.hash + '" title="Показать коммит"><code>' + short(info.hash) + "</code> " +
-        esc(info.subject) + "</button>" + esc(info.author) + " · " + date(info.time) : "Рабочая копия") + "</dd>";
-    return "<h3>" + (details.compare.every(Boolean) ? "Сравнение коммитов" : "Сравнение с рабочей копией") + "</h3><dl>" +
-      side("Слева", details.compare[0]) + side("Справа", details.compare[1]) + "</dl>";
+      ? '<button class="gitParent" data-commit="' + info.hash + `" title="${esc(tr("Показать коммит"))}"><code>` + short(info.hash) + "</code> " +
+        esc(info.subject) + "</button>" + esc(info.author) + " · " + date(info.time) : tr("Рабочая копия")) + "</dd>";
+    return "<h3>" + (details.compare.every(Boolean) ? tr("Сравнение коммитов") : tr("Сравнение с рабочей копией")) + "</h3><dl>" +
+      side(tr("Слева"), details.compare[0]) + side(tr("Справа"), details.compare[1]) + "</dl>";
   }
 
   function commitProperties() {
     const d = details, [subject, ...rest] = d.message.split("\n");
     const person = (name, email, time) => esc(name) + " &lt;" + esc(email) + "&gt; · " + date(time);
     const text = rest.join("\n").trim();
-    const parent = (p) => '<button class="gitParent" data-commit="' + p.hash + '" title="Перейти к родителю"><code>' + short(p.hash) +
+    const parent = (p) => '<button class="gitParent" data-commit="' + p.hash + `" title="${esc(tr("Перейти к родителю"))}"><code>` + short(p.hash) +
       "</code> " + esc(p.subject) + "</button>";
-    return "<h3>" + esc(subject || "Без сообщения") + "</h3>" + (text ? "<pre>" + esc(text) + "</pre>" : "") +
-      '<dl><dt>Хеш</dt><dd><code class="gitHash">' + d.hash + "</code></dd><dt>Автор</dt><dd>" + person(d.author, d.email, d.time) + "</dd>" +
+    return "<h3>" + esc(subject || tr("Без сообщения")) + "</h3>" + (text ? "<pre>" + esc(text) + "</pre>" : "") +
+      `<dl><dt>${esc(tr("Хеш"))}</dt><dd><code class="gitHash">` + d.hash + `</code></dd><dt>${esc(tr("Автор"))}</dt><dd>` + person(d.author, d.email, d.time) + "</dd>" +
       (d.committer !== d.author || d.committed !== d.time
-        ? "<dt>Записал</dt><dd>" + person(d.committer, d.committerEmail, d.committed) + "</dd>" : "") +
-      (d.parents.length ? "<dt>" + (d.parents.length > 1 ? "Родители" : "Родитель") + "</dt><dd>" + d.parents.map(parent).join("") + "</dd>" : "") +
+        ? `<dt>${esc(tr("Записал"))}</dt><dd>` + person(d.committer, d.committerEmail, d.committed) + "</dd>" : "") +
+      (d.parents.length ? "<dt>" + (d.parents.length > 1 ? tr("Родители") : tr("Родитель")) + "</dt><dd>" + d.parents.map(parent).join("") + "</dd>" : "") +
       "</dl>" +
-      (d.parents.length > 1 ? '<label class="gitAgainst">Сравнить с родителем <select id="gitAgainst">' + d.parents.map((p) =>
+      (d.parents.length > 1 ? `<label class="gitAgainst">${esc(tr("Сравнить с родителем"))} <select id="gitAgainst">` + d.parents.map((p) =>
         '<option value="' + p.hash + '"' + (p.hash === d.parent ? " selected" : "") + ">" + esc(short(p.hash) + " " + p.subject) + "</option>").join("") +
         "</select></label>" : "");
   }
 
   function drawCommit() {
     const d = details;
-    const action = (data, title, glyph) => "<button " + data + ' title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
+    const action = (data, title, glyph) => "<button " + data + ' title="' + esc(title) + '" aria-label="' + esc(title) + '">' + icon(glyph) + "</button>";
     $("gitCommitInfo").innerHTML = (d.compare ? comparedSides() : commitProperties()) +
       '<div class="gitRow gitViews">' + (d.cut ? "" : '<button data-files="" aria-pressed="' + !byFiles +
-        '">Объекты</button><button data-files="1" aria-pressed="' + byFiles + '">Файлы</button><small>' +
-        (d.total > d.files.length ? "Показаны первые " + d.files.length.toLocaleString("ru") + " файлов из " : "Файлов: ") +
-        d.total.toLocaleString("ru") + "</small>") + '<span class="fill"></span>' + (d.compare
-        ? action("data-swap", "Поменять стороны местами", "arrow-left-right")
-        : action("data-copy=hash", "Копировать хеш", "hash") + action("data-copy=message", "Копировать сообщение", "copy") +
-          (d.cut ? "" : action("data-patch", "Весь патч", "file-diff"))) + "</div>" +
-      (d.compare ? "" : '<div class="gitRow gitViews"><button data-work>Сравнить с рабочей копией</button>' +
-        (filteredFile() ? '<button data-restore="filter">Восстановить ' + esc(filter.title) + "…</button>" : "") + "</div>") +
-      (d.cut ? "<p>Копия репозитория неполная: предыдущего коммита на этом компьютере нет, поэтому изменения неизвестны.</p>"
-        : d.total ? "" : d.compare ? "<p>Различий нет</p>" : "<p>Изменений файлов нет</p>");
+        `">${esc(tr("Объекты"))}</button><button data-files="1" aria-pressed="` + byFiles + `">${esc(tr("Файлы"))}</button><small>` +
+        esc(d.total > d.files.length ? tr("Показаны первые {count} файлов из {total}", { count: d.files.length.toLocaleString("ru"), total: d.total.toLocaleString("ru") }) :
+          tr("Файлов: {count}", { count: d.total.toLocaleString("ru") })) + "</small>") + '<span class="fill"></span>' + (d.compare
+        ? action("data-swap", tr("Поменять стороны местами"), "arrow-left-right")
+        : action("data-copy=hash", tr("Копировать хеш"), "hash") + action("data-copy=message", tr("Копировать сообщение"), "copy") +
+          (d.cut ? "" : action("data-patch", tr("Весь патч"), "file-diff"))) + "</div>" +
+      (d.compare ? "" : `<div class="gitRow gitViews"><button data-work>${esc(tr("Сравнить с рабочей копией"))}</button>` +
+        (filteredFile() ? `<button data-restore="filter">${esc(tr("Восстановить"))} ` + esc(filter.title) + "…</button>" : "") + "</div>") +
+      (d.cut ? `<p>${esc(tr("Копия репозитория неполная: предыдущего коммита на этом компьютере нет, поэтому изменения неизвестны."))}</p>`
+        : d.total ? "" : d.compare ? `<p>${esc(tr("Различий нет"))}</p>` : `<p>${esc(tr("Изменений файлов нет"))}</p>`);
     layout();
   }
 
@@ -385,7 +385,7 @@ window.gitHistory = (() => {
           if (open) for (const { index, label } of item.files) file(index, label, 2);
         }
       }, items[0].kind);
-    for (const [label, indexes] of [["Прочие файлы проекта", details.other], ["Вне проекта 1С", details.outside]])
+    for (const [label, indexes] of [[tr("Прочие файлы проекта"), details.other], [tr("Вне проекта 1С"), details.outside]])
       if (indexes.length) add(label, indexes.length, () => indexes.forEach((index) => file(index, details.files[index].path, 1)));
   }
 
@@ -394,17 +394,17 @@ window.gitHistory = (() => {
     const was = item ? item.was : details.files[row.index]?.old;
     const twisty = row.group || item?.files.length > 1 ? icon(row.open ? "chevron-down" : "chevron-right") : "";
     const target = restorable(row);
-    const button = (name, title, glyph) => "<button data-" + name + '="' + i + '" title="' + title + '" aria-label="' + title + '">' + icon(glyph) + "</button>";
+    const button = (name, title, glyph) => "<button data-" + name + '="' + i + '" title="' + esc(title) + '" aria-label="' + esc(title) + '">' + icon(glyph) + "</button>";
     return '<div class="gitItem" style="--depth:' + row.depth + '"><button data-row="' + i + '"' +
       (twisty ? ' aria-expanded="' + row.open + '"' : "") + ' title="' + esc([item ? item.title + " " + row.label : row.label,
-        row.status && marks[row.status], was && "было: " + was, item?.parts.join(", ")].filter(Boolean).join("\n")) + '">' +
+        row.status && marks[row.status], was && tr("было: {was}", { was: (was) + "" }), item?.parts.join(", ")].filter(Boolean).join("\n")) + '">' +
       '<span class="gitTwisty">' + twisty + "</span>" +
       (row.status ? '<b class="gitMark ' + row.status + '" aria-label="' + marks[row.status] + '">' + row.status + "</b>" : "") +
       (row.group && row.kind && row.kind !== "External" ? icon({ kind: row.kind }) : "") + "<span>" + esc(row.label) + "</span>" +
       "<small>" + (row.group ? row.count : esc([was && "← " + was, item?.parts.join(", ")].filter(Boolean).join(" · "))) + "</small></button>" +
-      (target ? button("restore", "Восстановить из коммита " + short(target.hash) + "…", "archive-restore") : "") +
-      (item ? button("history", "Показать историю", "history") : "") +
-      (item?.exists ? button("locate", "Показать в навигаторе", "locate-fixed") : "") + "</div>";
+      (target ? button("restore", tr("Восстановить из коммита {value}…", { value: (short(target.hash)) + "" }), "archive-restore") : "") +
+      (item ? button("history", tr("Показать историю"), "history") : "") +
+      (item?.exists ? button("locate", tr("Показать в навигаторе"), "locate-fixed") : "") + "</div>";
   });
 
   function toggle(set, key, i) {
@@ -465,7 +465,7 @@ window.gitHistory = (() => {
   function compare(index, title) {
     if (restoring?.writing) return;
     const file = details.files[index], { hash: value, parent } = details;
-    openPair(title, file.path, (parent ? (details.compare ? "" : "родитель ") + short(parent) : "пусто") + " → " + short(value));
+    openPair(title, file.path, (parent ? (details.compare ? "" : tr("родитель ")) + short(parent) : tr("пусто")) + " → " + short(value));
     return showPair(file, {
       hash: value, parent, path: file.status === "D" ? "" : file.path, old: file.status === "A" ? "" : file.old || file.path,
     });
@@ -491,24 +491,24 @@ window.gitHistory = (() => {
   /** Nothing is written before the answer: the versions and the names of the files come first. */
   async function restore(request) {
     if (restoring?.writing) return;
-    openPair("Восстановление", request.path, "рабочая копия → " + short(request.hash));
+    openPair(tr("Восстановление"), request.path, tr("рабочая копия → {value}", { value: (short(request.hash)) + "" }));
     $("gitPairEditor").hidden = true;
-    $("gitPairMessage").textContent = "Чтение коммита…";
+    $("gitPairMessage").textContent = tr("Чтение коммита…");
     const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
     const job = restoring = { request, project, prefix };
     try {
       const plan = job.plan = await ask("pair", "restorePlan", request);
       if (restoring !== job) return;
       const count = (status) => plan.files.filter((file) => file.status === status).length;
-      const parts = [["M", "заменить"], ["A", "добавить"], ["D", "удалить"]].filter(([status]) => count(status))
+      const parts = [["M", tr("заменить")], ["A", tr("добавить")], ["D", tr("удалить")]].filter(([status]) => count(status))
         .map(([status, text]) => text + " " + count(status));
       const { missing } = plan;
       $("gitPairTitle").textContent = plan.title;
       $("gitRestoreFile").innerHTML = plan.files.map((file, i) => '<option value="' + i + '">' +
-        esc({ M: "Заменить: ", A: "Добавить: ", D: "Удалить: " }[file.status] + file.label) + "</option>").join("");
-      showRestoring('Восстановить "' + plan.title + '" из коммита ' + short(plan.hash) + "? Файлы рабочей копии: " +
-        parts.join(", ") + ". Индекс и коммиты не изменятся." + (missing.length ? " Эта версия ссылается на то, чего сейчас нет: " +
-          missing.slice(0, 10).join(", ") + (missing.length > 10 ? " и ещё " + (missing.length - 10) : "") + "." : ""), { choice: true });
+        esc({ M: tr("Заменить: "), A: tr("Добавить: "), D: tr("Удалить: ") }[file.status] + file.label) + "</option>").join("");
+      showRestoring(tr("Восстановить \"{title}\" из коммита {value}? Файлы рабочей копии: {value2}. Индекс и коммиты не изменятся.{value3}",
+        { title: (plan.title) + "", value: (short(plan.hash)) + "", value2: (parts.join(", ")) + "", value3: (missing.length ? tr(" Эта версия ссылается на то, чего сейчас нет: {value}{value2}.",
+          { value: (missing.slice(0, 10).join(", ")) + "", value2: (missing.length > 10 ? tr(" и ещё {value}", { value: (missing.length - 10) + "" }) : "") + "" }) : "") + "" }), { choice: true });
       void showRestoredFile();
     } catch (error) {
       if (failed(error)) $("gitPairMessage").textContent = error.message;
@@ -528,7 +528,7 @@ window.gitHistory = (() => {
     job.writing = true;
     for (const control of [...controls, $("gitPairClose")]) control.disabled = true;
     try {
-      if (await unsaved(job)) throw Error("Сначала сохраните или отмените изменения этого объекта во вкладках всех окон.");
+      if (await unsaved(job)) throw Error(tr("Сначала сохраните или отмените изменения этого объекта во вкладках всех окон."));
       const { token } = await projects.post({ project: job.project, op, ...data, confirm: true }, "git");
       job.token = token;
       $("reload").click();
@@ -551,16 +551,16 @@ window.gitHistory = (() => {
   $("gitRestoreFile").onchange = () => void showRestoredFile();
   $("gitRestoreCancel").onclick = closePair;
   $("gitRestoreApply").onclick = () => writeRestored("restoreCommit", { ...restoring.request, digest: restoring.plan.digest },
-    'Восстановлено: "' + restoring.plan.title + '".');
-  $("gitRestoreUndo").onclick = () => writeRestored("undoRestore", { token: restoring.token }, "Прежние файлы возвращены.");
+    tr("Восстановлено: \"{title}\".", { title: (restoring.plan.title) + "" }));
+  $("gitRestoreUndo").onclick = () => writeRestored("undoRestore", { token: restoring.token }, tr("Прежние файлы возвращены."));
 
   /** Whether the versions are shown. */
   async function showPair(file, request, op = "pair") {
-    $("gitPairMessage").textContent = "Чтение различий…";
+    $("gitPairMessage").textContent = tr("Чтение различий…");
     $("gitPairEditor").hidden = true;
     try {
       const [pair] = await Promise.all([ask("pair", op, request), window.editorReady]);
-      $("gitPairMessage").textContent = pair.note || (pair.left === pair.right ? "Содержимое файла не изменилось" : "");
+      $("gitPairMessage").textContent = pair.note || (pair.left === pair.right ? tr("Содержимое файла не изменилось") : "");
       if (pair.left === undefined) return true;
       $("gitPairEditor").hidden = false;
       diff ??= window.createReadOnlyDiff($("gitPairEditor"));
@@ -593,18 +593,18 @@ window.gitHistory = (() => {
     const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
     const node = await resolveFileNode(prefix + item.path).catch(() => null);
     if (node) locate(node);
-    else status("Объекта нет в навигаторе", true);
+    else status(tr("Объекта нет в навигаторе"), true);
   }
 
   function copy(text) {
-    navigator.clipboard.writeText(text).then(() => status("Скопировано"), () => status("Не удалось скопировать", true));
+    navigator.clipboard.writeText(text).then(() => status(tr("Скопировано")), () => status(tr("Не удалось скопировать"), true));
   }
 
   /** `off`: the user has disconnected the project from Git, nothing may read its repository. */
   async function open(id, off = false) {
     const node = projects.nodes.find((n) => n.workspaceId === id);
-    const reason = !node ? "Откройте проект 1С" : !node.project.gitRoot ? "Проект ещё не подключён к Git"
-      : off ? 'Git отключён. Нажмите "Обновить", чтобы подключить.' : "";
+    const reason = !node ? tr("Откройте проект 1С") : !node.project.gitRoot ? tr("Проект ещё не подключён к Git")
+      : off ? tr('Git отключён. Нажмите "Обновить", чтобы подключить.') : "";
     const same = !reason && project === id && commits.length > 0;
     if (reason || project !== id) {
       for (const control of Object.values(running)) control.abort();
@@ -624,7 +624,7 @@ window.gitHistory = (() => {
     wanted = null;
     if (reason) return note(reason);
     if (target?.path) {
-      note("Чтение истории…");
+      note(tr("Чтение истории…"));
       try {
         const { title, paths } = await ask("list", "object", { path: target.path, exact: target.exact, from: target.from });
         replaceFilter({ title: paths.length ? title : "", paths });
@@ -694,7 +694,7 @@ window.gitHistory = (() => {
       text.oninput = () => {
         const value = text.value;
         calendar.value = /^\d{2}\.\d{2}\.\d{4}$/.test(value) ? value.split(".").reverse().join("-") : "";
-        text.setCustomValidity(value && !calendar.value ? "Введите дату в формате дд.мм.гггг" : "");
+        text.setCustomValidity(value && !calendar.value ? tr("Введите дату в формате дд.мм.гггг") : "");
         if (text.validity.valid) apply();
       };
       text.onchange = () => text.reportValidity();

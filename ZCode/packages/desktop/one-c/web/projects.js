@@ -3,9 +3,9 @@ let configuration;
 window.projects = (() => {
   const product = document.title;
   const kinds = {
-    configuration: ["Конфигурация", "Workspace"],
-    extension: ["Расширение", "Extension"],
-    external: ["Внешняя обработка или отчёт", "ExternalDataProcessor"],
+    configuration: [tr("Конфигурация"), "Workspace"],
+    extension: [tr("Расширение"), "Extension"],
+    external: [tr("Внешняя обработка или отчёт"), "ExternalDataProcessor"],
   };
   const projectNode = key => ({
     kind: key === "report" ? "ExternalReport" : kinds[key === "processor" ? "external" : key][1],
@@ -32,8 +32,8 @@ window.projects = (() => {
   const busy = (app) => (job?.chains || [job]).some((item) => !item?.cache && (running(item) || (app && item?.review)) &&
     (!app || !item.applicationId || item.applicationId === app.id));
   const details = (b) => (b.kind === "file" ? b.folder : b.server + "\\" + b.ref);
-  const baseKind = (b) => (b.kind === "file" ? "Файловая" : "Серверная");
-  const externalName = (n) => n.data?.kind === "ExternalReport" ? "Внешний отчёт" : "Внешняя обработка";
+  const baseKind = (b) => (b.kind === "file" ? tr("Файловая") : tr("Серверная"));
+  const externalName = (n) => n.data?.kind === "ExternalReport" ? tr("Внешний отчёт") : tr("Внешняя обработка");
   const linkedExtension = (p, id) => p.kind === "extension" && p.owner === id;
   async function load(project) {
     const path = project.prefix + project.entry;
@@ -88,13 +88,13 @@ window.projects = (() => {
       n.tip = [
         p.path,
         p.source,
-        p.version && "Платформа 1С " + p.version,
+        p.version && tr("Платформа 1С {version}", { version: (p.version) + "" }),
         p.sourceUuid && "UUID " + p.sourceUuid,
         n.error,
         p.kind === "extension"
-          ? "Расширение · " + (data.projects.find((x) => x.id === p.owner)?.label || "Без конфигурации")
+          ? tr("Расширение · {value}", { value: (data.projects.find((x) => x.id === p.owner)?.label || tr("Без конфигурации")) + "" })
           : p.kind === "external"
-            ? externalName(n) + " · " + (appFor(p.owner)?.base.name || "без сборки")
+            ? externalName(n) + " · " + (appFor(p.owner)?.base.name || tr("без сборки"))
             : appFor(p.id)?.base.name,
       ]
         .filter(Boolean)
@@ -116,9 +116,9 @@ window.projects = (() => {
       current = owner = configuration = null;
       apps();
       if (!nodes.length) assistant.navigator();
-      $("total").textContent = nodes.length ? "Проекты недоступны" : "Нет проектов";
+      $("total").textContent = nodes.length ? tr("Проекты недоступны") : tr("Нет проектов");
       document.title = product + " — " + data.workspacePath;
-      status(nodes.length ? "Проверьте пути к исходникам" : "Пустая рабочая область");
+      status(nodes.length ? tr("Проверьте пути к исходникам") : tr("Пустая рабочая область"));
     }
     focus(available, true);
     // 切换主配置后，同一路径对应新的分析上下文，必须重新检查未保存的模块。
@@ -148,11 +148,11 @@ window.projects = (() => {
     configuration = p.cfg;
     const external = p.project.kind === "external";
     $("createObject").disabled = $("subsystems").disabled = external;
-    $("total").textContent = external ? externalName(p) : configuration.count.toLocaleString("ru") + " объектов метаданных";
+    $("total").textContent = external ? externalName(p) : tr("{value} объектов метаданных", { value: (configuration.count.toLocaleString("ru")) + "" });
     document.title = product + " — " + p.project.label;
     metadataTools.init(p.schema);
     supportEditor.init(p.data);
-    if (external) $("config").title = "Свойства · " + externalName(p);
+    if (external) $("config").title = tr("Свойства · {value}", { value: (externalName(p)) + "" });
     apps();
   }
   function folder(type, project = current) {
@@ -211,12 +211,12 @@ window.projects = (() => {
       return result.removalError;
     }
     if (!previousCount && nodes.length) {
-      notice("Выберите объект в навигаторе");
-      status("Проект подключён");
+      notice(tr("Выберите объект в навигаторе"));
+      status(tr("Проект подключён"));
     }
     if (["project", "import", "newProject"].includes(body.op)) {
       const root = byId.get(body.id || result.projects[previousCount].id);
-      if (body.op === "import") status("Подключено проектов: " + body.items.length);
+      if (body.op === "import") status(tr("Подключено проектов: {length}", { length: (body.items.length) + "" }));
       filter.value = "";
       treeSearch.update();
       if (root) {
@@ -238,23 +238,23 @@ window.projects = (() => {
     selected = n;
     paint();
     menuAt(e, [
-      ["Открыть свойства", "settings-2", () => show(n.cfg, "object"), !!n.error],
+      [tr("Открыть свойства"), "settings-2", () => show(n.cfg, "object"), !!n.error],
       ...(!window.objectCheck || p.kind === "external" ? [] : [[objectCheck.title, "list-checks", () => objectCheck.run(n.cfg), !!n.error]]),
-      ["Создать объект…", "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
+      [tr("Создать объект…"), "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
       ...(p.gitRoot ? [
-        ["Открыть в Гит", "git-compare", () => gitTools.select(p.id)],
-        ["Групповая разработка", "git-compare", async () => {
+        [tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)],
+        [tr("Групповая разработка"), "git-compare", async () => {
           const serial = ++treeRequest;
           const items = await gitTools.commands(p);
           if (serial === treeRequest && selected === n && popup.hidden) menuAt(e, items);
         }, !!n.error, "›"],
       ] : [
-        ["Подключить к Git…", "git-compare", () => connectGit(n), !!n.error || busy()],
+        [tr("Подключить к Git…"), "git-compare", () => connectGit(n), !!n.error || busy()],
       ]),
       ...(p.kind === "external" ? [] : [
-        ["Сравнить и объединить…", "git-compare", () => merge.choose(n), !!n.error || busy()],
+        [tr("Сравнить и объединить…"), "git-compare", () => merge.choose(n), !!n.error || busy()],
         ...(p.kind === "configuration" ? [
-          ["Сравнить с типовой…", "package-check", () => merge.choose(n, true), !!n.error || busy()],
+          [tr("Сравнить с типовой…"), "package-check", () => merge.choose(n, true), !!n.error || busy()],
         ] : []),
       ]),
       ...(p.id === "main" && p.kind === "configuration" ? [
@@ -262,10 +262,10 @@ window.projects = (() => {
       ] : []),
       null,
       ...(p.kind === "configuration" ? [] : [
-        ["Настроить контекст…", "settings-2", () => contextSettings(p), !!n.error || busy()],
+        [tr("Настроить контекст…"), "settings-2", () => contextSettings(p), !!n.error || busy()],
       ]),
-      ["Настроить проект…", "settings", () => settings(n)],
-      ["Удалить проект…", "trash-2", () => assistant.detach(n)],
+      [tr("Настроить проект…"), "settings", () => settings(n)],
+      [tr("Удалить проект…"), "trash-2", () => assistant.detach(n)],
     ]);
   }
   function modal(title, content, button, action, back, cancel) {
@@ -343,7 +343,7 @@ window.projects = (() => {
       (browse
         ? '<button type="button" data-browse="' +
           browse +
-          '" title="Обзор…">' +
+          `" title="${esc(tr("Обзор…"))}">` +
           icon("folder-open") +
           "</button>"
         : "") +
@@ -405,22 +405,22 @@ window.projects = (() => {
       .filter((x) => x.kind === "configuration")
       .map((x) => [x.id, x.label + " · " + x.path]);
     modal(
-      p ? "Настройки проекта" : "Подключить проект",
+      p ? tr("Настройки проекта") : tr("Подключить проект"),
       select(
-        "Вид",
+        tr("Вид"),
         "Kind",
         Object.entries(kinds).map(([key, [name]]) => [key, name]),
         kind,
       ) +
-        field("Папка", "Path", p?.path, p ? "" : "folder", "Папка с Configuration.xml") +
-        field("Название", "Label", p?.label, "", "По имени папки") +
-        select("Конфигурация", "Parent", [["", "Без конфигурации"], ...owners],
+        field(tr("Папка"), "Path", p?.path, p ? "" : "folder", tr("Папка с Configuration.xml")) +
+        field(tr("Название"), "Label", p?.label, "", tr("По имени папки")) +
+        select(tr("Конфигурация"), "Parent", [["", tr("Без конфигурации")], ...owners],
           p ? p.owner : owner?.workspaceId || owners[0]?.[0] || "") +
         '<p id="wsHint"></p>',
-      p ? "Сохранить" : "Подключить",
+      p ? tr("Сохранить") : tr("Подключить"),
       async () => {
         const importing = !p && val("Kind") === "external" && /\.e[pr]f$/i.test(val("Path"));
-        if (importing) $("wsApply").textContent = "Импорт…";
+        if (importing) $("wsApply").textContent = tr("Импорт…");
         try {
           await change({
             op: "project",
@@ -431,7 +431,7 @@ window.projects = (() => {
             owner: val("Kind") !== "configuration" ? val("Parent") : "",
           });
         } finally {
-          if (importing) $("wsApply").textContent = "Подключить";
+          if (importing) $("wsApply").textContent = tr("Подключить");
         }
       },
     );
@@ -441,19 +441,19 @@ window.projects = (() => {
     $("wsParent").disabled = !owners.length;
     $("wsKind").onchange = () => {
       const external = val("Kind") === "external", extension = val("Kind") === "extension";
-      $("wsPath").closest("label").firstElementChild.textContent = external ? "Объект" : "Папка";
-      $("wsPath").placeholder = external ? "Файл .xml, .epf, .erf или папка выгрузки" : "Папка с Configuration.xml";
-      $("wsLabel").placeholder = external ? "По имени файла" : "По имени папки";
+      $("wsPath").closest("label").firstElementChild.textContent = external ? tr("Объект") : tr("Папка");
+      $("wsPath").placeholder = external ? tr("Файл .xml, .epf, .erf или папка выгрузки") : tr("Папка с Configuration.xml");
+      $("wsLabel").placeholder = external ? tr("По имени файла") : tr("По имени папки");
       if (!p) $("wsPath").nextElementSibling.dataset.browse = external ? "processor" : "folder";
       $("wsParent").parentElement.hidden = !extension && !external;
-      let hint = "Настройки сохраняются в .BetterTools рабочей области. Файлы проекта остаются на месте.";
+      let hint = tr("Настройки сохраняются в .BetterTools рабочей области. Файлы проекта остаются на месте.");
       if (extension) hint = owners.length
-        ? "Расширение использует базы выбранной конфигурации. Привязку можно изменить позже."
-        : "Можно работать с исходниками сразу. Когда добавите конфигурацию, выберите её в настройках расширения.";
+        ? tr("Расширение использует базы выбранной конфигурации. Привязку можно изменить позже.")
+        : tr("Можно работать с исходниками сразу. Когда добавите конфигурацию, выберите её в настройках расширения.");
       if (external) {
-        hint = p?.source ? "Открыта XML-копия из " + p.source + ". "
-          : "Для .epf и .erf создаётся отдельная XML-копия в папке processors рабочей области. ";
-        hint += "При сохранении приложение по умолчанию выбранной конфигурации собирает файл в рабочей области. Путь к сборке указан в панели «Процессы». Без привязки сохраняются только исходники.";
+        hint = p?.source ? tr("Открыта XML-копия из {source}. ", { source: (p.source) + "" })
+          : tr("Для .epf и .erf создаётся отдельная XML-копия в папке processors рабочей области. ");
+        hint += tr("При сохранении приложение по умолчанию выбранной конфигурации собирает файл в рабочей области. Путь к сборке указан в панели «Процессы». Без привязки сохраняются только исходники.");
       }
       $("wsHint").textContent = n?.error || hint;
     };
@@ -482,7 +482,7 @@ window.projects = (() => {
       if (val("Storage") !== "server" || !/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(server)) return;
       info.hidden = false;
       apply.disabled = suggest && !manual;
-      info.textContent = "Определяем версию локального сервера…";
+      info.textContent = tr("Определяем версию локального сервера…");
       timer = setTimeout(async () => {
         if (!info.isConnected || !dialog.open) return;
         const result = await post({ server }, "local-platform").catch(() => null);
@@ -490,11 +490,11 @@ window.projects = (() => {
         apply.disabled = false;
         const build = result?.version;
         if (!build) {
-          info.textContent = "Версию сервера определить не удалось. Проверьте выбор платформы.";
+          info.textContent = tr("Версию сервера определить не удалось. Проверьте выбор платформы.");
           return;
         }
         const installed = data.versions.includes(build);
-        info.textContent = "Версия сервера " + build + (installed ? "" : " · клиент этой версии не установлен");
+        info.textContent = tr("Версия сервера {build}{value}", { build: (build) + "", value: (installed ? "" : tr(" · клиент этой версии не установлен")) + "" });
         if (installed && suggest && !manual) {
           detected = build;
           version.value = build;
@@ -504,30 +504,30 @@ window.projects = (() => {
   }
   function bind(app, source) {
     const b = app?.base || source || {};
-    const versions = [["", "Автоматически"], ...data.versions.map((v) => [v, v])];
+    const versions = [["", tr("Автоматически")], ...data.versions.map((v) => [v, v])];
     if (b.version && !data.versions.includes(b.version))
-      versions.push([b.version, b.version + " · из списка баз"]);
+      versions.push([b.version, tr("{version} · из списка баз", { version: (b.version) + "" })]);
     const key = owner.workspaceId;
     modal(
-      app ? "Свойства приложения" : "Привязать базу",
-      note("Конфигурация · " + owner.label) +
-        field("Название", "BaseName", b.name) +
+      app ? tr("Свойства приложения") : tr("Привязать базу"),
+      note(tr("Конфигурация · {label}", { label: (owner.label) + "" })) +
+        field(tr("Название"), "BaseName", b.name) +
         select(
-          "Размещение",
+          tr("Размещение"),
           "Storage",
           [
-            ["file", "Файловая"],
-            ["server", "На сервере"],
+            ["file", tr("Файловая")],
+            ["server", tr("На сервере")],
           ],
           b.kind,
         ) +
-        field("Каталог базы", "Folder", b.folder, "folder", "Папка с 1Cv8.1CD") +
-        field("Сервер", "Server", b.server, "", "Хост или хост:порт") +
-        field("Имя базы", "Ref", b.ref) +
-        select("Платформа", "Version", versions, b.version) +
+        field(tr("Каталог базы"), "Folder", b.folder, "folder", tr("Папка с 1Cv8.1CD")) +
+        field(tr("Сервер"), "Server", b.server, "", tr("Хост или хост:порт")) +
+        field(tr("Имя базы"), "Ref", b.ref) +
+        select(tr("Платформа"), "Version", versions, b.version) +
         '<p id="wsPlatformHint" role="status" hidden></p>' +
         loginFields(true),
-      app ? "Сохранить" : "Привязать",
+      app ? tr("Сохранить") : tr("Привязать"),
       () =>
         change({
           op: "bind",
@@ -569,7 +569,7 @@ window.projects = (() => {
   }
   async function bindListed(base, after) {
     if (!owner || !data.bases.includes(base)) return;
-    if (listedApp(base)) return status("База уже привязана к проекту.");
+    if (listedApp(base)) return status(tr("База уже привязана к проекту."));
     const project = owner;
     const match = data.versions.some(
       (v) => !base.version || v === base.version || v.startsWith(base.version + "."),
@@ -597,10 +597,10 @@ window.projects = (() => {
       $("wsLaunch").disabled = $("wsDebug").disabled = true;
       $("wsOwner").textContent = "";
       $("wsApps").innerHTML = note(current?.project.kind === "extension"
-        ? "Для обновления базы привяжите расширение к конфигурации в настройках проекта."
+        ? tr("Для обновления базы привяжите расширение к конфигурации в настройках проекта.")
         : current?.project.kind === "external"
-          ? "Для автосборки выберите конфигурацию в настройках проекта."
-          : "Чтобы привязать базу, выберите конфигурацию.");
+          ? tr("Для автосборки выберите конфигурацию в настройках проекта.")
+          : tr("Чтобы привязать базу, выберите конфигурацию."));
       return;
     }
     const key = owner.workspaceId;
@@ -642,7 +642,7 @@ window.projects = (() => {
     }
     if (!currentApps.length)
       host.innerHTML = note(
-        'Перетащите сюда базу из панели "Информационные базы" или дважды щёлкните её. Для ручного ввода нажмите "＋".',
+        tr('Перетащите сюда базу из панели "Информационные базы" или дважды щёлкните её. Для ручного ввода нажмите "＋".'),
       );
   }
   function listedBases() {
@@ -655,7 +655,7 @@ window.projects = (() => {
       bases.append(window.listedBaseRow(b, baseKind(b), details(b), owner && (() => bindListed(b)), menu));
     }
     if (!bases.children.length)
-      bases.innerHTML = note(q ? "Базы не найдены" : "Нет файловых и серверных баз в списке запуска.");
+      bases.innerHTML = note(q ? tr("Базы не найдены") : tr("Нет файловых и серверных баз в списке запуска."));
   }
   function appMenu(e, app, listed) {
     window.platformMenu(e, app, {
@@ -688,15 +688,15 @@ window.projects = (() => {
     const app = currentApp();
     if (!app) {
       if (owner) showPanel(true, null);
-      status("Выберите конфигурацию и привяжите приложение по умолчанию.", true);
+      status(tr("Выберите конфигурацию и привяжите приложение по умолчанию."), true);
       return;
     }
-    if (busy(app)) return status("Дождитесь завершения операции с базой.", true);
+    if (busy(app)) return status(tr("Дождитесь завершения операции с базой."), true);
     Promise.resolve().then(() => action(app)).catch(alertError);
   }
-  const updateDefault = () => defaultAction(app => operation(app, "update", "Обновить"));
+  const updateDefault = () => defaultAction(app => operation(app, "update", tr("Обновить", {}, "update")));
   const debugDefault = () => defaultAction(debugLaunch.start);
-  const customDebug = () => defaultAction(app => operation(app, "debug", "Отладка"));
+  const customDebug = () => defaultAction(app => operation(app, "debug", tr("Отладка")));
   let timer;
   let refreshingRevision;
   const processes = window.createProcesses({
@@ -711,7 +711,7 @@ window.projects = (() => {
       if (next.revision <= data.revision) return;
       const first = !nodes.length;
       await render(next);
-      if (first && nodes.length) notice("Выберите объект в навигаторе");
+      if (first && nodes.length) notice(tr("Выберите объект в навигаторе"));
       treeSearch.update();
     } finally {
       if (refreshingRevision === workspaceRevision) refreshingRevision = undefined;

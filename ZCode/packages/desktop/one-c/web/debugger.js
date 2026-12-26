@@ -1,23 +1,23 @@
 window.debugTools = (() => {
   const kinds = {
-    ManagedClient: "Тонкий клиент",
-    WEBClient: "Веб-клиент",
-    MobileManagedClient: "Мобильный клиент",
-    Client: "Толстый клиент",
-    COMConnector: "COM-соединение",
-    Server: "Сервер",
-    ServerEmulation: "Сервер (файловый вариант)",
-    MobileManagedServer: "Автономный сервер",
-    JOB: "Фоновое задание",
-    JobFileMode: "Фоновое задание (файловый вариант)",
-    WEBService: "Веб-сервис",
-    HTTPService: "HTTP-сервис",
-    OData: "Стандартный интерфейс OData",
+    ManagedClient: tr("Тонкий клиент"),
+    WEBClient: tr("Веб-клиент"),
+    MobileManagedClient: tr("Мобильный клиент"),
+    Client: tr("Толстый клиент"),
+    COMConnector: tr("COM-соединение"),
+    Server: tr("Сервер"),
+    ServerEmulation: tr("Сервер (файловый вариант)"),
+    MobileManagedServer: tr("Автономный сервер"),
+    JOB: tr("Фоновое задание"),
+    JobFileMode: tr("Фоновое задание (файловый вариант)"),
+    WEBService: tr("Веб-сервис"),
+    HTTPService: tr("HTTP-сервис"),
+    OData: tr("Стандартный интерфейс OData"),
     WebSocket: "WebSocket",
-    WebSocketFileMode: "WebSocket (файловый вариант)",
-    MobileClient: "Клиент мобильного приложения",
-    MobileServer: "Сервер мобильного приложения",
-    MobileJobFileMode: "Фоновое задание мобильного приложения",
+    WebSocketFileMode: tr("WebSocket (файловый вариант)"),
+    MobileClient: tr("Клиент мобильного приложения"),
+    MobileServer: tr("Сервер мобильного приложения"),
+    MobileJobFileMode: tr("Фоновое задание мобильного приложения"),
   };
   const tracker = window.createDebugPoints({
     changed: () => {
@@ -82,7 +82,7 @@ window.debugTools = (() => {
 
   function fields() {
     return `<div class="dbgFields">
-      <fieldset><legend>Типы предметов отладки</legend><div>
+      <fieldset><legend>${esc(tr("Типы предметов отладки"))}</legend><div>
       ${Object.entries(kinds)
         .map(
           ([type, title]) =>
@@ -90,28 +90,28 @@ window.debugTools = (() => {
         )
         .join("")}
       </div></fieldset>
-      <label>Имена пользователей 1С через точку с запятой
-        <input id="dbgUsers" placeholder="Все пользователи" value="${esc(settings.users.join("; "))}"></label>
-      <strong>Остановка по ошибке</strong>${debugErrors.fields()}</div>`;
+      <label>${esc(tr("Имена пользователей 1С через точку с запятой"))}
+        <input id="dbgUsers" placeholder="${esc(tr("Все пользователи"))}" value="${esc(settings.users.join("; "))}"></label>
+      <strong>${esc(tr("Остановка по ошибке"))}</strong>${debugErrors.fields()}</div>`;
   }
 
   function launchDialog(app, { details, field, modal, note, run }) {
     const manual = !ideSettings.profile();
     const connection = manual
-      ? field("Сервер отладки", "DebugUrl", "", "", app.base.kind === "server" ? "http://host:1550" : "Локальный dbgs") +
-        field("Псевдоним ИБ", "DebugAlias", app.base.ref || "DefAlias") +
-        '<label class="wsCheck"><input id="dbgAttach" type="checkbox">Подключиться без запуска клиента</label>'
+      ? field(tr("Сервер отладки"), "DebugUrl", "", "", app.base.kind === "server" ? "http://host:1550" : tr("Локальный dbgs")) +
+        field(tr("Псевдоним ИБ"), "DebugAlias", app.base.ref || "DefAlias") +
+        `<label class="wsCheck"><input id="dbgAttach" type="checkbox">${esc(tr("Подключиться без запуска клиента"))}</label>`
       : "";
     const content = note(app.base.name + " · " + details(app.base)) +
       '<div class="dbgProfilePicker">' + ideSettings.profilePicker() +
-      '<button type="button" id="dbgEditProfiles" title="Настроить профили" aria-label="Настроить профили">' +
+      `<button type="button" id="dbgEditProfiles" title="${esc(tr("Настроить профили"))}" aria-label="${esc(tr("Настроить профили"))}">` +
       icon("settings") + '</button></div><p id="dbgProfileSummary"></p>' +
-      '<details id="dbgAdvanced"><summary>Дополнительные параметры отладки</summary>' + connection +
-      '<label class="wsField"><span>Пароль отладчика</span><span class="wsInput"><input id="dbgPassword" type="password" autocomplete="off"></span></label>' +
+      `<details id="dbgAdvanced"><summary>${esc(tr("Дополнительные параметры отладки"))}</summary>` + connection +
+      `<label class="wsField"><span>${esc(tr("Пароль отладчика"))}</span><span class="wsInput"><input id="dbgPassword" type="password" autocomplete="off"></span></label>` +
       fields() +
-      '<label class="wsCheck"><input id="dbgMeasureStart" type="checkbox">Начать замер при запуске</label></details>';
+      `<label class="wsCheck"><input id="dbgMeasureStart" type="checkbox">${esc(tr("Начать замер при запуске"))}</label></details>`;
     const selected = () => ideSettings.profile(Number($("wsDebugProfile").value));
-    modal("Запуск с параметрами", content, "Начать", async () => {
+    modal(tr("Запуск с параметрами"), content, tr("Начать"), async () => {
       const profile = selected();
       const chosen = readSettings(readRules);
       await debugErrors.change(() => ({ errors: chosen.errors, filters: chosen.filters }));
@@ -150,7 +150,7 @@ window.debugTools = (() => {
       document.querySelectorAll('#wsFields [name="debugType"]:checked'),
       (el) => el.value,
     );
-    if (!types.length) throw Error("Выберите типы предметов отладки");
+    if (!types.length) throw Error(tr("Выберите типы предметов отладки"));
     return {
       types,
       users: list("dbgUsers"),
@@ -160,8 +160,8 @@ window.debugTools = (() => {
 
   /** The server applies the settings to the session and stores the rules for errors. */
   async function configure(next) {
-    if (!loaded) throw Error("Правила остановки не загружены. Обновите окно.");
-    if (!await send("configure", { settings: next })) throw Error("Сеанс отладки изменился. Повторите действие.");
+    if (!loaded) throw Error(tr("Правила остановки не загружены. Обновите окно."));
+    if (!await send("configure", { settings: next })) throw Error(tr("Сеанс отладки изменился. Повторите действие."));
     Object.assign(settings, next);
     render("points");
   }
@@ -211,16 +211,16 @@ window.debugTools = (() => {
     // 1C puts the place before the text of an error, and the narrow line would show only the place.
     const [, place, cause] = /^(\{[^}]*\}): *([\s\S]*)/.exec(error) || ["", "", error];
     const line = current()
-      ? [cause, (cause ? "строка " : "Строка ") + current().line, place].filter(Boolean).join(" · ")
+      ? [cause, cause ? tr("строка {line}", { line: current().line }) : tr("Строка {line}", { line: current().line }), place].filter(Boolean).join(" · ")
       : "";
     const text =
       message ||
       state.error ||
       line ||
-      (connected ? state.application + " · " + state.address : "Нет подключения");
+      (connected ? state.application + " · " + state.address : tr("Нет подключения"));
     $("dbgStatus").textContent = text;
     // The tooltip keeps the message as 1C wrote it.
-    $("dbgStatus").title = error && text === line ? "Строка " + current().line + " · " + error : text;
+    $("dbgStatus").title = error && text === line ? tr("Строка {line} · {error}", { line: (current().line) + "", error: (error) + "" }) : text;
     $("toggleDebug").hidden = !connected && !message;
     $("dbgStatus").classList.toggle("warning", !!(message || state.error || stop()?.error));
     $("toggleDebug").classList.toggle("paused", !!stop());
@@ -324,8 +324,8 @@ window.debugTools = (() => {
   function showError(error) {
     const token = ++generation;
     const place = error.path
-      ? "Строка " + error.line
-      : ["Место ошибки не найдено в проекте", error.module, error.line && "строка " + error.line].filter(Boolean).join(" · ");
+      ? tr("Строка {line}", { line: (error.line) + "" })
+      : [tr("Место ошибки не найдено в проекте"), error.module, error.line && tr("строка {line}", { line: (error.line) + "" })].filter(Boolean).join(" · ");
     const text = (message = place + " · " + error.text);
     navigate(error, token)
       .then(async (line) => {
@@ -394,7 +394,7 @@ window.debugTools = (() => {
         if (!response.ok) throw Error(result.error);
         syncPoints(result);
       })
-      .catch((error) => status("Точки останова не сохранены · " + error.message, true));
+      .catch((error) => status(tr("Точки останова не сохранены · {message}", { message: (error.message) + "" }), true));
   }
 
   /** Agents and other windows work with the same points through the reader. */
@@ -454,9 +454,9 @@ window.debugTools = (() => {
     if (!all.length) return cancelCursor();
     if (id === "dbgRemoveAll") {
       const shown = points.filter(visible).length;
-      const count = shown === all.length ? shown : `в списке ${shown}, вне списка ${all.length - shown}`;
-      if (!await ask(`Убрать все точки останова (${count})?`,
-        { title: "Точки останова", yes: "Убрать", danger: true })) return;
+      const count = shown === all.length ? shown : tr("в списке {shown}, вне списка {value}", { shown: `${shown}`, value: `${all.length - shown}` });
+      if (!await ask(tr("Убрать все точки останова ({count})?", { count: `${count}` }),
+        { title: tr("Точки останова"), yes: tr("Убрать"), danger: true })) return;
       // Another window can add points while the question is open.
       all.forEach(tracker.remove);
     } else {
@@ -477,7 +477,7 @@ window.debugTools = (() => {
   function openCondition(point) {
     document.activeElement.blur();
     const before = point.condition;
-    return debuggerValues.editExpression("Редактировать условие", before, (condition) => {
+    return debuggerValues.editExpression(tr("Редактировать условие"), before, (condition) => {
       if (condition !== before) setCondition(point, condition);
     }, point);
   }
@@ -523,9 +523,9 @@ window.debugTools = (() => {
     else if (!condition) tracker.remove(old);
     pointsChanged();
     if (added && projects.forPath(path)?.project.kind === "external")
-      status("Отладчик пока не останавливается во внешних обработках и отчётах", true);
+      status(tr("Отладчик пока не останавливается во внешних обработках и отчётах"), true);
     else if (state.session && added && !tracker.baseLine(added))
-      status("Этой строки ещё нет в базе. Точка сработает после обновления базы и нового запуска отладки.", true);
+      status(tr("Этой строки ещё нет в базе. Точка сработает после обновления базы и нового запуска отладки."), true);
     if (condition) {
       panel("points");
       bodies.points.querySelector(`[data-condition="${points.indexOf(old || added)}"]`).focus();
@@ -547,26 +547,26 @@ window.debugTools = (() => {
     });
     editor.addAction({
       id: "debug.toggle",
-      label: "Установить или снять точку останова",
+      label: tr("Установить или снять точку останова"),
       contextMenuGroupId: "debug",
       run: () => togglePoint(editor.getPosition().lineNumber),
     });
     editor.addAction({
       id: "debug.condition",
-      label: "Условие точки останова…",
+      label: tr("Условие точки останова…"),
       contextMenuGroupId: "debug",
       run: () => togglePoint(editor.getPosition().lineNumber, true),
     });
     editor.addAction({
       id: "debug.watch",
-      label: "Добавить в табло",
+      label: tr("Добавить в табло"),
       contextMenuGroupId: "debug",
       run: addSelection,
     });
     paused = editor.createContextKey("debugPaused", !!stop());
     editor.addAction({
       id: "debug.cursor",
-      label: "Идти до курсора",
+      label: tr("Идти до курсора"),
       precondition: "debugPaused && editorLangId == bsl",
       contextMenuGroupId: "debug",
       run: () => $("dbgCursor").click(),
@@ -581,7 +581,7 @@ window.debugTools = (() => {
   const targetHeading = (name, short) =>
     `<span class="dbgHeading">${name}</span><abbr title="${name}">${short}</abbr>`;
   const remove = (i) =>
-    `<button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button>`;
+    `<button data-remove="${i}" title="${esc(tr("Удалить", {}, "remove"))}" aria-label="${esc(tr("Удалить", {}, "remove"))}">×</button>`;
 
   const measures = window.createDebugMeasures({
     body: bodies.measure, request, navigate, label, serverTypes, empty, table, cell, fail,
@@ -602,21 +602,21 @@ window.debugTools = (() => {
           : "") +
         (targets.length
           ? table(
-              [targetHeading("Подкл.", "Вкл."), "Предмет", targetHeading("Сеанс", "№"),
-                targetHeading("Пользователь", "Польз."), "Состояние"],
+              [targetHeading(tr("Подкл."), tr("Вкл.")), tr("Предмет"), targetHeading(tr("Сеанс"), "№"),
+                targetHeading(tr("Пользователь"), tr("Польз.")), tr("Состояние")],
               targets
                 .map(
                   (t, i) =>
-                    `<tr><td><input type="checkbox" data-attach="${i}" aria-label="Подключить предмет"${checked(t.connected)}></td>
+                    `<tr><td><input type="checkbox" data-attach="${i}" aria-label="${esc(tr("Подключить предмет"))}"${checked(t.connected)}></td>
           <td><button class="dbgLink" data-target="${i}" ${state.stops[t.id] ? "" : "disabled"}>${esc(label(t.kind))}</button></td>
-          ${cell(t.number)}${cell(t.user || "—")}${cell(!t.connected ? "Отключён" : state.stops[t.id] ? "Остановлен" : "Выполняется")}</tr>`,
+          ${cell(t.number)}${cell(t.user || "—")}${cell(!t.connected ? tr("Отключён") : state.stops[t.id] ? tr("Остановлен") : tr("Выполняется"))}</tr>`,
                 )
                 .join(""),
             )
           : empty(
               state.session
-                ? "Ожидание подходящих предметов отладки"
-                : "Запустите приложение с отладкой или подключитесь к серверу 1С.",
+                ? tr("Ожидание подходящих предметов отладки")
+                : tr("Запустите приложение с отладкой или подключитесь к серверу 1С."),
             ));
     } else if (tab === "points") {
       pointCommands();
@@ -626,25 +626,25 @@ window.debugTools = (() => {
       }
       shownPoints = [...points];
       const cursor = state.cursor;
-      const progress = cursor ? `<div class="dbgInfo"><span>Выполняется до курсора · ${esc(places.place(cursor.path))}, строка ${cursor.line}</span>
-        <button data-cancel-cursor>Отменить</button></div>` : "";
+      const progress = cursor ? `<div class="dbgInfo"><span>${esc(tr("Выполняется до курсора · {value}, строка {line}", { value: String((places.place(cursor.path)) ?? ""), line: String(cursor.line) }))}</span>
+        <button data-cancel-cursor>${esc(tr("Отменить"))}</button></div>` : "";
       const controls = () => [...body.querySelectorAll("button, [type=checkbox]")];
       const focused = controls().indexOf(document.activeElement);
       body.innerHTML = progress + table(
-        ["Вкл.", "Место остановки", "Условие срабатывания", ""],
+        [tr("Вкл."), tr("Место остановки"), tr("Условие срабатывания"), ""],
         debugErrors.rows() + points.map((p, i) => (visible(p) ? places.row(p, i) : "")).join(""),
-      ) + (points.some(visible) ? "" : empty("Щелчок слева от номера строки · Shift + щелчок для условия"));
+      ) + (points.some(visible) ? "" : empty(tr("Щелчок слева от номера строки · Shift + щелчок для условия")));
       if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
     } else if (tab === "stack") {
       const name = state.targets?.find((t) => t.id === target);
       body.innerHTML = !stop()
-        ? empty("Стек появится при остановке")
+        ? empty(tr("Стек появится при остановке"))
         : table(
-            ["Вызов", "Строка", "Предмет"],
+            [tr("Вызов"), tr("Строка", {}, "line"), tr("Предмет")],
             stop()
               .frames.map(
                 (f, i) =>
-                  `<tr class="${i === frame ? "dbgSelected" : ""}"><td><button class="dbgLink" data-frame="${i}" title="${esc(f.path || "Модуль не найден в проекте")}">${esc(f.name || f.path || "Кадр " + (i + 1))}</button></td>
+                  `<tr class="${i === frame ? "dbgSelected" : ""}"><td><button class="dbgLink" data-frame="${i}" title="${esc(f.path || tr("Модуль не найден в проекте"))}">${esc(f.name || f.path || tr("Кадр {i}", { i: (i + 1) + "" }))}</button></td>
           ${cell(f.line)}${cell(label(name?.kind) || "—")}</tr>`,
               )
               .join(""),
@@ -712,13 +712,13 @@ window.debugTools = (() => {
   function step(action) {
     const fields = {};
     if (action === "RunToCursor") {
-      if (!moduleReady() || !$("gitDiff").hidden) return status("Откройте модуль", true);
+      if (!moduleReady() || !$("gitDiff").hidden) return status(tr("Откройте модуль"), true);
       const line = editor.getPosition().lineNumber;
       const code = active.model.getLineContent(line).trim();
-      if (!code || /^(\/\/|#|&|\|)/.test(code)) return status("Выберите строку с кодом", true);
+      if (!code || /^(\/\/|#|&|\|)/.test(code)) return status(tr("Выберите строку с кодом"), true);
       fields.path = active.path;
       fields.line = tracker.baseLine({ path: active.path, line });
-      if (!fields.line) return status("Этой строки ещё нет в базе", true);
+      if (!fields.line) return status(tr("Этой строки ещё нет в базе"), true);
     }
     pressed = $("toolbar").contains(document.activeElement) ? document.activeElement : null;
     ++generation;
@@ -768,7 +768,7 @@ window.debugTools = (() => {
     $("dbgCustom").onclick = projects.customDebug;
     $("dbgProfiles").onclick = () => ideSettings.open("debug");
     $("dbgSettings").onclick = () => {
-      projects.modal("Настройки отладки", fields(), "Применить", () => {
+      projects.modal(tr("Настройки отладки"), fields(), tr("Применить"), () => {
         const next = readSettings(readRules);
         return debugErrors.change(() => next);
       });
@@ -784,8 +784,8 @@ window.debugTools = (() => {
     $("dbgTerminate").onclick = async () => {
       const { session } = state;
       const accepted = await ask(
-        "Завершить отладку и принудительно закрыть запущенный клиент 1С? Несохранённые данные будут потеряны.",
-        { title: "Завершение отладки", yes: "Завершить", danger: true },
+        tr("Завершить отладку и принудительно закрыть запущенный клиент 1С? Несохранённые данные будут потеряны."),
+        { title: tr("Завершение отладки"), yes: tr("Завершить"), danger: true },
       );
       // Polling went on: the answer is only for the session that was asked about.
       if (accepted && state.session === session && state.canTerminate) send("terminate").catch(() => {});
@@ -809,7 +809,7 @@ window.debugTools = (() => {
       const field = e.target.closest("tr")?.querySelector("[data-condition]");
       const point = field && shownPoints[field.dataset.condition];
       projects.menuAt(e, [
-        ...(point ? [["Редактировать условие", "pencil", () => openCondition(point)], null] : []),
+        ...(point ? [[tr("Редактировать условие"), "pencil", () => openCondition(point)], null] : []),
         ...pointButtons.map((b) => [b.getAttribute("aria-label"), b.dataset.icon, () => b.click(),
           b.disabled, ideSettings.hint(b.dataset.pointsCommand)]),
       ]);

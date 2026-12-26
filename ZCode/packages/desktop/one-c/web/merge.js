@@ -83,39 +83,39 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
   const selected = new Set(),
     collapsed = new Set();
   const size = 180;
-  const labels = { add: "Добавить", remove: "Удалить", edit: "Заменить" };
+  const labels = { add: tr("Добавить"), remove: tr("Удалить"), edit: tr("Заменить") };
 
   function choose(node, supplier = false) {
     const id = node.project.id;
     const options = [
-      ["folder", "Папка с исходниками"],
-      ...(node.project.gitRoot ? [["git", "Коммит Git"]] : []),
+      ["folder", tr("Папка с исходниками")],
+      ...(node.project.gitRoot ? [["git", tr("Коммит Git")]] : []),
     ];
     const hasCF = supplier && node.data.delivery.storeMode === "File";
-    if (hasCF) options.unshift(["cf", "Файл поставщика из проекта"]);
+    if (hasCF) options.unshift(["cf", tr("Файл поставщика из проекта")]);
     modal(
-      supplier ? "Сравнить с типовой конфигурацией" : "Сравнить и объединить",
+      supplier ? tr("Сравнить с типовой конфигурацией") : tr("Сравнить и объединить"),
       note(node.label + " · " + node.project.path) +
-        select("Источник", "CompareSource", options, options[0][0]) +
+        select(tr("Источник"), "CompareSource", options, options[0][0]) +
         '<div id="compareFolder">' +
-        field("Каталог XML", "CompareFolder", "", "folder", "Папка с Configuration.xml") +
+        field(tr("Каталог XML"), "CompareFolder", "", "folder", tr("Папка с Configuration.xml")) +
         "</div>" +
         '<div id="compareGit" hidden>' +
-        select("Коммит", "CommitList", [["", "Чтение истории…"]], "") +
-        field("Хеш коммита", "Commit", "", "", "Можно ввести свой хеш") +
+        select(tr("Коммит"), "CommitList", [["", tr("Чтение истории…")]], "") +
+        field(tr("Хеш коммита"), "Commit", "", "", tr("Можно ввести свой хеш")) +
         "</div>" +
-        '<p id="compareCF" hidden>Файл CF будет выгружен во временной базе. Это может занять несколько минут.</p>' +
+        `<p id="compareCF" hidden>${esc(tr("Файл CF будет выгружен во временной базе. Это может занять несколько минут."))}</p>` +
         (supplier
           ? note(
-              "Выберите оригинал поставщика. При наличии поддержки сверим название, поставщика и версию.",
+              tr("Выберите оригинал поставщика. При наличии поддержки сверим название, поставщика и версию."),
             )
           : ""),
-      "Сравнить",
+      tr("Сравнить"),
       async () => {
         const source = val("CompareSource");
         const info = document.createElement("p");
         info.setAttribute("role", "status");
-        info.textContent = source === "folder" ? "Проверка каталогов…" : "Подготовка источника…";
+        info.textContent = source === "folder" ? tr("Проверка каталогов…") : tr("Подготовка источника…");
         $("wsFields").append(info);
         let waiting = false;
         const timer = setInterval(async () => {
@@ -123,16 +123,16 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           waiting = true;
           try {
             const { done, total } = await api("compare-progress");
-            if (total === 0) info.textContent = "Чтение списков файлов…";
+            if (total === 0) info.textContent = tr("Чтение списков файлов…");
             else if (total)
               info.textContent =
-                "Сравнение метаданных · " +
-                done.toLocaleString("ru") +
-                " из " +
-                total.toLocaleString("ru") +
-                " файлов · " +
-                Math.floor((100 * done) / total) +
-                " %";
+                tr(
+                  "Сравнение метаданных · {value} из {value2} файлов · {value3} %",
+                  {
+                    value: (done.toLocaleString("ru")) + "",
+                    value2: (total.toLocaleString("ru")) + "", value3: (Math.floor((100 * done) / total)) + ""
+                  }
+                );
           } catch {
             // Progress is optional. The compare request reports any errors.
           } finally {
@@ -206,13 +206,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     shown = row;
     if (row.outgoing) {
       message(
-        row.file +
-          " · Файл изменён в проекте. Для просмотра версии базы запустите полное сравнение.",
+        tr("{file} · Файл изменён в проекте. Для просмотра версии базы запустите полное сравнение.",
+          { file: (row.file) + "" }),
       );
       return;
     }
     const seq = request;
-    message("Чтение различий…");
+    message(tr("Чтение различий…"));
     try {
       const [pair] = await Promise.all([
         post({ op: "difference", token: current.token, index: row.id }),
@@ -234,9 +234,9 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       el.scrollIntoView({ block: "nearest" });
       message(
         row.locked
-          ? row.reason || "Только просмотр. Проверьте правила поддержки и тип файла."
+          ? row.reason || tr("Только просмотр. Проверьте правила поддержки и тип файла.")
           : row.exact
-            ? "Можно принять файл из базы целиком. Ручное объединение недоступно."
+            ? tr("Можно принять файл из базы целиком. Ручное объединение недоступно.")
             : "",
       );
     } catch (e) {
@@ -260,10 +260,10 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
 
   async function configureModule(row) {
     if (!current.moduleMerge)
-      return message("Перезапустите окно проекта, чтобы включить объединение модулей.");
+      return message(tr("Перезапустите окно проекта, чтобы включить объединение модулей."));
     hidePreview();
     const seq = request;
-    message("Чтение модуля…");
+    message(tr("Чтение модуля…"));
     try {
       const [pair] = await Promise.all([
         post({ op: "difference", token: current.token, index: row.id }),
@@ -335,15 +335,15 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     const pages = Math.max(1, Math.ceil(visible.length / size));
     page = Math.min(page, pages - 1);
     $("mergeCount").textContent =
-      rows.length.toLocaleString("ru") + " из " + current.rows.length.toLocaleString("ru");
-    $("mergeSelected").textContent = "Выбрано · " + selected.size;
+      tr("{value} из {value2}", { value: (rows.length.toLocaleString("ru")) + "", value2: (current.rows.length.toLocaleString("ru")) + "" });
+    $("mergeSelected").textContent = tr("Выбрано · {size}", { size: (selected.size) + "" });
     $("mergePage").textContent = page + 1 + " / " + pages;
     $("mergePrev").disabled = !page;
     $("mergeNext").disabled = page === pages - 1;
     $("mergeApply").disabled = selected.size === 0;
     $("mergeResume").textContent = selected.size
-      ? "Применить и обновить базу…"
-      : "Обновить из проекта…";
+      ? tr("Применить и обновить базу…")
+      : tr("Обновить из проекта…");
     const fragment = document.createDocumentFragment();
     for (const { group, row, depth } of visible.slice(page * size, page * size + size)) {
       const el = document.createElement("div");
@@ -365,14 +365,14 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
               : "file-diff";
       const action =
         row?.fromProject && !count
-          ? "В базу"
+          ? tr("В базу")
           : row?.locked
-            ? "Только чтение"
+            ? tr("Только чтение")
             : count
               ? row?.exact && row.kind !== "remove"
-                ? "Взять из базы"
+                ? tr("Взять из базы")
                 : moduleDrafts.get(row?.id)?.label || labels[row?.kind]
-              : "Оставить";
+              : tr("Оставить");
       el.innerHTML =
         '<div class="mergeLabel"><input type="checkbox"><button type="button">' +
         icon(glyph) +
@@ -391,11 +391,11 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       box.checked = count > 0 && count === ids.length;
       el.classList.toggle("accepted", box.checked);
       box.indeterminate = count > 0 && count < ids.length;
-      box.setAttribute("aria-label", "Принять · " + name);
+      box.setAttribute("aria-label", tr("Принять · {name}", { name: (name) + "" }));
       if (row?.linked)
         box.title = row.linked.some((i) => current.rows[i].rule)
-          ? "Правило поддержки и изменения объекта переносятся вместе"
-          : "Описание, содержимое и ссылка на объект выбираются вместе";
+          ? tr("Правило поддержки и изменения объекта переносятся вместе")
+          : tr("Описание, содержимое и ссылка на объект выбираются вместе");
       box.onchange = () => {
         for (const id of ids) selectChange(id, box.checked);
         paint(false);
@@ -424,7 +424,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         if (!row.outgoing && /\.bsl$/i.test(row.file)) {
           const gear = document.createElement("button");
           gear.className = "moduleGear";
-          gear.title = "Настроить объединение модуля · " + row.path.join(" › ");
+          gear.title = tr("Настроить объединение модуля · {value}", { value: (row.path.join(" › ")) + "" });
           gear.setAttribute("aria-label", gear.title);
           gear.innerHTML = icon("settings");
           gear.onclick = () => configureModule(row);
@@ -434,16 +434,16 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         }
         if (row.origin) {
           const badge = document.createElement("small");
-          badge.textContent = row.origin;
-          badge.title = "Изменён файл относительно последней синхронизации";
-          badge.className = row.origin === "Обе стороны" ? "mergeConflict" : "";
+          badge.textContent = tr(row.origin);
+          badge.title = tr("Изменён файл относительно последней синхронизации");
+          badge.className = row.origin === tr.mark("Обе стороны") ? "mergeConflict" : "";
           el.firstElementChild.append(badge);
         }
       }
       fragment.append(el);
     }
     if (!visible.length)
-      fragment.append(current.rows.length ? "Нет совпадений" : "Различий в исходниках нет");
+      fragment.append(current.rows.length ? tr("Нет совпадений") : tr("Различий в исходниках нет"));
     list.replaceChildren(fragment);
     $("mergeCollapse").onclick = () => {
       for (const group of root.children.values())
@@ -458,9 +458,9 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       ...row,
       outgoing: true,
       locked: true,
-      origin: "Проект",
-      left: { edit: "Изменён", add: "Удалён", remove: "Добавлен" }[row.kind],
-      right: row.kind === "remove" ? "Нет файла" : "Без изменений",
+      origin: tr.mark("Проект"),
+      left: { edit: tr("Изменён"), add: tr("Удалён"), remove: tr("Добавлен") }[row.kind],
+      right: row.kind === "remove" ? tr("Нет файла") : tr("Без изменений"),
     }));
     current = { ...value, rows: [...value.rows, ...outgoing] };
     const localFiles = new Set();
@@ -494,13 +494,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     $("mergeWarning").hidden = !value.database;
     $("mergeWarning").textContent = [
       ...value.alerts,
-      ...(localFiles.size ? [`Изменено только в проекте · файлов ${localFiles.size}`] : []),
-      "Загрузка остановлена. Отметьте изменения, которые хотите перенести из базы в проект. При обновлении базы остальные различия будут заменены версией проекта.",
+      ...(localFiles.size ? [tr("Изменено только в проекте · файлов {size}", { size: `${localFiles.size}` })] : []),
+      tr("Загрузка остановлена. Отметьте изменения, которые хотите перенести из базы в проект. При обновлении базы остальные различия будут заменены версией проекта."),
     ].join(" · ");
     $("mergeResume").hidden = !value.database;
     message(
       value.rows.length
-        ? "Нажмите на строку для просмотра. Шестерёнка открывает объединение модуля. Флажок включает изменение в результат."
+        ? tr("Нажмите на строку для просмотра. Шестерёнка открывает объединение модуля. Флажок включает изменение в результат.")
         : "",
     );
     paint();
@@ -515,29 +515,29 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     if (!cancel) {
       if (dirty())
         return message(
-          "Сохраните или закройте изменённые документы и правила поддержки перед объединением.",
+          tr("Сохраните или закройте изменённые документы и правила поддержки перед объединением."),
         );
       const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
       const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
       const summary =
-        "Применить изменения к проекту? Выбрано " +
-        selected.size +
-        ", файлов к удалению " +
-        deleted +
-        "." +
-        (rules ? "\nПравил поддержки к изменению · " + rules : "");
+        tr(
+          "Применить изменения к проекту? Выбрано {size}, файлов к удалению {deleted}.{value}",
+          {
+            size: (selected.size) + "", deleted: (deleted) + "", value: (rules ? tr("\nПравил поддержки к изменению · {rules}", { rules: (rules) + "" }) : "") + ""
+          }
+        );
       const review = current;
       const accepted = await ask(
         (selected.size ? summary + "\n" : "") +
           (resume
-            ? "Обновить «" + current.title + "» из проекта? " +
-              (current.other
-                ? "Конфигурация " + current.other.name + " в базе будет заменена, данные её объектов могут быть потеряны."
-                : "Неотмеченные изменения базы будут потеряны.")
-            : "База останется без изменений."),
+            ? tr("Обновить «{title}» из проекта? {value}",
+              { title: (current.title) + "", value: (current.other
+                ? tr("Конфигурация {name} в базе будет заменена, данные её объектов могут быть потеряны.", { name: (current.other.name) + "" })
+                : tr("Неотмеченные изменения базы будут потеряны.")) + "" })
+            : tr("База останется без изменений.")),
         {
-          title: resume ? "Обновление базы" : "Объединение с проектом",
-          yes: resume ? "Обновить" : "Применить",
+          title: resume ? tr("Обновление базы") : tr("Объединение с проектом"),
+          yes: resume ? tr("Обновить", {}, "update") : tr("Применить"),
           danger: resume || deleted > 0,
         },
       );
@@ -546,7 +546,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     }
     pending = true;
     dialog.inert = true;
-    message(cancel ? "" : current.fromProcess ? "Передача в очередь…" : "Проверка изменений…");
+    message(cancel ? "" : current.fromProcess ? tr("Передача в очередь…") : tr("Проверка изменений…"));
     try {
       const data = await post({
         op: cancel ? "cancelMerge" : "merge",
@@ -569,7 +569,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       list.replaceChildren();
       // Electron 会拦截页面重载，合并写入文件后也必须立即接收后续任务的状态。
       if (fromProcess) progress(data.progress || { state: "idle", message: "" }, !cancel);
-      else if (data.count) reopen("Объединено файлов · " + data.count);
+      else if (data.count) reopen(tr("Объединено файлов · {count}", { count: (data.count) + "" }));
     } catch (e) {
       if (dialog.open) message(e.message);
       else status(e.message, true);
@@ -584,10 +584,10 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     if (pending) return;
     if (selected.size || moduleDrafts.size) {
       const review = current;
-      const accepted = await ask("Закрыть сравнение? Отметки не сохранятся.", {
-        title: "Закрытие сравнения",
-        yes: "Закрыть",
-        no: "Остаться",
+      const accepted = await ask(tr("Закрыть сравнение? Отметки не сохранятся."), {
+        title: tr("Закрытие сравнения"),
+        yes: tr("Закрыть"),
+        no: tr("Остаться"),
         danger: true,
       });
       if (!accepted || current !== review) return;

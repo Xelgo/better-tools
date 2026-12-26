@@ -26,10 +26,10 @@ window.createQueryControls = (ctx) => {
     };
     return node;
   }
-  function select(list, value, title, fn) {
+  function select(list, value, title, fn, caption = item => item) {
     const node = el("select");
     node.setAttribute("aria-label", title);
-    for (const item of list) node.add(new Option(item, item));
+    for (const item of list) node.add(new Option(caption(item), item));
     node.value = value;
     node.onchange = () => {
       fn(node.value);
@@ -50,7 +50,7 @@ window.createQueryControls = (ctx) => {
           preview();
         },
         dir < 0 ? "arrow-up" : "arrow-down",
-        dir < 0 ? "Выше" : "Ниже",
+        dir < 0 ? tr("Выше") : tr("Ниже"),
       );
       b.disabled = !list[list.indexOf(item) + dir];
       box.append(b);
@@ -64,7 +64,7 @@ window.createQueryControls = (ctx) => {
           preview();
         },
         "x",
-        "Убрать",
+        tr("Убрать"),
       ),
     );
     return box;
@@ -121,7 +121,7 @@ window.createQueryControls = (ctx) => {
         ["›", "»", "‹", "«"][i],
         fn,
         "",
-        ["Добавить", "Добавить все", "Убрать", "Убрать все"][i],
+        [tr("Добавить"), tr("Добавить все"), tr("Убрать"), tr("Убрать все")][i],
       );
       b.disabled = !fn;
       host.append(b);
@@ -196,7 +196,7 @@ window.createQueryControls = (ctx) => {
       col.append(bar(el("b", "", name)), body);
       return col;
     };
-    box.append(column("Доступные поля", left), arrows, column(caption, right));
+    box.append(column(tr("Доступные поля"), left), arrows, column(caption, right));
     host.append(box);
   }
   function edit(title, values, apply, fields = [], scope = {}) {
@@ -204,24 +204,24 @@ window.createQueryControls = (ctx) => {
     d.replaceChildren(bar(el("strong", "", title)));
     const controls = Object.entries(values).map(([label, value]) => {
       const n = el("textarea");
-      n.rows = ["Псевдоним", "Источник", "Таблица"].includes(label) ? 1 : 5;
+      n.rows = [tr.mark("Псевдоним"), tr.mark("Источник"), tr.mark("Таблица")].includes(label) ? 1 : 5;
       n.value = value;
-      n.setAttribute("aria-label", label);
-      if (label === "Выражение" || label === "Параметры" || label === "Текст запроса") {
+      n.setAttribute("aria-label", tr(label));
+      if (label === tr.mark("Выражение") || label === tr.mark("Параметры") || label === tr.mark("Текст запроса")) {
         ui.hints.bind(n, label === "Текст запроса" ? "text" : "field", scope);
         d.firstChild.append(el("div", "fill"), ui.hints.trigger(n));
       }
-      d.append(el("b", "", label), n);
+      d.append(el("b", "", tr(label)), n);
       return n;
     });
     if (fields.length) {
       const picker = select(
-        ["Вставить поле", ...fields],
-        "Вставить поле",
-        "Поле выражения",
+        [tr("Вставить поле"), ...fields],
+        tr("Вставить поле"),
+        tr("Поле выражения"),
         (v) => {
           const area =
-            controls.find((n) => n.getAttribute("aria-label") === "Параметры") || controls[0];
+            controls[Object.keys(values).indexOf("Параметры")] || controls[0];
           area.setRangeText(v, area.selectionStart, area.selectionEnd, "end");
           area.focus();
           picker.selectedIndex = 0;
@@ -244,8 +244,8 @@ window.createQueryControls = (ctx) => {
       bar(
         warning,
         el("div", "fill"),
-        button("ОК", ok),
-        button("Отмена", () => d.close()),
+        button(tr("ОК"), ok),
+        button(tr("Отмена"), () => d.close()),
       ),
     );
     d.onkeydown = (e) => {
@@ -275,7 +275,7 @@ window.createQueryControls = (ctx) => {
         row.append(el("small", "", String(i + 1)));
         if (i)
           row.append(
-            select(["И", "ИЛИ"], item.logic, "Связка", (v) => {
+            select(["И", "ИЛИ"], item.logic, tr("Связка"), (v) => {
               item.logic = v;
               commit();
             }),
@@ -287,18 +287,18 @@ window.createQueryControls = (ctx) => {
         const toggle = check("ƒ", custom, (v) => {
           if (!v && !simple.test(item.text)) {
             toggle.firstChild.checked = true;
-            ctx.message("Для обычного условия укажите поле, оператор и значение");
+            ctx.message(tr("Для обычного условия укажите поле, оператор и значение"));
             return;
           }
           item.custom = v;
           render();
         });
-        toggle.firstChild.title = "Произвольное условие";
+        toggle.firstChild.title = tr("Произвольное условие");
         row.append(toggle);
         if (custom || !match) {
           row.append(
             ui.hints.bind(
-              input(item.text, "Условие", (v) => {
+              input(item.text, tr("Условие"), (v) => {
                 item.text = v;
                 commit();
               }),
@@ -314,16 +314,16 @@ window.createQueryControls = (ctx) => {
           const left = select(
             [...new Set([match[1], ...names])],
             match[1],
-            "Левое выражение",
+            tr("Левое выражение"),
             change,
           );
           const op = select(
             ["=", "<>", ">", "<", ">=", "<=", "В", "В ИЕРАРХИИ", "ПОДОБНО", "ССЫЛКА"],
             match[2].toUpperCase(),
-            "Сравнение",
+            tr("Сравнение"),
             change,
           );
-          const right = ui.hints.bind(input(match[3], "Правое выражение", change), "condition", {
+          const right = ui.hints.bind(input(match[3], tr("Правое выражение"), change), "condition", {
             ...scope,
             operator: op,
           });
@@ -338,7 +338,7 @@ window.createQueryControls = (ctx) => {
               render();
             },
             "copy",
-            "Копировать условие",
+            tr("Копировать условие"),
           ),
           button(
             "",
@@ -348,7 +348,7 @@ window.createQueryControls = (ctx) => {
               render();
             },
             "x",
-            "Удалить условие",
+            tr("Удалить условие"),
           ),
         );
         host.append(row);

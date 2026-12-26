@@ -136,7 +136,7 @@ window.gitTools = (() => {
     $("gitStatus").textContent = $("gitStatus").title = text;
     $("gitStatus").classList.toggle("warning", error);
     if (!snapshot) {
-      $("gitHintTitle").textContent = "Сравнение Git";
+      $("gitHintTitle").textContent = tr("Сравнение Git");
       $("gitHintText").textContent = text;
       $("gitShowChanges").hidden = $("gitShowHistory").hidden = true;
     }
@@ -190,10 +190,10 @@ window.gitTools = (() => {
     if (snapshot?.pending)
       for (const id of ["gitBranch", "gitCreate", "gitPushHead", "gitRestore"]) $(id).disabled = true;
     $("gitRefresh").disabled = writing || !project;
-    $("gitRefresh").title = disabled.has(project) ? "Подключить Git" : "Обновить состояние Git";
+    $("gitRefresh").title = disabled.has(project) ? tr("Подключить Git") : tr("Обновить состояние Git");
     $("gitRef").hidden = !["custom", "file"].includes($("gitSource").value);
     $("gitRef").placeholder =
-      $("gitSource").value === "file" ? "Другой файл проекта" : "Ссылка или хеш";
+      $("gitSource").value === "file" ? tr("Другой файл проекта") : tr("Ссылка или хеш");
   }
 
   function render() {
@@ -203,20 +203,20 @@ window.gitTools = (() => {
     if (snapshot) {
       const { summary, branches, refs, unstagedChanges, stagedChanges, commits } = snapshot;
       const changes = unstagedChanges.length || stagedChanges.length;
-      $("gitHintTitle").textContent = changes ? "Что сравнить?" : "Нет локальных изменений";
+      $("gitHintTitle").textContent = changes ? tr("Что сравнить?") : tr("Нет локальных изменений");
       $("gitHintText").textContent = changes
         ? commits.length
-          ? "Выберите файл в «Изменениях» или коммит в «Истории»."
-          : "Выберите файл в «Изменениях», чтобы увидеть его содержимое."
+          ? tr("Выберите файл в «Изменениях» или коммит в «Истории».")
+          : tr("Выберите файл в «Изменениях», чтобы увидеть его содержимое.")
         : commits.length
-          ? "Выберите коммит в «Истории», чтобы увидеть его изменения."
-          : "После первого коммита здесь можно будет посмотреть его изменения.";
+          ? tr("Выберите коммит в «Истории», чтобы увидеть его изменения.")
+          : tr("После первого коммита здесь можно будет посмотреть его изменения.");
       $("gitShowChanges").hidden = false;
       $("gitShowHistory").hidden = !commits.length;
       $("gitSummary").textContent = $("gitSummary").title = summary.repoRoot;
       $("gitBranch").innerHTML = options(branches.map((b) => b.name));
       if (!branches.some((b) => b.isCurrent))
-        $("gitBranch").prepend(new Option(summary.branchName || "Вне ветки", ""));
+        $("gitBranch").prepend(new Option(summary.branchName || tr("Вне ветки"), ""));
       $("gitBranch").selectedIndex = Math.max(
         0,
         branches.findIndex((b) => b.isCurrent),
@@ -227,7 +227,7 @@ window.gitTools = (() => {
         ...snapshot.commits.map((c) => c.hash),
       ]);
       message(
-        (summary.trackingBranchName || "Без отслеживания") +
+        (summary.trackingBranchName || tr("Без отслеживания")) +
           "  ↑ " +
           summary.ahead +
           "  ↓ " +
@@ -243,11 +243,11 @@ window.gitTools = (() => {
     $("gitPaths").replaceChildren();
     $("gitPatch").textContent = "";
     render();
-    if (!project) return message("Откройте проект 1С");
-    if (!$("gitConnect").hidden) return message("Проект ещё не подключён к Git.");
+    if (!project) return message(tr("Откройте проект 1С"));
+    if (!$("gitConnect").hidden) return message(tr("Проект ещё не подключён к Git."));
     if (disabled.has(project))
-      return message("Git отключён. Нажмите «Обновить», чтобы подключить.");
-    message("Чтение репозитория…");
+      return message(tr("Git отключён. Нажмите «Обновить», чтобы подключить."));
+    message(tr("Чтение репозитория…"));
     try {
       const result = await request("status");
       if (token !== sequence) return;
@@ -263,7 +263,7 @@ window.gitTools = (() => {
     const token = ++sequence;
     panel("gitDiff");
     gitHistory.closePair();
-    $("gitPatch").textContent = "Сравнение…";
+    $("gitPatch").textContent = tr("Сравнение…");
     try {
       const untracked = snapshot.unstagedChanges.some(
         (c) => c.isUntracked && c.workspaceRelativePath === path(),
@@ -277,7 +277,7 @@ window.gitTools = (() => {
             : await request("diff", { path: path(), ref: ref() });
       if (token !== sequence) return;
       // 先统一 Windows 换行，避免着色标签将 CR 和 LF 分开而多出空行。
-      const output = result.text?.replace(/\r\n/g, "\n") || "Нет различий";
+      const output = result.text?.replace(/\r\n/g, "\n") || tr("Нет различий");
       $("gitPatch").innerHTML =
         output.length > 500000
           ? esc(output)
@@ -309,7 +309,7 @@ window.gitTools = (() => {
       // The panel was refreshed while the question was open: it may name another repository or branch.
       if (project !== asked || !snapshot || writing || snapshot.summary.repoRoot !== repoRoot ||
           snapshot.summary.branchName !== branchName)
-        return message("Состояние Git изменилось. Повторите операцию.", true);
+        return message(tr("Состояние Git изменилось. Повторите операцию."), true);
     }
     const modifiesFiles = op === "historyAction" ? ["switch", "pick", "revert"].includes(data.action) : ![
       "stage",
@@ -332,7 +332,7 @@ window.gitTools = (() => {
     writing = true;
     ++sequence;
     controls();
-    message("Выполняется операция Git…");
+    message(tr("Выполняется операция Git…"));
     let error, pending, detached;
     try {
       const result = await request(op, { ...data, confirm: true });
@@ -388,14 +388,14 @@ window.gitTools = (() => {
       const info = await request("pushInfo");
       if (project !== current || !snapshot || writing || $("wsDialog").open) return;
       return window.openGitPush(info, snapshot.summary.repoRoot, async (operation, data) => {
-        if (project !== current || !snapshot || writing) throw Error("Обновите состояние Git.");
+        if (project !== current || !snapshot || writing) throw Error(tr("Обновите состояние Git."));
         let offer;
         const error = await mutate(operation, data, null, (result) => { offer = result.offer; });
         if (error) throw Error(error);
         if (offer) return offer;
         message(operation === "remoteAdd"
-          ? "Добавлен удалённый репозиторий " + data.remote
-          : "HEAD отправлен в " + data.remote + "/" + data.branch);
+          ? tr("Добавлен удалённый репозиторий {remote}", { remote: (data.remote) + "" })
+          : tr("HEAD отправлен в {remote}/{branch}", { remote: (data.remote) + "", branch: (data.branch) + "" }));
       });
     }
     const { summary, remotes, stashes } = snapshot;
@@ -410,7 +410,7 @@ window.gitTools = (() => {
     }
     if (op === "patch") {
       const result = await request("patch");
-      if (!result.text) return message("Нет изменений отслеживаемых файлов");
+      if (!result.text) return message(tr("Нет изменений отслеживаемых файлов"));
       const link = document.createElement("a");
       link.download = "changes.patch";
       link.href = URL.createObjectURL(new Blob([result.text], { type: "text/plain" }));
@@ -419,53 +419,53 @@ window.gitTools = (() => {
       return;
     }
     if (op === "ignore")
-      return mutate(op, { path: path() }, { text: title + " «" + path() + "»?", title: "Git", yes: "Добавить" });
+      return mutate(op, { path: path() }, { text: title + " «" + path() + "»?", title: "Git", yes: tr("Добавить") });
     let fields = "";
     if (["fetch", "pull"].includes(op) && !remotes.length)
-      return message("Сначала добавьте удалённый репозиторий.", true);
+      return message(tr("Сначала добавьте удалённый репозиторий."), true);
     if (["fetch", "pull"].includes(op)) {
-      fields += selectField("gitRemote", "Удалённый репозиторий", remotes);
-      if (op !== "fetch") fields += input("gitTarget", "Удалённая ветка", summary.branchName);
+      fields += selectField("gitRemote", tr("Удалённый репозиторий"), remotes);
+      if (op !== "fetch") fields += input("gitTarget", tr("Удалённая ветка"), summary.branchName);
     } else if (op === "remoteAdd") {
       fields =
-        input("gitRemote", "Имя", "origin") + input("gitAddress", "HTTPS, SSH или локальная папка");
+        input("gitRemote", tr("Имя"), "origin") + input("gitAddress", tr("HTTPS, SSH или локальная папка"));
     } else if (op === "deleteBranch" || op === "switch") {
       const branches = snapshot.branches.filter((branch) => !branch.isCurrent).map((branch) => branch.name);
-      if (!branches.length) return message("Нет других локальных веток.");
-      fields = selectField("gitTarget", "Локальная ветка", branches);
+      if (!branches.length) return message(tr("Нет других локальных веток."));
+      fields = selectField("gitTarget", tr("Локальная ветка"), branches);
       if (op === "deleteBranch")
-        fields += "<p>Git проверит, что изменения ветки слиты. Принудительное удаление отключено.</p>";
-    } else if (op === "create") fields = input("gitTarget", "Название новой ветки");
+        fields += `<p>${esc(tr("Git проверит, что изменения ветки слиты. Принудительное удаление отключено."))}</p>`;
+    } else if (op === "create") fields = input("gitTarget", tr("Название новой ветки"));
     else if (op === "apply")
       fields = '<input id="gitUpload" required type="file" accept=".patch,.diff">';
     else if (op === "stash")
-      fields = '<label class="wsField"><span>Сообщение</span><input id="gitStashMessage"></label>';
+      fields = `<label class="wsField"><span>${esc(tr("Сообщение"))}</span><input id="gitStashMessage"></label>`;
     else if (["stashApply", "stashDrop"].includes(op)) {
-      if (!stashes.length) return message("Нет сохранённых изменений");
-      fields = selectField("gitRevision", "Сохранённые изменения", stashes);
-      if (op === "stashDrop") fields += "<p>Удалить выбранную запись? Вернуть её из списка не получится.</p>";
+      if (!stashes.length) return message(tr("Нет сохранённых изменений"));
+      fields = selectField("gitRevision", tr("Сохранённые изменения"), stashes);
+      if (op === "stashDrop") fields += `<p>${esc(tr("Удалить выбранную запись? Вернуть её из списка не получится."))}</p>`;
     } else if (["merge", "rebase", "reset"].includes(op)) {
-      fields = input("gitRevision", "Ветка, метка или коммит", "", "gitRefs");
+      fields = input("gitRevision", tr("Ветка, метка или коммит"), "", "gitRefs");
       if (op === "reset")
         fields +=
-          "<p>Ветка переместится на выбранный коммит. Индекс будет сброшен, рабочие файлы сохранятся.</p>";
+          `<p>${esc(tr("Ветка переместится на выбранный коммит. Индекс будет сброшен, рабочие файлы сохранятся."))}</p>`;
     } else {
       const [yes, danger] = {
-        mergeAbort: ["Прервать слияние", true],
-        rebaseContinue: ["Продолжить"],
-        rebaseAbort: ["Прервать перебазирование", true],
-      }[op] || ["Выполнить"];
+        mergeAbort: [tr("Прервать слияние"), true],
+        rebaseContinue: [tr("Продолжить")],
+        rebaseAbort: [tr("Прервать перебазирование"), true],
+      }[op] || [tr("Выполнить")];
       return mutate(op, {}, { text: title + " · " + summary.branchName + "?", title: "Git", yes, danger });
     }
     const asked = snapshot, id = project;
     projects.modal(
       title,
       "<p>" + esc(summary.repoRoot) + "</p>" + fields,
-      op === "stashDrop" ? "Удалить" : op === "stash" ? "Спрятать" : "Выполнить",
+      op === "stashDrop" ? tr("Удалить") : op === "stash" ? tr("Спрятать") : tr("Выполнить"),
       async () => {
         if (snapshot !== asked && (op !== "stashApply" || !snapshot || project !== id ||
             snapshot.summary.repoRoot !== summary.repoRoot || snapshot.summary.branchName !== summary.branchName))
-          throw Error("Состояние Git изменилось. Откройте окно заново.");
+          throw Error(tr("Состояние Git изменилось. Откройте окно заново."));
         const data = {
           message: $("gitStashMessage")?.value,
           stashHash: asked.stashHashes?.[$("gitRevision")?.selectedIndex],
@@ -529,7 +529,7 @@ window.gitTools = (() => {
   }
 
   function select(id, path, op, title) {
-    if (writing) return message("Дождитесь завершения операции Git.");
+    if (writing) return message(tr("Дождитесь завершения операции Git."));
     disabled.delete(id);
     requested = { id, path, op, title };
     if (!$("gitBar").hidden) void open();
@@ -548,18 +548,18 @@ window.gitTools = (() => {
 
   /** Why the command cannot run now, an empty line when it can. */
   function unavailable(id) {
-    if (!projects.nodes.length) return "Нет подключённых проектов";
+    if (!projects.nodes.length) return tr("Нет подключённых проектов");
     const outside = $("gitBar").hidden;
     if (!outside && !control(id).disabled) return "";
-    if (writing) return "Выполняется операция Git";
+    if (writing) return tr("Выполняется операция Git");
     if (outside) {
       const target = commandProject()?.project;
-      if (!target) return 'Выберите проект в перспективе "Гит"';
-      return target.gitRoot ? "" : 'Проект "' + target.label + '" не подключён к Git';
+      if (!target) return tr('Выберите проект в перспективе "Гит"');
+      return target.gitRoot ? "" : tr("Проект \"{label}\" не подключён к Git", { label: (target.label) + "" });
     }
     if (!snapshot) return $("gitStatus").textContent;
     return historyOps.unavailable(exchange[id], snapshot) ||
-      (id === "gitCommit" ? "В индексе нет изменений" : "Нет удалённого репозитория");
+      (id === "gitCommit" ? tr("В индексе нет изменений") : tr("Нет удалённого репозитория"));
   }
 
   function run(id) {
@@ -576,9 +576,9 @@ window.gitTools = (() => {
 
   function stageProject() {
     return indexPanel.stageProject({
-      text: "Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.",
-      title: "Добавление в индекс",
-      yes: "Добавить",
+      text: tr("Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git."),
+      title: tr("Добавление в индекс"),
+      yes: tr("Добавить"),
     });
   }
 
@@ -593,12 +593,12 @@ window.gitTools = (() => {
       return [label, "git-compare", () => select(p.id, null, op, label), unavailable];
     }
     const items = [
-      command("commit", "Фиксировать изменения…"),
-      command("stageProject", "Добавить проект в индекс"),
-      command("history", "Показать историю"),
+      command("commit", tr("Фиксировать изменения…")),
+      command("stageProject", tr("Добавить проект в индекс")),
+      command("history", tr("Показать историю")),
       null,
-      command("create", "Создать ветку…"),
-      command("switch", "Переключить ветку…"),
+      command("create", tr("Создать ветку…")),
+      command("switch", tr("Переключить ветку…")),
     ];
     for (const group of $("gitAction").querySelectorAll("optgroup")) {
       if (group.querySelector('[value="ignore"]')) continue;
@@ -637,10 +637,10 @@ window.gitTools = (() => {
     const branch = e.target.value;
     render();
     if (branch) void mutate("switch", { branch }, {
-      text: "Переключить репозиторий на ветку «" + branch + "»?", title: "Переключение ветки", yes: "Переключить",
+      text: tr("Переключить репозиторий на ветку «{branch}»?", { branch: (branch) + "" }), title: tr("Переключение ветки"), yes: tr("Переключить"),
     });
   };
-  $("gitCreate").onclick = () => action("create", "Создать ветку и переключиться");
+  $("gitCreate").onclick = () => action("create", tr("Создать ветку и переключиться"));
   $("gitAction").onchange = (e) => {
     const op = e.target.value,
       title = e.target.selectedOptions[0].text;
@@ -648,7 +648,7 @@ window.gitTools = (() => {
     if (op) action(op, title).catch((error) => message(error.message, true));
   };
   function showPatch(hash, parent) {
-    if (!snapshot || writing) return message("Обновите состояние Git.", true);
+    if (!snapshot || writing) return message(tr("Обновите состояние Git."), true);
     $("gitPath").value = "";
     $("gitSource").value = "custom";
     $("gitRef").value = hash;
@@ -687,26 +687,26 @@ window.gitTools = (() => {
       "restore",
       { path: path(), ref: ref() },
       {
-        text: "Заменить «" + path() + "» версией " + ref() + "? Несохранённые в Git изменения файла будут потеряны.",
-        title: "Восстановление файла",
-        yes: "Заменить",
+        text: tr("Заменить «{value}» версией {value2}? Несохранённые в Git изменения файла будут потеряны.", { value: (path()) + "", value2: (ref()) + "" }),
+        title: tr("Восстановление файла"),
+        yes: tr("Заменить"),
         danger: true,
       },
     );
   const takeSide = (op, side) => mutate(op, { path: path() }, {
-    text: "Заменить «" + path() + "» " + side + "?", title: "Разрешение конфликта", yes: "Заменить", danger: true,
+    text: tr("Заменить «{value}» {side}?", { value: (path()) + "", side: (side) + "" }), title: tr("Разрешение конфликта"), yes: tr("Заменить"), danger: true,
   });
-  $("gitOurs").onclick = () => takeSide("ours", "нашей версией (ours)");
-  $("gitTheirs").onclick = () => takeSide("theirs", "другой версией (theirs)");
+  $("gitOurs").onclick = () => takeSide("ours", tr("нашей версией (ours)"));
+  $("gitTheirs").onclick = () => takeSide("theirs", tr("другой версией (theirs)"));
   $("gitPushHead").onclick = () => action("push").catch((error) => message(error.message, true));
   $("gitCommit").onclick = () =>
     mutate(
       "commit",
       { message: $("gitMessage").value },
       {
-        text: "Зафиксировать содержимое индекса в ветке «" + snapshot.summary.branchName + "»?",
-        title: "Коммит",
-        yes: "Зафиксировать",
+        text: tr("Зафиксировать содержимое индекса в ветке «{branchName}»?", { branchName: (snapshot.summary.branchName) + "" }),
+        title: tr("Коммит"),
+        yes: tr("Зафиксировать"),
       },
     );
   return { open, select, projectsChanged, commands, showComparison, showPatch, showHistory, showCommit, run, unavailable,

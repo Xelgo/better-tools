@@ -1,18 +1,18 @@
 // Dialog drafts live here. Only the reader can create sources or register projects.
 window.createProjectAssistant = ({ state, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, details }) => {
   const templates = {
-    configuration: ["Новую конфигурацию", "Новая конфигурация", "Конфигурация"],
-    extension: ["Новое расширение конфигурации", "Новое расширение", "Расширение"],
+    configuration: [tr("Создать новую конфигурацию"), tr("Новая конфигурация"), "Конфигурация"],
+    extension: [tr("Создать новое расширение конфигурации"), tr("Новое расширение"), "Расширение"],
     processor: [
-      "Новую внешнюю обработку",
-      "Новая внешняя обработка",
+      tr("Создать новую внешнюю обработку"),
+      tr("Новая внешняя обработка"),
       "ВнешняяОбработка",
     ],
-    report: ["Новый внешний отчёт", "Новый внешний отчёт", "ВнешнийОтчет"],
+    report: [tr("Создать новый внешний отчёт"), tr("Новый внешний отчёт"), "ВнешнийОтчет"],
   };
   const actions = [
-    ["Получить из Git", "git-branch", git],
-    ["Найти в папке", "folder-search", () => scan("folder")],
+    [tr("Получить из Git"), "git-branch", git],
+    [tr("Найти в папке"), "folder-search", () => scan("folder")],
   ];
   function button(title, glyph, action) {
     const el = document.createElement("button");
@@ -24,7 +24,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   function buttons() {
     const box = document.createElement("div");
     box.className = "wsShortcuts";
-    const launch = button("Помощник проектов", "folder-plus", open);
+    const launch = button(tr("Помощник проектов"), "folder-plus", open);
     launch.id = "wsAssistant";
     box.append(launch);
     for (const args of actions) box.append(button(...args));
@@ -33,24 +33,24 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   const commands = [
     ...Object.entries(templates).map(([key, [title]]) => ({
       create: key,
-      action: ["Создать " + title.toLowerCase(), projectNode(key), () => create(key)],
+      action: [title, projectNode(key), () => create(key)],
     })),
-    { action: ["Создать проект…", "plus", open], homeOnly: true },
+    { action: [tr("Создать проект…"), "plus", open], homeOnly: true },
     null,
     {
-      action: ["Импорт конфигурации и расширений из информационной базы", "database", () => database()],
+      action: [tr("Импорт конфигурации и расширений из информационной базы"), "database", () => database()],
       id: "wsDatabaseImport",
     },
     {
-      action: ["Импорт обработок и отчётов из EPF, ERF и XML", "files", () => scan("external")],
+      action: [tr("Импорт обработок и отчётов из EPF, ERF и XML"), "files", () => scan("external")],
       id: "wsExternalImport",
     },
-    { action: ["Импорт проектов из Git", "git-branch", git] },
-    { action: ["Импорт проекта из папки…", "folder-search", () => scan("folder")] },
+    { action: [tr("Импорт проектов из Git"), "git-branch", git] },
+    { action: [tr("Импорт проекта из папки…"), "folder-search", () => scan("folder")] },
   ];
   function choices(box, home) {
     box.className = "wsChoices";
-    box.innerHTML = home ? "<p>В рабочей области ещё нет проектов.</p>" : "";
+    box.innerHTML = home ? `<p>${esc(tr("В рабочей области ещё нет проектов."))}</p>` : "";
     for (const command of commands) {
       if (!command) {
         box.append(document.createElement("hr"));
@@ -64,15 +64,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     }
   }
   function open() {
-    modal("Помощник проектов", '<div id="wsChoices"></div>', "", () => {});
+    modal(tr("Помощник проектов"), '<div id="wsChoices"></div>', "", () => {});
     choices($("wsChoices"), false);
   }
   function versions(value = state().versions[0]) {
     const items = state().versions.map((v) => [v, v]);
     return select(
-      "Платформа 1С",
+      tr("Платформа 1С"),
       "Version",
-      items.length ? items : [["", "Не установлена"]],
+      items.length ? items : [["", tr("Не установлена")]],
       value,
     );
   }
@@ -88,7 +88,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     ">" +
     esc(text) +
     "</label>";
-  const pathField = () => field("Расположение", "Path", state().workspacePath, "folder");
+  const pathField = () => field(tr("Расположение"), "Path", state().workspacePath, "folder");
   function pathPreview() {
     const path = val("Path");
     $("wsDestination").textContent =
@@ -117,28 +117,28 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const [, title, name] = templates[kind];
     const extension = kind === "extension";
     const synonym = (s) => s.replace(/([а-яёa-z])([А-ЯЁA-Z])/g, "$1 $2");
-    const type = extension ? "Пустое расширение" : "Пустая конфигурация";
+    const type = extension ? tr("Пустое расширение") : tr("Пустая конфигурация");
     modal(
       title,
       '<div class="wsWizard">' +
         (kind === "configuration" || extension ? note(type) : "") +
-        field("Имя", "Name", name) +
-        field("Синоним", "Synonym", synonym(name)) +
-        field("Комментарий", "Comment") +
-        (extension ? field("Префикс", "Prefix", "Расш1_") : "") +
+        field(tr("Имя"), "Name", name) +
+        field(tr("Синоним"), "Synonym", synonym(name)) +
+        field(tr("Комментарий"), "Comment") +
+        (extension ? field(tr("Префикс"), "Prefix", "Расш1_") : "") +
         "<hr>" +
-        field("Имя проекта", "Label", name) +
-        check("DefaultPath", "Расположение по умолчанию") +
+        field(tr("Имя проекта"), "Label", name) +
+        check("DefaultPath", tr("Расположение по умолчанию")) +
         pathField() +
         '<p id="wsDestination"></p>' +
         (kind === "configuration"
           ? ""
-          : select("Базовый проект", "Parent", [["", "Без конфигурации"], ...owners()], "")) +
+          : select(tr("Базовый проект"), "Parent", [["", tr("Без конфигурации")], ...owners()], "")) +
         versions() +
         "</div>",
-      "Готово",
+      tr("Готово"),
       () =>
-        progress("Создание…", () =>
+        progress(tr("Создание…"), () =>
           change({
             op: "newProject",
             kind,
@@ -170,19 +170,19 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   function git() {
     let mode;
     modal(
-      "Импорт проектов из Git",
-      '<div class="wsWizard"><strong>Выберите репозиторий</strong>' +
-        field("Фильтр", "Filter", "", "", "Введите текст фильтра") +
+      tr("Импорт проектов из Git"),
+      `<div class="wsWizard"><strong>${esc(tr("Выберите репозиторий"))}</strong>` +
+        field(tr("Фильтр"), "Filter", "", "", tr("Введите текст фильтра")) +
         '<div class="wsChoices" id="wsGitChoices"></div></div>',
-      "Далее",
+      tr("Далее"),
       () => scan(mode, state().workspacePath, git),
       open,
     );
     $("wsApply").disabled = true;
     const list = $("wsGitChoices");
     for (const [key, title, glyph] of [
-      ["folder", "Существующий локальный репозиторий", "folder-git-2"],
-      ["git", "Клонировать URI", "git-branch"],
+      ["folder", tr("Существующий локальный репозиторий"), "folder-git-2"],
+      ["git", tr("Клонировать URI"), "git-branch"],
     ]) {
       const el = button(title, glyph, () => {
         mode = key;
@@ -203,38 +203,38 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const clone = mode === "git",
       external = mode === "external";
     const title = clone
-      ? "Клонировать репозиторий"
+      ? tr("Клонировать репозиторий")
       : external
-        ? "Импорт внешних объектов"
-        : "Поиск проектов 1С";
+        ? tr("Импорт внешних объектов")
+        : tr("Поиск проектов 1С");
     modal(
       title,
       '<div class="wsWizard">' +
         (clone
           ? field(
-              "URI или путь",
+              tr("URI или путь"),
               "Repository",
               "",
               "folder",
-              "HTTPS, SSH или локальный репозиторий",
+              tr("HTTPS, SSH или локальный репозиторий"),
             )
           : "") +
-        field(clone ? "Куда клонировать" : "Из каталога", "Path", path, "folder") +
+        field(clone ? tr("Куда клонировать") : tr("Из каталога"), "Path", path, "folder") +
         (clone
-          ? field("Новая папка", "Folder") +
+          ? field(tr("Новая папка"), "Folder") +
             note(
-              "Используются настройки Git. Укажите адрес без пароля и токена. После отмены выбора проектов копия останется на диске.",
+              tr("Используются настройки Git. Укажите адрес без пароля и токена. После отмены выбора проектов копия останется на диске."),
             )
-          : check("Recursive", "Искать во вложенных папках") +
+          : check("Recursive", tr("Искать во вложенных папках")) +
             note(
               external
-                ? "Поддерживаются XML, EPF и ERF."
-                : "Поиск конфигураций, расширений, внешних обработок и отчётов по XML.",
+                ? tr("Поддерживаются XML, EPF и ERF.")
+                : tr("Поиск конфигураций, расширений, внешних обработок и отчётов по XML."),
             )) +
         "</div>",
-      clone ? "Клонировать" : "Далее",
+      clone ? tr("Клонировать") : tr("Далее"),
       () =>
-        progress(clone ? "Клонирование…" : "Поиск…", async () => {
+        progress(clone ? tr("Клонирование…") : tr("Поиск…"), async () => {
           const result = await post(
             {
               mode,
@@ -261,14 +261,14 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
   function toggles() {
     return (
       '<div class="wsSelectionBar"><strong id="wsCount"></strong>' +
-      '<button type="button" id="wsAll">Выбрать все</button><button type="button" id="wsNone">Снять все</button></div>'
+      `<button type="button" id="wsAll">${esc(tr("Выбрать все"))}</button><button type="button" id="wsNone">${esc(tr("Снять все"))}</button></div>`
     );
   }
   function bindToggles(list, refresh) {
     const boxes = () => [...list.querySelectorAll('input[type="checkbox"]:enabled')];
     const update = () => {
       const count = boxes().filter((b) => b.checked).length;
-      $("wsCount").textContent = "Выбрано " + count + " из " + boxes().length;
+      $("wsCount").textContent = tr("Выбрано {count} из {length}", { count: (count) + "", length: (boxes().length) + "" });
       refresh(count);
     };
     for (const id of ["wsAll", "wsNone"])
@@ -285,26 +285,26 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const selected = () => rows.filter((r) => r.box.checked);
     const path = (p) => (p.relative === "." ? root : p.relative);
     const skippedNote = skipped.length
-      ? note("Пропущено " + skipped.length + " · " + skipped.slice(0, 3).join(", "))
+      ? note(tr("Пропущено {length} · {value}", { length: (skipped.length) + "", value: (skipped.slice(0, 3).join(", ")) + "" }))
       : "";
     modal(
-      "Выберите проекты",
+      tr("Выберите проекты"),
       '<div class="wsWizard">' +
         note(root) +
         skippedNote +
         (projects.length
           ? toggles()
-          : note("Подходящих проектов не найдено. Проверьте папку и формат выгрузки.")) +
+          : note(tr("Подходящих проектов не найдено. Проверьте папку и формат выгрузки."))) +
         (projects.length
-          ? '<div class="wsColumns"><span>Исходники</span><span>Имя проекта</span><span>Базовый проект</span></div>'
+          ? `<div class="wsColumns"><span>${esc(tr("Исходники"))}</span><span>${esc(tr("Имя проекта"))}</span><span>${esc(tr("Базовый проект"))}</span></div>`
           : "") +
         '<div id="wsCandidates"></div>' +
         (external ? versions() : "") +
-        note("Базовый проект можно выбрать позже. Привязки сохраняются в этой рабочей области.") +
+        note(tr("Базовый проект можно выбрать позже. Привязки сохраняются в этой рабочей области.")) +
         "</div>",
-      "Готово",
+      tr("Готово"),
       () =>
-        progress("Подключение…", () =>
+        progress(tr("Подключение…"), () =>
           change({
             op: "import",
             root,
@@ -327,12 +327,12 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       row.className = "wsCandidate";
       const type =
         item.kind === "configuration"
-          ? "Конфигурация"
+          ? tr("Конфигурация")
           : item.kind === "extension"
-            ? "Расширение"
+            ? tr("Расширение")
             : item.type === "ExternalReport"
-              ? "Внешний отчёт"
-              : "Внешняя обработка";
+              ? tr("Внешний отчёт")
+              : tr("Внешняя обработка");
       row.innerHTML =
         '<label><input type="checkbox" ' +
         (item.registered ? "disabled" : "checked") +
@@ -340,16 +340,16 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         "<span><strong>" +
         esc(item.name) +
         "</strong> · " +
-        type +
+        esc(type) +
         "<small>" +
         esc(path(item)) +
         "</small></span></label>" +
         (item.registered
-          ? "<small>Уже подключён</small>"
-          : '<input aria-label="Имя проекта" title="Имя проекта" value="' +
+          ? `<small>${esc(tr("Уже подключён"))}</small>`
+          : `<input aria-label="${esc(tr("Имя проекта"))}" title="${esc(tr("Имя проекта"))}" value="` +
             esc(item.name) +
             '">' +
-            (item.kind !== "configuration" ? '<select aria-label="Базовый проект"></select>' : ""));
+            (item.kind !== "configuration" ? `<select aria-label="${esc(tr("Базовый проект"))}"></select>` : ""));
       row.title = item.uuid ? "UUID " + item.uuid : path(item);
       rows.push({
         item,
@@ -371,7 +371,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         if (label) label.disabled = !box.checked;
         if (!parent) continue;
         const before = parent.value;
-        parent.replaceChildren(new Option("Без конфигурации", ""));
+        parent.replaceChildren(new Option(tr("Без конфигурации"), ""));
         for (const [id, text] of configs) parent.add(new Option(text, id, false, id === before));
         parent.disabled = !box.checked || !configs.length;
       }
@@ -383,7 +383,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     dialog.id = "wsOwnerDialog";
     dialog.setAttribute("aria-labelledby", "wsOwnerTitle");
     dialog.innerHTML =
-      '<div class="wsBar"><strong id="wsOwnerTitle">Выберите основную конфигурацию</strong></div>' +
+      `<div class="wsBar"><strong id="wsOwnerTitle">${esc(tr("Выберите основную конфигурацию"))}</strong></div>` +
       '<div class="wsOwnerList">' +
       configs.map((p, i) =>
         '<label><input type="radio" name="wsOwner" aria-label="' + esc(p.label) +
@@ -391,8 +391,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         '<span><strong>' + esc(p.label) + '</strong><small id="wsOwnerPath' + i + '">' +
         esc(p.path) + '</small></span></label>',
       ).join("") +
-      '</div><div class="wsFoot"><button type="button" disabled>Импорт</button>' +
-      '<button type="button">Отмена</button></div>';
+      `</div><div class="wsFoot"><button type="button" disabled>${esc(tr("Импорт"))}</button>` +
+      `<button type="button">${esc(tr("Отмена"))}</button></div>`;
     const [apply, cancel] = dialog.querySelectorAll("button");
     dialog.onchange = () => { apply.disabled = false; };
     apply.onclick = () => dialog.close(dialog.querySelector("input:checked").value);
@@ -416,44 +416,43 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       if (!bases.some((b) => same(b, base))) bases.push(base);
     let entry = app?.base, loading = null, rows = [], choose;
     const base = () => {
-      if (!entry) throw Error("Выберите информационную базу из списка");
+      if (!entry) throw Error(tr("Выберите информационную базу из списка"));
       return { ...entry, version: val("Version"), useStandalone: engine() === "ibcmd", ...login.values() };
     };
     const engine = () => $("wsEngine")?.value;
-    const engines = [["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер (ibcmd)"]];
+    const engines = [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")]];
     const connection = app
-      ? '<div class="wsField"><span>Информационная база</span><div class="wsExportBase"><strong>' +
+      ? `<div class="wsField"><span>${esc(tr("Информационная база"))}</span><div class="wsExportBase"><strong>` +
         esc(app.base.name) + '</strong><small>' + esc(details(app.base)) + '</small></div></div>' +
-        (app.base.kind === "file" ? select("Выполнить через", "Engine", engines,
+        (app.base.kind === "file" ? select(tr("Выполнить через"), "Engine", engines,
           app.base.useStandalone ? "ibcmd" : "designer") : "") +
-        note("Для каждого объекта выберите новую или пустую папку. Проекты в рабочую область не добавятся.")
-      : '<div class="wsField"><label for="wsBase">Информационная база</label><div class="wsInput wsBasePicker">' +
-        '<input id="wsBase" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="wsBaseOptions" autocomplete="off" placeholder="Название или адрес базы">' +
-        '<button id="wsShowBases" type="button" aria-label="Показать список баз">' + icon("chevron-down") + '</button>' +
-        '<div id="wsBaseOptions" role="listbox" aria-label="Информационные базы" hidden></div></div></div>' +
-        (bases.length ? "" : note("Добавьте базу в список запуска 1С и обновите рабочую область.")) +
-        field("Папка для проектов", "Path", state().workspacePath, "folder") +
-        select("Забрать из базы через", "Engine", engines) +
-        '<p id="wsEngineHint" role="status" hidden>Для серверной базы доступен только Конфигуратор: ' +
-        '1С не разрешает ibcmd, пока база работает под кластером.</p>' +
-        '<details id="wsConnection"><summary>Параметры подключения <span id="wsConnectionInfo"></span></summary>' +
+        note(tr("Для каждого объекта выберите новую или пустую папку. Проекты в рабочую область не добавятся."))
+      : `<div class="wsField"><label for="wsBase">${esc(tr("Информационная база"))}</label><div class="wsInput wsBasePicker">` +
+        `<input id="wsBase" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="wsBaseOptions" autocomplete="off" placeholder="${esc(tr("Название или адрес базы"))}">` +
+        `<button id="wsShowBases" type="button" aria-label="${esc(tr("Показать список баз"))}">` + icon("chevron-down") + '</button>' +
+        `<div id="wsBaseOptions" role="listbox" aria-label="${esc(tr("Информационные базы"))}" hidden></div></div></div>` +
+        (bases.length ? "" : note(tr("Добавьте базу в список запуска 1С и обновите рабочую область."))) +
+        field(tr("Папка для проектов"), "Path", state().workspacePath, "folder") +
+        select(tr("Забрать из базы через"), "Engine", engines) +
+        `<p id="wsEngineHint" role="status" hidden>${esc(tr("Для серверной базы доступен только Конфигуратор: 1С не разрешает ibcmd, пока база работает под кластером."))}</p>` +
+        `<details id="wsConnection"><summary>${esc(tr("Параметры подключения"))} <span id="wsConnectionInfo"></span></summary>` +
         versions() + loginFields() + '</details>';
     modal(
-      app ? "Выгрузка конфигурации и расширений в XML" : "Импорт конфигурации и расширений",
+      app ? tr("Выгрузка конфигурации и расширений в XML") : tr("Импорт конфигурации и расширений"),
       '<div class="wsWizard wsDatabase' + (app ? ' wsExport' : '') + '">' + connection + '<hr>' +
-        check("ImportConfiguration", app ? "Выгрузить основную конфигурацию" : "Импортировать основную конфигурацию", true) +
-        (app ? field("Папка XML", "Target", "", "folder") : field("Имя проекта", "Label")) +
+        check("ImportConfiguration", app ? tr("Выгрузить основную конфигурацию") : tr("Импортировать основную конфигурацию"), true) +
+        (app ? field(tr("Папка XML"), "Target", "", "folder") : field(tr("Имя проекта"), "Label")) +
         '<div id="wsLabelError" class="warning" role="alert"></div>' +
-        (app ? "" : check("Bind", "Начать разработку на этой информационной базе", !importApp?.base.listedId) +
+        (app ? "" : check("Bind", tr("Начать разработку на этой информационной базе"), !importApp?.base.listedId) +
           '<div id="wsWork">' +
-          select("Работать с базой через", "WorkEngine", [["designer", "Конфигуратор"], ["ibcmd", "Автономный сервер"]]) +
-          check("KeepConnection", "Держать соединение с базой", false) +
+          select(tr("Работать с базой через"), "WorkEngine", [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер")]]) +
+          check("KeepConnection", tr("Держать соединение с базой"), false) +
           '</div><p id="wsWorkHint" role="status"></p>') + '<hr>' +
-        '<div class="wsSelectionBar"><strong>Расширения базы</strong><span id="wsCount"></span>' +
-        '<button id="wsReadExtensions" type="button">Обновить список</button></div>' +
+        `<div class="wsSelectionBar"><strong>${esc(tr("Расширения базы"))}</strong><span id="wsCount"></span>` +
+        `<button id="wsReadExtensions" type="button">${esc(tr("Обновить список"))}</button></div>` +
         '<div id="wsExtensions"></div>' +
         '<p id="wsImportCount" aria-live="polite"></p></div>',
-      app ? "Выгрузить" : "Импорт",
+      app ? tr("Выгрузить") : tr("Импорт"),
       async () => {
         if (!validate()) return false;
         if (app) {
@@ -505,8 +504,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     configuration.input.setAttribute("aria-describedby", "wsLabelError");
     const work = $("wsWorkEngine");
     const modes = {
-      designer: ["Конфигуратор, запускается для каждой операции.", "Агент Конфигуратора, соединение остаётся открытым."],
-      ibcmd: ["ibcmd, запускается для каждой операции.", "Автономный сервер ibsrv, соединение остаётся открытым."],
+      designer: [tr("Конфигуратор, запускается для каждой операции."), tr("Агент Конфигуратора, соединение остаётся открытым.")],
+      ibcmd: [tr("ibcmd, запускается для каждой операции."), tr("Автономный сервер ibsrv, соединение остаётся открытым.")],
     };
     let workChosen = false, readByWindows;
     const binds = () => main.checked && $("wsBind").checked;
@@ -514,16 +513,16 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       $("wsBind").closest("label").hidden = $("wsWorkHint").hidden = !main.checked;
       $("wsWork").hidden = !binds();
       work.closest("label").hidden = entry?.kind === "server";
-      let hint = "Проект появится без приложения. Базу можно привязать позже.";
+      let hint = tr("Проект появится без приложения. Базу можно привязать позже.");
       if (binds()) {
         hint = modes[work.value][Number($("wsKeepConnection").checked)];
         if (work.value === "ibcmd" && $("wsWindowsAuth").checked)
-          hint += " Вход Windows с ним не работает: укажите пользователя 1С в параметрах подключения.";
+          hint += tr(" Вход Windows с ним не работает: укажите пользователя 1С в параметрах подключения.");
       }
       $("wsWorkHint").textContent = hint;
       login.show();
       $("wsLoginHint").textContent = binds()
-        ? "Пароль будет зашифрован для текущего пользователя." : "Пароль нужен только для импорта и не сохранится.";
+        ? tr("Пароль будет зашифрован для текущего пользователя.") : tr("Пароль нужен только для импорта и не сохранится.");
       $("wsConnectionInfo").textContent = [
         val("Version"), login.values().windowsAuth ? "Windows" : val("User"),
       ].filter(Boolean).join(" · ");
@@ -553,29 +552,29 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         let message = "";
         if (pick.checked && entry) {
           if (app) {
-            if (title && names.get(id) > 1) message = "Выберите отдельную папку для каждого объекта.";
+            if (title && names.get(id) > 1) message = tr("Выберите отдельную папку для каждого объекта.");
             if (!title) valid = false;
-          } else if (!title) message = "Укажите имя проекта.";
+          } else if (!title) message = tr("Укажите имя проекта.");
           else if (taken.has(id))
-            message = "Невозможно создать новый проект «" + title + "». Проект с таким именем уже есть в рабочей области.";
-          else if (names.get(id) > 1) message = "Это имя указано для нескольких проектов.";
+            message = tr("Невозможно создать новый проект «{title}». Проект с таким именем уже есть в рабочей области.", { title: (title) + "" });
+          else if (names.get(id) > 1) message = tr("Это имя указано для нескольких проектов.");
         }
         if (message) valid = false;
         error.textContent = message;
         input.setAttribute("aria-invalid", String(!!message));
       }
       const count = chosen.length - Number(main.checked);
-      $("wsCount").textContent = rows.length ? "Выбрано " + count + " из " + rows.length : "";
+      $("wsCount").textContent = rows.length ? tr("Выбрано {count} из {length}", { count: (count) + "", length: (rows.length) + "" }) : "";
       if (rows.length) {
         $("wsAllExtensions").checked = count === rows.length;
         $("wsAllExtensions").indeterminate = count > 0 && count < rows.length;
       }
       if (!app) showWork();
-      $("wsImportCount").textContent = !entry ? "Выберите информационную базу из списка."
-        : !app && !val("Path") ? "Укажите папку для проектов."
-        : !chosen.length ? "Выберите основную конфигурацию или хотя бы одно расширение."
-        : app && chosen.some((r) => !r.input.value.trim()) ? "Укажите папку XML для каждого выбранного объекта."
-        : valid ? (app ? "Объектов для выгрузки: " : "Новых проектов: ") + chosen.length : "";
+      $("wsImportCount").textContent = !entry ? tr("Выберите информационную базу из списка.")
+        : !app && !val("Path") ? tr("Укажите папку для проектов.")
+        : !chosen.length ? tr("Выберите основную конфигурацию или хотя бы одно расширение.")
+        : app && chosen.some((r) => !r.input.value.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
+        : valid ? app ? tr("Объектов для выгрузки: {count}", { count: chosen.length }) : tr("Новых проектов: {count}", { count: chosen.length }) : "";
       read.disabled = !entry;
       $("wsApply").disabled = !valid;
       return valid;
@@ -583,7 +582,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     function resetReading() {
       clearInterval(loading.timer);
       loading = null;
-      read.textContent = "Обновить список";
+      read.textContent = tr("Обновить список");
     }
     function stopReading() {
       if (!loading) return;
@@ -660,25 +659,25 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       const current = () => box.isConnected && $("wsDialog").open && loading?.requestId === requestId;
       const started = Date.now();
       const progress = () => {
-        box.textContent = "Получение списка расширений… " + Math.floor((Date.now() - started) / 1000) + " с";
+        box.textContent = tr("Получение списка расширений… {value} с", { value: (Math.floor((Date.now() - started) / 1000)) + "" });
       };
       if (!app) readByWindows = login.values().windowsAuth;
       loading = { requestId, timer: setInterval(progress, 1000) };
       try {
-        read.textContent = "Остановить";
+        read.textContent = tr("Остановить");
         validate();
         progress();
         const source = app ? { id: app.id, engine: engine() } : { base: base() };
         const result = await post({ op: "listExtensions", requestId, ...source });
         if (!current()) return;
         if (!result.extensions.length) {
-          box.textContent = "Расширений нет";
+          box.textContent = tr("Расширений нет");
           return;
         }
         box.innerHTML =
           '<table><thead><tr><th scope="col"><label><input type="checkbox" id="wsAllExtensions" ' +
-          'aria-label="Выбрать все расширения">Имя расширения</label></th>' +
-          '<th scope="col">' + (app ? "Папка XML" : "Имя проекта") + '</th></tr></thead><tbody></tbody></table>';
+          `aria-label="${esc(tr("Выбрать все расширения"))}">${esc(tr("Имя расширения"))}</label></th>` +
+          '<th scope="col">' + (app ? tr("Папка XML") : tr("Имя проекта")) + '</th></tr></thead><tbody></tbody></table>';
         $("wsAllExtensions").oninput = (e) => {
           for (const row of rows) row.box.checked = e.target.checked;
         };
@@ -686,9 +685,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         rows = result.extensions.map((name, i) => {
           const row = table.insertRow();
           row.innerHTML = '<td><label><input type="checkbox">' + esc(name) + '</label></td>' +
-            '<td>' + (app ? '<span class="wsInput"><input aria-label="Папка XML · ' + esc(name) +
-              '" autocomplete="off"><button type="button" data-browse="folder" title="Обзор…">' +
-              icon("folder-open") + '</button></span>' : '<input aria-label="Имя проекта расширения">') +
+            '<td>' + (app ? `<span class="wsInput"><input aria-label="${esc(tr("Папка XML ·"))} ` + esc(name) +
+              `" autocomplete="off"><button type="button" data-browse="folder" title="${esc(tr("Обзор…"))}">` +
+              icon("folder-open") + '</button></span>' : `<input aria-label="${esc(tr("Имя проекта расширения"))}">`) +
             '<div class="warning" role="alert" id="wsExtError' + i + '"></div></td>';
           const [pick, input] = row.querySelectorAll("input");
           pick.value = name;
@@ -715,7 +714,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         if (loading) await stopReading();
         if (requested && box.isConnected && $("wsDialog").open && !loading) read.onclick();
       };
-      read.textContent = "Получить список";
+      read.textContent = tr("Получить список");
       validate();
       configuration.input.focus();
     }
@@ -725,41 +724,41 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const linked = state().projects.filter((p) => p.owner === id);
     const revision = state().revision;
     modal(
-      "Удалить проект «" + n.label + "»?",
+      tr("Удалить проект «{label}»?", { label: (n.label) + "" }),
       '<div class="wsRemoval">' +
         note(n.project.path) +
         note(
-          "Проект и его привязки будут удалены из рабочей области. Информационные базы сохранятся.",
+          tr("Проект и его привязки будут удалены из рабочей области. Информационные базы сохранятся."),
         ) +
         (linked.length
-          ? note("Останутся без базовой конфигурации — " + linked.map((p) => p.label).join(", "))
+          ? note(tr("Останутся без базовой конфигурации — {value}", { value: (linked.map((p) => p.label).join(", ")) + "" }))
           : "") +
-        (tabs.some((t) => t.n.workspaceId === id) ? note("Вкладки проекта будут закрыты.") : "") +
-        '<label class="wsCheck"><input id="wsDeleteSources" type="checkbox" role="switch">Удалить исходники с диска навсегда</label>' +
-        '<p id="wsSourceHint" aria-live="polite">Файлы останутся на месте.</p></div>',
-      "Удалить из рабочей области",
+        (tabs.some((t) => t.n.workspaceId === id) ? note(tr("Вкладки проекта будут закрыты.")) : "") +
+        `<label class="wsCheck"><input id="wsDeleteSources" type="checkbox" role="switch">${esc(tr("Удалить исходники с диска навсегда"))}</label>` +
+        `<p id="wsSourceHint" aria-live="polite">${esc(tr("Файлы останутся на месте."))}</p></div>`,
+      tr("Удалить из рабочей области"),
       async () => {
         if (tabs.some((t) => t.n.workspaceId === id && (t.dirty || t.saving || t.loading)))
-          throw Error("Сначала сохраните изменения или закройте документы проекта.");
+          throw Error(tr("Сначала сохраните изменения или закройте документы проекта."));
         const deleteSources = $("wsDeleteSources").checked;
         const failure = await change({ op: "detach", id, revision, deleteSources });
         if (failure) {
-          status("Удаление исходников не завершено", true);
-          modal("Удаление исходников не завершено", note(failure), "Закрыть", () => {});
+          status(tr("Удаление исходников не завершено"), true);
+          modal(tr("Удаление исходников не завершено"), note(failure), tr("Закрыть"), () => {});
           return;
         }
         status(
-          deleteSources ? "Проект и исходники удалены безвозвратно" : "Проект удалён из рабочей области",
+          deleteSources ? tr("Проект и исходники удалены безвозвратно") : tr("Проект удалён из рабочей области"),
         );
       },
     );
     const toggle = $("wsDeleteSources");
     toggle.onchange = () => {
       $("wsError").textContent = "";
-      $("wsApply").textContent = toggle.checked ? "Удалить навсегда" : "Удалить из рабочей области";
+      $("wsApply").textContent = toggle.checked ? tr("Удалить навсегда") : tr("Удалить из рабочей области");
       $("wsSourceHint").textContent = toggle.checked
-        ? "Исходники будут удалены безвозвратно. Отменить это действие нельзя."
-        : "Файлы останутся на месте.";
+        ? tr("Исходники будут удалены безвозвратно. Отменить это действие нельзя.")
+        : tr("Файлы останутся на месте.");
     };
     $("wsCancel").focus();
   }
