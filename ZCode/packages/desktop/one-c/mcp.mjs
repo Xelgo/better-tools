@@ -10,6 +10,7 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
+import { registerAttributeRename } from "./mcpAttributeRename.mjs";
 import {
   borrowMetadata,
   changedProject,
@@ -503,6 +504,7 @@ tool(
   changedProject,
 );
 registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
+registerAttributeRename(tool, { fqn, page, changedProject });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
   "read_dcs",
