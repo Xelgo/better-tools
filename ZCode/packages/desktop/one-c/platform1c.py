@@ -799,9 +799,9 @@ class Platform:
         result["process"] = activity.finish(result["state"])
         self.drain_builds(result)
 
-    def enqueue_build(self, source, base, **options):
+    def enqueue_build(self, source, base, *, report, **options):
         with self.guard:
-            self.pending[source] = base, options
+            self.pending[source] = base, options, report
             if not self.busy():
                 self.update_ticket = None
                 self.chain_id = uuid4().hex
@@ -812,6 +812,7 @@ class Platform:
                 except RuntimeError as exc:
                     self.pending.pop(source)
                     self.progress = dict(state="error", build=True, message="Не удалось запустить сборку · " + str(exc))
+                    report("error", self.progress["message"])
                     self._event("error", self.progress["message"])
             return self.progress
 
@@ -855,13 +856,15 @@ class Platform:
                     self._finish(summary)
                     return
                 source = next(iter(self.pending))
-                base, options = self.pending.pop(source)
+                base, options, report = self.pending.pop(source)
                 name = base["name"] if base else source.stem
                 title = f"{name} · Сборка {source.name}"
+                report("running", title)
                 activity = self._activity(name, 1, process, build=True, **published)
                 activity.step("Сборка " + source.name, "1cv8 DESIGNER /LoadExternalDataProcessorOrReportFromFiles")
             try:
-                output = activity.control.run(self.build_external, source, base, activity.returned, **options)
+                output = activity.control.run(self.build_external, source, base, activity.returned,
+                                              on_publish=lambda path: report("done", "Сборка завершена", path), **options)
                 process = activity.finish("done")
                 if output:
                     self._event("info", "Сборка завершена · " + source.name)
@@ -869,14 +872,17 @@ class Platform:
             except reader_processes.OperationStopped:
                 process = activity.finish("cancelled")
                 results[source] = self._cancelled(activity)
+                with self.guard:
+                    report("cancelled", results[source]["message"])
             except (ValueError, OSError, ET.ParseError, RuntimeError) as exc:
                 process = activity.finish("error")
                 self._event("error", "Ошибка сборки · " + source.name, str(exc))
                 with self.guard:
                     if source not in self.pending:
                         results[source] = dict(state="error", message=f"{title} · {exc}")
+                        report("error", results[source]["message"])
 
-    def build_external(self, source, base, on_return=None, *, root=None, version="", bound=False):
+    def build_external(self, source, base, on_return=None, *, root=None, version="", bound=False, on_publish=None):
         from metadata import EXTERNAL_FORMATS, external_object
         from sources import external_folder, external_member, external_tree
 
@@ -939,6 +945,8 @@ class Platform:
                 else:
                     checked(target).mkdir(parents=True, exist_ok=True)
                     replace_file(output, checked(destination))
+                if on_publish:
+                    on_publish(destination)
                 return destination
 
     @staticmethod
