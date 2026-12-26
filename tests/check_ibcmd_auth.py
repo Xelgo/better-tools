@@ -31,6 +31,8 @@ def prompts():
         (1, "Password: Password: ", "utf8", os.urandom(8).hex().encode()),
     ):
         data = prompt.encode(codec)
+        if codec == "cp866" and os.name == "nt" and data.decode("oem", "replace") != prompt:
+            data = prompt.encode("utf8")
         code = (f"import os,time; os.write({fd},{data[:3]!r}); time.sleep(.05); "
                 f"os.write({fd},{data[3:]!r}); time.sleep(15)")
 
@@ -275,6 +277,6 @@ if __name__ == "__main__":
     prompts()
     if os.name == "nt":
         with tempfile.TemporaryDirectory() as tmp:
-            credentials(Path(tmp))
+            credentials(Path(tmp).resolve())
     print("ibcmd and 1C client authentication OK")
 

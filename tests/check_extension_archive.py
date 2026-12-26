@@ -98,5 +98,5 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         for common in (True, False):
             for standalone in (True, False):
-                check(Path(directory), common, standalone)
+                check(Path(directory).resolve(), common, standalone)
     print("Borrowed form ZIP checks passed")

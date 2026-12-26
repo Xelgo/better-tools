@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from check_metadata_scenarios import expect, reader, sync_playwright, xml
+from clean_dump import launch
 from designer_xml import namespaces
 
 
@@ -148,7 +149,7 @@ def exercise(page, url, folder):
     page.click("#metadataDone")
     expect(page.locator("#metadataDialog")).to_be_hidden()
     assert target.read_bytes() == before
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     item = xml(target)[0].find("ChildObjects/Attribute")
     assert item.findtext("Properties/Comment") == "Маркер"
@@ -166,7 +167,7 @@ def exercise(page, url, folder):
     mode("boolean").select_option("Check")
     page.click("#metadataDone")
     expect(page.locator("#metadataDialog")).to_be_hidden()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     item = xml(target)[0].find("ChildObjects/Attribute")
     assert item.find("InternalInfo/PropertyState") is None
@@ -182,7 +183,7 @@ if __name__ == "__main__":
             fixture(base / label, True, ids)
         original = (base / "Основа/Catalogs/Задания.xml").read_bytes()
         with reader(base / "Основа") as url:
-            browser = playwright.chromium.launch(channel="msedge")
+            browser = launch(playwright)
             exercise(browser.new_page(viewport={"width": 1500, "height": 930}), url, base)
             browser.close()
         assert (base / "Основа/Catalogs/Задания.xml").read_bytes() == original

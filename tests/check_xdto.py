@@ -3,9 +3,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import subprocess
+from shutil import which
 from xml.etree import ElementTree as ET
 
 from check_forms import descriptor, write, reader, sync_playwright, expect
+from clean_dump import launch
 from app import Dump, save, Conflict, commit
 from xdto import Package
 from xdto_schema import schema, validate
@@ -24,7 +26,7 @@ def fixture(root):
 
 
 def compile_schema(*paths):
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+    subprocess.run([which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                     "$ErrorActionPreference='Stop'; $s=New-Object System.Xml.Schema.XmlSchemaSet;"
                     "$s.XmlResolver=$null; foreach ($file in $env:TEST_SCHEMA.Split('|')) {"
                     "$null=$s.Add([System.Xml.Schema.XmlSchema]::Read("
@@ -62,7 +64,7 @@ def exercise(root):
     file = root / REL
     before = file.read_bytes()
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         p = browser.new_page(viewport={"width": 1360, "height": 870})
         errors = []
         p.on("pageerror", lambda e: errors.append(str(e)))

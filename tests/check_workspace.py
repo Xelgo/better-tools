@@ -5,12 +5,13 @@ import json, os, subprocess, sys, tempfile
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
+from clean_dump import launch
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    base = Path(tmp)
+    base = Path(tmp).resolve()
     profile = base / "profile"
     appdata = base / "appdata"
-    ini = appdata / "1C/1CEStart/ibases.v8i"
+    ini = appdata / ("1C/1CEStart" if os.name == "nt" else ".1C/1cestart") / "ibases.v8i"
     ini.parent.mkdir(parents=True)
     ini.write_text(
         '[Локальная]\nConnect=File="'
@@ -30,8 +31,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             f"<MetaDataObject><Catalog><Properties><Name>ОбщееИмя</Name><Comment>{n}</Comment></Properties><ChildObjects/></Catalog></MetaDataObject>",
             encoding="utf8",
         )
-    env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), APPDATA=str(appdata), ONEC_NO_LSP="1")
-    browser = pw.chromium.launch(channel="msedge")
+    env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), APPDATA=str(appdata), HOME=str(appdata), ONEC_NO_LSP="1")
+    browser = launch(pw)
 
     def start(folder="cf", empty=False):
         proc = subprocess.Popen(
@@ -351,27 +352,34 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.fill("#wsPassword", "discard")
         page.fill("#wsServer", "test2.invalid:1541")
         expect(page.locator("#wsPassword")).to_have_value("")
-        page.check("#wsWindowsAuth")
-        expect(page.locator("#wsPassword")).to_be_hidden()
-        page.uncheck("#wsWindowsAuth")
-        secret = os.urandom(16).hex()
-        page.fill("#wsPassword", secret)
+        if os.name == "nt":
+            page.check("#wsWindowsAuth")
+            expect(page.locator("#wsPassword")).to_be_hidden()
+            page.uncheck("#wsWindowsAuth")
+            secret = os.urandom(16).hex()
+            page.fill("#wsPassword", secret)
+        else:
+            expect(page.locator("#wsWindowsAuth")).to_be_hidden()
         page.click("#wsApply")
         expect(page.locator(".projectRow").last).to_contain_text("Вторая база")
         saved = page.request.get(url + "/api/workspace").text()
-        assert secret not in saved and "protectedPassword" not in saved and "hasPassword" in saved
+        assert "protectedPassword" not in saved
+        if os.name == "nt":
+            assert secret not in saved and "hasPassword" in saved
 
         def properties():
             page.locator("#wsApps button").filter(has_text="Вторая база").click(button="right")
             page.get_by_role("menuitem", name="Открыть свойства…").click()
+            expect(page.locator("#wsPassword")).to_have_value("")
+            if os.name == "nt":
+                expect(page.locator("#wsKeepPassword")).to_be_checked()
+            else:
+                expect(page.locator("#wsKeepPassword")).to_be_hidden()
 
         properties()
-        expect(page.locator("#wsPassword")).to_have_value("")
-        expect(page.locator("#wsKeepPassword")).to_be_checked()
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
         properties()
-        expect(page.locator("#wsKeepPassword")).to_be_checked()
         page.fill("#wsRef", "other")
         expect(page.locator("#wsKeepPassword")).to_be_hidden()
         expect(page.locator("#wsPassword")).to_be_enabled()
@@ -382,6 +390,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator("#wsApps button")).to_have_count(0)
         page.locator(".projectRow").first.click()
         page.locator("#wsBases button").filter(has_text="Локальная").dblclick()
+        if not any(v == "8.3" or v.startswith("8.3.") for v in versions):
+            expect(page.locator("#wsBaseName")).to_have_value("Локальная")
+            page.click("#wsApply")
         expect(page.locator("#wsApps")).to_contain_text("Локальная")
         local = page.locator("#wsApps button").filter(has_text="Локальная")
         local.click(button="right")

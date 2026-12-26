@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 from check_metadata_scenarios import expect, object_path, reader, sync_playwright, xml
+from clean_dump import launch
 
 
 def exercise(root, page):
@@ -87,7 +88,7 @@ def exercise(root, page):
         expect(page.locator("#objectPage .criterionChoice")).to_contain_text("0")
         page.click("#redoDraft")
         assert file.read_bytes() == original
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         page.wait_for_function("!active.dirty && !active.saving")
         saved = file.read_bytes()
         def match(**entry):
@@ -133,7 +134,7 @@ def exercise(root, page):
         expect(boxes).to_have_count(2)
         expect(tree.locator("input:checked")).to_have_count(2)
         page.click("#criterionCancel")
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         page.wait_for_function("!active.dirty && !active.saving")
         assert len(xml(file)[0].findall("Properties/Content/Item")) == 2
         page.click("#palette .criterionChoice")
@@ -141,7 +142,7 @@ def exercise(root, page):
         page.click("#criterionClear")
         page.click("#criterionDone")
         expect(page.locator("#palette .criterionChoice")).to_contain_text("0")
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         page.wait_for_function("!active.dirty && !active.saving")
         assert not xml(file)[0].findall("Properties/Content/Item")
         page.fill("#filter", "")
@@ -168,6 +169,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         root = Path(tmp) / "src"
         root.mkdir()
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         exercise(root, browser.new_page(viewport={"width": 1450, "height": 910}))
         browser.close()

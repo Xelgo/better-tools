@@ -9,8 +9,9 @@ import time
 
 sys.path.insert(0, '.tools')
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import dump, launch
+from check_forms import descriptor, write
 
-source = Path(sys.argv[1] if len(sys.argv) > 1 else r'E:\ForZCode\cf')
 reader = Path('ZCode/packages/desktop/one-c/app.py')
 broken = 'Процедура Тест()\n   А = ;\nКонецПроцедуры\n'
 clean = '// Исправлено\n'
@@ -73,7 +74,7 @@ def check(browser, root, disabled, block_script=False):
         assert (error['startLineNumber'], error['startColumn']) == (2, 8), error
         assert any(m['severity'] == 4 for m in report)
         page.wait_for_selector('#editor .squiggly-error')
-        page.keyboard.press('Control+Shift+m')
+        page.keyboard.press('ControlOrMeta+Shift+m')
         expect(page.locator('#problemList')).to_contain_text('ParseError')
         expect(page.locator('#problemList')).to_contain_text('Критические')
         expect(page.locator('#problemList')).to_contain_text('Документ.СчетНаОплатуПокупателю')
@@ -150,7 +151,7 @@ def check(browser, root, disabled, block_script=False):
         page.wait_for_function(markers + '.some(m=>m.code==="ParseError")')
         page.evaluate('s=>editor.setValue(s)', clean)
         expect(page.locator('#problemList')).not_to_contain_text('ParseError')
-        page.keyboard.press('Control+w')
+        page.keyboard.press('ControlOrMeta+w')
         page.click('dialog.question .yes')
         expect(page.locator('#problemList')).to_contain_text('ParseError', timeout=15000)
         assert page.evaluate('tabs.every(t=>!t.path.includes("Валюты"))')
@@ -166,7 +167,16 @@ def check(browser, root, disabled, block_script=False):
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    root = Path(tmp)
+    root = Path(tmp) / "src"
+    if len(sys.argv) > 1:
+        source = Path(sys.argv[1])
+    else:
+        source = dump(Path(tmp) / "example")
+        config = source / "Configuration.xml"
+        write(source, config.name, config.read_text("utf-8-sig").replace(
+            "</ChildObjects>", "<Document>СписаниеНДС</Document></ChildObjects>"))
+        write(source, "Documents/СписаниеНДС.xml", descriptor("Document", "СписаниеНДС"))
+        write(source, manager, "// Модуль менеджера")
     for rel in ['Configuration.xml', 'Catalogs/Валюты.xml', 'Catalogs/Валюты',
                 'Documents/СчетНаОплатуПокупателю.xml', 'Documents/СчетНаОплатуПокупателю']:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -177,7 +187,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     for file in root.rglob('*.bsl'):
         file.write_text(broken if file == root / initial else '\n' + broken if file == root / closed else clean,
                         encoding='utf-8-sig', newline='\n')
-    browser = pw.chromium.launch(channel='msedge', headless=True)
+    browser = launch(pw, headless=True)
     check(browser, root, False)
     check(browser, root, True)
     (root / manager).parent.mkdir(parents=True, exist_ok=True)

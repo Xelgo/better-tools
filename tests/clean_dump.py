@@ -62,7 +62,8 @@ def dump(root):
     Объект.Дата = ОбщегоНазначения.ТекущаяДатаПользователя();
 КонецПроцедуры
 """)
-    add("Catalog", "Catalogs", CATALOG, field("ЗагружаетсяИзИнтернета") + field("НаименованиеПолное"),
+    add("Catalog", "Catalogs", CATALOG, field("ЗагружаетсяИзИнтернета", properties="<Format/><EditFormat/>")
+        + field("НаименованиеПолное"),
         "<CodeLength>3</CodeLength><DescriptionLength>10</DescriptionLength><CodeType>String</CodeType>"
         + standard("Description", "Code", "DeletionMark"))
     write(root, f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl", """Функция КодыВалют() Экспорт

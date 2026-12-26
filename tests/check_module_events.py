@@ -2,10 +2,10 @@
 from pathlib import Path
 import os
 import subprocess
-import shutil
 import tempfile
 import time
 from check_metadata_scenarios import APP, MCP, reader
+from check_forms import descriptor, write
 from bsl_service import LanguageServer
 from metadata import Dump
 from module_slots import filter_diagnostics
@@ -46,9 +46,9 @@ def check(root,client):
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="bt-ls-events-") as tmp:
         root=Path(tmp)/"src"
-        for file in ("Configuration.xml","Documents/АвансовыйОтчет.xml","Documents/АвансовыйОтчет/Ext/ObjectModule.bsl"):
-            (root/file).parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(Path("E:/ForZCode/cf")/file,root/file)
+        write(root, "Configuration.xml", descriptor("Configuration", "Пример", "<Document>АвансовыйОтчет</Document>"))
+        write(root, "Documents/АвансовыйОтчет.xml", descriptor("Document", "АвансовыйОтчет"))
+        write(root, "Documents/АвансовыйОтчет/Ext/ObjectModule.bsl", "// Пример")
         (root/"bsl-analyzer.toml").write_text(
             "[diagnostics.parameters.UnusedLocalMethod]\ncheckObjectModule = true\n",encoding="utf8")
         with reader(root) as url,subprocess.Popen(["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,

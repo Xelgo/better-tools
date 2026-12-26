@@ -7,6 +7,7 @@ import tempfile
 
 sys.path.insert(0, '.tools')
 from playwright.sync_api import sync_playwright, expect
+from clean_dump import dump, launch
 
 
 def exercise(page, url, root):
@@ -21,7 +22,7 @@ def exercise(page, url, root):
     page.wait_for_selector('#editor .view-line')
     page.evaluate('()=>{editor.focus();editor.setPosition({lineNumber:1,column:1})}')
     before = page.evaluate('editor.getValue()')
-    page.keyboard.press('Control+Alt+f')
+    page.keyboard.press('ControlOrMeta+Alt+f')
     dialog = page.locator('#formatDialog')
     text = dialog.locator('#formatText')
     result = dialog.locator('#formatResult')
@@ -72,7 +73,7 @@ def exercise(page, url, root):
     assert page.evaluate('editor.getValue()') == before
 
     page.evaluate("editor.focus()")
-    page.keyboard.press('Control+Alt+f')
+    page.keyboard.press('ControlOrMeta+Alt+f')
     text.fill("ЧДЦ=2; ЧН=ноль")
     page.fill('#formatNumber', '0,004')
     expect(result).to_have_text('0,00')
@@ -103,7 +104,7 @@ def exercise(page, url, root):
     page.set_viewport_size({'width': 1550, 'height': 970})
     page.emulate_media(color_scheme='dark')
     page.evaluate("editor.focus()")
-    page.keyboard.press('Control+Alt+f')
+    page.keyboard.press('ControlOrMeta+Alt+f')
     text.fill("NFD=2; NG=0; NF='N руб.'; BF='a; b''c'; BT=\"Да\"; X=1")
     expect(field('ЧДЦ')).to_have_value('2')
     expect(result).to_have_text('-987654,32 руб.')
@@ -113,7 +114,7 @@ def exercise(page, url, root):
     draft = text.input_value()
     assert 'BF=Нет' in draft and 'X=1' in draft
     dialog.screenshot(path='.tools/format-dark.png')
-    page.keyboard.press('Control+Enter')
+    page.keyboard.press('ControlOrMeta+Enter')
     after = page.evaluate('editor.getValue()')
     assert after == '"' + draft.replace('"', '""') + '"' + before
     page.evaluate("()=>{editor.setPosition({lineNumber:1,column:6});editor.getAction('one-c.format').run()}")
@@ -126,12 +127,12 @@ def exercise(page, url, root):
     expect(result).to_have_text('20 августа 2002 г. 15:33:09')
     page.click('#formatApply')
     assert page.evaluate('editor.getValue()') == '"' + text.input_value() + '"' + before
-    page.keyboard.press('Control+z')
+    page.keyboard.press('ControlOrMeta+z')
     assert page.evaluate('editor.getValue()') == after
-    page.keyboard.press('Control+z')
+    page.keyboard.press('ControlOrMeta+z')
     assert page.evaluate('editor.getValue()') == before
     page.evaluate("editor.focus()")
-    page.keyboard.press('Control+Alt+f')
+    page.keyboard.press('ControlOrMeta+Alt+f')
     text.fill('ЧГ=0')
     page.evaluate("editor.executeEdits('external',[{range:new monaco.Range(1,1,1,1),text:'//'}])")
     page.click('#formatApply')
@@ -167,9 +168,10 @@ def exercise(page, url, root):
 
 
 if __name__ == '__main__':
-    source = Path(sys.argv[1] if len(sys.argv) > 1 else r'E:\ForZCode\cf')
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+        root = Path(temp) / "src"
+        root.mkdir()
+        source = Path(sys.argv[1]) if len(sys.argv) > 1 else dump(Path(temp) / "example")
         (root/'Catalogs').mkdir()
         for rel in ['Configuration.xml', 'Catalogs/Валюты.xml']:
             shutil.copyfile(source/rel, root/rel)
@@ -178,7 +180,7 @@ if __name__ == '__main__':
                                  str(root), '--port', '0'], stdout=subprocess.PIPE, text=True)
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(channel="msedge", headless=True)
+                browser = launch(pw, headless=True)
                 exercise(browser.new_page(viewport={'width': 1550, 'height': 970}),
                          proc.stdout.readline().strip(), root)
                 browser.close()

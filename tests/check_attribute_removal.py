@@ -1,10 +1,10 @@
 """Removal review through an isolated reader, MCP and the real editor. No database or 1C."""
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from check_metadata_scenarios import reader, MCP, APP, sync_playwright, expect
+from clean_dump import dump, launch
 
 os.environ['ONEC_NO_LSP']='1'
 obj='Catalog.ММ_ПроверкаУдаления'
@@ -55,11 +55,11 @@ def check(c,root,page,url):
     expect(page.locator("#attributeReview")).not_to_be_visible()
     expect(item).to_have_count(0)
     assert page.evaluate("active.dirty")
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(item).to_be_visible()
-    page.keyboard.press("Control+y")
+    page.keyboard.press("ControlOrMeta+y")
     expect(item).to_have_count(0)
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(item).to_be_visible()
     page.locator("#tree .label").filter(has_text="ТестовоеПоле").first.click(button="right")
     page.click("#context [data-command='treeDelete']")
@@ -75,7 +75,7 @@ def check(c,root,page,url):
         doc["children"]=page.request.get(base+"children",params={"path":body["path"]}).json()
         route.fulfill(json=doc)
     page.route("**/api/save",submit)
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     page.unroute("**/api/save",submit)
     c.call("get_metadata_details",True,objectFqns=[attr])
@@ -97,23 +97,19 @@ def check(c,root,page,url):
     page.click("#removeAttribute")
     page.click("#attributeConfirm")
     expect(draft).to_have_count(0)
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(draft).to_be_visible()
     print("Zero uses still prompts, unsaved attribute removal and undo OK",flush=True)
 
 if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix="bt-delete-") as tmp:
-        root=Path(tmp)/"source"
-        root.mkdir()
-        shutil.copyfile("E:/ForZCode/cf/Configuration.xml",root/"Configuration.xml")
-        (root/"Documents").mkdir()
-        shutil.copyfile("E:/ForZCode/cf/Documents/СчетНаОплатуПокупателю.xml",root/"Documents/СчетНаОплатуПокупателю.xml")
+        root = dump(Path(tmp) / "src")
         with reader(root) as url,sync_playwright() as pw,subprocess.Popen(
             ["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8"
         ) as proc:
             try:
                 client=MCP(proc)
-                browser=pw.chromium.launch(channel="msedge")
+                browser=launch(pw)
                 page=browser.new_page(viewport={"width":1590,"height":950})
                 errors=[]
                 page.on("pageerror",lambda e: errors.append(str(e)))

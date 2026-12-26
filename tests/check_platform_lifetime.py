@@ -55,7 +55,7 @@ def check(normal, crash):
         win.CloseHandle(handle)
 
     def start(engine):
-        root = stack.enter_context(tempfile.TemporaryDirectory())
+        root = str(Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve())
         proc = stack.enter_context(
             subprocess.Popen(
                 [sys.executable, "-I", __file__, "--reader", root, engine],
@@ -103,14 +103,14 @@ def check_hard_stop():
     from platform1c import Platform
 
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
         (root / "1Cv8.1CD").touch()
         (root / "ibcmd.exe").touch()
         source = root / "backup.dt"
         source.touch()
         platform = Platform()
         platform.versions = {"1.0": root}
-        app = {"id": "test", "base": {"kind": "file", "folder": tmp, "name": "Test"}}
+        app = {"id": "test", "base": {"kind": "file", "folder": str(root), "name": "Test"}}
         popen = subprocess.Popen
         started = threading.Event()
         children = []
