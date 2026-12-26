@@ -313,6 +313,19 @@ window.sheetEditor = (() => {
     }
     return rect;
   }
+  // Include edited spare cells on the other axis, even before the first save.
+  function extent(t) {
+    const widths=new Map(Object.entries(t.sheet.grids).map(([k,g])=>[k,Math.max(1,g.size)]));
+    let height=t.sheet.height;
+    if (t.band) for (const [id,v] of Object.entries(t.changes)) {
+      const m=/^(?:(row|col|merge):)?(\d+)(?::(\d+))?$/.exec(id);
+      if (!m) continue;
+      const gid=row(t,m[2]).grid;
+      if (m[1]!=="col") height=Math.max(height,+m[2]+(v.h||0)+1);
+      if (m[3]) widths.set(gid,Math.max(widths.get(gid),+m[3]+(v.w||0)+1));
+    }
+    return {height,widths};
+  }
   function checkSelection(t,a) {
     if (a.r<0 || a.c<0) return true;
     for (let y=a.r;y<=a.end;y++) {
@@ -358,7 +371,7 @@ window.sheetEditor = (() => {
     grid.querySelector('[data-cell="'+id+'"]')?.classList.add("picked");
     grid.querySelector('[data-row="'+r+'"]')?.classList.add("sel");
     if (t.end || t.band) {
-      const a=selection(t);
+      const a=selection(t), used=extent(t);
       if (t.band) {
         const {axis,start,end}=t.band;
         for (const el of grid.querySelectorAll("[data-"+axis+"]"))
@@ -366,8 +379,8 @@ window.sheetEditor = (() => {
       }
       for (const el of grid.querySelectorAll(".mxCell")) {
         const [y,x]=el.dataset.cell.split(":").map(Number);
-        if ((a.r<0 ? y<t.sheet.height && row(t,y).grid===a.grid : a.r<=y && y<=a.end) &&
-            (a.c<0 ? x<Math.max(1,columns(t,y).size) : a.c<=x && x<=a.right)) el.classList.add("inRange");
+        if ((a.r<0 ? y<used.height && row(t,y).grid===a.grid : a.r<=y && y<=a.end) &&
+            (a.c<0 ? x<used.widths.get(row(t,y).grid) : a.c<=x && x<=a.right)) el.classList.add("inRange");
       }
     }
     $("position").textContent=address(r,c)+" · "+t.sheet.viewHeight+" стр.";
@@ -545,11 +558,11 @@ window.sheetEditor = (() => {
   function applyBorders(t,side) {
     const a=selection(t), updates={}, kind=side==="none"?"none":$("sheetLine").value;
     if (!checkSelection(t,a)) return;
-    const rows=[];
-    for (let r=Math.max(0,a.r);r<=(a.r<0?t.sheet.height-1:a.end);r++)
+    const rows=[], used=extent(t);
+    for (let r=Math.max(0,a.r);r<=(a.r<0?used.height-1:a.end);r++)
       if (a.r>=0 || row(t,r).grid===a.grid) rows.push(r);
     for (const r of rows) {
-      const left=Math.max(0,a.c), right=a.c<0?Math.max(0,columns(t,r).size-1):a.right;
+      const left=Math.max(0,a.c), right=a.c<0?used.widths.get(row(t,r).grid)-1:a.right;
       for (let c=left;c<=right;c++) {
         const id=key(r,c), m=t.geometry.covered.get(id) || t.geometry.merged.get(id);
         if (m && (m.r<rows[0] || m.r+m.h>rows.at(-1) || m.c<left || m.c+m.w>right))

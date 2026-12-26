@@ -23,6 +23,24 @@ SHEET = """<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet" xmlns:xsi="htt
 
 
 class SheetXML(unittest.TestCase):
+    def test_designer_layout(self):
+        source = SHEET.replace(b"\n ", b"\r\n\t").replace(b"\n</document>", b"\r\n</document>")
+        area = dict(name="Итог", r=4, end=4, c=-1, right=-1, grid="")
+        raw = patch(source, {"area:new1": area, "4:0": dict(borders={"leftBorder": "thick"})})
+        self.assertIn(b'\r\n\t<line width="3" gap="false">\r\n\t\t<v8ui:style', raw)
+        self.assertIn(b'\r\n\t<format>\r\n\t\t<leftBorder>2</leftBorder>\r\n\t</format>', raw)
+        self.assertIn(b'<row>\r\n\t\t\t<c>\r\n\t\t\t\t<c>\r\n\t\t\t\t\t<f>2</f>', raw)
+        self.assertIn(b'<namedItem xsi:type="NamedItemCells">\r\n\t\t<name>', raw)
+        index = project(raw)["areas"][0]["index"]
+        self.assertEqual(patch(raw, {f"area:{index}": dict(remove=True)}),
+                         patch(source, {"4:0": dict(borders={"leftBorder": "thick"})}))
+
+    def test_repeated_rows_do_not_share_an_edit(self):
+        repeated = SHEET.replace(b"<index>0</index>", b"<index>0</index><indexTo>1</indexTo>")
+        self.assertFalse(project(repeated)["writable"])
+        with self.assertRaises(ValueError):
+            patch(repeated, {"0:0": dict(borders={"leftBorder": "thin"})})
+
     def test_prefixed_document_is_read_only(self):
         raw = SHEET.replace(b'<document ', b'<s:document xmlns:s="http://v8.1c.ru/8.2/data/spreadsheet" ')
         raw = raw.replace(b'</document>', b'</s:document>')
@@ -181,6 +199,23 @@ class SheetCommands(Browser):
             page.click("#redoDraft")
             save(page)
             self.assertEqual([a["name"] for a in project((self.root / PATH).read_bytes())["areas"]], ["Блок", "Суммы"])
+
+    def test_headers_include_new_content_but_not_unused_cells(self):
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="5:6"')
+            page.fill("#sheetValue", "За краем")
+            page.press("#sheetValue", "Enter")
+            select(page, 'row="5"')
+            borders(page, "bottom", "medium")
+            select(page, 'col="6"')
+            borders(page, "right", "dotted")
+            save(page)
+            data = project((self.root / PATH).read_bytes())
+            self.assertEqual((data["height"], data["grids"][""]["size"]), (6, 7))
+            cell = data["rows"][5]["cells"][6]
+            self.assertEqual(cell["value"], "За краем")
+            self.assertEqual(set(data["formats"][cell["f"]]), {"rightBorder", "bottomBorder"})
 
     def test_locked_sheet(self):
         support(self.root, TEMPLATE + ".xml", 0)

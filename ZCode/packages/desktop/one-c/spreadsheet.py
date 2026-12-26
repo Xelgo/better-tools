@@ -104,7 +104,9 @@ def project(raw):
     extra_cols=min(SPARE,(remaining-extra_rows*default_width)//view_height)
     for g in grids.values():
         g['viewSize']=min(MAX_COLUMNS,max(1,g['size'])+extra_cols)
-    writable=bool(re.search(rb'<document[\s>]',raw[:4096])) and all(rec['grid'] in grids for rec in rows.values())
+    # 一条记录可能表示连续多行。未拆分前改写它会影响选区以外的行。
+    writable=(bool(re.search(rb'<document[\s>]',raw[:4096])) and root.find('rowsItem/indexTo') is None
+              and all(rec['grid'] in grids for rec in rows.values()))
     return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
                 lineKinds=LINES,otherNames=other_names,
                 height=height,viewHeight=view_height,merges=merges,areas=areas,drawings=len(root.findall('drawing')))
@@ -160,6 +162,20 @@ def verify_text(v):
 
 def format_key(node):
     return tuple(node.attributes.items()), tuple(el.toxml() for el in children(node))
+
+
+def indent_record(node, depth=1):
+    """Designer indents element-only records with tabs. Leave scalar and mixed content alone."""
+    if not children(node) or any(n.nodeType!=n.ELEMENT_NODE and
+                                 (n.nodeType!=n.TEXT_NODE or n.data.strip()) for n in node.childNodes):
+        return
+    for n in list(node.childNodes):
+        node.removeChild(n)
+        if n.nodeType==n.ELEMENT_NODE:
+            indent_record(n,depth+1)
+            node.appendChild(node.ownerDocument.createTextNode('\n'+'\t'*(depth+1)))
+            node.appendChild(n)
+    node.appendChild(node.ownerDocument.createTextNode('\n'+'\t'*depth))
 
 
 class SheetWriter:
@@ -509,6 +525,9 @@ class SheetWriter:
         out=bytearray()
         pos=0
         eol=b'\r\n' if b'\r\n' in self.raw else b'\n'
+        if eol+b'\t<' in self.raw:
+            for changed in self.changed:
+                indent_record(changed)
         pending=[]
         for el in children(self.root):
             if el not in spans:
@@ -523,6 +542,8 @@ class SheetWriter:
             pending.clear()
             if el not in self.removed:
                 out.extend(el.toxml(encoding='utf-8').replace(b'\n',eol) if el in self.changed else self.raw[start:end])
+            elif out.endswith(eol+b'\t'):
+                del out[-len(eol)-1:]
             pos=end
         if pending:
             end=spans[self.original[-1]][1]
