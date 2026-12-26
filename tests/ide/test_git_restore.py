@@ -150,7 +150,7 @@ class Restore(unittest.TestCase):
         self.drop(COMMON, "Configuration.xml", "<CommonModule>ОбщегоНазначения</CommonModule>")
         before = self.snapshot()
         plan, _ = self.plan(COMMON + ".xml")
-        self.assertEqual([file["path"] for file in plan["files"] if file["link"]], ["src/Configuration.xml"])
+        self.assertEqual([file["path"] for file in plan["files"] if "в составе" in file["label"]], ["src/Configuration.xml"])
         token = self.restore(COMMON + ".xml")
         self.assertEqual(self.names(), names)
         self.assertTrue((self.root / COMMON / "Ext/Module.bsl").is_file())

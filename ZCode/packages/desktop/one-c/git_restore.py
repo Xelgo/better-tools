@@ -199,7 +199,7 @@ def check_support(dump, writes, parent):
         closed = not all(uid and rules.mode(uid) for uid in needed)
         # A closed attribute could change its type or place together with the open object.
         if closed or rel == owner and rel != parent and any(raw and has_lock(xml(raw)[0], rules) for raw in (old, new)):
-            raise ValueError("На замке поддержки сам объект или его часть, восстановить нельзя: " + rel)
+            raise ValueError("Объект или его часть на замке поддержки, восстановить нельзя: " + rel)
 
 
 def check(workspace, project, dump, writes, parent):

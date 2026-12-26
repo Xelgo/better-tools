@@ -169,7 +169,7 @@ async function saveTabs(list) {
 
 /** A crash may leave the files of one operation half written. Whether there is a question about it. */
 async function offerUnfinished() {
-  const [row] = await projects.post({ op: "unfinishedWrites" });
+  const { writes: [row] } = await projects.post({ op: "unfinishedWrites" });
   if (!row) return false;
   const finish = async (keep) => {
     const { message } = await projects.post({ op: "finishWrite", project: row.project, token: row.token, keep });

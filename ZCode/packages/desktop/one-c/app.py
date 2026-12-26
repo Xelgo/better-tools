@@ -906,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
                         payload[address] = stamp if self.path == '/api/metadata-stamps' else dict(
                             subscriptions.execution(dump, rel), stamp=stamp)
                 elif self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
-                    payload = project_writes.unfinished(workspace)
+                    payload = dict(writes=project_writes.unfinished(workspace))
                 elif self.path == '/api/workspace' and body.get('op') == 'finishWrite':
                     payload = project_writes.finish(workspace, body)
                 elif self.path == '/api/workspace':

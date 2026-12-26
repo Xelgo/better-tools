@@ -763,7 +763,7 @@ window.projects = (() => {
     }
     progress(await api("progress"));
     await baseStatus.update();
-    await offerUnfinished();
+    void offerUnfinished().catch(alertError);
   }
   return {
     init, post,
