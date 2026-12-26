@@ -504,7 +504,7 @@ def recover(workspace, project, folder, *, preview=False, undo=False, rename=Fal
             token = uuid4().hex
             guard = publication_guard(workspace, roots, writes)
             commit(dict(reversed(writes.items())), token, title="Отмена. " + data["title"], modes=modes,
-                   guard=guard, held=True, remove=created)
+                   guard=guard, held=True, remove=created, rename=data.get("rename") is True)
         else:
             remove_empty(created)
         (folder / name).rename(folder / "reverted.json")

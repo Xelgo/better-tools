@@ -363,24 +363,15 @@ window.attributeRemoval = (() => {
     e.preventDefault();
     review(active, ref);
   });
+  function action(t, ref) {
+    if (t?.mode === "object" && t.ready && available(t.byId.get(ref)))
+      return ["Удалить реквизит…", "trash-2", () => review(t, ref), false, "Del"];
+  }
   $("outline").addEventListener("contextmenu", (e) => {
-    const t = active;
-    if (t?.mode !== "object" || !t.ready) return;
+    if ($("outline").oncontextmenu) return; // The data tree includes the action in its own menu.
     const ref = e.target.closest("[data-ref]")?.dataset.ref;
-    if (!available(t.byId.get(ref))) return;
-    e.preventDefault();
-    selectItem(t, ref);
-    const menu = $("context"),
-      item = document.createElement("button");
-    item.innerHTML = icon("trash-2") + "Удалить реквизит…";
-    item.onclick = () => {
-      menu.hidden = true;
-      review(t, ref);
-    };
-    menu.replaceChildren(item);
-    menu.hidden = false;
-    menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + "px";
-    menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + "px";
+    const item = action(active, ref);
+    if (item) projects.borrowMenu(e, null, () => selectItem(active, ref), [item]);
   });
-  return { toolbar, fromTree, available, object, formAction, visit, references: n => fromTree(n, true) };
+  return { toolbar, fromTree, available, object, action, formAction, visit, references: n => fromTree(n, true) };
 })();

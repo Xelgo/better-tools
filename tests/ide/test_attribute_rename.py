@@ -148,8 +148,10 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         self.assertFalse(any("Счет" in row["path"] for row in plan["rows"]))
         self.apply(plan)
         after = content(self.root)
-        self.assertEqual(after[template].decode("utf-8-sig").count(NEW), 9)
-        self.assertIn("Сумма(Стоимость)", after[template].decode("utf-8-sig"))
+        self.assertEqual(after[template].decode("utf-8-sig").count(NEW), 3)
+        self.assertIn("Сумма(Сумма)", after[template].decode("utf-8-sig"))
+        self.assertIn("З.Стоимость КАК Сумма ИЗ", after[template].decode("utf-8-sig"))
+        self.assertIn("<field>Сумма</field>", after[template].decode("utf-8-sig"))
         self.assertIn("З.Стоимость > &Сумма И З.Стоимость < 100", after[template].decode("utf-8-sig"))
         self.assertIn("<content>Сумма</content>", after[template].decode("utf-8-sig"))
         self.assertEqual(after[COMMON].decode("utf-8-sig").count(NEW), 3)
@@ -172,7 +174,8 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
 <TypeLink><DataPath>Items.Список.CurrentData.Сумма</DataPath></TypeLink></InputField></Table>
 <InputField name="Прочие"><DataPath>Данные.Прочие.Сумма</DataPath></InputField></ChildItems>
 <Attributes><Attribute name="Данные"><Type><Type>cfg:DocumentObject.Заказ</Type></Type></Attribute></Attributes></Form>""")
-        write(self.root, MODULE, 'З = "ВЫБРАТЬ Т.Сумма ИЗ Документ.Заказ.Строки КАК Т";')
+        write(self.root, MODULE, 'З = "ВЫБРАТЬ Т.Сумма ИЗ Документ.Заказ.Строки КАК Т";\n'
+              'З = "ВЫБРАТЬ Строки.Сумма ИЗ Документ.Заказ.Строки";')
         parent = next(n["id"] for n in inspect_xml((self.root / CARD).read_bytes())["nodes"] if n["name"] == "Строки")
         self.apply(self.preview(parent=parent))
         self.assertEqual((self.root / CARD).read_text("utf-8-sig").count("<Name>Сумма"), 2)
@@ -180,7 +183,147 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         self.apply(self.preview(old="Строки", new="Позиции"))
         self.assertEqual((self.root / CARD).read_text("utf-8-sig").count("Позиции"), 3)
         self.assertEqual((self.root / LAYOUT).read_text("utf-8-sig").count("Данные.Позиции"), 2)
-        self.assertIn("Т.Стоимость ИЗ Документ.Заказ.Позиции", (self.root / MODULE).read_text("utf-8-sig"))
+        self.assertIn("Т.Стоимость КАК Сумма ИЗ Документ.Заказ.Позиции", (self.root / MODULE).read_text("utf-8-sig"))
+        self.assertIn("Строки.Стоимость КАК Сумма ИЗ Документ.Заказ.Позиции КАК Строки", (self.root / MODULE).read_text("utf-8-sig"))
+
+    def test_lists_conditions_and_linked_fields(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
+              "<Document>Заказ</Document><Catalog>Товары</Catalog>"))
+        goods = "Catalogs/Товары.xml"
+        write(self.root, goods, descriptor("Catalog", "Товары", field("Артикул")))
+        product = field("Товар").replace("xs:string", "cfg:CatalogRef.Товары")
+        write(self.root, CARD, descriptor("Document", "Заказ", product + "<Form>Карточка</Form>"))
+        query = "ВЫБРАТЬ РАЗРЕШЕННЫЕ Т.Артикул КАК Артикул ИЗ Справочник.Товары КАК Т"
+        write(self.root, LAYOUT, f"""<Form xmlns:dcsset="settings" xmlns:xsi="instance">
+<Attributes><Attribute name="Объект"><Type><Type>cfg:DocumentObject.Заказ</Type></Type></Attribute>
+<Attribute name="Список"><Settings><ManualQuery>true</ManualQuery><QueryText>{query}</QueryText>
+<MainTable>Catalog.Товары</MainTable><ListSettings><dcsset:left>Артикул</dcsset:left></ListSettings></Settings></Attribute>
+<Attribute name="Выбор"><Settings><ManualQuery>false</ManualQuery><MainTable>Catalog.Товары</MainTable>
+<ListSettings><dcsset:left xsi:type="dcscor:Field">Артикул</dcsset:left>
+<dcsset:right xsi:type="xs:string">Артикул</dcsset:right></ListSettings></Settings></Attribute>
+</Attributes><DataPath>Список.Артикул</DataPath><DataPath>Выбор.Артикул</DataPath>
+<Table name="Строки"><DataPath>Список</DataPath></Table><Field>Items.Строки.CurrentData.Артикул</Field>
+<DataPath>Объект.Товар.Артикул</DataPath><ConditionalAppearance>
+<dcsset:left>Объект.Товар.Артикул</dcsset:left><dcsset:right>Выбор.Артикул</dcsset:right></ConditionalAppearance>
+<Unknown path='Данные.Артикул' target="TotalАртикул">Данные.TotalАртикул</Unknown>
+<Field>Объект.Нечто.Артикул</Field></Form>""")
+        write(self.root, CODE, "А = Объект.Товар.Артикул + Элементы.Список.ТекущиеДанные.Артикул;")
+        write(self.root, MODULE, "Б = ЭтотОбъект.Товар.Артикул + Параметры.Товар.Артикул;")
+        plan = self.preview(path=goods, old="Артикул", new="Марка")
+        rows = plan["rows"]
+        self.assertEqual(len([r for r in rows if r["required"]]), 6)
+        self.assertEqual(len([r for r in rows if r["locked"]]), 3)
+        possible = [r for r in rows if r.get("note") and not r["locked"]]
+        self.assertEqual(len(possible), 9, possible)
+        self.assertTrue(all(not r["checked"] and r["match"] == "Артикул" for r in possible))
+        with self.assertRaisesRegex(ValueError, "выбранные"):
+            self.apply(plan, [next(r["id"] for r in rows if r["locked"])])
+        self.apply(plan)
+        layout = (self.root / LAYOUT).read_text("utf-8-sig")
+        self.assertIn("Т.Марка КАК Артикул", layout)
+        self.assertIn("Список.Артикул", layout)
+        self.assertIn("<dcsset:left>Артикул", layout)
+        self.assertIn('xsi:type="dcscor:Field">Марка', layout)
+        self.assertIn('xsi:type="xs:string">Артикул', layout)
+        self.assertEqual(layout.count("Объект.Товар.Марка"), 2)
+        self.assertEqual(layout.count("Выбор.Марка"), 2)
+
+    def test_totals_current_row_characteristics_and_indexes(self):
+        table = "Document.Заказ.TabularSection.Строки"
+        properties = (f'<Characteristics><xr:Characteristic><xr:CharacteristicValues from="{table}">'
+                      f'<xr:ValueField>{table}.Attribute.Сумма</xr:ValueField>'
+                      '</xr:CharacteristicValues></xr:Characteristic></Characteristics>')
+        write(self.root, CARD, descriptor("Document", "Заказ", field(OLD) +
+              field("Строки", "TabularSection", field(OLD)) + "<Form>Карточка</Form>", properties))
+        write(self.root, LAYOUT, """<Form><Attributes><Attribute name="Объект"><MainAttribute>true</MainAttribute>
+<Columns><AdditionalColumns table="Объект.Строки"><Column name="Пометка"/></AdditionalColumns></Columns>
+</Attribute></Attributes><Table name="Позиции"><DataPath>Объект.Строки</DataPath>
+<FooterDataPath>Объект.Строки.TotalСумма</FooterDataPath></Table>
+<DataPath>Объект.Строки.TotalСумма</DataPath></Form>""")
+        write(self.root, CODE, "А = Элементы.Позиции.ТекущиеДанные.Сумма;")
+        indexes = OBJ + "/Ext/AdditionalIndexes.xml"
+        write(self.root, indexes, f"""<AdditionalIndexes>
+<AdditionalIndex id="1"><Table>Document.Заказ</Table><IndexedFields><Field>Сумма</Field></IndexedFields></AdditionalIndex>
+<AdditionalIndex id="2"><Table>{table}</Table><AdditionalFields><Field>Сумма</Field></AdditionalFields></AdditionalIndex>
+</AdditionalIndexes>""")
+        parent = next(n["id"] for n in inspect_xml((self.root / CARD).read_bytes())["nodes"] if n["name"] == "Строки")
+        self.apply(self.preview(parent=parent))
+        self.assertEqual((self.root / LAYOUT).read_text("utf-8-sig").count("TotalСтоимость"), 2)
+        self.assertIn("ТекущиеДанные.Стоимость", (self.root / CODE).read_text("utf-8-sig"))
+        index = (self.root / indexes).read_text("utf-8-sig")
+        self.assertIn("<IndexedFields><Field>Сумма", index)
+        self.assertIn("<AdditionalFields><Field>Стоимость", index)
+        self.apply(self.preview(old="Строки", new="Состав"))
+        self.assertIn('table="Объект.Состав"', (self.root / LAYOUT).read_text("utf-8-sig"))
+        self.assertIn('from="Document.Заказ.TabularSection.Состав"', (self.root / CARD).read_text("utf-8-sig"))
+        self.assertIn("TabularSection.Состав</Table>", (self.root / indexes).read_text("utf-8-sig"))
+        self.apply(self.preview())
+        self.assertIn("<IndexedFields><Field>Стоимость", (self.root / indexes).read_text("utf-8-sig"))
+
+    def test_query_columns_keep_their_names(self):
+        inner = QUERY.replace("ВЫБРАТЬ", "ВЫБРАТЬ РАЗРЕШЕННЫЕ")
+        text = f'''А = "ВЫБРАТЬ Вл.Сумма ИЗ ({inner}) КАК Вл";
+Б = "ВЫБРАТЬ З.Сумма ПОМЕСТИТЬ ВТ ИЗ Документ.Заказ КАК З; ВЫБРАТЬ ВТ.Сумма ИЗ ВТ КАК ВТ";
+В = "ВЫБРАТЬ Сумма ИЗ Документ.Заказ УПОРЯДОЧИТЬ ПО Сумма";
+Г = "ВЫБРАТЬ З.Сумма КАК Сумма ИЗ Документ.Заказ КАК З ИТОГИ СУММА(Сумма) ПО Сумма";
+Д = "ВЫБРАТЬ Сумма ИЗ Документ.Заказ КАК З, ВТ КАК Вл";
+Е = Выборка.Сумма;'''
+        write(self.root, MODULE, text)
+        plan = self.preview()
+        rows = [r for r in plan["rows"] if r["path"].endswith(MODULE)]
+        self.assertEqual([r["line"] for r in rows if r["checked"]], [1, 2, 3, 4])
+        self.assertEqual([r["replacement"] for r in rows if r["checked"]], [NEW + " КАК Сумма"] * 3 + [NEW])
+        self.apply(plan)
+        self.assertEqual((self.root / MODULE).read_text("utf-8-sig"), text.replace("З.Сумма", "З.Стоимость КАК Сумма", 2)
+                         .replace("ВЫБРАТЬ Сумма", "ВЫБРАТЬ Стоимость КАК Сумма", 1).replace("З.Сумма", "З.Стоимость"))
+
+    def test_dereferenced_query_field(self):
+        write(self.root, CARD, descriptor("Document", "Заказ", field(OLD) +
+              field("Основание").replace("xs:string", "cfg:DocumentRef.Заказ")))
+        write(self.root, MODULE, 'З = "ВЫБРАТЬ З.Основание.Сумма ИЗ Документ.Заказ КАК З";')
+        result = self.apply(self.preview())
+        self.assertIn("З.Основание.Стоимость КАК ОснованиеСумма", (self.root / MODULE).read_text("utf-8-sig"))
+        self.undo(result)
+        self.apply(self.preview(old="Основание", new="Источник"))
+        self.assertIn("З.Источник.Сумма КАК ОснованиеСумма", (self.root / MODULE).read_text("utf-8-sig"))
+
+    def test_virtual_tables_and_excluded_resources(self):
+        for kind in ("InformationRegister", "AccumulationRegister", "AccountingRegister", "CalculationRegister"):
+            reg = kind + "s/Цены.xml"
+            write(self.root, "Configuration.xml", descriptor("Configuration", "Пример", f"<{kind}>Цены</{kind}>"))
+            write(self.root, reg, descriptor(kind, "Цены", field("Вид", "Dimension") + field("Цена", "Resource") + field("Товар")))
+            if kind != "InformationRegister":
+                with self.assertRaisesRegex(ValueError, "виртуальных"):
+                    self.preview(path=reg, old="Цена")
+            name = rename.usages.SINGULAR[kind][0]
+            source = name + ".Цены." + ("СрезПоследних" if kind == "InformationRegister" else "Остатки")
+            write(self.root, MODULE, f'''З = "ВЫБРАТЬ Ц.Вид КАК А ИЗ {source} КАК Ц";
+З = "ВЫБРАТЬ Ц.Товар ИЗ {source}(&Дата, Вид = &Вид) КАК Ц";''')
+            self.apply(self.preview(path=reg, old="Вид", new="Раздел"))
+            self.apply(self.preview(path=reg, old="Товар"))
+            text = (self.root / MODULE).read_text("utf-8-sig")
+            self.assertIn("Ц.Раздел КАК А", text)
+            self.assertIn("Раздел = &Вид", text)
+            self.assertIn("Ц.Стоимость КАК Товар", text)
+
+    def test_busy_retry_reserved_names_and_explicit_stop(self):
+        for value in ("Истина", "ЭтотОбъект", "thisObject", "TRUE"):
+            with self.assertRaisesRegex(ValueError, "занято"):
+                self.preview(new=value)
+        with patch.object(rename.usages, "ABANDONED", -1):
+            plan = self.preview()
+        with patch.object(self.ws, "busy", return_value=True), self.assertRaisesRegex(ValueError, "Дождитесь"):
+            self.apply(plan)
+        self.undo(self.apply(plan))
+        body = dict(request(self.root, self.key), searchId="stop-test")
+
+        def stop(*args):
+            self.assertGreater(rename.progress(dict(body, stop=True))["files"], 0)
+            return []
+
+        with patch.object(rename.Search, "scan", stop), self.assertRaisesRegex(ValueError, "остановлен"):
+            rename.preview(self.ws, body)
+        self.assertFalse(rename.progress(body))
 
     def test_typed_form_members_query_aliases_and_shadows(self):
         layout = (self.root / LAYOUT).read_text("utf-8-sig").replace("Объект", "Данные")
@@ -262,7 +405,10 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         target, sibling = xml(self.root / CARD)[0].findall("ChildObjects/Attribute")
         dump.support.rules[sibling.get("uuid")] = (0, 0, None)
         before = content(self.root)
-        self.undo(self.apply(self.preview()))
+        result = self.apply(self.preview())
+        with patch.object(project_writes, "commit", wraps=project_writes.commit) as commit:
+            self.undo(result)
+        self.assertTrue(commit.call_args.kwargs["rename"])
         self.assertEqual(before, content(self.root))
         dump.support.rules[target.get("uuid")] = (0, 0, None)
         plan = self.preview()
@@ -306,6 +452,45 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
 
 
 class Interface(unittest.TestCase):
+    def test_filter_and_clear_keep_hidden_selections_under_control(self):
+        with TemporaryDirectory() as tmp, sync_playwright() as pw:
+            root = Path(tmp).resolve() / "source"
+            sources(root)
+            write(root, MODULE, (f'А = "{QUERY}";\n' * 1100) + "Б = Другой.Сумма;")
+            with reader(root) as url:
+                browser = pw.chromium.launch()
+                page = browser.new_page()
+                page.goto(url)
+                wait_for_ide(page)
+                page.evaluate("""async path => {
+                    const owner = await resolveFileNode(path);
+                    await expand(owner);
+                    locate(walkTree(owner.children, n => n.label === "Сумма"));
+                }""", CARD)
+                page.locator("#tree").focus()
+                page.keyboard.press("F2")
+                page.fill("#renameField", NEW)
+                page.click("#wsApply")
+                places = page.locator("#renamePlaces")
+                expect(places).to_contain_text("Код и запросы · 1101")
+                expect(places).to_contain_text("З.Стоимость КАК Сумма")
+                expect(page.locator("#wsFields")).to_contain_text("внешние обработки")
+                expect(places.locator("input:checked")).to_have_count(100)
+                places.get_by_role("button", name="Показать ещё").click()
+                expect(places.locator("input:checked")).to_have_count(200)
+                page.fill("#renameFilter", "другой")
+                expect(places.locator("input")).to_have_count(1)
+                page.click("#renameClear")
+                places.locator("input").check()
+                page.fill("#renameFilter", "КАК")
+                expect(places.locator("input:checked")).to_have_count(0)
+                page.click("#wsApply")
+                expect(page.locator("#wsApply")).to_have_text("Отменить переименование")
+                text = (root / MODULE).read_text("utf-8-sig")
+                self.assertEqual(text.count(NEW), 1)
+                self.assertIn("Другой.Стоимость", text)
+                browser.close()
+
     def test_card_navigator_preview_drafts_and_undo(self):
         with TemporaryDirectory() as tmp, sync_playwright() as pw:
             root = Path(tmp).resolve() / "source"
@@ -337,7 +522,7 @@ class Interface(unittest.TestCase):
                 self.assertEqual(page.locator("#wsError").inner_text(), "")
                 review = page.locator("#renamePlaces")
                 expect(review.locator("summary")).to_have_text(["Будут изменены · 5", "Код и запросы · 3", "Возможно · 1"])
-                expect(review.locator("code").first).to_have_text(OLD)
+                expect(review.locator("code").first).to_have_text(NEW)
                 expect(review).to_contain_text("параметр выбора")
                 expect(review).to_contain_text("связь по типу")
                 expect(review.locator("input:checked")).to_have_count(3)

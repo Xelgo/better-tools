@@ -1,8 +1,12 @@
 #wsDialog:has(#renamePlaces) {
   width: min(94vw, 820px);
 }
+.renameTools {
+  display: flex;
+  gap: 10px;
+}
 #renamePlaces {
-  max-height: 68vh;
+  max-height: 56vh;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -26,6 +30,7 @@
 #renamePlaces code {
   display: block;
   margin-top: 3px;
+  white-space: pre-wrap;
 }
 #renamePlaces mark {
   background: #eead413d;

@@ -842,7 +842,7 @@ class Search:
         self.asked = time.monotonic()
 
     def over(self):
-        return self.stopped.is_set() or time.monotonic() - self.asked > ABANDONED
+        return self.stopped.is_set() or (self.snapshot is None and time.monotonic() - self.asked > ABANDONED)
 
     def run(self):
         try:
@@ -915,6 +915,9 @@ class Search:
             found = self.code if rel.lower().endswith(".bsl") else self.markup
             seen, line, offset = {}, 1, 0
             for match, kind, method, note in found(rel, text, extends, dump):
+                alias = ""
+                if isinstance(kind, tuple):
+                    kind, alias = kind
                 pos = match.start()
                 line += text.count("\n", offset, pos)
                 offset = pos
@@ -941,6 +944,11 @@ class Search:
                            text="…" * (left > start) + source + "…" * (right < line_end(text, pos)))
                 if self.snapshot is not None:
                     row["offset"] = pos
+                    if alias:
+                        row["alias"] = alias
+                        tail = re.compile(r"(?:[\s|]*\.[\s|]*\w+)+").match(text, match.end())
+                        if tail:
+                            row["tail"] = tail[0]
                     row["at"] = len(("…" * (left > start) + text[left:pos].lstrip()).encode("utf-16-le")) // 2
                 if project:
                     row["project"] = project

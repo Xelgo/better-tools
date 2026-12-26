@@ -107,11 +107,13 @@
     };
     host.oncontextmenu = e => {
       const n = source(e);
+      const actions = memberClipboard.actions(n,t);
+      if (host === left) actions.push(attributeRemoval.action(t, e.target.closest("[data-ref]")?.dataset.ref));
       projects.borrowMenu(e, n, () => {
-        if (!n.ref) return;
+        if (!n?.ref) return;
         if (!memberClipboard.picked(n)) memberClipboard.pick(e,n);
         selectItem(t, n.ref);
-      }, memberClipboard.actions(n,t));
+      }, actions);
     };
     host.onclick = e => {
       const btn = e.target.closest("button");

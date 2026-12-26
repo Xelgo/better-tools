@@ -1004,6 +1004,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/rename-attribute':
                 if body.get("op") == "preview":
                     result = attribute_rename.preview(workspace, body)
+                elif body.get("op") == "progress":
+                    result = attribute_rename.progress(body)
                 else:
                     with self.server.writer:
                         result = attribute_rename.execute(workspace, body)

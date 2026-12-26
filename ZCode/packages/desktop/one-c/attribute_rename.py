@@ -7,11 +7,12 @@ from uuid import uuid4
 
 import git_restore
 import project_writes as writes
+import rename_query
 import usages
 from attribute_removal import files, stamp
 from extension_borrow import field_chain
 from metadata import validate_name, xml
-from metadata_merge import accepted
+from metadata_merge import accepted, descriptor_path
 from object_check import Check, FIELDS, GUID
 from projects import prefix
 from properties import _spans, _STANDARD_NAMES
@@ -21,8 +22,7 @@ from xml_schema import REGISTERS, SECTIONS
 STALE = "Файлы изменились. Повторите поиск перед переименованием."
 PLANS = OrderedDict()
 LOCK = Lock()
-SOURCE = re.compile(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(\w+)\s*\.\s*(\w+)(?:\s*\.\s*(\w+))?"
-                    r"(?:\s+(?:КАК|AS)\s+(\w+))?", re.I)
+SEARCHES = {}
 LINKS = {"ChoiceParameterLinks", "LinkByType", "TypeLink"}
 MEMBERS = {"Attribute": "Реквизиты Attributes", "TabularSection": "ТабличныеЧасти TabularSections",
            "Dimension": "Измерения Dimensions", "Resource": "Ресурсы Resources"}
@@ -36,7 +36,7 @@ def children(parent, table):
 
 
 class Member(usages.Member):
-    def __init__(self, dump, owner, body):
+    def __init__(self, dump, owner, body, objects):
         super().__init__(dump, owner, body)
         field = self.field
         self.new = validate_name(body["newName"])
@@ -46,6 +46,10 @@ class Member(usages.Member):
             raise ValueError(STALE)
         self.old, self.table = field.name.casefold(), field.table.casefold()
         self.kind = field.fqn.split(".")[-2]
+        if self.kind == "Resource" and owner.kind in REGISTERS - {"InformationRegister"}:
+            raise ValueError("Ресурсы этого регистра переименовать нельзя. В виртуальных таблицах у них составные имена.")
+        self.container = self.fqn.rsplit(".", 2)[0].casefold()
+        self.dump, self.objects, self.references = dump, objects, {}
         root = xml(field.raw)[0]
         chain = field_chain(root, body["ref"])
         parent = chain[0][0] if len(chain) > 1 else root
@@ -55,6 +59,7 @@ class Member(usages.Member):
         if item.findtext("Properties/ObjectBelonging") == "Adopted":
             raise ValueError("Реквизит заимствован. Измените его в основной конфигурации вместе с расширением.")
         reserved = Check.reserved(parent, field.fqn)
+        reserved.update(usages.words("ЭтотОбъект ThisObject Истина True Ложь False Неопределено Undefined Null"))
         for key in DEFAULTS.get(parent.tag, ()):
             reserved.update((key.casefold(), usages.identifier(_STANDARD_NAMES.get(key, key)).casefold()))
         if self.new.casefold() in reserved or any(
@@ -68,28 +73,39 @@ class Member(usages.Member):
         self.types = {f"{owner.kind}{suffix}.{owner.name}.{field.name}".casefold()
                       for suffix in ("TabularSection", "TabularSectionRow")} if self.kind == "TabularSection" else set()
 
-    def source(self, kind, name, table):
-        return self.owns(kind, name) and (table + "." if table else "").casefold() == self.table
+    def follow(self, source, steps):
+        """Return the table after following only single, declared reference types."""
+        for step in steps:
+            if not source:
+                return None
+            if source not in self.references:
+                self.references[source] = self.links(source)
+            source = self.references[source].get(step.casefold())
+        return source
+
+    def links(self, source):
+        if "." not in source:
+            return {}
+        kind, name, *tail = source.split(".")
+        kind = usages.KIND_BY_NAME.get(kind)
+        name = self.objects.get((kind, name))
+        if not name:
+            return {}
+        path = self.dump.path(usages.object_path(kind, name))
+        if not path.is_file():
+            return {}
+        root = xml(path)[0]
+        links = {}
+        for item in children(root, tail[-1] + "." if tail else ""):
+            key = item.findtext("Properties/Name", "").casefold()
+            if item.tag == "TabularSection":
+                links[key] = source + ".tabularsection." + key
+            elif item.tag in MEMBERS:
+                links[key] = field_type(item.find("Properties"))
+        return links
 
     def query(self, before, after):
-        """Only the column, never its alias, parameter, string or another table's column."""
-        left, right = before.rsplit(";", 1)[-1], after.split(";", 1)[0]
-        if (left.count('"') % 2 or re.search(r"(?:&|\b(?:КАК|AS)\s+)$", left, re.I)
-                or re.match(r"\s*\(", right)):
-            return None
-        if re.search(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(?:\w+\s*\.\s*)?$", left, re.I):
-            return None
-        if self.kind == "TabularSection" and (path := re.search(r"\b(\w+)\s*\.\s*(\w+)\s*\.\s*$", left)):
-            return "запрос" if self.owns(*path.groups()) else None
-        alias = re.search(r"\b(\w+)\s*\.\s*$", left)
-        statement = left + self.field.name + right
-        if not alias and re.match(r"\s*\.", right):
-            return None
-        sources = [(kind, name, table) for kind, name, table, label in SOURCE.findall(statement)
-                   if not alias or (label or table or name).casefold() == alias[1].casefold()]
-        if len(sources) != 1 or sources[0][0].casefold() not in usages.KIND_BY_NAME:
-            return usages.QUERY_FIELD
-        return "запрос" if self.source(*sources[0]) else None
+        return rename_query.classify(self, before, after)
 
     def code(self, code, rel, match, same):
         if match.group().casefold() != self.old:
@@ -102,16 +118,17 @@ class Member(usages.Member):
         names, _ = code.chain(match.start())
         if code.next(match.end()) == "(" or code.parameter(match.start()):
             return None
-        if names and names[0] in code.form_fields:
+        if names and names[0] and ".".join(names) + "." in code.form_paths:
             if code.shadowed(match.start(), names[0]):
                 return usages.MEMBER
-            return "код" if ".".join(names) + "." in code.form_paths else None
-        if self.other(rel, names):
+            return "код"
+        if (len(names) == 1 and names[0] in ("этотобъект", "thisobject")
+                and not self.owner.own(rel) and rel.endswith("/Ext/ObjectModule.bsl")):
             return None
         if names and names[0] in usages.METADATA:
             path = names[1:]
             if len(path) < 3 or not self.owns(*path[:2]):
-                return None
+                return None if len(path) == 3 and path[0] in usages.OWNER_KIND else usages.MEMBER
             if self.table:
                 if len(path) != 5 or path[3] + "." != self.table:
                     return None
@@ -121,124 +138,182 @@ class Member(usages.Member):
         if self.owner.own(rel):
             if rel.endswith("/Ext/ObjectModule.bsl"):
                 if not names and not self.table:
-                    return None if code.shadowed(match.start(), self.old) else "код"
+                    if code.shadowed(match.start(), self.old):
+                        return None
+                    return usages.MEMBER if code.shadowed(match.start(), self.new.casefold()) else "код"
                 if names in (["этотобъект"], ["thisobject"]):
                     return None if self.table else "код"
-        return usages.MEMBER if names and names[0] not in usages.FORM_PARTS else None
+        return usages.MEMBER if names else None
 
 
-def form_sources(root, member, local):
-    """The name of the main attribute and the name of a table control are both arbitrary."""
-    paths = set()
-    for attr in root.findall("Attributes/Attribute"):
-        name = attr.get("name", "").casefold()
-        types = [(t.text or "").split(":")[-1].casefold() for t in attr.findall("Type/Type")]
-        owner = member.owner
-        expected = {(owner.kind + suffix + "." + owner.name).casefold()
-                    for suffix in ("Object", "Ref", "RecordManager", "Record", "RecordSet")}
-        if (len(types) == 1 and types[0] in expected or
-                not types and local and attr.findtext("MainAttribute") == "true" or
-                attr.findtext("Settings/MainTable", "").casefold() == owner.fqn.casefold()):
-            paths.add(name + "." + member.table)
-    if local and root.find("Attributes") is None:
-        paths.update(n + "." + member.table for n in ("объект", "object", "запись", "record"))
-    if member.table:
-        for table in root.iter("Table"):
-            if table.findtext("DataPath", "").casefold() + "." in paths:
-                name = table.get("name", "").casefold()
-                paths.update(("items." + name + ".currentdata.", "элементы." + name + ".текущиеданные."))
-    return paths
-
-
-def composition(root, member):
-    """A single source and a column exported under its own name tie schema fields to that query."""
-    queries = list(root.iter("query"))
-    if len(queries) != 1:
-        return False
-    query = queries[0].text or ""
-    tables = SOURCE.findall(query)
-    if len(tables) != 1:
-        return False
-    if not member.source(*tables[0][:3]):
+def field_type(node):
+    if node is None:
         return None
-    columns = re.split(r"\b(?:ИЗ|FROM)\b", query, maxsplit=1, flags=re.I)[0]
-    column = r"(?:(?:\w+)\s*\.\s*)?" + re.escape(member.field.name)
-    return bool(re.search(r"(?:\bВЫБРАТЬ\b|\bSELECT\b|,)\s*" + column + r"\s*(?:,|$)", columns, re.I))
+    types = node.findall("Type/Type")
+    if len(types) != 1 or node.find("Type/TypeSet") is not None:
+        return None
+    value = (types[0].text or "").split(":")[-1]
+    match = re.fullmatch(r"(\w+?)(?:Object|Ref|RecordManager|Record|RecordSet)\.(\w+)", value)
+    if match and match[1] in SECTIONS | REGISTERS:
+        return ".".join(match.groups()).casefold()
+    return None
+
+
+MANUAL = "Путь списка с собственным запросом. Имя колонки сохраняется."
+SCHEMA = "Поле схемы компоновки. Имя колонки сохраняется."
+
+
+class Form:
+    def __init__(self, root, member, local):
+        self.sources, self.manual, self.paths = {}, set(), set()
+        for attr in root.findall("Attributes/Attribute"):
+            key = attr.get("name", "").casefold()
+            if attr.findtext("Settings/ManualQuery", "").lower() in ("true", "1"):
+                self.manual.add(key)
+                continue
+            source = attr.findtext("Settings/MainTable", "").casefold() or field_type(attr)
+            if not source and attr.find("Type") is None and local and attr.findtext("MainAttribute") == "true":
+                source = member.owner.fqn.casefold()
+            self.sources[key] = source
+        if local and root.find("Attributes") is None:
+            self.sources.update(dict.fromkeys(("объект", "object", "запись", "record"), member.owner.fqn.casefold()))
+        for key, source in self.sources.items():
+            if source == member.owner.fqn.casefold():
+                self.paths.add(key + "." + member.table)
+        for table in root.iter("Table"):
+            path = table.findtext("DataPath", "").casefold()
+            key = table.get("name", "").casefold()
+            if path in self.manual:
+                self.manual.update(("items." + key + ".currentdata", "элементы." + key + ".текущиеданные"))
+            if member.table and path + "." in self.paths:
+                self.paths.update(("items." + key + ".currentdata.", "элементы." + key + ".текущиеданные."))
+
+    def resolve(self, member, before, stack):
+        fields = before.rstrip(".").split(".") if before else []
+        tags = {tag for tag, _ in stack}
+        if "ListSettings" in tags:
+            key = next((name for tag, name in stack if tag == "Attribute"), "")
+            if key in self.manual:
+                return MANUAL
+            if stack[-1][0] not in ("left", "right", "field", "dataPath", "Field"):
+                return None
+            fields.insert(0, key)
+        if not fields:
+            return None
+        if fields[0] in self.manual or ".".join(fields[:3]) in self.manual:
+            return MANUAL
+        if before in self.paths or member.follow(self.sources.get(fields[0]), fields[1:]) == member.container:
+            if "ChoiceParameterLinks" in tags:
+                return "параметр выбора"
+            return "связь по типу" if tags & LINKS else "путь к данным"
+        return None
+
+
+XML = re.compile(r"<!\[CDATA\[.*?\]\]>|" + usages.TAG.pattern, re.S)
+ATTRIBUTE = re.compile(r"""([\w:.-]+)\s*=\s*(["'])(.*?)\2""", re.S)
+
+
+def values(text, pattern):
+    """Keep source offsets, including attributes and CDATA. Ignore comments and tag names."""
+    stack, start = [], 0
+    for tag in XML.finditer(text):
+        if stack:
+            for match in pattern.finditer(text, start, tag.start()):
+                yield match, stack, "", start, tag.start()
+        start = tag.end()
+        if tag[0].startswith("<![CDATA["):
+            for match in pattern.finditer(text, tag.start() + 9, start - 3):
+                yield match, stack, "CDATA", tag.start() + 9, start - 3
+        elif tag[1] and stack:
+            stack.pop()
+        elif tag[2]:
+            attrs = list(ATTRIBUTE.finditer(text, tag.start(3), tag.end(3)))
+            name = next((a[3].casefold() for a in attrs if a[1] == "name"), "")
+            stack.append((tag[2], name))
+            for attr in attrs:
+                for match in pattern.finditer(text, attr.start(3), attr.end(3)):
+                    yield match, stack, attr[1], attr.start(3), attr.end(3)
+            if tag[3].endswith("/"):
+                stack.pop()
 
 
 class Search(usages.Search):
+    def __init__(self, target, *args):
+        super().__init__(target, *args, detailed=True)
+        self.xml_pattern = re.compile(r"(?:(?<!\w)|(?<=\bTotal))" + re.escape(target.old) +
+                                      r"(?!\w)|(?<!\w)" + re.escape(target.field.uid) + r"(?!\w)", re.I)
+
     def module(self, dump, rel, text):
         code = usages.Code(text, assignments=not rel.endswith("/Ext/ObjectModule.bsl"))
-        code.form_fields = set()
+        code.form_paths = set()
         if rel.endswith("/Ext/Form/Module.bsl"):
             path = dump.path(rel.removesuffix("/Module.bsl") + ".xml")
             if path.is_file():
-                root = xml(path)
-                code.form_fields = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
-                code.form_paths = form_sources(root, self.target, self.target.owner.own(rel))
+                code.form_paths = Form(xml(path), self.target, self.target.owner.own(rel)).paths
         return code
 
     def markup(self, rel, text, extends, dump):
         member = self.target
-        local = member.owner.own(rel)
-        declaration = dump is self.dumps[0][0] and rel == member.rel
-        form = rel.endswith("/Ext/Form.xml")
+        if not self.xml_pattern.search(text):
+            return
+        form = Form(xml(text.encode()), member, member.owner.own(rel)) if rel.endswith("/Ext/Form.xml") else None
         schema = rel.endswith("/Ext/Template.xml") and "DataCompositionSchema" in text
-        paths = form_sources(xml(text.encode()), member, local) if form else set()
-        dcs = schema and composition(xml(text.encode()), member)
-        for match, stack in usages.places(text, self.pattern.finditer(text)):
+        indexes = rel.endswith("/Ext/AdditionalIndexes.xml")
+        for match, stack, attr, start, end in values(text, self.xml_pattern):
             if not stack:
                 continue
             tag = stack[-1][0]
-            if match.group().casefold() != member.old:
+            if match[0].casefold() != member.old:
                 if tag == "ExtendedConfigurationObject" and dump is not self.dumps[0][0]:
                     label = next(label for d, label, _ in self.dumps if d is dump)
                     raise ValueError(f"{label} · {rel}. Поле заимствовано. Согласуйте изменение в расширении.")
                 continue
-            tags = {t for t, _ in stack}
-            start, end = match.span()
-            if declaration and start == member.declaration:
+            if dump is self.dumps[0][0] and rel == member.rel and match.start() == member.declaration:
                 yield match, "имя", "", ""
                 continue
-            left = text[text.rfind(">", 0, start) + 1:start]
-            right = text[end:text.find("<", end)]
-            before = left.strip().casefold()
-            if tag in usages.QUERIES:
-                cdata = text.rfind("<![CDATA[", 0, start)
-                if cdata > text.rfind("]]>", 0, start):
-                    left, right = text[cdata + 9:start], text[end:text.find("]]>", end)]
-                else:
+            left, right = text[start:match.start()], text[match.end():end]
+            if tag in usages.QUERIES and attr in ("", "CDATA") and not left.casefold().endswith("total"):
+                if attr != "CDATA":
                     left, right = unescape(left), unescape(right)
-                if not usages.commented(left.split("\n")[-1]):
-                    kind = member.query(left, right)
-                    if kind:
-                        yield match, kind, "", ""
+                kind = member.query(left, right)
+                if kind:
+                    yield match, kind, "", ""
                 continue
-            if "<" in left:
-                # The generated types carry the name of a tabular section in an XML attribute.
-                if tag == "GeneratedType" and before.split('"')[-1] + member.old in member.types:
-                    yield match, "тип табличной части", "", ""
-                continue
-            if tag in usages.TEXTS + ("Title", "title"):
-                continue
-            if schema and tag.lower().endswith("expression"):
-                # In Сумма(Сумма) the first word names the function and the second one a field.
-                if (dcs is not None and not before.endswith((".", "&", "&amp;")) and
-                        not unescape(left).count('"') % 2 and not right.lstrip().startswith("(")):
-                    yield match, "выражение схемы" if dcs else "по имени", "", ""
-                continue
-            if right.strip() and not right.lstrip().startswith("."):
-                continue
+            before = left.strip().casefold()
+            total = before.endswith(".total")
+            if total:
+                before = before[:-5]
+            simple = not right.strip() or right.lstrip().startswith(".")
             key = before + member.old
-            if key == member.fqn.casefold() or key.removeprefix("cfg:") in member.types:
+            tags = {t for t, _ in stack}
+            if simple and not total and key.removeprefix("cfg:") == member.fqn.casefold():
                 yield match, "ссылка", "", ""
-            elif form and (tag.endswith("DataPath") or tag == "Field" or tags & LINKS) and before in paths:
-                kind = "параметр выбора" if "ChoiceParameterLinks" in tags else "связь по типу" if tags & LINKS else "путь к данным"
-                yield match, kind, "", ""
-            elif rel == member.rel and tags & LINKS and before == member.table and tag in ("DataPath", "Field", "LinkByType", "Attribute"):
+            elif simple and not total and key.removeprefix("cfg:") in member.types:
+                yield match, "тип табличной части", "", ""
+            elif (simple and form and (not total or member.table) and (before or not attr) and
+                  not re.search(r"""(?:^|\s)(?:xsi:)?type=["']xs:string["']""", text[text.rfind("<", 0, start):start])
+                  and (kind := form.resolve(member, before, stack))):
+                if kind == MANUAL:
+                    yield match, usages.POSSIBLE, "", MANUAL
+                else:
+                    yield match, kind, "", ""
+            elif indexes and tag == "Field" and not before and not right.strip():
+                base = text.rfind("<AdditionalIndex", 0, start)
+                index = re.search(r"<Table>\s*([^<]+?)\s*</Table>", text[base:start])
+                if index and index[1].casefold() == member.container and member.kind != "TabularSection":
+                    yield match, "поле индекса", "", ""
+                elif not index:
+                    yield match, usages.POSSIBLE, "", "Не удалось определить таблицу индекса"
+            elif (simple and rel == member.rel and tags & LINKS and before == member.table
+                  and tag in ("DataPath", "Field", "LinkByType", "Attribute")):
                 yield match, "связь", "", ""
-            elif dcs is not None and tag in ("dataPath", "field", "left", "right") and not before:
-                yield match, "поле схемы" if dcs else "по имени", "", ""
+            elif not before and not right.strip() and (attr == "name" and form or
+                                                       not attr and tag in usages.TEXTS + ("Title", "title")):
+                continue
+            elif schema and tag in ("dataPath", "field", "left", "right", "expression"):
+                yield match, usages.POSSIBLE, "", SCHEMA
+            else:
+                yield match, usages.POSSIBLE, "", "Не удалось определить владельца поля в XML"
 
     def access(self, dump, rel, rows):
         if not accepted(rel):
@@ -249,7 +324,7 @@ class Search(usages.Search):
             rules = dump.support
             if rules.error or rules.rules or not rules.mode(""):
                 raw = git_restore.read(dump.root, rel)
-                proposed = replace(raw, rows, self.target.new)
+                proposed = replace(raw, rows)
                 git_restore.check_support(dump, {rel: (raw, proposed)}, None, rename=True)
         except (OSError, ValueError) as exc:
             return str(exc)
@@ -285,19 +360,26 @@ class Search(usages.Search):
             raise ValueError(STALE)
         self.blocked = ""
         by_path = defaultdict(list)
-        for row in self.rows:
-            by_path[row["path"]].append(row)
-        locks = {}
-        for path, rows in by_path.items():
-            dump, rel, _ = workspace.resolve(path)
-            locks[path] = self.access(dump, rel, rows)
         for i, row in enumerate(self.rows):
-            path = row["path"]
-            locked = locks[path]
             fixed = row["kind"] not in (usages.POSSIBLE, "код", "запрос")
-            row.update(id=i, required=fixed, checked=not locked and row["kind"] != usages.POSSIBLE, locked=locked)
-            if locked and fixed:
-                self.blocked = "Нельзя изменить обязательную ссылку. " + path + " · " + locked
+            row.update(id=i, required=fixed, replacement=member.new + row.get("tail", "") + row.get("alias", ""))
+            by_path[row["path"]].append(row)
+        for path, rows in by_path.items():
+            if self.stopped.is_set():
+                raise ValueError("Поиск остановлен.")
+            dump, rel, _ = workspace.resolve(path)
+            locked = self.access(dump, rel, rows)
+            for row in rows:
+                reason = row.get("note", "")
+                if reason in (MANUAL, SCHEMA):
+                    lock = "Имя не меняется"
+                else:
+                    partial = locked and len(rows) > 1 and descriptor_path(rel) == rel
+                    lock = self.access(dump, rel, [row]) if partial else locked
+                certain = row["kind"] != usages.POSSIBLE
+                row.update(checked=not lock and certain, locked=lock)
+                if lock and certain and rel.lower().endswith(".xml") and not self.blocked:
+                    self.blocked = f'Нельзя изменить ссылку. {path}, строка {row["line"]} · {lock}'
         return dict(rows=self.rows, blocked=self.blocked, projects=list(self.projects.values()))
 
     def apply(self, workspace, body):
@@ -334,7 +416,7 @@ class Search(usages.Search):
                 raw = git_restore.read(dump.root, rel)
                 if writes.digest(raw) != self.revisions[dump, rel]:
                     raise ValueError(STALE)
-                new = replace(raw, rows, self.target.new)
+                new = replace(raw, rows)
                 if rel.lower().endswith(".xml"):
                     xml(new)
                 changes[dump.root / rel] = groups[dump][rel] = raw, new
@@ -347,16 +429,26 @@ class Search(usages.Search):
         return dict(token=token, project=self.projects[main], files=len(changes))
 
 
-def replace(raw, rows, new):
+def replace(raw, rows):
     encoding = "utf-16-le" if raw.startswith(b"\xff\xfe") else "utf-16-be" if raw.startswith(b"\xfe\xff") else "utf-8-sig"
     text = raw.decode(encoding)
     offset, parts = 0, []
-    for row in sorted(rows, key=lambda r: r["offset"]):
+    edits = {}
+    for row in rows:
         pos = row["offset"] + (encoding != "utf-8-sig")
-        if pos < offset or not text.startswith(row["match"], pos):
+        value = row["replacement"]
+        if "alias" in row:
+            # A reference in the middle of a path changes its name here and keeps the alias at the end.
+            tail = row.get("tail", "")
+            end = pos + len(row["match"]) + len(tail)
+            edits[end] = "", row["alias"]
+            value = value.removesuffix(tail + row["alias"])
+        edits[pos] = row["match"], value
+    for pos, (old, new) in sorted(edits.items()):
+        if pos < offset or not text.startswith(old, pos):
             raise ValueError(STALE)
         parts.extend((text[offset:pos], new))
-        offset = pos + len(row["match"])
+        offset = pos + len(old)
     parts.append(text[offset:])
     return "".join(parts).encode("utf-8" if encoding == "utf-8-sig" and not raw.startswith(usages.BOM_UTF8) else encoding)
 
@@ -370,15 +462,34 @@ def preview(workspace, body):
     dumps = [entry for entry in dumps if entry[2]]
     main = dumps[0][0]
     owner = usages.Object(main, body["fqn"], objects, [d for d, _, _ in dumps], commons)
-    target = Member(main, owner, body)
-    plan = Search(target, dumps, scopes, unread, workspace, detailed=True)
-    result = plan.review(workspace)
+    target = Member(main, owner, body, objects)
+    plan = Search(target, dumps, scopes, unread, workspace)
+    key = body.get("searchId") or uuid4().hex
+    with LOCK:
+        SEARCHES[key] = plan
+    try:
+        result = plan.review(workspace)
+    finally:
+        with LOCK:
+            SEARCHES.pop(key, None)
+    if plan.stopped.is_set():
+        raise ValueError("Поиск остановлен.")
     token = uuid4().hex
     with LOCK:
         PLANS[token] = plan
         while len(PLANS) > 4:
             PLANS.popitem(last=False)
     return dict(result, token=token)
+
+
+def progress(body):
+    with LOCK:
+        plan = SEARCHES.get(body["searchId"])
+        if not plan:
+            return {}
+        if body.get("stop"):
+            plan.stopped.set()
+        return dict(scanned=plan.scanned, files=plan.files)
 
 
 def execute(workspace, body):
@@ -388,7 +499,10 @@ def execute(workspace, body):
         root = workspace.resolve(prefix(project["id"]) + "Configuration.xml")[0].root
         return writes.recover(workspace, project, writes.folder_of(root, token), undo=True, rename=True)
     with LOCK:
-        plan = PLANS.pop(token, None)
+        plan = PLANS.get(token)
     if not plan or body.get("op") != "apply":
         raise ValueError(STALE)
-    return plan.apply(workspace, body)
+    result = plan.apply(workspace, body)
+    with LOCK:
+        PLANS.pop(token, None)
+    return result
