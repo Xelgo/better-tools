@@ -258,9 +258,7 @@ window.projects = (() => {
           ["Сравнить с типовой…", "package-check", () => merge.choose(n, true), !!n.error || busy()],
         ] : []),
       ]),
-      ...(p.id === "main" && p.kind === "configuration" ? [
-        ...mainActions(n, data.versions, busy()),
-      ] : []),
+      ...(p.id === "main" && p.kind === "configuration" ? mainActions(n, data.versions, busy()) : []),
       null,
       ...(p.kind === "configuration" ? [] : [
         ["Настроить контекст…", "settings-2", () => contextSettings(p), !!n.error || busy()],
