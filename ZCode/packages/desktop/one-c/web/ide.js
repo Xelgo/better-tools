@@ -315,6 +315,7 @@ function closeOwners(owners, next, reopening = false){
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
   ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
+  for (const t of closed) if (t.dirty) window.objectCheck?.draftChanged(t.path);
   for (const t of closed) if (t.structure && t.originalChildren) {
     refreshChildren(t, t.originalChildren);
     if (t.pendingMetadata) t.n.stamp = "";
@@ -437,7 +438,7 @@ function mark(t) {
       : !!(t.pendingQuery || t.pictureDraft || t.scheduleDraft || t.structure || t.removed?.length || Object.keys(t.changes).length + Object.keys(t.orders).length);
   if (dirty !== t.dirty) {
     t.dirty = dirty;
-    if (dirty) window.objectCheck?.changed(t.path, true);
+    window.objectCheck?.draftChanged(t.path);
     drawTabs();
     if (ownerTab(t) === ownerTab(active)) refreshObjectChanges();
   }

@@ -146,24 +146,30 @@ def folded(name):
 
 
 class Check:
-    def __init__(self, dump, ide=False):
+    def __init__(self, dump, ide=False, cache=None):
         self.ide = ide
         self.dump = dump
+        self.cache = {} if cache is None else cache
         self.findings, self.seen = [], set()
         self.trees, self.broken, self.files, self.uuids, self.texts = {}, {}, set(), {}, {}
         self.shared = set()
         self.objects, self.extension, self.base = None, False, None
-        if not dump.external:
+        if not dump.external and dump.root not in self.cache:
             tree = self.load("Configuration.xml")
-            if tree is None or not len(tree.root):
+            objects = defaultdict(list)
+            if tree is not None and len(tree.root):
+                for entry in tree.root[0].findall("ChildObjects/*"):
+                    objects[entry.tag, text(entry).casefold()].append(text(entry))
+                self.cache[dump.root] = objects, tree.root[0].find("Properties/ConfigurationExtensionPurpose") is not None
+            else:
+                self.cache[dump.root] = None, False
+        if not dump.external:
+            self.objects, self.extension = self.cache[dump.root]
+            if self.objects is None:
                 raise ValueError("Configuration.xml не читается, объект не проверен.")
-            self.objects = defaultdict(list)
-            for entry in tree.root[0].findall("ChildObjects/*"):
-                self.objects[entry.tag, text(entry).casefold()].append(text(entry))
-            self.extension = tree.root[0].find("Properties/ConfigurationExtensionPurpose") is not None
         if self.extension and (base := getattr(dump, "base_dump", None)) is not None:
             try:
-                self.base = Check(base)
+                self.base = Check(base, cache=self.cache)
             except ValueError:
                 pass
         # An extension may name what it has not borrowed. Only the platform knows if that is allowed there.
@@ -351,22 +357,29 @@ class Check:
         return {name for name, length in RESERVED.get(obj.tag, {}).items()
                 if not length or obj.findtext("Properties/" + length) != "0"}
 
-    def siblings(self, rel, kind):
+    def headers(self, kind):
         """A copied object keeps the UUIDs of its source, an object of the same kind. Those of the object and
         its types stand at the start of the file. The rest is not read: documents alone may take 90 MB."""
-        own = self.dump.path(rel)
+        index = defaultdict(list)
         for file in sorted((self.dump.root / plural(kind)).glob("*.xml")):
-            if folded(file.name) == folded(own.name):
-                continue
             try:
                 with file.open("rb") as stream:
                     raw = stream.read(HEAD)
             except OSError:
                 continue
             for uid in dict.fromkeys(m.decode().lower() for m in HEAD_UUIDS.findall(raw)):
-                if uid in self.uuids:
-                    label, path = self.uuids[uid]
-                    self.add("error", "duplicate-uuid", path, None, label, f"UUID {uid} уже занят: {kind}.{file.stem}.")
+                index[uid].append(file.stem)
+        return index
+
+    def siblings(self, rel, kind):
+        key = self.dump.root, kind
+        if key not in self.cache:
+            self.cache[key] = self.headers(kind)
+        own = folded(self.dump.path(rel).stem)
+        for uid, (label, path) in self.uuids.items():
+            for name in self.cache[key].get(uid, ()):
+                if folded(name) != own:
+                    self.add("error", "duplicate-uuid", path, None, label, f"UUID {uid} уже занят: {kind}.{name}.")
 
     # Types and references
 
@@ -822,10 +835,11 @@ class FormCheck:
         shown = {node.findtext("CommandName", "").strip().casefold() for node in nodes
                  if node.tag == "Button" and node.findtext("Visible", "").strip() != "false"}
         for command in commands:
+            if "form.command." + command.get("name", "").casefold() not in shown:
+                continue
             actions = [a for a in command.findall("Action") if a.get("callType") or command not in self.inherited]
             if command not in self.inherited and not any(text(a) for a in actions):
-                # Without a visible button the command is a leftover. The module may set the actions by itself.
-                if "form.command." + command.get("name", "").casefold() in shown and not assigned:
+                if not assigned:
                     self.add("warning", "handler", command, self.name(command), "Команда есть на кнопке, но обработчик не задан.")
                 continue
             for action in actions:
@@ -842,10 +856,27 @@ def check(dump, body):
     offset, limit = body.get("offset", 0), body.get("limit", 100)
     if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= PAGE:
         raise ValueError(f"Укажите offset от 0 и limit от 1 до {PAGE}")
-    run = Check(dump, ide=body.get("ide") is True)
-    rel, kind, name, label = run.target(body.get("fqn"))
+    return inspect_object(Check(dump, ide=body.get("ide") is True), body.get("fqn"), offset, limit)
+
+
+def inspect_object(run, fqn, offset=0, limit=None):
+    rel, kind, name, label = run.target(fqn)
     run.descriptor(rel, kind, name, label)
-    if not dump.external and rel.count("/") == 1:
+    if not run.dump.external and rel.count("/") == 1:
         run.siblings(rel, kind)
-    project = "external" if dump.external else "extension" if run.extension else "configuration"
-    return run.result(project, label, offset, limit)
+    project = "external" if run.dump.external else "extension" if run.extension else "configuration"
+    return run.result(project, label, offset, limit or len(run.findings))
+
+
+def scan(dump, targets, revision):
+    # 配置索引只在本次请求的同一版本内复用，单个对象的 XML 和模块随检查结束释放。
+    cache, previous = {}, None
+    for fqn in targets:
+        current = revision()
+        if previous != current:
+            cache.clear()
+            previous = current
+        try:
+            yield inspect_object(Check(dump, ide=True, cache=cache), fqn)
+        except (ValueError, OSError) as error:
+            yield {"error": str(error)}

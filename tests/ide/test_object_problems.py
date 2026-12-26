@@ -7,6 +7,7 @@ DOC = f"Documents/{DOCUMENT}.xml"
 CARD = f"Documents/{DOCUMENT}/Forms/{FORM}"
 LAYOUT = CARD + "/Ext/Form.xml"
 CHECK = "Проверить объект"
+STALE = "Проверено до изменения"
 
 
 def menu(page, path):
@@ -40,12 +41,30 @@ class ObjectProblems(Browser):
             expect(problems).to_contain_text("ParseError")
             expect(page.locator("#problemErrors")).to_have_text("2")
             page.evaluate("editor.setValue('// Изменение')")
-            expect(problems).to_contain_text("После изменения не проверено")
+            expect(problems).to_contain_text(STALE)
             page.evaluate("editor.getAction('one-c.checkObject').run()")
             expect(page.locator("#objectProgress")).to_contain_text("Несохранённые изменения не проверены")
             expect(problems).to_contain_text("ParseError")
             self.assertEqual((self.root / OBJECT_MODULE).read_bytes(), original)
             self.assertTrue(page.evaluate("active.dirty"))
+
+    def test_drafts_undo_and_save(self):
+        with self.session() as page:
+            open_module(page)
+            edit = """editor.executeEdits("test", [{range: new monaco.Range(1,1,1,1), text:"// Правка\\n"}])"""
+            page.evaluate(edit)
+            open_module(page, CARD + "/Ext/Form/Module.bsl")
+            page.evaluate(edit)
+            menu(page, DOC)
+            marks = page.locator("#problemList .problemEntry").filter(has_text=STALE)
+            expect(marks).to_have_count(2)
+            page.evaluate("editor.getModel().undo()")
+            expect(marks).to_have_count(1)
+            open_module(page)
+            page.evaluate("saveActive()")
+            expect(marks).to_have_count(1)
+            expect(page.locator("#problemErrors")).to_have_text("1")
+            expect(page.locator("#problemList")).to_contain_text("BasedOn")
 
     def test_form_and_owner(self):
         original = (self.root / LAYOUT).read_text("utf-8-sig")
@@ -64,14 +83,78 @@ class ObjectProblems(Browser):
             entries.filter(has_text="Объект.Ошибка").press("Enter")
             page.wait_for_function("active?.mode === 'form' && active.byId?.get(active.ref)?.name === 'Комментарий'")
             write(self.root, LAYOUT, original)
-            expect(page.locator("#problemList")).to_contain_text("После изменения не проверено", timeout=15000)
+            expect(page.locator("#problemList")).to_contain_text(STALE, timeout=15000)
+            expect(page.locator("#problemErrors")).to_have_text("2")
+            expect(entries.filter(has_text="Объект.Ошибка")).to_have_count(1)
             menu(page, CARD + ".xml")
-            expect(page.locator("#objectProgress")).to_have_text(FORM + " · Замечаний нет")
+            expect(page.locator("#objectProgress")).to_have_text(FORM + " · Форма проверена, ошибок нет")
             expect(entries).to_have_count(1)
             expect(entries).to_contain_text("BasedOn")
             menu(page, f"Catalogs/{CATALOG}.xml")
-            expect(page.locator("#objectProgress")).to_have_text(CATALOG + " · Замечаний нет")
+            expect(page.locator("#objectProgress")).to_have_text(CATALOG + " · Объект и его формы проверены, ошибок нет")
             expect(entries).to_have_count(1)
+
+    def test_partial_results_while_editing(self):
+        with self.session() as page:
+            open_module(page)
+            # Hold the rest of the stream and split the first line across two reads.
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.fetch = (url, options) => {
+                    if (url !== "/api/check-object") return original(url, options);
+                    return new Response(new ReadableStream({start(controller) {
+                        const bytes = new TextEncoder().encode(JSON.stringify({findings: [
+                            {path:"Configuration.xml", code:"reference", severity:"error", message:"Первая ошибка"}
+                        ]}) + "\\n");
+                        controller.enqueue(bytes.slice(0, -4));
+                        controller.enqueue(bytes.slice(-4));
+                        options.signal.addEventListener("abort", () => controller.close());
+                    }}));
+                };
+            }""")
+            menu(page, "Configuration.xml")
+            expect(page.locator("#problemList")).to_contain_text("Первая ошибка")
+            expect(page.locator("#stopObjectCheck")).to_be_visible()
+            page.evaluate("editor.setValue('// Правка')")
+            self.assertTrue(page.evaluate("active.dirty"))
+            page.click("#stopObjectCheck")
+            expect(page.locator("#objectProgress")).to_contain_text("Остановлено")
+            expect(page.locator("#problemErrors")).to_have_text("1")
+
+    def test_batch_reset_and_removed_object(self):
+        with self.session() as page:
+            menu(page, "Configuration.xml")
+            expect(page.locator("#objectProgress")).to_contain_text("Проверено 7 из 7")
+            page.evaluate("""() => {
+                window.batches = [];
+                const changed = objectCheck.changed;
+                objectCheck.changed = (paths, ...args) => {
+                    batches.push(paths.size);
+                    changed(paths, ...args);
+                };
+            }""")
+            events = [dict(paths=[f"Documents/{DOCUMENT}/Ext/{i}.bsl" for i in range(1000)])]
+
+            def changes(route):
+                response = route.fetch()
+                data = response.json()
+                if events:
+                    data.update(events.pop())
+                route.fulfill(response=response, json=data)
+
+            page.route("**/api/source-changes?*", changes)
+            marks = "() => [...objectCheck.results.values()].filter(r => r.items.some(i => i.code === 'stale')).length"
+            page.wait_for_function(f"() => ({marks})() === 1")
+            self.assertEqual(page.evaluate("batches.filter(Boolean)"), [1000])
+            for event in (dict(roots=["main"]), dict(reset=True)):
+                events.append(event)
+                page.wait_for_function(f"() => ({marks})() === 7")
+                page.evaluate("objectCheck.run(configuration)")
+                self.assertEqual(page.evaluate(marks), 0)
+            config = (self.root / "Configuration.xml").read_text("utf-8-sig")
+            write(self.root, "Configuration.xml", config.replace(f"<Document>{DOCUMENT}</Document>", ""))
+            page.wait_for_function("path => !objectCheck.results.has(path)", arg=DOC)
+            expect(page.locator("#problemErrors")).to_have_text("0")
 
     def test_all_and_stop(self):
         with self.session() as page:

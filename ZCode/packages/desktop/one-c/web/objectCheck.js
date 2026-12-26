@@ -40,19 +40,63 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       report.items = previous.items.filter(r => formPath(r.path) !== n.path);
     for (const row of rows) report.items.push(item({...row, path: project.project.prefix + row.path}, owner));
     results.set(object, report);
+    return report;
   }
-  function changed(path, draft = false) {
-    const object = ownerPath(path);
-    if (!object) return;
-    if (job?.object === object && !draft) job.changed = true;
-    const report = results.get(object);
+  function scopeOf(path) {
+    return path.includes("/Forms/") ? formPath(path) : ownerPath(path);
+  }
+  function markStale(report, path, draft = false) {
+    const existing = report.items.find(r => r.code === "stale" && r.path === path);
+    if (existing) {
+      if (!draft) existing.draft = false;
+      return false;
+    }
+    report.items.push(item({path, draft, code: "stale", severity: "stale", message: "Проверено до изменения"}));
+    return true;
+  }
+  function drafts(report) {
+    report.items = report.items.filter(r => !r.draft);
+    let found = false;
+    for (const tab of tabs) {
+      if (!tab.dirty || ownerPath(tab.path) !== report.object) continue;
+      markStale(report, scopeOf(tab.path), true);
+      found = true;
+    }
+    return found;
+  }
+  function draftChanged(path) {
+    const report = results.get(ownerPath(path));
     if (!report) return;
-    const target = formPath(path);
-    const scope = target.includes("/Forms/") ? target : object;
-    if (!draft) report.items = scope === object ? [] : report.items.filter(r => formPath(r.path) !== scope);
-    if (report.items.some(r => r.code === "stale" && r.path === scope)) return;
-    report.items.push(item({path: scope, code: "stale", severity: "stale", message: "После изменения не проверено"}));
+    drafts(report);
     refresh();
+  }
+  function changed(paths, reset = () => false) {
+    let redraw = false;
+    // 一批文件变化只重绘一次。配置树重建后，已删除对象的旧结果不能再用于跳转。
+    for (const project of projects.nodes) {
+      if (!project.cfg || !(reset(project) || paths.has(project.cfg.path))) continue;
+      const owners = new Set();
+      walkTree(project.children, n => { if (n.top) owners.add(n.path); });
+      if (job?.project === project) {
+        job.owners = owners;
+        job.reset ||= reset(project);
+      }
+      for (const [key, report] of results) {
+        if (report.project !== project) continue;
+        if (!owners.has(key)) {
+          results.delete(key);
+          redraw = true;
+        } else if (reset(project) && markStale(report, key)) redraw = true;
+      }
+    }
+    for (const path of paths) {
+      const object = ownerPath(path);
+      if (!object) continue;
+      if (job && projects.forPath(path) === job.project) job.changed.add(object);
+      const report = results.get(object);
+      if (report && markStale(report, scopeOf(path))) redraw = true;
+    }
+    if (redraw) refresh();
   }
   function forget(id) {
     if (job?.project.workspaceId === id) job.controller.abort();
@@ -61,16 +105,20 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     refresh();
   }
 
-  async function read(n, signal) {
-    const fqn = pathOf(n).filter(p => p.top || isForm(p)).map(p => p.kind + "." + p.label).join(".");
-    const rows = [];
-    let offset = 0;
-    do {
-      const page = await projects.post({path: n.path, fqn, ide: true, offset, limit: 1000}, "check-object", signal);
-      rows.push(...page.findings);
-      offset = page.nextOffset;
-    } while (offset != null);
-    return rows;
+  async function* read(path, list, signal) {
+    const targets = list.map(n => pathOf(n).filter(p => p.top || isForm(p)).map(p => p.kind + "." + p.label).join("."));
+    const response = await fetch("/api/check-object", {
+      method: "POST", signal,
+      headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
+      body: JSON.stringify({path, targets, ide: true}),
+    });
+    if (!response.ok) throw Error((await response.json()).error);
+    let pending = "";
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const lines = (pending + chunk).split("\n");
+      pending = lines.pop();
+      for (const line of lines) yield JSON.parse(line);
+    }
   }
   stop.onclick = () => job?.controller.abort();
   async function run(n) {
@@ -84,41 +132,53 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     });
     else list.push(n);
     const controller = new AbortController();
-    job = {project, controller};
+    job = {project, controller, changed: new Set()};
     const {signal} = controller;
-    let count = 0, done = 0, failed = 0, failure, drafts = false;
+    let count = 0, done = 0, failed = 0, failure, skipped = false, timer;
     progress.parentNode.hidden = false;
     stop.hidden = !all;
     showProblems(true);
+    function update() {
+      progress.textContent = "Проверено " + done + " из " + list.length + " · " + (list[done]?.label || n.label);
+    }
+    update();
     try {
-      for (const target of list) {
-        progress.textContent = "Проверено " + done + " из " + list.length + " · " + target.label;
-        job.object = ownerPath(target.path);
-        job.changed = false;
-        try {
-          const rows = await read(target, signal);
-          if (signal.aborted) break;
-          replace(target, project, rows);
-          count += rows.length;
-          const draft = tabs.find(t => t.dirty && ownerPath(t.path) === job.object &&
-            (target.top || formPath(t.path) === target.path || t.path === job.object));
-          drafts ||= !!draft;
-          if (job.changed) changed(target.path);
-          else if (draft) changed(draft.path, true);
-        } catch (error) {
-          if (signal.aborted) break;
+      for await (const result of read(n.path, list, signal)) {
+        if (signal.aborted) break;
+        const target = list[done];
+        const object = ownerPath(target.path);
+        if (result.error || job.owners && !job.owners.has(object)) {
           failed++;
-          failure ??= target.label + " · " + error.message;
+          failure ??= target.label + " · " + (result.error || "Объект удалён");
+        } else {
+          const report = replace(target, project, result.findings);
+          count += result.findings.length;
+          if (drafts(report)) skipped = true;
+          if (job.reset || job.changed.has(object)) markStale(report, object);
         }
         done++;
+        if (!timer) timer = setTimeout(() => {
+          timer = null;
+          update();
+          refresh();
+        }, 1000);
+      }
+      if (!signal.aborted && done < list.length) throw Error("Проверка прервана");
+    } catch (error) {
+      if (!signal.aborted) {
+        failed += list.length - done;
+        done = list.length;
+        failure = error.message;
       }
     } finally {
+      clearTimeout(timer);
       job = null;
       stop.hidden = true;
-      const result = count ? "Замечаний " + count : "Замечаний нет";
+      const clean = all ? "Ошибок нет" : isForm(n) ? "Форма проверена, ошибок нет" : "Объект и его формы проверены, ошибок нет";
+      const result = count ? "Замечаний " + count : clean;
       progress.textContent = n.label + " · " + (signal.aborted ? "Остановлено" : failed ? "Не проверено " + failed : result) +
         (all ? " · Проверено " + (done - failed) + " из " + list.length : "") +
-        (drafts ? " · Несохранённые изменения не проверены" : "") + (failure ? " · " + failure : "");
+        (skipped ? " · Несохранённые изменения не проверены" : "") + (failure ? " · " + failure : "");
       status(progress.textContent, !!failed, false);
       refresh();
     }
@@ -156,5 +216,5 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       el.querySelector("input,select,textarea,button")?.focus();
     }
   }
-  return {available, run, title, results, navigate, changed, forget};
+  return {available, run, title, results, navigate, changed, draftChanged, forget};
 };

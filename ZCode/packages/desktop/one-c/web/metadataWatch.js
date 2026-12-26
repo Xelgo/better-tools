@@ -407,7 +407,7 @@ window.watchMetadata = () => {
       }
     }
     void window.bslDiagnostics?.filesChanged(changed);
-    for (const path of changed) window.objectCheck?.changed(path);
+    window.objectCheck?.changed(changed, reset);
     void serverCalls.refresh(changes, changed, manual);
     // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.
     if ($("metadataDialog").open) return;
