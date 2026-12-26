@@ -22,18 +22,33 @@ window.refreshProjectTitle = (project, doc) => {
   paint();
 };
 
-/** Show the text that another program has written. The cursor and the scroll position stay at their code. */
-window.reloadText = (t, text) => {
-  const { model } = t;
-  const from = model.getLinesContent(), to = text.split(/\r\n|\r|\n/);
-  // Only the line endings or the BOM have changed: the undo history is still valid.
-  if (from.length === to.length && from.every((line, i) => line === to[i])) return;
-  const shown = active === t && editor.getModel() === model;
-  const view = shown ? editor.saveViewState() : t.view;
+function unchangedLines(from, to) {
   let start = 0, end = 0;
   const size = Math.min(from.length, to.length);
   while (start < size && from[start] === to[start]) start++;
   while (end < size - start && from.at(-1 - end) === to.at(-1 - end)) end++;
+  return { start, end };
+}
+
+/** Keep the user's edit when the two changed ranges in the saved text are disjoint. */
+function mergeDraft(t, text) {
+  const base = t.savedText.split(/\r\n?|\n/), mine = t.model.getLinesContent(), disk = text.split(/\r\n?|\n/);
+  const a = unchangedLines(base, mine), b = unchangedLines(base, disk);
+  if (a.start + b.end > base.length)
+    return disk.slice(0, disk.length - b.end).concat(mine.slice(base.length - b.end)).join("\n");
+  if (b.start + a.end > base.length)
+    return mine.slice(0, mine.length - a.end).concat(disk.slice(base.length - a.end)).join("\n");
+  return text;
+}
+
+/** Show the text that another program has written. The cursor and the scroll position stay at their code. */
+window.reloadText = (t, text, undoable = false) => {
+  const { model } = t;
+  const from = model.getLinesContent(), to = text.split(/\r\n|\r|\n/);
+  const { start, end } = unchangedLines(from, to);
+  if (start === from.length && start === to.length) return;
+  const shown = active === t && editor.getModel() === model;
+  const view = shown ? editor.saveViewState() : t.view;
   const move = p => {
     if (p && p.lineNumber > from.length - end) p.lineNumber += to.length - from.length;
   };
@@ -42,18 +57,35 @@ window.reloadText = (t, text) => {
     move(cursor.position);
   }
   move(view?.viewState?.firstPosition);
-  model.setValue(text);
+  if (undoable) {
+    const edit = window.moduleLineEdit(model, start, from.length - end, to.slice(start, to.length - end));
+    model.pushStackElement();
+    model.pushEditOperations(shown ? editor.getSelections() : null, [edit], () => null);
+    model.pushStackElement();
+  } else model.setValue(text);
   if (shown) editor.restoreViewState(view);
 };
 
-window.reloadModule = (t, doc) => {
+window.reloadModule = (t, doc, agent = false) => {
   usageSearch.changed(t.path);
   moduleSearch.changed(t.path);
   t.revision = doc.revision;
   t.support = doc.support;
   t.moduleEvents = doc.moduleEvents;
-  window.reloadText(t, doc.text);
-  t.saved = t.model.getAlternativeVersionId();
+  const draft = agent && t.dirty;
+  const text = draft ? mergeDraft(t, doc.text) : doc.text;
+  window.reloadText(t, text, agent);
+  t.savedText = doc.text;
+  const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
+  t.saved = merged ? null : t.model.getAlternativeVersionId();
+  if (agent) {
+    t.outside = false;
+    delete t.autosaveError;
+    debugTools.saved(t, doc.text, t.saved);
+    if (draft) t.mcpNotice = merged
+      ? "MCP обновил модуль. Ваши правки остались во вкладке."
+      : "MCP обновил модуль. Ctrl+Z вернёт ваш черновик.";
+  }
   mark(t);
   if (active === t) {
     updateEditorAccess(t);
@@ -81,6 +113,37 @@ function keepView(t, previous) {
 }
 
 window.watchMetadata = () => {
+  const events = new EventSource("/api/module-events");
+  window.addEventListener("pagehide", () => events.close());
+  events.onmessage = async ({ data }) => {
+    const { path, revision, check, digest } = JSON.parse(data);
+    const t = tabs.find(tab => tab.mode === "bsl" && tab.path === path);
+    if (check) {
+      let state = t ? "pending" : "closed";
+      if (t?.ready) {
+        const bytes = new TextEncoder().encode(t.model.getValue(monaco.editor.EndOfLinePreference.LF));
+        const hash = await crypto.subtle.digest("SHA-256", bytes);
+        const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+        state = hex === digest ? "current" : t.dirty ? "edited" : "pending";
+      }
+      return bslContext.rpc({ action: "tabState", path, check, state });
+    }
+    if (!t) return;
+    t.mcpRevision = revision;
+    const project = projects.forPath(path);
+    const current = () => tabs.includes(t) && projects.forPath(path) === project && t.mcpRevision === revision;
+    try {
+      await t.loading;
+      await t.saving;
+      if (!current() || !t.ready || t.revision === revision) return;
+      const doc = await api("document", path);
+      await t.saving;
+      // A newer write (including a non-MCP save) must never inherit the agent's priority.
+      if (current() && doc.revision === revision && t.revision !== revision) window.reloadModule(t, doc, true);
+    } catch (error) {
+      if (current()) status(error.message, true);
+    }
+  };
   let running = false,
     requested = false;
   let token = "", revision = 0;

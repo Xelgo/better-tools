@@ -1,13 +1,75 @@
 """Workspace settings shared by the starter, local reader and CLI."""
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
+from concurrent.futures import Future, wait
+import json
 import os
 from pathlib import Path
+import select
 import socket
 import sqlite3
+import threading
+from uuid import uuid4
 
 from storage import exclusive_lock, load_registry, profile, root_key
 
 DEFAULT_HASH_THREADS = 16
+
+
+class ModuleWindows:
+    """One event stream per IDE window. Only check_module asks the windows about their tabs."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.windows = set()
+        self.pending = {}
+
+    def listen(self, connection):
+        # A slow or suspended page must never block the writer. EventSource reconnects on disconnect.
+        connection.setblocking(False)
+        with self.lock:
+            self.windows.add(connection)
+        try:
+            select.select([connection], [], [])
+        finally:
+            with self.lock:
+                self.windows.discard(connection)
+
+    def _send(self, window, **event):
+        try:
+            window.sendall(f"data: {json.dumps(event)}\n\n".encode())
+            return True
+        except OSError:
+            self.windows.discard(window)
+            with suppress(OSError):
+                window.shutdown(socket.SHUT_RDWR)
+            return False
+
+    def changed(self, path, revision):
+        with self.lock:
+            for window in self.windows.copy():
+                self._send(window, path=path, revision=revision)
+
+    def states(self, path, digest):
+        replies = {}
+        with self.lock:
+            for window in self.windows.copy():
+                key = uuid4().hex
+                if self._send(window, path=path, check=key, digest=digest):
+                    self.pending[key] = replies[key] = Future()
+        if not replies:
+            return []
+        wait(replies.values(), timeout=0.5)
+        with self.lock:
+            for key in replies:
+                self.pending.pop(key, None)
+            states = [f.result() if f.done() else "unknown" for f in replies.values()]
+        return sorted(state for state in states if state != "closed")
+
+    def answer(self, key, state):
+        with self.lock:
+            reply = self.pending.pop(key, None)
+            if reply:
+                reply.set_result(state if state in ("current", "edited", "pending", "closed") else "unknown")
 
 
 def reader_lock(root):

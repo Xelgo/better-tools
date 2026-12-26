@@ -1,4 +1,17 @@
 (() => {
+  // At EOF the newline preceding the block belongs to the edit.
+  window.moduleLineEdit = (model, start, end, part) => {
+    const last = model.getLineCount(), eof = end === last, before = eof && start > 0;
+    const range = new monaco.Range(
+      before ? start : start + 1,
+      before ? model.getLineMaxColumn(start) : 1,
+      eof ? last : end + 1,
+      eof ? model.getLineMaxColumn(last) : 1,
+    );
+    const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+    return { range, text };
+  };
+
   const lineHeight = 20;
   const labels = {
     preferLeft: "Приоритет слева",
@@ -364,17 +377,7 @@
         end = start + block.counts[1],
         from = block.starts[col];
       const part = models[col].getLinesContent().slice(from, from + block.counts[col]);
-      // At EOF the newline preceding the block belongs to the edit.
-      const last = center.getLineCount(),
-        eof = end === last;
-      const before = eof && start > 0;
-      const range = new monaco.Range(
-        before ? start : start + 1,
-        before ? center.getLineMaxColumn(start) : 1,
-        eof ? last : end + 1,
-        eof ? center.getLineMaxColumn(last) : 1,
-      );
-      const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+      const { text, range } = window.moduleLineEdit(center, start, end, part);
       replace(text, range);
       result.setPosition({ lineNumber: Math.min(start + 1, center.getLineCount()), column: 1 });
       result.focus();

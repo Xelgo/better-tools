@@ -19,7 +19,7 @@ control = Path(sys.argv[1])
 documents = {}
 disk = {}
 guard = threading.Lock()
-MARKERS = {"ОШИБКА": 1, "ВНИМАНИЕ": 2, "СВЕДЕНИЯ": 3, "СОВЕТ": 4}
+MARKERS = {"ОШИБКА": 1, "ВНИМАНИЕ": 2, "СВЕДЕНИЯ": 3, "СОВЕТ": 4, "DeprecatedPlatformApi": 3}
 
 
 def send(**message):
