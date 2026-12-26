@@ -1,46 +1,46 @@
 // Main configuration actions use the same reader for desktop and stdio.
 window.mainProjectActions = ({ modal, post, note, select, val }) => {
   function validateConfiguration(n, installed) {
-    const versions = [["", "Автоматически"], ...installed.map((v) => [v, v])];
+    const versions = [["", tr("Автоматически")], ...installed.map((v) => [v, v])];
     modal(
-      "Проверить загрузку",
+      tr("Проверить загрузку"),
       note(
-        "Платформа загрузит сохранённые файлы проекта «" +
-          n.label +
-          "» во временную базу, применит их и выгрузит обратно. Подключённые базы останутся без изменений.",
-      ) + select("Платформа", "Version", versions, n.project.version),
-      "Проверить",
+        tr(
+          "Платформа загрузит сохранённые файлы проекта «{label}» во временную базу, применит их и выгрузит обратно. Подключённые базы останутся без изменений.", { label: (n.label) + "" }
+        ),
+      ) + select(tr("Платформа"), "Version", versions, n.project.version),
+      tr("Проверить"),
       async () => {
         if (tabs.some((t) => t.n.workspaceId === n.workspaceId && (t.dirty || t.saving)))
-          throw Error("Сначала сохраните изменения проекта.");
-        $("wsApply").textContent = "Идёт проверка…";
+          throw Error(tr("Сначала сохраните изменения проекта."));
+        $("wsApply").textContent = tr("Идёт проверка…");
         try {
           const result = await post({ version: val("Version") }, "validate");
           modal(
-            "Загрузка проверена",
+            tr("Загрузка проверена"),
             note(
-              "Платформа " +
-                result.platform +
-                " успешно загрузила, применила и выгрузила конфигурацию. Объектов верхнего уровня — " +
-                result.objects +
-                ". С учётом вложенных объектов сверено имён и UUID — " +
-                result.total +
-                ".",
+              tr(
+                "Платформа {platform} успешно загрузила, применила и выгрузила конфигурацию. Объектов верхнего уровня — {objects}. С учётом вложенных объектов сверено имён и UUID — {total}.",
+                {
+                  platform: (result.platform) + "",
+                  objects: (result.objects) + "", total: (result.total) + ""
+                }
+              ),
             ) + result.warnings.map(note).join(""),
-            "Готово",
+            tr("Готово"),
             () => {},
           );
         } catch (e) {
-          $("wsApply").textContent = "Проверить";
+          $("wsApply").textContent = tr("Проверить");
           throw e;
         }
       },
     );
   }
   return (n, installed, busy) => [
-    ["Найти в модулях…", "search", () => moduleSearch.open(n), !!n.error],
+    [tr("Найти в модулях…"), "search", () => moduleSearch.open(n), !!n.error],
     [
-      "Проверить загрузку…",
+      tr("Проверить загрузку…"),
       "database",
       () => validateConfiguration(n, installed),
       !!n.error || busy,

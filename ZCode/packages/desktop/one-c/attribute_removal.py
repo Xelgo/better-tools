@@ -1,4 +1,5 @@
 """Project-wide, revision-bound review for deletion of a single metadata attribute."""
+from language import tr
 from collections import OrderedDict
 from hashlib import sha256
 import hmac
@@ -34,14 +35,14 @@ _FOLD = fold_table()
 def checked_patch(raw, changes, orders, data, mode, removals=()):
     for values in (changes, orders):
         if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
-            raise ValueError("Некорректный набор свойств")
+            raise ValueError(tr("Некорректный набор свойств"))
     if data.rules:
         nodes = inspect_xml(raw)["nodes"]
         data.annotate(nodes, mode)
         moved = set(orders) | set(orders.values()) | set(removals)
         for n in nodes:
             if not n["support"] and (n["id"] in moved or any(p["id"] in changes for p in n["props"])):
-                raise ValueError("Изменение вложенного объекта запрещено правилами поддержки")
+                raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки"))
     return patch_xml(raw, changes, orders, removals)
 
 
@@ -58,7 +59,7 @@ def files(dump, nested=()):
                 info = item.stat(follow_symlinks=False)
                 if item.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                     if item.is_dir() or item.name.lower().endswith((".bsl", ".xml")):
-                        raise ValueError("Нельзя проверить ссылку в проекте: " + item.name)
+                        raise ValueError(tr("Нельзя проверить ссылку в проекте: {name}", {'name': item.name}))
                     continue
                 if item.is_dir(follow_symlinks=False):
                     if item.path not in nested:
@@ -79,14 +80,14 @@ class Target:
         by_id = {n["id"]: n for n in nodes}
         node = by_id.get(ref)
         if not node or node["kind"] not in ("Attribute", "TabularSection") or not node.get("parent"):
-            raise ValueError("Выберите реквизит или табличную часть")
+            raise ValueError(tr("Выберите реквизит или табличную часть"))
         if not search and (not mode or not node["support"] or any(
                 not child["support"] and child["id"].startswith(ref + ".") for child in nodes)):
-            raise ValueError("Изменение элемента запрещено правилами поддержки")
+            raise ValueError(tr("Изменение элемента запрещено правилами поддержки"))
         root = nodes[0]
         parent = by_id[node["parent"]]
         if root["kind"] == "Form" or (parent is not root and parent["kind"] != "TabularSection"):
-            raise ValueError("Удалять можно только реквизиты объекта и его табличных частей")
+            raise ValueError(tr("Удалять можно только реквизиты объекта и его табличных частей"))
         self.name = node["name"]
         self.owner = root["name"]
         self.table = "" if parent is root else parent["name"] + "."
@@ -104,7 +105,7 @@ class Target:
         for index in ref.split(".")[1:]:
             element = element[int(index)]
         if element.tag != node["kind"] or element.findtext("Properties/Name") != self.name:
-            raise ValueError("Реквизит изменился. Повторите проверку.")
+            raise ValueError(tr("Реквизит изменился. Повторите проверку."))
         self.uid = element.get("uuid", "")
         self.needle = self.name.encode().translate(_FOLD) if re.fullmatch("[А-Яа-яЁёA-Za-z_0-9]+", self.name) else b""
         self.uuid_bytes = [self.uid.encode().translate(_FOLD)] if self.uid else []
@@ -123,12 +124,12 @@ class Target:
         if self.uid and token.casefold() == self.uid.casefold():
             return "UUID"
         if (left + token).casefold().endswith(self.fqn.casefold()):
-            return "Метаданные"
+            return tr.mark("Метаданные")
         local = rel == self.rel or rel.startswith(self.rel[:-4]+"/")
         if local and self.local.search(left):
-            return "Путь к данным" if rel.endswith("/Ext/Form.xml") else "Обращение к объекту"
+            return tr.mark("Путь к данным") if rel.endswith("/Ext/Form.xml") else tr.mark("Обращение к объекту")
         if local and rel.endswith("/Ext/ObjectModule.bsl") and not self.table and not left.rstrip().endswith("."):
-            return "Модуль объекта"
+            return tr.mark("Модуль объекта")
         return "По имени"
 
     def find(self, rel, text, draft=False):
@@ -182,12 +183,12 @@ class Target:
             try:
                 text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
             except UnicodeDecodeError as exc:
-                raise ValueError("Не удалось проверить кодировку файла " + rel) from exc
+                raise ValueError(tr("Не удалось проверить кодировку файла {rel}", {'rel': rel})) from exc
             hits = list(self.find(rel, text))
             if hits:
                 matches[rel] = hits
         if self.rel not in stamps:
-            raise ValueError("Объект отсутствует в проверяемом проекте")
+            raise ValueError(tr("Объект отсутствует в проверяемом проекте"))
         digest = sha256()
         for rel in sorted(matches):
             digest.update(repr(matches[rel]).encode())
@@ -198,18 +199,18 @@ class Target:
     def remove(self, dump, edit, verify):
         token = edit.get("reviewToken", "")
         if not isinstance(token, str) or not re.fullmatch("[a-f0-9]{64}[.][a-f0-9]{64}", token):
-            raise ValueError("Сначала проверьте использование метаданных")
+            raise ValueError(tr("Сначала проверьте использование метаданных"))
         checksum, signature = token.split(".")
         expected = hmac.digest(_SECRET, self.key + checksum.encode(), "sha256").hex()
         if edit.get("confirmed") is not True:
-            raise ValueError("Требуется подтверждение удаления после проверки")
+            raise ValueError(tr("Требуется подтверждение удаления после проверки"))
         if not hmac.compare_digest(signature, expected):
-            raise ValueError("Проверка состава объекта и ссылок устарела. Повторите проверку перед удалением.")
+            raise ValueError(tr("Проверка состава объекта и ссылок устарела. Повторите проверку перед удалением."))
         if verify:
             with _LOCK:
                 prior = _REPORTS.get(token)
             if self.scan(dump, prior)["token"] != token:
-                raise ValueError("Места использования изменились. Отмените удаление и повторите проверку.")
+                raise ValueError(tr("Места использования изменились. Отмените удаление и повторите проверку."))
         start, end = self.span
         return self.raw[:start] + self.raw[end:]
 
@@ -221,12 +222,12 @@ def review(dump, body, project, object_target=None):
         with _LOCK:
             report = _REPORTS.get(token)
         if not report or report["root"] != dump.root or report["rel"] != rel:
-            raise ValueError("Результаты устарели. Повторите проверку.")
+            raise ValueError(tr("Результаты устарели. Повторите проверку."))
     else:
         path = dump.path(rel)
         raw = path.read_bytes()
         if path != dump.root / rel or path.stat().st_nlink != 1 or sha256(raw).hexdigest() != body.get("revision"):
-            raise ValueError("Файл изменился. Обновите карточку объекта.")
+            raise ValueError(tr("Файл изменился. Обновите карточку объекта."))
         data = dump.support
         mode, _ = dump.permission(rel, raw, data)
         if body.get("structure"):
@@ -249,8 +250,9 @@ def review(dump, body, project, object_target=None):
                 _REPORTS.popitem(last=False)
     offset, limit = body.get("offset", 0), body.get("limit", 100)
     if type(offset) != int or offset < 0 or type(limit) != int or not 1 <= limit <= 1000:
-        raise ValueError("Неверный диапазон результатов")
+        raise ValueError(tr("Неверный диапазон результатов"))
     return dict(fqn=report["fqn"], reviewToken=report["token"], total=len(report["rows"]),
                 typed=report["typed"], revision=report["revision"],
                 possible=report["possible"], files=len(report["stamps"]),
-                results=[row.copy() for row in report["rows"][offset:offset+limit]])
+                results=[dict(row, kind=tr(row["kind"])) if row["kind"] != "По имени" else row.copy()
+                         for row in report["rows"][offset:offset+limit]])

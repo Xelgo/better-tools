@@ -19,11 +19,15 @@ const TAB_STATES = {
   unknown: "Окно не ответило.",
 };
 
-const KINDS = { configuration: "конфигурация", extension: "расширение", external: "внешний объект" };
+const KINDS = {
+  configuration: "конфигурация",
+  extension: "расширение",
+  external: "внешний объект",
+  externalFolder: "папка внешних объектов",
+};
 
 /** The main configuration wins over a project of the same name, but not when metadata is changed. */
-export async function findProject(api, projectName, change = false) {
-  const { projects } = await api("workspace");
+export function findProjectByName(projects, projectName, change = false) {
   const named = projects.filter((p) => p.label === projectName);
   const main = named.find((p) => p.id === "main" && p.kind === "configuration");
   const owner = main ?? named[0];
@@ -34,6 +38,11 @@ export async function findProject(api, projectName, change = false) {
   if (!owner)
     throw Error("Проверьте projectName. Проекты: " + projects.map((p) => p.label).join(", "));
   return owner;
+}
+
+export async function findProject(api, projectName, change = false) {
+  const { projects } = await api("workspace");
+  return findProjectByName(projects, projectName, change);
 }
 
 export async function checkObject(api, { projectName, ...args }) {

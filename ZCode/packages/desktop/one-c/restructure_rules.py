@@ -5,10 +5,11 @@
 After a check on a real base correct the lists below, no code depends on a particular name.
 """
 
+from language import tr
 from object_kinds import LABELS
 
 YES, NO, UNKNOWN = "restructure", "none", "unknown"
-SUPPORT_CHANGED = "изменены настройки поддержки"
+SUPPORT_CHANGED = tr.mark("изменены настройки поддержки")
 
 
 def words(text):
@@ -38,21 +39,21 @@ SKIPPED = frozenset(kind for kind, verdict in KINDS.items() if verdict == NO) - 
 
 # Часть объекта: появление и удаление, род, именительный и родительный падежи.
 ELEMENTS = {
-    "Attribute": (YES, "m", "реквизит", "реквизита"),
-    "TabularSection": (YES, "f", "табличная часть", "табличной части"),
-    "Dimension": (YES, "n", "измерение", "измерения"),
-    "Resource": (YES, "m", "ресурс", "ресурса"),
-    "EnumValue": (YES, "n", "значение", "значения"),  # Вывод: значения хранятся строками таблицы.
-    "Column": (YES, "f", "графа", "графы"),
-    "AddressingAttribute": (YES, "m", "реквизит адресации", "реквизита адресации"),
-    "AccountingFlag": (YES, "m", "признак учёта", "признака учёта"),
-    "ExtDimensionAccountingFlag": (YES, "m", "признак учёта субконто", "признака учёта субконто"),
+    "Attribute": (YES, "m", tr.mark("реквизит"), tr.mark("реквизита")),
+    "TabularSection": (YES, "f", tr.mark("табличная часть"), tr.mark("табличной части")),
+    "Dimension": (YES, "n", tr.mark("измерение"), tr.mark("измерения")),
+    "Resource": (YES, "m", tr.mark("ресурс"), tr.mark("ресурса")),
+    "EnumValue": (YES, "n", tr.mark("значение"), tr.mark("значения")),  # Вывод: значения хранятся строками таблицы.
+    "Column": (YES, "f", tr.mark("графа"), tr.mark("графы")),
+    "AddressingAttribute": (YES, "m", tr.mark("реквизит адресации"), tr.mark("реквизита адресации")),
+    "AccountingFlag": (YES, "m", tr.mark("признак учёта"), tr.mark("признака учёта")),
+    "ExtDimensionAccountingFlag": (YES, "m", tr.mark("признак учёта субконто"), tr.mark("признака учёта субконто")),
     **dict.fromkeys(("Command", "Form", "Template"), (NO, "", "", "")),
 }
-OTHER_ELEMENT = (UNKNOWN, "m", "элемент", "элемента")
+OTHER_ELEMENT = (UNKNOWN, "m", tr.mark("элемент"), tr.mark("элемента"))
 
 # Порядок этих частей хранится в базе или входит в индекс. Вывод.
-ORDERED = {"Dimension": "изменён порядок измерений", "EnumValue": "изменён порядок значений"}
+ORDERED = {"Dimension": tr.mark("изменён порядок измерений"), "EnumValue": tr.mark("изменён порядок значений")}
 
 # Свойства объектов и их частей. Незнакомое свойство даёт UNKNOWN.
 STRUCTURE = words("""
@@ -97,10 +98,10 @@ NEUTRAL_SUFFIXES = ("Presentation",)
 # Вывод: до появления свойства номер строки табличной части занимал 5 разрядов.
 ABSENT = {"LineNumberLength": "5"}
 
-PHRASES = {"Type": "изменён тип", "Indexing": "изменено индексирование", "Name": "изменено имя"}
+PHRASES = {"Type": tr.mark("изменён тип"), "Indexing": tr.mark("изменено индексирование"), "Name": tr.mark("изменено имя")}
 PROPERTY_LABELS = {
-    "ConfigurationExtensionCompatibilityMode": "Режим совместимости расширения конфигурации",
-    "BinaryDataBlockStorageUseMode": "Режим использования блочного хранения двоичных данных",
+    "ConfigurationExtensionCompatibilityMode": tr.mark("Режим совместимости расширения конфигурации"),
+    "BinaryDataBlockStorageUseMode": tr.mark("Режим использования блочного хранения двоичных данных"),
 }
 
 # Файлы рядом с описанием объекта: первое совпадение пути. Остальные дают UNKNOWN.
@@ -109,11 +110,11 @@ FILES = (
     (r"[^/]+/[^/]+/(Forms|Templates|Commands)/.*", NO, ""),
     (r"[^/]+/[^/]+/Ext/(Help(\.xml|/.*)|CommandInterface\.xml)", NO, ""),
     # Для каждого объекта в составе создаётся таблица регистрации изменений. Вывод.
-    (r"ExchangePlans/[^/]+/Ext/Content\.xml", YES, "изменён состав плана обмена"),
-    (r"AccumulationRegisters/[^/]+/Ext/Aggregates\.xml", YES, "изменены агрегаты"),
-    (r"[^/]+/[^/]+/Ext/Predefined\.xml", UNKNOWN, "изменены предопределённые данные"),
-    (r"BusinessProcesses/[^/]+/Ext/Flowchart\.xml", UNKNOWN, "изменена карта маршрута"),
-    (r"ScheduledJobs/[^/]+/Ext/Schedule\.xml", UNKNOWN, "изменено расписание"),
+    (r"ExchangePlans/[^/]+/Ext/Content\.xml", YES, tr.mark("изменён состав плана обмена")),
+    (r"AccumulationRegisters/[^/]+/Ext/Aggregates\.xml", YES, tr.mark("изменены агрегаты")),
+    (r"[^/]+/[^/]+/Ext/Predefined\.xml", UNKNOWN, tr.mark("изменены предопределённые данные")),
+    (r"BusinessProcesses/[^/]+/Ext/Flowchart\.xml", UNKNOWN, tr.mark("изменена карта маршрута")),
+    (r"ScheduledJobs/[^/]+/Ext/Schedule\.xml", UNKNOWN, tr.mark("изменено расписание")),
     (r"Ext/ParentConfigurations(\.bin|/.*)", UNKNOWN, SUPPORT_CHANGED),
     # Командный интерфейс, начальная страница, заставка и другие файлы корня конфигурации.
     (r"Ext/.*", NO, ""),

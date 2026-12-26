@@ -1,41 +1,41 @@
 window.formPropertyGroups = (() => {
   const sections = [
-    ["Основные", "Title AutoTitle Enabled Customizable Group"],
+    [tr.mark("Основные"), "Title AutoTitle Enabled Customizable Group"],
     [
-      "Использование",
+      tr.mark("Использование"),
       "CommandBarLocation MobileDeviceCommandBarContent CommandSet WindowOpeningMode EnterKeyBehavior AutoFillCheck AutoURL AutoTime UsePostingMode RepostOnWrite ChildrenAlign ShowTitle ShowCloseButton ConversationsRepresentation CollapseItemsByImportanceVariant UseForFoldersAndItems AutoSaveDataInSettings SaveDataInSettings SaveWindowSettings",
     ],
     [
-      "Оформление",
+      tr.mark("Оформление"),
       "ScalingMode ScaleVariant ConditionalAppearance HorizontalSpacing VerticalSpacing",
     ],
     [
-      "Расположение",
+      tr.mark("Расположение"),
       "HorizontalAlign VerticalAlign ChildItemsTitleLocation Width Height Scale VerticalScroll",
     ],
   ];
   const labels = {
-    Customizable: "Разрешить изменять форму",
-    Group: "Группировка",
-    CommandSet: "Состав команд",
-    WindowOpeningMode: "Режим блокировки при открытии окна",
-    ChildrenAlign: "Выравнивание элементов и заголовков",
-    HorizontalAlign: "Горизонтальное положение подчинённых",
-    VerticalAlign: "Вертикальное положение подчинённых",
-    ChildItemsTitleLocation: "Положение заголовков подчинённых",
-    ConditionalAppearance: "Условное оформление",
-    ShowTitle: "Отображать заголовок",
-    CommandBarLocation: "Положение командной панели",
+    Customizable: tr("Разрешить изменять форму"),
+    Group: tr("Группировка"),
+    CommandSet: tr("Состав команд"),
+    WindowOpeningMode: tr("Режим блокировки при открытии окна"),
+    ChildrenAlign: tr("Выравнивание элементов и заголовков"),
+    HorizontalAlign: tr("Горизонтальное положение подчинённых"),
+    VerticalAlign: tr("Вертикальное положение подчинённых"),
+    ChildItemsTitleLocation: tr("Положение заголовков подчинённых"),
+    ConditionalAppearance: tr("Условное оформление"),
+    ShowTitle: tr("Отображать заголовок"),
+    CommandBarLocation: tr("Положение командной панели"),
   };
   const links = new Set(["CommandSet", "MobileDeviceCommandBarContent", "ConditionalAppearance"]);
   const special = {
-    OnOpen: "При открытии на клиенте",
-    OnClose: "При закрытии на клиенте",
-    BeforeClose: "Перед закрытием на клиенте",
-    ActivationProcessing: "Обработка активации объекта на клиенте",
-    ChoiceProcessing: "Обработка выбора на клиенте",
-    NewWriteProcessing: "Обработка записи нового объекта на клиенте",
-    ExternalEvent: "Внешнее событие на клиенте",
+    OnOpen: tr("При открытии на клиенте"),
+    OnClose: tr("При закрытии на клиенте"),
+    BeforeClose: tr("Перед закрытием на клиенте"),
+    ActivationProcessing: tr("Обработка активации объекта на клиенте"),
+    ChoiceProcessing: tr("Обработка выбора на клиенте"),
+    NewWriteProcessing: tr("Обработка записи нового объекта на клиенте"),
+    ExternalEvent: tr("Внешнее событие на клиенте"),
   };
   function events(info, ref) {
     if (!info) return [];
@@ -48,6 +48,9 @@ window.formPropertyGroups = (() => {
           bindings: target.bindings?.[e.event] || [],
         }))
       : [];
+  }
+  function eventLabel(event) {
+    return document.documentElement.lang === "en" ? event.event : event.name;
   }
   function caption(name) {
     return name
@@ -67,12 +70,12 @@ window.formPropertyGroups = (() => {
         n.parent === "0" && formProp(t,n,"MainAttribute") === "true");
       const mainKeys = ["Name", "Title", "Type", "MainAttribute"];
       const usageKeys = ["SavedData", "View", "Edit", "FunctionalOptions", "FillCheck", "UseAlways", "Save"];
-      const captions = { View:"Просмотр", Edit:"Редактирование" };
+      const captions = { View:tr("Просмотр"), Edit:tr("Редактирование") };
       const list = formList.properties(t, node);
       for (const key of [...mainKeys, ...usageKeys]) {
         if (key === usageKeys[0]) result.push(...list);
         for (const p of props.filter(p => p.key === key)) {
-          result.push({ ...p, group: mainKeys.includes(key) ? "Основные" : "Использование",
+          result.push({ ...p, group: mainKeys.includes(key) ? tr.mark("Основные") : tr.mark("Использование"),
             ...(p.savedFields && { display: valueOfProp(t, p).replaceAll("\n", ", ") }),
             label: captions[key] || p.label, disabled: p.disabled || (key === "MainAttribute" && otherMain) });
         }
@@ -100,7 +103,7 @@ window.formPropertyGroups = (() => {
               group,
               label: labels[key] || fields[0]?.label || key,
               kind: "formDetail",
-              value: "Открыть",
+              value: tr("Открыть"),
             });
           } else {
             for (const prop of fields) result.push({ ...prop, group, label: labels[key] || prop.label });
@@ -116,16 +119,16 @@ window.formPropertyGroups = (() => {
           owner !== "Report"
         )
           continue;
-        result.push({ ...p, group: "Дополнительно" });
+        result.push({ ...p, group: tr.mark("Дополнительно") });
       }
     } else result.push(...props.filter((p) => p.kind !== "handler"));
     for (const e of rows) {
       result.push({
         key: e.event,
         label: e.name,
-        display: (root && special[e.event]) || caption(e.name),
+        display: (root && special[e.event]) || caption(eventLabel(e)),
         kind: "formEvent",
-        group: "События",
+        group: tr.mark("События"),
         value: e.bindings?.map(b => b.handler).join(" ") || e.handler,
         signature: e,
       });
@@ -143,15 +146,16 @@ window.formPropertyGroups = (() => {
         .filter((x) => !x.childElementCount && x.textContent.trim())
         .map((x) => x.textContent.trim()),
     );
-    const text = lines.join("\n") || "В сохранённой форме отдельные настройки не заданы.";
-    projects.modal(p.label + " · просмотр", "<pre>" + esc(text) + "</pre>", "Закрыть", () => {});
+    const text = lines.join("\n") || tr("В сохранённой форме отдельные настройки не заданы.");
+    projects.modal(tr("{label} · просмотр", { label: (p.label) + "" }), "<pre>" + esc(text) + "</pre>", tr("Закрыть"), () => {});
   }
   function row(t, node, p) {
     const div = document.createElement("div");
     div.className = "property eventProperty";
     div.dataset.key = p.key;
     const label = document.createElement("label");
-    for (const word of p.label.split(/(?<=[а-яёa-z])(?=[А-ЯЁA-Z])/)) {
+    const name = p.kind === "formEvent" ? eventLabel(p.signature) : p.label;
+    for (const word of name.split(/(?<=[а-яёa-z])(?=[А-ЯЁA-Z])/)) {
       if (label.childNodes.length) label.append(document.createElement("wbr"));
       label.append(word);
     }
@@ -159,13 +163,13 @@ window.formPropertyGroups = (() => {
     div.append(label);
     if (p.kind === "formDetail") {
       const open = document.createElement("button");
-      open.textContent = p.list ? p.value : "Открыть";
+      open.textContent = p.list ? p.value : tr("Открыть");
       if (p.removeAlways) {
-        open.title = "Убрать только эти поля из списка \"Использовать всегда\" — " + p.removeAlways.join(", ");
+        open.title = tr("Убрать только эти поля из списка \"Использовать всегда\" — {value}", { value: (p.removeAlways.join(", ")) + "" });
         open.onclick = () => formElementsDraft.changeList(t, { name: node.name, removeAlways: p.removeAlways })
           .catch(e => status(e.message, true));
       } else if (p.list) {
-        open.title = "Открыть настройки списка";
+        open.title = tr("Открыть настройки списка");
         open.onclick = () => formList.open(t, node, p.key);
         div.ondblclick = () => formList.open(t, node, p.key);
       } else open.onclick = () => details(t, p).catch((e) => status(e.message, true));
@@ -180,7 +184,6 @@ window.formPropertyGroups = (() => {
     div.classList.toggle("boundEvent", bound.some(b => b.handler));
     const list = document.createElement("div");
     list.className = "eventBindings";
-    const calls = {before:"Перед", after:"После", instead:"Вместо"};
     const count = event.args ? event.args.split(",").length : 0;
     const locked = node.support === 0 || t.support === 0;
     for (const [index, binding] of bound.entries()) {
@@ -188,29 +191,29 @@ window.formPropertyGroups = (() => {
       const box = document.createElement("div");
       box.className = "eventPicker eventBinding";
       box.dataset.callType = callType;
-      const call = calls[callType];
+      const call = callType && tr(formHandler.calls[callType]);
       if (call) {
         const mark = document.createElement("i");
         mark.className = "callTypeMark";
-        mark.title = "Вызывать " + call.toLowerCase();
+        mark.title = tr("Вызывать {value}", { value: (call.toLowerCase()) + "" });
         mark.setAttribute("aria-hidden","true");
         box.append(mark);
       }
       const select = document.createElement("select");
       select.id = "event-" + event.event + (index ? "-" + callType : "");
       if (!index) label.htmlFor = select.id;
-      select.setAttribute("aria-label", p.label + (call ? " · " + call : ""));
+      select.setAttribute("aria-label", name + (call ? " · " + call : ""));
       select.title = (call ? call + " · " : "") + "&" + event.context + " · " +
         (handler || event.name) + "(" + event.args + ")";
       label.title += "\n" + select.title;
       select.add(new Option(handler, ""));
-      select.add(new Option(handler ? "Изменить обработчик…" : "Создать обработчик…", "edit"));
-      if (bound.length === 1 && call) select.add(new Option("Добавить обработчик…", "new"));
+      select.add(new Option(handler ? tr("Изменить обработчик…") : tr("Создать обработчик…"), "edit"));
+      if (bound.length === 1 && call) select.add(new Option(tr("Добавить обработчик…"), "new"));
       for (const method of info.methods) {
         if (method.context === event.context && method.count === count && method.name !== handler)
           select.add(new Option(method.name, "use:" + method.name));
       }
-      if (handler) select.add(new Option("Снять привязку…", "remove"));
+      if (handler) select.add(new Option(tr("Снять привязку…"), "remove"));
       const launch = choice => formBindings.launch(t, "event", event.event, choice, node.id, callType);
       select.disabled = locked;
       select.onchange = () => {
@@ -229,9 +232,9 @@ window.formPropertyGroups = (() => {
         button.onclick = click;
         box.append(button);
       }
-      tool("clearEvent", "x", handler ? "Снять привязку · " + handler : "Нет привязки",
+      tool("clearEvent", "x", handler ? tr("Снять привязку · {handler}", { handler: (handler) + "" }) : tr("Нет привязки"),
         locked || !handler, () => launch("remove"));
-      tool("openEvent", "search", handler ? "Открыть обработчик · " + handler : "Создать обработчик…",
+      tool("openEvent", "search", handler ? tr("Открыть обработчик · {handler}", { handler: (handler) + "" }) : tr("Создать обработчик…"),
         !handler && locked, () => handler ? openHandler(t, handler) : launch("edit"));
       list.append(box);
     }
@@ -280,5 +283,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, properties, row, comparison };
+  return { events, eventLabel, properties, row, comparison };
 })();

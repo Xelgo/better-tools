@@ -3,12 +3,27 @@ import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 
 const projectName = z.string().min(1);
-const operation = { projectName, operationId: z.string().min(1) };
+const operationId = z.string().min(1);
+const operation = { projectName, operationId };
 const review = { ...operation, reviewToken: z.string().min(1) };
 const offset = z.int().nonnegative().default(0);
 const waitSeconds = z.int().min(0).max(20).default(5);
 const database = (action, args) =>
   api("workspace", "Configuration.xml", { op: "databaseUpdate", action, ...args });
+const infobaseImport = (action, args) =>
+  api("workspace", "Configuration.xml", { op: "mcpImportInfobase", action, ...args });
+
+async function importResult(action, { waitSeconds, ...args }) {
+  const until = Date.now() + waitSeconds * 1000;
+  let job = await infobaseImport(action, args);
+  while (job.state === "running" && Date.now() < until) {
+    await delay(Math.min(400, until - Date.now()));
+    job = await infobaseImport("status", { operationId: job.operationId });
+  }
+  if (job.state === "error" || job.state === "cancelled") throw Error(job.message);
+  if (job.state === "running") job.next = "get_infobase_import";
+  return job;
+}
 
 async function updateResult(action, { waitSeconds, ...args }) {
   const until = Date.now() + waitSeconds * 1000;
@@ -31,6 +46,26 @@ async function updateResult(action, { waitSeconds, ...args }) {
 }
 
 export function registerDatabaseTools(tool) {
+  tool(
+    "import_infobase",
+    "По поручению пользователя выгрузить основную конфигурацию существующей локальной файловой ИБ через Конфигуратор, создать проект <projectName>/cf в текущей рабочей области и привязать приложение. Работает в пустой области. Только чтение ИБ. При running передайте operationId в get_infobase_import. При done используйте projectId и applicationId из результата или list_projects.",
+    {
+      folder: z.string().min(1).describe("Полный путь к локальному каталогу, содержащему 1Cv8.1CD."),
+      version: z.string().regex(/^\d+(?:\.\d+){3}$/).describe("Полная версия установленной платформы 1С."),
+      projectName: z.string().min(1).max(160).describe("Имя нового проекта и его папки в рабочей области."),
+      applicationName: z.string().min(1).max(160).optional().describe("Имя приложения. По умолчанию имя проекта."),
+      waitSeconds,
+    },
+    (args) => importResult("start", args),
+    false,
+  );
+  tool(
+    "get_infobase_import",
+    "Состояние и этапы импорта файловой ИБ по operationId из import_infobase. При done возвращает projectId, applicationId и configurationPath относительно рабочей области.",
+    { operationId, waitSeconds },
+    (args) => importResult("status", args),
+    false,
+  );
   tool(
     "update_database",
     "По поручению пользователя обновить привязанную ИБ из сохранённых файлов проекта по настройкам list_projects. При нескольких базах задайте applicationId. При running опрашивайте get_database_update. При review запись остановлена, согласуйте различия с пользователем.",

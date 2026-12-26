@@ -50,7 +50,11 @@ export async function api(route, path = "Configuration.xml", body) {
   if (response.statusCode === 403)
     throw Error("На этом порту открыта другая рабочая область или MCP отключён.");
   const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  if (response.statusCode !== 200) throw Error(data.error || "HTTP " + response.statusCode);
+  if (response.statusCode !== 200) {
+    const error = Error(data.error || "HTTP " + response.statusCode);
+    if (data.missingTypeReference) error.missingTypeReference = data.missingTypeReference;
+    throw error;
+  }
   return data;
 }
 

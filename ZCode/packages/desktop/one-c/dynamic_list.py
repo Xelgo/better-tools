@@ -1,5 +1,6 @@
 """Dynamic list settings in managed forms. Edit scalar children, never reserialize ListSettings."""
 
+from language import tr
 import re
 from xml.sax.saxutils import escape
 
@@ -43,27 +44,27 @@ def source(dump, table):
 def values(spec, old, dump):
     if (not isinstance(spec, dict) or spec.keys() != old.keys()
             or not all(isinstance(spec[k], type(v)) for k, v in old.items())):
-        raise ValueError("Проверьте настройки динамического списка")
+        raise ValueError(tr("Проверьте настройки динамического списка"))
     table, query = spec["table"], spec["query"].replace("\r\n", "\n").replace("\r", "\n")
     if table and table != old["table"] and source(dump, table) is None:
-        raise ValueError("Основная таблица не найдена в конфигурации")
+        raise ValueError(tr("Основная таблица не найдена в конфигурации"))
     if not table and not spec["manual"]:
-        raise ValueError("Выберите основную таблицу")
+        raise ValueError(tr("Выберите основную таблицу"))
     if not spec["manual"] and (old["manual"] or query != old["query"]):
         query = ""
     if spec["manual"] and not query.strip():
-        raise ValueError("Введите текст запроса")
+        raise ValueError(tr("Введите текст запроса"))
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", query):
-        raise ValueError("Недопустимый символ в тексте запроса")
+        raise ValueError(tr("Недопустимый символ в тексте запроса"))
     key, fields = spec["keyType"], spec["keys"]
     if (key not in KEYS or any(not isinstance(f, str) or not NAME.fullmatch(f) for f in fields)
             or len({f.casefold() for f in fields}) != len(fields)
             or table and (key or fields) or key == "RowNumber" and fields):
-        raise ValueError("Проверьте тип и поля ключа")
+        raise ValueError(tr("Проверьте тип и поля ключа"))
     if key == "FieldValue" and len(fields) != 1:
-        raise ValueError("Для ключа по значению выберите одно поле")
+        raise ValueError(tr("Для ключа по значению выберите одно поле"))
     if key == "RowKey" and not fields:
-        raise ValueError("Укажите поля ключа строки")
+        raise ValueError(tr("Укажите поля ключа строки"))
     return dict(ManualQuery=[str(spec["manual"]).lower()], DynamicDataRead=[str(spec["read"]).lower()],
                 QueryText=[query] if query else [], MainTable=[table] if table else [],
                 KeyType=[key] if key else [], KeyField=fields)
@@ -77,7 +78,7 @@ def update(raw, root, node, spec, dump):
     box = attr.find("Settings")
     if (len(types) != 1 or (types[0] or "").split(":")[-1] != "DynamicList" or len(attr.findall("Settings")) > 1
             or box is not None and box.get("{http://www.w3.org/2001/XMLSchema-instance}type", "DynamicList").split(":")[-1] != "DynamicList"):
-        raise ValueError("Выберите реквизит типа ДинамическийСписок")
+        raise ValueError(tr("Выберите реквизит типа ДинамическийСписок"))
     parts = values(spec, settings(attr), dump)
     if box is None:
         body = "".join(f"<{tag}>{escape(v)}</{tag}>" for tag in ORDER for v in parts.get(tag, ()))
@@ -95,7 +96,7 @@ def update(raw, root, node, spec, dump):
         if [e.text or "" for e in found] == parts[tag]:
             continue
         if any(len(e) or e.attrib for e in found) or len(found) > 1 and tag != "KeyField":
-            raise ValueError("Сложное свойство списка доступно только для чтения")
+            raise ValueError(tr("Сложное свойство списка доступно только для чтения"))
         if found:
             index = tags.index(tag)
             if tag == "QueryText" and parts[tag]:

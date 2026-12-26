@@ -1,7 +1,7 @@
 // Rules "stop on error": their rows in the list of breakpoints, the dialog and the fields of the debug settings.
 // "configure" sends new rules to the server. Until it agrees, everything shows the old ones.
 window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
-  const all = "Все исключения",
+  const all = tr("Все исключения"),
     checked = (value) => (value ? " checked" : ""),
     rules = () => structuredClone({ errors: settings().errors, filters: settings().filters });
   let queue = Promise.resolve(),
@@ -40,24 +40,24 @@ window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
         <td colspan="3"><button class="dbgPlace dbgRuleName${idle ? " dbgIdle" : ""}" title="${esc(hint)}">${
           icon("octagon-alert")}<span class="dbgModule">${esc(text)}</span></button></td></tr>`;
     return row("all", errors, all) + filters.map(({ text, enabled }, i) => {
-      const label = "Сообщение содержит: " + text;
-      return row(i, enabled, label, errors ? label + "\nСейчас действует правило \"" + all + "\"" : label, errors);
+      const label = tr("Сообщение содержит: {text}", { text: (text) + "" });
+      return row(i, enabled, label, errors ? tr("{label}\nСейчас действует правило \"{all}\"", { label: (label) + "", all: (all) + "" }) : label, errors);
     }).join("");
   }
 
   const fields = () => `<div id="dbgRules">
     <label class="dbgRuleAll"><input type="checkbox" id="dbgErrors">${all}</label>
-    <div class="dbgRuleHead"><strong>Сообщение содержит</strong>
-      <input id="dbgRuleSearch" type="search" placeholder="Поиск по фильтрам" aria-label="Поиск по фильтрам"></div>
-    <div id="dbgRuleList" role="group" aria-label="Сообщение содержит"></div>
+    <div class="dbgRuleHead"><strong>${esc(tr("Сообщение содержит"))}</strong>
+      <input id="dbgRuleSearch" type="search" placeholder="${esc(tr("Поиск по фильтрам"))}" aria-label="${esc(tr("Поиск по фильтрам"))}"></div>
+    <div id="dbgRuleList" role="group" aria-label="${esc(tr("Сообщение содержит"))}"></div>
     <div id="dbgRuleFull" hidden></div>
-    <div id="dbgRuleEntry" hidden><label for="dbgRuleText">Фрагмент сообщения</label>
+    <div id="dbgRuleEntry" hidden><label for="dbgRuleText">${esc(tr("Фрагмент сообщения"))}</label>
       <input id="dbgRuleText" maxlength="1000" autocomplete="off">
-      <button type="button" id="dbgRuleDone" title="Готово (Enter)" aria-label="Готово">${icon("check")}</button>
-      <button type="button" id="dbgRuleBack" title="Отменить ввод (Esc)" aria-label="Отменить ввод">${icon("x")}</button></div>
-    <div class="dbgRuleActions"><button type="button" id="dbgRuleAdd">Добавить…</button>
-      <button type="button" id="dbgRuleEdit">Изменить…</button>
-      <button type="button" id="dbgRuleRemove">Удалить</button></div>
+      <button type="button" id="dbgRuleDone" title="${esc(tr("Готово (Enter)"))}" aria-label="${esc(tr("Готово"))}">${icon("check")}</button>
+      <button type="button" id="dbgRuleBack" title="${esc(tr("Отменить ввод (Esc)"))}" aria-label="${esc(tr("Отменить ввод"))}">${icon("x")}</button></div>
+    <div class="dbgRuleActions"><button type="button" id="dbgRuleAdd">${esc(tr("Добавить…"))}</button>
+      <button type="button" id="dbgRuleEdit">${esc(tr("Изменить…"))}</button>
+      <button type="button" id="dbgRuleRemove">${esc(tr("Удалить", {}, "remove"))}</button></div>
     <p id="dbgRuleHint"></p></div>`;
 
   /** Fill the fields and return the function that reads the draft. */
@@ -85,9 +85,9 @@ window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
     }
 
     function hint() {
-      $("dbgRuleHint").textContent = draft.errors ? "Остановка на любом исключении. Фильтры сохраняются, но сейчас не действуют."
-        : draft.filters.some((row) => row.enabled) ? "Остановка, если сообщение содержит хотя бы один отмеченный фрагмент."
-          : "Остановка по ошибке выключена.";
+      $("dbgRuleHint").textContent = draft.errors ? tr("Остановка на любом исключении. Фильтры сохраняются, но сейчас не действуют.")
+        : draft.filters.some((row) => row.enabled) ? tr("Остановка, если сообщение содержит хотя бы один отмеченный фрагмент.")
+          : tr("Остановка по ошибке выключена.");
     }
 
     function draw() {
@@ -95,7 +95,7 @@ window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
       list.innerHTML = draft.filters.map(({ text, enabled }, i) => text.toLowerCase().includes(query)
         ? `<div data-filter="${i}"><input type="checkbox" aria-label="${esc(text)}"${checked(enabled)}>
           <button type="button">${esc(text)}</button></div>` : "").join("") ||
-        `<p>${draft.filters.length ? "Ничего не найдено" : "Фильтров нет"}</p>`;
+        `<p>${draft.filters.length ? tr("Ничего не найдено") : tr("Фильтров нет")}</p>`;
       hint();
       return mark();
     }
@@ -117,8 +117,8 @@ window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
 
     function accept() {
       const text = input.value.trim();
-      if (!text) throw Error("Введите фрагмент сообщения.");
-      if (draft.filters.some((row) => row !== editing && row.text === text)) throw Error("Такой фрагмент уже есть в списке.");
+      if (!text) throw Error(tr("Введите фрагмент сообщения."));
+      if (draft.filters.some((row) => row !== editing && row.text === text)) throw Error(tr("Такой фрагмент уже есть в списке."));
       if (editing) editing.text = text;
       else draft.filters.push(editing = { text, enabled: true });
       current = editing;
@@ -211,7 +211,7 @@ window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
   }
 
   function open(chosen, edit) {
-    projects.modal("Остановка по ошибке", fields(), "Применить", () => {
+    projects.modal(tr("Остановка по ошибке"), fields(), tr("Применить"), () => {
       const next = read();
       return change(() => next).then(render);
     });
@@ -242,10 +242,10 @@ window.createDebugErrors = ({ settings, configure, body, render, fail }) => {
       if (!rule) return;
       const { text, box } = rule, enabled = !box.checked;
       projects.menuAt(e, [
-        [enabled ? "Включить" : "Выключить", enabled ? "circle-check" : "circle-off", () => toggle(text, enabled)],
-        ...(text === undefined ? [["Настроить…", "settings", () => open()]] : [
-          ["Изменить…", "pencil", () => open(text, true)],
-          ["Удалить", "trash-2", () => removeFilter(text)],
+        [enabled ? tr("Включить") : tr("Выключить"), enabled ? "circle-check" : "circle-off", () => toggle(text, enabled)],
+        ...(text === undefined ? [[tr("Настроить…"), "settings", () => open()]] : [
+          [tr("Изменить…"), "pencil", () => open(text, true)],
+          [tr("Удалить", {}, "remove"), "trash-2", () => removeFilter(text)],
         ]),
       ]);
     });

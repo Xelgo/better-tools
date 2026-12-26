@@ -308,12 +308,10 @@ class McpModules(McpArea):
         self.assertEqual(self.text(self.extension), method("Свой"))
         self.assertEqual(self.ask("read_module_source", "Учёт", **module)["project"], "configuration")
 
-    def test_other_tools_name_the_main_configuration(self):
-        for tool, args in (("list_subsystems", {}), ("get_configuration_properties", {})):
-            with self.subTest(tool):
-                self.assertIn('только с основной конфигурацией "Учёт"', self.ask(tool, **args)["error"])
-                self.assertEqual(self.ask(tool, "Нет", **args)["error"], "Проверьте projectName в list_projects.")
-        self.assertNotIn("error", self.ask("list_subsystems", "Учёт"))
+    def test_configuration_properties_name_the_main_configuration(self):
+        tool = "get_configuration_properties"
+        self.assertIn('только с основной конфигурацией "Учёт"', self.ask(tool)["error"])
+        self.assertEqual(self.ask(tool, "Нет")["error"], "Проверьте projectName в list_projects.")
 
     def test_list_projects(self):
         self.external()

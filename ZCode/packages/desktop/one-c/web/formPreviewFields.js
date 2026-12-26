@@ -81,7 +81,7 @@ window.formPreviewFields = function formPreviewFields({
     if (showStatus && x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
       status = bind(make("viewStatus"), x.ViewStatusAddition || {});
       for (const i of [1, 2])
-        status.append(make("filterTag", "Поле" + i + ": Значение" + i));
+        status.append(make("filterTag", tr("Поле{i}: Значение{i2}", { i: (i) + "", i2: (i) + "" })));
       if (x.ViewStatusLocation !== "Bottom") el.append(status);
     }
     const box = make("cells");
@@ -417,7 +417,7 @@ window.formPreviewFields = function formPreviewFields({
   }
   function checkBox(x, label) {
     const place = x.TitleLocation || "Auto";
-    if (x.CheckBoxType === "Tumbler") return optionField(x, label, ["Да", "Нет"], true);
+    if (x.CheckBoxType === "Tumbler") return optionField(x, label, [tr("Да"), tr("Нет")], true);
     const el = make("check" + (x.CheckBoxType === "Switcher" ? " switcher" : ""));
     if (place !== "None") el.textContent = titleText(x, label);
     if (place === "Auto" || place === "Left") el.classList.add("leftTitle");
@@ -457,7 +457,7 @@ window.formPreviewFields = function formPreviewFields({
       const month = new Date(now.getFullYear(), now.getMonth() + i, 1);
       const panel = make("month");
       const header = make("monthHeader");
-      const name = month.toLocaleDateString("ru-RU", { month: "long" });
+      const name = month.toLocaleDateString(document.documentElement.lang || "ru-RU", { month: "long" });
       header.append(
         make("", month.getFullYear()),
         make("", name[0].toUpperCase() + name.slice(1)),
@@ -465,7 +465,7 @@ window.formPreviewFields = function formPreviewFields({
         make("", "›"),
       );
       panel.append(header);
-      for (const label of ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]) panel.append(make("", label));
+      for (const label of [tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Вс")]) panel.append(make("", label));
       const day = new Date(month);
       day.setDate(1 - ((day.getDay() + 6) % 7));
       for (let j = 0; j < 42; j++, day.setDate(day.getDate() + 1)) {
@@ -481,8 +481,8 @@ window.formPreviewFields = function formPreviewFields({
     el.append(
       make(
         "calendarToday",
-        "Сегодня, " +
-          now.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }),
+        tr("Сегодня, {value}",
+          { value: (now.toLocaleDateString(document.documentElement.lang || "ru-RU", { day: "numeric", month: "long", year: "numeric" })) + "" }),
       ),
     );
     return el;

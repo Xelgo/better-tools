@@ -1,5 +1,6 @@
 """Designer source identification shared by attachment and recursive discovery."""
 
+from language import tr
 import codecs
 import json
 import os
@@ -22,7 +23,7 @@ def external_folder(root):
     settings = json.loads(marker.read_text("utf-8"))
     if (not isinstance(settings, dict) or settings.get("format") != 1
             or not isinstance(settings.get("version"), str) or not settings["version"]):
-        raise ValueError("Не удалось прочитать настройки папки внешних объектов")
+        raise ValueError(tr("Не удалось прочитать настройки папки внешних объектов"))
     return settings
 
 
@@ -41,13 +42,13 @@ def git_excluded(path):
 def external_member_name(name):
     existing_name(name)
     if name.casefold() in ("bin", "configuration"):
-        raise ValueError(f"Имя «{name}» зарезервировано в папке внешних объектов")
+        raise ValueError(tr("Имя «{name}» зарезервировано в папке внешних объектов", {"name": name}))
     return name
 
 
 def external_member(root, path):
     if path.parent.parent != root or path.stem != path.parent.name or path.suffix.lower() != ".xml":
-        raise ValueError("Выберите XML в каталоге объекта: <папка>/<имя>/<имя>.xml")
+        raise ValueError(tr("Выберите XML в каталоге объекта: <папка>/<имя>/<имя>.xml"))
     external_member_name(path.stem)
     return checked(path)
 
@@ -74,7 +75,7 @@ def external_members(root):
 def external_tree(path, *, include_settings=False):
     """Inspect the exact subtree Designer will read, including nested attachments."""
     if path.is_symlink() or path.resolve() != path:
-        raise ValueError(f"Ссылка в исходниках внешнего объекта · {path.name}")
+        raise ValueError(tr("Ссылка в исходниках внешнего объекта · {name}", {"name": path.name}))
     if path.is_file():
         yield path
     elif path.is_dir():
@@ -84,10 +85,10 @@ def external_tree(path, *, include_settings=False):
                 if not include_settings and (entry.name.lower() == ".git" or is_service_path(Path(path.name, entry.name))):
                     continue
                 if linked(entry):
-                    raise ValueError(f"Ссылка в исходниках внешнего объекта · {entry.name}")
+                    raise ValueError(tr("Ссылка в исходниках внешнего объекта · {name}", {"name": entry.name}))
                 yield from external_tree(Path(entry.path), include_settings=include_settings)
     elif path.exists():
-        raise ValueError(f"Недопустимый файл в исходниках внешнего объекта · {path.name}")
+        raise ValueError(tr("Недопустимый файл в исходниках внешнего объекта · {name}", {"name": path.name}))
 
 
 def encode_text(raw, text, *, empty_eol="\n", keep_lines=False):
@@ -110,21 +111,21 @@ def encode_text(raw, text, *, empty_eol="\n", keep_lines=False):
 def directory(path):
     root = Path(path)
     if not root.is_absolute() or not root.is_dir():
-        raise ValueError("Укажите полный путь к папке проекта")
+        raise ValueError(tr("Укажите полный путь к папке проекта"))
     root = root.resolve()
     if is_service_path(root):
-        raise ValueError("Выберите папку вне служебных каталогов IDE")
+        raise ValueError(tr("Выберите папку вне служебных каталогов IDE"))
     return root
 
 
 def configuration_descriptor(root):
     file = root / "Configuration.xml"
     if not file.is_file() or file.resolve() != file:
-        raise ValueError("В выбранной папке нужен Configuration.xml")
+        raise ValueError(tr("В выбранной папке нужен Configuration.xml"))
     obj = xml(file)
     cfg = obj.find("Configuration")
     if obj.tag != "MetaDataObject" or cfg is None or not cfg.findtext("Properties/Name", "").strip():
-        raise ValueError("Не найдено имя конфигурации")
+        raise ValueError(tr("Не найдено имя конфигурации"))
     return cfg, cfg.find("Properties/ConfigurationExtensionPurpose") is not None
 
 
@@ -135,18 +136,18 @@ def configuration_source(path):
 
 def external_descriptor(file):
     if file.suffix.lower() != ".xml" or not file.is_file() or file.is_symlink():
-        raise ValueError("Укажите XML-файл внешней обработки или отчёта, .epf или .erf")
+        raise ValueError(tr("Укажите XML-файл внешней обработки или отчёта, .epf или .erf"))
     if file.name.startswith("@") or file.name.lower() == "configuration.xml" or file.stem in (".", ".."):
-        raise ValueError("Недопустимое имя файла обработки")
+        raise ValueError(tr("Недопустимое имя файла обработки"))
     return external_object(file)
 
 
 def external_source(path):
     file = Path(path)
     if is_service_path(file.resolve()) or external_bin(file) or external_bin(file.resolve()):
-        raise ValueError("Выберите объект вне служебных каталогов IDE")
+        raise ValueError(tr("Выберите объект вне служебных каталогов IDE"))
     if not file.is_absolute():
-        raise ValueError("Укажите полный путь к внешней обработке или отчёту")
+        raise ValueError(tr("Укажите полный путь к внешней обработке или отчёту"))
     if file.is_dir():
         candidates = []
         for candidate in file.glob("*.xml"):
@@ -157,7 +158,7 @@ def external_source(path):
             except (ValueError, ET.ParseError):
                 continue
         if len(candidates) != 1:
-            raise ValueError("Выберите один XML-файл внешней обработки или отчёта")
+            raise ValueError(tr("Выберите один XML-файл внешней обработки или отчёта"))
         return candidates[0]
     external_descriptor(file)
     return file.resolve()
@@ -188,13 +189,13 @@ def selected_source(root, item):
     if (relative.anchor or ".." in relative.parts or any(p.lower() == ".git" for p in relative.parts)
             or is_service_path(relative) or path.resolve() != path or not path.is_relative_to(root)
             or external_bin(path)):
-        raise ValueError("Недопустимый путь к исходникам")
+        raise ValueError(tr("Недопустимый путь к исходникам"))
     try:
         current = identify(root, path)
     except (LookupError, ET.ParseError, OSError, ValueError):
-        raise ValueError(f"Не удалось прочитать {relative}. Повторите поиск.") from None
+        raise ValueError(tr("Не удалось прочитать {relative}. Повторите поиск.", {'relative': format(relative)})) from None
     if any(item[key] != value for key, value in current.items()):
-        raise ValueError(f"Изменились исходники {relative}. Повторите поиск.")
+        raise ValueError(tr("Изменились исходники {relative}. Повторите поиск.", {'relative': format(relative)}))
     return path, current
 
 
@@ -228,11 +229,11 @@ def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
                 ):
                     continue
                 if linked(entry):
-                    raise ValueError("В метаданных обнаружена ссылка · " + rel)
+                    raise ValueError(tr("В метаданных обнаружена ссылка · {rel}", {'rel': rel}))
                 name = entry.name
                 if name.endswith((" ", ".")) or invalid(name) or reserved(name):
                     if full_copy:
-                        raise ValueError("Недопустимое имя файла · " + rel)
+                        raise ValueError(tr("Недопустимое имя файла · {rel}", {'rel': rel}))
                     continue
                 if entry.is_dir():
                     if (full_copy or rel.lower() != "ext/parentconfigurations") and rel != "Configuration.xml":
@@ -269,11 +270,11 @@ def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
 def discover(body, registered):
     root = directory(body["path"])
     if external_bin(root):
-        raise ValueError("Каталог bin содержит готовые файлы сборки")
+        raise ValueError(tr("Каталог bin содержит готовые файлы сборки"))
     if body["mode"] == "git":
         root = clone(root, body["repository"], body["folder"])
     elif body["mode"] not in ("folder", "external"):
-        raise ValueError("Неизвестный источник проектов")
+        raise ValueError(tr("Неизвестный источник проектов"))
     external_only = body["mode"] == "external"
     projects, skipped = [], []
     stack = [(root, False)]

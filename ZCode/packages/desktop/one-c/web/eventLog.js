@@ -1,9 +1,9 @@
 window.eventLog = (() => {
   const panel = $("journal"), list = $("eventList"), rows = $("eventRows"), details = $("eventDetails");
   const search = $("eventSearch"), level = $("eventLevel"), dialog = $("eventDialog");
-  const labels = {info: "Информация", warning: "Предупреждение", error: "Ошибка"};
+  const labels = {info: tr.mark("Информация"), warning: tr.mark("Предупреждение"), error: tr.mark("Ошибка")};
   const icons = {info: "info", warning: "triangle-alert", error: "circle-x"};
-  const clock = new Intl.DateTimeFormat("ru-RU", {
+  const clock = new Intl.DateTimeFormat(document.documentElement.lang, {
     day: "2-digit", month: "2-digit", year: "numeric",
     hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
   });
@@ -16,7 +16,7 @@ window.eventLog = (() => {
   function report(severity, message, stack = "") {
     if (!message) return;
     // 日志和面板保存共用 keepalive 配额，读完响应且不要递归报告日志错误。
-    fetch("/api/events", {
+    apiFetch("events", {
       method: "POST", keepalive: true,
       headers: {"Content-Type": "application/json", "X-1C-Editor": "1"},
       body: JSON.stringify({level: severity, message: String(message).slice(0, 4096),
@@ -48,7 +48,7 @@ window.eventLog = (() => {
     if (!entry) return;
     rows.querySelector('[data-id="' + entry.id + '"]')?.setAttribute("aria-expanded", "true");
     details.dataset.level = entry.level;
-    $("eventSeverity").textContent = labels[entry.level];
+    $("eventSeverity").textContent = tr(labels[entry.level]);
     $("eventMeta").textContent = entry.source + " · " + timestamp(entry.time);
     $("eventMessage").textContent = entry.message;
     $("eventStack").hidden = !entry.details;
@@ -67,7 +67,7 @@ window.eventLog = (() => {
     item.firstChild.textContent = timestamp(entry.time);
     const badge = item.querySelector("i");
     badge.innerHTML = icon(icons[entry.level]);
-    badge.title = labels[entry.level];
+    badge.title = tr(labels[entry.level]);
     badge.setAttribute("role", "img");
     badge.setAttribute("aria-label", badge.title);
     badge.nextElementSibling.textContent = entry.message;
@@ -85,9 +85,9 @@ window.eventLog = (() => {
     if (selectedIndex >= shown) shown = selectedIndex + 1;
     const visible = matches.slice(0, shown);
     if (selected && selectedIndex === -1) select(null);
-    $("eventCount").textContent = matches.length + " из " + entries.length;
+    $("eventCount").textContent = tr("{length} из {length2}", { length: (matches.length) + "", length2: (entries.length) + "" });
     $("eventEmpty").hidden = !!matches.length;
-    $("eventEmpty").textContent = entries.length ? "Нет событий по заданным условиям" : "В журнале пока нет событий";
+    $("eventEmpty").textContent = entries.length ? tr("Нет событий по заданным условиям") : tr("В журнале пока нет событий");
     $("eventMore").hidden = matches.length <= shown;
     // Keep the focused row and current scroll anchor while new events arrive.
     const keep = new Set(visible.map(e => e.id));
@@ -123,16 +123,16 @@ window.eventLog = (() => {
   $("eventCopy").onclick = async () => {
     try {
       await navigator.clipboard.writeText(line(selected));
-      status("Событие скопировано");
+      status(tr("Событие скопировано"));
     } catch {
-      status("Не удалось скопировать событие", true, false);
+      status(tr("Не удалось скопировать событие"), true, false);
     }
   };
 
   async function read() {
     const warning = $("eventWarning");
     try {
-      const response = await fetch("/api/events?after=" + (entries.at(-1)?.id || 0));
+      const response = await apiFetch("events?after=" + (entries.at(-1)?.id || 0));
       const data = await response.json();
       if (!response.ok) throw Error(data.error);
       if (data.entries.length || !entries.length) {
@@ -145,7 +145,7 @@ window.eventLog = (() => {
       $("eventExport").disabled = !entries.length;
       return true;
     } catch {
-      warning.textContent = "Не удалось обновить журнал. Повторяем подключение…";
+      warning.textContent = tr("Не удалось обновить журнал. Повторяем подключение…");
       warning.hidden = false;
       $("eventExport").disabled = true;
       return false;
@@ -179,14 +179,14 @@ window.eventLog = (() => {
   function preview() {
     const start = Date.parse(from.value), end = Date.parse(to.value) + 60000;
     let error = "";
-    if (!Number.isFinite(start) || !Number.isFinite(end)) error = "Укажите обе даты";
-    else if (end <= start) error = "Начало позже окончания";
+    if (!Number.isFinite(start) || !Number.isFinite(end)) error = tr("Укажите обе даты");
+    else if (end <= start) error = tr("Начало позже окончания");
     const source = useFilters.checked ? filtered(snapshot) : snapshot;
     const duration = durations[period.value];
     const lower = duration ? capturedAt - duration : start;
     exported = period.value === "all" ? source : source.filter(e => e.time >= lower && e.time < end);
     $("eventSave").disabled = !!error || !exported.length;
-    $("eventSummary").textContent = error || (exported.length ? "Записей в файле · " + exported.length : "Нет событий за период");
+    $("eventSummary").textContent = error || (exported.length ? tr("Записей в файле · {length}", { length: (exported.length) + "" }) : tr("Нет событий за период"));
   }
   function preset() {
     if (period.value !== "custom") {
@@ -205,8 +205,8 @@ window.eventLog = (() => {
     useFilters.checked = Boolean(level.value || search.value.trim());
     $("eventFiltered").hidden = !useFilters.checked;
     $("eventRetention").hidden = snapshot.length < limit;
-    $("eventRetention").textContent = "Доступны последние " + limit.toLocaleString("ru-RU") +
-      " событий с " + timestamp(snapshot[0].time);
+    $("eventRetention").textContent = tr("Доступны последние {value} событий с {value2}",
+      { value: (limit.toLocaleString(document.documentElement.lang)) + "", value2: (timestamp(snapshot[0].time)) + "" });
     preset();
     dialog.showModal();
   };
