@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from check_metadata_scenarios import APP, MCP, xml, reader, sync_playwright, expect
-from clean_dump import dump, launch
+from clean_dump import launch, scenario_copy
 
 
 def exercise(root, page, url, client):
@@ -94,7 +94,7 @@ def exercise(root, page, url, client):
 if __name__=="__main__":
     os.environ["ONEC_NO_LSP"]="1"
     with tempfile.TemporaryDirectory(prefix="bt-forms-page-") as tmp:
-        root = dump(Path(tmp) / "src")
+        root = scenario_copy(Path(tmp) / "src")
         with reader(root) as url,sync_playwright() as pw,subprocess.Popen(
             ["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8"
         ) as proc:

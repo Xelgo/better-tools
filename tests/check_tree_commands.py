@@ -191,7 +191,7 @@ def exercise(browser, base, linked):
         key("Escape")
         dialog("treeHelp")
         page.fill("#helpSource", "<html><body>Проверка</body></html>")
-        key("Control+s")  # This modal uses the configured binding directly.
+        key("ControlOrMeta+s")
         expect(page.locator("#wsDialog")).to_be_hidden()
         assert "Проверка" in (ext / "Help/ru.html").read_text("utf-8-sig")
         dialog("treeHelp")

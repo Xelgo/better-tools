@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
-from clean_dump import dump, launch
+from clean_dump import launch, scenario_source
 
 
 def exercise(pw, root, url):
@@ -242,7 +242,7 @@ def exercise(pw, root, url):
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp) / "src"
     root.mkdir()
-    source = Path(sys.argv[1]) if len(sys.argv) > 1 else dump(Path(temp) / "example")
+    source = scenario_source(Path(temp) / "example")
     shutil.copyfile(source / "Configuration.xml", root / "Configuration.xml")
     sample = Path("Documents/СчетНаОплатуПокупателю.xml")
     if (source / sample).exists():

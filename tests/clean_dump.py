@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,6 +13,32 @@ from check_forms import descriptor, write
 DOCUMENT, CATALOG = "СчетНаОплатуПокупателю", "Валюты"
 FORM = "ФормаДокумента"
 OBJECT_MODULE = f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl"
+
+
+def scenario_source(example):
+    """The optional first argument is read only. Callers edit disposable copies."""
+    if len(sys.argv) > 1:
+        source = Path(sys.argv[1])
+        print("Выгрузка:", source, flush=True)
+        return source
+    print("Учебная выгрузка:", example, flush=True)
+    dump(example)
+    config = example / "Configuration.xml"
+    text = config.read_text("utf-8-sig")
+    for name, module in (("СписаниеНДС", "Manager"), ("АвансовыйОтчет", "Object")):
+        text = text.replace("</ChildObjects>", f"<Document>{name}</Document></ChildObjects>")
+        write(example, f"Documents/{name}.xml", descriptor("Document", name))
+        write(example, f"Documents/{name}/Ext/{module}Module.bsl", "// Пример")
+    write(example, config.name, text)
+    return example
+
+
+def scenario_copy(root, *files):
+    source = scenario_source(root.parent / "example")
+    for rel in ("Configuration.xml", *files):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / rel, root / rel)
+    return root
 
 
 def launch(pw, **options):

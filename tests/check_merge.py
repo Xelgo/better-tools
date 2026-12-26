@@ -20,8 +20,6 @@ def check_folder_picker():
     # Keep the reader's isolated import path and replace only the interactive dialog.
     script = """
 import runpy, sys
-from unittest.mock import Mock
-sys.modules["tkinter"] = Mock()
 from tkinter import filedialog
 picker = sys.argv[1]
 sys.argv = [picker, "folder"]

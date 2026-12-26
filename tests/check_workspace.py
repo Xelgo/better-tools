@@ -356,22 +356,31 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.check("#wsWindowsAuth")
             expect(page.locator("#wsPassword")).to_be_hidden()
             page.uncheck("#wsWindowsAuth")
-            secret = os.urandom(16).hex()
-            page.fill("#wsPassword", secret)
         else:
             expect(page.locator("#wsWindowsAuth")).to_be_hidden()
-        page.click("#wsApply")
+        secret = os.urandom(16).hex()
+        page.fill("#wsPassword", secret)
+        with page.expect_response(lambda r: r.url == url + "/api/workspace" and r.request.method == "POST") as reply:
+            page.click("#wsApply")
+        assert secret in reply.value.request.post_data and secret not in reply.value.text()
+        stored = reply.value.ok
+        if not stored:
+            # macOS has no password store. Linux needs an unlocked Secret Service.
+            assert os.name != "nt" and reply.value.status == 400
+            expect(page.locator("#wsError")).to_contain_text("парол")
+            assert secret not in page.request.get(url + "/api/workspace").text()
+            page.fill("#wsPassword", "")
+            page.click("#wsApply")
         expect(page.locator(".projectRow").last).to_contain_text("Вторая база")
         saved = page.request.get(url + "/api/workspace").text()
-        assert "protectedPassword" not in saved
-        if os.name == "nt":
-            assert secret not in saved and "hasPassword" in saved
+        assert secret not in saved and "protectedPassword" not in saved
+        assert ("hasPassword" in saved) == stored
 
         def properties():
             page.locator("#wsApps button").filter(has_text="Вторая база").click(button="right")
             page.get_by_role("menuitem", name="Открыть свойства…").click()
             expect(page.locator("#wsPassword")).to_have_value("")
-            if os.name == "nt":
+            if stored:
                 expect(page.locator("#wsKeepPassword")).to_be_checked()
             else:
                 expect(page.locator("#wsKeepPassword")).to_be_hidden()

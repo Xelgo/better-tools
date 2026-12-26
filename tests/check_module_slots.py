@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from check_metadata_scenarios import APP, MCP, reader
-from check_forms import descriptor, write
+from clean_dump import scenario_copy
 from metadata import plural
 
 
@@ -59,9 +59,7 @@ def check(c,root):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="bt-modules-") as tmp:
-        root=Path(tmp)/"src"
-        write(root, "Configuration.xml", descriptor("Configuration", "Пример", "<Document>АвансовыйОтчет</Document>"))
-        write(root, "Documents/АвансовыйОтчет.xml", descriptor("Document", "АвансовыйОтчет"))
+        root = scenario_copy(Path(tmp) / "src", "Documents/АвансовыйОтчет.xml")
         with reader(root) as url,subprocess.Popen(["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,encoding="utf8") as proc:
             try:check(MCP(proc),root)

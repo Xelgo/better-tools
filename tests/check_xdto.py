@@ -3,7 +3,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import subprocess
-from shutil import which
 from xml.etree import ElementTree as ET
 
 from check_forms import descriptor, write, reader, sync_playwright, expect
@@ -26,7 +25,7 @@ def fixture(root):
 
 
 def compile_schema(*paths):
-    subprocess.run([which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+    subprocess.run(["powershell.exe" if os.name == "nt" else "pwsh", "-NoProfile", "-NonInteractive", "-Command",
                     "$ErrorActionPreference='Stop'; $s=New-Object System.Xml.Schema.XmlSchemaSet;"
                     "$s.XmlResolver=$null; foreach ($file in $env:TEST_SCHEMA.Split('|')) {"
                     "$null=$s.Add([System.Xml.Schema.XmlSchema]::Read("

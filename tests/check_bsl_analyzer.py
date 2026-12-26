@@ -8,7 +8,7 @@ import tempfile
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
-from clean_dump import dump, launch
+from clean_dump import launch, scenario_source
 from storage import root_key, write_json
 from metadata import xml
 
@@ -117,7 +117,7 @@ def run(browser, base, reopen, missing=False):
         expect(page.locator("#wsDialog")).to_be_visible()
         expect(page.locator("#wsDialog")).not_to_contain_text("Движок BSL")
         page.click("#wsCancel")
-        page.keyboard.press("Control+Shift+m")
+        page.keyboard.press("ControlOrMeta+Shift+m")
         page.click("#checkProject")
         expect(page.locator("#projectProgress")).to_contain_text("Проверено", timeout=60000)
         expect(page.locator("#projectProgress")).not_to_contain_text("Сбоев")
@@ -141,7 +141,7 @@ def run(browser, base, reopen, missing=False):
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
     base = Path(folder).resolve()
-    source = Path(sys.argv[1]) if len(sys.argv) > 1 else dump(base / "example")
+    source = scenario_source(base / "example")
     for name in ["first", "second"]:
         root = base / name
         for rel in ("Configuration.xml", "Documents/СчетНаОплатуПокупателю.xml", module,

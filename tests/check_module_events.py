@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 from check_metadata_scenarios import APP, MCP, reader
-from check_forms import descriptor, write
+from clean_dump import scenario_copy
 from bsl_service import LanguageServer
 from metadata import Dump
 from module_slots import filter_diagnostics
@@ -45,10 +45,8 @@ def check(root,client):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="bt-ls-events-") as tmp:
-        root=Path(tmp)/"src"
-        write(root, "Configuration.xml", descriptor("Configuration", "Пример", "<Document>АвансовыйОтчет</Document>"))
-        write(root, "Documents/АвансовыйОтчет.xml", descriptor("Document", "АвансовыйОтчет"))
-        write(root, "Documents/АвансовыйОтчет/Ext/ObjectModule.bsl", "// Пример")
+        root = scenario_copy(Path(tmp) / "src", "Documents/АвансовыйОтчет.xml",
+                             "Documents/АвансовыйОтчет/Ext/ObjectModule.bsl")
         (root/"bsl-analyzer.toml").write_text(
             "[diagnostics.parameters.UnusedLocalMethod]\ncheckObjectModule = true\n",encoding="utf8")
         with reader(root) as url,subprocess.Popen(["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,

@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from check_metadata_scenarios import APP, MCP, reader, sync_playwright, expect
-from clean_dump import dump, launch
+from clean_dump import OBJECT_MODULE, launch, scenario_copy
 
 def form_actions(page, client, form):
     # Exercise the dialogs and forward their binding requests to the stdio tools.
@@ -217,7 +217,7 @@ def exercise(page, client, root):
 if __name__=="__main__":
     os.environ["ONEC_NO_LSP"]="1"
     with tempfile.TemporaryDirectory(prefix="bt-live-") as tmp:
-        root = dump(Path(tmp) / "src")
+        root = scenario_copy(Path(tmp) / "src", "Documents/СчетНаОплатуПокупателю.xml", OBJECT_MODULE)
         with reader(root) as url, sync_playwright() as pw, subprocess.Popen(
             ["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8"
         ) as proc:

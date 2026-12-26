@@ -71,6 +71,13 @@ class Reader(unittest.TestCase):
         self.tabs = self.workspace.file.with_name("tabs.json")
         self.pin = dict(mode="object", path=self.config.name)
 
+    def test_project_path_alias_keeps_registered_folder(self):
+        alias = self.root / ".." / self.root.name
+        body = dict(op="project", id="main", path=str(alias), label="Пример", revision=0)
+        state = self.api("workspace", body)
+        self.assertEqual(state["projects"][0]["path"], str(self.root))
+        self.api("workspace", dict(body, revision=state["revision"], path=str(self.root.parent)), 400)
+
     def test_bad_entry_does_not_hide_valid_tabs(self):
         last = dict(mode="xml", path=self.config.name)
         write_json(self.tabs, [self.pin, None, {}, {"path": 17}, last])
