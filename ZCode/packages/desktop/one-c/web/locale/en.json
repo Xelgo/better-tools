@@ -3428,6 +3428,7 @@
   "расчёт не закончен": "calculation incomplete",
   "родитель ": "parent ",
   "с": "s",
+  "с\u0004from": "from",
   "с {value}": "from {value}",
   "системы": "system",
   "снимок повреждён или относится к другой конфигурации": "the snapshot is corrupt or belongs to another configuration",

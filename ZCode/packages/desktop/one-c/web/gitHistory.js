@@ -317,7 +317,10 @@ window.gitHistory = (() => {
     running.details?.abort();
     details = null;
     rows = [];
-    $("gitCommitInfo").innerHTML = `<p class="gitDetailsHint">${esc(tr("Выберите коммит, чтобы увидеть изменённые объекты"))}</p>`;
+    const hint = document.createElement("p");
+    hint.className = "gitDetailsHint";
+    hint.textContent = tr("Выберите коммит, чтобы увидеть изменённые объекты");
+    $("gitCommitInfo").replaceChildren(hint);
     composition.draw();
     $("gitDetails").inert = false;
   }

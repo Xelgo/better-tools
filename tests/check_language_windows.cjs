@@ -16,7 +16,7 @@ function page(lang) {
     document, kindNames: {}, $: () => ({}), matchMedia: () => ({ addEventListener() {} }),
   });
   context.window = context;
-  for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "querySyntax"]) {
+  for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "queryModel", "querySyntax"]) {
     vm.runInContext(read(file + ".js"), context, { filename: file + ".js" });
   }
   return context;
@@ -41,6 +41,8 @@ for (const lang of ["ru", "en"]) {
   assert.equal(formHandler.generated(form, { event: "Open" }), "ПриОткрытииПосле");
   assert.throws(() => formHandler.generated(form, { event: "Absent" }),
     en ? /Event unavailable for this form/ : /Событие недоступно для этой формы/);
+  assert.equal(tr("с", {}, "from"), en ? "from" : "с");
+  assert.equal(tr("с"), en ? "s" : "с");
   assert.equal(querySyntax.clauses.category, en ? "Query" : "Запрос");
   assert.equal(querySyntax.clauses.items[0].label, "ВЫБРАТЬ");
   assert.deepEqual([0, 1, 2, 11, 21].map(n => tr.n(n, "байт|байт|байт")),

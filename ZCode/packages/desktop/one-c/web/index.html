@@ -647,7 +647,7 @@
                 <input id="gitSearch" type="search" placeholder="Сообщение или хеш" aria-label="Сообщение или хеш">
                 <input id="gitAuthor" type="search" list="gitAuthors" placeholder="Автор" aria-label="Автор">
                 <datalist id="gitAuthors"></datalist>
-                <label>с <input id="gitSinceText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="С даты"></label>
+                <label data-meaning="from">с <input id="gitSinceText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="С даты"></label>
                 <input id="gitSince" type="date" aria-label="Выбрать начальную дату">
                 <label>по <input id="gitUntilText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="По дату"></label>
                 <input id="gitUntil" type="date" aria-label="Выбрать конечную дату">
@@ -1483,7 +1483,7 @@
     <script src="baseStatus.js"></script>
     <script src="projects.js"></script>
     <script src="metadataWatch.js"></script>
-    <script src="moduleMerge.js"></script>
+    <script src="moduleMerge.js" defer></script>
     <script src="showPanel.js"></script>
     <script src="panels.js"></script>
     <script src="eventLog.js"></script>

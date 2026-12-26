@@ -296,7 +296,7 @@ function formDataRows(t, groups, focus) {
   const cmd = tab==="Команды";
   const q = normalized(t.dataQuery);
   paneTabs("dataTabs", tab);
-  $("dataTitle").textContent = tab;
+  $("dataTitle").textContent = tr(tab);
   $("addFormAttribute").hidden = !attr;
   $("addFormAttribute").disabled = !t.support || !t.doc.formPaths;
   $("editFormAttribute").hidden = !attr;
