@@ -6,13 +6,19 @@ from xml.sax.saxutils import escape
 import creation
 import extension_forms
 from extension_fields import standards
-from metadata import NAME, localized, type_summary
+from metadata import NAME, TYPE_NAMES, localized, type_summary
 from properties import _spans
 from standard_attributes import DEFAULTS
 
 ORDER = ("ManualQuery", "DynamicDataRead", "QueryText", "Field", "Parameter", "KeyType", "KeyField",
          "MainTable", "AutoSaveUserSettings", "GetInvisibleFieldPresentations", "ListSettings")
 KEYS = {"", "RowNumber", "FieldValue", "RowKey"}
+TABLES = {kind.casefold(): kind for kind in DEFAULTS if kind != "TabularSection"}
+for kind in tuple(TABLES.values()):
+    label = TYPE_NAMES.get(kind + "Ref") or TYPE_NAMES.get(kind + "RecordSet")
+    if label:
+        TABLES[label.removesuffix("Ссылка").removesuffix("НаборЗаписей").replace("ё", "е").casefold()] = kind
+TABLES["журналдокументов"] = "DocumentJournal"
 
 
 def settings(attr):
@@ -24,7 +30,7 @@ def settings(attr):
 
 def source(dump, table):
     kind, _, name = table.partition(".")
-    if not dump or kind not in DEFAULTS or kind == "TabularSection" or not NAME.fullmatch(name):
+    if not dump or kind not in TABLES.values() or not NAME.fullmatch(name):
         return None
     if getattr(dump, "base_dump", None):
         dump = extension_forms.Objects(dump, dump.base_dump)
@@ -43,6 +49,8 @@ def values(spec, old, dump):
         raise ValueError("Основная таблица не найдена в конфигурации")
     if not table and not spec["manual"]:
         raise ValueError("Выберите основную таблицу")
+    if not spec["manual"] and (old["manual"] or query != old["query"]):
+        query = ""
     if spec["manual"] and not query.strip():
         raise ValueError("Введите текст запроса")
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", query):
@@ -136,11 +144,11 @@ def projection(query):
         last = field[-1]
         name = alias or (last if last == "*" or NAME.fullmatch(last) else f"Поле{index}")
         if name == "*" or NAME.fullmatch(name):
-            yield name, last
+            owner = field[-3].casefold() if len(field) >= 3 and field[-2] == "." else ""
+            yield name, last, owner
 
 
-def columns(attr, obj):
-    """A plain list stores standard fields by XML name. A manual query uses its output names."""
+def table_fields(obj):
     source_fields = {}
     if obj is not None:
         for item in standards(obj, ""):
@@ -150,14 +158,34 @@ def columns(attr, obj):
                 props = child.find("Properties")
                 if props is not None and (name := props.findtext("Name")):
                     source_fields[name] = (name, localized(props, "Synonym") or name, type_summary(props))
+    return source_fields
+
+
+def columns(attr, obj, dump):
+    """Standard fields use XML names, query columns use the names of the selection, even after a change of MainTable."""
+    main = table_fields(obj)
     if attr.findtext("Settings/ManualQuery") != "true":
-        return source_fields
-    by_name = {key.casefold(): info for code, info in source_fields.items() for key in (code, info[0])}
+        return main
+    query = attr.findtext("Settings/QueryText", "")
+    cleaned = re.sub(r'//[^\r\n]*|"[^"]*"', " ", query)
+    tables = {}
+    for prefix, name, alias in re.findall(
+            r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(\w+)\s*\.\s*(\w+)(?:\s+(?:КАК|AS)\s+(\w+))?", cleaned, re.I):
+        kind = TABLES.get(prefix.casefold().replace("ё", "е"))
+        if kind:
+            table = kind + "." + name
+            fields = main if table == attr.findtext("Settings/MainTable") else table_fields(source(dump, table))
+            tables[(alias or name).casefold()] = fields
+    if len(tables) == 1:
+        main = next(iter(tables.values()))
     result = {}
-    for name, field in projection(attr.findtext("Settings/QueryText", "")):
+    for name, field, owner in projection(query):
+        fields = tables.get(owner, main)
         if name == "*":
-            result.update((info[0], info) for info in source_fields.values())
+            for group in (tables.values() if not owner and tables else [fields]):
+                result.update((info[0], info) for info in group.values())
         else:
-            label, title, datatype = by_name.get(field.casefold(), (name, name, ""))
+            label, title, datatype = next((info for key, info in fields.items()
+                                           if field.casefold() in (key.casefold(), info[0].casefold())), (name, name, ""))
             result[name] = (name, title if name == label else name, datatype)
     return result

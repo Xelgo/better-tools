@@ -73,6 +73,7 @@ class DynamicList(unittest.TestCase):
             self.assertEqual([n.tag for n in box], ["ManualQuery", "DynamicDataRead", "QueryText", "MainTable", "ListSettings"])
             self.assertEqual(box.findtext("QueryText"), QUERY)
             self.assertEqual(set(paths), {"Список", "Список.Заказ", "Список.Товар", "Список.Код"})
+            self.assertEqual(paths["Список.Товар"]["dataType"], "Строка")
             self.assertEqual(xml(result).findtext(".//LabelField/DataPath"), "Список.Date")
             keyed, _, _ = self.edit(result, table="", keyType="RowKey", keys=["Заказ", "Код"])
             box = xml(keyed).find("Attributes/Attribute/Settings")
@@ -85,6 +86,32 @@ class DynamicList(unittest.TestCase):
             self.assertEqual([n.tag for n in box], ["ManualQuery", "DynamicDataRead", "MainTable", "ListSettings"])
             self.assertEqual(box.findtext("DynamicDataRead"), "false")
             self.assertEqual(box.findtext("MainTable"), "Catalog.Товары")
+
+    def test_query_sources_without_main_table(self):
+        query = "ВЫБРАТЬ Т.*, Д.Ссылка КАК Документ ИЗ Справочник.Товары КАК Т СОЕДИНЕНИЕ Документ.Заказы КАК Д ПО ИСТИНА"
+        _, _, paths = self.edit(self.raw, table="", manual=True, query=query)
+        self.assertIn("Список.Наименование", paths)
+        self.assertNotIn("Список.Дата", paths)
+        self.assertEqual(paths["Список.Документ"]["dataType"], "ДокументСсылка.Заказы")
+
+    def test_extension_uses_linked_tables_and_can_add_missing_settings(self):
+        extension = self.root.parent / "Расширение"
+        write(extension, "Configuration.xml", descriptor("Configuration", "Расширение"))
+        base = xml(self.root / "Catalogs/Товары.xml")[0].get("uuid")
+        props = (f"<ObjectBelonging>Adopted</ObjectBelonging>"
+                 f"<ExtendedConfigurationObject>{base}</ExtendedConfigurationObject>")
+        field = "<Attribute><Properties><Name>Расш_Цвет</Name></Properties></Attribute>"
+        write(extension, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", field, props))
+        dump = Dump(extension)
+        dump.base_dump = self.dump
+        self.dump = dump
+        raw = self.raw.replace(list_settings("Document.Заказы").replace("<ListSettings/>", KEEP).encode(), b"")
+        result, _, paths = self.edit(raw, table="Catalog.Товары")
+        self.assertIn("Список.Расш_Цвет", paths)
+        self.assertIn("Список.Description", paths)
+        self.assertEqual(xml(result).find(".//Settings").get("{http://www.w3.org/2001/XMLSchema-instance}type"), "DynamicList")
+        _, _, paths = self.edit(result, table="Document.Заказы")
+        self.assertIn("Список.Товар", paths)
 
     def test_invalid_settings_and_support(self):
         for changes in (dict(mode=0), dict(table="Catalog.Нет"), dict(table=""), dict(manual=True),
@@ -99,6 +126,7 @@ class DynamicList(unittest.TestCase):
         folder = self.root.parent / "Рабочая область"
         folder.mkdir()
         ws = Workspace(Dump(folder), self.root.parent / "profile/workspaces/ide.json")
+        self.addCleanup(ws.close)
         rel = self.path.removesuffix("/Ext/Form.xml")
         desc, module = rel + ".xml", rel + "/Ext/Form/Module.bsl"
         uid = xml(self.root / desc)[0].get("uuid")
@@ -132,6 +160,9 @@ class DynamicList(unittest.TestCase):
         expect(page.locator("#listTable")).to_have_value("Document.Заказы")
         page.check("#listManual")
         self.assertIn("Документ.Заказы", page.input_value("#listQuery"))
+        page.click("#listBuilder")
+        expect(page.locator("#queryTables button")).to_have_count(1)
+        page.click("#queryCancel")
         page.uncheck("#listRead")
         page.click("#listText")
         page.fill("#queryText", "ВЫБРАТЬ * ИЗ Справочник.")
@@ -156,6 +187,13 @@ class DynamicList(unittest.TestCase):
         page.click("#redoDraft")
         expect(field).to_be_visible()
         page.locator('#palette [data-key="Settings"] button').click()
+        page.select_option("#listTable", "")
+        page.select_option("#listKeyType", "FieldValue")
+        page.fill("#listKeys", "Заказ")
+        page.click("#wsApply")
+        expect(page.locator('#palette [data-key="KeyField"]')).to_contain_text("Заказ")
+        page.locator('#palette [data-key="KeyField"] button').click()
+        expect(page.locator("#listKeyType")).to_have_value("FieldValue")
         page.select_option("#listTable", "Catalog.Товары")
         expect(page.locator("#listQuery")).to_have_value(QUERY)
         page.click("#wsApply")

@@ -96,10 +96,11 @@ def data_paths(root, owner, dump=None):
             add(prefix, attr, collection=collection)
         if datatype.split(":")[-1] == "DynamicList":
             table = attr.findtext("Settings/MainTable", "")
-            obj = sources.get(tuple(table.partition(".")[::2]))
+            kind, _, name = table.partition(".")
+            obj = sources.get((kind, name))
             if obj is None or obj.findtext("Properties/ObjectBelonging") == "Adopted":
                 obj = dynamic_list.source(dump, table)
-            for key, (label, title, datatype) in dynamic_list.columns(attr, obj).items():
+            for key, (label, title, datatype) in dynamic_list.columns(attr, obj, dump).items():
                 path = prefix + "." + key
                 result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
                                     table=prefix, member=False, enum=False, title=title, dataType=datatype,

@@ -67,15 +67,16 @@ window.formPropertyGroups = (() => {
       const mainKeys = ["Name", "Title", "Type", "MainAttribute"];
       const usageKeys = ["SavedData", "View", "Edit", "FunctionalOptions", "FillCheck", "UseAlways", "Save"];
       const captions = { View:"Просмотр", Edit:"Редактирование" };
+      const list = formList.properties(t, node);
       for (const key of [...mainKeys, ...usageKeys]) {
+        if (key === usageKeys[0]) result.push(...list);
         for (const p of props.filter(p => p.key === key)) {
           result.push({ ...p, group: mainKeys.includes(key) ? "Основные" : "Использование",
             ...(p.savedFields && { display: valueOfProp(t, p).replaceAll("\n", ", ") }),
             label: captions[key] || p.label, disabled: p.disabled || (key === "MainAttribute" && otherMain) });
         }
       }
-      const list = formList.properties(t, node);
-      return result.concat(list, props.filter(p => !mainKeys.includes(p.key) && !usageKeys.includes(p.key) &&
+      return result.concat(props.filter(p => !mainKeys.includes(p.key) && !usageKeys.includes(p.key) &&
         !(list.length && p.key === "Settings")));
     }
     if (root) {

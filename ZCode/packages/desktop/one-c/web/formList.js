@@ -27,7 +27,7 @@ window.formList = (() => {
       const field = current ? parts[3] : key.startsWith(prefix) && parts[1];
       if (field && !known.has(prefix + field)) missing.add(path);
     }
-    return missing.size ? "Проверьте пути к данным. В списке нет полей — " + [...missing].join(", ") : "";
+    return missing.size ? "В списке нет полей — " + [...missing].join(", ") : "";
   }
   function properties(t, node) {
     const s = settings(t, node);
@@ -38,12 +38,12 @@ window.formList = (() => {
       ["MainTable", "Основная таблица", tableName(s.table) || "Не выбрана"],
       ["DynamicDataRead", "Динамическое считывание данных", s.read ? "Да" : "Нет"],
     ];
-    if (s.manual) {
-      rows.push(["QueryText", "Текст запроса", s.query.slice(0, 120) || "Открыть…"]);
-      if (!s.table) rows.push(["KeyField", "Поля ключа", s.keys.join(", ") || "Не выбраны"]);
-    }
     const lost = node.extensionOrigin !== "source" && warning(t, node.name);
     if (lost) rows.push(["MissingPaths", "Пути к данным", lost]);
+    if (s.manual) {
+      rows.push(["QueryText", "Текст запроса", s.query.length > 80 ? s.query.slice(0, 80) + "…" : s.query || "Открыть…"]);
+      if (!s.table) rows.push(["KeyField", "Поля ключа", s.keys.join(", ") || "Не выбраны"]);
+    }
     return rows.map(([key, label, value]) => ({ key, label, value, group: "Динамический список", kind: "formDetail", list: true }));
   }
   function open(t, node, focus) {
