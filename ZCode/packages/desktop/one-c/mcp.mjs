@@ -9,6 +9,7 @@ import { editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
+import { registerDumpTools } from "./mcpDump.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
@@ -259,6 +260,7 @@ tool(
 );
 
 registerDatabaseTools(tool);
+registerDumpTools(tool);
 tool(
   "get_tool_guide",
   "Назначение и параметры инструмента.",

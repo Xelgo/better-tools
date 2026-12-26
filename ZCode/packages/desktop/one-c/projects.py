@@ -20,6 +20,7 @@ from metadata import Dump, EXTERNAL_FORMATS
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
+from database_dump import database_dump
 from database_update import database_update
 from workspace_mcp import keep_main_connection, workspace_threads
 from platform_session import WorkspaceConnection, identity as session_identity
@@ -114,6 +115,7 @@ class Workspace:
         self.guard = threading.RLock()
         self.writer = threading.Lock()
         self.extension_query = None
+        self.dump_ticket = None
         self.compare_progress = None
         self.git_transfer = None
         self.git_paths = {}
@@ -1109,6 +1111,8 @@ class Workspace:
         with writer or nullcontext(), self.guard:
             if b.get("op") == "databaseUpdate":
                 return database_update(self, b)
+            if b.get("op") == "databaseDump":
+                return database_dump(self, b)
             if b.get("revision") != self.state["revision"]:
                 raise ValueError("Настройки уже изменены. Перечитайте рабочую область.")
             if b.get("op") == "original":
