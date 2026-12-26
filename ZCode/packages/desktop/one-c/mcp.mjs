@@ -13,6 +13,7 @@ import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
   changedProject,
+  createExternalMember,
   editMethod,
   listModules,
   listProjects,
@@ -389,6 +390,17 @@ tool(
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedProject,
+);
+tool(
+  "create_external_member",
+  "Создать объект в существующей общей папке внешних объектов. projectName — имя папки с kind=externalFolder из list_projects, kind — report (отчёт) или processor (обработка), name — имя объекта. path возвращается относительно папки. Для инструментов модуля используйте projectName и modulePath из ответа.",
+  {
+    projectName: z.string(),
+    kind: z.enum(["report", "processor"]),
+    name: z.string(),
+  },
+  (args) => createExternalMember(api, args),
+  false,
 );
 tool(
   "borrow_metadata",
