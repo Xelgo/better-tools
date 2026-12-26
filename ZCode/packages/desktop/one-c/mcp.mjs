@@ -28,6 +28,7 @@ import {
   editMethod,
   listModules,
   listProjects,
+  mainConfiguration,
   mainProject,
   metadataProject,
   moduleStructure,
@@ -104,13 +105,12 @@ tool(
 );
 tool(
   "get_server_status",
-  "Состояние Better Tools и доступные платформы.",
+  "Состояние Better Tools, установленные версии платформы и инструменты. Если основной конфигурации нет, project равен null.",
   {},
-  async () => ({
-    project: await mainProject(api),
-    versions: (await api("workspace")).versions,
-    tools: [...guides.keys()],
-  }),
+  async () => {
+    const { projects, versions } = await api("workspace");
+    return { project: mainConfiguration(projects), versions, tools: [...guides.keys()] };
+  },
   false,
 );
 tool(

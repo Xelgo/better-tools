@@ -1,10 +1,14 @@
 """Reorder existing metadata through the IDE writer and, with the SDK installed, real MCP stdio."""
 
 from contextlib import contextmanager
+from pathlib import Path
+import sys
 import subprocess
 import unittest
 from uuid import uuid4
 from xml.etree.ElementTree import tostring
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from check_forms import descriptor, write
 from check_metadata_scenarios import APP, MCP
