@@ -76,6 +76,25 @@ class FormWizard(Browser):
                              ["Список.Артикул", "Список.Code"])
             self.same_as_mcp(page, GOODS, "LIST", ["Артикул", "Код"], "Список")
 
+    def test_list_commands_and_search(self):
+        for path in (GOODS, ORDER):
+            with self.subTest(path=path), self.session() as page:
+                self.wizard(page, path, "LIST")
+                self.create(page, "Список")
+                form = xml(self.form(path, "Список"))
+                self.assertIsNone(form.find("AutoCommandBar").find("Autofill"))
+                table = form.find("ChildItems/Table")
+                self.assertEqual(table.findtext("DefaultItem"), "true")
+                self.assertEqual(table.findtext("CommandBarLocation"), "None")
+                self.assertEqual(table.findtext("ShowCommandBar"), "false")
+                self.assertEqual(table.findtext("AutoCommandBar/Autofill"), "false")
+                for tag, mode in (("SearchStringAddition", "SearchStringRepresentation"),
+                                  ("ViewStatusAddition", "ViewStatusRepresentation"),
+                                  ("SearchControlAddition", "SearchControl")):
+                    source = table.find(tag + "/AdditionSource")
+                    self.assertEqual(source.findtext("Item"), table.get("name"))
+                    self.assertEqual(source.findtext("Type"), mode)
+
     def test_document_header_and_table(self):
         with self.session() as page:
             box = self.wizard(page, ORDER, "OBJECT")
