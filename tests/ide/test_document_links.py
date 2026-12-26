@@ -28,6 +28,76 @@ class DocumentLinks(Browser):
         page.fill(".registerPicker input", name)
         page.click(".registerPicker button")
 
+    def test_unlink(self):
+        with self.session() as page:
+            rows = self.open(page)
+            self.add(page, "AccumulationRegister.Запасы")
+            expect(rows).to_have_count(1)
+            self.add(page, "InformationRegister.История")
+            expect(rows).to_have_count(2)
+            page.locator("#objectTabs").get_by_text("Ввод на основании", exact=True).click()
+            self.add(page, "Документ.Счёт")
+            expect(rows).to_have_text(["Document.Счёт"])
+            rows.first.press("Delete")
+            expect(rows).to_have_count(0)
+            page.locator("#objectTabs").get_by_text("Движения", exact=True).click()
+            page.get_by_role("button", name="Убрать связь с AccumulationRegister.Запасы").click()
+            expect(rows).to_have_text(["InformationRegister.История"])
+            page.click("#undoDraft")
+            expect(rows).to_have_count(2)
+            rows.filter(has_text="Запасы").press("Delete")
+            expect(rows).to_have_text(["InformationRegister.История"])
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+        with self.session() as page:
+            rows = self.open(page)
+            expect(rows).to_have_text(["InformationRegister.История"])
+            self.add(page, "Запасы")
+            expect(rows).to_have_count(2)
+            self.add(page, "РегистрНакопления.Запасы")
+            expect(page.locator("#status")).to_contain_text("Связь уже есть")
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+        text = (self.root / "Documents/Заказ.xml").read_text("utf-8-sig")
+        self.assertEqual(text.count("AccumulationRegister.Запасы"), 1)
+        self.assertEqual(text.count("InformationRegister.История"), 1)
+        self.assertNotIn("Document.Счёт", text)
+
+    def test_borrowed_document(self):
+        ext = self.folder / "extension"
+        write(ext, "Configuration.xml", descriptor(
+            "Configuration", "Дополнение", "<AccumulationRegister>Доп_Запасы</AccumulationRegister>",
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(ext, "AccumulationRegisters/Доп_Запасы.xml", descriptor("AccumulationRegister", "Доп_Запасы"))
+        with self.session() as page:
+            prefix = page.evaluate("""async path => {
+                const p = (await projects.post({op:"project", kind:"extension", owner:"main", path})).projects.at(-1);
+                return p.prefix;
+            }""", str(ext))
+            page.reload()
+            page.wait_for_selector("#tree .projectRow")
+            page.evaluate("""async prefix => {
+                await projects.post({op:"borrow", path:"Documents/Заказ.xml", id:prefix.slice(1,-1),
+                    name:"Заказ",kind:"Document"});
+            }""", prefix)
+            page.reload()
+            page.wait_for_selector("#tree .projectRow")
+            page.evaluate('async path => { await show(await resolveFileNode(path), "object"); }',
+                          prefix + "Documents/Заказ.xml")
+            page.locator("#objectTabs").get_by_text("Движения", exact=True).click()
+            expect(page.locator("#registerOptions option")).to_have_count(1)
+            self.add(page, "Доп_Запасы")
+            row = page.locator("#objectPage .objectLink")
+            expect(row).to_have_text("AccumulationRegister.Доп_Запасы")
+            row.press("Delete")
+            expect(row).to_have_count(0)
+            page.click("#undoDraft")
+            expect(row).to_have_count(1)
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+        self.assertIn("AccumulationRegister.Доп_Запасы", (ext / "Documents/Заказ.xml").read_text("utf-8-sig"))
+        self.assertNotIn("Доп_Запасы", (self.root / "Documents/Заказ.xml").read_text("utf-8-sig"))
+
     def test_names_and_choice(self):
         with self.session() as page:
             rows = self.open(page)
