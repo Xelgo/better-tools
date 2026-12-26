@@ -297,7 +297,15 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.call("deleteBranch", branch="topic")
         git(self.repo, "cherry-pick", "--abort")
-        with self.assertRaisesRegex(ValueError, "git status"):
+        run = git_workspace.run
+
+        def concurrent_cleanup(root, args, **options):
+            result = run(root, args, **options)
+            if args[-1] == "CHERRY_PICK_HEAD":
+                self.workspace.git_pending.pop(self.repo)
+            return result
+
+        with patch.object(git_workspace, "run", concurrent_cleanup), self.assertRaisesRegex(ValueError, "git status"):
             self.finish("abortHistory", pending)
         self.action("tag", name="ready")
 
@@ -323,6 +331,30 @@ class Operations(Repository):
 
     def finish(self, op, result):
         self.call(op, pendingId=result["pending"]["id"])
+
+    def test_fetch_during_history_cleanup(self):
+        first = self.change("Один")
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Два")
+        git(self.repo, "switch", "-q", "main")
+        self.change("Три")
+        git(self.repo, "remote", "add", "origin", str(self.repo))
+        run = git_workspace.run
+
+        def during_cleanup(root, args, **options):
+            result = run(root, args, **options)
+            if args[-1] == "--continue":
+                self.call("fetch", remote="origin")
+                self.assertFalse(self.workspace.git_pending)
+            return result
+
+        for action, target in (("pick", other), ("revert", first)):
+            with self.subTest(action=action):
+                pending = self.action(action, target)["pending"]
+                write(self.root, "note.txt", action)
+                self.call("stage", paths=["note.txt"])
+                with patch.object(git_workspace, "run", during_cleanup):
+                    self.assertEqual(self.call("finishHistory", pendingId=pending["id"]), {})
 
     def test_conflict_abort_continue_and_error_recovery(self):
         first = self.change("Один")
