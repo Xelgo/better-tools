@@ -3,7 +3,9 @@ import re
 from functools import cache
 
 import creation
+from data_types import attribute_source
 from extension_forms import PLATFORM_STYLES
+from member_clipboard import free_name
 from metadata import indexed, xml
 from xml.sax.saxutils import escape
 from object_check import Check, FormCheck, Tree, TYPE_OWNERS
@@ -97,8 +99,9 @@ def apply(raw, edits, whole=True):
 
 
 class Links:
-    def __init__(self, dump, files, owner, sources):
+    def __init__(self, dump, files, owner, sources, source_fields=None, duplicate=False):
         self.check = check = Check(dump)
+        self.source_fields = source_fields
         self.missing, self.blocked = set(), set()
         self.removed_columns, self.journal_edits = [], {}
         for rel, raw in files.items():
@@ -115,25 +118,31 @@ class Links:
         if self.nested and parent.findtext("Properties/ObjectBelonging") == "Adopted":
             self.adopted = parent.tag, parent.findtext("Properties/Name")
         self.service_edits = {}
+        self.publication = ""
+        self.ownerless = set()
         if not self.nested:
             # Only a new document can register a new register. Paste never edits existing documents.
             objects = {rel: tree.root[0] for rel, tree in check.trees.items() if rel.count("/") == 1}
             for kind in _PUBLICATION:
                 services = {rel: obj for rel, obj in objects.items() if obj.tag == kind}
                 if services:
-                    self.services(kind, services, sources)
+                    self.services(kind, services, sources, duplicate)
             recorded = {link_text(item).casefold() for obj in objects.values() if obj.tag == "Document"
                         for item in obj.findall("Properties/RegisterRecords/Item")}
             for rel, obj in objects.items():
                 if obj.tag == "DocumentJournal":
                     self.journal(rel, obj)
+                if obj.tag == "Catalog":
+                    owners = obj.findall("Properties/Owners/Item")
+                    if owners and not any(self.exists(*ref) for item in owners if (ref := reference(link_text(item)))):
+                        self.ownerless.add(obj.findtext("Properties/Name"))
                 if (obj.tag in ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
                         or obj.findtext("Properties/WriteMode") == "RecorderSubordinate"):
                     name = obj.findtext("Properties/Name")
                     if (obj.tag + "." + name).casefold() not in recorded:
                         self.blocked.add(f'Скопируйте регистр "{sources[rel]}" вместе с документом, который делает по нему движения.')
 
-    def services(self, kind, services, sources):
+    def services(self, kind, services, sources, duplicate):
         # The main configuration and its extensions publish services together.
         prop, suffix, label = _PUBLICATION[kind]
         used = set()
@@ -153,12 +162,34 @@ class Links:
             if field is None or not field.text:
                 continue
             value = field.text
-            if value.casefold() in used and value == sources[rel] + suffix:
-                value = obj.findtext("Properties/Name") + suffix
+            if value.casefold() in used and (duplicate or value == sources[rel] + suffix):
+                name = obj.findtext("Properties/Name")
+                if duplicate:
+                    # 原服务仍占用手填的地址，副本的默认地址也可能已被其他服务使用。
+                    name = free_name(name, (), {v.removesuffix(suffix) for v in used if v.endswith(suffix)})
+                    self.publication = f'{label} "{name}{suffix}"'
+                value = name + suffix
                 self.service_edits[rel] = {self.check.trees[rel].address(field): value.encode()}
             if value.casefold() in used:
                 self.blocked.add(f'{KINDS[kind]} "{sources[rel]}". {label} "{value}" уже используется.')
             used.add(value.casefold())
+
+    def check_owner(self, rel, form):
+        # 1C 允许清空所有者列表，但失去最后一个所有者后无法加载使用 Owner 的表单。
+        attrs = {}
+        for attr in form.findall("Attributes/Attribute"):
+            source = attribute_source(attr)
+            if not source and attr.findtext("Settings/ManualQuery") != "true":
+                source = attr.findtext("Settings/MainTable", "").split(".")
+            if source and len(source) == 2 and source[0] == "Catalog" and source[1] in self.ownerless:
+                attrs[attr.get("name", "").casefold()] = source[1]
+        for node in form.iter():
+            if node.text and (node.tag.endswith("DataPath") or node.tag == "Field"):
+                parts = FormCheck.split(node.text.strip())
+                if len(parts) > 1 and parts[0].casefold() in attrs and parts[1].casefold() in ("owner", "владелец"):
+                    catalog = attrs[parts[0].casefold()]
+                    self.blocked.add(f'Форма "{rel.split("/")[-3]}" использует путь "{node.text}". '
+                                     f'Скопируйте хотя бы одного владельца справочника "{catalog}".')
 
     def journal(self, rel, obj):
         """Prune the staged tree first so other objects cannot retain links to a removed column."""
@@ -277,11 +308,14 @@ class Links:
         result = apply(raw, edits)
         if edits:
             xml(result)
+        if self.ownerless and rel.endswith("/Ext/Form.xml") and root.tag == "Form":
+            self.check_owner(rel, root)
         if self.nested and rel.endswith("/Ext/Form.xml") and root.tag == "Form":
             # A field path can look local while its second component belongs to the new owner.
             check = self.check
             check.trees[rel] = Tree(result)
-            FormCheck(check, rel, check.trees[rel].root, rel, local_owner=self.adopted).run()
+            FormCheck(check, rel, check.trees[rel].root, rel, local_owner=self.adopted,
+                      source_fields=self.source_fields).run()
             self.blocked.update(row["message"] for row in check.findings
                                 if row["code"] == "data-path" and row["severity"] == "error")
         return result

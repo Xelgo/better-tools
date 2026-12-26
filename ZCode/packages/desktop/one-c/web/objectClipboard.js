@@ -53,7 +53,7 @@ window.objectClipboard = (() => {
     const path = duplicate ? container(n).path : target(n, project).path;
     const group = n.kind === "group" && !n.project && n.type !== "General" ? n.type : undefined;
     const request = duplicate ? {path, duplicate:{kind:n.kind, name:n.label}} : {path, paste, group};
-    const plan = await post({...request, op:"preview"});
+    let plan = await post({...request, op:"preview"});
     saved([plan.path]);
     const blocked = plan.blocked.length > 0;
     const field = duplicate && !blocked ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
@@ -68,19 +68,24 @@ window.objectClipboard = (() => {
     const details = missing.length ? '<p class="warning">' + warning + '</p><ul class="wsUnsaved">' +
       missing.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
     const button = missing.length ? "Вставить без них" : duplicate ? "Скопировать" : "Вставить";
-    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + columns + details + (blocked ? "" : note),
+    const address = !blocked && plan.publication ? '<p id="copyPublication" style="overflow-wrap:anywhere">' + esc(plan.publication) + "</p>" : "";
+    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + address + columns + details + (blocked ? "" : note),
       blocked ? "" : button, async () => {
         if (blocked) return false;
         if (duplicate) request.name = $("treeCopyName").value.trim();
-        let {digest} = plan;
         if (duplicate && request.name !== plan.names[0]) {
           const next = await post({...request, op:"preview"});
           if (next.blocked.length || JSON.stringify(next.missing) !== JSON.stringify(plan.missing))
             throw Error("Ссылки изменились. Повторите копирование.");
-          digest = next.digest;
+          plan = next;
+          if (address) {
+            $("copyPublication").textContent = plan.publication;
+            $("wsApply").textContent = "Подтвердить копирование";
+            return false;
+          }
         }
         saved([plan.path]);
-        const result = await post({...request, op:"paste", digest});
+        const result = await post({...request, op:"paste", digest:plan.digest});
         undo.set(project, result);
         $("wsDialog").close();
         await window.refreshBorrowedMetadata(project, [result.path]);
@@ -92,6 +97,11 @@ window.objectClipboard = (() => {
         if (node) { locate(node); reveal(); }
         status("Вставлено объектов — " + result.names.length + ". Отменить вставку можно в меню проекта.");
       });
+    if (address) $("treeCopyName").oninput = () => {
+      const changed = $("treeCopyName").value.trim() !== plan.names[0];
+      $("copyPublication").textContent = changed ? "" : plan.publication;
+      $("wsApply").textContent = changed ? "Проверить адрес" : button;
+    };
     if (duplicate && !blocked) $("treeCopyName").select();
   }
 

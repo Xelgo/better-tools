@@ -16,6 +16,7 @@ from form_resources import picture_paths
 from member_clipboard import free_name
 from metadata import existing_name, indexed, validate_name, xml
 from metadata_merge import CONFIG, UUID, accepted
+from object_check import field_names
 from object_kinds import GENERAL, KINDS, object_path
 from project_writes import digest
 from properties import _spans
@@ -107,8 +108,15 @@ def collect(dump, owner, selection, nested=(), *, local=False):
         if not local:
             files = {p: base64.b64encode(b).decode() for p, b in files.items()}
         items.append(dict(kind=kind, name=name, files=files))
-    return dict(settings=settings(dump), owner=owner, ownerKind=obj.tag, ownerName=obj.findtext("Properties/Name"),
+    data = dict(settings=settings(dump), owner=owner, ownerKind=obj.tag, ownerName=obj.findtext("Properties/Name"),
                 ownerId=obj.get("uuid"), items=items)
+    if owner != CONFIG and any(item["kind"] == "Form" for item in items):
+        fields = field_names(obj)
+        base = getattr(dump, "base_dump", None)
+        if base and obj.findtext("Properties/ObjectBelonging") == "Adopted" and base.path(owner).is_file():
+            fields.update(field_names(xml(base.path(owner))[0]))
+        data["ownerFields"] = sorted(fields)
+    return data
 
 
 def validate_files(item, file, version, seed, ids):
@@ -230,7 +238,7 @@ def mode_version(mode):
     return tuple(map(int, mode[7:].split("_")))
 
 
-def prepare(dump, data, target, requested=None):
+def prepare(dump, data, target, requested=None, *, duplicate=False):
     current, source = settings(dump), data["settings"]
     if not source["version"] or source["version"] != current["version"]:
         raise ValueError("Версии формата XML не совпадают. Приведите выгрузки к одной версии.")
@@ -272,7 +280,7 @@ def prepare(dump, data, target, requested=None):
     without_commands = updated
     for dst in commands:
         updated = add_command(updated, output[dst])
-    links = object_links.Links(dump, {**output, target: updated}, target, sources)
+    links = object_links.Links(dump, {**output, target: updated}, target, sources, data.get("ownerFields"), duplicate)
     if top and links.check.extension and current["mode"] and mode_version(current["mode"]) <= (8, 5, 1):
         for item in data["items"]:
             if item["kind"] in EXTENSION_LIMIT:
@@ -288,7 +296,7 @@ def prepare(dump, data, target, requested=None):
     writes = {p: (None, content) for p, content in output.items()}
     writes[target] = raw, updated
     return writes, dict(names=chosen, missing=sorted(links.missing), blocked=sorted(links.blocked),
-                        removedColumns=sorted(links.removed_columns))
+                        removedColumns=sorted(links.removed_columns), publication=links.publication)
 
 
 @workspace_method
@@ -313,7 +321,7 @@ def execute(workspace, body):
             data = clipboard_data.unpack("objects", body["paste"])
             source = digest(body["paste"].encode())
         target = CONFIG if data["owner"] == CONFIG else rel
-        writes, view = prepare(dump, data, target, body.get("name"))
+        writes, view = prepare(dump, data, target, body.get("name"), duplicate="duplicate" in body)
         if group := body.get("group"):
             if any(e["kind"] != group for e in data["items"]):
                 raise ValueError("Для вставки выберите группу нужного вида или конфигурацию.")

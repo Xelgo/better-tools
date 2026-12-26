@@ -12,6 +12,7 @@ from unicodedata import normalize
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+import dynamic_list
 from creation import GENERATED
 from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribute_source
 from extension_forms import borrowed_items, original
@@ -113,6 +114,10 @@ def text(node):
 
 def member_name(node):
     return (node.findtext("Properties/Name") or "").strip() if node.find("Properties") is not None else text(node)
+
+
+def field_names(obj):
+    return {member_name(m).casefold() for m in obj.findall("ChildObjects/*") if m.tag in FIELDS or m.tag == "Column"}
 
 
 def labelled(node, label):
@@ -581,15 +586,14 @@ class Check:
 
 
 class FormCheck:
-    def __init__(self, check, rel, root, label, *, local_owner=None):
+    def __init__(self, check, rel, root, label, *, local_owner=None, source_fields=None):
         self.check, self.rel, self.root, self.label = check, rel, root, label
         self.local_owner = local_owner
-        self.base_fields = set()
-        if local_owner and local_owner[0] in ("Report", "DataProcessor") and check.base:
+        self.source_fields = set(source_fields or ())
+        if local_owner and source_fields is None and check.base:
             original = check.base.load(object_path(*local_owner))
             if original:
-                self.base_fields = {member_name(m).casefold() for m in original.root[0].findall("ChildObjects/*")
-                                    if m.tag in FIELDS}
+                self.source_fields = field_names(original.root[0])
         # A changed form of an extension keeps a copy of the original in BaseForm.
         self.inherited = borrowed_items(root)
         self.borrowed = bool(self.inherited)
@@ -773,6 +777,7 @@ class FormCheck:
         if len(types) == 1 and types[0].endswith((":ValueTable", ":ValueTree")):
             return "warning", {c.get("name", "").casefold() for c in attr.findall("Columns/Column")}, {}, False
         source = attribute_source(attr)
+        collection = False
         if self.local_owner and len(types) == 1:
             # A custom query can define aliases unrelated to fields of the borrowed owner.
             kind, name = self.local_owner
@@ -781,6 +786,7 @@ class FormCheck:
                     and attr.findtext("Settings/ManualQuery") != "true"
                     and attr.findtext("Settings/MainTable") == f"{kind}.{name}"):
                 source = self.local_owner
+                collection = True
         if not source or self.check.objects is None and source[0] not in EXTERNAL_FORMATS:
             return None
         kind, name = source
@@ -792,6 +798,13 @@ class FormCheck:
         tree = self.check.load(rel) if rel else None
         if tree is None or not len(tree.root):
             return None
+        if collection:
+            names = field_names(tree.root[0])
+            if datatype == "DynamicList":
+                columns, _, implicit = dynamic_list.columns(attr, tree.root[0], self.check.dump)
+                names.update(key.casefold() for key in columns)
+                names.update(implicit)
+            return "error", names, {}, False, True
         members = tree.root[0].findall("ChildObjects/*")
         complete = True
         if self.check.extension and not self.local_owner:
@@ -812,14 +825,22 @@ class FormCheck:
         return ("error" if complete else "warning", {member_name(m).casefold() for m in members if m.tag in FIELDS},
                 tables, kind in ("Report", "DataProcessor", *EXTERNAL_FORMATS))
 
-    def lost(self, attr, path, names, tables, own):
+    def lost(self, attr, path, names, tables, own, collection=False):
+        if collection:
+            # 列表和记录集还有平台生成的列。只有源对象中确实存在的字段才需要借用。
+            key = path[0].casefold()
+            if key in names:
+                return None
+            if key in self.source_fields or self.check.base and ("CommonAttribute", key) in self.check.base.objects:
+                return path[0]
+            return None
         sources = () if self.local_owner else (self.check, self.check.base)
         common = [c.objects for c in sources if c and c.objects is not None]
 
         def known(name, group):
             # The footer of a table shows TotalСумма.
             keys = {name.casefold(), name.casefold().removeprefix("total")}
-            return bool(keys & group or keys & STANDARD or own and name.isascii() and not keys & self.base_fields
+            return bool(keys & group or keys & STANDARD or own and name.isascii() and not keys & self.source_fields
                         or any(("CommonAttribute", key) in objects for objects in common for key in keys))
 
         if not known(path[0], names):
