@@ -613,9 +613,9 @@ class LanguageServer:
         finally:
             self.pending.pop(key,None)
 
-    def _sync(self, uri, text):
+    def _sync(self, uri, text, *, force=False):
         version, previous = self.versions.get(uri, (0, None))
-        if text == previous:
+        if not force and text == previous:
             return
         opened = version != 0
         # 关闭再打开同一路径时不能复用旧版本号，否则迟到的诊断可能覆盖新草稿。
@@ -680,7 +680,7 @@ class LanguageServer:
                                 quickFix=self._key(d) in fixes) for d in items + check(text)])
 
     def _check_file(self, uri, rel, path, saved=False):
-        """Report on the file. A tab with the same text is checked in place for MCP, a draft is never touched."""
+        """MCP checks disk under the document lock. The last LSP buffer may lag even a clean tab."""
         def lines(value):
             return value.replace('\r\n', '\n').replace('\r', '\n')
 
@@ -689,19 +689,20 @@ class LanguageServer:
             return dict(open=True)
         raw = path.read_bytes()
         text = lines(raw.decode('utf-8-sig'))
-        if version:
-            if lines(draft) != text:
-                return dict(open=True)
-            # The last report may be older than the changes in other modules.
+        if version and lines(draft) == text:
             text = draft
-            self.versions[uri] = version, None
-        self._sync(uri, text)
+        # The last report may be older than changes in other modules.
+        self._sync(uri, text, force=True)
         try:
-            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(),
-                        platform=self.platform)
+            result = dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(), platform=self.platform)
+            if saved:
+                result["textHash"] = sha256(lines(text).encode()).hexdigest()
+            return result
         finally:
             if not version:
                 self._close_document(uri)
+            elif draft != text:
+                self._sync(uri, draft)
 
     def assist(self, body):
         action = body['action']

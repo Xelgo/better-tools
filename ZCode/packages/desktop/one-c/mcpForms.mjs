@@ -58,7 +58,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "bind_form_command",
-    "Связать кнопку с командой формы и клиентской процедурой. Несуществующие кнопка и команда создаются. Для новой процедуры укажите createHandler. Сначала получите обе версии через get_form_layout_snapshot.",
+    "Связать кнопку с командой формы и клиентской процедурой. Несуществующие кнопка и команда создаются. Для новой процедуры укажите createHandler. Создание процедуры обновит открытый модуль и может заменить черновик. Сначала получите обе версии через get_form_layout_snapshot.",
     {
       formPath: fqn,
       button: z
@@ -81,7 +81,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "bind_form_event",
-    "Событие формы или элемента из events и eventTargets снимка. Для заимствованных укажите callType. При createHandler имя можно пропустить. Пустой handler снимает привязку.",
+    "Событие формы или элемента из events и eventTargets снимка. Для заимствованных укажите callType. При createHandler имя можно пропустить. Создание процедуры обновит открытый модуль и может заменить черновик. Пустой handler снимает привязку.",
     {
       formPath: fqn,
       event: z.string().min(1),

@@ -504,10 +504,10 @@ function mark(t) {
   if (active === t) {
     status(
       t.dirty
-        ? t.outside || t.autosaveError?.reason || "Есть изменения · " + ideSettings.saveHint()
+        ? t.outside || t.autosaveError?.reason || t.mcpNotice || "Есть изменения · " + ideSettings.saveHint()
         : t.mode === "xml"
           ? "Исходный XML · только чтение"
-          : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || "Локальная выгрузка",
+          : t.mcpNotice || supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || "Локальная выгрузка",
     );
     refreshActions();
   }
@@ -546,10 +546,13 @@ async function loadTab(t) {
       t.revision = data.revision;
       t.saved = t.model.getAlternativeVersionId();
       if (t.mode === "bsl") {
+        t.savedText = data.text;
         bslContext.attach(t);
         debugTools.attach(t, data.missing);
       }
       t.model.onDidChangeContent(() => {
+        delete t.mcpNotice;
+        delete t.replacedDraft;
         mark(t);
         if (t.mode !== "bsl") return;
         clearTimeout(t.parseTimer);
@@ -728,7 +731,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => t.dirty || t.saving)) {
+  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => t.dirty || t.replacedDraft || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
   }

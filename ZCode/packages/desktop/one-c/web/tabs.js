@@ -15,6 +15,7 @@ window.createTabBar = function createTabBar(closeOwners) {
   const recent = [];
   const documents = () => tabs.filter((t) => ownerTab(t) === t);
   const dirty = (t) => tabs.some((v) => v.dirty && ownerTab(v) === t);
+  const replaced = (t) => tabs.some((v) => v.replacedDraft && ownerTab(v) === t);
   const saving = (t) => tabs.some((v) => v.saving && ownerTab(v) === t);
   const current = () => ownerTab(active);
   function tabNode(t, project) {
@@ -269,19 +270,19 @@ window.createTabBar = function createTabBar(closeOwners) {
       status("Дождитесь завершения сохранения", true);
       return;
     }
-    const pending = group.filter(dirty);
+    const pending = group.filter((t) => dirty(t) || replaced(t));
     if (pending.length) {
       const question =
         "Закрыть без сохранения изменений?\n\n" +
         pending
           .slice(0, 5)
-          .map((t) => "«" + t.title + "»")
+          .map((t) => "«" + t.title + "»" + (dirty(t) ? "" : " · черновик заменён MCP"))
           .join("\n") +
         (pending.length > 5 ? "\nЕщё вкладок: " + (pending.length - 5) : "");
       if (!await ask(question, { title: "Несохранённые изменения", yes: "Закрыть без сохранения", danger: true }))
         return;
       // Tabs may have changed while the question was open: close only what it named.
-      if (group.some((t) => !tabs.includes(t) || saving(t) || (dirty(t) && !pending.includes(t)))) {
+      if (group.some((t) => !tabs.includes(t) || saving(t) || ((dirty(t) || replaced(t)) && !pending.includes(t)))) {
         status("Вкладки изменились. Повторите закрытие.", true);
         return;
       }
