@@ -9,6 +9,7 @@ import member_clipboard
 import managed_forms
 import attribute_removal
 import filter_criterion
+import external_report_dcs
 from data_types import ENUM_NAMES, FORM_GROUPS, FORM_NAMES, GROUPS, PRIMITIVES, REFS, adopted_description, description as typed
 from designer_xml import ext_xml, formatted, namespaces
 from metadata import NAME as NAME, TYPE_NAMES, indexed, validate_name
@@ -219,7 +220,8 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     root = xml(raw)
     cfg = root[0]
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
-    if not header or cfg.tag != "Configuration":
+    if not header or (cfg.tag != "Configuration" and not (cfg.tag == owner_kind == "ExternalReport"
+                                                          and spec["kind"] == "Template")):
         raise ValueError("Нужна выгрузка XML Конфигуратора")
     content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
                                  version=root.get("version", "2.20")), 1)
@@ -477,13 +479,16 @@ def replace_checked(source, target, verify, release=None):
                 release()
 
 
-def create(dump, body, conflict, release=None):
+def create(dump, body, conflict, release=None, *, external_main_dcs=False):
+    if external_main_dcs:
+        body = external_report_dcs.request(dump, body)
     owner = body.get("path", "Configuration.xml")
     top = owner == "Configuration.xml"
     cfgfile = dump.path(owner)
     raw = cfgfile.read_bytes()
     data = dump.support
-    message = "Конфигурация изменилась. Откройте мастер заново."
+    message = ("Описание внешнего отчёта изменилось. Откройте отчёт заново." if external_main_dcs
+               else "Конфигурация изменилась. Откройте мастер заново.")
     if hashlib.sha256(raw).hexdigest() != body.get("revision"):
         raise conflict(message)
     if (
@@ -494,15 +499,17 @@ def create(dump, body, conflict, release=None):
         raise ValueError("Изменение конфигурации запрещено")
     root = xml(raw)
     cfg = root[0]
-    ancestors = () if top else owner_chain(dump, owner)
-    if not top and (
-        ancestors[-1] != cfg.findtext("Properties/Name") or Path(owner).parent.name != plural(cfg.tag)
-    ):
-        raise ValueError("Путь не соответствует владельцу")
+    if external_main_dcs:
+        ancestors = external_report_dcs.validate(dump, cfg)
+        allowed = ("Template",)
+    else:
+        ancestors = () if top else owner_chain(dump, owner)
+        if not top and (ancestors[-1] != cfg.findtext("Properties/Name") or Path(owner).parent.name != plural(cfg.tag)):
+            raise ValueError("Путь не соответствует владельцу")
+        allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
     kind = body.get("kind")
     if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
         raise ValueError("Поля доступны для формы элемента справочника")
-    allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
     if kind not in allowed:
         raise ValueError("Недопустимый вид метаданных для этого владельца")
     name = validate_name(body.get("name"))
@@ -516,7 +523,7 @@ def create(dump, body, conflict, release=None):
         raise ValueError("Нет списка объектов конфигурации")
     if any((e.text or "").strip().casefold() == name.casefold() for e in children.findall(kind)):
         raise ValueError("Объект с таким именем уже существует")
-    header = raw if top else dump.path("Configuration.xml").read_bytes()
+    header = raw if top or external_main_dcs else dump.path("Configuration.xml").read_bytes()
     copy_files = {}
     verify_copy = None
     if top and "copyFrom" in body:
@@ -525,7 +532,9 @@ def create(dump, body, conflict, release=None):
     else:
         descriptor_bytes = descriptor(header, body, ancestors, None if top else cfg.tag)
     updated = register(raw, kind, name)
-    if body.get("setAsDefault"):
+    if external_main_dcs:
+        updated = external_report_dcs.assign(updated, cfg, ancestors[0], name, insert)
+    elif body.get("setAsDefault"):
         updated = managed_forms.set_default(updated, body, ancestors)
     xml(updated)
     uid = xml(descriptor_bytes)[0].get("uuid")
@@ -535,12 +544,18 @@ def create(dump, body, conflict, release=None):
         tmp = Path(scratch) / "owner"
         tmp.write_bytes(updated)
         shutil.copymode(cfgfile, tmp)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if dump.path(rel) != dst or folder.exists():
-            raise conflict(message)
         published = {}
         created_dirs = []
         try:
+            if external_main_dcs:
+                for directory in (dst.parent.parent, dst.parent):
+                    if not directory.exists():
+                        directory.mkdir()
+                        created_dirs.append(directory)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+            if dump.path(rel) != dst or folder.exists():
+                raise conflict(message)
             files = {dst: descriptor_bytes}
             # Designer 省略空的表单模块，首次保存时由已有的虚拟模块路径创建。
             modules = () if kind in ("Form", "CommonForm") else SLOTS.get(kind, ())
@@ -596,12 +611,15 @@ def create(dump, body, conflict, release=None):
                 if directory.is_dir() and not any(directory.iterdir()):
                     directory.rmdir()
             raise
-    return dict(
+    result = dict(
         revision=hashlib.sha256(updated).hexdigest(),
         item=node(name, kind, path=rel, top=top, support=data.mode(uid), supportId=uid),
         general=kind in GENERAL,
         group=LABELS[kind],
     )
+    if external_main_dcs:
+        result['schemaRevision'] = hashlib.sha256(extra[1]).hexdigest()
+    return result
 
 
 def project(dump, raw, draft, data, mode, rel="", verify=False, cleared=None):

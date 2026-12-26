@@ -5,7 +5,7 @@ import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { randomUUID } from "node:crypto";
 import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
-import { editDcs, readDcs } from "./mcpDcs.mjs";
+import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
@@ -505,8 +505,15 @@ tool(
 registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
+  "create_external_report_dcs",
+  "Создать и назначить первую основную СКД подключённого внешнего отчёта. Укажите ExternalReport.ИмяОтчёта.Template.ИмяМакета. Запись отклоняется, если в отчёте уже есть СКД или имя занято. Необязательная ownerRevision сверяет версию описания отчёта. Затем прочитайте макет через read_dcs и используйте revision схемы для edit_dcs.",
+  { ...schemaAddress, ownerRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() },
+  (args) => createExternalReportDcs(api, args),
+  false,
+);
+tool(
   "read_dcs",
-  "Схема компоновки данных (СКД): Report.Имя.Template.Макет или CommonTemplate.Имя. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
+  "Схема компоновки данных (СКД): Report.Имя.Template.Макет, ExternalReport.Имя.Template.Макет или CommonTemplate.Имя. Для первого макета внешнего отчёта используйте create_external_report_dcs. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
   {
     ...schemaAddress,
     id: z.string().optional(),

@@ -1128,7 +1128,8 @@ class Handler(BaseHTTPRequestHandler):
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
                     module_preview = self.path == '/api/preview' and body["path"].lower().endswith(".bsl")
-                    if module_preview or (not dump.external and self.path in (
+                    external_main_dcs = self.path == '/api/create' and body.get('externalMainDcs') is True
+                    if module_preview or external_main_dcs or (not dump.external and self.path in (
                             '/api/save', '/api/create', '/api/remove-object', '/api/support')):
                         locks.enter_context(project_lock(dump.root))
                     if (self.path != '/api/preview' or module_preview) and workspace.busy(project):
@@ -1151,9 +1152,10 @@ class Handler(BaseHTTPRequestHandler):
                         workspace.check_removal(dump, body["path"])
                         payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/create':
-                        if dump.external:
+                        if dump.external and not external_main_dcs:
                             raise ValueError('Для создания объекта выберите конфигурацию или расширение')
-                        payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
+                        payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump),
+                                                external_main_dcs=external_main_dcs)
                     elif self.path == '/api/support':
                         # 路径仅用于定位项目，不能作为规则字段传给严格校验器。
                         if dump.external or body.pop('path') != 'Configuration.xml':
