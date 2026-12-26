@@ -22,7 +22,7 @@ window.exchangeEditor = (() => {
     }));
     if (persisted.size)
       t.exchangeGroups.push({
-        label: "Другие ссылки",
+        label: tr("Другие ссылки"),
         kind: "Other",
         items: [...persisted.values()].map((ref) => ({ ref, name: ref, key: normalized(ref) })),
       });
@@ -92,12 +92,12 @@ window.exchangeEditor = (() => {
     label.className = "exAuto";
     if (!items.length) return label;
     const allowed = items.filter((item) => value(t, item.ref) === "Allow").length;
-    const title = "Авторегистрация · " + name;
+    const title = tr("Авторегистрация · {name}", { name: (name) + "" });
     const box = checkbox(t, title, allowed, items.length, (yes) =>
       change(t, items, yes ? "Allow" : "Deny"),
     );
-    label.title = title + (items.length > 1 ? " · для всех выбранных в группе" : "");
-    label.append(box, box.indeterminate ? "Частично" : "Разрешить");
+    label.title = title + (items.length > 1 ? tr(" · для всех выбранных в группе") : "");
+    label.append(box, box.indeterminate ? tr("Частично") : tr("Разрешить"));
     return label;
   }
 
@@ -113,13 +113,13 @@ window.exchangeEditor = (() => {
       nodeIcon(group.kind) + "<span>" + esc(item.name) + "</span>";
     if (!lower)
       name.prepend(
-        checkbox(t, "Включить " + item.name, +selected, 1, (yes) =>
+        checkbox(t, tr("Включить {name}", { name: (item.name) + "" }), +selected, 1, (yes) =>
           change(t, [item], yes ? "include" : null),
         ),
       );
     line.append(name, automatic(t, selected ? [item] : [], item.name));
     if (lower) {
-      const remove = button("Исключить " + item.name, "x", () => change(t, [item], null));
+      const remove = button(tr("Исключить {name}", { name: (item.name) + "" }), "x", () => change(t, [item], null));
       remove.disabled = !t.support;
       line.append(remove);
     }
@@ -138,7 +138,7 @@ window.exchangeEditor = (() => {
     const name = document.createElement("div");
     name.className = "exName";
     const toggle = button(
-      (open ? "Свернуть " : "Развернуть ") + group.label,
+      open ? tr("Свернуть {name}", { name: tr(group.label) }) : tr("Развернуть {name}", { name: tr(group.label) }),
       open ? "chevron-down" : "chevron-right",
       () => {
         if (lower || filter) {
@@ -154,33 +154,33 @@ window.exchangeEditor = (() => {
     name.append(toggle);
     if (!lower)
       name.append(
-        checkbox(t, "Включить группу " + group.label, selected.length, items.length, (yes) =>
+        checkbox(t, tr("Включить группу {label}", { label: tr(group.label) }), selected.length, items.length, (yes) =>
           change(t, items, yes ? "include" : null),
         ),
       );
     const caption = document.createElement("button");
-    caption.title = group.label;
+    caption.title = tr(group.label);
     caption.innerHTML =
       nodeIcon(group.kind) +
       "<span>" +
-      esc(group.label) +
+      esc(tr(group.label)) +
       "</span><small>" +
       (lower ? selected.length : selected.length + " / " + items.length) +
       "</small>";
     caption.onclick = () => toggle.click();
     name.append(caption);
-    line.append(name, automatic(t, selected, group.label));
+    line.append(name, automatic(t, selected, tr(group.label)));
     target.append(line);
     if (!open) return;
     const limit = view.limits.get(key) || 120;
     for (const item of items.slice(0, limit)) target.append(row(t, group, item, lower));
     if (items.length > limit) {
-      const more = button("Показать ещё", "chevron-down", () => {
+      const more = button(tr("Показать ещё"), "chevron-down", () => {
         view.limits.set(key, limit + 120);
         draw(t);
       });
       more.className = "exMore";
-      more.append("Показать ещё · осталось " + (items.length - limit));
+      more.append(tr("Показать ещё · осталось {value}", { value: (items.length - limit) + "" }));
       target.append(more);
     }
   }
@@ -216,11 +216,11 @@ window.exchangeEditor = (() => {
       found += available.length;
     }
     $("exchangeCount").textContent = count;
-    $("exchangeFound").textContent = (search || view.included ? "Найдено " : "Всего ") + found;
+    $("exchangeFound").textContent = (search || view.included ? tr("Найдено ") : tr("Всего ")) + found;
     trees.forEach((tree, i) => {
       if (i && upperOnly) return;
       if (!output[i].childElementCount)
-        objectNote(output[i], i ? "Выберите объекты в верхнем списке" : "Нет подходящих объектов");
+        objectNote(output[i], i ? tr("Выберите объекты в верхнем списке") : tr("Нет подходящих объектов"));
       tree.replaceChildren(output[i]);
       tree.scrollTop = view.scroll[i];
     });
@@ -241,17 +241,17 @@ window.exchangeEditor = (() => {
     host.inert = !!t.saving;
     $("raw").hidden = !t.n.exists;
     const header =
-      '<div class="exLine exHead"><span>Объекты</span><span>Авторегистрация</span></div>';
+      `<div class="exLine exHead"><span>${esc(tr("Объекты"))}</span><span>${esc(tr("Авторегистрация"))}</span></div>`;
     host.innerHTML =
       '<div class="exTools"><label class="exSearch">' +
       icon("search") +
-      '<input id="exchangeSearch" type="search" placeholder="Найти объект" aria-label="Найти объект (' + ideSettings.commandKey("Ctrl+F") + ')"></label>' +
-      '<label><input type="checkbox" id="exchangeFilter">Только выбранные</label><small id="exchangeFound"></small></div>' +
+      `<input id="exchangeSearch" type="search" placeholder="${esc(tr("Найти объект"))}" aria-label="${esc(tr("Найти объект ({key})", { key: ideSettings.commandKey("Ctrl+F") }))}"></label>` +
+      `<label><input type="checkbox" id="exchangeFilter">${esc(tr("Только выбранные"))}</label><small id="exchangeFound"></small></div>` +
       header +
-      '<div id="exchangeAvailable" class="exTree" aria-label="Доступные объекты"></div>' +
-      '<div class="exTools"><strong>Выбранные объекты</strong><small id="exchangeCount" role="status"></small></div>' +
+      `<div id="exchangeAvailable" class="exTree" aria-label="${esc(tr("Доступные объекты"))}"></div>` +
+      `<div class="exTools"><strong>${esc(tr("Выбранные объекты"))}</strong><small id="exchangeCount" role="status"></small></div>` +
       header +
-      '<div id="exchangeSelected" class="exTree" aria-label="Выбранные объекты"></div>';
+      `<div id="exchangeSelected" class="exTree" aria-label="${esc(tr("Выбранные объекты"))}"></div>`;
     const search = $("exchangeSearch");
     search.value = view.query;
     search.oninput = () => {

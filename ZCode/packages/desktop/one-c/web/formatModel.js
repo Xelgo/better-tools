@@ -1,3 +1,5 @@
+// The model also runs on its own, without the IDE page and its dictionary.
+window.tr ??= (text, values) => values ? text.replace(/\{(\w+)\}/g, (_, key) => values[key]) : text;
 window.formatModel = (() => {
   // Order of the parameters in a new string, independent of the order of edits.
   const aliases = {
@@ -47,12 +49,12 @@ window.formatModel = (() => {
       token.lastIndex = pos;
       const match = token.exec(text);
       if (!match)
-        return { error: "Проверьте знак «=», кавычки и разделители у позиции " + (pos + 1) };
+        return { error: tr("Проверьте знак «=», кавычки и разделители у позиции {pos}", { pos: (pos + 1) + "" }) };
       const [, name, single, double, plain] = match;
       const key = names.get(name.toUpperCase());
       const value = single?.replaceAll("''", "'") ?? double?.replaceAll('""', '"') ?? plain.trim();
       if (key) {
-        if (key in values) return { error: "Параметр " + key + " указан дважды" };
+        if (key in values) return { error: tr("Параметр {key} указан дважды", { key: (key) + "" }) };
         values[key] = value;
       }
       entries.push({ name, key, value, raw: match[0].replace(/;$/, "").trim() });
@@ -85,16 +87,16 @@ window.formatModel = (() => {
         key in v &&
         (!/^-?\d+$/.test(v[key]) || +v[key] < (key === "ЧС" ? -38 : 0) || +v[key] > 38)
       )
-        return key + " — укажите целое число от " + (key === "ЧС" ? "−38" : "0") + " до 38";
+        return tr("{key} — укажите целое число от {value} до 38", { key: (key) + "", value: (key === "ЧС" ? "−38" : "0") + "" });
     }
-    if (+v.ЧЦ && +v.ЧДЦ > +v.ЧЦ) return "Точность больше общей длины числа";
-    if ("ЧО" in v && !/^[0-4]$/.test(v.ЧО)) return "ЧО — выберите код от 0 до 4";
+    if (+v.ЧЦ && +v.ЧДЦ > +v.ЧЦ) return tr("Точность больше общей длины числа");
+    if ("ЧО" in v && !/^[0-4]$/.test(v.ЧО)) return tr("ЧО — выберите код от 0 до 4");
     if ("ЧГ" in v && !/^\d+(?:\s*,\s*\d+)*$/.test(v.ЧГ))
-      return "ЧГ — введите размеры групп через запятую";
+      return tr("ЧГ — введите размеры групп через запятую");
     for (const k of ["ЧРД", "ЧРГ"])
-      if (Array.from(v[k] || "").length > 1) return k + " — нужен один символ";
+      if (Array.from(v[k] || "").length > 1) return tr("{k} — нужен один символ", { k: (k) + "" });
     if ("ДЛФ" in v && !/^(?:D|DD|T|DT|DDT|Д|ДД|В|ДВ|ДДВ)$/i.test(v.ДЛФ))
-      return "ДЛФ — выберите локальный формат";
+      return tr("ДЛФ — выберите локальный формат");
     return "";
   }
 
@@ -123,10 +125,10 @@ window.formatModel = (() => {
   function number(input, v, locale) {
     const source = input.replace(/\s/g, "").replace(",", ".");
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(source))
-      throw new Error("Введите число для примера");
+      throw new Error(tr("Введите число для примера"));
     const [whole, fraction = ""] = source.replace(/^[+-]/, "").split(".");
     const digits = whole + fraction;
-    if (digits.length > 38) throw new Error("В примере допустимо до 38 цифр");
+    if (digits.length > 38) throw new Error(tr("В примере допустимо до 38 цифр"));
     const scale = fraction.length + (+v.ЧС || 0);
     const size = +v.ЧЦ || 0;
     const precision = "ЧДЦ" in v ? +v.ЧДЦ : size ? 0 : Math.max(0, scale);
@@ -170,7 +172,7 @@ window.formatModel = (() => {
     const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d))?$/.exec(
       input || "0001-01-01T00:00:00",
     );
-    if (!match) throw new Error("Проверьте дату примера");
+    if (!match) throw new Error(tr("Проверьте дату примера"));
     // datetime-local 在整分钟省略秒，不能把缺少的分组转换成 NaN。
     const [year, month, day, hour, minute, second] = match
       .slice(1)

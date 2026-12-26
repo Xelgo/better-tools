@@ -40,7 +40,7 @@ window.createBasePicker = (bases, onSelect) => {
     }
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
-    if (!list.childElementCount) list.textContent = "База не найдена";
+    if (!list.childElementCount) list.textContent = tr("База не найдена");
     highlight(selected ? bases.indexOf(selected) : 0);
   }
   list.onmousedown = (e) => e.preventDefault();

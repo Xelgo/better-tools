@@ -4,7 +4,7 @@
   const panel = $("objectOtherFields"), area = $("structure");
   const sort = $("sortFields");
   const collator = new Intl.Collator("ru", {numeric:true, sensitivity:"base"});
-  const useNames = {Use:"Использовать", DontUse:"Не использовать", Auto:"Авто"};
+  const useNames = {Use:tr("Использовать"), DontUse:tr("Не использовать"), Auto:tr("Авто")};
   const standardNames = {LineNumber:"НомерСтроки", DeletionMark:"ПометкаУдаления",
     Posted:"Проведен", IsFolder:"ЭтоГруппа", Predefined:"Предопределенный",
     PredefinedDataName:"ИмяПредопределенныхДанных", RecordType:"ВидДвижения",
@@ -15,8 +15,8 @@
   window.setObjectDataMode = enabled => {
     area.classList.toggle("objectData", enabled);
     panel.hidden = $("fieldsDivider").hidden = sort.hidden = !enabled;
-    $("filterOutline").placeholder = enabled ? "Поиск" : "Найти в составе";
-    $("foldOutline").title = enabled ? "Свернуть или развернуть группы" : "Свернуть группы";
+    $("filterOutline").placeholder = enabled ? tr("Поиск") : tr("Найти в составе");
+    $("foldOutline").title = enabled ? tr("Свернуть или развернуть группы") : tr("Свернуть группы");
     if (!enabled) {
       right.replaceChildren();
       common.replaceChildren();
@@ -34,8 +34,8 @@
       row.condition, useNames[row.use]].join(" ")).includes(q));
     if (t.fieldsAlphabetical) visible.sort((a,b) => collator.compare(a.name,b.name));
     const scroll = common.scrollTop, offset = common.scrollLeft;
-    common.innerHTML = '<table><thead><tr><th title="Общий реквизит">Общий реквизит</th><th title="Использование">Использование</th>' +
-      '<th title="Условное разделение">Условное разделение</th></tr></thead><tbody>' + visible.map(row => {
+    common.innerHTML = `<table><thead><tr><th title="${esc(tr("Общий реквизит"))}">${esc(tr("Общий реквизит"))}</th><th title="${esc(tr("Использование"))}">${esc(tr("Использование"))}</th>` +
+      `<th title="${esc(tr("Условное разделение"))}">${esc(tr("Условное разделение"))}</th></tr></thead><tbody>` + visible.map(row => {
         const usage = row.error || useNames[row.use] || row.use;
         const hint = [row.name,row.synonym,row.dataType].filter(Boolean).join("\n");
         const auto = row.use === "Auto" && row.autoUse ? " · " + (useNames[row.autoUse] || row.autoUse) : "";
@@ -44,7 +44,7 @@
         return '<tr><td>' + name + '</td><td title="' + esc(usage+auto) + '">' +
           esc(usage) + '</td><td title="' + esc(row.condition) + '">' + esc(row.condition) + '</td></tr>';
       }).join("") + '</tbody></table>' + (visible.length ? "" :
-        '<p>' + (data.length ? "Нет совпадений" : "Нет общих реквизитов") + '</p>');
+        '<p>' + (data.length ? tr("Нет совпадений") : tr("Нет общих реквизитов")) + '</p>');
     common.scrollTop = scroll;
     common.scrollLeft = offset;
   }
@@ -59,7 +59,7 @@
     }
     common.dataset.owner = t.key;
     const loading = document.createElement("p");
-    loading.textContent = "Загрузка…";
+    loading.textContent = tr("Загрузка…");
     common.replaceChildren(loading);
     t.commonFields = null;
     api("common-attributes",t.path).then(rows => {
@@ -199,7 +199,7 @@
     }
     const rootGroups = groups.get(root.id) || new Map();
     const available=metadataTools.groups(root.kind);
-    const titles = isStandard ? ["Стандартные реквизиты"] :
+    const titles = isStandard ? [tr.mark("Стандартные реквизиты")] :
       [...new Set([...available.keys(),...rootGroups.keys()])].filter(g=>!["Стандартные реквизиты","Табличные части"].includes(g));
     if (rootGroups.has("Табличные части") || available.has("Табличные части")) titles.push("Табличные части");
     for (const title of titles) {
@@ -214,15 +214,15 @@
       const expanded = open(title,true);
       lines.push('<div class="fieldLine fieldGroup"><button data-group="'+prefix+esc(title)+
         '" aria-expanded="'+expanded+'">'+arrow(expanded)+
-        nodeIcon(available.get(title) || items[0]?.kind || (isStandard ? "StandardAttribute" : "group"))+'<span>'+esc(title)+'</span></button>'+
+        nodeIcon(available.get(title) || items[0]?.kind || (isStandard ? "StandardAttribute" : "group"))+'<span>'+esc(tr(title))+'</span></button>'+
         (isStandard ? "" : metadataTools.addButton(available.get(title)))+'</div>');
       if (!expanded) continue;
       const list = isStandard && !tables && !t.fieldsAlphabetical ? items.slice().reverse() : sorted(items);
       for (const n of list) node(n,1,all);
-      if (!items.length) lines.push('<div class="fieldEmpty">Нет элементов</div>');
+      if (!items.length) lines.push(`<div class="fieldEmpty">${esc(tr("Нет элементов"))}</div>`);
     }
     const scroll = host.scrollTop;
-    host.innerHTML = lines.join("") || "<p>Нет совпадений</p>";
+    host.innerHTML = lines.join("") || `<p>${esc(tr("Нет совпадений"))}</p>`;
     host.scrollTop = scroll;
     bindTree(host,t);
     if (focus && standard(t.byId.get(t.ref)) === isStandard)
@@ -232,9 +232,9 @@
   window.paintObjectData = (t,groups,lineage,focus) => {
     t.fieldOpen ??= new Map();
     if (focus && standard(t.byId.get(t.ref))) t.standardHidden = false;
-    $("outlineTitle").textContent = "Реквизиты";
+    $("outlineTitle").textContent = tr("Реквизиты");
     sort.setAttribute("aria-pressed",String(!!t.fieldsAlphabetical));
-    sort.title = t.fieldsAlphabetical ? "В порядке конфигурации" : "По алфавиту";
+    sort.title = t.fieldsAlphabetical ? tr("В порядке конфигурации") : tr("По алфавиту");
     if (t.fieldsAlphabetical || normalized(t.outlineQuery)) $("moveUp").disabled = $("moveDown").disabled = true;
     showParts(t);
     paintTree(t,groups,lineage,focus,false);

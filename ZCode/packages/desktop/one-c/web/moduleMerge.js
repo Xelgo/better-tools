@@ -1,9 +1,9 @@
 (() => {
   const lineHeight = 20;
   const labels = {
-    preferLeft: "Приоритет слева",
-    preferRight: "Приоритет справа",
-    manual: "Ручное",
+    preferLeft: tr("Приоритет слева"),
+    preferRight: tr("Приоритет справа"),
+    manual: tr("Ручное"),
   };
   const guarded =
     /^\s*#\s*(?:Если|If|Иначе|Else|КонецЕсли|EndIf|Вставка|Удаление|Insert|Delete)(?=\s|$)/i;
@@ -20,7 +20,7 @@
       cursor = 0;
     const unsafe = () => {
       throw new Error(
-        "Есть условные, повторяющиеся или неполные методы. Используйте ручное объединение.",
+        tr("Есть условные, повторяющиеся или неполные методы. Используйте ручное объединение."),
       );
     };
     for (const method of bslOutline(model).methods) {
@@ -77,36 +77,36 @@
   dialog.innerHTML =
     '<div class="mergeBar">' +
     icon("git-merge") +
-    '<b id="moduleTitle">Объединение модуля</b><span id="modulePath"></span><div class="fill"></div>' +
-    '<button id="moduleClose" title="Закрыть без изменений">' +
+    `<b id="moduleTitle">${esc(tr("Объединение модуля"))}</b><span id="modulePath"></span><div class="fill"></div>` +
+    `<button id="moduleClose" title="${esc(tr("Закрыть без изменений"))}">` +
     icon("x") +
     "</button></div>" +
-    '<div class="mergeBar moduleTools"><select id="moduleMode" aria-label="Способ объединения">' +
-    '<option value="skip">Не объединять</option><option value="right">Взять справа</option>' +
-    '<option value="preferLeft">Объединить с приоритетом главного источника</option>' +
-    '<option value="preferRight">Объединить с приоритетом второго источника</option>' +
-    '<option value="manual">Ручное объединение</option></select><div class="fill"></div>' +
-    '<button id="modulePrev" title="Предыдущее различие">' +
+    `<div class="mergeBar moduleTools"><select id="moduleMode" aria-label="${esc(tr("Способ объединения"))}">` +
+    `<option value="skip">${esc(tr("Не объединять"))}</option><option value="right">${esc(tr("Взять справа"))}</option>` +
+    `<option value="preferLeft">${esc(tr("Объединить с приоритетом главного источника"))}</option>` +
+    `<option value="preferRight">${esc(tr("Объединить с приоритетом второго источника"))}</option>` +
+    `<option value="manual">${esc(tr("Ручное объединение"))}</option></select><div class="fill"></div>` +
+    `<button id="modulePrev" title="${esc(tr("Предыдущее различие"))}">` +
     icon("chevron-up") +
     "</button>" +
     '<span id="moduleCounter" role="status"></span>' +
-    '<button id="moduleNext" title="Следующее различие">' +
+    `<button id="moduleNext" title="${esc(tr("Следующее различие"))}">` +
     icon("chevron-down") +
     "</button>" +
-    '<button id="moduleTakeLeft" title="Перенести выделенный блок слева в результат">Взять слева ' +
+    `<button id="moduleTakeLeft" title="${esc(tr("Перенести выделенный блок слева в результат"))}">${esc(tr("Взять слева"))} ` +
     icon("arrow-right") +
     "</button>" +
-    '<button id="moduleTakeRight" title="Перенести выделенный блок справа в результат">' +
+    `<button id="moduleTakeRight" title="${esc(tr("Перенести выделенный блок справа в результат"))}">` +
     icon("arrow-left") +
-    " Взять справа</button></div>" +
-    '<div class="moduleColumns"><div><b>Рабочий каталог</b><div id="moduleLeft"></div></div>' +
+    ` ${esc(tr("Взять справа"))}</button></div>` +
+    `<div class="moduleColumns"><div><b>${esc(tr("Рабочий каталог"))}</b><div id="moduleLeft"></div></div>` +
     '<div class="moduleMiddle"><b>' +
     nodeIcon("bsl") +
-    " Результат объединения</b>" +
+    ` ${esc(tr("Результат объединения"))}</b>` +
     '<aside id="moduleLeftArrows"></aside><div id="moduleResult"></div><aside id="moduleRightArrows"></aside></div>' +
     '<div><b id="moduleSource"></b><div id="moduleRight"></div></div></div>' +
     '<div class="mergeBar"><span id="moduleHint"></span><div class="fill"></div>' +
-    '<button id="moduleCancel">Отмена</button><button id="moduleOK">ОК</button></div>';
+    `<button id="moduleCancel">${esc(tr("Отмена"))}</button><button id="moduleOK">${esc(tr("ОК"))}</button></div>`;
   document.body.append(dialog);
 
   window.openModuleMerge = ({ pair, row, source, mode, draft, accept }) => {
@@ -122,7 +122,7 @@
     for (const opt of select.options) opt.disabled = !writable && !!labels[opt.value];
     select.value = mode;
     ok.hidden = locked;
-    $("moduleCancel").textContent = locked ? "Закрыть" : "Отмена";
+    $("moduleCancel").textContent = locked ? tr("Закрыть") : tr("Отмена");
     const left = pair.left.replace(/\r\n?/g, "\n"),
       right = pair.right.replace(/\r\n?/g, "\n");
     const initial = mode === "skip" ? left : (draft?.text ?? right);
@@ -171,30 +171,30 @@
       anchor = 0;
     function explain() {
       hint.textContent = locked
-        ? "Только просмотр. Изменение модуля запрещено правилами поддержки."
+        ? tr("Только просмотр. Изменение модуля запрещено правилами поддержки.")
         : row.exact && !removing
-          ? "Модуль на поддержке можно принять из базы целиком или оставить версию проекта."
+          ? tr("Модуль на поддержке можно принять из базы целиком или оставить версию проекта.")
           : removing
             ? mode === "right"
-              ? "Файл будет удалён при применении изменений."
-              : "В правом источнике модуля нет. Файл останется в проекте."
+              ? tr("Файл будет удалён при применении изменений.")
+              : tr("В правом источнике модуля нет. Файл останется в проекте.")
             : mode.startsWith("prefer")
-              ? "Одноимённые методы и код вне методов берутся " +
-                (mode === "preferLeft" ? "слева" : "справа") +
-                ". Уникальные методы сохраняются с обеих сторон."
+              ? mode === "preferLeft"
+                ? tr("Одноимённые методы и код вне методов берутся слева. Уникальные методы сохраняются с обеих сторон.")
+                : tr("Одноимённые методы и код вне методов берутся справа. Уникальные методы сохраняются с обеих сторон.")
               : mode === "right"
-                ? "Весь модуль будет взят из правого источника."
+                ? tr("Весь модуль будет взят из правого источника.")
                 : mode === "manual"
-                  ? "ОК сохранит результат для применения к проекту."
-                  : "Измените текст в центре или перенесите выделенный блок стрелками.";
+                  ? tr("ОК сохранит результат для применения к проекту.")
+                  : tr("Измените текст в центре или перенесите выделенный блок стрелками.");
     }
     function controls() {
       const block = blocks[active];
       $("moduleCounter").textContent = !ready
-        ? "Сравнение…"
+        ? tr("Сравнение…")
         : block
-          ? "Различие " + (active + 1) + " из " + blocks.length
-          : "Нет различий";
+          ? tr("Различие {active} из {length}", { active: (active + 1) + "", length: (blocks.length) + "" })
+          : tr("Нет различий");
       $("moduleNext").disabled = $("modulePrev").disabled = !ready || blocks.length < 2;
       $("moduleTakeLeft").disabled = !ready || !writable || !block?.changed[0];
       $("moduleTakeRight").disabled = !ready || !writable || !block?.changed[2];
@@ -228,7 +228,7 @@
             gutter.append(button);
           }
           button.dataset.index = String(i);
-          button.title = (col ? "Взять справа" : "Взять слева") + " · Различие " + (i + 1);
+          button.title = tr("{value} · Различие {i}", { value: (col ? tr("Взять справа") : tr("Взять слева")) + "", i: (i + 1) + "" });
           button.classList.toggle("picked", i === active);
           button.style.top = Math.max(0, b.visual * lineHeight - top) + "px";
         }
@@ -273,7 +273,7 @@
       // Unlike a command, an action belongs to its editor only: Escape of other editors stays theirs.
       ed.addAction({
         id: "moduleMergeClose",
-        label: "Закрыть объединение модуля",
+        label: tr("Закрыть объединение модуля"),
         keybindings: [monaco.KeyCode.Escape],
         keybindingContext:
           "!findWidgetVisible && !suggestWidgetVisible && !inSnippetMode && !renameInputVisible && !parameterHintsVisible && !editorHasMultipleSelections",
@@ -338,7 +338,7 @@
       first = false;
     };
     worker.onerror = () => {
-      $("moduleCounter").textContent = "Ошибка сравнения";
+      $("moduleCounter").textContent = tr("Ошибка сравнения");
     };
     result.onDidChangeModelContent(() => {
       if (!switching) {

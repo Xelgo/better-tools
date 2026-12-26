@@ -3,7 +3,7 @@ let editor;
 const monacoReady = new Promise((ok, fail) => {
   require.config({
     paths: { vs: "vendor/monaco-editor/min/vs" },
-    "vs/nls": { availableLanguages: { "*": "ru" } },
+    "vs/nls": document.documentElement.lang === "en" ? {} : { availableLanguages: { "*": "ru" } },
   });
   require(["vs/editor/editor.main"], ok, fail);
 });
@@ -62,7 +62,7 @@ function readBslVariables(text, line, children, continuing, scope) {
 window.openHandler = async function openHandler(t, name) {
   const m = t.n.children?.find((n) => n.kind === "bsl");
   if (!m) {
-    status("Для этого объекта модуль отсутствует", true);
+    status(tr("Для этого объекта модуль отсутствует"), true);
     return;
   }
   // An explicit jump supersedes the form module's saved cursor and pending highlights.
@@ -71,7 +71,7 @@ window.openHandler = async function openHandler(t, name) {
   if (active !== tab || !tab?.ready) return;
   const fn = tab.methods.find((x) => normalized(x.name) === normalized(name.split(".").pop()));
   if (fn) window.jumpLine(fn.line, fn.column);
-  else status("Обработчик не найден в этом модуле · " + name, true);
+  else status(tr("Обработчик не найден в этом модуле · {name}", { name: (name) + "" }), true);
 };
 
 function bslOutline(model) {
@@ -226,16 +226,16 @@ function bslCompletions(model, position, source) {
     suggestions.push({
       label,
       kind: kinds.Snippet,
-      detail: "Шаблон BSL",
+      detail: tr("Шаблон BSL"),
       insertText,
       insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
       range,
     });
   }
   for (const item of bslOutline(model).methods) {
-    if (item.kind !== "Область") add(item.name, kinds.Method, item.kind + " · " + item.line);
+    if (item.kind !== "Область") add(item.name, kinds.Method, tr(item.kind) + " · " + item.line);
   }
-  for (const label of Object.keys(bslCollections)) add(label, kinds.Module, "Метаданные");
+  for (const label of Object.keys(bslCollections)) add(label, kinds.Module, tr("Метаданные"));
   for (const label of [
     "Перем",
     "Экспорт",
@@ -369,7 +369,7 @@ async function createEditor() {
   queryEditor.install(editor);
   formatEditor.install(editor);
   editor.addAction({
-    id: "one-c.usages", label: "Найти использования", contextMenuGroupId: "navigation",
+    id: "one-c.usages", label: tr("Найти использования"), contextMenuGroupId: "navigation",
     contextMenuOrder: 1.5, precondition: "editorLangId == bsl", run: () => usageSearch.start(),
   });
   bslIndents.install(editor);
@@ -381,13 +381,13 @@ async function createEditor() {
     run() {
       const target = pathOf(active?.n).reverse().find(objectCheck.available);
       if (target) return objectCheck.run(target);
-      status("Выберите объект или форму в навигаторе");
+      status(tr("Выберите объект или форму в навигаторе"));
     },
   });
   editor.onDidChangeModel(bslContext.clearPreview);
   editor.onDidChangeCursorPosition(codeHistory.moved);
   editor.onDidChangeCursorPosition((e) => {
-    $("position").textContent = "Стр " + e.position.lineNumber + "   Стлб " + e.position.column;
+    $("position").textContent = tr("Стр {lineNumber}   Стлб {column}", { lineNumber: (e.position.lineNumber) + "", column: (e.position.column) + "" });
   });
 }
 const bslColorGroups = {

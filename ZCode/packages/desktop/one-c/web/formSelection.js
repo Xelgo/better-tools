@@ -35,9 +35,9 @@ window.formSelection = (() => {
   }
   function props(t, subject, help) {
     const nodes = [...t.multi].map((id) => t.byId.get(id));
-    subject.textContent = "Общие свойства · " + nodes.length + " элем.";
+    subject.textContent = tr("Общие свойства · {length} элем.", { length: (nodes.length) + "" });
     subject.title = nodes.map((n) => n.name).join(", ");
-    help.textContent = "Изменение применяется ко всем выделенным элементам";
+    help.textContent = tr("Изменение применяется ко всем выделенным элементам");
     return commonFormProperties(nodes, t.changes);
   }
   function initField(t, p, field, row) {
@@ -46,7 +46,7 @@ window.formSelection = (() => {
       p.ids.some((id) => id in t.changes),
     );
     if (!p.mixed) return;
-    const hint = "Разные значения";
+    const hint = tr("Разные значения");
     field.title = hint;
     if (p.kind === "bool") {
       field.checked = false;

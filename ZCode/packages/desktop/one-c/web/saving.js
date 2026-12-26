@@ -22,7 +22,7 @@ async function saveTab(t, quiet = false) {
   const body = { path: t.path, revision: t.revision };
   const renamed = t.structure?.formSteps?.some(step => step.renameItem);
   if (renamed && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading)) {
-    const reason = "Сначала сохраните модуль формы.";
+    const reason = tr("Сначала сохраните модуль формы.");
     status(reason, true);
     return reason;
   }
@@ -41,7 +41,7 @@ async function saveTab(t, quiet = false) {
   if (t === active && t.mode === "sheet") sheetEditor.sync(t);
   if (t === active && t.mode === "predefined") predefinedEditor.sync(t);
   if (t === active && t.model && !quiet) editor.updateOptions({ readOnly: true, domReadOnly: true });
-  if (!quiet) status("Сохранение…");
+  if (!quiet) status(tr("Сохранение…"));
   try {
     const r = await fetch("/api/save", {
       method: "POST",
@@ -101,8 +101,8 @@ async function saveTab(t, quiet = false) {
     mark(t);
     if (data.build) projects.progress(data.build);
     if (data.skippedReferences?.length)
-      status("Форма сохранена. Проверьте пропущенные замены в модуле · " + data.skippedReferences.join(", "), true);
-    else if (!quiet && !data.build) status("Сохранено · " + t.title + moduleEvents.serviceSaveNote(t));
+      status(tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }), true);
+    else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;
@@ -142,11 +142,11 @@ async function autosave() {
     t.autosaveError = { version, reason };
     if (reason !== known?.reason) failures.push(draftName(t) + ": " + reason);
   }
-  if (failures.length) status("Не удалось сохранить автоматически. " + failures.join(" "), true);
+  if (failures.length) status(tr("Не удалось сохранить автоматически. {value}", { value: (failures.join(" ")) + "" }), true);
 }
 
 /** The module of a form shares the tab of the form, so its own title does not name the owner. */
-const draftName = t => t.formTab ? "Модуль · " + t.formTab.title : t.title;
+const draftName = t => t.formTab ? tr("Модуль · {title}", { title: (t.formTab.title) + "" }) : tabCaption(t);
 /** The documents of these projects with unsaved changes. */
 const unsavedTabs = ids => tabs.filter(t => (t.dirty || t.saving) && ids.includes(t.n.workspaceId));
 // Only a window knows its drafts. The windows of one workspace have the same address and ask each other.
@@ -166,7 +166,7 @@ async function allDrafts() {
 function unsavedList(list, ids) {
   if (!list.length) return "";
   const project = t => ids.length > 1 ? " <small>" + esc(projects.forPath(t.path).project.label) + "</small>" : "";
-  return '<p>Не сохранены изменения:</p><ul class="wsUnsaved">' +
+  return `<p>${esc(tr("Не сохранены изменения:"))}</p><ul class="wsUnsaved">` +
     list.map(t => "<li>" + esc(draftName(t)) + project(t) + "</li>").join("") + "</ul>";
 }
 /** Save the listed documents one after another before an update. The first failure stops. */
@@ -178,8 +178,8 @@ async function saveTabs(list) {
     await t.saving;
     await t.previewing;
     const reason = await saveTab(t);
-    if (t.dirty) throw Error("База не обновлялась, не удалось сохранить " + draftName(t) + ". " +
-      (reason || "Проверьте эту вкладку."));
+    if (t.dirty) throw Error(tr("База не обновлялась, не удалось сохранить {value}. {reason}",
+      { value: (draftName(t)) + "", reason: (reason || tr("Проверьте эту вкладку.")) + "" }));
   }
 }
 
@@ -200,18 +200,18 @@ async function offerUnfinished() {
     if (!row.retry) {
       await projects.post({ op: "finishWrite", project: row.project, token: row.token, keep: leave });
       if (!leave) $("reload").click();
-      status(leave ? "Файлы проекта оставлены как есть." : "Прежние файлы возвращены.");
+      status(leave ? tr("Файлы проекта оставлены как есть.") : tr("Прежние файлы возвращены."));
     }
     next();
   };
-  const text = known ? "Записано файлов " + row.done + " из " + row.total + ". Вернуть прежние файлы?"
-    : row.retry ? "Не удалось прочитать или переименовать файл. Закройте программы, которые могут его использовать, и повторите проверку."
-      : "Нельзя безопасно вернуть все файлы. Проверьте проект и копии.";
-  projects.modal("Проверка записи файлов", "<p>" + esc('Проект "' + row.label + '"' +
-    (row.title ? ', операция "' + row.title + '"' : "") + ". " + text) +
-    "</p><p>Копии прежних файлов: " + esc(row.folder) + "</p>" +
-    (known ? '<button type="button" id="wsKeep">Оставить как есть</button>' : ""),
-    known ? "Вернуть прежние файлы" : row.retry ? "Повторить" : "Больше не показывать", finish);
+  const text = known ? tr("Записано файлов {done} из {total}. Вернуть прежние файлы?", { done: (row.done) + "", total: (row.total) + "" })
+    : row.retry ? tr("Не удалось прочитать или переименовать файл. Закройте программы, которые могут его использовать, и повторите проверку.")
+      : tr("Нельзя безопасно вернуть все файлы. Проверьте проект и копии.");
+  projects.modal(tr("Проверка записи файлов"), "<p>" + esc(tr("Проект \"{label}\"{value}. {text}",
+    { label: (row.label) + "", value: (row.title ? tr(", операция \"{title}\"", { title: (row.title) + "" }) : "") + "", text: (text) + "" })) +
+    `</p><p>${esc(tr("Копии прежних файлов:"))} ` + esc(row.folder) + "</p>" +
+    (known ? `<button type="button" id="wsKeep">${esc(tr("Оставить как есть"))}</button>` : ""),
+    known ? tr("Вернуть прежние файлы") : row.retry ? tr("Повторить") : tr("Больше не показывать"), finish);
   if (known) $("wsKeep").onclick = () => {
     keep = true;
     $("wsApply").click();

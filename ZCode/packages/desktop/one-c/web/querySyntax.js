@@ -2,7 +2,7 @@
 window.querySyntax = (() => {
   const { aggregates, joinTypes } = window.queryModel;
   const functions = {
-    "Функции работы со строками": [
+    [tr("Функции работы со строками")]: [
       "СТРОКА(Значение)",
       "ДЛИНАСТРОКИ(Строка)",
       "ЛЕВ(Строка, Длина)",
@@ -16,7 +16,7 @@ window.querySyntax = (() => {
       "СТРНАЙТИ(Строка, Подстрока)",
       "СТРЗАМЕНИТЬ(Строка, ЧтоЗаменить, НаЧтоЗаменить)",
     ],
-    "Функции работы с датами": [
+    [tr("Функции работы с датами")]: [
       ..."ГОД КВАРТАЛ МЕСЯЦ ДЕНЬГОДА ДЕНЬ НЕДЕЛЯ ДЕНЬНЕДЕЛИ ЧАС МИНУТА СЕКУНДА"
         .split(" ")
         .map((n) => n + "(Дата)"),
@@ -25,16 +25,16 @@ window.querySyntax = (() => {
       "ДОБАВИТЬКДАТЕ(Дата, Период, Количество)",
       "РАЗНОСТЬДАТ(Дата1, Дата2, Период)",
     ],
-    "Функции работы с числами": [
+    [tr("Функции работы с числами")]: [
       ..."ACOS ASIN ATAN COS TAN SIN EXP LOG LOG10 SQRT ЦЕЛ".split(" ").map((n) => n + "(Число)"),
       "POW(Основание, Степень)",
       "ОКР(Число, Разрядность)",
     ],
-    "Агрегатные функции": [
+    [tr("Агрегатные функции")]: [
       ...aggregates.map((n) => n + "(Выражение)"),
       "КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Выражение)",
     ],
-    "Прочие функции": [
+    [tr("Прочие функции")]: [
       "ЕСТЬNULL(Выражение, Замена)",
       "ПРЕДСТАВЛЕНИЕ(Значение)",
       "ПРЕДСТАВЛЕНИЕССЫЛКИ(Ссылка)",
@@ -52,7 +52,7 @@ window.querySyntax = (() => {
   };
   const groups = Object.entries(functions).map(([title, signatures]) => ({
     title,
-    category: "Функции",
+    category: tr("Функции"),
     items: signatures.map((detail) => {
       const distinct = detail.includes("РАЗЛИЧНЫЕ");
       const name = detail.split("(")[0];
@@ -64,8 +64,8 @@ window.querySyntax = (() => {
     }),
   }));
   const words = (title, list) => ({ title, items: list.map((label) => ({ label })) });
-  const arithmetic = words("Арифметические операторы", ["+", "-", "*", "/"]);
-  const logical = words("Логические операторы", [
+  const arithmetic = words(tr("Арифметические операторы"), ["+", "-", "*", "/"]);
+  const logical = words(tr("Логические операторы"), [
     "=",
     "<>",
     "<",
@@ -100,7 +100,7 @@ window.querySyntax = (() => {
             : undefined;
   }
   const other = {
-    title: "Прочие операторы",
+    title: tr("Прочие операторы"),
     items: [
       {
         label: "ВЫБОР",
@@ -110,9 +110,9 @@ window.querySyntax = (() => {
       { label: "ВЫРАЗИТЬ", template: "ВЫРАЗИТЬ(| КАК )", detail: "ВЫРАЗИТЬ(Выражение КАК Тип)" },
     ],
   };
-  const literals = words("Значения", ["ИСТИНА", "ЛОЖЬ", "NULL", "НЕОПРЕДЕЛЕНО"]);
-  for (const group of [arithmetic, logical, other]) group.category = "Операторы";
-  const clauses = words("Конструкции запроса", [
+  const literals = words(tr("Значения"), ["ИСТИНА", "ЛОЖЬ", "NULL", "НЕОПРЕДЕЛЕНО"]);
+  for (const group of [arithmetic, logical, other]) group.category = tr("Операторы");
+  const clauses = words(tr("Конструкции запроса"), [
     "ВЫБРАТЬ",
     "РАЗРЕШЕННЫЕ",
     "РАЗЛИЧНЫЕ",
@@ -138,8 +138,8 @@ window.querySyntax = (() => {
     "УНИЧТОЖИТЬ",
     "ДЛЯ ИЗМЕНЕНИЯ",
   ]);
-  clauses.category = "Запрос";
-  const periods = words("Период", [
+  clauses.category = tr("Запрос");
+  const periods = words(tr("Период"), [
     "ГОД",
     "КВАРТАЛ",
     "МЕСЯЦ",

@@ -2,7 +2,7 @@
 window.dcsEditor = (() => {
   const source = (t) => t.changes.schema ?? t.schema;
   function prepare(t, data) {
-    if (typeof data.schema !== "string") throw Error("Макет не содержит схему компоновки данных");
+    if (typeof data.schema !== "string") throw Error(tr("Макет не содержит схему компоновки данных"));
     const { schema, support, supportId, revision } = data;
     Object.assign(t, { schema, support, supportId, revision, changes: {} });
   }
@@ -18,7 +18,7 @@ window.dcsEditor = (() => {
     const before = source(t);
     const { start, end, text, id } = edit;
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start ||
-        end > before.length || typeof text !== "string") return { error: "Неверная правка СКД" };
+        end > before.length || typeof text !== "string") return { error: tr("Неверная правка СКД") };
     const after = before.slice(0, start) + text + before.slice(end);
     if (before !== after) {
       if (!t.grouping) {
@@ -35,7 +35,7 @@ window.dcsEditor = (() => {
   function query(t, area, value, options) {
     const input = area.ownerDocument.createElement("textarea");
     input.className = "dcs-host-query";
-    input.setAttribute("aria-label", "Запрос набора данных");
+    input.setAttribute("aria-label", tr("Запрос набора данных"));
     input.spellcheck = false;
     input.readOnly = options.readOnly;
     input.value = value || "";
@@ -48,7 +48,7 @@ window.dcsEditor = (() => {
       const before = source(t);
       const result = options.onChange(input.value);
       if (result?.source == null) {
-        status(result?.error || "Не удалось изменить запрос", true);
+        status(result?.error || tr("Не удалось изменить запрос"), true);
         return false;
       }
       previous = input.value;
@@ -89,7 +89,7 @@ window.dcsEditor = (() => {
     const host = frame.contentDocument.getElementById("form-preview");
     const result = core?.parse(source(t));
     if (!result?.model) {
-      host.textContent = result?.error || "Не удалось загрузить редактор СКД";
+      host.textContent = result?.error || tr("Не удалось загрузить редактор СКД");
       return;
     }
     function apply(compute) {
@@ -125,7 +125,7 @@ window.dcsEditor = (() => {
     if (t.dcsFrame) return;
     const frame = document.createElement("iframe");
     t.dcsFrame = frame;
-    frame.title = "Схема компоновки данных";
+    frame.title = tr("Схема компоновки данных");
     frame.style.cssText = "width:100%;height:100%;border:0";
     frame.onload = () => {
       if (!frame.isConnected) return;
@@ -143,7 +143,7 @@ window.dcsEditor = (() => {
       draw(t);
     };
     // Содержимое макета передаётся парсеру как строка и никогда не вставляется в HTML.
-    frame.srcdoc = `<!doctype html><html lang="ru"><head>
+    frame.srcdoc = `<!doctype html><html lang="${document.documentElement.lang}"><head>
       <meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
       <link rel="stylesheet" href="/dcs/core.min.css">

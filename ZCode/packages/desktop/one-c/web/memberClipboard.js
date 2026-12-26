@@ -34,14 +34,14 @@ window.memberClipboard = (() => {
     walkTree(owner.children || [], item => {
       if (picked(n) ? multi.has(item) : item === n) list.push(item);
     });
-    if (list.length !== (picked(n) ? multi.size : 1)) throw Error("Выберите элементы заново.");
+    if (list.length !== (picked(n) ? multi.size : 1)) throw Error(tr("Выберите элементы заново."));
     const path = owner.path;
     const t = tabs.find(tab => tab.mode === "object" && tab.path === path);
     const doc = t?.doc || await api("document", path);
     const refs = list.map(item => {
       const node = doc.nodes.find(c => c.id === item.ref);
       if (node?.kind !== item.kind || node.name !== item.label || t?.saving || t?.previewing)
-        throw Error("Состав объекта изменился. Повторите копирование.");
+        throw Error(tr("Состав объекта изменился. Повторите копирование."));
       return item.ref;
     });
     const {text, items} = await metadataTools.post("preview", {
@@ -51,10 +51,10 @@ window.memberClipboard = (() => {
   }
 
   async function read() {
-    const items = await ideClipboard.read(mime, "Скопируйте реквизит, табличную часть или значение в IDE.");
+    const items = await ideClipboard.read(mime, tr("Скопируйте реквизит, табличную часть или значение в IDE."));
     if (!Array.isArray(items) || !items.length ||
         items.some(item => !kinds.includes(item?.kind) || typeof item.paste !== "string"))
-      throw Error("Скопируйте элементы заново.");
+      throw Error(tr("Скопируйте элементы заново."));
     return items;
   }
 
@@ -63,13 +63,13 @@ window.memberClipboard = (() => {
     const items = await read();
     if (request !== treeRequest || (tab && active !== tab)) return;
     const t = tab || await treeOperations.card(n, owner);
-    if (!t.support || t.saving || t.previewing) throw Error("Сейчас объект нельзя изменить.");
+    if (!t.support || t.saving || t.previewing) throw Error(tr("Сейчас объект нельзя изменить."));
     const attributes = items.every(item => item.kind === "Attribute");
     const table = attributes && pathOf(n).find(p => p.kind === "TabularSection");
     const group = n.kind === "group" ? n.type : n.kind;
     const additions = items.map(({kind, paste}) => {
       if (table && t.byId.get(table.ref)?.name !== table.label)
-        throw Error("Выберите табличную часть заново.");
+        throw Error(tr("Выберите табличную часть заново."));
       const target = attributes && ["Dimension","Resource"].includes(group) ? group : kind;
       return {kind:target, parent:table ? table.ref : t.doc.nodes[0].id, paste, token:crypto.randomUUID()};
     });
@@ -77,7 +77,7 @@ window.memberClipboard = (() => {
       t.previewing = metadataTools.paste(t, additions);
       await t.previewing;
       const cleared = additions.flatMap(item => t.doc.cleared?.[item.token] || []);
-      if (cleared.length) status("Очищено: " + cleared.join(", "));
+      if (cleared.length) status(tr("Очищено: {value}", { value: (cleared.join(", ")) + "" }));
       multi.clear();
       if (tab) focusRow(t);
       else tree.focus({preventScroll:true});
@@ -91,15 +91,15 @@ window.memberClipboard = (() => {
         !(member(n) || n === owner || n.kind === "group" && kinds.includes(n.type))) return [];
     const locked = !owner.support || pathOf(n.parent).some(p => p.kind === "TabularSection" && !p.support);
     const items = [];
-    if (member(n)) items.push(["Копировать","copy",() => ideClipboard.copy(mime, snapshot(n,owner)),false,ideSettings.commandKey("Ctrl+C")]);
-    items.push(["Вставить","clipboard-paste",() => paste(n,owner,tab),locked,ideSettings.commandKey("Ctrl+V")]);
+    if (member(n)) items.push([tr("Копировать"),"copy",() => ideClipboard.copy(mime, snapshot(n,owner)),false,ideSettings.commandKey("Ctrl+C")]);
+    items.push([tr("Вставить"),"clipboard-paste",() => paste(n,owner,tab),locked,ideSettings.commandKey("Ctrl+V")]);
     return items;
   }
 
   function key(e, n, tab) {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.isComposing || e.defaultPrevented ||
         !["KeyC","KeyV"].includes(e.code)) return false;
-    const action = actions(n,tab).find(a => a[0] === (e.code === "KeyC" ? "Копировать" : "Вставить"));
+    const action = actions(n,tab).find(a => a[1] === (e.code === "KeyC" ? "copy" : "clipboard-paste"));
     if (!action) return false;
     e.preventDefault();
     if (!e.repeat && !action[3]) action[2]().catch(err => status(err.message,true));

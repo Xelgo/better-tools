@@ -18,10 +18,10 @@ window.openTemplateFile = async function openTemplateFile(node, request) {
   function update() {
     const file = input.files[0];
     const length = file?.size ?? size;
-    const label = file ? file.name : size == null ? "Файл не загружен" : "В макете";
+    const label = file ? file.name : size == null ? tr("Файл не загружен") : tr("В макете");
     $("templateInfo").textContent = [
-      label, length == null ? "" : length.toLocaleString("ru") + " байт",
-      support === 0 ? "Только чтение" : "",
+      label, length == null ? "" : length.toLocaleString(document.documentElement.lang || "ru") + " " + tr.n(length, "байт|байт|байт"),
+      support === 0 ? tr("Только чтение") : "",
     ].filter(Boolean).join(" · ");
     load.disabled = busy || support === 0;
     download.disabled = busy || length == null;
@@ -65,7 +65,7 @@ window.openTemplateFile = async function openTemplateFile(node, request) {
       node.exists = true;
       paint();
       if (result.build) projects.progress(result.build);
-      else status("Сохранено · " + title);
+      else status(tr("Сохранено · {title}", { title: (title) + "" }));
       if (xml) await refreshSourceTabs(path);
     }
     dialog.close();

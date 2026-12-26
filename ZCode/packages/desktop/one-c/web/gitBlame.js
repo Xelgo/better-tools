@@ -1,7 +1,7 @@
 // Only the active document owns a request. A background tab remembers just the switch.
 window.gitBlame = (() => {
   let session, stamps = {};
-  const draft = "Не зафиксировано";
+  const draft = tr("Не зафиксировано");
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short" });
 
   function changed() {
@@ -15,12 +15,12 @@ window.gitBlame = (() => {
   function install(instance) {
     instance.addAction({
       id: "one-c.blame",
-      label: "Кто менял строки",
+      label: tr("Кто менял строки"),
       contextMenuGroupId: "navigation",
       precondition: "editorLangId == bsl || editorLangId == xml",
       run() {
         const { project } = projects.forPath(active.path);
-        if (!project.gitRoot) return status('Проект "' + project.label + '" не подключён к Git.', true, false);
+        if (!project.gitRoot) return status(tr("Проект \"{label}\" не подключён к Git.", { label: (project.label) + "" }), true, false);
         active.blame = !active.blame;
         changed();
       },
@@ -90,15 +90,15 @@ window.gitBlame = (() => {
       if (line.hash) {
         const actions = document.createElement("div");
         const open = document.createElement("button"), copy = document.createElement("button");
-        open.textContent = "Открыть коммит";
+        open.textContent = tr("Открыть коммит");
         open.onclick = () => gitTools.showCommit(project, line.hash);
-        copy.textContent = "Скопировать хеш";
+        copy.textContent = tr("Скопировать хеш");
         copy.onclick = async () => {
           try {
             await navigator.clipboard.writeText(line.hash);
-            copy.textContent = "Хеш скопирован";
+            copy.textContent = tr("Хеш скопирован");
           } catch {
-            status("Не удалось скопировать хеш.", true);
+            status(tr("Не удалось скопировать хеш."), true);
           }
         };
         actions.append(open, copy);
@@ -132,7 +132,7 @@ window.gitBlame = (() => {
       const { signal } = request;
       try {
         if (model.getLineCount() > 100001 || model.getValueLength() > 8388608)
-          throw Error("Файл слишком большой для просмотра истории строк.");
+          throw Error(tr("Файл слишком большой для просмотра истории строк."));
         const result = await projects.post({ project, path, op: "blame", text: model.getValue() }, "git", signal);
         if (!signal.aborted) show(result);
       } catch (error) {
@@ -153,7 +153,7 @@ window.gitBlame = (() => {
       lines = undefined;
       gutter.replaceChildren();
       tip.hidden = true;
-      info.textContent = info.title = "Чтение истории…";
+      info.textContent = info.title = tr("Чтение истории…");
       refresh();
     }
 
@@ -177,7 +177,7 @@ window.gitBlame = (() => {
     };
     gutter.onwheel = e => editor.setScrollTop(editor.getScrollTop() + e.deltaY);
     gutter.hidden = info.hidden = false;
-    info.textContent = info.title = "Чтение истории…";
+    info.textContent = info.title = tr("Чтение истории…");
     timer = setTimeout(read, 0);
     return {
       root, refresh,

@@ -40,7 +40,7 @@ window.panelDock = {
 window.initPanels = function initPanels(saved) {
   const main = document.querySelector("main");
   const menu = $("panelMenu"), preview = $("panelPreview");
-  const labels = {left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу"};
+  const labels = {left: tr("Слева"), right: tr("Справа"), top: tr("Сверху"), bottom: tr("Снизу")};
   const edges = Object.keys(labels);
   const vertical = edge => edge === "left" || edge === "right";
   const dock = edge => main.querySelector('[data-dock-edge="' + edge + '"] .dock');
@@ -181,7 +181,7 @@ window.initPanels = function initPanels(saved) {
       // 只检查状态码会让未读响应占用页面的 keepalive 配额，后续保存会在发出前失败。
       const result = await response.json();
       if (!response.ok || !result.saved) throw Error();
-    }).catch(() => status("Не удалось сохранить расположение панелей", true));
+    }).catch(() => status(tr("Не удалось сохранить расположение панелей"), true));
   }
 
   function size(key, value) {
@@ -337,7 +337,7 @@ window.initPanels = function initPanels(saved) {
     const column = vertical(edge);
     grip.tabIndex = 0;
     grip.setAttribute("role", "separator");
-    grip.setAttribute("aria-label", "Размер соседних областей");
+    grip.setAttribute("aria-label", tr("Размер соседних областей"));
     grip.setAttribute("aria-orientation", column ? "horizontal" : "vertical");
     const a = $(selected(first)), b = $(selected(second));
     const length = column ? "height" : "width";
@@ -398,7 +398,7 @@ window.initPanels = function initPanels(saved) {
       menu.append(item);
     }
     for (const choice of choices) option(...choice);
-    option("Сбросить расположение панелей", "rotate-ccw", () => {
+    option(tr("Сбросить расположение панелей"), "rotate-ccw", () => {
       layout = layouts[perspective] = structuredClone(presets[perspective]);
       restore();
       save();
@@ -414,8 +414,8 @@ window.initPanels = function initPanels(saved) {
     const button = document.createElement("button");
     button.className = "panelHandle";
     button.innerHTML = icon("grip-vertical");
-    button.title = "Перетащите панель или выберите расположение";
-    button.setAttribute("aria-label", "Переместить панель «" + title + "»");
+    button.title = tr("Перетащите панель или выберите расположение");
+    button.setAttribute("aria-label", tr("Переместить панель «{title}»", { title: (title) + "" }));
     button.setAttribute("aria-controls", menu.id);
     bar.prepend(button);
     if (wholeBar) bar.classList.add("panelBar");
@@ -515,7 +515,7 @@ window.initPanels = function initPanels(saved) {
       const ratio = column ? (y - rect.top) / rect.height : (x - rect.left) / rect.width;
       if (hit.closest(".panelBar") || (ratio >= 0.28 && ratio <= 0.72)) {
         if (target.tabs.includes(id)) return;
-        return {rect, label: "Добавить вкладку", apply: () => place(id, edge, {target, join: true})};
+        return {rect, label: tr("Добавить вкладку"), apply: () => place(id, edge, {target, join: true})};
       }
       if (panel.id === id && target.tabs.length === 1) return;
       const after = ratio > 0.5;
@@ -526,7 +526,7 @@ window.initPanels = function initPanels(saved) {
         rect.width /= 2;
         if (after) rect.x += rect.width;
       }
-      return {rect, label: "Отдельная область", apply: () => place(id, edge, {target, after})};
+      return {rect, label: tr("Отдельная область"), apply: () => place(id, edge, {target, after})};
     }
     const distances = {
       left: (x - bounds.left) / bounds.width, right: (bounds.right - x) / bounds.width,
@@ -560,17 +560,18 @@ window.initPanels = function initPanels(saved) {
   for (const edge of edges) {
     const frame = dock(edge).parentElement;
     separator(edge, frame.querySelector(".dockGrip"), frame, !vertical(edge),
-      () => edge === "bottom" || edge === "right", "Размер панелей · " + labels[edge]);
+      () => edge === "bottom" || edge === "right", tr("Размер панелей · {edge}", { edge: (labels[edge]) + "" }));
   }
   for (const panel of panels) {
     const id = panel.id, bar = panel.firstElementChild;
     const heading = bar.firstElementChild;
-    const {title, icon: glyph} = panelList.find(item => item.id === id);
+    const {title: caption, icon: glyph} = panelList.find(item => item.id === id);
+    const title = tr(caption);
     panel.classList.add("panel");
     const strip = document.createElement("div");
     strip.className = "dockTabs";
     strip.setAttribute("role", "tablist");
-    strip.setAttribute("aria-label", "Панели");
+    strip.setAttribute("aria-label", tr("Панели"));
     const tab = document.createElement("button");
     tab.className = "dockTab";
     tab.dataset.panel = id;
@@ -600,7 +601,7 @@ window.initPanels = function initPanels(saved) {
         for (const area of layout.docks[edge]) {
           const other = selected(area);
           if (other && !area.tabs.includes(id)) choices.push([
-            "Во вкладки с «" + tabs.get(other).textContent + "»", "panels-top-left",
+            tr("Во вкладки с «{textContent}»", { textContent: (tabs.get(other).textContent) + "" }), "panels-top-left",
             () => place(id, edge, {target: area, join: true}),
           ]);
         }
@@ -615,7 +616,7 @@ window.initPanels = function initPanels(saved) {
     if (!target || (tab && tab !== tabs.get("wsPanel"))) return;
     return {
       rect: target.getBoundingClientRect(),
-      label: "Привязать базу",
+      label: tr("Привязать базу"),
       apply() {
         const current = [...$("wsBases").children].find(el => el.dataset.base === row.dataset.base);
         if (!current?.ondblclick || $("wsPanel").hidden) return;
@@ -653,7 +654,7 @@ window.initPanels = function initPanels(saved) {
   function bindSplit(key) {
     const [, first, handle, , horizontal] = splits[key];
     separator(key, $(handle), $(first), horizontal, () => layout.flipped.includes(key),
-      key === "preview" ? "Высота состава формы" : null);
+      key === "preview" ? tr("Высота состава формы") : null);
   }
   for (const key of Object.keys(splits)) if (key !== "role") bindSplit(key);
   function flip(key) {
@@ -668,11 +669,11 @@ window.initPanels = function initPanels(saved) {
     const isForm = () => $("work").classList.contains("withForm");
     movable(bar, title, () => {
       const key = pair();
-      const choices = [[key === "common" ? "Поменять реквизиты местами" : "Поменять колонки местами",
+      const choices = [[key === "common" ? tr("Поменять реквизиты местами") : tr("Поменять колонки местами"),
         key === "common" ? "arrow-up-down" : "arrow-left-right", () => flip(key)]];
-      if (isForm()) choices.push([layout.flipped.includes("preview") ? "Состав над формой" : "Состав под формой",
+      if (isForm()) choices.push([layout.flipped.includes("preview") ? tr("Состав над формой") : tr("Состав под формой"),
         "panel-top", () => flip("preview")]);
-      if (key === "common") choices.push(["Поменять колонки местами", "arrow-left-right", () => flip("fields")]);
+      if (key === "common") choices.push([tr("Поменять колонки местами"), "arrow-left-right", () => flip("fields")]);
       return choices;
     }, (x, y) => {
       const hit = document.elementFromPoint(x, y);
@@ -684,14 +685,14 @@ window.initPanels = function initPanels(saved) {
       if (target.contains(hit)) return {rect: target.getBoundingClientRect(), apply: () => flip(pair())};
     });
   }
-  paired($("elementsPane").firstElementChild, "Состав",
+  paired($("elementsPane").firstElementChild, tr("Состав"),
     () => $("structure").classList.contains("objectData") ? "fields" : "form",
     () => $("structure").classList.contains("objectData") ? $("objectOtherFields") : $("dataPane"));
-  paired($("dataPane").firstElementChild, "Данные формы", () => "form", () => $("elementsPane"));
+  paired($("dataPane").firstElementChild, tr("Данные формы"), () => "form", () => $("elementsPane"));
   // The role editor rebuilds its table on tab changes and the title on selection.
   window.bindRolePanels = bar => {
     if (!bar) return bindSplit("role");
-    paired(bar, "Права объекта", () => "role", () => $("roleGrid"));
+    paired(bar, tr("Права объекта"), () => "role", () => $("roleGrid"));
   };
   for (const name of ["standard", "common"]) {
     const toggle = $(name + "Toggle");

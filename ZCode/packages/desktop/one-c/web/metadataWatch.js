@@ -189,7 +189,7 @@ window.watchMetadata = () => {
       window.linkProjectTree(project, data);
       Object.assign(project.schema, schema);
       if (configuration === n && !subsystemPaths) {
-        $("total").textContent = data.count.toLocaleString("ru") + " объектов метаданных";
+        $("total").textContent = tr("{value} объектов метаданных", { value: (data.count.toLocaleString("ru")) + "" });
       }
       window.refreshProjectTitle(project);
     } else {
@@ -204,7 +204,7 @@ window.watchMetadata = () => {
       // 保留草稿及原始修订号，撤销本地修改后再更新卡片。树和模块补全已使用新字段。
       if (card.ready) card.pendingMetadata = true;
       if (card.dirty && !manual && data.stamp !== known)
-        status("Изменён состав объекта «" + n.label + "». Черновик сохранён во вкладке.", true);
+        status(tr("Изменён состав объекта «{label}». Черновик сохранён во вкладке.", { label: (n.label) + "" }), true);
       return;
     }
     card.pendingMetadata = false;
@@ -271,7 +271,7 @@ window.watchMetadata = () => {
     const doc = await api("document", t.path).catch(() => null);
     if (!doc || !t.dirty || t.saving || t.revision !== revision) return;
     t.outside = doc.revision !== revision &&
-      "Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.";
+      tr("Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.");
     mark(t);
   }
 
@@ -434,7 +434,7 @@ window.watchMetadata = () => {
     if (manual) button.disabled = true;
     try {
       await refresh(manual);
-      if (manual) status("Навигатор обновлён");
+      if (manual) status(tr("Навигатор обновлён"));
     } catch (e) {
       if (manual) status(e.message, true);
     } finally {

@@ -53,7 +53,7 @@ window.moduleEvents = (() => {
     if (
       !instance.executeEdits("one-c.module-event", [{ range, text: body, forceMoveMarkers: true }])
     )
-      throw Error("Не удалось вставить обработчик");
+      throw Error(tr("Не удалось вставить обработчик"));
     instance.pushUndoStop();
     return row + before.split(eol).length - 1;
   }
@@ -62,12 +62,12 @@ window.moduleEvents = (() => {
     const node = t.byId.get(t.ref);
     if (active !== t || !node?.props.includes(prop) || t.saving || t.previewing) return;
     const mod = t.n.children.find(n => n.kind === "bsl" && /\/Module\.bsl$/i.test(n.path));
-    if (!mod) throw Error("Для этого сервиса модуль отсутствует");
+    if (!mod) throw Error(tr("Для этого сервиса модуль отсутствует"));
     const http = node.kind === "Method";
     const before = valueOfProp(t, prop);
     const requested = before.trim();
     const identifier = /^[\p{L}_][\p{L}\d_]*$/u;
-    if (requested && !identifier.test(requested)) throw Error("Укажите корректное имя обработчика");
+    if (requested && !identifier.test(requested)) throw Error(tr("Укажите корректное имя обработчика"));
     const tab = await show(mod);
     if (active !== tab || !tab?.ready || editor.getModel() !== tab.model || !tabs.includes(t) ||
         t.byId.get(t.ref) !== node || t.saving || t.previewing || valueOfProp(t, prop) !== before) return;
@@ -76,11 +76,11 @@ window.moduleEvents = (() => {
     const hit = methods.find(m => m.name.toLowerCase() === requested.toLowerCase());
     if (hit) {
       window.jumpLine(hit.line, hit.column);
-      if (http && hit.kind !== "Функция") status("Для HTTP-метода нужна функция. Имя занято процедурой.", true);
+      if (http && hit.kind !== "Функция") status(tr("Для HTTP-метода нужна функция. Имя занято процедурой."), true);
       return;
     }
     if (!t.support || !node.support || !tab.support || tab.saving || editor.getOption(monaco.editor.EditorOption.readOnly))
-      throw Error("Обработчик не создан. Сервис или модуль недоступен для изменения");
+      throw Error(tr("Обработчик не создан. Сервис или модуль недоступен для изменения"));
 
     let name = requested;
     if (!name) {
@@ -94,7 +94,7 @@ window.moduleEvents = (() => {
     }
     const args = http ? ["Запрос"] : ordered(t, t.doc.nodes.filter(n =>
       n.parent === node.id && n.kind === "Parameter"), "id").map(n => n.name);
-    if (![name, ...args].every(s => identifier.test(s))) throw Error("Проверьте имена обработчика и параметров");
+    if (![name, ...args].every(s => identifier.test(s))) throw Error(tr("Проверьте имена обработчика и параметров"));
     const type = node.props.find(p => p.key === "XDTOReturningValueType");
     const result = http ? "Новый HTTPСервисОтвет(200)" : type && valueOfProp(t, type).trim() ? "Неопределено" : "";
     const pos = insert(editor, tab.model, { name, args: args.join(", "), result });
@@ -111,11 +111,11 @@ window.moduleEvents = (() => {
   function serviceSaveNote(tab) {
     const owner = ownerTab(tab);
     if (!["HTTPService", "WebService"].includes(owner.n.kind) || owner.mode !== "object") return "";
-    if (owner !== tab && owner.dirty) return " · Сохраните также свойства сервиса";
+    if (owner !== tab && owner.dirty) return tr(" · Сохраните также свойства сервиса");
     const key = owner.n.kind === "HTTPService" ? "Handler" : "ProcedureName";
     const missing = owner.doc?.nodes.find(n => n.props.some(p => p.key === key && !valueOfProp(owner, p).trim()));
-    if (missing) return " · Для импорта в 1С задайте обработчик «" + missing.name + "»";
-    if (tabs.some(t => t.objectTab === owner && t.dirty)) return " · Сохраните также модуль сервиса";
+    if (missing) return tr(" · Для импорта в 1С задайте обработчик «{name}»", { name: (missing.name) + "" });
+    if (tabs.some(t => t.objectTab === owner && t.dirty)) return tr(" · Сохраните также модуль сервиса");
     return "";
   }
 
@@ -128,11 +128,11 @@ window.moduleEvents = (() => {
     let selected;
     const apply = () => {
       if (!selected || active !== t || instance.getModel() !== model)
-        throw Error("Выберите событие в текущем модуле");
+        throw Error(tr("Выберите событие в текущем модуле"));
       let pos = existing(model, selected);
       if (!pos) {
         if (t.saving || t.support === 0 || instance.getOption(monaco.editor.EditorOption.readOnly))
-          throw Error("Модуль доступен только для чтения");
+          throw Error(tr("Модуль доступен только для чтения"));
         pos = insert(instance, model, selected);
       }
       requestAnimationFrame(() => {
@@ -140,14 +140,14 @@ window.moduleEvents = (() => {
       });
     };
     projects.modal(
-      "Добавить обработчик события",
+      tr("Добавить обработчик события"),
       '<div class="eventModuleTitle">' +
         esc(t.title) +
         "</div>" +
-        '<input type="search" id="moduleEventSearch" aria-label="Поиск события" placeholder="Поиск по имени или параметрам" autocomplete="off">' +
-        '<select size="9" id="moduleEventList" aria-label="События модуля"></select>' +
+        `<input type="search" id="moduleEventSearch" aria-label="${esc(tr("Поиск события"))}" placeholder="${esc(tr("Поиск по имени или параметрам"))}" autocomplete="off">` +
+        `<select size="9" id="moduleEventList" aria-label="${esc(tr("События модуля"))}"></select>` +
         '<div id="eventSignature"></div>',
-      "Добавить",
+      tr("Добавить"),
       apply,
     );
     const input = $("moduleEventSearch"),
@@ -157,8 +157,8 @@ window.moduleEvents = (() => {
       const hit = selected && existing(model, selected);
       $("eventSignature").textContent = selected
         ? "Процедура " + selected.name + "(" + selected.args + ")"
-        : "События не найдены";
-      $("wsApply").textContent = hit ? "Перейти" : "Добавить";
+        : tr("События не найдены");
+      $("wsApply").textContent = hit ? tr("Перейти") : tr("Добавить");
       $("wsApply").disabled = !selected || (!hit && (t.saving || t.support === 0));
     }
     function render() {
@@ -167,7 +167,7 @@ window.moduleEvents = (() => {
       for (const e of all) {
         if (![e.name, e.alias, e.args].join(" ").toLowerCase().includes(q)) continue;
         const hit = existing(model, e);
-        list.add(new Option(e.name + (hit ? "  ·  строка " + hit.line : ""), e.name));
+        list.add(new Option(e.name + (hit ? tr("  ·  строка {line}", { line: (hit.line) + "" }) : ""), e.name));
       }
       list.selectedIndex = list.options.length ? 0 : -1;
       update();
@@ -206,7 +206,7 @@ window.moduleEvents = (() => {
     instance.onDidChangeModel(() => key.set(!!instance.getModel() && !!entries(active).length));
     instance.addAction({
       id: "one-c.module-event",
-      label: "Добавить обработчик события",
+      label: tr("Добавить обработчик события"),
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 0.5,
       precondition: "editorLangId == bsl && oneCModuleEvents",

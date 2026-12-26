@@ -210,7 +210,7 @@ self.createTreeSearch = function createTreeSearch() {
       return query;
     },
     labelHtml: (n) => (term && (hit(n) === LABEL_HIT || hit(n) === EXACT_HIT)
-      ? highlightMatch(n.label, term) : esc(n.label)),
+      ? highlightMatch(projects.metadataLabel(n), term) : esc(projects.metadataLabel(n))),
     detailHtml: (n) =>
       hit(n) === TIP_HIT && n.tip ? highlightMatch(n.tip, query) : esc(n.dataType),
   };

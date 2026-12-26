@@ -3,7 +3,7 @@ window.catalogFormFields = (() => {
     const fields = new Map(owner.nodes.filter(n => n.parent === owner.nodes[0].id)
       .map(n => [n.name, n.kind]));
     const title = document.createElement("legend");
-    title.textContent = "Поля формы";
+    title.textContent = tr("Поля формы");
     box.replaceChildren(title);
     for (const name of names) {
       const label = document.createElement("label");
@@ -15,7 +15,7 @@ window.catalogFormFields = (() => {
       label.append(name);
       box.append(label);
     }
-    if (!names.length) box.append("Нет доступных полей.");
+    if (!names.length) box.append(tr("Нет доступных полей."));
   }
 
   function selected(box) {
@@ -23,15 +23,15 @@ window.catalogFormFields = (() => {
   }
 
   async function open(t) {
-    if (t.support === 0) throw Error("Изменение формы запрещено правилами поддержки.");
-    if (t.dirty || t.saving) throw Error("Сначала сохраните изменения формы.");
+    if (t.support === 0) throw Error(tr("Изменение формы запрещено правилами поддержки."));
+    if (t.dirty || t.saving) throw Error(tr("Сначала сохраните изменения формы."));
     if (tabs.some(s => s.mode === "object" && s.n === t.n.parent.parent && s.structure))
-      throw Error("Сначала сохраните новые реквизиты справочника.");
+      throw Error(tr("Сначала сохраните новые реквизиты справочника."));
     const revision = t.revision;
     const owner = await api("document", t.n.parent.parent.path);
     function check() {
       if (t !== active || t.dirty || t.saving || t.revision !== revision)
-        throw Error("Форма изменилась. Повторите выбор полей.");
+        throw Error(tr("Форма изменилась. Повторите выбор полей."));
     }
     check();
     const layout = t.doc.layout;
@@ -48,13 +48,13 @@ window.catalogFormFields = (() => {
       (name) => !used.has((layout.catalogMain + "." + name).toLowerCase()),
     );
     projects.modal(
-      "Добавить поля · " + t.title,
+      tr("Добавить поля · {title}", { title: (t.title) + "" }),
       '<fieldset id="additionalFields" class="catalogFields"></fieldset>',
-      "Добавить",
+      tr("Добавить"),
       async () => {
         check();
         const formFields = selected($("additionalFields"));
-        if (!formFields.length) throw Error("Выберите поля для добавления.");
+        if (!formFields.length) throw Error(tr("Выберите поля для добавления."));
         t.saving = true;
         try {
           const doc = await metadataTools.post("save", {
@@ -65,7 +65,7 @@ window.catalogFormFields = (() => {
           });
           window.prepareDocument(t, doc, true);
           if (active === t) paintDocument(t);
-          status("Добавлено полей: " + formFields.length);
+          status(tr("Добавлено полей: {length}", { length: (formFields.length) + "" }));
         } finally {
           t.saving = false;
           refreshActions();

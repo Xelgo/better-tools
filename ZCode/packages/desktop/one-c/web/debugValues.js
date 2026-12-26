@@ -31,7 +31,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     for (const expression of expressions) {
       if (generation !== token) return;
       if (expression !== undefined && !watches.includes(expression)) continue;
-      const loading = expression === undefined ? undefined : { name: expression, value: "Вычисление…" };
+      const loading = expression === undefined ? undefined : { name: expression, value: tr("Вычисление…") };
       if (loading) {
         results.set(expression, loading);
         renderTable("watch");
@@ -40,7 +40,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       try {
         ({ values } = await request({ ...data, expression }));
       } catch (e) {
-        values = [{ name: expression || "Переменные", type: "Ошибка", value: e.message }];
+        values = [{ name: expression || tr("Переменные"), type: "Ошибка", value: e.message }];
       }
       if (generation !== token) return;
       if (expression === undefined) {
@@ -80,12 +80,12 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       flat.push(row);
       if (row.value.open) {
         const children = row.value.children || [
-          { name: "", value: row.value.error || "Загрузка…", type: row.value.error ? "Ошибка" : "" },
+          { name: "", value: row.value.error || tr("Загрузка…"), type: row.value.error ? "Ошибка" : "" },
         ];
         for (let i = children.length - 1; i >= 0; i--)
           pending.push({ value: children[i], depth: row.depth + 1 });
         if (!children.length)
-          pending.push({ value: { name: "", value: "Нет свойств" }, depth: row.depth + 1 });
+          pending.push({ value: { name: "", value: tr("Нет свойств") }, depth: row.depth + 1 });
       }
     }
     return flat;
@@ -95,36 +95,36 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const watch = tab === "watch";
     const roots = watch
       ? watches.map(
-          (name) => results.get(name) || { name, value: stopped() ? "Вычисление…" : "—", type: "" },
+          (name) => results.get(name) || { name, value: stopped() ? tr("Вычисление…") : "—", type: "" },
         )
       : locals;
     const values = (valueRows[tab] = flattened(roots));
     bodies[tab].innerHTML = !values.length
       ? empty(
           watch
-            ? "Добавьте выражение или выберите «Добавить в табло» в меню редактора"
+            ? tr("Добавьте выражение или выберите «Добавить в табло» в меню редактора")
             : stopped()
-              ? "Нет локальных переменных"
-              : "Локальные переменные появятся при остановке",
+              ? tr("Нет локальных переменных")
+              : tr("Локальные переменные появятся при остановке"),
         )
       : table(
-          [watch ? "Выражение" : "Переменная", "Значение", "Тип", ""],
+          [watch ? tr("Выражение") : tr("Переменная"), tr("Значение"), tr("Тип"), ""],
           values
             .map(
               ({ value: v, depth }, i) => {
                 const expand = watch && v.expandable
-                  ? `<button data-expand aria-expanded="${!!v.open}" aria-label="${v.open ? "Свернуть" : "Раскрыть"} ${esc(v.name)}">${v.open ? "▾" : "▸"}</button>`
+                  ? `<button data-expand aria-expanded="${!!v.open}" aria-label="${v.open ? tr("Свернуть") : tr("Раскрыть")} ${esc(v.name)}">${v.open ? "▾" : "▸"}</button>`
                   : "";
                 const root = !depth && watch;
                 const controls = v.name
-                  ? `<button data-value-menu aria-label="Действия" title="Действия">⋯</button>`
+                  ? `<button data-value-menu aria-label="${esc(tr("Действия"))}" title="${esc(tr("Действия"))}">⋯</button>`
                   : "";
                 return `<tr data-value-row="${i}" ${v.name ? 'tabindex="0"' : ""}
                   class="${v === selected?.value ? "dbgSelected " : ""}${v.type === "Ошибка" ? "warning" : ""}">
                   <td class="dbgName" data-dbg-name title="${esc(v.name)}" style="--dbg-depth:${depth}">
-                    ${expand}<span>${esc(v.name)}</span></td>${cell(v.value)}${cell(v.type)}
+                    ${expand}<span>${esc(v.name)}</span></td>${cell(v.value)}${cell(v.type === "Ошибка" ? tr("Ошибка") : v.type)}
                   <td class="dbgRowActions">${controls}${root ? remove(watches.indexOf(v.name)) : ""}
-                    ${!watch && v.expression && v.type !== "Ошибка" ? '<button data-watch>В табло</button>' : ""}</td></tr>`;
+                    ${!watch && v.expression && v.type !== "Ошибка" ? `<button data-watch>${esc(tr("В табло"))}</button>` : ""}</td></tr>`;
               },
             )
             .join(""),
@@ -175,14 +175,14 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const body = bodies.collections;
     const view = collection;
     if (!view) {
-      body.innerHTML = empty("Выберите коллекцию в табло");
+      body.innerHTML = empty(tr("Выберите коллекцию в табло"));
       return;
     }
     const { value, count } = view;
     body.innerHTML =
       `<div class="dbgInfo"><strong title="${esc(value.name)}">${esc(value.name)}</strong>
-        ${esc(value.type)}${count === undefined ? "" : ` · Элементов ${count}`}
-        <button type="button" data-open-collection>${icon("maximize-2")}Открыть</button></div>` +
+        ${esc(value.type === "Ошибка" ? tr("Ошибка") : value.type)}${count === undefined ? "" : tr(" · Элементов {count}", { count: `${count}` })}
+        <button type="button" data-open-collection>${icon("maximize-2")}${esc(tr("Открыть"))}</button></div>` +
       inspector.grid(view);
   }
 
@@ -244,10 +244,10 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   }
 
   function editWatch(name) {
-    return editExpression("Изменить выражение", name, (expression) => {
+    return editExpression(tr("Изменить выражение"), name, (expression) => {
       if (name === expression) return;
-      if (!expression) throw Error("Укажите выражение BSL");
-      if (watches.includes(expression)) throw Error("Выражение уже есть в табло");
+      if (!expression) throw Error(tr("Укажите выражение BSL"));
+      if (watches.includes(expression)) throw Error(tr("Выражение уже есть в табло"));
       const index = watches.indexOf(name);
       if (index < 0) return;
       watches[index] = expression;
@@ -259,7 +259,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
 
   function expressionEditor(container, { value = "", point, inline = false }) {
     const input = monaco.editor.create(container, {
-      value, language: "bsl", ariaLabel: point ? "Условие срабатывания" : "Выражение BSL", automaticLayout: true,
+      value, language: "bsl", ariaLabel: point ? tr("Условие срабатывания") : tr("Выражение BSL"), automaticLayout: true,
       minimap: { enabled: false }, stickyScroll: { enabled: false }, folding: false,
       lineNumbers: "off", lineDecorationsWidth: 0, glyphMargin: false, overviewRulerLanes: 0,
       renderLineHighlight: "none", scrollBeyondLastLine: false,
@@ -267,7 +267,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
       tabFocusMode: true, links: false,
       ...(inline ? {
-        placeholder: point ? "Без условия" : "Выражение BSL", lineHeight: 18, wordWrap: "off",
+        placeholder: point ? tr("Без условия") : tr("Выражение BSL"), lineHeight: 18, wordWrap: "off",
         contextmenu: !point,
         scrollbar: { horizontal: "hidden", vertical: "hidden", alwaysConsumeMouseWheel: false },
       } : { wordWrap: "on", padding: { top: 6, bottom: 6 } }),
@@ -294,7 +294,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     let cancelled = false;
     const actions = ["Enter", "Escape"].map(key => input.addAction({
       id: "debug.condition." + key,
-      label: key === "Enter" ? "Применить условие" : "Отменить правку",
+      label: key === "Enter" ? tr("Применить условие") : tr("Отменить правку"),
       keybindings: [monaco.KeyCode[key]],
       keybindingContext: "editorTextFocus && !suggestWidgetVisible",
       run: () => {
@@ -323,8 +323,8 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   async function editExpression(title, value, apply, point) {
     await window.editorReady;
     projects.modal(title, `<div class="dbgEdit">
-      <div>Выражение BSL <span class="dbgHint">Ctrl+Пробел — подсказки</span></div>
-      <div id="dbgEditExpression"></div></div>`, "Применить", () => apply(input.getValue().trim()));
+      <div>${esc(tr("Выражение BSL"))} <span class="dbgHint">${esc(tr("Ctrl+Пробел — подсказки"))}</span></div>
+      <div id="dbgEditExpression"></div></div>`, tr("Применить"), () => apply(input.getValue().trim()));
     const input = expressionEditor($("dbgEditExpression"), { value, point });
     dialogEditor = input;
     $("wsDialog").addEventListener("close", () => {
@@ -348,13 +348,13 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   }
 
   function modifyValue(value, token) {
-    if (generation !== token) throw Error("Остановка уже неактуальна");
+    if (generation !== token) throw Error(tr("Остановка уже неактуальна"));
     const data = { op: "modify", ...debugContext(), expression: value.expression, path: value.path };
-    projects.modal("Установить новое значение", `<label class="dbgEdit">Выражение BSL для ${esc(value.name)}
-      <textarea id="dbgNewValue" rows="4" required></textarea></label>`, "Установить", async () => {
-      if (generation !== token || !data.stop) throw Error("Остановка уже неактуальна");
+    projects.modal(tr("Установить новое значение"), `<label class="dbgEdit">${esc(tr("Выражение BSL для {value}", { value: String((value.name) ?? "") }))}
+      <textarea id="dbgNewValue" rows="4" required></textarea></label>`, tr("Установить"), async () => {
+      if (generation !== token || !data.stop) throw Error(tr("Остановка уже неактуальна"));
       const newExpression = $("dbgNewValue").value.trim();
-      if (!newExpression) throw Error("Укажите выражение BSL");
+      if (!newExpression) throw Error(tr("Укажите выражение BSL"));
       await request({ ...data, newExpression });
       if (generation === token) void recalculate();
     });
@@ -393,13 +393,13 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   }
 
   function printValues(tab) {
-    const title = tab === "watch" ? "Табло" : "Локальные переменные";
+    const title = tab === "watch" ? tr("Табло") : tr("Локальные переменные");
     const rows = valueRows[tab].filter(({ value }) => value.name);
-    const content = table([tab === "watch" ? "Выражение" : "Переменная", "Значение", "Тип"],
+    const content = table([tab === "watch" ? tr("Выражение") : tr("Переменная"), tr("Значение"), tr("Тип")],
       rows.map(({ value, depth }) => `<tr><td style="padding-inline-start:${8 + depth * 12}px">${esc(value.name)}</td>
-        ${cell(value.value)}${cell(value.type)}</tr>`).join(""));
-    projects.modal("Список для печати", `<div id="dbgPrint"><strong>${title}</strong>${content}</div>`,
-      "Печать", () => {
+        ${cell(value.value)}${cell(value.type === "Ошибка" ? tr("Ошибка") : value.type)}</tr>`).join(""));
+    projects.modal(tr("Список для печати"), `<div id="dbgPrint"><strong>${title}</strong>${content}</div>`,
+      tr("Печать"), () => {
         window.print();
         return false;
       });
@@ -411,14 +411,14 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const watch = tab === "watch";
     const root = watch && !row.depth;
     projects.menuAt(e, [
-      ...(root ? [["Изменить выражение…", "pencil", () => editWatch(v.name)], null] : []),
-      ["Показать значение в отдельном окне", "maximize-2", () => displayValue(v), !v.type, "F2"],
-      ["Установить новое значение в виде выражения…", "pencil", () => modifyValue(v, token),
+      ...(root ? [[tr("Изменить выражение…"), "pencil", () => editWatch(v.name)], null] : []),
+      [tr("Показать значение в отдельном окне"), "maximize-2", () => displayValue(v), !v.type, "F2"],
+      [tr("Установить новое значение в виде выражения…"), "pencil", () => modifyValue(v, token),
         !stopped() || !v.expression || !v.type || v.type === "Ошибка" || v.writable === false],
-      ["Вывести список…", "printer", () => printValues(tab)],
+      [tr("Вывести список…"), "printer", () => printValues(tab)],
       ...(watch ? [null,
-        ["Пересчитать", "refresh-cw", () => recalculate(v), !stopped()],
-        ["Пересчитать все", "refresh-cw", () => recalculate(), !stopped(), "Ctrl+Shift+R"],
+        [tr("Пересчитать"), "refresh-cw", () => recalculate(v), !stopped()],
+        [tr("Пересчитать все"), "refresh-cw", () => recalculate(), !stopped(), "Ctrl+Shift+R"],
       ] : []),
     ]);
   }

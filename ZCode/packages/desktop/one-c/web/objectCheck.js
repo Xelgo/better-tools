@@ -2,7 +2,7 @@
 window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   const results = new Map();
   const progress = $("objectProgress"), stop = $("stopObjectCheck");
-  const title = "Проверить объект";
+  const title = tr("Проверить объект");
   let job;
 
   function available(n) {
@@ -22,7 +22,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   }
   function item(row, owner) {
     const severity = {error: 1, warning: 2, stale: 3}[row.severity];
-    const kind = ["", "Ошибка", "Предупреждение", "Изменено"][severity];
+    const kind = ["", tr("Ошибка"), tr("Предупреждение"), tr("Изменено")][severity];
     const prefix = owner && owner.kind + "." + owner.label;
     const place = row.element?.startsWith(prefix) ? row.element.slice(prefix.length).replace(/^[.:] ?/, "") : row.element;
     const message = [kind, place, row.message].filter(Boolean).join(" · ");
@@ -33,9 +33,9 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     const object = ownerPath(n.path);
     const previous = results.get(object);
     const owner = n.top ? n : pathOf(n).find(p => p.top);
-    const objectName = (project.schema.kinds[owner.kind] || owner.kind) + "." + owner.label;
+    const objectName = (tr(project.schema.kinds[owner.kind]) || owner.kind) + "." + owner.label;
     const report = {project, object, kind: owner.kind, objectName, path: object,
-      moduleName: "Проверка объекта", metadata: true, items: []};
+      moduleName: tr("Проверка объекта"), metadata: true, items: []};
     if (!n.top && previous)
       report.items = previous.items.filter(r => formPath(r.path) !== n.path);
     for (const row of rows) report.items.push(item({...row, path: project.project.prefix + row.path}, owner));
@@ -51,7 +51,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       if (!draft) existing.draft = false;
       return false;
     }
-    report.items.push(item({path, draft, code: "stale", severity: "stale", message: "Проверено до изменения"}));
+    report.items.push(item({path, draft, code: "stale", severity: "stale", message: tr("Проверено до изменения")}));
     return true;
   }
   function drafts(report) {
@@ -122,7 +122,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
   }
   stop.onclick = () => job?.controller.abort();
   async function run(n) {
-    if (job) return status("Уже идёт проверка объекта");
+    if (job) return status(tr("Уже идёт проверка объекта"));
     const project = projects.forPath(n.path);
     projects.focus(n);
     const all = n === project.cfg;
@@ -139,7 +139,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     stop.hidden = !all;
     showProblems(true);
     function update() {
-      progress.textContent = "Проверено " + done + " из " + list.length + " · " + (list[done]?.label || n.label);
+      progress.textContent = tr("Проверено {done} из {length} · {value}", { done: (done) + "", length: (list.length) + "", value: (list[done]?.label || n.label) + "" });
     }
     update();
     try {
@@ -149,7 +149,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
         const object = ownerPath(target.path);
         if (result.error || job.owners && !job.owners.has(object)) {
           failed++;
-          failure ??= target.label + " · " + (result.error || "Объект удалён");
+          failure ??= target.label + " · " + (result.error || tr("Объект удалён"));
         } else {
           const report = replace(target, project, result.findings);
           count += result.findings.length;
@@ -163,7 +163,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
           refresh();
         }, 1000);
       }
-      if (!signal.aborted && done < list.length) throw Error("Проверка прервана");
+      if (!signal.aborted && done < list.length) throw Error(tr("Проверка прервана"));
     } catch (error) {
       if (!signal.aborted) {
         failed += list.length - done;
@@ -174,11 +174,11 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       clearTimeout(timer);
       job = null;
       stop.hidden = true;
-      const clean = all ? "Ошибок нет" : isForm(n) ? "Форма проверена, ошибок нет" : "Объект и его формы проверены, ошибок нет";
-      const result = count ? "Замечаний " + count : clean;
-      progress.textContent = n.label + " · " + (signal.aborted ? "Остановлено" : failed ? "Не проверено " + failed : result) +
-        (all ? " · Проверено " + (done - failed) + " из " + list.length : "") +
-        (skipped ? " · Несохранённые изменения не проверены" : "") + (failure ? " · " + failure : "");
+      const clean = all ? tr("Ошибок нет") : isForm(n) ? tr("Форма проверена, ошибок нет") : tr("Объект и его формы проверены, ошибок нет");
+      const result = count ? tr("Замечаний {count}", { count: (count) + "" }) : clean;
+      progress.textContent = n.label + " · " + (signal.aborted ? tr("Остановлено") : failed ? tr("Не проверено {failed}", { failed: (failed) + "" }) : result) +
+        (all ? tr(" · Проверено {done} из {length}", { done: (done - failed) + "", length: (list.length) + "" }) : "") +
+        (skipped ? tr(" · Несохранённые изменения не проверены") : "") + (failure ? " · " + failure : "");
       status(progress.textContent, !!failed, false);
       refresh();
     }

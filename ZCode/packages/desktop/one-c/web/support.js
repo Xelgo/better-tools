@@ -1,7 +1,7 @@
 window.supportEditor = (() => {
   const dialog = $("supportDialog"), list = $("supportRows");
   const search = $("supportSearch"), filter = $("supportFilter"), batch = $("supportBatch");
-  const labels = ["Не редактируется", "Редактируется с сохранением поддержки", "Без поддержки"];
+  const labels = [tr("Не редактируется"), tr("Редактируется с сохранением поддержки"), tr("Без поддержки")];
   const padlock = `<g class="padlock">
     <path d="M12.5 11V9a2.5 2.5 0 0 1 5 0v2" stroke="var(--bg)" stroke-width="3.6"/>
     <path d="M12.5 11V9a2.5 2.5 0 0 1 5 0v2" stroke="var(--lock)" stroke-width="1.8"/>
@@ -17,8 +17,8 @@ window.supportEditor = (() => {
     <path d="M10 1 18 5v10l-8 4-8-4V5Z" stroke="var(--edge)"/>
     ${mode === 0 ? padlock : ""}
   </svg>`);
-  const supplier = {0:"Изменения разрешены", 1:"Изменения не рекомендуются",
-    2:"Изменения запрещены", "-1":"По умолчанию не включается"};
+  const supplier = {0:tr("Изменения разрешены"), 1:tr("Изменения не рекомендуются"),
+    2:tr("Изменения запрещены"), "-1":tr("По умолчанию не включается")};
   const label = mode => labels[mode] || "";
   const badge = mode => cubes[mode] || "";
   const count = n => n.toLocaleString("ru");
@@ -28,7 +28,7 @@ window.supportEditor = (() => {
   const note = text => { $("supportNote").textContent = text; };
   function init(data) {
     delivery = data.delivery;
-    $("config").title = "Свойства конфигурации · " + label(data.support);
+    $("config").title = tr("Свойства конфигурации · {value}", { value: (label(data.support)) + "" });
   }
 
   function makeGroup(key, title, parent, row) {
@@ -98,8 +98,8 @@ window.supportEditor = (() => {
     }
     if (previous.length) history.push(previous);
     refresh();
-    note("Изменено правил за действие · " + count(previous.length) +
-      (targets.length > previous.length ? ". Остальные уже совпадают или недоступны." : ""));
+    note(tr("Изменено правил за действие · {value}{value2}",
+      { value: (count(previous.length)) + "", value2: (targets.length > previous.length ? tr(". Остальные уже совпадают или недоступны.") : "") + "" }));
   }
   function options(select, current, placeholder) {
     if (placeholder) select.add(new Option(placeholder,""));
@@ -113,7 +113,7 @@ window.supportEditor = (() => {
     const title = document.createElement("button");
     title.style.paddingLeft = (depth * 15 + 6) + "px";
     title.title = r ? r.path + "\n" + r.uid : item.title;
-    if (r?.parentId) title.title += "\nUUID поставщика · " + r.parentId;
+    if (r?.parentId) title.title += tr("\nUUID поставщика · {parentId}", { parentId: (r.parentId) + "" });
     if (branch) {
       title.innerHTML = icon(item.expanded ? "chevron-down" : "chevron-right");
       title.setAttribute("aria-expanded",String(item.expanded));
@@ -131,16 +131,16 @@ window.supportEditor = (() => {
     span.textContent = flat ? r.path : item.title;
     title.append(span);
     const policy = document.createElement("span");
-    policy.textContent = r ? supplier[r.policy] || "Нет в поставке" : "";
+    policy.textContent = r ? supplier[r.policy] || tr("Нет в поставке") : "";
     if (r && r.policy !== 0) policy.className = "advisory";
     const choice = document.createElement("select");
-    choice.setAttribute("aria-label","Поддержка · "+(r?.path || item.title));
+    choice.setAttribute("aria-label",tr("Поддержка · {value}", { value: (r?.path || item.title) + "" }));
     choice.disabled = delivery.locked || r?.policy === 2 || r?.policy === null;
-    options(choice,r ? String(r.mode) : "",r ? "" : "Для всей группы…");
-    if (r && r.mode !== effective(r)) choice.title = "Действует запрет изменения. Показано записанное правило объекта.";
-    if (r && pending.has(r.uid)) choice.title = "Было · " + label(r.original);
+    options(choice,r ? String(r.mode) : "",r ? "" : tr("Для всей группы…"));
+    if (r && r.mode !== effective(r)) choice.title = tr("Действует запрет изменения. Показано записанное правило объекта.");
+    if (r && pending.has(r.uid)) choice.title = tr("Было · {value}", { value: (label(r.original)) + "" });
     if (owner) {
-      const hint = "Правило вступит в силу после снятия замка с объекта «"+owner.path+"»";
+      const hint = tr("Правило вступит в силу после снятия замка с объекта «{path}»", { path: (owner.path) + "" });
       title.title += "\n"+hint;
       choice.title = hint;
       choice.onfocus = () => note(hint);
@@ -158,12 +158,12 @@ window.supportEditor = (() => {
     const start = page * pageSize;
     const top = reset ? 0 : list.scrollTop;
     list.replaceChildren(...shown.slice(start,start+pageSize).map(line));
-    if (!shown.length) list.textContent = "Объекты не найдены";
+    if (!shown.length) list.textContent = tr("Объекты не найдены");
     list.scrollTop = top;
     $("supportPrev").disabled = !page;
     $("supportNext").disabled = start+pageSize >= shown.length;
     $("supportPage").textContent = shown.length ?
-      count(start+1)+"–"+count(Math.min(shown.length,start+pageSize))+" из "+count(shown.length) : "0";
+      tr("{value}–{value2} из {value3}", { value: (count(start+1)) + "", value2: (count(Math.min(shown.length,start+pageSize))) + "", value3: (count(shown.length)) + "" }) : "0";
   }
   function refresh(reset=false) {
     if (!rows) return;
@@ -177,9 +177,9 @@ window.supportEditor = (() => {
       if ((!q || r.key.includes(q)) && (!selected ||
           (selected === "changed" ? pending.has(r.uid) : String(mode) === selected))) matching.push(r);
     }
-    filter.replaceChildren(new Option("Все правила · "+count(rows.length),""));
+    filter.replaceChildren(new Option(tr("Все правила · {value}", { value: (count(rows.length)) + "" }),""));
     labels.forEach((text,i) => filter.add(new Option(text+" · "+count(counts[i]),String(i))));
-    filter.add(new Option("Изменённые · "+count(pending.size),"changed"));
+    filter.add(new Option(tr("Изменённые · {value}", { value: (count(pending.size)) + "" }),"changed"));
     filter.value = selected;
     shown = [];
     function visit(item,depth) {
@@ -190,32 +190,32 @@ window.supportEditor = (() => {
     else for (const group of groups.get("").children) visit(group,0);
     if (reset) page=0;
     paintPage(reset);
-    $("supportChanges").textContent = "Изменено · "+count(pending.size);
+    $("supportChanges").textContent = tr("Изменено · {value}", { value: (count(pending.size)) + "" });
     $("supportChanges").disabled = !pending.size;
     $("supportSave").disabled = !dirty() || saving;
     $("supportUndo").disabled = !history.length;
     $("supportReset").disabled = !dirty();
     batch.replaceChildren();
-    options(batch,"","Для всех найденных ("+count(matching.length)+")…");
+    options(batch,"",tr("Для всех найденных ({value})…", { value: (count(matching.length)) + "" }));
     batch.disabled = delivery.locked || !matching.length;
     $("supportChildren").disabled = delivery.locked;
-    note(delivery.locked ? "Сейчас действует общий запрет. Правило для объектов поставки можно выбрать при включении изменений." :
-      "Правило конфигурации действует на её свойства и корневые модули. Замок объекта закрывает его реквизиты.");
+    note(delivery.locked ? tr("Сейчас действует общий запрет. Правило для объектов поставки можно выбрать при включении изменений.") :
+      tr("Правило конфигурации действует на её свойства и корневые модули. Замок объекта закрывает его реквизиты."));
   }
   function showSource(data) {
     const state = $("supportState"), source = $("supplierSource");
     const normal = data.fileState === "Normal";
-    state.textContent = normal ? "Обычная конфигурация" : "Дистрибутив поставщика";
-    if (data.locked) state.textContent += " · Только чтение";
+    state.textContent = normal ? tr("Обычная конфигурация") : tr("Дистрибутив поставщика");
+    if (data.locked) state.textContent += tr(" · Только чтение");
     $("supportEnable").hidden = !data.locked || $("supplierCompare").hidden;
-    state.title = data.fileState + " · UUID поставки " + data.parentId + "\nUUID версии " + data.versionId;
+    state.title = tr("{fileState} · UUID поставки {parentId}\nUUID версии {versionId}", { fileState: (data.fileState) + "", parentId: (data.parentId) + "", versionId: (data.versionId) + "" });
     source.hidden = false;
     source.classList.toggle("missing", data.storeMode === "File" && !data.sourceFound);
     if (data.storeMode === "Self") {
-      source.textContent = "Self · Конфигурация сама служит источником поставки. Отдельного оригинала в файле правил нет.";
+      source.textContent = tr("Self · Конфигурация сама служит источником поставки. Отдельного оригинала в файле правил нет.");
     } else {
-      source.textContent = data.sourceFound ? "File · Найден файл поставщика" :
-        "File · Файл поставщика не найден. Для сравнения выберите папку оригинала или коммит.";
+      source.textContent = data.sourceFound ? tr("File · Найден файл поставщика") :
+        tr("File · Файл поставщика не найден. Для сравнения выберите папку оригинала или коммит.");
       if (data.sourcePath) source.textContent += "  " + data.sourcePath;
     }
   }
@@ -234,7 +234,7 @@ window.supportEditor = (() => {
     $("supportEnable").hidden=true;
     $("supplierCompare").hidden=projects.forPath(configuration.path)?.project.kind!=="configuration";
     $("supplierCompare").onclick=()=>{
-      if (dirty()) return note("Сначала сохраните или сбросьте изменения правил поддержки.");
+      if (dirty()) return note(tr("Сначала сохраните или сбросьте изменения правил поддержки."));
       dialog.close();
       projects.compareSupplier();
     };
@@ -243,15 +243,15 @@ window.supportEditor = (() => {
     $("supportChanges").textContent="";
     dialog.showModal();
     if (!delivery.present) {
-      note(delivery.error || "В выгрузке нет поставки. Объекты редактируются без поддержки.");
+      note(delivery.error || tr("В выгрузке нет поставки. Объекты редактируются без поддержки."));
       return;
     }
-    note("Чтение правил поддержки…");
+    note(tr("Чтение правил поддержки…"));
     const request=pending;
     try {
       const data=await api("support",configuration.path);
       if (!dialog.open || request!==pending) return;
-      if (data.revision!==delivery.revision) throw Error("Правила изменились. Перечитайте выгрузку.");
+      if (data.revision!==delivery.revision) throw Error(tr("Правила изменились. Перечитайте выгрузку."));
       build(data);
       if (uid) search.value=uid;
       showSource(data);
@@ -281,8 +281,8 @@ window.supportEditor = (() => {
   batch.onchange=async()=>{
     if (!batch.value) return;
     const found=matching, mode=+batch.value;
-    const accepted=await ask("Применить «"+label(mode)+"» ко всем найденным объектам ("+count(found.length)+"), включая другие страницы?",
-      {title:"Правила поддержки",yes:"Применить"});
+    const accepted=await ask(tr("Применить «{value}» ко всем найденным объектам ({value2}), включая другие страницы?", { value: (label(mode)) + "", value2: (count(found.length)) + "" }),
+      {title:tr("Правила поддержки"),yes:tr("Применить")});
     // The window may have been closed or the list rebuilt while the question was open.
     if (accepted && dialog.open && matching===found) change(found,mode);
     batch.value="";
@@ -299,8 +299,8 @@ window.supportEditor = (() => {
     if (saving) return;
     if (dirty()) {
       const opened=rows;
-      const accepted=await ask("Сбросить несохранённые правила поддержки?",
-        {title:"Поддержка конфигурации",yes:"Сбросить",danger:true});
+      const accepted=await ask(tr("Сбросить несохранённые правила поддержки?"),
+        {title:tr("Поддержка конфигурации"),yes:tr("Сбросить"),danger:true});
       if (!accepted || saving || rows!==opened) return;
     }
     dialog.close();
@@ -378,23 +378,23 @@ window.supportEditor = (() => {
     if (saving || !rows || (enable ? !delivery.locked : delivery.locked || !dirty())) return;
     const project=target, opened=rows, revision=delivery.revision;
     const moved=()=>project.cfg!==configuration || projects.forPath(project.cfg.path)!==project;
-    const changed="Проект изменился. Откройте правила поддержки заново.";
+    const changed=tr("Проект изменился. Откройте правила поддержки заново.");
     if (moved()) return note(changed);
     const unsupported=enable ? 0 : rows.filter(r=>r.original!==2 && r.mode===2).length;
     const self=delivery.storeMode==="Self";
     const question=enable ?
-      "Включить возможность изменения «"+delivery.name+"» с сохранением поддержки?\n\n"+
-      (self ? "1С сохранит текущую выгрузку как поставку в Ext/ParentConfigurations/"+delivery.name+".cf. Убедитесь, что в выгрузке нет сторонних правок." :
-        "1С проверит приложенный файл поставщика.")+
-      "\nКорень конфигурации и его модули откроются для правки. Для остальных объектов поставки выберите правило ниже. Позже его можно сменить в этом же окне."+
-      "\nЕсли разрешить редактирование, откроются и объекты с пометкой \"Изменения не рекомендуются\". Запреты поставщика сохранятся."+
-      "\nРабочая база останется без изменений. Для большой конфигурации потребуется время и свободное место на диске." :
-      "Записать правила в Ext/ParentConfigurations.bin? Изменено объектов — "+count(pending.size)+
-      ". Без поддержки станут — "+count(unsupported)+". Режим и источник поставки сохранятся.";
-    const accepted=await ask(question+"\n\nКопия правил сохранится в архиве поддержки рабочей области. Дерево обновится автоматически. Черновики останутся во вкладках.",
-      {title:"Поддержка конфигурации",yes:enable ? "Включить изменения" : "Записать правила",danger:unsupported>0,
-        ...(enable && {choice:{label:"Остальные объекты поставки",
-          options:["Не редактируются","Редактируются с сохранением поддержки"]}})});
+      tr(
+        "Включить возможность изменения «{name}» с сохранением поддержки?\n\n{value}\nКорень конфигурации и его модули откроются для правки. Для остальных объектов поставки выберите правило ниже. Позже его можно сменить в этом же окне.\nЕсли разрешить редактирование, откроются и объекты с пометкой \"Изменения не рекомендуются\". Запреты поставщика сохранятся.\nРабочая база останется без изменений. Для большой конфигурации потребуется время и свободное место на диске.",
+        { name: (delivery.name) + "",
+          value: (self ? tr("1С сохранит текущую выгрузку как поставку в Ext/ParentConfigurations/{name}.cf. Убедитесь, что в выгрузке нет сторонних правок.", { name: (delivery.name) + "" }) :
+        tr("1С проверит приложенный файл поставщика.")) + "" }
+      ) :
+      tr("Записать правила в Ext/ParentConfigurations.bin? Изменено объектов — {value}. Без поддержки станут — {value2}. Режим и источник поставки сохранятся.",
+        { value: (count(pending.size)) + "", value2: (count(unsupported)) + "" });
+    const accepted=await ask(tr("{question}\n\nКопия правил сохранится в архиве поддержки рабочей области. Дерево обновится автоматически. Черновики останутся во вкладках.", { question: (question) + "" }),
+      {title:tr("Поддержка конфигурации"),yes:enable ? tr("Включить изменения") : tr("Записать правила"),danger:unsupported>0,
+        ...(enable && {choice:{label:tr("Остальные объекты поставки"),
+          options:[tr("Не редактируются"),tr("Редактируются с сохранением поддержки")]}})});
     // Polling went on while the question was open: write only what it described.
     if (!accepted || saving || rows!==opened) return;
     if (moved() || delivery.revision!==revision) return note(changed);
@@ -405,14 +405,14 @@ window.supportEditor = (() => {
     const started=performance.now();
     function elapsed() {
       const seconds=Math.floor((performance.now()-started)/1000);
-      enableButton.textContent="Выполняется · "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+      enableButton.textContent=tr("Выполняется · {value}:{value2}", { value: (Math.floor(seconds/60)) + "", value2: (String(seconds%60).padStart(2,"0")) + "" });
     }
     if (enable) {
       elapsed();
       timer=setInterval(elapsed,1000);
     }
-    note(enable ? (self ? "1С создаёт и проверяет файл поставщика во временной базе. Дождитесь завершения…" :
-      "1С проверяет файл поставщика во временной базе…") : "Проверка и запись правил…");
+    note(enable ? (self ? tr("1С создаёт и проверяет файл поставщика во временной базе. Дождитесь завершения…") :
+      tr("1С проверяет файл поставщика во временной базе…")) : tr("Проверка и запись правил…"));
     let result;
     try {
       // 等待本项目已发出的文档请求，避免旧响应覆盖刚更新的权限。
@@ -436,11 +436,11 @@ window.supportEditor = (() => {
     const {backup,editableModes,...snapshot}=result;
     try {
       if (projects.forPath(project.cfg.path)===project) applyRules(project,snapshot,editableModes);
-      status((!enable ? "Правила сохранены" : accepted==="1" ? "Объекты поставки редактируются с сохранением поддержки" :
-        "Открыт только корень конфигурации. Правила других объектов меняются в окне \"Поддержка\"")+
-        " · Резервная копия "+backup);
+      status(tr("{value} · Резервная копия {backup}",
+        { value: (!enable ? tr("Правила сохранены") : accepted==="1" ? tr("Объекты поставки редактируются с сохранением поддержки") :
+        tr("Открыт только корень конфигурации. Правила других объектов меняются в окне \"Поддержка\"")) + "", backup: (backup) + "" }));
     } catch(e) {
-      status("Правила сохранены, но не удалось обновить интерфейс. "+e.message,true);
+      status(tr("Правила сохранены, но не удалось обновить интерфейс. {message}", { message: (e.message) + "" }),true);
     } finally {
       dialog.close();
     }
@@ -473,7 +473,7 @@ window.supportEditor = (() => {
       drawTabs();
       tabBar.persist();
     }
-    if (message || backup) status(message || "Правила сохранены · Резервная копия "+backup);
+    if (message || backup) status(message || tr("Правила сохранены · Резервная копия {backup}", { backup: (backup) + "" }));
     return true;
   }
   const blocked = () => delivery?.locked || !!delivery?.error;

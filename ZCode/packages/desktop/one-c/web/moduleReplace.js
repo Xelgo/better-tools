@@ -28,8 +28,8 @@ window.createModuleReplace = moduleGroup => {
     const missed = tabs.filter(t => t.dirty && includes(t.path) && !drafts.has(t.path));
     notice.hidden = !report.hidden || (!missed.length && !drafts.size);
     notice.textContent = missed.some(t => t.revision?.startsWith("missing:"))
-      ? "Новые модули не учтены. Сохраните их и повторите поиск"
-      : missed.length ? "Несохранённые правки не учтены" : "Поиск учитывает черновики";
+      ? tr("Новые модули не учтены. Сохраните их и повторите поиск")
+      : missed.length ? tr("Несохранённые правки не учтены") : tr("Поиск учитывает черновики");
   }
 
   function show(value) {
@@ -89,13 +89,13 @@ window.createModuleReplace = moduleGroup => {
   function decorate() {
     if (!ready || decorated || controls.hidden) return;
     decorated = true;
-    for (const path of binaries) blocked(moduleGroup(path), "Нет исходного текста");
+    for (const path of binaries) blocked(moduleGroup(path), tr("Нет исходного текста"));
     const missed = new Set(tabs.filter(t => t.dirty && !drafts.has(t.path)).map(t => t.path));
     for (const row of rows) {
       const { hit, button } = row;
-      if (hit.readOnly) blocked(button.parentElement, "Изменения запрещены правилами поддержки");
+      if (hit.readOnly) blocked(button.parentElement, tr("Изменения запрещены правилами поддержки"));
       else if (hit.reason) blocked(button.parentElement, hit.reason);
-      else if (missed.has(hit.modulePath)) blocked(button.parentElement, "Есть черновик. Повторите поиск с заменой");
+      else if (missed.has(hit.modulePath)) blocked(button.parentElement, tr("Есть черновик. Повторите поиск с заменой"));
       else register(row);
     }
     update();
@@ -106,7 +106,7 @@ window.createModuleReplace = moduleGroup => {
     for (const { box, preview } of rows) {
       if (!box) continue;
       preview.hidden = !box.checked;
-      preview.textContent = field.value || "(удалить)";
+      preview.textContent = field.value || tr("(удалить)");
       if (box.checked) count++;
     }
     for (const { box, members } of groups.values()) {
@@ -114,7 +114,7 @@ window.createModuleReplace = moduleGroup => {
       box.checked = selected === members.length;
       box.indeterminate = selected > 0 && !box.checked;
     }
-    apply.textContent = "Заменить (" + count + ")";
+    apply.textContent = tr("Заменить ({count})", { count: (count) + "" });
     apply.disabled = !count || !ready;
   }
   field.oninput = update;
@@ -143,33 +143,33 @@ window.createModuleReplace = moduleGroup => {
     }
     for (const { line, column, match, text } of edits.toReversed()) {
       const value = lines[line - 1], start = column - 1;
-      if (value?.slice(start, start + match.length) !== match) throw Error("Текст изменился");
+      if (value?.slice(start, start + match.length) !== match) throw Error(tr("Текст изменился"));
       lines[line - 1] = value.slice(0, start) + text + value.slice(start + match.length);
     }
     return { text: lines.join("\n"), inverse };
   }
 
   function checkEditor(tab, draft) {
-    if (!tab || !tabs.includes(tab)) throw Error("Вкладка модуля закрыта");
-    if (!tab.ready) throw Error("Модуль ещё не загружен");
-    if (tab.saving) throw Error("Модуль сохраняется");
-    if (!tab.support) throw Error("Изменения запрещены правилами поддержки");
-    if (draft && tab.model !== draft.model) throw Error("Модуль открыт заново");
+    if (!tab || !tabs.includes(tab)) throw Error(tr("Вкладка модуля закрыта"));
+    if (!tab.ready) throw Error(tr("Модуль ещё не загружен"));
+    if (tab.saving) throw Error(tr("Модуль сохраняется"));
+    if (!tab.support) throw Error(tr("Изменения запрещены правилами поддержки"));
+    if (draft && tab.model !== draft.model) throw Error(tr("Модуль открыт заново"));
     if (draft ? tab.model.getVersionId() !== draft.version : tab.dirty)
-      throw Error("Текст в редакторе изменился");
+      throw Error(tr("Текст в редакторе изменился"));
   }
 
   function inEditor(tab, { draft, edits, path }, revision, reverting) {
     checkEditor(tab, draft);
     const { model } = tab;
-    if (tab.revision !== revision) throw Error("Версия файла в редакторе изменилась");
+    if (tab.revision !== revision) throw Error(tr("Версия файла в редакторе изменилась"));
     if (reverting && draft) {
-      if (!model.canUndo()) throw Error("Отмена в редакторе недоступна");
+      if (!model.canUndo()) throw Error(tr("Отмена в редакторе недоступна"));
       return model.undo();
     }
     const changes = edits.map(({ line, column, match, text }) => {
       const range = new monaco.Range(line, column, line, column + match.length);
-      if (model.getValueInRange(range) !== match) throw Error("Текст в редакторе изменился");
+      if (model.getValueInRange(range) !== match) throw Error(tr("Текст в редакторе изменился"));
       return { range, text };
     });
     model.pushStackElement();
@@ -183,7 +183,7 @@ window.createModuleReplace = moduleGroup => {
     let tab = tabs.find(t => (t.mode === "bsl" && t.path === path) || t.n.deferred?.module === path);
     if (!tab) return;
     if (tab.n.deferred) tab = await tabBar.resolve(tab.n.deferred);
-    if (tab?.mode !== "bsl" || tab.path !== path) throw Error("Не удалось открыть вкладку модуля");
+    if (tab?.mode !== "bsl" || tab.path !== path) throw Error(tr("Не удалось открыть вкладку модуля"));
     await ensureLoaded(tab);
     return tab;
   }
@@ -191,7 +191,7 @@ window.createModuleReplace = moduleGroup => {
   async function change(item, reverting) {
     const { path, draft, edits } = item;
     const project = projects.forPath(path);
-    if (!project?.cfg || projects.replacing(project.workspaceId)) throw Error("Проект недоступен");
+    if (!project?.cfg || projects.replacing(project.workspaceId)) throw Error(tr("Проект недоступен"));
     const tab = await openTab(path);
     if (tab?.saving) await tab.saving;
     // Saving an unchanged draft advances the disk revision without changing the model.
@@ -211,11 +211,11 @@ window.createModuleReplace = moduleGroup => {
     progress.id = "replaceProgress";
     progress.className = "question";
     progress.setAttribute("closedby", "none");
-    progress.innerHTML = '<p></p><div class="wsFoot"><button type="button">Остановить</button></div>';
+    progress.innerHTML = `<p></p><div class="wsFoot"><button type="button">${esc(tr("Остановить"))}</button></div>`;
     const message = progress.querySelector("p"), stop = progress.querySelector("button");
     stop.onclick = () => {
       stop.disabled = true;
-      stop.textContent = "Завершаем текущий модуль…";
+      stop.textContent = tr("Завершаем текущий модуль…");
     };
     progress.onkeydown = event => {
       event.stopPropagation();
@@ -231,20 +231,20 @@ window.createModuleReplace = moduleGroup => {
         const name = projects.displayPath(item.path);
         if (stop.disabled) {
           if (reverting) previous.push(item);
-          failed.push("Пропущен · " + name + " — Остановлено пользователем");
+          failed.push(tr("Пропущен · {name} — Остановлено пользователем", { name: (name) + "" }));
           continue;
         }
-        message.textContent = (reverting ? "Отмена замены" : "Замена") + " · " +
-          (done.length + failed.length + 1) + " из " + items.length + "\n" + name;
+        message.textContent = tr("{value} · {value2} из {length}\n{name}",
+          { value: (reverting ? tr("Отмена замены") : tr("Замена")) + "", value2: (done.length + failed.length + 1) + "", length: (items.length) + "", name: (name) + "" });
         try {
           const result = await change(item, reverting);
           if (!reverting) previous.push(result);
           const editor = tabs.some(t => t.mode === "bsl" && t.path === item.path);
           if (!editor) saved.add(item.path);
-          done.push((editor ? "В редакторе · " : "На диске · ") + name);
+          done.push((editor ? tr("В редакторе · ") : tr("На диске · ")) + name);
         } catch (error) {
           if (reverting) previous.push(item);
-          failed.push("Пропущен · " + name + " — " + error.message);
+          failed.push(tr("Пропущен · {name} — {message}", { name: (name) + "", message: (error.message) + "" }));
         }
         moduleSearch.changed(item.path);
       }
@@ -256,8 +256,8 @@ window.createModuleReplace = moduleGroup => {
     $("searchDraft").hidden = true;
     report.hidden = false;
     report.open = !!failed.length;
-    report.firstElementChild.textContent = (reverting ? "Отмена замены" : "Замена") +
-      " · Изменено модулей — " + done.length + " · Пропущено — " + failed.length;
+    report.firstElementChild.textContent = tr("{value} · Изменено модулей — {length} · Пропущено — {length2}",
+      { value: (reverting ? tr("Отмена замены") : tr("Замена")) + "", length: (done.length) + "", length2: (failed.length) + "" });
     report.lastElementChild.textContent = [...failed, ...done].join("\n");
   }
 
@@ -265,10 +265,10 @@ window.createModuleReplace = moduleGroup => {
     const items = selection();
     const projectsCount = new Set(items.map(m => projects.forPath(m.path)?.workspaceId)).size;
     const count = items.reduce((n, m) => n + m.edits.length, 0);
-    const question = (field.value ? 'Заменить отмеченный текст на "' + field.value + '"?' : "Удалить отмеченный текст?") +
-      "\nСовпадений — " + count + ", модулей — " + items.length + ", проектов — " + projectsCount +
-      ".\n" + warning + "Открытые модули изменятся в редакторе, закрытые сохранятся на диске.";
-    if (!await ask(question, { title: "Замена в модулях", yes: "Заменить", danger: true })) return;
+    const question = tr(
+      "{value}\nСовпадений — {count}, модулей — {length}, проектов — {projectsCount}.\n{warning}Открытые модули изменятся в редакторе, закрытые сохранятся на диске.", { value: (field.value ? tr("Заменить отмеченный текст на \"{value}\"?", { value: (field.value) + "" }) : tr("Удалить отмеченный текст?")) + "", count: (count) + "", length: (items.length) + "", projectsCount: (projectsCount) + "", warning: (warning) + "" }
+    );
+    if (!await ask(question, { title: tr("Замена в модулях"), yes: tr("Заменить"), danger: true })) return;
     ready = false;
     apply.disabled = true;
     for (const box of $("wsHits").querySelectorAll("input")) box.disabled = true;

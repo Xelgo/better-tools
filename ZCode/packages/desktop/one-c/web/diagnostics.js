@@ -19,11 +19,11 @@ window.bslDiagnostics = (() => {
   let scan, redraw, context, selection;
   let additions = [];
   const errors = {
-    starting: "Запуск сервера BSL…",
-    missing: "Сервер BSL не найден или отключён",
-    unsupported: "Сервер не поддерживает запрос диагностики",
-    failed: "Сервер BSL недоступен",
-    blocked: "Проверка отключена правилами поддержки",
+    starting: tr("Запуск сервера BSL…"),
+    missing: tr("Сервер BSL не найден или отключён"),
+    unsupported: tr("Сервер не поддерживает запрос диагностики"),
+    failed: tr("Сервер BSL недоступен"),
+    blocked: tr("Проверка отключена правилами поддержки"),
   };
 
   function replace(path, items = []) {
@@ -123,17 +123,17 @@ window.bslDiagnostics = (() => {
       (e) => view.scope() === "all" || projects.forPath(e.path)?.cfg === configuration,
     );
     const empty = scan?.running
-      ? "Идёт проверка…"
+      ? tr("Идёт проверка…")
       : errors[context?.state] ||
         (current.some((e) => e.failed)
-          ? "Не удалось проверить модуль"
+          ? tr("Не удалось проверить модуль")
           : current.some((e) => e.pending)
-            ? "Идёт проверка…"
+            ? tr("Идёт проверка…")
             : reports.size
-              ? "Нет замечаний по заданным условиям"
+              ? tr("Нет замечаний по заданным условиям")
               : !current.length && !scan
-                ? "Откройте модуль или запустите проверку проекта"
-                : "Нет замечаний для отображения");
+                ? tr("Откройте модуль или запустите проверку проекта")
+                : tr("Нет замечаний для отображения"));
     view.render(empty, appended);
     additions = [];
   }
@@ -145,14 +145,14 @@ window.bslDiagnostics = (() => {
       details.onclick = () => bslContext.details(context.path);
     }
     if (scan?.running) {
-      run.textContent = "Остановить";
+      run.textContent = tr("Остановить");
       run.disabled = !!scan.stop;
       return;
     }
-    run.textContent = view.scope() === "all" ? "Проверить все проекты" : "Проверить проект";
+    run.textContent = view.scope() === "all" ? tr("Проверить все проекты") : tr("Проверить проект");
     run.disabled = context.state !== "ready";
     progress.textContent =
-      errors[context.state] || (scan?.key === context.key && scan.summary) || "Открытые модули";
+      errors[context.state] || (scan?.key === context.key && scan.summary) || tr("Открытые модули");
   }
   function refresh() {
     if (panel.hidden || !configuration) return;
@@ -206,7 +206,7 @@ window.bslDiagnostics = (() => {
     entry.failed = !reply.items;
     replace(path, reply.items);
     if (entry.failed && active?.model === model && state === "ready")
-      status("Не удалось проверить модуль BSL", true);
+      status(tr("Не удалось проверить модуль BSL"), true);
   }
 
   function attach({ path, model }) {
@@ -250,7 +250,7 @@ window.bslDiagnostics = (() => {
     if (scan?.running) {
       scan.stop = true;
       tools();
-      progress.textContent = "Остановка…";
+      progress.textContent = tr("Остановка…");
       return;
     }
     const roots = targets();
@@ -263,7 +263,7 @@ window.bslDiagnostics = (() => {
     for (const root of roots) {
       if (job.stop) break;
       const path = root.cfg.path;
-      progress.textContent = "Поиск модулей · " + root.label;
+      progress.textContent = tr("Поиск модулей · {label}", { label: (root.label) + "" });
       const state = await bslContext.ensureStarted(path);
       if (job.stop) break;
       const { paths } =
@@ -289,20 +289,20 @@ window.bslDiagnostics = (() => {
         } else await checkDisk(job, file);
         job.done++;
         if (!job.stop)
-          progress.textContent = root.label + " · Проверка " + job.done + " из " + job.total;
+          progress.textContent = tr("{label} · Проверка {done} из {total}", { label: (root.label) + "", done: (job.done) + "", total: (job.total) + "" });
       }
     }
     job.running = false;
     job.ended = Date.now() / 1000;
     job.summary =
       (job.stop
-        ? "Остановлено · " + job.done
+        ? tr("Остановлено · {done}", { done: (job.done) + "" })
         : !job.total
           ? job.failed
-            ? "Не удалось выполнить проверку"
-            : "Нет доступных для проверки модулей"
-          : "Проверено " + job.done + " из " + job.total) +
-      (job.failed ? " · Сбоев " + job.failed : "");
+            ? tr("Не удалось выполнить проверку")
+            : tr("Нет доступных для проверки модулей")
+          : tr("Проверено {done} из {total}", { done: (job.done) + "", total: (job.total) + "" })) +
+      (job.failed ? tr(" · Сбоев {failed}", { failed: (job.failed) + "" }) : "");
     tools();
     render();
     projects.processStarted();
@@ -312,9 +312,9 @@ window.bslDiagnostics = (() => {
     if (!scan) return;
     const {started, ended, done, total, failed, stop, running, summary} = scan;
     const state = running ? "running" : stop ? "cancelled" : failed ? "error" : "done";
-    const message = summary || (stop ? "Остановка…" : total ? "Проверено " + done + " из " + total : "Поиск модулей");
+    const message = summary || (stop ? tr("Остановка…") : total ? tr("Проверено {done} из {total}", { done: (done) + "", total: (total) + "" }) : tr("Поиск модулей"));
     return {chainId:"bsl-scan", bsl:true, state, message, process:{
-      title:"BSL · Проверка проекта", started, ended, done, total, modules:true,
+      title:tr("BSL · Проверка проекта"), started, ended, done, total, modules:true,
       steps:[{title:message, started, ended, state}],
     }};
   }

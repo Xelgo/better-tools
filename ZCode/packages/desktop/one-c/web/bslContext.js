@@ -33,22 +33,22 @@ window.bslContext = (() => {
     badge.disabled = !unavailable(info);
     if (info.state === "ready") {
       badge.textContent = engineName + " " + (info.version || "");
-      badge.title = "Ctrl+Пробел — подсказки";
+      badge.title = tr("Ctrl+Пробел — подсказки");
     } else if (info.state === "starting") {
-      badge.textContent = engineName + " · запуск…";
+      badge.textContent = tr("{engineName} · запуск…", { engineName: (engineName) + "" });
       badge.title = "";
     } else {
       badge.textContent = engineName + " · " + actionLabel(active.path);
-      badge.title = info.reason || "Сервер BSL недоступен";
+      badge.title = info.reason || tr("Сервер BSL недоступен");
     }
   }
   let installing = false;
   const unavailable = info => info?.state === "missing" || info?.state === "failed";
   function actionLabel(path) {
     const info = serverFor(path);
-    if (installing) return "Установка…";
-    if (info?.state === "missing" && info.asset) return "Не установлен · Установить…";
-    return info?.state === "missing" ? "Недоступен · Подробнее…" : "Ошибка · Подробнее…";
+    if (installing) return tr("Установка…");
+    if (info?.state === "missing" && info.asset) return tr("Не установлен · Установить…");
+    return info?.state === "missing" ? tr("Недоступен · Подробнее…") : tr("Ошибка · Подробнее…");
   }
   const dialog = document.getElementById("bslDialog");
   const file = document.getElementById("bslFile");
@@ -58,7 +58,7 @@ window.bslContext = (() => {
     if (installing) return projects.showProcesses();
     if (!unavailable(info)) return;
     $("bslTitle").textContent = engineName + " " + (info.release || "");
-    $("bslReason").textContent = info.reason || "Не удалось связаться с сервером BSL.";
+    $("bslReason").textContent = info.reason || tr("Не удалось связаться с сервером BSL.");
     const [before, after] = tr("Для ручной установки скачайте файл {file} со страницы выпуска.").split("{file}");
     const fileName = $("bslAsset");
     fileName.textContent = info.asset || "";
@@ -91,7 +91,7 @@ window.bslContext = (() => {
       projects.processStarted();
       const result = await request;
       if (!result.retry) {
-        status(result.error || "Нет ответа от службы рабочей области.", true);
+        status(result.error || tr("Нет ответа от службы рабочей области."), true);
         return;
       }
       // 旧的 Promise 已经以 missing 结束。仅重建失败的项目，重新检查 Monaco 中的草稿。
@@ -135,8 +135,8 @@ window.bslContext = (() => {
     const problems = $("toggleProblems");
     if (!window.bslDiagnostics && problems) {
       problems.disabled = true;
-      problems.textContent = "Диагностика недоступна";
-      problems.title = "Не удалось загрузить диагностику BSL. Перечитайте выгрузку.";
+      problems.textContent = tr("Диагностика недоступна");
+      problems.title = tr("Не удалось загрузить диагностику BSL. Перечитайте выгрузку.");
     }
     const root = rootOf(path);
     if (!root) return Promise.resolve("failed");
@@ -414,7 +414,7 @@ window.bslContext = (() => {
     // 悬停后文件可能已改变，按实际打开的版本重新定位。
     const location=exportLocation(tab.model,name);
     if (location) jumpLine(location.range.startLineNumber,location.range.startColumn);
-    else status("Не найдено определение «"+name+"»",true);
+    else status(tr("Не найдено определение «{name}»", { name: (name) + "" }),true);
     return true;
   }
   const selectionTypes = {
@@ -534,10 +534,10 @@ window.bslContext = (() => {
         for (const n of doc.nodes) {
           if ((elements && n.group==="Элементы") || (commands && n.kind==="Command") ||
               (!attribute && n.kind==="Attribute" && n.parent==="0"))
-            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || n.group);
+            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || tr(n.group));
         }
         if (!attribute) for (const label of ["Элементы","Команды","Параметры","Модифицированность"])
-          add(label,k.Property,"Форма");
+          add(label,k.Property,tr("Форма"));
         return;
       }
     }
@@ -584,7 +584,7 @@ window.bslContext = (() => {
         const filterText = word && id.startsWith(key(word)) ? word + name.slice(word.length) : name;
         suggestions.set(id, {
           label: name, insertText: name, filterText, kind: monaco.languages.CompletionItemKind.Variable,
-          detail: (typed && old.detail) || (kind === "Параметр" ? kind : "Переменная") + " · " + variable.line,
+          detail: (typed && old.detail) || (kind === "Параметр" ? tr("Параметр") : tr("Переменная")) + " · " + variable.line,
           documentation: typed ? old.documentation : undefined, sortText: priority + id, range,
         });
       }
@@ -660,16 +660,16 @@ window.bslContext = (() => {
       if (args!=null) {
         entry.insertText=label+(args?"($0)":"()");
         entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
-        if(args) entry.command={id:"editor.action.triggerParameterHints",title:"Параметры"};
+        if(args) entry.command={id:"editor.action.triggerParameterHints",title:tr("Параметры", {}, "parameters")};
       }
       suggestions.set(key(label),entry);
     }
     const response=scope ? null : request("completion",model,position,token);
     const runtime = scope && dot && expressionMembers(scope, before);
     if(!dot) {
-      for(const n of group("CommonModule",t?.n)) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,"Общий модуль");
+      for(const n of group("CommonModule",t?.n)) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,tr("Общий модуль"));
       if (scope && t) for (const method of bslOutline(source).methods) {
-        if (method.kind !== "Область") add(method.name, kinds.Method, method.kind + " · " + method.line, true);
+        if (method.kind !== "Область") add(method.name, kinds.Method, tr(method.kind) + " · " + method.line, true);
       }
     }
     try {if (t) await members(t,before,add,source,line);} catch { /* Incomplete export: keep server results. */ }
@@ -693,7 +693,7 @@ window.bslContext = (() => {
       // Monaco always accepts a snippet on Enter, even when it is just the word already typed.
       if (item.insertTextFormat===2 && !/^\p{L}+$/u.test(entry.insertText))
         entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
-      if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:"Параметры"};
+      if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:tr("Параметры", {}, "parameters")};
       suggestions.set(name,entry);
     }
     if (!dot && t) prioritizeVariables(source, line, scope ? 1 : startColumn, word, suggestions, range);

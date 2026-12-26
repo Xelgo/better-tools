@@ -12,11 +12,11 @@ window.moduleInfo = (() => {
     const cfg = object === project.cfg.path;
     const kind = cfg ? project.cfg.kind : project.schema.folders[parts[0]];
     const objectName = cfg
-      ? kindNames[kind] + "." + project.cfg.label
-      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1].replace(/\.xml$/i, "");
+      ? tr(kindNames[kind]) + "." + project.cfg.label
+      : (tr(project.schema.kinds[kind]) || parts[0]) + "." + parts[1].replace(/\.xml$/i, "");
     const stem = parts.at(-1).replace(/\.bsl$/i, "");
     const form = parts.at(-2) === "Form";
-    const module = form ? "Модуль формы" : project.schema.moduleLabels[stem] || stem;
+    const module = form ? tr("Модуль формы") : tr(project.schema.moduleLabels[stem]) || stem;
     const start = project.project.kind === "external" ? 1 : cfg ? 0 : 2;
     const nested = parts.slice(start, parts.indexOf("Ext", start));
     const moduleName =
@@ -90,7 +90,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     const subs = form.elements.scope.value === "subsystems" && !$("problemAll").checked;
     const button = $("problemSubsystems");
     button.disabled = !subs;
-    button.textContent = draftPaths ? subsystemFilter.label(draftSubsystems) : "Выбрать подсистемы";
+    button.textContent = draftPaths ? subsystemFilter.label(draftSubsystems) : tr("Выбрать подсистемы");
     button.title = subsystemFilter.title(draftSubsystems);
     $("problemApply").disabled = subs && !draftPaths;
   }
@@ -150,7 +150,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       extra || filters.all || filters.scope !== "project",
     );
     $("problemScope").textContent =
-      (filters.all ? "Показывать все" : scopes[filters.scope]) + (extra ? " •" : "");
+      (filters.all ? tr("Показывать все") : scopes[filters.scope]) + (extra ? " •" : "");
     dialog.close();
     list.scrollTop = 0;
     changed();
@@ -239,7 +239,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       const p = document.createElement("p");
       p.textContent =
         scope() === "subsystems" && (filters.project !== configuration.path || !filters.paths)
-          ? "Выберите подсистемы текущего проекта в настройках отбора"
+          ? tr("Выберите подсистемы текущего проекта в настройках отбора")
           : empty;
       list.replaceChildren(p);
       return;
@@ -273,7 +273,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     visit(roots, 0);
     const collapsed = rows.every((row) => row.kind === "project" && !row.expanded);
     const fold = $("problemFold");
-    fold.title = collapsed ? "Развернуть всё" : "Свернуть всё";
+    fold.title = collapsed ? tr("Развернуть всё") : tr("Свернуть всё");
     fold.innerHTML = icon(collapsed ? "chevrons-up-down" : "list-collapse");
     paintRows();
   }
@@ -288,7 +288,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       button.className = "problemEntry";
       button.title = [
         item.message,
-        item.metadata ? ["Проверка объекта", item.element].filter(Boolean).join(" · ") :
+        item.metadata ? [tr("Проверка объекта"), item.element].filter(Boolean).join(" · ") :
           levels[item.level][0] + " · " + types[item.type][0],
         (item.module || item.path || row.path) + " · " + pos,
         item.code,

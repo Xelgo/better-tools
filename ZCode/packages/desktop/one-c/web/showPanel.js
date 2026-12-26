@@ -8,20 +8,20 @@ window.panelList = [
     button: "toggleProblems", reason: tr.mark("Нет доступных проектов")},
   {id: "wsPanel", title: tr.mark("Приложения"), icon: "database", group: "Разработка", quick: true},
   {id: "processes", title: tr.mark("Процессы"), icon: "list-checks", group: "Разработка", quick: true, button: "toggleProcesses"},
-  {id: "wsBasesPanel", title: "Информационные базы", icon: "server", group: "Разработка"},
-  {id: "journal", title: "Журнал событий", icon: "logs", group: "Разработка", button: "toggleJournal"},
-  {id: "usages", title: "Использования", icon: "file-search", group: "Разработка"},
-  {id: "searchPanel", title: "Поиск", icon: "search", group: "Разработка"},
+  {id: "wsBasesPanel", title: tr.mark("Информационные базы"), icon: "server", group: "Разработка"},
+  {id: "journal", title: tr.mark("Журнал событий"), icon: "logs", group: "Разработка", button: "toggleJournal"},
+  {id: "usages", title: tr.mark("Использования"), icon: "file-search", group: "Разработка"},
+  {id: "searchPanel", title: tr.mark("Поиск"), icon: "search", group: "Разработка"},
   {id: "dbgPoints", title: tr.mark("Точки останова"), icon: "circle-dot", group: "Отладка", quick: true},
-  {id: "dbgTargets", title: "Предметы отладки", icon: "monitor-dot", group: "Отладка"},
-  {id: "dbgStack", title: "Стек вызовов", icon: "layers", group: "Отладка"},
-  {id: "dbgLocals", title: "Локальные переменные", icon: "variable", group: "Отладка"},
-  {id: "dbgWatchPanel", title: "Табло", icon: "eye", group: "Отладка"},
-  {id: "dbgCollections", title: "Просмотр коллекций", icon: "table-2", group: "Отладка"},
-  {id: "dbgMeasurePanel", title: "Замеры", icon: "gauge", group: "Отладка"},
+  {id: "dbgTargets", title: tr.mark("Предметы отладки"), icon: "monitor-dot", group: "Отладка"},
+  {id: "dbgStack", title: tr.mark("Стек вызовов"), icon: "layers", group: "Отладка"},
+  {id: "dbgLocals", title: tr.mark("Локальные переменные"), icon: "variable", group: "Отладка"},
+  {id: "dbgWatchPanel", title: tr.mark("Табло"), icon: "eye", group: "Отладка"},
+  {id: "dbgCollections", title: tr.mark("Просмотр коллекций"), icon: "table-2", group: "Отладка"},
+  {id: "dbgMeasurePanel", title: tr.mark("Замеры"), icon: "gauge", group: "Отладка"},
   {id: "gitChanges", title: tr.mark("Изменения Git"), icon: "git-branch", group: "Гит", quick: true},
-  {id: "gitHistory", title: "История Git", icon: "history", group: "Гит"},
-  {id: "gitDiff", title: "Сравнение Git", icon: "git-compare", group: "Гит", button: "gitDiffTab"},
+  {id: "gitHistory", title: tr.mark("История Git"), icon: "history", group: "Гит"},
+  {id: "gitDiff", title: tr.mark("Сравнение Git"), icon: "git-compare", group: "Гит", button: "gitDiffTab"},
 ];
 
 window.initPanelChoice = function initPanelChoice() {
@@ -52,9 +52,9 @@ window.initPanelChoice = function initPanelChoice() {
   }
 
   function showOthers() {
-    groups.replaceChildren(...["Разработка", "Отладка", "Гит"].map(title => {
+    groups.replaceChildren(...[tr.mark("Разработка"), tr.mark("Отладка"), tr.mark("Гит")].map(title => {
       const group = document.createElement("fieldset"), legend = document.createElement("legend");
-      legend.textContent = title;
+      legend.textContent = tr(title);
       group.append(legend, ...panelList.filter(panel => !panel.quick && panel.group === title)
         .map(panel => option(panel, () => dialog.close())));
       return group;

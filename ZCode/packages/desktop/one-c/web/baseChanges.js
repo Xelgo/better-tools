@@ -2,9 +2,9 @@
 window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   const PAGE = 200, MAX_PAGE = 500;
   const attributes = {
-    replaced: "Объект заменён. Доступны только файлы и формы.",
-    unknown: "Список свойств и реквизитов может быть неполным.",
-    skipped: "Для этого вида доступны только файлы и формы.",
+    replaced: tr("Объект заменён. Доступны только файлы и формы."),
+    unknown: tr("Список свойств и реквизитов может быть неполным."),
+    skipped: tr("Для этого вида доступны только файлы и формы."),
   };
   const time = new Intl.DateTimeFormat("ru-RU", { timeStyle: "medium" });
   const number = (value) => value.toLocaleString("ru");
@@ -29,11 +29,11 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   const name = (type, title, hint = title) => nodeIcon(type) + '<span class="wsName" title="' + esc(hint) + '">' +
     esc(title) + '</span>';
   function line(row, type) {
-    const reasons = row.marks.map(mark => (mark.restructure ? "Ожидается реструктуризация" : "Оценить не удалось") +
+    const reasons = row.marks.map(mark => (mark.restructure ? tr("Ожидается реструктуризация") : tr("Оценить не удалось")) +
       ": " + mark.text);
     const rest = row.marksTotal - row.marks.length;
-    if (rest) reasons.push("и ещё " + number(rest));
-    const hint = row.renamed ? row.title + (row.change === "added" ? " · Прежнее имя " : " · Новое имя ") +
+    if (rest) reasons.push(tr("и ещё {value}", { value: (number(rest)) + "" }));
+    const hint = row.renamed ? row.title + (row.change === "added" ? tr(" · Прежнее имя ") : tr(" · Новое имя ")) +
       row.renamed : row.title;
     return '<span class="wsRow">' + name(row.type || type, row.title, hint) +
       (reasons.length ? forecast(row.marks.some(mark => mark.restructure), reasons.join("\n")) : "") +
@@ -41,11 +41,11 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
       '" title="' + words[row.change] + '">' + symbols[row.change] + '</span></span>';
   }
   const kindLine = kind => '<span class="wsRow">' + name(kind.type, kind.title) +
-    (kind.restructure ? forecast(true, "Ожидается реструктуризация · " + number(kind.restructure)) : "") +
-    (kind.unjudged ? forecast(false, "Оценить не удалось · " + number(kind.unjudged)) : "") +
+    (kind.restructure ? forecast(true, tr("Ожидается реструктуризация · {value}", { value: (number(kind.restructure)) + "" })) : "") +
+    (kind.unjudged ? forecast(false, tr("Оценить не удалось · {value}", { value: (number(kind.unjudged)) + "" })) : "") +
     '<span class="wsNote">' + number(kind.added + kind.changed + kind.deleted) + '</span></span>';
 
-  const outdated = Error("Изменения пересчитаны");
+  const outdated = Error(tr("Изменения пересчитаны"));
   const preview = $("wsSourceDiff"), files = $("wsDiffFile"), message = $("wsDiffMessage");
   let diff, selection, sequence = 0;
   function clearDiff() {
@@ -79,7 +79,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     files.hidden = files.length < 2;
     $("wsDiffPath").hidden = !files.hidden;
     $("wsDiffPath").textContent = $("wsDiffPath").title = file;
-    message.textContent = "Чтение файла…";
+    message.textContent = tr("Чтение файла…");
     try {
       const params = new URLSearchParams({ ...selection.query, file });
       const response = await fetch("/api/base-status/diff?" + params);
@@ -87,7 +87,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
       if (seq !== sequence) return;
       if (!response.ok) throw Error(pair.error);
       if (pair.outdated) {
-        message.textContent = "Список изменился. Выберите файл заново.";
+        message.textContent = tr("Список изменился. Выберите файл заново.");
         void refresh();
         return;
       }
@@ -118,7 +118,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
   function compareButton(row, query) {
     const button = make("button", "wsCompare", icon("file-diff"));
     button.type = "button";
-    button.title = "Сравнить " + (row.files.length === 1 ? row.files[0] : row.title);
+    button.title = tr("Сравнить {value}", { value: (row.files.length === 1 ? row.files[0] : row.title) + "" });
     button.setAttribute("aria-label", button.title);
     button.onclick = () => {
       closeDiff();
@@ -161,7 +161,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
       loaded += rows.length;
       total = page.total;
       details.dataset.loaded = loaded;
-      more.textContent = "Показать ещё " + number(Math.min(PAGE, total - loaded)) + ", осталось " + number(total - loaded);
+      more.textContent = tr("Показать ещё {value}, осталось {value2}", { value: (number(Math.min(PAGE, total - loaded))) + "", value2: (number(total - loaded)) + "" });
       more.hidden = loaded >= total;
       // Кнопка исчезла вместе с последней страницей: продолжить с первой новой строки.
       if (focused && more.hidden && rows.length) focus(rows[0].querySelector("summary") || rows[0]);
@@ -171,14 +171,14 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
       busy = true;
       details.setAttribute("aria-busy", "true");
       more.hidden = false;
-      more.textContent = "Загружаем…";
+      more.textContent = tr("Загружаем…");
       try {
         await append(PAGE);
       } catch (error) {
         const section = details.closest("section");
-        if (error !== outdated) more.textContent = "Не удалось загрузить: " + error.message + ". Повторить";
+        if (error !== outdated) more.textContent = tr("Не удалось загрузить: {message}. Повторить", { message: (error.message) + "" });
         else if (section) {
-          more.textContent = "Изменения пересчитаны, обновляем список…";
+          more.textContent = tr("Изменения пересчитаны, обновляем список…");
           // Даже если расчёт вернётся к этой версии, список нужно построить снова.
           section.version = null;
           void refresh();
@@ -260,7 +260,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     const root = section.firstChild, header = root.firstChild;
     const changed = item.state === "changed";
     header.innerHTML = name(type, title, title + "\n" + hint) + (changed ? counts(item.counts) :
-      item.state === "unknown" ? forecast(false, hint) : '<span class="wsClean" title="Нет изменений">' + icon("check") + '</span>');
+      item.state === "unknown" ? forecast(false, hint) : `<span class="wsClean" title="${esc(tr("Нет изменений"))}">` + icon("check") + '</span>');
     if (!changed) root.open = false;
     else if (!root.classList.contains("hasChanges")) root.open = true;
     root.classList.toggle("hasChanges", changed);
@@ -300,7 +300,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     for (const [key, { details }] of branches) details.open = open.has(key);
     replace(section.parentElement, () => {
       // Время отличает повторное сообщение от прежнего, иначе программа чтения с экрана его не произнесёт.
-      notice.textContent = tree.firstChild && rows.length ? "Изменения пересчитаны, список обновлён в " + time.format() + "." : "";
+      notice.textContent = tree.firstChild && rows.length ? tr("Изменения пересчитаны, список обновлён в {value}.", { value: (time.format()) + "" }) : "";
       section.version = item.version;
       section.pending = null;
       show(section);

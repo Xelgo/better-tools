@@ -5,11 +5,11 @@ window.ideClipboard = (() => {
   async function write(mime, snapshot) {
     const {text, data, count} = await snapshot;
     const blob = new Blob([JSON.stringify(data)], {type:mime.slice(4)});
-    if (blob.size > limit) throw Error("Выделенные элементы занимают больше 32 МБ.");
+    if (blob.size > limit) throw Error(tr("Выделенные элементы занимают больше 32 МБ."));
     await navigator.clipboard.write([new ClipboardItem({
       "text/plain": new Blob([text], {type:"text/plain"}), [mime]:blob,
     })]);
-    status("Скопировано элементов — " + count);
+    status(tr("Скопировано элементов — {count}", { count: (count) + "" }));
   }
 
   async function copy(mime, snapshot) {
@@ -23,7 +23,7 @@ window.ideClipboard = (() => {
     const data = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
     if (!data) throw Error(message);
     const blob = await data.getType(mime);
-    if (blob.size > limit) throw Error("В буфере больше 32 МБ.");
+    if (blob.size > limit) throw Error(tr("В буфере больше 32 МБ."));
     return JSON.parse(await blob.text());
   }
 

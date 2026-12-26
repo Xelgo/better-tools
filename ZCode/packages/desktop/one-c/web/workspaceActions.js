@@ -5,17 +5,17 @@ window.workspaceActions = ({
 }) => {
   function detail(n) {
     const b = appFor(n.project.owner || n.workspaceId)?.base;
-    if (n.error) return '<small class="wsMissing">Недоступен</small>';
+    if (n.error) return `<small class="wsMissing">${esc(tr("Недоступен"))}</small>`;
     if (n.project.kind === "external") {
-      const build = b ? " · база сборки «" + esc(b.name) + "»" : " · без сборки";
+      const build = b ? tr(" · база сборки «{value}»", { value: (esc(b.name)) + "" }) : tr(" · без сборки");
       return "<small>" + externalName(n) + build + "</small>";
     }
-    if (n.project.kind === "extension" && !n.project.owner) return "<small>Без конфигурации</small>";
+    if (n.project.kind === "extension" && !n.project.owner) return `<small>${esc(tr("Без конфигурации"))}</small>`;
     return n.project.owner
       ? '<small class="wsBound">↳ ' + esc(byId.get(n.project.owner)?.project.label) + "</small>"
       : b
         ? '<small class="wsBound">&lt;' + esc(b.name) + "&gt;</small>"
-        : "<small>Конфигурация</small>";
+        : `<small>${esc(tr("Конфигурация"))}</small>`;
   }
   // Only BSL and query design may use these extra names. Property editors,
   // borrowing and application updates still operate on their original scope.
@@ -48,16 +48,16 @@ window.workspaceActions = ({
       const checked = p.visibleExtensions?.includes(n.workspaceId);
       return '<label class="wsCheck"><input type="checkbox" value="' + esc(n.workspaceId) + '"' +
         (checked ? " checked" : "") + (missing && !checked ? " disabled" : "") + '><span>' +
-        esc(n.label) + (missing ? " · недоступно" : "") + "<br><small>" + esc(n.project.path) +
+        esc(n.label) + (missing ? tr(" · недоступно") : "") + "<br><small>" + esc(n.project.path) +
         "</small></span></label>";
     }).join("");
-    modal("Контекст · " + p.label,
-      (base ? note("Основная конфигурация · " + base.label) +
-        (choices || note("Других расширений этой конфигурации в рабочей области нет."))
-        : note("Сначала выберите основную конфигурацию в настройках проекта.")) +
-      note("Выбор влияет на анализ BSL и подсказки в коде и запросах. Состав расширений в ИБ не меняется.") +
-      note("При совпадении имён в списках сначала показываются объекты проекта и основной конфигурации."),
-      choices ? "Сохранить" : "", () => change({
+    modal(tr("Контекст · {label}", { label: (p.label) + "" }),
+      (base ? note(tr("Основная конфигурация · {label}", { label: (base.label) + "" })) +
+        (choices || note(tr("Других расширений этой конфигурации в рабочей области нет.")))
+        : note(tr("Сначала выберите основную конфигурацию в настройках проекта."))) +
+      note(tr("Выбор влияет на анализ BSL и подсказки в коде и запросах. Состав расширений в ИБ не меняется.")) +
+      note(tr("При совпадении имён в списках сначала показываются объекты проекта и основной конфигурации.")),
+      choices ? tr("Сохранить") : "", () => change({
         op: "projectContext", id: p.id,
         visibleExtensions: [...$("wsFields").querySelectorAll("input:checked")].map(input => input.value),
       }));
@@ -102,12 +102,12 @@ window.workspaceActions = ({
     const node = await resolveFileNode(result.path);
     if (!current()) return;
     if (!node || node.workspaceId !== target.workspaceId || node.kind !== request.kind || node.label !== request.name)
-      throw Error("Не удалось найти заимствованный объект. Обновите навигатор.");
+      throw Error(tr("Не удалось найти заимствованный объект. Обновите навигатор."));
     if (node.kind !== "bsl") await expand(node);
     if (!current()) return;
     const mode = node.kind === "bsl" ? "bsl" : isForm(node) ? "form" : "object";
     const draft = getDraft(node, mode);
-    if (!draft) throw Error("Не удалось открыть заимствованный объект.");
+    if (!draft) throw Error(tr("Не удалось открыть заимствованный объект."));
     // Keep the current editor visible until the destination can be read.
     await ensureLoaded(draft);
     if (!current() || !tabs.includes(draft)) return;
@@ -122,8 +122,8 @@ window.workspaceActions = ({
     const target = byId.get(id);
     const source = forPath(request.path);
     if (!target || !source || request.revision !== currentRevision() || !linkedExtension(target.project, source.workspaceId))
-      throw Error("Состав проектов изменился. Выберите расширение заново.");
-    if (busy() || borrowing.has(id)) throw Error("Дождитесь завершения операции с проектами.");
+      throw Error(tr("Состав проектов изменился. Выберите расширение заново."));
+    if (busy() || borrowing.has(id)) throw Error(tr("Дождитесь завершения операции с проектами."));
     const module = request.kind === "bsl";
     const destination = target.project.prefix + request.path.slice(source.project.prefix.length);
     if (tabs.some(t => {
@@ -134,7 +134,7 @@ window.workspaceActions = ({
       if (t.mode === "bsl") return t.path === destination && (t.saving || t.revision?.startsWith("missing:"));
       return t.path === target.cfg.path || destination.startsWith(t.path.slice(0, -4) + "/");
     }))
-      throw Error("Сначала сохраните изменения объекта и расширения.");
+      throw Error(tr("Сначала сохраните изменения объекта и расширения."));
     const follow = !request.ref && !request.formAttribute;
     const serial = treeRequest;
     borrowing.add(id);
@@ -150,8 +150,8 @@ window.workspaceActions = ({
         else focus();
       }
       const title = request.formAttribute || request.name;
-      status((result.created ? "Добавлено в расширение" : "Уже в расширении") +
-        " «" + target.project.label + "» · " + title + (draft?.dirty ? " · " + ideSettings.saveHint() + " для сохранения" : ""));
+      status((result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
+        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : ""));
       return result;
     } finally {
       borrowing.delete(id);
@@ -161,30 +161,30 @@ window.workspaceActions = ({
     const target = byId.get(t.n.workspaceId);
     const source = byId.get(target?.project.owner);
     if (!source || source.error || !isForm(t.n) || t.dirty || t.saving || t.previewing)
-      throw Error("Проверьте привязку и сохраните изменения формы.");
+      throw Error(tr("Проверьте привязку и сохраните изменения формы."));
     const path = source.project.prefix + t.n.path.slice(target.project.prefix.length);
     return submitBorrow({op:"borrow", revision:currentRevision(), path, kind:t.n.kind, name:t.n.label, formAttribute},
       target.workspaceId, mainAttribute);
   }
   function borrow(n, method) {
     const targets = borrowTargets(n);
-    if (!targets.length) return status("Подключите расширение к этой конфигурации в настройках проекта.", true);
+    if (!targets.length) return status(tr("Подключите расширение к этой конфигурации в настройках проекта."), true);
     const revision = currentRevision();
     const path = n.owner || n.path;
     const request = { op:"borrow", revision, path, ref:n.ref || "", kind:n.kind, name:n.label };
     const first = targets[0].workspaceId;
     const multiple = targets.length > 1;
     if (!multiple && !method) return submitBorrow(request, first).catch(alertError);
-    const choice = multiple ? select("Расширение", "BorrowTarget",
+    const choice = multiple ? select(tr("Расширение"), "BorrowTarget",
       targets.map(p => [p.workspaceId, p.project.label]), first) : "";
     const serial = treeRequest;
-    modal(method ? "Тип вызова" : "Добавить в расширение",
+    modal(method ? tr("Тип вызова") : tr("Добавить в расширение"),
       note(method ? method.kind + " " + method.name : n.label) + choice +
       (method ? formBindings.callFields({methodKind: method.kind}) : ""),
-      method ? "ОК" : "Добавить", () => {
+      method ? tr("ОК") : tr("Добавить"), () => {
         if (n.kind === "bsl" && (treeRequest !== serial ||
             (method && (active?.n !== n || active.model.getVersionId() !== method.version))))
-          throw Error("Исходный модуль изменился. Повторите команду.");
+          throw Error(tr("Исходный модуль изменился. Повторите команду."));
         const handler = method && {...method, call: $("wsFields").querySelector('input[name="callType"]:checked').value};
         return submitBorrow(request, multiple ? val("BorrowTarget") : first, undefined, handler);
       });
@@ -193,15 +193,18 @@ window.workspaceActions = ({
     return n?.extensionOrigin === "borrowed" && n.kind !== "group" && !!(n.owner || n.path) &&
       forPath(n.owner || n.path)?.project.kind === "extension";
   }
+  function metadataLabel(n) {
+    return ["group", "bsl", "xml", "predefined", "exchange", "xdto"].includes(n.kind) ? tr(n.label) : n.label;
+  }
   function metadataTitle(n, support) {
     const config = n.kind === "Configuration" ? n.parent.data : null;
     const title = config && config.title !== n.label ? config.title : "";
-    return [n.label, title, config?.version, config?.vendor, supportEditor.label(support),
+    return [metadataLabel(n), title, config?.version, config?.vendor, supportEditor.label(support),
       config?.delivery.error, n.tip].filter(Boolean).join("\n");
   }
   function metadataIcon(n, glyph = n, cls = "") {
     const image = nodeIcon(glyph, cls);
-    return adopted(n) ? borrowedIcon(image, "Заимствовано из основной конфигурации") : image;
+    return adopted(n) ? borrowedIcon(image, tr("Заимствовано из основной конфигурации")) : image;
   }
   async function openOriginal(n) {
     const serial = ++treeRequest;
@@ -211,14 +214,14 @@ window.workspaceActions = ({
     const owner = await resolveFileNode(result.path);
     if (!owner || owner.workspaceId !== result.project || !isConfiguration(owner) ||
         forPath(path)?.project.owner !== result.project)
-      throw Error("Проверьте привязку расширения и доступность основной конфигурации.");
+      throw Error(tr("Проверьте привязку расширения и доступность основной конфигурации."));
     if (result.ref && !owner.children) await expand(owner);
     if (serial !== treeRequest) return;
     const target = result.ref ? walkTree(owner.children || [], child =>
       child.owner === result.path && child.ref === result.ref) : owner;
     if (!target || target.kind !== result.kind || target.label !== result.name ||
         (target.supportId && result.uuid && target.supportId !== result.uuid))
-      throw Error("Исходный объект изменился. Обновите навигатор и повторите переход.");
+      throw Error(tr("Исходный объект изменился. Обновите навигатор и повторите переход."));
     locate(target);
     await choose(target);
   }
@@ -226,11 +229,11 @@ window.workspaceActions = ({
     if (!adopted(n)) return;
     const source = byId.get(forPath(n.owner || n.path).project.owner);
     if (!source || source.error || !isConfiguration(source)) return;
-    return ["Перейти к оригиналу", "external-link", () => openOriginal(n).catch(alertError)];
+    return [tr("Перейти к оригиналу"), "external-link", () => openOriginal(n).catch(alertError)];
   }
   function borrowMenu(e, n, selectRow, extra = []) {
     const action = originalAction(n) || (borrowTargets(n).length &&
-      ["Добавить в расширение", "file-plus", () => borrow(n), false, "Alt+Shift+F2"]);
+      [tr("Добавить в расширение"), "file-plus", () => borrow(n), false, "Alt+Shift+F2"]);
     const items = [action, ...extra].filter(Boolean);
     if (!items.length) return;
     selectRow();
@@ -243,6 +246,6 @@ window.workspaceActions = ({
     if (!e.repeat) borrow(n);
     return true;
   }
-  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, adopted,
+  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataLabel, metadataTitle, metadataIcon, adopted,
     originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

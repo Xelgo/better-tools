@@ -9,7 +9,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
   if (formAttribute) {
     for (const [key, label] of Object.entries(schema.formTypeLabels)) {
       labels[key] = label;
-      if (key === "StandardPeriod") labels.SystemEnums = "Системные перечисления";
+      if (key === "StandardPeriod") labels.SystemEnums = tr("Системные перечисления");
     }
     Object.assign(groups, schema.formTypeGroups);
     for (const key of Object.keys(schema.formTypeGroups)) folders.add(key);
@@ -20,7 +20,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
   const keyOf = item => [item.type, item.reference].filter(Boolean).join(".");
   const selected = new Set(initial.map(keyOf));
   const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
-  const modeNames = { Extend:"＋ Расширяемое", Check:"✓✓ Проверять, не подключать", Notify:"✓ Проверять, подключать" };
+  const modeNames = { Extend:tr("＋ Расширяемое"), Check:tr("✓✓ Проверять, не подключать"), Notify:tr("✓ Проверять, подключать") };
   field("Dialog").classList.toggle("adoptedType", adopted);
   field("ModeHint").hidden = !adopted;
   const expanded = new Set(initial.filter(item => item.reference).map(item => item.type));
@@ -47,18 +47,18 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
   field("Fractions").value = initial.find(v => v.type === "dateTime")?.fractions || "DateTime";
 
   function read() {
-    if (!selected.size) throw Error("Выберите хотя бы один тип данных");
+    if (!selected.size) throw Error(tr("Выберите хотя бы один тип данных"));
     const entries = Array.from(selected, key => {
       const [type, reference] = key.split(".");
       if (type === "string") {
-        if (!unlimited.checked && !length.validity.valid) throw Error("Укажите длину строки от 1 до 1024");
+        if (!unlimited.checked && !length.validity.valid) throw Error(tr("Укажите длину строки от 1 до 1024"));
         return { type, length: unlimited.checked ? 0 : length.valueAsNumber,
           allowedLength: unlimited.checked ? "Variable" : allowed.value };
       }
       if (type === "decimal") {
         const digits = field("Digits"), fraction = field("Fraction");
         if (!digits.validity.valid || !fraction.validity.valid || fraction.valueAsNumber > digits.valueAsNumber)
-          throw Error("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа");
+          throw Error(tr("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа"));
         return { type, digits: digits.valueAsNumber, fraction: fraction.valueAsNumber,
           sign: field("Nonnegative").checked ? "Nonnegative" : "Any" };
       }
@@ -84,7 +84,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
         else if (!mode) {
           mode = document.createElement("select");
           mode.className = "typeMode";
-          mode.setAttribute("aria-label", "Режим · " + input.getAttribute("aria-label"));
+          mode.setAttribute("aria-label", tr("Режим · {value}", { value: (input.getAttribute("aria-label")) + "" }));
           for (const [value, label] of Object.entries(modeNames)) mode.add(new Option(label, value));
           mode.value = modes.get(key) || "Extend";
           mode.title = modeNames[mode.value];
@@ -98,13 +98,13 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
     const key = esc(name ? type + "." + name : type);
     const folder = !name && folders.has(type);
     const branch = !name && (folder || groups[type]);
-    const label = esc(title);
+    const label = esc(name ? title : tr(title));
     const glyph = nodeIcon(groups[type] || (enums[type] ? "Enum" : type));
     const twist = branch ? '<button type="button" data-toggle="' + type + '" aria-expanded="' + open +
-      '" aria-label="' + (open ? "Свернуть " : "Развернуть ") + label + '">' +
+      '" aria-label="' + esc(open ? tr("Свернуть {name}", { name: tr(title) }) : tr("Развернуть {name}", { name: tr(title) })) + '">' +
       icon(open ? "circle-minus" : "circle-plus") + '</button>' : '<i></i>';
     const check = folder ? "" : '<input type="checkbox" value="' + key + '" aria-label="' +
-      (name ? esc(labels[type]) + "." : "") + label + '">';
+      (name ? esc(tr(labels[type])) + "." : "") + label + '">';
     return '<div class="typeRow' + (name || enums[type] ? " child" : "") + '" data-type="' + key + '">' +
       twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
   }
@@ -133,9 +133,9 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
       rows.push(row(type, label, "", open));
       if (!open) continue;
       for (const name of names) rows.push(row(type, name, name));
-      if (groups[type] && open && !names.length) rows.push('<div class="typeEmpty">Нет объектов</div>');
+      if (groups[type] && open && !names.length) rows.push(`<div class="typeEmpty">${esc(tr("Нет объектов"))}</div>`);
     }
-    tree.innerHTML = rows.join("") || '<div class="typeEmpty">Ничего не найдено</div>';
+    tree.innerHTML = rows.join("") || `<div class="typeEmpty">${esc(tr("Ничего не найдено"))}</div>`;
     refresh();
   }
   function focus() {

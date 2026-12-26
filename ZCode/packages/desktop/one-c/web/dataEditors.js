@@ -13,13 +13,13 @@ window.relatedDocuments = function relatedDocuments(t, query) {
     const kind = templateModes.includes(c.kind) ? c.path.split(".").pop().toUpperCase()
       : kindNames[c.kind] || c.kind.toUpperCase();
     if (query && !normalized(c.label + " " + kind).includes(query)) return "";
-    return `<button class="part linkPart" data-link="${i}">${nodeIcon(c)}<span>${esc(c.label)}</span>` +
-      `<small>${esc(kind)}</small>${icon("arrow-up-right")}</button>`;
+    return `<button class="part linkPart" data-link="${i}">${nodeIcon(c)}<span>${esc(projects.metadataLabel(c))}</span>` +
+      `<small>${esc(tr(kind))}</small>${icon("arrow-up-right")}</button>`;
   }).join("");
   const open = !t.collapsed.has("related") || query;
   return {
     html: rows && `<details ${open ? "open" : ""} data-group="related">` +
-      `<summary>Модули и связанные файлы</summary>${rows}</details>`,
+      `<summary>${esc(tr("Модули и связанные файлы"))}</summary>${rows}</details>`,
     open(index) {
       const node = links[index];
       locate(node);
@@ -31,12 +31,12 @@ window.relatedDocuments = function relatedDocuments(t, query) {
 window.linkedSaveError = function linkedSaveError(t) {
   const busy = tab => tab.dirty || tab.saving;
   const related = mode => tabs.some(tab => tab.mode === mode && tab.n.parent === t.n && busy(tab));
-  if (t.n.kind === "Role" && related("rights")) return "Сначала сохраните изменения прав роли";
-  if (t.n.kind === "ExchangePlan" && related("exchange")) return "Сначала сохраните состав плана обмена";
+  if (t.n.kind === "Role" && related("rights")) return tr("Сначала сохраните изменения прав роли");
+  if (t.n.kind === "ExchangePlan" && related("exchange")) return tr("Сначала сохраните состав плана обмена");
   if (t.n.kind === "XDTOPackage" && tabs.some(tab => tab.mode === "xdto" && tab.n.parent === t.n && tab.saving))
-    return "Дождитесь окончания сохранения пакета XDTO";
+    return tr("Дождитесь окончания сохранения пакета XDTO");
   if (t.mode === "xdto" && tabs.some(tab => tab.n === t.n.parent && busy(tab)))
-    return "Сохраните или отмените изменения описания перед изменением пакета XDTO";
+    return tr("Сохраните или отмените изменения описания перед изменением пакета XDTO");
 };
 
 window.visualShortcut = function visualShortcut(t, event) {

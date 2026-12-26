@@ -2,8 +2,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   const panel = $("processes");
   const toggle = $("toggleProcesses");
   const history = $("processSteps");
-  const states = { running: "Выполняется", done: "Готово", error: "Ошибка", review: "Требуется сравнение",
-    question: "Ожидает решения", cancelled: "Отменено" };
+  const states = { running: tr("Выполняется"), done: tr("Готово"), error: tr("Ошибка"), review: tr("Требуется сравнение"),
+    question: tr("Ожидает решения"), cancelled: tr("Отменено") };
   const icons = { running: "loader-circle", done: "circle-check", error: "circle-x", question: "circle-pause", cancelled: "circle-x" };
   const prompt = $("sessionQuestion");
   const apply = $("sessionApply");
@@ -117,7 +117,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
           action.className = "bslAction";
           row.append(action);
         }
-        action.textContent = item.missing ? "Установить…" : "Подробнее…";
+        action.textContent = item.missing ? tr("Установить…") : tr("Подробнее…");
         action.onclick = () => bslContext.details(path);
       } else action?.remove();
       const [, title, state, time] = select.children;
@@ -134,20 +134,20 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       state.id = chosen ? "processState" : "";
       title.textContent = item.operation ? item.operation + " · " + name : name;
       select.title = title.textContent;
-      state.textContent = waiting ? "Остановка…" : states[item.state];
+      state.textContent = waiting ? tr("Остановка…") : states[item.state];
       if (item.bsl && item.state === "running") {
         state.textContent = item.message;
         const percent = run?.steps.at(-1)?.percent;
         if (percent != null) state.textContent += " · " + percent + "%";
       }
-      if (item.missing) state.textContent = "Не установлен";
+      if (item.missing) state.textContent = tr("Не установлен");
       time.textContent = run ? duration(run.started, run.ended) : "";
       cancel.disabled = !request || waiting;
-      cancel.setAttribute("aria-label", "Остановить операцию · " + title.textContent);
-      cancel.title = item.cache ? "Остановить расчёт кеша" : "Остановить принудительно. Возможна частичная запись изменений.";
+      cancel.setAttribute("aria-label", tr("Остановить операцию · {textContent}", { textContent: (title.textContent) + "" }));
+      cancel.title = item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
       cancel.onclick = () => stop(item);
       select.onclick = () => render(snapshot, item);
-      row.oncontextmenu = finished(item) ? event => projects.menuAt(event, [["Очистить", "trash-2", () => {
+      row.oncontextmenu = finished(item) ? event => projects.menuAt(event, [[tr("Очистить"), "trash-2", () => {
         cleared.add(runKey(item));
         render(snapshot);
       }]]) : null;
@@ -163,7 +163,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
 
   function duration(started, ended) {
     const elapsed = Math.max(0, (ended ?? Date.now() / 1000) - started);
-    if (ended && elapsed < 1) return "<1 с";
+    if (ended && elapsed < 1) return tr("<1 с");
     const seconds = Math.floor(elapsed);
     return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   }
@@ -180,8 +180,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       const step = steps[i];
       if (row.dataset.state && row.dataset.state !== "running") break;
       row.dataset.state = step.state;
-      const files = (step.fileCount ? " · " + step.files + " из " + step.fileCount + " файлов" : "") +
-        (step.reused != null ? " · Из кеша: " + step.reused + " · Вычислено: " + (step.files - step.reused) : "");
+      const files = (step.fileCount ? tr(" · {files} из {fileCount} файлов", { files: (step.files) + "", fileCount: (step.fileCount) + "" }) : "") +
+        (step.reused != null ? tr(" · Из кеша: {reused} · Вычислено: {value}", { reused: (step.reused) + "", value: (step.files - step.reused) + "" }) : "");
       const command = step.command ? "<code>" + esc(step.command) + "</code>" : "";
       const code = step.code == null ? "<span>—</span>" : '<span class="processCode">' + step.code + "</span>";
       row.innerHTML = '<div class="processAction"><i title="' + states[step.state] + '">' + icon(icons[step.state]) +
@@ -201,7 +201,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     $("processBody").hidden = empty;
     $("processDetails").hidden = $("processMessages").hidden = empty || !expanded;
     if (empty) return;
-    $("processMessages").lastChild.textContent = job.review ? "Сравнить…" : "Сообщения";
+    $("processMessages").lastChild.textContent = job.review ? tr("Сравнить…") : tr("Сообщения");
     if (lastRun !== run?.started || history.dataset.chain !== job.chainId) {
       history.dataset.chain = job.chainId;
       history.replaceChildren();
@@ -211,7 +211,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     }
     panel.dataset.state = job.state;
     $("processMessages").onclick = () => job.review ? openReview(job.review) :
-      modal("Сообщения", "<pre>" + esc(job.message) + "</pre>", "Готово", () => {});
+      modal(tr("Сообщения"), "<pre>" + esc(job.message) + "</pre>", tr("Готово"), () => {});
     $("processError").hidden = !["error", "cancelled"].includes(job.state);
     const error = job.message.split("\nВыполнено ранее")[0];
     const prefix = run?.title + " · ";
@@ -222,13 +222,13 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     bar.max = run?.total || 1;
     if (run && (run.done || job.state !== "running")) bar.value = run.done;
     else bar.removeAttribute("value");
-    $("processCount").textContent = run ? "Этапов выполнено " + run.done + " из " + run.total : "";
+    $("processCount").textContent = run ? tr("Этапов выполнено {done} из {total}", { done: (run.done) + "", total: (run.total) + "" }) : "";
     if (run?.modules) $("processCount").textContent = job.message;
     if (run) renderSteps(run.steps);
     $("processSessions").hidden = !job.sessions?.rows.length && job.state !== "question";
     if (job.sessions) {
-      $("processSessions").textContent = job.state === "question" ? "Принять решение…" :
-        "Сеансы базы (" + job.sessions.rows.length + ")…";
+      $("processSessions").textContent = job.state === "question" ? tr("Принять решение…") :
+        tr("Сеансы базы ({length})…", { length: (job.sessions.rows.length) + "" });
       $("processSessions").onclick = () => sessions(job.sessions);
       if (!promptAllowed) return;
       if (!panelDock.isActive(panel)) show(true);
@@ -250,15 +250,15 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     const local = data.kind === "file";
     const file = local && !terminate;
     const terminationWarning = local
-      ? "Будут завершены показанные сеансы. Несохранённые изменения могут быть потеряны."
-      : "1С может отключить и тех, кто подключится после показа списка. Несохранённые изменения могут быть потеряны.";
-    $("sessionHeading").textContent = "Активные сеансы · " + data.name;
+      ? tr("Будут завершены показанные сеансы. Несохранённые изменения могут быть потеряны.")
+      : tr("1С может отключить и тех, кто подключится после показа списка. Несохранённые изменения могут быть потеряны.");
+    $("sessionHeading").textContent = tr("Активные сеансы · {name}", { name: (data.name) + "" });
     $("sessionPrompt").textContent = file
-      ? "В базе работают пользователи. Попросите их выйти и повторите обновление."
+      ? tr("В базе работают пользователи. Попросите их выйти и повторите обновление.")
       : terminate
-      ? "Для обновления нужен монопольный доступ. Завершить сеансы и продолжить?"
-      : "База по-прежнему занята. После выхода пользователей повторить обновление?";
-    $("sessionProject").textContent = data.action + (data.rows.length ? " · Активных сеансов — " + data.rows.length : "");
+      ? tr("Для обновления нужен монопольный доступ. Завершить сеансы и продолжить?")
+      : tr("База по-прежнему занята. После выхода пользователей повторить обновление?");
+    $("sessionProject").textContent = data.action + (data.rows.length ? tr(" · Активных сеансов — {length}", { length: (data.rows.length) + "" }) : "");
     $("sessionClients").hidden = !data.rows.length;
     $("sessionClients").replaceChildren(...data.rows.map(text => {
       const item = document.createElement("li");
@@ -267,9 +267,9 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     }));
     $("sessionNotice").hidden = file;
     $("sessionWarning").textContent = file ? "" : terminate ? terminationWarning
-      : "Попросите пользователей закрыть 1С. Повторная попытка пройдёт без принудительного завершения сеансов.";
+      : tr("Попросите пользователей закрыть 1С. Повторная попытка пройдёт без принудительного завершения сеансов.");
     $("sessionError").textContent = "";
-    apply.textContent = file ? "Повторить" : terminate ? "Завершить сеансы и обновить" : "Повторить обновление";
+    apply.textContent = file ? tr("Повторить") : terminate ? tr("Завершить сеансы и обновить") : tr("Повторить обновление");
     apply.disabled = cancel.disabled = false;
     if (!prompt.open) prompt.showModal();
     cancel.focus();
@@ -298,9 +298,9 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   function sessions(data) {
     if (data.token) return ask(data);
     const rows = data.rows.map(text => "<li>" + esc(text) + "</li>").join("");
-    modal("Активные сеансы · " + data.name,
-      "<p>На момент блокировки платформа сообщила о сеансах (" + data.rows.length + ").</p>" +
-      '<ol class="sessionRows">' + rows + "</ol>", "Готово", () => {});
+    modal(tr("Активные сеансы · {name}", { name: (data.name) + "" }),
+      `<p>${esc(tr("На момент блокировки платформа сообщила о сеансах ({count}).", { count: data.rows.length }))}</p>` +
+      '<ol class="sessionRows">' + rows + "</ol>", tr("Готово"), () => {});
   }
 
   function update(job, active) {
@@ -329,16 +329,16 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     indicator.classList.toggle("warning", current.state === "error");
     indicator.title = current.message;
     let text = states[current.state];
-    if (active.length > 1) text = "Выполняется · " + active.length;
+    if (active.length > 1) text = tr("Выполняется · {length}", { length: (active.length) + "" });
     else if (current.bsl)
-      text = current.missing ? "Нет BSL Analyzer" : current.state === "error" ? "Ошибка BSL" : "BSL…";
+      text = current.missing ? tr("Нет BSL Analyzer") : current.state === "error" ? tr("Ошибка BSL") : "BSL…";
     else if (current.state === "running")
-      text = current.cache ? "Расчёт кеша…" : current.build ? "Сборка…" : "Команда выполняется…";
-    else if (current.review) text = "Сравнить изменения базы…";
-    else if (current.identical) text = "Различий нет";
-    else if (current.state === "done") text = current.build ? "Сборка завершена" : "Команда выполнена";
-    else if (current.state === "error") text = current.build ? "Ошибка сборки" : "Ошибка команды";
-    else if (current.state === "cancelled") text = "Операция отменена";
+      text = current.cache ? tr("Расчёт кеша…") : current.build ? tr("Сборка…") : tr("Команда выполняется…");
+    else if (current.review) text = tr("Сравнить изменения базы…");
+    else if (current.identical) text = tr("Различий нет");
+    else if (current.state === "done") text = current.build ? tr("Сборка завершена") : tr("Команда выполнена");
+    else if (current.state === "error") text = current.build ? tr("Ошибка сборки") : tr("Ошибка команды");
+    else if (current.state === "cancelled") text = tr("Операция отменена");
     indicator.textContent = text || "";
     if (fresh && !indicator.hidden && !current.cache && !current.bsl)
       status(current.message.split("\n")[0], current.state === "error", false);

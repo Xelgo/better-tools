@@ -124,9 +124,9 @@ window.bslIndents = (() => {
       const { routines } = bslOutline(model);
       const method = routines.findLast(m => m.line <= first && first <= m.end);
       const version = model.getVersionId();
-      const answer = await ask(method ? "Где выровнять отступы?" : "Выровнять отступы во всём модуле?", {
-        title: "Форматирование", yes: "Форматировать",
-        choice: method && { label: "Код", options: ["Текущий метод (" + method.name + ")", "Весь модуль"] },
+      const answer = await ask(method ? tr("Где выровнять отступы?") : tr("Выровнять отступы во всём модуле?"), {
+        title: tr("Форматирование"), yes: tr("Форматировать"),
+        choice: method && { label: tr("Код"), options: [tr("Текущий метод ({name})", { name: (method.name) + "" }), tr("Весь модуль")] },
       });
       if (!answer || model !== editor.getModel() || version !== model.getVersionId() || !writable(model)) return;
       first = 1;
@@ -167,8 +167,8 @@ window.bslIndents = (() => {
   function install(instance) {
     instance.onDidType(text => { if (text === "\n") enter(); });
     instance.onDidChangeModelContent(align);
-    for (const [id, label, run] of [["formatBlock", "Форматировать", formatBlock],
-      ["togglePipe", "Добавить/убрать перенос строки", togglePipe]]) {
+    for (const [id, label, run] of [["formatBlock", tr("Форматировать"), formatBlock],
+      ["togglePipe", tr("Добавить/убрать перенос строки"), togglePipe]]) {
       instance.addAction({
         id: "one-c." + id, label, run, precondition: "editorLangId == bsl && !editorReadonly",
         contextMenuGroupId: "1_modification", contextMenuOrder: 5,

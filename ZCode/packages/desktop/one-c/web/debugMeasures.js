@@ -17,7 +17,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
       row.tabIndex = id === cursor ? 0 : -1;
     }
     $("dbgCompare").disabled = selected.size !== 2;
-    $("dbgChosen").textContent = selected.size ? "Выбрано " + selected.size : ideSettings.modifier + " или Shift для выбора";
+    $("dbgChosen").textContent = selected.size ? tr("Выбрано {size}", { size: (selected.size) + "" }) : tr("{modifier} или Shift для выбора", { modifier: (ideSettings.modifier) + "" });
   }
 
   function choose(id, e) {
@@ -42,10 +42,10 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     if (!ids.has(cursor)) cursor = items[0]?.id;
     const list = $("dbgMeasureList"), focused = list.contains(document.activeElement);
     const top = list.scrollTop;
-    list.innerHTML = items.length ? table(["Название", "Дата и время", "Приложение", "Длительность, с", "Строк"],
+    list.innerHTML = items.length ? table([tr("Название"), tr("Дата и время"), tr("Приложение"), tr("Длительность, с"), tr("Строк")],
       items.map((item) => `<tr data-measure="${item.id}">${cell(item.name)}${cell(date.format(item.date * 1000))}
         ${cell(item.application)}${cell(item.duration.toFixed(2))}${cell(item.count)}</tr>`).join(""))
-      : empty("Сохранённых замеров нет");
+      : empty(tr("Сохранённых замеров нет"));
     mark();
     list.scrollTop = top;
     if (focused) list.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
@@ -53,16 +53,16 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function rename() {
     const [item] = chosen();
-    projects.modal("Переименовать замер",
-      `<label>Название<input id="dbgMeasureName" maxlength="120" required value="${esc(item.name)}"></label>`,
-      "Сохранить", () => refresh("rename", { id: item.id, name: $("dbgMeasureName").value }));
+    projects.modal(tr("Переименовать замер"),
+      `<label>${esc(tr("Название"))}<input id="dbgMeasureName" maxlength="120" required value="${esc(item.name)}"></label>`,
+      tr("Сохранить"), () => refresh("rename", { id: item.id, name: $("dbgMeasureName").value }));
     $("dbgMeasureName").select();
   }
 
   async function remove(all) {
     const ids = (all ? items : chosen()).map((item) => item.id);
-    const message = all ? "Удалить все замеры?" : "Удалить выбранные замеры (" + ids.length + ")?";
-    if (await ask(message, { title: "Удаление замеров", yes: "Удалить", danger: true }))
+    const message = all ? tr("Удалить все замеры?") : tr("Удалить выбранные замеры ({length})?", { length: (ids.length) + "" });
+    if (await ask(message, { title: tr("Удаление замеров"), yes: tr("Удалить"), danger: true }))
       await refresh("delete", { ids });
   }
 
@@ -71,11 +71,11 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     if (!row) return;
     if (!selected.has(row.dataset.measure)) choose(row.dataset.measure, {});
     projects.menuAt(e, [
-      ["Сравнить", "git-compare", open, selected.size !== 2],
-      ["Переименовать…", "pencil", rename, selected.size !== 1, "F2"],
+      [tr("Сравнить"), "git-compare", open, selected.size !== 2],
+      [tr("Переименовать…"), "pencil", rename, selected.size !== 1, "F2"],
       null,
-      ["Удалить", "trash-2", () => remove(false)],
-      ["Удалить все", "trash-2", () => remove(true)],
+      [tr("Удалить"), "trash-2", () => remove(false)],
+      [tr("Удалить все"), "trash-2", () => remove(true)],
     ]);
   }
 
@@ -153,8 +153,8 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function contrast() {
     const [a, b] = pair.items;
-    const total = (item) => item.name + " · " + item.count + " выз. · " + item.pure.toFixed(7) + " с";
-    $("dbgMeasureTitle").textContent = "До · " + total(a) + " → После · " + total(b);
+    const total = (item) => tr("{name} · {count} выз. · {value} с", { name: (item.name) + "", count: (item.count) + "", value: (item.pure.toFixed(7)) + "" });
+    $("dbgMeasureTitle").textContent = tr("До · {value} → После · {value2}", { value: (total(a)) + "", value2: (total(b)) + "" });
     data = pair.rows.map(([before, after]) => {
       const [old, next] = pair.swapped ? [after, before] : [before, after];
       return { ...(next || old), oldCount: old?.count, newCount: next?.count,
@@ -205,10 +205,10 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
   }
 
   const sum = (list, key) => list.reduce((n, row) => n + (row[key] || 0), 0);
-  const common = { name: "Модуль", line: "Строка", code: "Код" };
-  const single = { ...common, count: "Вызовы", time: "Время, с", share: "Доля, %", subject: "Предмет", calls: "На сервер" };
-  const comparison = { ...common, oldCount: "Вызовы до", newCount: "Вызовы после", counts: "Δ вызовов, %",
-    oldTime: "Время до, с", newTime: "Время после, с", times: "Δ времени, %", subject: "Предмет" };
+  const common = { name: tr("Модуль"), line: tr("Строка", {}, "line"), code: tr("Код") };
+  const single = { ...common, count: tr("Вызовы"), time: tr("Время, с"), share: tr("Доля, %"), subject: tr("Предмет"), calls: tr("На сервер") };
+  const comparison = { ...common, oldCount: tr("Вызовы до"), newCount: tr("Вызовы после"), counts: tr("Δ вызовов, %"),
+    oldTime: tr("Время до, с"), newTime: tr("Время после, с"), times: tr("Δ времени, %"), subject: tr("Предмет") };
 
   function filter() {
     const words = $("dbgFilter").value.toLowerCase().match(/\S+/g) || [];
@@ -226,9 +226,9 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
       row.time = row[metric];
       row.share = duration ? row.time * 100 / duration : 0;
     }
-    const seconds = (key) => sum(visible, key).toFixed(7) + " с";
-    $("dbgSum").textContent = visible.length + " из " + data.length + " · " +
-      (pair ? seconds("oldTime") + " → " + seconds("newTime") : seconds("time"));
+    const seconds = (key) => tr("{value} с", { value: (sum(visible, key).toFixed(7)) + "" });
+    $("dbgSum").textContent = tr("{length} из {length2} · {value}",
+      { length: (visible.length) + "", length2: (data.length) + "", value: (pair ? seconds("oldTime") + " → " + seconds("newTime") : seconds("time")) + "" });
     visible.sort((a, b) => {
       const x = a[column], y = b[column];
       if (x == null || y == null) return Number(x == null) - Number(y == null);
@@ -241,8 +241,8 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function format(key, value) {
     if (value == null) return "—";
-    if (value === Infinity) return "новая";
-    if (value === -Infinity) return "нет";
+    if (value === Infinity) return tr("новая");
+    if (value === -Infinity) return tr("нет");
     if (["time", "oldTime", "newTime"].includes(key)) return value.toFixed(7);
     if (key === "counts" || key === "times") return (value > 0 ? "+" : "") + value.toFixed(2);
     return key === "share" ? value.toFixed(2) : value;
@@ -272,9 +272,9 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
         ${keys.map((key) => cell(format(key, row[key]))).join("")}</tr>`;
     }).join("");
     $("dbgResults").querySelector("tbody").insertAdjacentHTML("beforeend", html);
-    if (!visible.length) $("dbgResults").insertAdjacentHTML("beforeend", empty("Нет подходящих строк"));
+    if (!visible.length) $("dbgResults").insertAdjacentHTML("beforeend", empty(tr("Нет подходящих строк")));
     $("dbgMore").hidden = visible.length <= limit;
-    $("dbgMore").textContent = `Показать ещё · ${limit} из ${visible.length}`;
+    $("dbgMore").textContent = tr("Показать ещё · {limit} из {length}", { limit: `${limit}`, length: `${visible.length}` });
   }
 
   function back(focus = true) {
@@ -309,17 +309,17 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
 
   function init() {
     body.innerHTML = `<div id="dbgHistory">
-      <div class="dbgInfo"><button id="dbgCompare" disabled>Сравнить</button>
+      <div class="dbgInfo"><button id="dbgCompare" disabled>${esc(tr("Сравнить"))}</button>
         <span id="dbgChosen"></span><strong id="dbgMeasureNotice" role="status"></strong></div>
       <div id="dbgMeasureList"></div></div>
       <div id="dbgDetail" hidden>
-        <div class="dbgInfo"><button id="dbgBack">Назад к списку</button>
-          <button id="dbgSwap">Поменять местами</button><strong id="dbgMeasureTitle"></strong></div>
-        <div class="dbgInfo"><input id="dbgFilter" type="search" placeholder="Модуль или код" aria-label="Отбор по модулю и коду">
+        <div class="dbgInfo"><button id="dbgBack">${esc(tr("Назад к списку"))}</button>
+          <button id="dbgSwap">${esc(tr("Поменять местами"))}</button><strong id="dbgMeasureTitle"></strong></div>
+        <div class="dbgInfo"><input id="dbgFilter" type="search" placeholder="${esc(tr("Модуль или код"))}" aria-label="${esc(tr("Отбор по модулю и коду"))}">
           <span id="dbgSum"></span>
-          <label><input type="checkbox" data-context="client">Клиент</label>
-          <label><input type="checkbox" data-context="server">Сервер</label>
-          <label title="Включать время вызванных процедур и функций"><input type="checkbox" id="dbgTotal">С вызовами</label>
+          <label><input type="checkbox" data-context="client">${esc(tr("Клиент"))}</label>
+          <label><input type="checkbox" data-context="server">${esc(tr("Сервер"))}</label>
+          <label title="${esc(tr("Включать время вызванных процедур и функций"))}"><input type="checkbox" id="dbgTotal">${esc(tr("С вызовами"))}</label>
         </div>
         <div id="dbgResults"></div>
       </div>`;
@@ -351,7 +351,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     if (state.recording && !previous.recording) {
       ++ticket;
       back(false);
-      $("dbgMeasureNotice").textContent = "Идёт замер";
+      $("dbgMeasureNotice").textContent = tr("Идёт замер");
     } else if (!state.recording && previous.recording) {
       $("dbgMeasureNotice").textContent = "";
       if (state.measureId) {
@@ -363,7 +363,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     if (!state.session && previous.session) {
       refresh().then(() => {
         if (previous.recording && !items.some((item) => item.id === previous.measureId))
-          $("dbgMeasureNotice").textContent = "Отладка закончилась до завершения замера. Замер не сохранён.";
+          $("dbgMeasureNotice").textContent = tr("Отладка закончилась до завершения замера. Замер не сохранён.");
       }).catch(fail);
       return;
     }
@@ -374,7 +374,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     }
     data = state.rows;
     if (!data.length) {
-      $("dbgMeasureNotice").textContent = "В замере нет строк. Замер не сохранён.";
+      $("dbgMeasureNotice").textContent = tr("В замере нет строк. Замер не сохранён.");
       return;
     }
     $("dbgMeasureNotice").textContent = "";

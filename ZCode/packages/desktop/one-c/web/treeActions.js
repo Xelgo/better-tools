@@ -40,9 +40,9 @@ window.installTreeActions = function installTreeActions() {
     subsystemPaths = paths;
     $("clearSub").hidden = !paths;
     $("clearSub").innerHTML = icon("filter") + esc(subsystemFilter.label(choice)) + icon("x");
-    $("clearSub").title = subsystemFilter.title(choice) + "\nОтключить отбор";
+    $("clearSub").title = tr("{value}\nОтключить отбор", { value: (subsystemFilter.title(choice)) + "" });
     $("total").textContent =
-      (subsystemPaths?.size ?? configuration.count).toLocaleString("ru") + " объектов метаданных";
+      tr("{value} объектов метаданных", { value: ((subsystemPaths?.size ?? configuration.count).toLocaleString("ru")) + "" });
     paint();
   }
   window.clearSubsystems = () => setSubsystems({ ...subsystemChoice, names: [], none: false }, null);
@@ -69,7 +69,7 @@ window.installTreeActions = function installTreeActions() {
         const choice = subsystemFilter.existing(list, subsystemChoice);
         const lost = subsystemChoice.names.filter(name => !choice.names.includes(name));
         setSubsystems(choice, subsystemFilter.paths(list, choice, projects.forPath(path)));
-        if (lost.length) status("Отбор изменён. В проекте больше нет подсистем: " + lost.join(", "));
+        if (lost.length) status(tr("Отбор изменён. В проекте больше нет подсистем: {value}", { value: (lost.join(", ")) + "" }));
       }
       window.dispatchEvent(new CustomEvent("subsystemsChanged", {detail: {path, list}}));
     } catch (err) {
@@ -164,22 +164,22 @@ function treeMenu(n) {
       if (c.kind === "bsl" || c.kind === "predefined") {
         const id = c.kind === "predefined" ? "treePredefined" :
           c.path.endsWith("/ObjectModule.bsl") ? "treeObjectModule" : "treeManagerModule";
-        action("Открыть " + c.label.toLowerCase(), c, () => open(c), id);
+        action(tr("Открыть {value}", { value: tr(c.label).toLowerCase() }), c, () => open(c), id);
       }
     }
     line();
     const forms = n.children?.find(c => c.type === "Form")?.children || [];
-    for (const [key, label] of [["Object","объекта"], ["Folder","группы"], ["List","списка"],
-      ["Choice","для выбора"], ["FolderChoice","для выбора группы"]]) {
+    for (const [key, label] of [["Object",tr("Открыть основную форму объекта")], ["Folder",tr("Открыть основную форму группы")], ["List",tr("Открыть основную форму списка")],
+      ["Choice",tr("Открыть основную форму для выбора")], ["FolderChoice",tr("Открыть основную форму для выбора группы")]]) {
       if (n.kind !== "Catalog" && key.startsWith("Folder")) continue;
       const form = forms.find(f => f.defaults?.includes("Default" + key + "Form"));
-      action("Открыть основную форму " + label, null, () => open(form), "tree" + key + "Form",
+      action(label, null, () => open(form), "tree" + key + "Form",
         !form?.children?.some(c => c.kind === "xml"));
     }
-    if (forms.length) sub("Открыть", "open", forms.map(f => command(f.label, f, () => open(f))));
+    if (forms.length) sub(tr("Открыть"), "open", forms.map(f => command(f.label, f, () => open(f))));
     line();
   }
-  if (isForm(n)) action("Открыть форму", n, () => choose(n));
+  if (isForm(n)) action(tr("Открыть форму"), n, () => choose(n));
   if (classic || n.kind === "group" && additions.length && (n.parent?.path || n.parent?.owner)) {
     if (additions.length) {
       const primary = table ? additions.find(a => !a.disabled) : additions.at(-1);
@@ -190,34 +190,34 @@ function treeMenu(n) {
         if (a === primary) item.primary = true;
         return item;
       });
-      if (choices.length === 1) items.push({...choices[0], label:"Добавить", glyph:"circle-plus"});
+      if (choices.length === 1) items.push({...choices[0], label:tr("Добавить"), glyph:"circle-plus"});
       else {
         choices.splice(-1, 0, null);
-        sub("Добавить", "add", choices);
+        sub(tr("Добавить"), "add", choices);
       }
     }
   } else if (metadataTools.canCreate(n)) {
     metadataTools.actions(n, (label, glyph, run) => action(label, glyph, run, null));
   }
-  if (classic) action("Изменить", "pencil", () => treeOperations.edit(n, owner), "treeEdit");
+  if (classic) action(tr("Изменить"), "pencil", () => treeOperations.edit(n, owner), "treeEdit");
   const original = projects.originalAction(n);
   if (original) action(...original);
   const borrow = projects.borrowTargets(n).length;
   if (borrow)
-    action("Добавить в расширение", "file-plus", () => projects.borrow(n), "treeBorrow", !borrow);
+    action(tr("Добавить в расширение"), "file-plus", () => projects.borrow(n), "treeBorrow", !borrow);
   const code = (n.kind === "CommonModule" || isForm(n)) && n.children?.find(c => c.kind === "bsl" && isInlineModule(c));
   const layout = isForm(n) && n.children?.find(c => c.kind === "xml" && isInlineModule(c));
   if (code && projects.borrowTargets(code).length)
-    action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
+    action(tr("Добавить модуль в расширение"), "file-plus", () => projects.borrow(code));
   for (const [label,glyph,run,disabled,shortcut] of memberClipboard.actions(n))
     items.push({...command(label, glyph, run, null, disabled), shortcut});
-  if (classic) action("Создать копию…", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
+  if (classic) action(tr("Создать копию…"), "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
     !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
   const remove = attributeRemoval.formAction(n);
   const canRemove = attributeRemoval.object(n) || attributeRemoval.available(n) || remove ||
     (table && n.support && !walkTree(n.children || [], c => c.support === 0));
   if (classic || canRemove) {
-    action(classic ? "Удалить" : remove?.[0] || "Удалить объект…", "trash-2",
+    action(classic ? tr("Удалить") : remove?.[0] || tr("Удалить объект…"), "trash-2",
       () => attributeRemoval.fromTree(n), "treeDelete", !canRemove);
     if (!classic && !remove) items.at(-1).noHint = true;
   }
@@ -225,59 +225,59 @@ function treeMenu(n) {
     line();
     const peers = treeOperations.siblings(n);
     const movable = c => n.support && c?.support && (!file || configuration.support);
-    for (const [step, label, glyph, id] of [[-1,"Переместить вверх","arrow-up","treeUp"],
-      [1,"Переместить вниз","arrow-down","treeDown"]])
+    for (const [step, label, glyph, id] of [[-1,tr("Переместить вверх"),"arrow-up","treeUp"],
+      [1,tr("Переместить вниз"),"arrow-down","treeDown"]])
       action(label, glyph, () => treeOperations.reorder(n, owner, peers, step), id,
         !movable(peers[peers.indexOf(n) + step]));
-    action("Сортировать…", "arrow-down-a-z", () => treeOperations.sort(n, owner, peers), "treeSort",
+    action(tr("Сортировать…"), "arrow-down-a-z", () => treeOperations.sort(n, owner, peers), "treeSort",
       peers.length < 2 || !peers.every(movable));
     line();
     if (file || table)
-      action("Стандартные реквизиты", "list", () => treeOperations.standard(n, owner), "treeStandard");
+      action(tr("Стандартные реквизиты"), "list", () => treeOperations.standard(n, owner), "treeStandard");
     if (file) {
-      for (const [label, glyph, kind] of [["Характеристики","list-tree","Characteristics"],
-        ["Дополнительные индексы","network","Indexes"], ["Справочная информация","book-open","Help"]])
+      for (const [label, glyph, kind] of [[tr("Характеристики"),"list-tree","Characteristics"],
+        [tr("Дополнительные индексы"),"network","Indexes"], [tr("Справочная информация"),"book-open","Help"]])
         action(label, glyph, () => treeProperties.open(n, kind), "tree" + kind);
     }
     line();
-    action("Поиск ссылок на объект", "search", () => attributeRemoval.references(n), "treeReferences");
-    action("Поиск ссылок в объекте", "file-search", () => treeOperations.links(n, owner), "treeLinks");
+    action(tr("Поиск ссылок на объект"), "search", () => attributeRemoval.references(n), "treeReferences");
+    action(tr("Поиск ссылок в объекте"), "file-search", () => treeOperations.links(n, owner), "treeLinks");
     line();
-    action("Дополнительно", "files", () => treeOperations.more(n, owner), "treeMore");
-    action("Свойства", "list", props, "treeProperties");
+    action(tr("Дополнительно"), "files", () => treeOperations.more(n, owner), "treeMore");
+    action(tr("Свойства"), "list", props, "treeProperties");
   } else if (n.kind !== "group") {
     if (!documentKinds.includes(n.kind))
-      action("Свойства", "list", props);
-    else action("Открыть", n, () => choose(n));
-    if (n.kind === "Role") action("Права роли", n, () => choose(n));
+      action(tr("Свойства"), "list", props);
+    else action(tr("Открыть"), n, () => choose(n));
+    if (n.kind === "Role") action(tr("Права роли"), n, () => choose(n));
     const data = n.children?.find(c => ["predefined","exchange","xdto"].includes(c.kind));
     if (data) action(data.label, data, () => choose(data));
     const schema = n.children?.find(c => c.kind === "dcs");
-    if (schema) action("Открыть СКД", schema, () => choose(schema));
+    if (schema) action(tr("Открыть СКД"), schema, () => choose(schema));
     const sheet = n.children?.find(c => c.kind === "sheet" || templateModes.includes(c.kind));
-    if (sheet) action("Открыть макет",sheet,()=>choose(sheet));
+    if (sheet) action(tr("Открыть макет"),sheet,()=>choose(sheet));
     for (const c of n.children || [])
       if (c.kind === "bsl" || c === layout) action(c.label, c, () => choose(c));
   }
-  if (usageSearch.target(n)) action("Найти использования", "search", () => usageSearch.start(n), "findUsages");
+  if (usageSearch.target(n)) action(tr("Найти использования"), "search", () => usageSearch.start(n), "findUsages");
   const extra = [];
   if (window.objectCheck?.available(n))
     extra.push(command(objectCheck.title, "list-checks", () => objectCheck.run(n)));
   if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
-    extra.push(command("Исходный XML", {kind:"xml"}, () => show(n, "xml")));
+    extra.push(command(tr("Исходный XML"), {kind:"xml"}, () => show(n, "xml")));
   const source = n.owner || n.path, project = source && projects.forPath(source)?.project;
   if (project?.gitRoot)
-    extra.push(command("Показать историю", "history", () =>
+    extra.push(command(tr("Показать историю"), "history", () =>
       gitTools.showHistory(project.id, source.slice(project.prefix.length), !n.owner)));
   if (n.path && !n.owner && projects.forPath(n.path)?.project?.gitRoot)
-    extra.push(command("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path)));
+    extra.push(command(tr("Сравнить или заменить из Git…"), "git-compare", () => gitTools.select(n.workspaceId, n.path)));
   if (code && projects.forPath(code.path)?.project?.gitRoot)
-    extra.push(command("Сравнить или заменить модуль из Git…", "git-compare", () => gitTools.select(n.workspaceId, code.path)));
+    extra.push(command(tr("Сравнить или заменить модуль из Git…"), "git-compare", () => gitTools.select(n.workspaceId, code.path)));
   if (layout && projects.forPath(layout.path)?.project?.gitRoot)
-    extra.push(command("Сравнить или заменить описание формы из Git…", "git-compare", () => gitTools.select(n.workspaceId, layout.path)));
+    extra.push(command(tr("Сравнить или заменить описание формы из Git…"), "git-compare", () => gitTools.select(n.workspaceId, layout.path)));
   if (n.kind === "Configuration" && projects.isConfiguration(n))
-    extra.push(command("Настроить поддержку…", "shield-check", () => supportEditor.open()));
-  else if (n.supportId) extra.push(command("Правила поддержки", "shield-check", () => supportEditor.open(n.supportId)));
+    extra.push(command(tr("Настроить поддержку…"), "shield-check", () => supportEditor.open()));
+  else if (n.supportId) extra.push(command(tr("Правила поддержки"), "shield-check", () => supportEditor.open(n.supportId)));
   if (classic && extra.length) line();
   items.push(...extra);
   return items;

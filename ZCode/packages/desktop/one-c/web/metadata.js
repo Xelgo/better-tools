@@ -3,18 +3,19 @@ window.metadataTools = (() => {
   let schema;
   const field = (key) => $("metadata" + key);
   const titles = {
-    Form: "Форма", Template: "Макет", Command: "Команда", URLTemplate: "Шаблон URL",
-    Method: "Метод HTTP", Operation: "Операция", Parameter: "Параметр",
-    Recalculation: "Перерасчёт", IntegrationServiceChannel: "Канал сервиса интеграции",
-    Table: "Таблица", Cube: "Куб", DimensionTable: "Таблица измерения", Field: "Поле", Function: "Функция",
-    ColumnAttribute: "Реквизит табличной части",
-    Column: "Графа журнала",
-    AddressingAttribute: "Реквизит адресации",
-    AccountingFlag: "Признак учёта",
-    ExtDimensionAccountingFlag: "Признак учёта субконто",
+    Form: tr.mark("Форма"), Template: tr.mark("Макет"), Command: tr.mark("Команда"), URLTemplate: tr.mark("Шаблон URL"),
+    Method: tr.mark("Метод HTTP"), Operation: tr.mark("Операция"), Parameter: tr.mark("Параметр"),
+    Recalculation: tr.mark("Перерасчёт"), IntegrationServiceChannel: tr.mark("Канал сервиса интеграции"),
+    Table: tr.mark("Таблица"), Cube: tr.mark("Куб"), DimensionTable: tr.mark("Таблица измерения"), Field: tr.mark("Поле"), Function: tr.mark("Функция"),
+    ColumnAttribute: tr.mark("Реквизит табличной части"),
+    Column: tr.mark("Графа журнала"),
+    AddressingAttribute: tr.mark("Реквизит адресации"),
+    AccountingFlag: tr.mark("Признак учёта"),
+    ExtDimensionAccountingFlag: tr.mark("Признак учёта субконто"),
   };
   const typed = (kind) => schema.typed.includes(kind);
-  const title = (k) => titles[k] || schema.kinds[k] || kindNames[k] || k;
+  const sourceTitle = k => titles[k] || schema.kinds[k] || kindNames[k] || k;
+  const title = k => tr(sourceTitle(k));
   const objects = (kind) => projects.objects(kind);
   const children = (kind) => schema.children[kind] || [];
   const descriptors = (kind) => schema.descriptors[kind] || [];
@@ -27,7 +28,7 @@ window.metadataTools = (() => {
     field("Close").onclick = () => field("Cancel").click();
   }
   async function post(op, body, file) {
-    if (file && file.size > 128 * 1024 * 1024) throw Error("Максимальный размер файла макета — 128 МБ");
+    if (file && file.size > 128 * 1024 * 1024) throw Error(tr("Максимальный размер файла макета — 128 МБ"));
     const json = JSON.stringify(body);
     const r = await fetch("/api/" + op, {
       method: "POST",
@@ -50,7 +51,7 @@ window.metadataTools = (() => {
     }
     folder.children.push(...link([item], folder));
     configuration.count++;
-    if (!subsystemPaths) $("total").textContent = configuration.count.toLocaleString("ru") + " объектов метаданных";
+    if (!subsystemPaths) $("total").textContent = tr("{value} объектов метаданных", { value: (configuration.count.toLocaleString("ru")) + "" });
     window.clearSubsystems();
     locate(item);
     reveal();
@@ -111,7 +112,7 @@ window.metadataTools = (() => {
       t.doc !== before.doc || t.orders !== before.orders ||
       JSON.stringify(t.changes) !== JSON.stringify(before.changes)
     )
-      throw Error("Вкладка изменилась");
+      throw Error(tr("Вкладка изменилась"));
     if (doc.originalChildren) {
       before.doc.draftChildren = t.originalChildren = doc.originalChildren;
       delete doc.originalChildren;
@@ -149,7 +150,7 @@ window.metadataTools = (() => {
   }
   function addButton(kind, ref = "") {
     if (!kind) return "";
-    const caption = kind === "ColumnAttribute" ? "Добавить колонку" : "Добавить · " + title(kind);
+    const caption = kind === "ColumnAttribute" ? tr("Добавить колонку") : tr("Добавить · {value}", { value: (title(kind)) + "" });
     return (
       '<button data-add="' +
       kind +
@@ -186,7 +187,7 @@ window.metadataTools = (() => {
         const t = await loading;
         if (request !== treeRequest || !t?.ready || active !== t || t.n !== owner) return;
         if (parent && (t.ref !== parent.ref || t.byId.get(parent.ref)?.name !== parent.label))
-          throw Error("Состав объекта изменился. Выберите элемент заново.");
+          throw Error(tr("Состав объекта изменился. Выберите элемент заново."));
         selected = n;
         paint();
         open(t, kind);
@@ -224,17 +225,17 @@ window.metadataTools = (() => {
   }
   function actions(n, action) {
     const root = pathOf(n).reverse().find((v) => v.path && (v.top || members(v.kind).length));
-    if (!root || n.top) action("Создать объект…", "plus", () => open(null, n.type || n.kind));
+    if (!root || n.top) action(tr("Создать объект…"), "plus", () => open(null, n.type || n.kind));
     if (root && members(root.kind).length) {
       for (const kind of descriptors(root.kind)) {
-        action("Создать · " + title(kind) + "…", "plus", async () => {
+        action(tr("Создать · {value}…", { value: (title(kind)) + "" }), "plus", async () => {
           await show(root, "object");
           if (active?.n === root && active.ready) open(active, kind);
         });
       }
       const table = n.kind === "TabularSection";
       const nested = {URLTemplate: "Method", HTTPService: "URLTemplate", WebService: "Operation", Operation: "Parameter"}[n.kind];
-      action(table ? "Добавить колонку…" : nested ? "Добавить · " + title(nested) + "…" : "Добавить в состав…", "list-plus", async () => {
+      action(table ? tr("Добавить колонку…") : nested ? tr("Добавить · {value}…", { value: (title(nested)) + "" }) : tr("Добавить в состав…"), "list-plus", async () => {
         await show(root, "object", false, n.ref);
         if (active?.n === root && active.ready) open(active, table ? "ColumnAttribute" : nested || n.type);
       });
@@ -248,11 +249,11 @@ window.metadataTools = (() => {
     select.replaceChildren(...entries.map(([k, v]) => new Option(v, k, false, k === value)));
   }
   function purposeOptions(box, purposes, current) {
-    const labels = { OBJECT:"Объект", LIST:"Форма списка", CHOICE:"Форма выбора",
-      CUSTOM:"Произвольная форма", RECORD:"Форма записи", RECORD_SET:"Форма набора записей",
-      SAVE:"Форма сохранения", LOAD:"Форма загрузки", FOLDER:"Форма группы", FOLDER_CHOICE:"Форма выбора группы" };
+    const labels = { OBJECT:tr("Объект"), LIST:tr("Форма списка"), CHOICE:tr("Форма выбора"),
+      CUSTOM:tr("Произвольная форма"), RECORD:tr("Форма записи"), RECORD_SET:tr("Форма набора записей"),
+      SAVE:tr("Форма сохранения"), LOAD:tr("Форма загрузки"), FOLDER:tr("Форма группы"), FOLDER_CHOICE:tr("Форма выбора группы") };
     const legend = document.createElement("legend");
-    legend.textContent = "Тип формы";
+    legend.textContent = tr("Тип формы");
     box.replaceChildren(legend);
     for (const key of [...purposes, "CUSTOM"]) {
       const label = document.createElement("label"), radio = document.createElement("input");
@@ -263,10 +264,10 @@ window.metadataTools = (() => {
   }
   function editPurpose(t) {
     const current = t.doc.documentPurpose;
-    projects.modal("Тип формы · " + t.n.label,
+    projects.modal(tr("Тип формы · {label}", { label: (t.n.label) + "" }),
       '<fieldset id="editPurpose" class="purposeOptions"></fieldset>' +
-      '<p>Реквизиты и элементы сохранятся. Основные формы документа останутся прежними. Проверьте обработчики после смены типа.</p>',
-      "Применить", async () => {
+      `<p>${esc(tr("Реквизиты и элементы сохранятся. Основные формы документа останутся прежними. Проверьте обработчики после смены типа."))}</p>`,
+      tr("Применить"), async () => {
         const purpose = $("editPurpose").querySelector(":checked").value;
         if (purpose !== current) await formElementsDraft.changePurpose(t, purpose);
       });
@@ -307,7 +308,7 @@ window.metadataTools = (() => {
       ? children(selectedNode.kind) : [];
     const available = formAttribute ? ["Attribute"] : t
       ? [...nested, ...members(t.n.kind)]
-      : Object.keys(schema.kinds).sort((a, b) => title(a).localeCompare(title(b), "ru"));
+      : Object.keys(schema.kinds).sort((a, b) => title(a).localeCompare(title(b), document.documentElement.lang));
     if (table) available.unshift("ColumnAttribute");
     if (!t && !available.includes(preferred)) preferred = "Document";
     field("Form").reset();
@@ -359,14 +360,14 @@ window.metadataTools = (() => {
         supportEditor.open((editing || parent())?.supportId || t?.supportId || configuration.supportId);
       };
       field("Done").disabled = locked;
-      field("Error").textContent = locked ? "Изменение запрещено правилами поддержки." : "";
+      field("Error").textContent = locked ? tr("Изменение запрещено правилами поддержки.") : "";
       field("Title").textContent = editing
-        ? "Редактирование типа данных"
-        : columnParent ? "Добавить колонку реквизита · " + columnParent.name
-        : formAttribute ? "Добавить реквизит формы"
+        ? tr("Редактирование типа данных")
+        : columnParent ? tr("Добавить колонку реквизита · {name}", { name: (columnParent.name) + "" })
+        : formAttribute ? tr("Добавить реквизит формы")
         : t
-          ? "Добавить · " + label
-          : "Создание · " + label;
+          ? tr("Добавить · {label}", { label: (label) + "" })
+          : tr("Создание · {label}", { label: (label) + "" });
       field("Project").textContent = [
         configuration.label,
         t?.title,
@@ -376,13 +377,13 @@ window.metadataTools = (() => {
         .join("  ›  ");
       field("Icon").innerHTML = nodeIcon(k);
       field("Hint").textContent = editing
-        ? "Новый тип заменит текущее описание типа после сохранения."
+        ? tr("Новый тип заменит текущее описание типа после сохранения.")
         : t && !separate()
-          ? "Изменения останутся в черновике до сохранения объекта."
-          : "Объект будет записан в выгрузку и открыт для настройки.";
+          ? tr("Изменения останутся в черновике до сохранения объекта.")
+          : tr("Объект будет записан в выгрузку и открыт для настройки.");
       if (!editing && (!name.value || name.value === suggested)) {
         const base =
-          prefix + (columnParent || kind.value === "ColumnAttribute" ? "Колонка" : label.replace(/[^а-яёa-z0-9]/gi, ""));
+          prefix + (columnParent || kind.value === "ColumnAttribute" ? "Колонка" : sourceTitle(kind.value).replace(/[^а-яёa-z0-9]/gi, ""));
         const used = new Set(
           (separate() ? (t.n.children.find(g => g.type === k)?.children || []).map(n => n.label)
             : t ? t.doc.nodes.map((n) => n.name) : objects(k).map((n) => n.label)).map((s) => s.toLowerCase()),
@@ -403,7 +404,7 @@ window.metadataTools = (() => {
       }
       const hasType = !ref && (formAttribute || typed(k));
       dialog.classList.toggle("withTypes", hasType);
-      field("Done").textContent = hasType ? "ОК" : "Готово";
+      field("Done").textContent = hasType ? tr("ОК") : tr("Готово");
       field("TypeEditor").hidden = !hasType;
       if (!hasType) for (const panel of field("TypeEditor").querySelectorAll("fieldset")) panel.disabled = true;
       const numeric = k === "Resource" && t?.n.kind !== "InformationRegister";
@@ -484,14 +485,14 @@ window.metadataTools = (() => {
         }
         const file = upload.disabled ? null : upload.files[0];
         if (separate()) {
-          if (t.dirty || t.saving) throw Error("Сначала сохраните изменения владельца.");
+          if (t.dirty || t.saving) throw Error(tr("Сначала сохраните изменения владельца."));
           t.saving = true;
           try {
             const result = await post("create", { ...spec, path: t.path, revision: t.revision }, file);
             if (result.item.kind === "Subsystem") window.refreshSubsystems(projects.forPath(t.path).cfg.path);
             dialog.close();
             const doc = await api("document", t.path);
-            if (doc.revision !== result.revision) throw Error("Владелец изменился. Обновите вкладку.");
+            if (doc.revision !== result.revision) throw Error(tr("Владелец изменился. Обновите вкладку."));
             window.prepareDocument(t, doc, true);
             refreshChildren(t, await api("children", t.path));
             const item = walkTree(t.n.children, n => n.path === result.item.path);
@@ -515,9 +516,9 @@ window.metadataTools = (() => {
           dialog.close();
         } else {
           if (tabs.some((tab) => tab.n === configuration && (tab.dirty || tab.saving)))
-            throw Error("Сначала сохраните свойства конфигурации.");
+            throw Error(tr("Сначала сохраните свойства конфигурации."));
           const current = await revision;
-          if (!current) throw Error("Не удалось прочитать конфигурацию.");
+          if (!current) throw Error(tr("Не удалось прочитать конфигурацию."));
           const result = await post("create", { ...spec, path:configuration.path, revision: current }, file);
           dialog.close();
           await created(result);
@@ -542,7 +543,7 @@ window.metadataTools = (() => {
     const picker = document.createElement("div");
     picker.className = "registerPicker";
     picker.innerHTML =
-      '<input list="registerOptions" placeholder="Найти регистр" aria-label="Регистр"><datalist id="registerOptions"></datalist><button>Добавить</button>';
+      `<input list="registerOptions" placeholder="${esc(tr("Найти регистр"))}" aria-label="${esc(tr("Регистр"))}"><datalist id="registerOptions"></datalist><button>${esc(tr("Добавить"))}</button>`;
     const [input, list, button] = picker.children;
     const sections = projects.forPath(t.path).children;
     for (const folder of sections.filter((g) => g.type?.endsWith("Register"))) {

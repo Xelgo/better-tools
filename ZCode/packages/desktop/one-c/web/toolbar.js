@@ -17,65 +17,65 @@ window.buttonBar = (() => {
 
   // Why a command cannot run now, an empty line when it can.
   const off = (id, reason) => () => !$(id).disabled ? "" : typeof reason === "string" ? reason : reason();
-  const base = connected => projects.busy() ? "Дождитесь завершения операции с базой" :
-    connected && debugTools.connected() ? "Отладка уже идёт" : "Нет базы у текущей конфигурации";
-  const opened = () => active && $("gitDiff").hidden ? "" : "Откройте объект или модуль";
-  const module = () => active?.mode !== "bsl" || !$("gitDiff").hidden ? "Откройте модуль" :
-    debugTools.moduleReady() ? "" : "Модуль не загружен";
-  const stopped = id => off(id, "Доступно, когда отладчик остановился");
-  const session = id => off(id, "Отладка не запущена");
+  const base = connected => projects.busy() ? tr("Дождитесь завершения операции с базой") :
+    connected && debugTools.connected() ? tr("Отладка уже идёт") : tr("Нет базы у текущей конфигурации");
+  const opened = () => active && $("gitDiff").hidden ? "" : tr("Откройте объект или модуль");
+  const module = () => active?.mode !== "bsl" || !$("gitDiff").hidden ? tr("Откройте модуль") :
+    debugTools.moduleReady() ? "" : tr("Модуль не загружен");
+  const stopped = id => off(id, tr("Доступно, когда отладчик остановился"));
+  const session = id => off(id, tr("Отладка не запущена"));
   const git = id => () => gitTools.unavailable(id);
 
   // key: the command whose combination is shown. fixed: a combination that belongs to the editor.
   const groups = {
-    "Правка": {
-      save: { title: "Сохранить", icon: "save", off: off("save", "Нет несохранённых изменений") },
-      undoDraft: { title: "Отменить", icon: "undo-2", fixed: mac ? "⌘Z" : "Ctrl+Z", off: off("undoDraft", "Нечего отменять") },
-      redoDraft: { title: "Повторить", icon: "redo-2", fixed: mac ? "⇧⌘Z" : "Ctrl+Y", off: off("redoDraft", "Нечего повторять") },
+    [tr("Правка")]: {
+      save: { title: tr("Сохранить"), icon: "save", off: off("save", tr("Нет несохранённых изменений")) },
+      undoDraft: { title: tr("Отменить", {}, "undo"), icon: "undo-2", fixed: mac ? "⌘Z" : "Ctrl+Z", off: off("undoDraft", tr("Нечего отменять")) },
+      redoDraft: { title: tr("Повторить", {}, "redo"), icon: "redo-2", fixed: mac ? "⇧⌘Z" : "Ctrl+Y", off: off("redoDraft", tr("Нечего повторять")) },
     },
-    "База": {
-      update: { title: "Обновить базу", icon: "database-backup", color: "accent", off: off("wsUpdate", base) },
-      wsDebug: { title: "Запустить отладку", icon: "bug", color: "green", key: "debug", off: off("wsDebug", () => base(true)) },
-      launch: { title: "Запустить без отладки", icon: "play", color: "green", off: off("wsLaunch", base) },
+    [tr("База")]: {
+      update: { title: tr("Обновить базу"), icon: "database-backup", color: "accent", off: off("wsUpdate", base) },
+      wsDebug: { title: tr("Запустить отладку"), icon: "bug", color: "green", key: "debug", off: off("wsDebug", () => base(true)) },
+      launch: { title: tr("Запустить без отладки"), icon: "play", color: "green", off: off("wsLaunch", base) },
     },
-    "Отладка": {
-      dbgContinue: { title: "Продолжить", icon: "play", color: "green", key: "debug", off: stopped("dbgContinue") },
-      dbgStep: { title: "Шаг через", icon: "redo-dot", off: stopped("dbgStep") },
-      dbgIn: { title: "Шаг в", icon: "arrow-down-to-dot", off: stopped("dbgIn") },
-      dbgOut: { title: "Шаг из", icon: "arrow-up-from-dot", off: stopped("dbgOut") },
-      dbgCursor: { title: "Идти до курсора", icon: "mouse-pointer-2", off: () => stopped("dbgCursor")() || module() },
-      dbgTerminate: { title: "Завершить", icon: "square", color: "tree-rose", off: off("dbgTerminate",
-        () => debugTools.connected() ? "Клиент запущен не из IDE" : "Отладка не запущена") },
-      dbgDisconnect: { title: "Отключить отладчик", icon: "unplug", off: session("dbgDisconnect") },
-      point: { title: "Точка останова", icon: "circle-dot", color: "accent", off: module },
-      dbgShowErrors: { title: "Остановка по ошибке", icon: "octagon-alert", color: "tree-rose",
+    [tr("Отладка")]: {
+      dbgContinue: { title: tr("Продолжить"), icon: "play", color: "green", key: "debug", off: stopped("dbgContinue") },
+      dbgStep: { title: tr("Шаг через"), icon: "redo-dot", off: stopped("dbgStep") },
+      dbgIn: { title: tr("Шаг в"), icon: "arrow-down-to-dot", off: stopped("dbgIn") },
+      dbgOut: { title: tr("Шаг из"), icon: "arrow-up-from-dot", off: stopped("dbgOut") },
+      dbgCursor: { title: tr("Идти до курсора"), icon: "mouse-pointer-2", off: () => stopped("dbgCursor")() || module() },
+      dbgTerminate: { title: tr("Завершить"), icon: "square", color: "tree-rose", off: off("dbgTerminate",
+        () => debugTools.connected() ? tr("Клиент запущен не из IDE") : tr("Отладка не запущена")) },
+      dbgDisconnect: { title: tr("Отключить отладчик"), icon: "unplug", off: session("dbgDisconnect") },
+      point: { title: tr("Точка останова"), icon: "circle-dot", color: "accent", off: module },
+      dbgShowErrors: { title: tr("Остановка по ошибке"), icon: "octagon-alert", color: "tree-rose",
         on: () => $("dbgErrorRules").getAttribute("aria-pressed") === "true" },
-      watch: { title: "Добавить в табло", icon: "eye", off: module },
-      dbgMeasure: { title: "Замер", icon: "timer", off: session("dbgMeasure"),
+      watch: { title: tr("Добавить в табло"), icon: "eye", off: module },
+      dbgMeasure: { title: tr("Замер"), icon: "timer", off: session("dbgMeasure"),
         on: () => $("dbgMeasure").classList.contains("recording") },
     },
-    "Навигация": {
-      searchTree: { title: "Поиск по метаданным", icon: "search", off: off("filter", "Нет доступных проектов") },
-      locate: { title: "Показать в дереве", icon: "locate-fixed", off: opened },
-      toggleProblems: { title: "Проблемы", icon: "circle-alert", off: off("toggleProblems", "Нет доступных проектов"),
+    [tr("Навигация")]: {
+      searchTree: { title: tr("Поиск по метаданным"), icon: "search", off: off("filter", tr("Нет доступных проектов")) },
+      locate: { title: tr("Показать в дереве"), icon: "locate-fixed", off: opened },
+      toggleProblems: { title: tr("Проблемы"), icon: "circle-alert", off: off("toggleProblems", tr("Нет доступных проектов")),
         on: () => $("toggleProblems").getAttribute("aria-expanded") === "true" },
-      syntaxButton: { title: "Синтакс-помощник", icon: "book-open", fixed: mac ? "⌘F1" : "Ctrl+F1" },
-      panelToggle: { title: "Свойства или структура модуля", icon: "panel-right",
-        off: off("panelToggle", "Откройте модуль, форму или объект"), on: () => !$("inspector").hidden },
-      codeBack: { title: "Назад по коду", icon: "arrow-left" },
-      codeForward: { title: "Вперёд по коду", icon: "arrow-right" },
-      foldAll: { title: "Свернуть всё в модуле", icon: "fold-vertical", off: module },
-      unfoldAll: { title: "Развернуть всё в модуле", icon: "unfold-vertical", off: module },
+      syntaxButton: { title: tr("Синтакс-помощник"), icon: "book-open", fixed: mac ? "⌘F1" : "Ctrl+F1" },
+      panelToggle: { title: tr("Свойства или структура модуля"), icon: "panel-right",
+        off: off("panelToggle", tr("Откройте модуль, форму или объект")), on: () => !$("inspector").hidden },
+      codeBack: { title: tr("Назад по коду"), icon: "arrow-left" },
+      codeForward: { title: tr("Вперёд по коду"), icon: "arrow-right" },
+      foldAll: { title: tr("Свернуть всё в модуле"), icon: "fold-vertical", off: module },
+      unfoldAll: { title: tr("Развернуть всё в модуле"), icon: "unfold-vertical", off: module },
     },
     "Git": {
-      gitRefresh: { title: "Обновить состояние", icon: "refresh-cw", off: git("gitRefresh") },
-      gitFetch: { title: "Получить изменения", icon: "cloud-download", off: git("gitFetch") },
-      gitPull: { title: "Получить и обновить", icon: "arrow-down-to-line", off: git("gitPull") },
-      gitPush: { title: "Отправить", icon: "arrow-up-from-line", off: git("gitPush") },
-      gitCommit: { title: "Закоммитить", icon: "git-commit-horizontal", off: git("gitCommit") },
-      gitCreate: { title: "Новая ветка", icon: "git-branch", off: git("gitCreate") },
-      gitCompare: { title: "Сравнить", icon: "git-compare", off: git("gitCompare") },
-      gitStash: { title: "Спрятать изменения", icon: "archive", off: git("gitStash") },
+      gitRefresh: { title: tr("Обновить состояние"), icon: "refresh-cw", off: git("gitRefresh") },
+      gitFetch: { title: tr("Получить изменения"), icon: "cloud-download", off: git("gitFetch") },
+      gitPull: { title: tr("Получить и обновить"), icon: "arrow-down-to-line", off: git("gitPull") },
+      gitPush: { title: tr("Отправить"), icon: "arrow-up-from-line", off: git("gitPush") },
+      gitCommit: { title: tr("Закоммитить"), icon: "git-commit-horizontal", off: git("gitCommit") },
+      gitCreate: { title: tr("Новая ветка"), icon: "git-branch", off: git("gitCreate") },
+      gitCompare: { title: tr("Сравнить"), icon: "git-compare", off: git("gitCompare") },
+      gitStash: { title: tr("Спрятать изменения"), icon: "archive", off: git("gitStash") },
     },
   };
   const items = Object.assign({}, ...Object.values(groups));
@@ -100,7 +100,7 @@ window.buttonBar = (() => {
   const known = id => Object.hasOwn(items, id);
   const current = () => sets[perspective] || defaults[perspective];
   const hint = id => items[id].fixed || ideSettings.hint(items[id].key || id) || "";
-  const reason = id => ready ? items[id].off?.() || "" : "Рабочая область открывается";
+  const reason = id => ready ? items[id].off?.() || "" : tr("Рабочая область открывается");
   const visible = selector => [...bar.querySelectorAll(selector)].filter(node => !node.hidden);
 
   // The bar is painted after every change of a module, so equal values are not written again.
@@ -216,7 +216,7 @@ window.buttonBar = (() => {
       row.setAttribute("aria-checked", String(current().includes(row.dataset.tool)));
     // Only this perspective: another page may have changed the others.
     write({ toolbar: { [perspective]: list || null } })
-      .catch(error => status("Не удалось сохранить кнопки панели. " + error.message, true));
+      .catch(error => status(tr("Не удалось сохранить кнопки панели. {message}", { message: (error.message) + "" }), true));
   }
 
   function rowOf(id, role) {
@@ -252,7 +252,7 @@ window.buttonBar = (() => {
   function openList(left = bar.getBoundingClientRect().left) {
     const title = $("perspective").querySelector('[value="' + perspective + '"]').title;
     const note = document.createElement("p");
-    note.textContent = 'Перспектива "' + title + '". Отметьте кнопку или перетащите её на панель.';
+    note.textContent = tr("Перспектива \"{title}\". Отметьте кнопку или перетащите её на панель.", { title: (title) + "" });
     const scroll = document.createElement("div");
     scroll.className = "toolScroll";
     scroll.append(...Object.entries(groups).map(([group, list]) => {
@@ -269,7 +269,7 @@ window.buttonBar = (() => {
       }));
       return host;
     }));
-    menu.replaceChildren(note, scroll, action("Сбросить панель", () => commit()), action("Настройка…", () => {
+    menu.replaceChildren(note, scroll, action(tr("Сбросить панель"), () => commit()), action(tr("Настройка…"), () => {
       menu.hidePopover();
       ideSettings.open("keys");
     }));
@@ -292,7 +292,7 @@ window.buttonBar = (() => {
     });
     if (rows[0]?.tagName === "HR") rows.shift();
     const left = more.getBoundingClientRect().left;
-    overflow.replaceChildren(...rows, action("Кнопки панели…", () => {
+    overflow.replaceChildren(...rows, action(tr("Кнопки панели…"), () => {
       overflow.hidePopover();
       openList(left);
     }));
@@ -355,7 +355,7 @@ window.buttonBar = (() => {
         document.body.classList.add("movingTool");
       }
       drop = target(e.clientX, e.clientY);
-      ghost.lastChild.textContent = drop || host !== bar ? "" : "Убрать с панели";
+      ghost.lastChild.textContent = drop || host !== bar ? "" : tr("Убрать с панели");
       ghost.style.left = e.clientX + 10 + "px";
       ghost.style.top = e.clientY + 12 + "px";
       mark.hidden = !drop;

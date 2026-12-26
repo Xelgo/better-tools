@@ -13,7 +13,7 @@ window.formList = (() => {
   }
   function warning(t, name) {
     const info = t.doc.formPaths?.[name];
-    if (!info || info.unchecked) return { text: "Поля списка не удалось проверить. Проверьте запрос и пути к данным." };
+    if (!info || info.unchecked) return { text: tr("Поля списка не удалось проверить. Проверьте запрос и пути к данным.") };
     const prefix = name.toLowerCase() + ".";
     const known = new Set((info.implicitFields || []).map(f => prefix + f));
     for (const [path, f] of Object.entries(t.doc.formPaths || {}))
@@ -30,55 +30,55 @@ window.formList = (() => {
     }
     for (const n of t.doc.nodes) {
       if (t.removed.includes(n.id)) continue;
-      check(formProp(t, n, "DataPath"), "Путь к данным — ");
-      if (n.kind === "Table") check(formProp(t, n, "RowPictureDataPath"), "Данные картинки строки — ");
+      check(formProp(t, n, "DataPath"), tr("Путь к данным — "));
+      if (n.kind === "Table") check(formProp(t, n, "RowPictureDataPath"), tr("Данные картинки строки — "));
     }
-    for (const path of info.lostAlways || []) missing.add('"Использовать всегда" — ' + path);
+    for (const path of info.lostAlways || []) missing.add(tr("\"Использовать всегда\" — {path}", { path: (path) + "" }));
     if (!missing.size) return { text: "" };
-    return { error: true, text: "1С не загрузит форму, пока путь не исправлен. " + [...missing].join(". ") +
-      ". Проверьте отбор, порядок и условное оформление.", lostAlways: info.lostAlways };
+    return { error: true, text: tr("1С не загрузит форму, пока путь не исправлен. {value}. Проверьте отбор, порядок и условное оформление.",
+      { value: ([...missing].join(". ")) + "" }), lostAlways: info.lostAlways };
   }
   function properties(t, node) {
     const s = settings(t, node);
     if (!s) return [];
     const rows = [
-      ["Settings", "Настройки списка", "Открыть…"],
-      ["ManualQuery", "Произвольный запрос", s.manual ? "Да" : "Нет"],
-      ["MainTable", "Основная таблица", tableName(s.table) || "Не выбрана"],
-      ["DynamicDataRead", "Динамическое считывание данных", s.read ? "Да" : "Нет"],
+      ["Settings", tr("Настройки списка"), tr("Открыть…")],
+      ["ManualQuery", tr("Произвольный запрос"), s.manual ? tr("Да") : tr("Нет")],
+      ["MainTable", tr("Основная таблица"), tableName(s.table) || tr("Не выбрана")],
+      ["DynamicDataRead", tr("Динамическое считывание данных"), s.read ? tr("Да") : tr("Нет")],
     ];
     const lost = node.extensionOrigin !== "source" && warning(t, node.name);
-    if (lost?.text) rows.push([lost.error ? "MissingPaths" : "ListNotice", "Пути к данным", lost.text]);
+    if (lost?.text) rows.push([lost.error ? "MissingPaths" : "ListNotice", tr("Пути к данным"), lost.text]);
     if (lost?.lostAlways?.length && t.support && node.support)
-      rows.push(["RemoveAlways", "Использовать всегда", "Убрать из списка", lost.lostAlways]);
+      rows.push(["RemoveAlways", tr("Использовать всегда"), tr("Убрать из списка"), lost.lostAlways]);
     if (s.manual) {
-      rows.push(["QueryText", "Текст запроса", s.query.length > 80 ? s.query.slice(0, 80) + "…" : s.query || "Открыть…"]);
-      if (!s.table) rows.push(["KeyField", "Поля ключа", s.keys.join(", ") || "Не выбраны"]);
+      rows.push(["QueryText", tr("Текст запроса"), s.query.length > 80 ? s.query.slice(0, 80) + "…" : s.query || tr("Открыть…")]);
+      if (!s.table) rows.push(["KeyField", tr("Поля ключа"), s.keys.join(", ") || tr("Не выбраны")]);
     }
     return rows.map(([key, label, value, removeAlways]) =>
-      ({ key, label, value, removeAlways, group: "Динамический список", kind: "formDetail", list: true }));
+      ({ key, label, value, removeAlways, group: tr("Динамический список"), kind: "formDetail", list: true }));
   }
   function open(t, node, focus) {
     const doc = t.doc, s = settings(t, node);
     if (!s || t.saving || t.previewing || active !== t || $("wsDialog").open) return;
     const locked = !t.support || !node.support || node.extensionOrigin === "source";
-    projects.modal("Динамический список · " + node.name,
+    projects.modal(tr("Динамический список · {name}", { name: (node.name) + "" }),
       '<div id="listSettings">' +
-      '<label class="wsField">Основная таблица<select id="listTable"></select></label>' +
-      '<label class="wsCheck"><input type="checkbox" id="listRead">Динамическое считывание данных</label>' +
-      '<label class="wsCheck"><input type="checkbox" id="listManual">Произвольный запрос</label>' +
+      `<label class="wsField">${esc(tr("Основная таблица"))}<select id="listTable"></select></label>` +
+      `<label class="wsCheck"><input type="checkbox" id="listRead">${esc(tr("Динамическое считывание данных"))}</label>` +
+      `<label class="wsCheck"><input type="checkbox" id="listManual">${esc(tr("Произвольный запрос"))}</label>` +
       '<div id="listManualOptions"><div id="listKeyOptions">' +
-      '<label class="wsField">Тип ключа<select id="listKeyType"><option value="">По умолчанию</option>' +
-      '<option value="RowNumber">Номер строки</option><option value="FieldValue">Значение поля</option>' +
-      '<option value="RowKey">Ключ строки</option></select></label>' +
-      '<label class="wsField">Поля ключа<input id="listKeys" placeholder="Имена через запятую"></label></div>' +
-      '<div class="wsInput"><button type="button" id="listBuilder">Конструктор запроса…</button>' +
-      '<button type="button" id="listText">Текст запроса…</button></div>' +
-      '<textarea id="listQuery" spellcheck="false" aria-label="Запрос списка"></textarea></div>' +
-      '<p class="warning" id="listNotice" hidden>После применения список вернётся к основной таблице. Текст запроса будет удалён.</p></div>',
-      locked ? "" : "Применить", async () => {
+      `<label class="wsField">${esc(tr("Тип ключа"))}<select id="listKeyType"><option value="">${esc(tr("По умолчанию"))}</option>` +
+      `<option value="RowNumber">${esc(tr("Номер строки"))}</option><option value="FieldValue">${esc(tr("Значение поля"))}</option>` +
+      `<option value="RowKey">${esc(tr("Ключ строки"))}</option></select></label>` +
+      `<label class="wsField">${esc(tr("Поля ключа"))}<input id="listKeys" placeholder="${esc(tr("Имена через запятую"))}"></label></div>` +
+      `<div class="wsInput"><button type="button" id="listBuilder">${esc(tr("Конструктор запроса…"))}</button>` +
+      `<button type="button" id="listText">${esc(tr("Текст запроса…"))}</button></div>` +
+      `<textarea id="listQuery" spellcheck="false" aria-label="${esc(tr("Запрос списка"))}"></textarea></div>` +
+      `<p class="warning" id="listNotice" hidden>${esc(tr("После применения список вернётся к основной таблице. Текст запроса будет удалён."))}</p></div>`,
+      locked ? "" : tr("Применить"), async () => {
         if (locked) return;
-        if (t.doc !== doc) throw Error("Форма изменилась. Откройте настройки заново.");
+        if (t.doc !== doc) throw Error(tr("Форма изменилась. Откройте настройки заново."));
         const customKey = manual.checked && !table.value;
         const next = {
           manual: manual.checked, read: $("listRead").checked,
@@ -97,7 +97,7 @@ window.formList = (() => {
         for (const item of projects.group(kind, t.n)) choices.add(kind + "." + item.label);
     }
     if (s.table) choices.add(s.table);
-    table.add(new Option("Без основной таблицы", ""));
+    table.add(new Option(tr("Без основной таблицы"), ""));
     for (const value of choices) table.add(new Option(tableName(value), value));
     table.value = s.table;
     manual.checked = s.manual;
@@ -126,7 +126,7 @@ window.formList = (() => {
     if (locked) {
       for (const el of $("listSettings").querySelectorAll("select, input, button")) el.disabled = true;
       query.readOnly = true;
-      $("wsCancel").textContent = "Закрыть";
+      $("wsCancel").textContent = tr("Закрыть");
       return;
     }
     const edit = textOnly => queryEditor.openList(query.value, text => {
