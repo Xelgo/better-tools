@@ -4,10 +4,10 @@ import unittest
 
 from test_module_panel import Browser, COMMON, expect, open_module, wait_for_ide
 
-QUICK = ["Навигатор", "Свойства / Структура модуля", "Проблемы BSL", "Приложения", "Процессы", "Точки останова",
+QUICK = ["Навигатор", "Свойства / Структура модуля", "Проблемы", "Приложения", "Процессы", "Точки останова",
          "Изменения Git"]
 OTHERS = {
-    "Разработка": ["Информационные базы", "Журнал событий", "Поиск"],
+    "Разработка": ["Информационные базы", "Журнал событий", "Использования", "Поиск"],
     "Отладка": ["Предметы отладки", "Стек вызовов", "Локальные переменные", "Табло", "Просмотр коллекций", "Замеры"],
     "Гит": ["История Git", "Сравнение Git"],
 }
@@ -119,6 +119,17 @@ class ShowPanel(Browser):
                     self.choose(page, title)
                     git = page.locator("#perspective button[value=git]")
                     expect(git).to_have_attribute("aria-pressed", str(title.endswith(" Git")).lower())
+
+    def test_problems_button_follows_the_visible_tab(self):
+        with self.session() as page:
+            toggle = page.locator("#toggleProblems")
+            self.choose(page, "Проблемы")
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            self.choose(page, "Журнал событий")
+            expect(page.locator("#problems")).to_be_hidden()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            page.click('[data-panel="problems"]')
+            expect(toggle).to_have_attribute("aria-expanded", "true")
 
     def test_open_panel_is_activated_in_its_place(self):
         with self.session() as page:

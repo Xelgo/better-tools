@@ -19,6 +19,7 @@ window.createDebugPoints = ({ changed, save }) => {
   const live = (path) => points.filter((p) => p.path === path && !p.lost);
   const version = (m) => m.model.getAlternativeVersionId();
   const available = (p) => texts.has(p.path) && !(p.lost && missing.has(p.path));
+  const hasUnread = () => points.some((p) => !texts.has(p.path) && !missing.has(p.path));
   const idOf = (p) => (p.id ??= crypto.randomUUID());
   const differs = (a, b, name) => (a?.[name] ?? null) !== (b?.[name] ?? null);
   const free = (p, line) => !live(p.path).some((other) => other !== p && other.line === line);
@@ -193,6 +194,9 @@ window.createDebugPoints = ({ changed, save }) => {
     ...[...modules.values()].flatMap(stored),
   ];
 
+  // Include new points in drafts and saved points whose lines a draft has deleted.
+  const all = () => [...new Set([...points, ...storedAll().map(([p]) => p)])];
+
   function rows() {
     const saved = new Map([...modules.keys()].map((path) => [path, split(texts.get(path))]));
     return new Map(storedAll().map(([p, line]) => [idOf(p), { id: p.id, path: p.path, line: p.ahead?.line ?? line,
@@ -311,6 +315,17 @@ window.createDebugPoints = ({ changed, save }) => {
     p.lost = !line || !free(p, line);
     if (!p.lost) p.line = line;
     points.push(p);
+  }
+
+  // A replacement never inserts or removes lines. Keep points on the edited lines,
+  // even when none of the old code remains for the file watcher to recognise.
+  function replaced(path, text) {
+    if (modules.has(path) || !points.some(p => p.path === path)) return;
+    const lines = split(text);
+    for (const p of live(path)) p.code = lines[p.line - 1]?.trim() ?? p.code;
+    known(path, text);
+    changed();
+    persist();
   }
 
   /** Files changed outside the editor. Open modules are reloaded by their tabs. */
@@ -455,6 +470,6 @@ window.createDebugPoints = ({ changed, save }) => {
     return locate(split(text), model.getLinesContent(), line) || Math.min(line, model.getLineCount());
   }
 
-  return { points, available, missing: (p) => missing.has(p.path), method, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
-    shown, texts: () => new Map(texts) };
+  return { points, all, available, missing: (p) => missing.has(p.path), method, attach, saved, replaced, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
+    shown, hasUnread, texts: () => new Map(texts) };
 };

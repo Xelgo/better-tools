@@ -18,9 +18,16 @@ if (root && !root.startsWith("-")) {
 }
 
 function rebuildMenu() {
+  const name = app.name;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     // The first menu on macOS belongs to the application: without it "Файл" takes its place and Cmd+Q is lost.
-    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    ...(process.platform === "darwin" ? [{ label: name, submenu: [
+      { label: `О программе ${name}`, role: "about" },
+      { type: "separator" }, { label: "Службы", role: "services" },
+      { type: "separator" }, { label: `Скрыть ${name}`, role: "hide" },
+      { label: "Скрыть остальные", role: "hideOthers" }, { label: "Показать все", role: "unhide" },
+      { type: "separator" }, { label: `Завершить ${name}`, role: "quit" },
+    ] }] : []),
     { label: "Файл", submenu: [{ label: "Закрыть окно", role: "close" }] },
     { label: "Правка", submenu: [
       { label: "Отменить", role: "undo" }, { label: "Повторить", role: "redo" },
@@ -53,8 +60,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     rebuildMenu();
-    const python = findPython();
-    if (process.platform !== "win32") process.env.ONEC_PYTHON = python;
+    process.env.ONEC_PYTHON = findPython();
     await showOneCWindow(root, rebuildMenu);
     // The starter waits for this line, see STARTED in starter/native/src/app.rs.
     BrowserWindow.getAllWindows()[0]?.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));

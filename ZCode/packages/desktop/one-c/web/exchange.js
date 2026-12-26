@@ -245,7 +245,7 @@ window.exchangeEditor = (() => {
     host.innerHTML =
       '<div class="exTools"><label class="exSearch">' +
       icon("search") +
-      '<input id="exchangeSearch" type="search" placeholder="Найти объект" aria-label="Найти объект (Ctrl+F)"></label>' +
+      '<input id="exchangeSearch" type="search" placeholder="Найти объект" aria-label="Найти объект (' + ideSettings.commandKey("Ctrl+F") + ')"></label>' +
       '<label><input type="checkbox" id="exchangeFilter">Только выбранные</label><small id="exchangeFound"></small></div>' +
       header +
       '<div id="exchangeAvailable" class="exTree" aria-label="Доступные объекты"></div>' +

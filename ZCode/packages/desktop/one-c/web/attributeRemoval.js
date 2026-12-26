@@ -137,8 +137,6 @@ window.attributeRemoval = (() => {
   };
 
   async function visit(row) {
-    if (committing) return;
-    close();
     try {
       const bsl = row.path.toLowerCase().endsWith(".bsl");
       const mode = bsl ? "bsl" : "xml";
@@ -180,7 +178,11 @@ window.attributeRemoval = (() => {
       if (row.attribute) category.textContent += " · " + row.attribute;
       item.append(category, "   " + row.path + " · " + row.line + ":" + row.column, excerpt);
       item.title = "Перейти к месту использования";
-      item.onclick = () => visit(row);
+      item.onclick = () => {
+        if (committing) return;
+        close();
+        return visit(row);
+      };
       list.append(item);
     }
     $("attributeProgress").textContent =
@@ -320,7 +322,7 @@ window.attributeRemoval = (() => {
             status(
               (table ? "Табличная часть «" : "Реквизит «") +
                 node.name +
-                (table ? "» удалена" : "» удалён") + " из черновика · Ctrl+Z — отменить · " + ideSettings.saveHint() + " — сохранить",
+                (table ? "» удалена" : "» удалён") + " из черновика · " + ideSettings.commandKey("Ctrl+Z") + " — отменить · " + ideSettings.saveHint() + " — сохранить",
             );
           } catch (err) {
             fail(err);
@@ -380,5 +382,5 @@ window.attributeRemoval = (() => {
     menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + "px";
     menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + "px";
   });
-  return { toolbar, fromTree, available, object, formAction, references: n => fromTree(n, true) };
+  return { toolbar, fromTree, available, object, formAction, visit, references: n => fromTree(n, true) };
 })();

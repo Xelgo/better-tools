@@ -10,7 +10,6 @@ mod github;
 mod package;
 mod proxy;
 mod python;
-#[cfg(windows)]
 mod setup;
 mod theme;
 #[cfg(windows)]
@@ -251,11 +250,10 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),
         ["proxyTest"] => proxy::test(&home, &form, session),
-        ["python", folder] => Ok(python::status(Path::new(folder))),
-        #[cfg(windows)]
+        ["python", folder] => Ok(python::status(&home, Path::new(folder))),
         ["pythonInstall", folder] => {
             setup::run(&home, session, Path::new(folder), &report)?;
-            Ok(python::status(Path::new(folder)))
+            Ok(python::status(&home, Path::new(folder)))
         }
         ["launch", folder] => app::App::new(home)?.launch(Path::new(folder)),
         ["open", folder] => app::App::new(home)?.open(Path::new(folder)),
@@ -274,12 +272,12 @@ fn profile() -> Result<PathBuf> {
 }
 
 /// The answer can take many seconds, so neither the window nor the next command waits for it.
-fn show_python(folder: Result<PathBuf>, window: EventLoopProxy<Ui>) {
+fn show_python(home: PathBuf, folder: Result<PathBuf>, window: EventLoopProxy<Ui>) {
     static LAST: AtomicUsize = AtomicUsize::new(0);
     let number = LAST.fetch_add(1, SeqCst) + 1;
     thread::spawn(move || {
         let status = match folder {
-            Ok(folder) => python::status(&folder),
+            Ok(folder) => python::status(&home, &folder),
             Err(e) => json!({"state":"error","status":"Не удалось проверить","note":format!("{e:#}")}),
         };
         // A slow answer must not replace the one for a window opened later.
@@ -436,6 +434,7 @@ fn run() -> Result<()> {
     theme_controls(&web, choice);
     let proxy = events.create_proxy();
     let (send, recv) = mpsc::channel::<Value>();
+    let profile_home = home.clone();
     thread::spawn(move || {
         let _lock = lock;
         loop {
@@ -477,7 +476,7 @@ fn run() -> Result<()> {
                 break;
             }
             if manage {
-                show_python(app.python_folder(), proxy.clone());
+                show_python(profile_home.clone(), app.python_folder(), proxy.clone());
             }
         }
     });

@@ -123,6 +123,14 @@ class Archive(Folder):
                          dict(name="better-tools-starter", version="1.2.3", main="starter/main.cjs", type="module"))
         self.assertEqual((app / "starter/main.cjs").read_bytes(), (BASE / "starter/native/legacy.cjs").read_bytes())
 
+    def test_ide_accepts_profile_python(self):
+        app = self.root / "app"
+        reader = self.root / "reader"
+        (reader / "web").mkdir(parents=True)
+        with patch.object(build, "READER", reader), patch.object(build, "bundle"):
+            build.build_app(app, "ide", "1.2.3")
+        self.assertTrue(json.loads((app / "package.json").read_bytes())["profilePython"])
+
 
 class Runtime(Folder):
     def test_version_matches_the_desktop(self):
@@ -180,16 +188,25 @@ class Bundle(Folder):
         info = self.info(app)
         self.assertEqual(info, dict(
             CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name, CFBundleIconFile=macos.ICON,
+            CFBundleLocalizations=["ru"], CFBundleDevelopmentRegion="ru",
             CFBundleIdentifier="com.bettertools.ide", CFBundleVersion="1.2.3", CFBundleShortVersionString="1.2.3",
             LSMinimumSystemVersion="13.0"))
         self.assertTrue((app / "Contents/MacOS" / name).is_file())
         self.assertTrue((app / "Contents/Resources" / macos.ICON).is_file())
+        self.assertTrue((app / "Contents/Resources/ru.lproj/InfoPlist.strings").is_file())
         helpers = sorted((app / "Contents/Frameworks").iterdir())
         self.assertEqual([p.stem for p in helpers], [name + " Helper" + s for s in (" (GPU)", " (Plugin)", " (Renderer)", "")])
         for helper in helpers:
             self.assertEqual(self.info(helper)["CFBundleExecutable"], helper.stem)
             self.assertEqual(self.info(helper)["CFBundleIdentifier"], "com.bettertools.ide.helper")
             self.assertTrue((helper / "Contents/MacOS" / helper.stem).is_file())
+
+    def test_mac_application_menu(self):
+        menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: "Файл"')[0]
+        for role, label in (("about", "О программе"), ("hide", "Скрыть"), ("quit", "Завершить")):
+            self.assertIn(f'label: `{label} ${{name}}`, role: "{role}"', menu)
+        for role in ("services", "hideOthers", "unhide"):
+            self.assertRegex(menu, rf'label: "[А-Я][^}}]+role: "{role}"')
 
     def test_icon(self):
         data = macos.icns()
@@ -265,6 +282,17 @@ class Python(Folder):
         file.write_text(f"#!/bin/sh\nexit {code}\n")
         file.chmod(0o755)
         return str(file)
+
+    @POSIX
+    def test_mcp_default_profile(self):
+        name = "3.14.11-20261215-abc123"
+        folder = self.root / "BetterTools/one-c/tools/python" / f"linux-{packages.ARCH}"
+        (folder / name / "python/bin").mkdir(parents=True)
+        python = self.fake(folder / name / "python/bin", "python3", 0)
+        (folder / "current").write_text(name)
+        self.assertEqual(self.find("", XDG_CONFIG_HOME=str(self.root))[0], python)
+        self.assertIn("Python 3.11", self.find("", XDG_CONFIG_HOME=str(self.root),
+                                               ZCODE_DATA_BASE_DIR=str(self.root / "other"))[0])
 
     @POSIX
     def test_old_python_is_skipped(self):

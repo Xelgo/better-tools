@@ -205,7 +205,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   if (!doc.support) await api("save", path, { revision, changes: { schema: doc.schema } });
   forget();
   let schema = open(doc.schema);
-  const before = new Set(queriesOf(schema).map((q) => q.text)),
+  const before = new Map(queriesOf(schema).map((q) => [q.id, q.text])),
     ids = [],
     autofill = [],
     also = [];
@@ -222,7 +222,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   });
   const { source } = schema,
     queries = queriesOf(schema)
-      .filter((q) => !before.has(q.text))
+      .filter((q) => before.get(q.id) !== q.text)
       .map(checkQuery);
   const saved = source === doc.schema ? doc : await api("save", path, { revision, changes: { schema: source } });
   return {

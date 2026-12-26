@@ -55,6 +55,8 @@ type DebugMenuState = {
   paused: boolean;
   recording: boolean;
   canTerminate: boolean;
+  canDisable: boolean;
+  canEnable: boolean;
 };
 let debugMenuState: DebugMenuState | undefined;
 // Current key combinations and PNG data URLs by command, both owned by the page and not checked yet.
@@ -78,7 +80,7 @@ function menuIcon(data: unknown) {
 }
 
 export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
-  const { connected, paused, recording, canTerminate } = debugMenuState ?? {};
+  const { connected, paused, recording, canTerminate, canDisable, canEnable } = debugMenuState ?? {};
   const command = (id: string, label: string, enabled = true) => ({
     label,
     enabled: !!debugMenuState && enabled,
@@ -100,6 +102,7 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
       command("dbgStep", "Шаг через", !!paused),
       command("dbgIn", "Шаг в", !!paused),
       command("dbgOut", "Шаг из", !!paused),
+      command("dbgCursor", "Идти до курсора", !!paused),
       { type: "separator" },
       command("dbgMeasure", recording ? "Завершить замер" : "Начать замер", !!connected),
       command("dbgDisconnect", "Отключить", !!connected),
@@ -107,6 +110,9 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
       { type: "separator" },
       command("dbgShowTargets", "Предметы отладки"),
       command("dbgShowPoints", "Точки останова"),
+      command("dbgDisableAll", "Отключить все точки останова", !!canDisable),
+      command("dbgEnableAll", "Включить все точки останова", !!canEnable),
+      command("dbgRemoveAll", "Убрать все точки останова", !!canDisable || !!canEnable),
       command("dbgShowErrors", "Остановка по ошибке…"),
       command("dbgShowStack", "Стек вызовов"),
       command("dbgShowLocals", "Локальные переменные"),
@@ -197,12 +203,12 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     });
   });
   win.webContents.on("will-prevent-unload", (event) => {
+    const save = debugMenuText("keys", "save", 40) ?? (process.platform === "darwin" ? "⌘S" : "Ctrl+S");
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
       title: workspaceBrand.name,
       message: "Остались несохранённые изменения",
-      detail:
-        "Чтобы сохранить правки, вернитесь в редактор и нажмите Ctrl+S в изменённых вкладках.",
+      detail: `Вернитесь в редактор и нажмите ${save || '"Сохранить"'} на каждой изменённой вкладке.`,
       buttons: ["Вернуться в редактор", "Отбросить изменения"],
       defaultId: 0,
       cancelId: 0,
@@ -217,8 +223,9 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   });
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   const script = join(app.getAppPath(), "one-c", "app.py");
+  const python = process.env.ONEC_PYTHON || (process.platform === "win32" ? "py" : "python3");
   const reader = spawn(
-    process.platform === "win32" ? "py" : process.env.ONEC_PYTHON || "python3",
+    python,
     [
       "-I",
       "-X",
@@ -304,7 +311,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         win.setAlwaysOnTop(true, "floating");
         if (process.platform === "win32" && !win.isAlwaysOnTop()) {
           const handle = win.getNativeWindowHandle().readBigUInt64LE().toString();
-          const helper = spawn("py", ["-I", "-B", join(app.getAppPath(), "one-c", "window_order.py"), handle, String(process.pid)], {
+          const helper = spawn(python, ["-I", "-B", join(app.getAppPath(), "one-c", "window_order.py"), handle, String(process.pid)], {
             windowsHide: true,
             stdio: ["pipe", "pipe", "ignore"],
           });

@@ -96,7 +96,7 @@ VALUES = {
 
 
 class Server1C(BaseHTTPRequestHandler):
-    """The HTTP debug server of 1C with one target."""
+    """The HTTP debug server of 1C."""
 
     def log_message(self, *args):
         pass
@@ -123,14 +123,21 @@ class Server1C(BaseHTTPRequestHandler):
             except Empty:
                 pass
         elif command == "setBreakpoints":
+            fake.temporary = [int(n) for n, temp in zip(found("line"), found("temp")) if temp == "true"]
             fake.points.append(list(zip(map(int, found("line")), found("condition"))))
         elif command == "step":
             fake.steps += found("action")
             fake.halted.difference_update(found("id"))
+            fake.halted.difference_update(fake.resumed)
+            fake.resumed.clear()
             if fake.script:
                 fake.stop(*fake.script.pop(0))
         elif command == "getDbgAllTargetStates":
-            states = [("running", "Worked"), *((uid, "StopOnNextLine") for uid in fake.halted)]
+            states = [(uid, "StopOnNextLine") for uid in fake.halted]
+            for target in fake.targets:
+                uid = ElementTree.fromstring(f"<target>{target}</target>").findtext("id")
+                if uid not in fake.halted:
+                    states.append((uid, "Worked"))
             answer = "".join(f"<item><targetID><id>{uid}</id></targetID><state>{state}</state></item>" for uid, state in states)
             if fake.late:
                 fake.stop(7, target=fake.late.pop())
@@ -178,13 +185,19 @@ class Debugger(test_module_panel.Browser):
         fake = self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Server1C)
         fake.events, fake.steps, fake.points, fake.asked, fake.script = Queue(), [], [], [], []
         fake.targets, fake.log, fake.halted, fake.late, fake.mute = [TARGET], [], set(), [], None
+        fake.resumed = set()  # Other targets that 1C releases on the next step.
         module = module_id(self.root, COMMON)
         frame = ("<callStack>{module}<lineNo>{line}</lineNo><presentation>" + encoded("Проба") + "</presentation></callStack>")
 
-        def stop(*lines, target=TARGET):
+        def stop(*lines, target=TARGET, bp=True, suspended=False, error=""):
             fake.halted.add(ElementTree.fromstring(f"<target>{target}</target>").findtext("id"))
-            fake.events.put(f"<result><cmdID>callStackFormed</cmdID><targetID>{target}</targetID>"
-                            + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
+            event = (f"<result><cmdID>callStackFormed</cmdID><cmdIDNum>7</cmdIDNum><targetID>{target}</targetID>"
+                     f"<stopByBP>{str(bp).lower()}</stopByBP><suspendedByOther>{str(suspended).lower()}</suspendedByOther>"
+                     + "".join(frame.format(module=module, line=line) for line in reversed(lines)) + "</result>")
+            if error:
+                event += (f"<result><cmdID>rteProcessing</cmdID><targetID>{target}</targetID>"
+                          f"<errorInfo><descr>{error}</descr></errorInfo></result>")
+            fake.events.put(event)
 
         fake.stop = stop
         self.run_server(fake)
@@ -242,6 +255,105 @@ class Debugger(test_module_panel.Browser):
         while (value := read()) != expected and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(value, expected)
+
+
+class JointStops(Debugger):
+    def test_clients_on_the_same_line(self):
+        self.debug()
+        self.fake.targets = [
+            f"<id>{uid}</id><targetType>ManagedClient</targetType><userName/><seanceNo>{number}</seanceNo>"
+            for uid, number in (("t", 1), ("u", 3))
+        ]
+        self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                  settings=dict(types=["ManagedClient"], users=[], errors=False, filters=[]))
+        for target in reversed(self.fake.targets):
+            self.fake.stop(101, target=target)
+        self.wait(lambda: len(self.session1c.stops), 2)
+        stops = self.ask("read")["stops"]
+        self.assertEqual({s["stopId"]: s.get("number") for s in stops},
+                         {self.stop_of("t"): "1", self.stop_of("u"): "3"})
+
+    def pair(self, *, kind="ManagedClient", bp=False, suspended=True, error=""):
+        self.debug()
+        first = TARGET.replace("Server", kind)
+        self.other = OTHER.replace("Server", "ManagedClient").replace(">7<", ">8<")
+        self.fake.targets = [first, self.other]
+        result = self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                           settings=dict(types=["ManagedClient", "JobFileMode"], users=[], errors=False, filters=[]))
+        self.assertEqual(result["error"], "")
+        self.fake.stop(6 if kind == "JobFileMode" else 96, target=first)
+        self.fake.stop(96 if bp else 9, target=self.other, bp=bp, suspended=suspended, error=error)
+        self.wait(lambda: len(self.session1c.stops), 2)
+        self.command = dict(session=self.session1c.http.uid, target="t", stop=self.stop_of("t"))
+        self.previous = self.stop_of("u")
+
+    def test_other_client_runs_to_cursor(self):
+        self.pair()
+        self.fake.resumed.add("u")
+        result = self.post("/api/debug", op="RunToCursor", path=COMMON, line=7, **self.command)
+        self.assertEqual(result["stops"], {})
+        self.assertEqual(self.fake.temporary, [7])
+        self.assertEqual(self.ask("read", stopId=self.previous, frame=0)["error"], debug_agent.GONE)
+        self.assertEqual(self.fake.asked, [])
+        self.fake.stop(7, target=self.other)
+        stop = self.ask("read", waitSeconds=10)["stops"][0]
+        self.assertEqual(stop["line"], 7)
+        self.assertNotEqual(stop["stopId"], self.previous)
+        self.assertEqual(self.fake.temporary, [])
+
+    def test_continue_job_releases_client(self):
+        self.pair(kind="JobFileMode")
+        self.fake.resumed.add("u")
+        reply = self.ask("control", do="continue", stopId=self.command["stop"], waitSeconds=0)
+        self.assertEqual(reply["stops"], [])
+        self.assertEqual(self.post("/api/debug", op="state")["stops"], {})
+
+    def test_continue_without_suspended_flag(self):
+        self.pair(suspended=False)
+        self.fake.resumed.add("u")
+        self.assertEqual(self.post("/api/debug", op="Continue", **self.command)["stops"], {})
+
+    def test_step_with_suspended_client(self):
+        self.pair()
+        self.fake.resumed.add("u")
+        reply = self.ask("control", do="over", stopId=self.command["stop"], waitSeconds=0)
+        self.assertEqual(reply["stops"], [])
+        self.fake.stop(98, target=self.fake.targets[0], bp=False)
+        self.assertEqual([s["line"] for s in self.ask("read", waitSeconds=10)["stops"]], [98])
+
+    def test_both_breakpoints_resume(self):
+        self.pair(bp=True, suspended=False)
+        self.fake.resumed.add("u")
+        self.assertEqual(self.post("/api/debug", op="Continue", **self.command)["stops"], {})
+
+    def test_other_breakpoint_stays(self):
+        self.pair(bp=True, suspended=False)
+        result = self.post("/api/debug", op="Continue", **self.command)
+        self.assertEqual(result["stops"]["u"]["id"], self.previous)
+        self.assertIn("variables", self.ask("read", stopId=self.previous, frame=0))
+
+    def test_suspended_client_resumes_later(self):
+        self.pair()
+        result = self.post("/api/debug", op="StepOut", **self.command)
+        self.assertEqual(result["stops"]["u"]["id"], self.previous)
+        self.fake.halted.remove("u")
+        self.wait(lambda: self.ask("read")["stops"], [])
+
+    def test_error_stays_after_step(self):
+        self.pair(suspended=False, error="Ошибка 1С")
+        result = self.post("/api/debug", op="StepIn", **self.command)
+        self.assertEqual(result["stops"]["u"]["error"], "Ошибка 1С")
+        self.assertEqual(self.ask("read")["stops"][0]["stopId"], self.previous)
+
+    def test_retry_after_state_query_fails(self):
+        self.pair()
+        self.fake.resumed.add("u")
+        with patch.object(self.session1c.http, "halted", side_effect=ValueError("Нет ответа")):
+            result = self.post("/api/debug", op="Continue", **self.command)
+            self.assertEqual(result["error"], "Нет ответа")
+            self.assertEqual(list(result["stops"]), ["u"])
+        self.wait(lambda: self.ask("read")["stops"], [])
+        self.assertEqual(self.fake.steps, ["Continue"])
 
 
 class Release(Debugger):
@@ -380,6 +492,44 @@ class Agent(Debugger):
         self.points("remove", 3)
         self.assertEqual(self.lines(), [])
 
+    def test_enabling_a_call_needs_consent(self):
+        self.debug()
+        self.points("set", 3, condition="Удалить(Текст)", enabled=False, confirm=True)
+        error = self.points("set", 3, enabled=True)["error"]
+        self.assertIn(debug_agent.CONSENT, error)
+        self.assertIn("Удалить(Текст)", error)
+        self.assertEqual(self.lines(), [(3, "Удалить(Текст)", False)])
+        self.assertEqual(self.fake.points[-1], [])
+        self.points("set", 3, enabled=True, confirm=True)
+        self.assertEqual(self.fake.points[-1], [(3, "Удалить(Текст)")])
+
+    def test_control_character_in_condition(self):
+        point = dict(id="a", path=COMMON, line=3, condition="А\t=\r\n1", enabled=True, code="Сообщить(Текст);")
+        self.change(point)
+        for char in ("\x00", "\x01", "\x0b", "\x1f", "\x7f", "\uffff"):
+            with self.subTest(char=char):
+                reply = self.change(dict(id="a", condition=f"А{char}=1"))
+                self.assertIn("управляющий символ", reply.get("error", ""))
+                self.assertEqual(self.post_get(), [point])
+        # An earlier IDE could save an invalid point without an ID.
+        old = dict(path=COMMON, line=7, condition="А\x01=1", enabled=True, code="Возврат;")
+        self.ws.file.with_name("breakpoints.json").write_text(json.dumps([old, point]), encoding="utf-8")
+        self.ws.points = None
+        self.assertEqual(self.post_get(), [point])
+
+    def test_invalid_live_condition_does_not_block_steps(self):
+        self.debug()
+        uid = self.session1c.http.uid
+        point = dict(path=COMMON, line=3, condition="А\x0b=1", enabled=True)
+        with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("XML parsing error")) as send:
+            for op in ("Continue", "Step", "StepIn", "StepOut"):
+                stop = self.stop(3)
+                reply = self.post("/api/debug", op="points", session=uid, points=[point])
+                self.post("/api/debug", op=op, session=uid, target="t", stop=stop["stopId"])
+                self.assertIn(op, self.fake.steps)
+                self.assertIn("управляющий символ", reply["error"])
+            send.assert_not_called()
+
     def test_two_points_that_had_one_line(self):
         self.points("set", 3, condition="Текст = 1", enabled=False)
         self.shift()
@@ -481,13 +631,31 @@ class Agent(Debugger):
     def test_a_point_that_1c_has_not_received(self):
         self.debug()
         with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("Нет ответа")):
-            self.assertIn("Нет ответа", self.points("set", 3)["warning"])
+            warning = self.points("set", 3)["warning"]
+            self.assertIn("Нет ответа", warning)
+            self.assertIn("IDE повторит отправку", warning)
         self.assertEqual(self.lines(), [(3, "", True)])
+        self.wait(lambda: self.fake.points[-1], [(3, None)])
         self.points("set", 7)
+        self.assertEqual(self.fake.points[-1], [(3, None), (7, None)])
         # The old line of the point is taken in the base: 1C keeps the point of the user.
         self.shift(4)
-        self.assertIn("не отправлена", self.points("set", 7)["warning"])
-        self.assertEqual(self.fake.points[-1], [(7, None)])
+        self.assertIn("не отправлена", self.points("set", 3)["warning"])
+        self.assertEqual(self.fake.points[-1], [(3, None), (7, None)])
+
+    def test_retry_removal_before_continue(self):
+        self.debug()
+        self.points("set", 3)
+        stop = self.stop(3)
+        session = self.session1c
+        with session.lock:
+            with patch.object(session.http, "breakpoints", side_effect=ValueError("Нет ответа")):
+                with self.assertRaisesRegex(ValueError, "Нет ответа"):
+                    session.command(dict(op="points", session=session.http.uid, points=[]))
+            self.fake.log.clear()
+            session.command(dict(op="Continue", session=session.http.uid, target="t", stop=stop["stopId"]))
+        self.assertEqual(self.fake.points[-1], [])
+        self.assertLess(self.fake.log.index("setBreakpoints"), self.fake.log.index("step"))
 
     def test_points_reach_the_running_session(self):
         self.points("set", 3)
@@ -694,6 +862,157 @@ class Agent(Debugger):
         self.assertIn("другом проекте", self.ask("read", project=key)["error"])
 
 
+class RunToCursor(Debugger):
+    def setUp(self):
+        super().setUp()
+        self.debug()
+        self.stop(3)
+        self.request = dict(op="RunToCursor", session=self.session1c.http.uid, target="t",
+                            stop=self.stop_of("t"), path=COMMON, line=7)
+
+    def proceed(self):
+        result = self.post("/api/debug", **self.request)
+        self.assertEqual(result["stops"], {})
+        self.assertEqual(self.fake.temporary, [7])
+        self.assertEqual(self.fake.steps, ["Continue"])
+
+    def test_stop_elsewhere_restores_the_latest_condition(self):
+        self.points("set", 7, condition="А = 1")
+        self.proceed()
+        self.assertEqual(self.fake.points[-1], [(7, None)])
+        self.assertEqual(self.lines(), [(7, "А = 1", True)])
+        self.points("set", 7, condition="А = 2")
+        self.assertEqual(self.fake.points[-1], [(7, None)])
+        self.assertEqual(self.fake.temporary, [7])
+        self.fake.targets.append(OTHER)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: self.fake.points[-1], [(7, "А = 2")])
+        self.assertEqual(self.fake.temporary, [])
+        self.assertIn("неактуальна", self.post("/api/debug", **self.request)["error"])
+        self.assertEqual(self.fake.steps, ["Continue"])
+
+    def test_target_quits(self):
+        self.proceed()
+        self.fake.targets.clear()
+        self.fake.events.put(f"<result><cmdID>targetQuit</cmdID><targetID>{TARGET}</targetID></result>")
+        self.wait(lambda: self.fake.points[-1], [])
+
+    def test_server_returns_to_client(self):
+        client = OTHER.replace("Server", "ManagedClient")
+        self.fake.targets.append(client)
+        self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                  settings=dict(types=["Server", "ManagedClient"], users=[], errors=False, filters=[]))
+        self.proceed()
+        self.fake.targets.remove(TARGET)
+        self.fake.events.put(f"<result><cmdID>targetQuit</cmdID><targetID>{TARGET}</targetID></result>")
+        self.wait(lambda: self.session1c.connected, {"u"})
+        with self.session1c.lock:
+            self.session1c.discover()
+        self.assertEqual(self.fake.temporary, [7])
+        self.fake.stop(7, target=client)
+        self.wait(lambda: "u" in self.session1c.stops, True)
+        self.assertEqual(self.session1c.stops["u"]["frames"][0]["line"], 7)
+        self.assertEqual(self.fake.temporary, [])
+
+    def test_target_disappears(self):
+        self.proceed()
+        self.fake.targets[:] = [OTHER.replace(">7<", ">8<")]
+        self.wait(lambda: self.fake.points[-1], [])
+
+    def test_uncheck_target(self):
+        self.proceed()
+        self.post("/api/debug", op="target", session=self.session1c.http.uid, target="t", enabled=False)
+        self.assertEqual(self.fake.temporary, [])
+
+    def test_repeated_stack_and_second_run(self):
+        self.fake.targets.append(OTHER)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: "u" in self.session1c.stops, True)
+        first = self.stop_of("u")
+        self.post("/api/debug", **self.request)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: self.stop_of("u") != first, True)
+        self.assertEqual(self.fake.temporary, [7])
+        self.post("/api/debug", **dict(self.request, target="u", stop=self.stop_of("u"), line=2))
+        self.assertEqual(self.fake.temporary, [2])
+        self.assertEqual(self.fake.steps, ["Continue", "Continue"])
+
+    def test_another_stopped_target_reaches_the_cursor(self):
+        self.fake.targets.append(OTHER)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: "u" in self.session1c.stops, True)
+        self.post("/api/debug", **self.request)
+        self.assertEqual(self.fake.temporary, [7])
+        self.fake.stop(7, target=OTHER)
+        self.wait(lambda: self.session1c.stops["u"]["frames"][0]["line"], 7)
+        self.assertEqual(self.fake.temporary, [])
+
+    def test_lost_connection(self):
+        self.proceed()
+        self.fake.events.put("<broken")
+        self.wait(lambda: bool(self.session1c.listener_error), True)
+        with self.session1c.lock:
+            self.assertTrue(self.session1c.restore_pending)
+            self.assertEqual(self.fake.temporary, [7])
+        self.wait(lambda: self.fake.points[-1], [])
+        for _ in range(2):
+            self.assertEqual(self.post("/api/debug", op="state")["error"],
+                             "Связь прерывалась, переход до курсора отменён")
+        self.assertEqual(self.lines(), [])
+        self.stop(3)
+        self.assertEqual(self.post("/api/debug", op="state")["error"], "")
+
+    def test_discovery_failure_waits_for_ping(self):
+        self.proceed()
+        session = self.session1c
+        send = session.http.breakpoints
+        threads = []
+
+        def record(groups):
+            threads.append(threading.current_thread().name)
+            send(groups)
+
+        with patch.object(session.http, "breakpoints", record), patch.object(session, "discover", side_effect=ValueError()):
+            self.wait(lambda: self.fake.points[-1], [])
+        self.assertEqual(threads, ["1C debug events"])
+        self.assertIn("переход до курсора отменён", session.error)
+        self.post("/api/debug", op="target", session=session.http.uid, target="t", enabled=False)
+        self.assertEqual(session.error, "")
+
+    def test_restore_before_step(self):
+        self.points("set", 7, condition="А = 1")
+        self.proceed()
+        session = self.session1c
+        send = session.http.breakpoints
+        with patch.object(session.http, "breakpoints", side_effect=ValueError("Нет связи")) as restore:
+            self.stop(3)
+            self.assertTrue(restore.called)
+            with session.lock:
+                self.assertTrue(session.restore_pending)
+                restore.side_effect = send
+                self.fake.log.clear()
+                session.command(dict(self.request, op="Step", stop=self.stop_of("t")))
+            self.assertEqual(self.fake.points[-1], [(7, "А = 1")])
+            self.assertLess(self.fake.log.index("setBreakpoints"), self.fake.log.index("step"))
+
+    def test_client_closed(self):
+        self.proceed()
+        self.session1c.client = Mock()
+        self.session1c.client.poll.return_value = 0
+        self.assertEqual(self.post("/api/debug", op="state"), {})
+        self.assertEqual(self.fake.points[-1], [])
+        self.assertIn("detachDebugUI", self.fake.log)
+
+    def test_wrong_project_and_failed_step_leave_the_target_paused(self):
+        bad = dict(self.request, path="@other/" + COMMON)
+        self.assertIn("не входит в отлаживаемую конфигурацию", self.post("/api/debug", **bad)["error"])
+        with patch.object(self.session1c.http, "step", side_effect=ValueError("Ошибка шага")):
+            self.assertIn("Ошибка шага", self.post("/api/debug", **self.request)["error"])
+        self.assertEqual(self.fake.points[-2:], [[(7, None)], []])
+        self.assertEqual(self.fake.steps, [])
+        self.assertEqual(self.stop_of("t"), self.request["stop"])
+
+
 class Window(Debugger):
     def page(self):
         page = self.browser.new_page()
@@ -743,6 +1062,133 @@ class Window(Debugger):
         page.keyboard.press("ControlOrMeta+a")
         page.keyboard.insert_text(text)
 
+    def test_run_to_cursor(self):
+        self.debug()
+        page = self.page()
+        open_module(page, COMMON)
+        button = page.locator('#toolbar [data-tool="dbgCursor"]')
+        expect(button).to_be_disabled()
+        self.stop(3)
+        page.wait_for_function("editor.getPosition()?.lineNumber === 3")
+        page.evaluate("jumpLine(1)")
+        button.click()
+        expect(page.locator("#status")).to_contain_text("Выберите строку с кодом")
+        page.evaluate("jumpLine(1)")
+        page.keyboard.press("Enter")
+        page.keyboard.insert_text("А = 1;")
+        button.click()
+        expect(page.locator("#status")).to_contain_text("нет в базе")
+        self.assertEqual(self.fake.steps, [])
+        page.evaluate("jumpLine(8)")
+        page.keyboard.press("Shift+F10")
+        # Monaco ignores mouse clicks just after the menu opens. Choose with the keyboard too.
+        focused = page.locator(".monaco-menu .action-item.focused")
+        expect(page.locator(".monaco-menu")).to_be_visible()
+        for _ in range(page.locator(".monaco-menu .action-item").count()):
+            page.keyboard.press("ArrowDown")
+            if "Идти до курсора" in focused.text_content():
+                break
+        expect(focused).to_contain_text("Идти до курсора")
+        page.keyboard.press("Enter")
+        expect(button).to_be_disabled()
+        self.wait_1c(page, (7, None))
+        self.both(page)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(page.locator("#editor .dbgPlain").count(), 0)
+        self.stop(7)
+        expect(button).to_be_enabled()
+        expect(page.locator("#editor .dbgCurrent")).to_be_visible()
+        self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 8)
+        self.wait_1c(page)
+        page.evaluate("jumpLine(4)")
+        button.click()
+        self.wait_1c(page, (3, None))
+        self.stop(3)
+        self.wait_1c(page)
+        expect(button).to_be_enabled()
+        page.click("#ideSettings")
+        page.click('[data-binding="dbgCursor"]')
+        page.keyboard.press("F6")
+        page.click("#wsApply")
+        expect(page.locator("#dbgCursor kbd")).to_have_text("F6")
+        page.evaluate("jumpLine(8)")
+        page.keyboard.press("F6")
+        self.wait_1c(page, (7, None))
+        self.wait(lambda: self.fake.steps, ["Continue"] * 3)
+
+    def test_pending_run_in_panel(self):
+        self.debug()
+        page = self.page()
+        open_module(page, COMMON)
+        page.evaluate("panelDock.show('dbgPoints')")
+        button = page.locator('#toolbar [data-tool="dbgCursor"]')
+        info = page.locator("#dbgPoints .dbgInfo")
+        for action in ("Отменить", "Отключить все", "Убрать все точки останова", "Обновить базу"):
+            with self.subTest(action=action):
+                self.stop(3)
+                expect(button).to_be_enabled()
+                page.wait_for_function("editor.getPosition()?.lineNumber === 3")
+                page.evaluate("jumpLine(7)")
+                button.click()
+                expect(info).to_contain_text("Выполняется до курсора · ")
+                expect(info).to_contain_text("ОбщегоНазначения, строка 7")
+                self.assertEqual(self.fake.temporary, [7])
+                self.both(page)
+                if action == "Обновить базу":
+                    page.evaluate("""() => {
+                        const chain = {chainId: "test", base: "База", updated: ["main"]};
+                        debugTools.basesUpdated([{...chain, state: "running"}]);
+                        debugTools.basesUpdated([{...chain, state: "done"}]);
+                    }""")
+                else:
+                    page.locator("#dbgPoints").get_by_role("button", name=action, exact=True).click()
+                expect(info).to_have_count(0)
+                self.wait_1c(page)
+
+    def test_all_points(self):
+        extension = self.folder / "Дополнение"
+        write(extension, "Configuration.xml", descriptor("Configuration", "Дополнение"))
+        write(extension, "Ext/SessionModule.bsl", "А = 1;")
+        self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind="extension",
+                            path=str(extension), owner="main"))
+        key = self.ws.state["projects"][1]["id"]
+        self.debug()
+        self.points("set", 3, condition="А = 1")
+        self.points("set", 1, "Ext/SessionModule.bsl", project=key, enabled=False)
+        page = self.page()
+        open_module(page, COMMON)
+        page.evaluate("panelDock.show('dbgPoints')")
+        rule = page.locator('#dbgPoints [data-rule="all"] input')
+        rule.check()
+        expect(page.locator("#dbgErrorRules")).to_have_attribute("aria-pressed", "true")
+        self.both(page, (1, "", False), (3, "А = 1", True))
+        page.click('#dbgPoints [aria-label="Отключить все"]')
+        self.both(page, (1, "", False), (3, "А = 1", False))
+        self.wait_1c(page)
+        self.field(page, 3, "go").click(button="right")
+        page.get_by_role("menuitem", name="Включить все", exact=True).click()
+        self.both(page, (1, "", True), (3, "А = 1", True))
+        self.wait_1c(page, (1, None), (3, "А = 1"))
+        self.stop(3)
+        page.wait_for_function("editor.getPosition()?.lineNumber === 3")
+        page.evaluate("jumpLine(7)")
+        page.click('#toolbar [data-tool="dbgCursor"]')
+        expect(page.locator("#dbgPoints [data-cancel-cursor]")).to_be_visible()
+        page.click("#dbgMenuButton")
+        page.click("#dbgRemoveAll")
+        expect(page.locator("#questionText")).to_contain_text("2")
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog.question")).to_have_count(0)
+        self.both(page, (1, "", True), (3, "А = 1", True))
+        self.assertEqual(self.fake.temporary, [7])
+        page.click('#dbgPoints [aria-label="Убрать все точки останова"]')
+        page.click("dialog.question .yes")
+        self.both(page)
+        self.wait_1c(page)
+        expect(rule).to_be_checked()
+        self.assertTrue(self.session1c.settings["errors"])
+        self.assertEqual(self.lines(), [])
+
     def test_the_agent_edits_the_module_and_sets_a_point(self):
         self.ws.start_guard()
         page = self.page()
@@ -758,6 +1204,21 @@ class Window(Debugger):
                 self.hide(page, False)
                 self.both(page, *[(3 + i, f"А = {number - i}", True) for i in range(number + 1)],
                           (4 + number, "Текст = 1", False))
+
+    def test_remove_all_counts_points_outside_the_draft(self):
+        self.points("set", 3)
+        self.points("set", 7)
+        page = self.page()
+        open_module(page, COMMON)
+        self.both(page, (3, "", True), (7, "", True))
+        page.evaluate("jumpLine(3)")
+        page.keyboard.press("ControlOrMeta+Shift+k")
+        self.wait_rows(page, (6, "", True))
+        page.evaluate("panelDock.show('dbgPoints')")
+        page.click('#dbgPoints [aria-label="Убрать все точки останова"]')
+        expect(page.locator("#questionText")).to_contain_text("в списке 1, вне списка 1")
+        page.click("dialog.question .yes")
+        self.both(page)
 
     def test_a_point_whose_line_is_deleted_in_the_draft(self):
         self.ws.start_guard()

@@ -5,6 +5,7 @@ from collections import defaultdict
 import re
 import csv
 import hashlib
+import os
 import threading
 import base64
 import zipfile
@@ -347,6 +348,7 @@ class Dump:
         self.support_path=self.root/'Ext'/'ParentConfigurations.bin'
         self._support_lock=threading.Lock()
         self._stamp=None
+        self._preview_owners = None, None, ()
         self._preview_commands = {}
         self._preview_bases = {}
         self._preview_config = None, None
@@ -369,7 +371,7 @@ class Dump:
                 index=self.root/'ConfigDumpInfo.xml'
                 if stamp and index.is_file():
                     stat=index.stat()
-                    stamp+=stat.st_mtime_ns,stat.st_size
+                    stamp+=stat.st_mtime_ns,stat.st_size,stat.st_ino
                 if stamp==self._stamp:
                     return self._support
                 data=Support(file.read_bytes() if stamp else None)
@@ -926,15 +928,30 @@ class Dump:
                 continue
         return result
 
-    def important_commands(self):
+    def _command_owners(self):
+        def stamp(file):
+            try:
+                info = file.stat()
+                return info.st_mtime_ns, info.st_size, info.st_ino
+            except OSError:
+                return None
+
+        def folders():
+            return {kind for kind in LABELS if (self.root / plural(kind)).is_dir()}
+
         # 全局命令既有公共命令也有对象下的命令。索引只用于定位文件，实际属性取自当前配置。
-        names = self.support.names
         index = self.root / 'ConfigDumpInfo.xml'
+        current = stamp(index), stamp(self.root / 'Configuration.xml')
+        previous, present, files = self._preview_owners
+        if current == previous and (present is None or present == folders()):
+            return files
+        names = self.support.names
         if not names and index.is_file() and index.resolve() == index:
             info = Support()
             info.index(index)
             names = info.names
         if names:
+            present = None
             owners = dict.fromkeys(tuple(parts[:2]) for key in names
                                    if (parts := key.split('.')) and
                                    ((len(parts) == 2 and parts[0] == 'CommonCommand') or
@@ -942,24 +959,29 @@ class Dump:
         else:
             cfg = self.path('Configuration.xml')
             if not cfg.is_file():
-                return
+                return ()
             # 部分导出可能只包含极少对象。先按类型过滤缺失目录，避免每次刷新都解析所有文件路径。
-            present = {kind for kind in LABELS if (self.root / plural(kind)).is_dir()}
+            present = folders()
             owners = [(e.tag, e.text.strip()) for e in xml(cfg).findall('Configuration/ChildObjects/*')
                       if e.text and e.tag in present]
-        for kind, name in owners:
+        files = [(kind, name, object_path(kind, name)) for kind, name in owners
+                 if re.fullmatch(r'\w+', kind) and re.fullmatch(r'\w+', name)]
+        # 索引可能只是暂时被占用。此时用配置文件得到的列表不能缓存。
+        if names or current[0] is None:
+            self._preview_owners = current, present, files
+        return files
+
+    def important_commands(self):
+        for kind, name, rel in self._command_owners():
             try:
-                if not re.fullmatch(r'\w+', kind) or not re.fullmatch(r'\w+', name):
-                    continue
-                file = self.path(object_path(kind, name))
-                stat = file.stat()
+                stat = os.stat(os.path.join(self.root, rel))
                 stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-                cached = self._preview_commands.get(file)
+                cached = self._preview_commands.get(rel)
                 if cached and cached[0] == stamp:
                     yield from cached[1]
                     continue
                 commands = []
-                raw = file.read_bytes()
+                raw = self.path(rel).read_bytes()
                 if b'FormCommandBarImportant' in raw:
                     owner = xml(raw).find(kind)
                     if owner is None:
@@ -973,7 +995,7 @@ class Dump:
                         types = [e.text for e in props.findall('CommandParameterType/*') if e.text]
                         commands.append((key, types, localized(props, 'Synonym') or props.findtext('Name', ''),
                                          props.findtext('Picture/Ref'), props.findtext('Representation', 'Auto')))
-                self._preview_commands[file] = (stamp, commands)
+                self._preview_commands[rel] = (stamp, commands)
                 yield from commands
             except (OSError, ValueError, ET.ParseError, LookupError):
                 continue

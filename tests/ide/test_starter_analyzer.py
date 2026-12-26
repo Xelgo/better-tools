@@ -561,7 +561,7 @@ class Dialog(Window):
         expect(note).to_have_text("/usr/bin/python3")
 
     OFFER = dict(state="error", status="Не найден Python 3.11 или новее.", note="Установите Python",
-                 install=dict(version="3.14.11", size=33_396_784))
+                 install=dict(version="3.14.11", size=23_771_439))
 
     def screenshot(self, name):
         if folder := os.environ.get("STARTER_SCREENSHOTS"):
@@ -574,7 +574,9 @@ class Dialog(Window):
         self.reply(0, python=self.OFFER)
         page.locator("#python").get_by_role("button", name="Установить…").click()
         expect(dialog).to_contain_text("Установить Python 3.14.11?")
-        expect(dialog).to_contain_text("(32\xa0МБ)")
+        expect(dialog).to_contain_text("Astral с GitHub (23\xa0МБ)")
+        expect(dialog).to_contain_text("в профиль Better Tools")
+        expect(dialog).to_contain_text("Лицензия Python — PSF")
         expect(page.locator("#pythonNext")).to_be_hidden()
         self.screenshot("python-consent.png")
         page.click("#pythonCancel")
@@ -615,6 +617,19 @@ class Dialog(Window):
         expect(page.locator("#python button")).to_have_count(0)
         self.assertEqual(page.evaluate("sent"), [])
 
+    def test_python_update(self):
+        self.open([])
+        self.reply(self.request("analyzer"), analyzer=MISSING)
+        self.reply(0, python=dict(self.OFFER, state="installed", status="3.13.1", note="/profile/python"))
+        self.page.get_by_role("button", name="Обновить…").click()
+        expect(self.page.locator("#pythonTitle")).to_have_text("Обновить Python до 3.14.11?")
+        self.page.click("#pythonInstall")
+        self.reply(self.request("pythonInstall"), error="Архив Python не прошёл проверку SHA-256.")
+        expect(self.page.locator("#pythonSetup .error")).to_contain_text("SHA-256")
+        self.page.click("#pythonInstall")
+        self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="/new"))
+        expect(self.page.locator("#pythonNote")).to_have_text("/new")
+
     def test_python_setup_waits_for_another_command(self):
         self.open(AREAS)
         number = self.request("analyzer", "/areas/0")
@@ -630,13 +645,13 @@ class Dialog(Window):
         self.page.click("#launch")
         self.reply(self.request("launch", "/areas/0"), entries=AREAS, info=INFO, selected="/areas/0", offer=self.OFFER)
         dialog = self.page.locator("#pythonSetup")
-        expect(dialog).to_contain_text("После установки откроется IDE.")
+        expect(dialog).to_contain_text("После установки стартер попробует открыть IDE.")
         self.page.click("#pythonCancel")
         # The same offer when the starter is opened with a path.
         self.reply(0, entries=AREAS, info=INFO, selected="/areas/1", offer=self.OFFER)
         expect(dialog).to_be_visible()
         self.page.click("#pythonInstall")
-        self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note=""))
+        self.reply(self.request("pythonInstall", "/areas/1"), python=dict(state="installed", status="3.14.11", note=""))
         expect(dialog).to_be_hidden()
         self.request("launch", "/areas/1")
 

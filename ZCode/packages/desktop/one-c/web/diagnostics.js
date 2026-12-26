@@ -8,6 +8,14 @@ window.bslDiagnostics = (() => {
   const checked = new Map();
   const counts = [0, 0];
   const view = window.createProblemView(reports, navigate, refresh);
+  const metadataCounts = [0, 0];
+  window.objectCheck = createObjectCheck(showProblems, () => {
+    metadataCounts.fill(0);
+    for (const report of objectCheck.results.values())
+      for (const item of report.items) if (item.severity <= 2) metadataCounts[item.severity - 1]++;
+    updateCounts();
+    render();
+  });
   let scan, redraw, context, selection;
   let additions = [];
   const errors = {
@@ -75,13 +83,18 @@ window.bslDiagnostics = (() => {
     }
     if (model && !model.isDisposed())
       monaco.editor.setModelMarkers(model, "bsl-analyzer", markers);
-    $("problemErrors").textContent = counts[0];
-    $("problemWarnings").textContent = counts[1];
+    updateCounts();
     if (!panel.hidden && !redraw) redraw = requestAnimationFrame(() => render(additions));
+  }
+
+  function updateCounts() {
+    $("problemErrors").textContent = counts[0] + metadataCounts[0];
+    $("problemWarnings").textContent = counts[1] + metadataCounts[1];
   }
 
   async function navigate(path, row) {
     try {
+      if (row.metadata) return await objectCheck.navigate(row);
       const node = await resolveFileNode(path);
       const tab = await show(
         node || { kind: "bsl", label: path, path, workspaceId: projects.forPath(path).workspaceId },
@@ -168,7 +181,6 @@ window.bslDiagnostics = (() => {
   function showProblems(show) {
     panel.hidden = !show;
     panelDock.refresh?.(panel.id);
-    $("toggleProblems").setAttribute("aria-expanded", String(!panel.hidden));
     refresh();
   }
   $("closeProblems").onclick = () => showProblems(false);

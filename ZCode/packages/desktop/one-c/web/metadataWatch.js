@@ -47,6 +47,7 @@ window.reloadText = (t, text) => {
 };
 
 window.reloadModule = (t, doc) => {
+  usageSearch.changed(t.path);
   moduleSearch.changed(t.path);
   t.revision = doc.revision;
   t.support = doc.support;
@@ -281,6 +282,7 @@ window.watchMetadata = () => {
     if (!response.ok) throw Error(changes.error);
     void gitTree.refresh(changes, manual);
     gitBlame.sync(changes.git);
+    usageSearch.sync(changes);
     gitHistory.follow(changes.history);
     debugTools.syncPoints(changes.points);
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
@@ -288,7 +290,7 @@ window.watchMetadata = () => {
     const changed = new Set(changes.paths);
     moduleSearch.sync(changes);
     const reset = (project) => changes.reset || changes.roots.includes(project.workspaceId);
-    const retry = tabs.some(t => t.pendingMetadata && !editing(t));
+    const retry = tabs.some(t => t.ready && t.pendingMetadata && !editing(t));
     if (!manual && !changes.polling && !changes.reset && !changes.roots.length && !changed.size && !retry) {
       token = changes.token;
       revision = changes.revision;
@@ -297,7 +299,8 @@ window.watchMetadata = () => {
     await window.thumbnails.refresh(changes, manual);
     // The answer to a request in progress may be older than the change.
     for (const t of tabs)
-      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}))) t.pendingMetadata = true;
+      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}) ||
+          (t.mode === "form" && (changed.size || changes.roots.length)))) t.pendingMetadata = true;
     const loaded = targets();
     const contextChanges = new Set(changes.roots);
     const affected = new Set();
@@ -308,7 +311,8 @@ window.watchMetadata = () => {
       if (!project) continue;
       const rel = path.slice(project.project.prefix.length);
       if (/\.(bsl|xml)$/i.test(rel)) contextChanges.add(project.workspaceId);
-      if (rel.endsWith(".xml") || rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
+      if ((rel.endsWith(".xml") && !rel.endsWith("/Ext/Rights.xml") && !rel.endsWith("/Ext/Form.xml")) ||
+          rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
         forms.add(project);
       if (rel.startsWith("Ext/") && project.project.kind === "configuration") affected.add(project.cfg.path);
       if (rel.endsWith("/Ext/Form.xml") || rel.endsWith("/Ext/Form/Module.bsl")) continue;
@@ -348,7 +352,8 @@ window.watchMetadata = () => {
         const base = form && project.project.kind === "extension" &&
           projects.nodes.find(p => p.workspaceId === project.project.owner);
         const dependency = form && (forms.has(project) || changed.has(path.slice(0, -4) + "/Module.bsl") ||
-          (base && (reset(base) || forms.has(base))));
+          (base && (reset(base) || forms.has(base) ||
+            changed.has(base.project.prefix + path.slice(project.project.prefix.length)))));
         const stamp = form ? n.doc.stamp : n.stamp;
         const contextRoot = n === project.cfg && project.project.kind === "extension";
         const availabilityChanged = contextRoot && stamps && (stamps[path] === null) !== !!project.offline;
@@ -358,6 +363,8 @@ window.watchMetadata = () => {
           if (stamps && stamps[path] !== stamp) contextChanges.add(project.workspaceId);
           try {
             await update(n, manual);
+            // 轮询可能只更新了配置树的时间戳，通知里没有路径，仍需清理已删除对象的检查结果。
+            if (n === project.cfg && n.stamp !== stamp) changed.add(path);
             if (n === project.cfg && project.offline) {
               project.offline = false;
               contextChanges.add(project.workspaceId);
@@ -409,6 +416,7 @@ window.watchMetadata = () => {
       }
     }
     void window.bslDiagnostics?.filesChanged(changed);
+    window.objectCheck?.changed(changed, reset);
     void serverCalls.refresh(changes, changed, manual);
     // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.
     if ($("metadataDialog").open) return;

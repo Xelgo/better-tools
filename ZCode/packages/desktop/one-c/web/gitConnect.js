@@ -35,8 +35,9 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
     }
   }
   async function submit() {
-    if (busy() || tabs.some((t) => t.n.workspaceId === p.id && (t.dirty || t.saving)))
-      throw Error("Сохраните изменения проекта и дождитесь завершения операций 1С.");
+    const changed = tabs.find(t => t.n.workspaceId === p.id && (t.dirty || t.saving));
+    if (changed) throw Error('Сохраните изменения на вкладке "' + ownerTab(changed).title + '".');
+    if (busy()) throw Error("Дождитесь завершения операций 1С.");
     const root = val("GitRoot"), sub = val("GitFolder");
     if (!root || !sub) throw Error("Укажите корень репозитория и папку проекта.");
     if (!$("gitMoveConfirmed").checked) throw Error("Подтвердите перенос всей папки.");

@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { randomUUID } from "node:crypto";
-import { checkModule, checkObject } from "./mcpCheck.mjs";
+import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
 import { editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
@@ -225,6 +225,7 @@ async function change(
           throw Error(
             "Нет свойства " + field.name + (borrowed ? ". Объект заимствован, остальные его свойства заданы в основной конфигурации." : ""),
           );
+        if (p.language !== undefined) throw Error("У свойства " + field.name + " нет русского перевода.");
         body.changes[p.id] = value;
       }
     }
@@ -320,6 +321,14 @@ tool(
   },
   metadataProject,
 );
+function briefProperties(props) {
+  const values = Object.create(null);
+  // The reader puts the Russian translation first.
+  for (const p of props) {
+    if (!Object.hasOwn(values, p.key)) values[p.key] = p.items ? p.items.map((item) => item.name) : p.value;
+  }
+  return values;
+}
 tool(
   "get_metadata_details",
   "Свойства, состав и редакция каждого объекта.",
@@ -340,7 +349,7 @@ tool(
         fqn: address,
         revision,
         ...origin(project, node),
-        properties: full ? node.props : Object.fromEntries(node.props.map((p) => [p.key, p.value])),
+        properties: full ? node.props : briefProperties(node.props),
         children: children.map((n) => ({
           kind: n.kind,
           name: n.name || n.label,
@@ -569,7 +578,7 @@ tool(
 );
 tool(
   "read_module_source",
-  "Текст модуля и версия файла, строки с единицы.",
+  "Текст модуля и версия файла, строки с единицы. При readOnly=true правила поддержки запрещают запись.",
   {
     ...moduleAddress,
     startLine: z.int().positive().default(1),
@@ -682,7 +691,7 @@ tool(
 );
 tool(
   "search_in_code",
-  "Литеральный поиск в доступных модулях BSL одного проекта.",
+  "Ищет текст в сохранённых модулях BSL одного проекта. Передайте modulePath в read_module_source с тем же projectName. При readOnly=true правила поддержки запрещают запись. Непрочитанные файлы указаны в unread.",
   {
     projectName: z.string(),
     query: z.string().min(1),
@@ -694,7 +703,7 @@ tool(
 );
 tool(
   "find_usages",
-  "Где используется объект (fqn) или метод (modulePath, method) в конфигурации и её расширениях. Группа \"возможно\": тип значения неизвестен, имя стоит после точки или в строке (одна запись на файл, число в mentions). Не видит обычные формы (Form.bin), Выполнить, Вычислить и имена, собранные из частей: пустой ответ не доказывает, что код не нужен. kind — одна группа из kinds, страницы её сохраняют. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
+  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
   {
     fqn: fqn.optional(),
     modulePath: modulePath.optional(),
@@ -704,14 +713,27 @@ tool(
     ...page,
   },
   async ({ searchId = randomUUID(), ...args }, project, { mcpReq }) => {
+    const parts = args.fqn?.split(".");
+    if (parts?.length > 2) {
+      const scope = await metadataProject(api, args.projectName);
+      const { node, kind } = await resolve(await scope.api("metadata"), args.fqn, scope);
+      if (!["Attribute", "TabularSection", "Form"].includes(kind))
+        throw Error("Для этого элемента поиска нет.");
+      args.fqn = parts.slice(0, 2).join(".");
+      args.member = node.name;
+      if (kind !== "Form") args.ref = node.id;
+    }
     const stop = () => api("usages", undefined, { searchId, stop: true }).catch(() => {});
-    mcpReq.signal.addEventListener("abort", stop, { once: true });
+    mcpReq?.signal.addEventListener("abort", stop, { once: true });
     try {
-      return await api("usages", undefined, { searchId, ...args });
+      const report = await api("usages", undefined, { searchId, projectId: project.id, ...args });
+      for (const row of report.results ?? []) row.path = row.path.replace(/^@[a-f0-9]{32}\//, "");
+      return report;
     } finally {
-      mcpReq.signal.removeEventListener("abort", stop);
+      mcpReq?.signal.removeEventListener("abort", stop);
     }
   },
+  findProject,
 );
 tool(
   "get_syntax_help",

@@ -84,7 +84,9 @@
   gap: 4px;
   pointer-events: none;
 }
-.tabSigns:empty {
+/* A restored form has its icon before the branch supplies the support badge. */
+.tabSigns:empty,
+.tabSigns.pendingSupport {
   width: 36px;
 }
 .tabExtension {

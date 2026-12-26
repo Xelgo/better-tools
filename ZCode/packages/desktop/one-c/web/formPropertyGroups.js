@@ -80,11 +80,11 @@ window.formPropertyGroups = (() => {
         !(list.length && p.key === "Settings")));
     }
     if (root) {
-      const byKey = new Map(props.map((p) => [p.key, p]));
+      const byKey = Map.groupBy(props, (p) => p.key);
       const owner = info?.ownerKind || t.n.parent?.parent?.kind;
       for (const [group, keys] of sections)
         for (const key of keys.split(" ")) {
-          const prop = byKey.get(key);
+          const fields = byKey.get(key) || [];
           byKey.delete(key);
           if (["AutoTime", "UsePostingMode", "RepostOnWrite"].includes(key) && owner !== "Document")
             continue;
@@ -97,14 +97,16 @@ window.formPropertyGroups = (() => {
             result.push({
               key,
               group,
-              label: labels[key] || prop?.label || key,
+              label: labels[key] || fields[0]?.label || key,
               kind: "formDetail",
               value: "Открыть",
             });
-          } else if (prop) result.push({ ...prop, group, label: labels[key] || prop.label });
+          } else {
+            for (const prop of fields) result.push({ ...prop, group, label: labels[key] || prop.label });
+          }
         }
-      for (const p of byKey.values()) {
-        if (p.kind === "handler") continue;
+      for (const p of props) {
+        if (!byKey.has(p.key) || p.kind === "handler") continue;
         if (
           p.implicit &&
           /^(Report|DetailsData|VariantAppearance|AutoShowState|CustomSettingsFolder|ViewModeApplicationOnSetReportResult)/.test(

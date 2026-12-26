@@ -66,7 +66,7 @@ window.formRemoval = (() => {
     history(t, h, true);
     mark(t);
     paintDocument(t, true);
-    status("Удалено элементов с формы: " + (h.removed.length - h.previous.length) + ". Отменить — Ctrl+Z");
+    status("Удалено элементов с формы: " + (h.removed.length - h.previous.length) + ". Отменить — " + ideSettings.commandKey("Ctrl+Z"));
   }
   button.onclick = () => remove(active);
 

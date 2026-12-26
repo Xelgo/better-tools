@@ -258,7 +258,7 @@ class McpExtension(McpArea):
         state = self.ok("bind_form_event", formPath=form, revision=state["revision"], moduleRevision=state["moduleRevision"],
                         elementRef=state["children"][-1]["ref"], event="OnChange", createHandler=True)
         self.ok("bind_form_command", formPath=form, revision=state["revision"], moduleRevision=state["moduleRevision"],
-                command="Расш_Команда", handler="Расш_Команда", createHandler=True)
+                command="Расш_Команда", button="Расш_Кнопка", handler="Расш_Команда", createHandler=True)
         self.silent(form)
         path = "Catalogs/Товары/Forms/Карточка/Ext/Form.xml"
         write(self.extension, path, self.text(self.extension, path).replace("Объект.Артикул", "Объект.Утерян"))

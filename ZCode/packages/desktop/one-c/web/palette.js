@@ -270,10 +270,7 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   }
   if (t.mode === "object") {
     selected = walkTree(t.n.children || [], (n) => n.ref === ref) || t.n;
-    if (selected !== t.n)
-      pathOf(selected)
-        .slice(0, -1)
-        .forEach((p) => (p.open = true));
+    if (selected !== t.n) pathOf(selected).slice(0, -1).forEach((p) => (p.open = true));
     paint();
     reveal();
   }
@@ -285,6 +282,7 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   if (t.mode === "form") highlightControl(t, focus);
 }
 function paintDocument(t, focus = false) {
+  clearTimeout(t.previewTimer);
   if (!t.byId.has(t.ref)) t.ref = t.doc.nodes[0].id;
   if (t.mode === "object") window.renderObjectEditor(t);
   paintOutline(t, true);
@@ -527,7 +525,8 @@ function paintPalette(t) {
     subject.textContent = t.title;
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
-    help.textContent = "Ctrl+клик или F12 · Перейти к определению";
+    const click = ideSettings.commandKey("Ctrl+клик");
+    help.textContent = [click, ideSettings.hint("definition")].filter(Boolean).join(" или ") + " · Перейти к определению";
     return;
   }
   $("foldMethods").hidden = true;
@@ -765,13 +764,16 @@ function propertyRow(t, node, p, central) {
           other.classList.toggle("modified", p.id in t.changes);
         }
       }
-      if (t.frame) cancelAnimationFrame(t.frame);
-      t.frame = requestAnimationFrame(() => {
+      clearTimeout(t.previewTimer);
+      cancelAnimationFrame(t.frame);
+      const redraw = () => {
         if (active !== t) return;
         if (t.n.kind === "HTTPService" && t.mode === "object") updateHttpRoutes(t);
         paintOutline(t);
         if (t.mode === "form") paintForm(t);
-      });
+      };
+      if (t.mode === "form" && ["text", "multiline"].includes(p.kind)) t.previewTimer = setTimeout(redraw, 300);
+      else t.frame = requestAnimationFrame(redraw);
     };
     if (p.kind === "picture") {
       row.append(pictureEditor.reference(t, p, field));

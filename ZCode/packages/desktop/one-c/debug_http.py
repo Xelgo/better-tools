@@ -194,7 +194,7 @@ class DebugHTTP:
                     "breakOnHitCount": False,
                     "hitCountVariant": 0,
                     "hitCount": 1,
-                    "temp": False,
+                    "temp": condition is None,
                 }.items():
                     add(point, "bp:" + field, val)
         self.send("setBreakpoints", node)

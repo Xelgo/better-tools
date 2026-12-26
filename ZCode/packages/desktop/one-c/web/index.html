@@ -286,7 +286,9 @@
             <div id="sheet" hidden>
               <div class="sheetBar">
                 <select id="sheetArea" aria-label="Перейти к области"></select>
+                <button id="sheetAssign" title="Назначить имя…" aria-label="Назначить имя…" data-icon="plus"></button>
                 <button id="sheetRename" title="Переименовать область" data-icon="pencil"></button>
+                <button id="sheetRemove" title="Удалить имя области" data-icon="trash-2"></button>
                 <span class="sep"></span>
                 <input id="sheetSize" type="number" title="Размер шрифта" aria-label="Размер шрифта" min="1" max="200"/>
                 <button id="sheetBold" data-icon="bold" title="Полужирный"></button>
@@ -297,6 +299,7 @@
                 <button id="sheetCenter" data-icon="align-center" title="По центру"></button>
                 <button id="sheetRight" data-icon="align-right" title="Справа"></button>
                 <button id="sheetWrap" data-icon="wrap-text" title="Переносить текст"></button>
+                <button id="sheetBorders" aria-haspopup="dialog">Границы…</button>
                 <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
                 <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
                 <button id="sheetProps" data-icon="table-properties" title="Размеры и расшифровка"></button>
@@ -466,9 +469,9 @@
       <div data-dock-edge="bottom">
         <div id="wsResize" class="dockGrip"></div>
         <div class="dock">
-          <div id="problems" role="region" aria-label="Проблемы BSL" hidden>
+          <div id="problems" role="region" aria-label="Проблемы" hidden>
             <div class="problemTools">
-              <b>Проблемы BSL</b>
+              <b>Проблемы</b>
               <span id="problemTotal"></span>
               <button id="checkProject" disabled>Проверить проект</button>
               <button id="bslDetails" hidden></button>
@@ -485,15 +488,38 @@
               </button>
               <button id="closeProblems" title="Закрыть (Ctrl+Shift+M)" data-icon="x"></button>
             </div>
+            <div class="problemTools" hidden>
+              <span data-icon="list-checks"></span>
+              <span id="objectProgress" role="status"></span>
+              <button id="stopObjectCheck">Остановить</button>
+            </div>
             <div class="problemColumns"><span>Описание</span><span>Положение</span><span>Код проверки</span></div>
             <div id="problemList"></div>
+          </div>
+          <div id="usages" class="wsColumn" role="region" aria-label="Использования" hidden>
+            <div class="problemTools">
+              <strong>Использования</strong>
+              <span id="usageTarget" class="fill"></span>
+              <button id="usageStop" hidden>Остановить</button>
+              <button id="usageRepeat" disabled>Повторить</button>
+              <button id="usagePrevious" class="previousHit" data-icon="arrow-up" title="Предыдущее совпадение" disabled></button>
+              <button id="usageNext" class="nextHit" data-icon="arrow-down" title="Следующее совпадение" disabled></button>
+              <button id="usageClose" title="Закрыть" data-icon="x"></button>
+            </div>
+            <div id="usageStatus" role="status">
+              <span id="usageProgress">Выберите метод или объект и нажмите "Найти использования".</span>
+              <span id="usageDraft" hidden>Несохранённые правки не учтены</span>
+              <strong id="usageStale" hidden>Результаты устарели</strong>
+            </div>
+            <div id="usageList" class="searchResults"></div>
           </div>
           <div id="searchPanel" class="wsColumn" role="region" aria-label="Поиск" hidden>
             <div class="wsBar">
               <strong>Поиск</strong>
               <div class="fill"></div>
-              <button id="searchPrevious" data-icon="arrow-up" title="Предыдущее совпадение" disabled></button>
-              <button id="searchNext" data-icon="arrow-down" title="Следующее совпадение" disabled></button>
+              <button id="toggleReplace" aria-expanded="false" aria-controls="replaceControls">Замена</button>
+              <button id="searchPrevious" class="previousHit" data-icon="arrow-up" title="Предыдущее совпадение" disabled></button>
+              <button id="searchNext" class="nextHit" data-icon="arrow-down" title="Следующее совпадение" disabled></button>
               <button id="closeSearch" data-icon="x" title="Закрыть"></button>
             </div>
             <form id="moduleSearch">
@@ -509,6 +535,11 @@
               <label><input type="checkbox" id="searchWord" /> Слово целиком</label>
               <button id="searchStart" type="submit">Найти</button>
               <button id="searchStop" type="button" hidden>Остановить</button>
+              <div id="replaceControls" hidden>
+                <input id="replaceText" type="search" placeholder="Заменить на" aria-label="Заменить на" />
+                <button id="replaceApply" type="button" disabled>Заменить (0)</button>
+                <button id="replaceUndo" type="button" hidden>Отменить замену</button>
+              </div>
             </form>
             <div id="searchSummary" role="status">
               <span id="searchProgress">Поиск в сохранённых модулях BSL</span>
@@ -516,7 +547,8 @@
               <span id="searchError" hidden></span>
               <strong id="searchStale" hidden>Результаты устарели</strong>
             </div>
-            <div id="wsHits"></div>
+            <details id="replaceReport" hidden><summary></summary><div></div></details>
+            <div id="wsHits" class="searchResults"></div>
           </div>
           <div id="wsPanel" class="wsColumn" hidden>
             <div class="wsBar"><strong>Приложения</strong><span id="wsOwner"></span>
@@ -562,6 +594,9 @@
           </div>
           <div id="dbgPoints" class="wsColumn dbgPanel" role="region" aria-label="Точки останова" hidden>
             <div class="wsBar"><strong>Точки останова</strong><div class="fill"></div>
+              <button data-points-command="dbgDisableAll" data-icon="circle-off" title="Отключить все" aria-label="Отключить все" disabled></button>
+              <button data-points-command="dbgEnableAll" data-icon="circle-check" title="Включить все" aria-label="Включить все" disabled></button>
+              <button data-points-command="dbgRemoveAll" data-icon="trash-2" title="Убрать все точки останова" aria-label="Убрать все точки останова" disabled></button>
               <button id="dbgErrorRules" data-icon="octagon-alert" title="Остановка по ошибке…" aria-label="Остановка по ошибке…" aria-pressed="false"></button>
               <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
@@ -611,8 +646,10 @@
                 <input id="gitSearch" type="search" placeholder="Сообщение или хеш" aria-label="Сообщение или хеш">
                 <input id="gitAuthor" type="search" list="gitAuthors" placeholder="Автор" aria-label="Автор">
                 <datalist id="gitAuthors"></datalist>
-                <label>с <input id="gitSince" type="date" aria-label="С даты"></label>
-                <label>по <input id="gitUntil" type="date" aria-label="По дату"></label>
+                <label>с <input id="gitSinceText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="С даты"></label>
+                <input id="gitSince" type="date" aria-label="Выбрать начальную дату">
+                <label>по <input id="gitUntilText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="По дату"></label>
+                <input id="gitUntil" type="date" aria-label="Выбрать конечную дату">
                 <input id="gitHistoryPath" type="search" placeholder="Путь в репозитории" aria-label="Путь в репозитории">
                 <span id="gitChips"></span>
                 <button id="gitResetFilter" hidden>Сбросить отбор</button>
@@ -693,6 +730,7 @@
       <button id="dbgStep"><span data-icon="redo-dot"></span><span>Шаг через</span></button>
       <button id="dbgIn"><span data-icon="arrow-down-to-dot"></span><span>Шаг в</span></button>
       <button id="dbgOut"><span data-icon="arrow-up-from-dot"></span><span>Шаг из</span></button>
+      <button id="dbgCursor"><span data-icon="mouse-pointer-2"></span><span>Идти до курсора</span></button>
       <hr>
       <button id="dbgMeasure"><span data-icon="timer"></span><span>Начать замер</span></button>
       <button id="dbgDisconnect"><span data-icon="unplug"></span><span>Отключить</span></button>
@@ -700,6 +738,9 @@
       <hr>
       <button id="dbgShowTargets" aria-controls="dbgTargets"><span data-icon="monitor-dot"></span><span>Предметы отладки</span></button>
       <button id="dbgShowPoints" aria-controls="dbgPoints"><span data-icon="circle-dot"></span><span>Точки останова</span></button>
+      <button id="dbgDisableAll"><span data-icon="circle-off"></span><span>Отключить все точки останова</span></button>
+      <button id="dbgEnableAll"><span data-icon="circle-check"></span><span>Включить все точки останова</span></button>
+      <button id="dbgRemoveAll"><span data-icon="trash-2"></span><span>Убрать все точки останова</span></button>
       <button id="dbgShowErrors"><span data-icon="octagon-alert"></span><span>Остановка по ошибке…</span></button>
       <button id="dbgShowStack" aria-controls="dbgStack"><span data-icon="layers"></span><span>Стек вызовов</span></button>
       <button id="dbgShowLocals" aria-controls="dbgLocals"><span data-icon="variable"></span><span>Локальные переменные</span></button>
@@ -840,7 +881,7 @@
       <button id="toggleProcesses" aria-controls="processes" aria-expanded="false" title="Показать процессы">
         <i data-icon="list-checks"></i>Процессы<span id="wsProgress" hidden></span>
       </button>
-      <button id="toggleProblems" title="Проблемы BSL (Ctrl+Shift+M)" aria-controls="problems" aria-expanded="false">
+      <button id="toggleProblems" title="Проблемы (Ctrl+Shift+M)" aria-controls="problems" aria-expanded="false">
         Проблемы <i data-icon="circle-x" class="problem1"></i><b id="problemErrors">0</b>
         <i data-icon="triangle-alert" class="problem2"></i><b id="problemWarnings">0</b>
       </button>
@@ -984,9 +1025,27 @@
       <p id="preQuestion"></p>
       <div class="preButtons"><button id="preKeep" autofocus>Отмена</button><button id="preConfirm">Удалить</button></div>
     </dialog>
+    <dialog id="sheetBorderDialog" aria-labelledby="sheetBorderHeading">
+      <b id="sheetBorderHeading">Границы</b>
+      <label>Линия
+        <select id="sheetLine">
+          <option value="thin">Тонкая</option><option value="medium">Средняя</option>
+          <option value="thick">Толстая</option><option value="dotted">Точечная</option>
+          <option value="dashed">Штриховая</option><option value="double">Двойная</option>
+        </select>
+      </label>
+      <div>
+        <button data-border="all">Все границы</button><button data-border="outside">Внешние</button>
+        <button data-border="inside">Внутренние</button><button data-border="none">Без границ</button>
+        <button data-border="top">Сверху</button><button data-border="bottom">Снизу</button>
+        <button data-border="left">Слева</button><button data-border="right">Справа</button>
+      </div>
+      <form method="dialog"><button>Отмена</button></form>
+    </dialog>
     <dialog id="sheetDialog" aria-labelledby="sheetHeading">
       <form id="sheetProperties">
         <b id="sheetHeading"></b>
+        <span id="sheetWarning" hidden>Ссылки в модуле владельца останутся прежними. Проверьте их вручную.</span>
         <label>Имя области<input id="sheetName" required pattern="[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*"/></label>
         <label>Высота строки<input id="sheetHeight" type="number" min="1" max="6000" placeholder="Авто"/></label>
         <label>Ширина колонки<input id="sheetWidth" type="number" min="1" max="6000"/></label>
@@ -1145,7 +1204,7 @@
           <dl id="formatReference"></dl>
           <p>В полях ввода платформа игнорирует ЧН и ДП. Для ДЛФ подходят Д, В и ДВ. В ДФ используйте числовые месяцы и дни.</p>
           <p>Пример использует региональные данные браузера. Язык по умолчанию — русский. Настройки базы могут отличаться.</p>
-          <p>Ctrl+Enter применяет строку в черновике. Esc закрывает окно без изменений.</p>
+          <p><span id="formatApplyKey">Ctrl+Enter</span> применяет строку в черновике. Esc закрывает окно без изменений.</p>
         </div>
       </dialog>
     </dialog>
@@ -1334,7 +1393,10 @@
     <script src="serverCalls.js"></script>
     <script src="problemRules.js"></script>
     <script src="subsystemFilter.js"></script>
+    <script src="searchResults.js"></script>
+    <script src="usages.js"></script>
     <script src="problemView.js"></script>
+    <script src="objectCheck.js"></script>
     <script src="diagnostics.js"></script>
     <script src="oneCColors.js"></script>
     <script src="formSizing.js"></script>
@@ -1401,6 +1463,7 @@
     <script src="debugger.js"></script>
     <script src="processes.js"></script>
     <script src="merge.js"></script>
+    <script src="moduleReplace.js"></script>
     <script src="moduleSearch.js"></script>
     <script src="mainProjectActions.js"></script>
     <script src="workspaceActions.js"></script>

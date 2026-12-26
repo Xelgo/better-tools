@@ -197,7 +197,7 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
         process = self.language.process
         with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
-            self.refused(self.check(), "skipped")
+            self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
         self.ws.release_indexer(dump)
         self.assertTrue(process.stdin.closed and process.stdout.closed)
         self.turn("crash")

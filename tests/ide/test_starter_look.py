@@ -80,6 +80,13 @@ class Look(starter.Window):
         self.reply(self.request(action), info=info, refreshed=True)
         expect(self.page.locator("#updates")).to_be_visible()
 
+    def test_mac_labels(self):
+        self.page.add_init_script("Object.defineProperty(navigator, 'platform', {value:'MacIntel'})")
+        self.list(AREAS)
+        for button, title in (("folder", "Открыть папку в Finder"), ("create", "Создать рабочую область (⌘N)"),
+                              ("search", "Поиск по имени или пути (⌘F)")):
+            expect(self.page.locator("#" + button)).to_have_attribute("title", title)
+
     def check_list(self):
         self.list([])
         self.shot("empty")
@@ -165,7 +172,7 @@ class Look(starter.Window):
         self.page.click("#python .install")
         self.shot("python")
         self.page.click("#pythonInstall")
-        self.reply(0, progress=dict(step="Скачиваем Python…", done=9 << 20, total=33_396_784))
+        self.reply(0, progress=dict(step="Скачиваем Python…", done=9 << 20, total=starter.Dialog.OFFER["install"]["size"]))
         self.shot("python-load")
         self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="C:/Python"))
         self.page.click("#proxyOpen")

@@ -261,8 +261,10 @@ class ModuleSearch(Browser):
             expect(page.locator("#searchProgress")).to_contain_text("Не удалось прочитать — 1")
             hits.click()
             page.wait_for_function("p => active?.ready && active.path === p && active.support === 0", arg=MANAGER)
-            self.assertEqual(page.evaluate('projects.post({query: "ЭтоЦифра"}, "search")'),
-                             {"results": [], "truncated": False})
+            write(self.root, COMMON, "// Другой модуль")
+            found = page.evaluate('projects.post({query: "ЭтоЦифра"}, "search")')
+            self.assertFalse(found["truncated"])
+            self.assertEqual([(r["modulePath"], r["readOnly"]) for r in found["results"]], [(MANAGER, True)])
 
     def test_word_edges_keyboard_and_invalid_scope(self):
         write(self.root, COMMON, "Модуль.Метод(Отказ)\nИнойМетод(Тест)\nМодуль.Методика()\n")
@@ -399,6 +401,11 @@ class ModuleSearch(Browser):
             page.evaluate("releaseSearch()")
             expect(page.locator("#searchProgress")).to_contain_text("остановлен")
             expect(hits).to_have_count(1)
+            page.click("#toggleReplace")
+            page.click("#replaceApply")
+            expect(page.locator("#questionText")).to_contain_text("Проверены не все модули")
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog.question")).to_have_count(0)
             expect(self.search(page, "Мишень")).to_have_count(1000)
             expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000 совпадений")
 
