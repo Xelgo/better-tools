@@ -12,6 +12,7 @@ from test_tab_signs import connect
 from app import save, revision
 from bsl_service import search_code
 from metadata import Dump
+from storage import project_lock
 
 
 class ReplaceAll(Browser):
@@ -272,6 +273,10 @@ class ReplaceAll(Browser):
         supported(self.root)
         rules = self.root / "Ext/ParentConfigurations.bin"
         rules.write_bytes(rules.read_bytes().replace(b"{6,0,1,", b"{6,1,1,", 1))
+        dump = Dump(self.root.resolve())
+        for panel in (None, lambda *a, **kw: None):
+            hit, = search_code(dump, "ЭтоЦифра", False, 10, panel=panel)["results"]
+            self.assertEqual((hit["modulePath"], hit["readOnly"]), (MANAGER, True))
         with self.session() as page:
             self.search(page, "ЭтоЦифра", "Нет")
             expect(page.locator("#wsHits")).to_contain_text("правилами поддержки")
@@ -284,8 +289,41 @@ class ReplaceAll(Browser):
             page.keyboard.press("Shift+F6")
             page.click("#wsApply")
             expect(page.locator("#wsDialog")).to_be_hidden()
+            page.keyboard.press("ControlOrMeta+Shift+h")
+            expect(page.locator("#replaceText")).to_be_hidden()
             page.keyboard.press("Shift+F6")
             expect(page.locator("#replaceText")).to_be_focused()
+
+    def test_another_writer_during_replace_and_undo(self):
+        addon = self.folder / "addon"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<CommonModule>ОбщегоНазначения</CommonModule>",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(addon, "CommonModules/ОбщегоНазначения.xml", descriptor("CommonModule", "ОбщегоНазначения"))
+        write(addon, COMMON, "// Метка")
+        write(self.root, MANAGER, "// Метка")
+        with self.session() as page:
+            connect(page, addon, "extension", "Дополнение")
+            open_module(page, MANAGER)
+            self.search(page, "Метка", "Ответ")
+            report = page.locator("#replaceReport")
+            reason = " — Другая операция записывает файлы проекта. Повторите позже."
+            # The IDE server runs in another process. The open module only goes through preview.
+            with project_lock(self.root.resolve()):
+                self.apply(page, 1, 1)
+                expect(report).to_contain_text(MANAGER + reason)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// Метка")
+            self.assertEqual((addon / COMMON).read_text("utf-8-sig"), "// Ответ")
+            with project_lock(addon.resolve()):
+                page.click("#replaceUndo")
+                self.report(page, 0, 1, undo=True)
+                expect(report).to_contain_text("Дополнение / " + COMMON + reason)
+                self.assertEqual((addon / COMMON).read_text("utf-8-sig"), "// Ответ")
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            expect(page.locator("#replaceUndo")).to_be_hidden()
+            self.assertEqual((addon / COMMON).read_text("utf-8-sig"), "// Метка")
+            self.assertFalse((addon / ".metadata").exists())
 
     def test_projects_failure_in_the_middle_and_undo(self):
         addon, external = self.root / "addon", self.folder / "external"

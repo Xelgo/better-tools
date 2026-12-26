@@ -193,10 +193,14 @@ class UsagePanel(Browser):
             page.press("#wsQuery", "Enter")
             match = page.locator("#wsHits button")
             expect(match).to_have_count(1)
+            page.click("#toggleReplace")
+            choice = page.locator("#wsHits .replaceRow input")
+            choice.uncheck()
             page.keyboard.press("Shift+F8")
             expect(match).to_have_attribute("aria-current", "true")
             page.wait_for_function("editor.getModel()?.getValueInRange(editor.getSelection()) === 'ЭтоЦифра'")
             page.click('.dockTab[data-panel="usages"]')
+            expect(page.locator("#usageList input")).to_have_count(0)
             page.keyboard.press("F8")
             expect(hits.last).to_have_attribute("aria-current", "true")
             page.wait_for_function("editor.hasTextFocus() && editor.getSelection()?.startLineNumber === 14")
@@ -211,6 +215,7 @@ class UsagePanel(Browser):
             expect(page.locator("#usageStale")).to_be_visible()
             page.click('.dockTab[data-panel="searchPanel"]')
             expect(match).to_have_attribute("aria-current", "true")
+            expect(choice).not_to_be_checked()
             expect(page.locator("#searchStale")).to_be_visible()
 
     def test_tree_and_places(self):
