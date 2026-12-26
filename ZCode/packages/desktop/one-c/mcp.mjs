@@ -569,7 +569,7 @@ tool(
 );
 tool(
   "read_module_source",
-  "Текст модуля и версия файла, строки с единицы.",
+  "Текст модуля и версия файла, строки с единицы. При readOnly=true правила поддержки запрещают запись.",
   {
     ...moduleAddress,
     startLine: z.int().positive().default(1),
@@ -682,7 +682,7 @@ tool(
 );
 tool(
   "search_in_code",
-  "Ищет текст в сохранённых модулях BSL одного проекта. Если правила поддержки запрещают менять модуль, у совпадения есть поле readOnly со значением true.",
+  "Ищет текст в сохранённых модулях BSL одного проекта. Передайте modulePath в read_module_source с тем же projectName. При readOnly=true правила поддержки запрещают запись. Непрочитанные файлы указаны в unread.",
   {
     projectName: z.string(),
     query: z.string().min(1),
@@ -694,7 +694,7 @@ tool(
 );
 tool(
   "find_usages",
-  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
+  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
   {
     fqn: fqn.optional(),
     modulePath: modulePath.optional(),
@@ -717,7 +717,9 @@ tool(
     const stop = () => api("usages", undefined, { searchId, stop: true }).catch(() => {});
     mcpReq?.signal.addEventListener("abort", stop, { once: true });
     try {
-      return await api("usages", undefined, { searchId, projectId: project.id, ...args });
+      const report = await api("usages", undefined, { searchId, projectId: project.id, ...args });
+      for (const row of report.results ?? []) row.path = row.path.replace(/^@[a-f0-9]{32}\//, "");
+      return report;
     } finally {
       mcpReq?.signal.removeEventListener("abort", stop);
     }

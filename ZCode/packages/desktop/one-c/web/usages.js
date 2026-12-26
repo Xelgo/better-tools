@@ -23,7 +23,7 @@ window.usageSearch = (() => {
     for (const name of ["Код", "Запросы", "Формы", "Метаданные", "Права", "Возможно"]) {
       if (!report.groups[name] || groups.has(name)) continue;
       const group = document.createElement("details");
-      group.open = true;
+      group.open = name !== "Возможно";
       const title = document.createElement("summary");
       title.textContent = name + " · " + report.groups[name];
       group.append(title);
@@ -39,10 +39,7 @@ window.usageSearch = (() => {
     if (report.hasMore) {
       const more = document.createElement("button");
       more.textContent = "Показать ещё";
-      more.onclick = () => {
-        more.remove();
-        return search(last, searchId, report.nextOffset);
-      };
+      more.onclick = () => search(last, searchId, report.nextOffset, more);
       list.append(more);
     }
     const count = report.hasMore ? "Показаны первые " + (offset + report.results.length) + " из " + report.total :
@@ -61,16 +58,19 @@ window.usageSearch = (() => {
   }
   function cancel() {
     if (!pending) return;
-    const searchId = pending;
+    const {searchId, more} = pending;
     pending = null;
     stop.hidden = true;
     repeat.disabled = false;
     message.textContent = "Поиск остановлен";
-    stopSearch(searchId);
+    if (more) more.disabled = false;
+    else stopSearch(searchId);
   }
-  async function search(body, searchId = crypto.randomUUID(), offset = 0) {
+  async function search(body, searchId = crypto.randomUUID(), offset = 0, more) {
     cancel();
-    pending = searchId;
+    const run = {searchId, more};
+    pending = run;
+    if (more) more.disabled = true;
     last = body;
     if (!offset) {
       groups.clear();
@@ -86,23 +86,27 @@ window.usageSearch = (() => {
     panelDock.show("usages");
     try {
       let request = offset ? {searchId, offset} : {...body, searchId, wait:0};
-      while (pending === searchId) {
+      while (pending === run) {
         const report = await projects.post({...request, limit:1000}, "usages");
-        if (pending !== searchId) {
+        if (pending !== run) {
           // Stop may have reached the reader before the initial request was registered.
           if (request.wait === 0 && report.state === "running") stopSearch(searchId);
           return;
         }
-        if (report.state === "done") return render(report, searchId, offset);
+        if (report.state === "done") {
+          more?.remove();
+          return render(report, searchId, offset);
+        }
         message.textContent = report.files ? "Проверено файлов — " + report.scanned + " из " + report.files :
           "Составляем список файлов…";
         request = {searchId, wait:1};
       }
     } catch (err) {
-      if (pending === searchId) message.textContent = err.message;
+      if (pending === run) message.textContent = err.message;
     } finally {
-      if (pending === searchId) {
+      if (pending === run) {
         pending = null;
+        if (more) more.disabled = false;
         stop.hidden = true;
         repeat.disabled = false;
       }

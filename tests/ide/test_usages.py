@@ -96,8 +96,8 @@ MAIN = {
         (3);
     Модуль.Посчитать(1); [[common возможно]]
     Модуль.Скрытый();
-    Структура.Общий.Посчитать(1); [[common возможно]] [[module возможно]]
-    ПолучитьМодуль(1).Посчитать(1); [[common возможно]]
+    Структура.Общий.Посчитать(1); [[module возможно]]
+    ПолучитьМодуль(1).Посчитать(1);
     Известить("А"); [[global вызов]] [[everyone вызов]]
     ФоновыеЗадания.Выполнить("Общий.Посчитать", Параметры); [[common фоновое задание]] [[module имя в строке]]
     Длительные.Запустить(Ид, "Общий.Посчитать"); [[common возможно]] [[module имя в строке]]
@@ -116,14 +116,14 @@ MAIN = {
 КонецПроцедуры
 
 Процедура Скрывает(Знач Общий, Б) Экспорт
-    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+    Общий.Посчитать(1); [[module возможно]]
 КонецПроцедуры
 
 Процедура СвояПеременная()
     Если Общий = 1 Тогда Б = 1; КонецЕсли; [[module код]]
     Общий.Посчитать(1); [[common вызов]] [[module код]]
     Для Каждого Справочники Из Список Цикл
-        Справочники.Товары.Найти(1); [[manager возможно]] [[goods возможно]]
+        Справочники.Товары.Найти(1); [[goods возможно]]
     КонецЦикла;
 КонецПроцедуры
 
@@ -132,7 +132,7 @@ Function English(Value) Export
 
 Procedure Shadow()
     Общий = Неопределено;
-    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+    Общий.Посчитать(1); [[module возможно]]
 EndProcedure
 
 Процедура Ссылки()
@@ -240,6 +240,9 @@ EndProcedure
     Команда.Действие = "Посчитать"; [[common возможно]]
     Вызвать("Посчитать", "Скрытый");
     Сообщить("Известить"); Сообщить("Менеджер"); А = "Посчитать, Менеджеры";
+    А = "Другое
+        |Посчитать
+        |Ещё";
     Если РолиДоступны("Менеджер") Или РолиДоступны("Другая, Менеджер") Тогда КонецЕсли; [[role код]]
     Если РолиДоступны("Другая,
         |Менеджер") Тогда КонецЕсли; [[role код]]
@@ -260,7 +263,7 @@ EndProcedure
 Процедура Проверить()
     Общий.Посчитать(1); [[common возможно]] [[module возможно]]
     Общий.Рассчитать(); [[object возможно]] [[module возможно]]
-    Документы.Заказ.Рассчитать(); [[object возможно]]
+    Документы.Заказ.Рассчитать();
 КонецПроцедуры
 """,
     "Documents/Счет/Ext/ManagerModule.bsl": "Общий.Посчитать(1); [[common вызов]] [[module код]]",
@@ -453,11 +456,13 @@ class Usages(unittest.TestCase):
         self.assertEqual(places["Общий", "Доработка", 2], "Расш_Посчитать")
         self.assertEqual(places["Другой", "", 9], "Вызовы")
         self.assertEqual({v for k, v in places.items() if k[0] == "Другой"},
-                         {"Вызовы", "Скрывает", "СвояПеременная", "English", "Shadow", "<тело модуля>"})
+                         {"Вызовы", "СвояПеременная", "English", "<тело модуля>"})
+        self.assertEqual([r["mentions"] for r in rows if "/Другой/" in r["path"]
+                          and r.get("note") == "неизвестен тип значения" and "mentions" in r], [5])
         call = next(r for r in rows if r["line"] == 4 and "project" not in r)
         self.assertEqual(call["text"], "Возврат ПОСЧИТАТЬ(А - 1);")
         self.assertEqual([r["line"] for r in rows if "#Удаление" in r.get("note", "")], [11])
-        self.assertEqual([r["mentions"] for r in rows if "Строки" in r["path"]], [2])
+        self.assertEqual([r["mentions"] for r in rows if "Строки" in r["path"]], [4])
         rows = self.find(limit=1000, **TARGETS["goods"])["results"]
         self.assertEqual({r["element"] for r in rows if r["kind"] == "тип реквизита"}, {"Товар"})
         self.assertEqual([r["mentions"] for r in rows if r["kind"] == "права роли"], [2])
@@ -494,10 +499,12 @@ class Usages(unittest.TestCase):
         write(root, "Documents/Заказ/Forms/ФормаВыбора.xml", descriptor("Form", "ФормаВыбора"))
         write(root, "CommonModules/Другой/Ext/Module.bsl", '''Ф = Документы.Заказ.ПолучитьФорму("ФормаВыбора");
 М = Метаданные.Документы.Заказ.Формы.ФормаВыбора;
-ОткрытьФорму("Документ.Заказ.Форма.ФормаВыбора");''')
+ОткрытьФорму("Документ.Заказ.Форма.ФормаВыбора");
+ОткрытьФорму("Документ.Заказ.ФормаВыбора");
+ОткрытьФорму("Документ.Счет.ФормаВыбора");''')
         forms = self.find(fqn="Document.Заказ", member="ФормаВыбора")
         self.assertEqual([(r["line"], r.get("note")) for r in forms["results"]],
-                         [(3, None), (1, "короткое имя формы"), (2, "короткое имя формы")])
+                         [(3, None), (1, "короткое имя формы"), (2, "короткое имя формы"), (4, "короткое имя формы")])
         write(root, "Reports/Продажи/Templates/Схема/Ext/Template.xml", """<DataCompositionSchema>
 <dataSet><field><dataPath>ИтоговаяСумма</dataPath>
 <field>ИтоговаяСумма</field></field></dataSet>
@@ -508,9 +515,55 @@ class Usages(unittest.TestCase):
         nodes = inspect_xml((root / "Documents/Заказ.xml").read_bytes())["nodes"]
         ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
         fields = self.find(fqn="Document.Заказ", member="ИтоговаяСумма", ref=ref)
-        self.assertEqual(fields["groups"], {"Возможно": 4})
-        self.assertEqual([r["line"] for r in fields["results"]], [2, 2, 3, 4])
+        self.assertEqual(fields["groups"], {"Возможно": 2})
+        self.assertEqual([(r["line"], r.get("mentions", 1)) for r in fields["results"]], [(2, 1), (2, 3)])
         self.assertEqual({r["note"] for r in fields["results"]}, {"совпало имя поля"})
+
+    def test_attribute_owners_and_unknown_values(self):
+        root = self.base / "Основная"
+        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Комментарий", "xs:string")))
+        nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
+        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        write(root, "Catalogs/Товары/Ext/ObjectModule.bsl", "Комментарий = ЭтотОбъект.Комментарий;")
+        write(root, "Catalogs/Склады/Ext/ObjectModule.bsl", "ЭтотОбъект.Комментарий = 1;")
+        write(root, "CommonModules/Другой/Ext/Module.bsl", '''Комментарий = НСтр("ru = 'Введите комментарий'");
+Сообщить("Комментарий");
+Метаданные.Справочники.Склады.Реквизиты.Комментарий;
+Значение.Комментарий;
+Другое.Комментарий;
+А = "Комментарий";
+Б = "Код, Комментарий";
+З = "ВЫБРАТЬ С.Комментарий
+    |ИЗ Справочник.Склады КАК С";
+З = "SELECT P.Комментарий FROM Catalog.Товары AS P";
+З = "ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х";''')
+        write(root, "Reports/Продажи/Templates/Схема/Ext/Template.xml", """<DataCompositionSchema>
+<query>ВЫБРАТЬ Л.Комментарий ИЗ Справочник.Люди КАК Л</query>
+<query>ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х</query>
+<query>ВЫБРАТЬ Т.Комментарий ИЗ Справочник.Товары КАК Т</query></DataCompositionSchema>""")
+        result = self.find(fqn="Catalog.Товары", member="Комментарий", ref=ref)
+        self.assertEqual(result["groups"], {"Код": 1, "Запросы": 2, "Возможно": 4})
+        self.assertEqual([(r["line"], r["note"], r.get("mentions", 1)) for r in result["results"][3:]],
+                         [(4, "совпало имя поля", 2), (6, "имя в строке", 2),
+                          (11, "совпало имя поля в запросе", 1), (3, "совпало имя поля в запросе", 1)])
+
+    def test_external_descriptor_and_unreadable_link(self):
+        folder = self.base / "Обработки"
+        write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",
+              attribute("Товар", "cfg:CatalogRef.Товары")))
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                   owner="main", path=str(folder / "Обмен.xml")))
+        found = self.find(**TARGETS["goods"])
+        self.assertNotIn("unread", found)
+        self.assertTrue(any(r["path"] == "Обмен.xml" for r in found["results"]))
+        write(self.base, "Доработка/Configuration.xml", "<broken>")
+        found = self.find(**TARGETS["goods"])
+        self.assertEqual(found["unread"], ["Доработка"])
+        self.assertTrue(any(r["path"] == "Обмен.xml" for r in found["results"]))
+        write(folder, "Обмен", "Не каталог")
+        found = self.find(**TARGETS["goods"])
+        self.assertEqual(found["unread"], ["Доработка", "Обмен"])
+        self.assertTrue(found["total"])
 
     def test_external_form(self):
         folder = self.base / "Обработки"
