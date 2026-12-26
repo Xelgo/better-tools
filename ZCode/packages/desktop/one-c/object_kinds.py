@@ -2,6 +2,8 @@
 
 import re
 
+from xml_profiles import PROFILES, active
+
 _COMMON = {
     "Subsystem": "Подсистемы",
     "CommonModule": "Общие модули",
@@ -86,7 +88,6 @@ _NESTED = {
 }
 
 GENERAL = frozenset(_COMMON)
-CONFIGURATION_GROUPS = (*_COMMON, *_SECTIONS)
 LABELS = {**_COMMON, **_SECTIONS, **_NESTED}
 _TREE_ORDER = {kind: index for index, kind in enumerate(LABELS)}
 
@@ -151,6 +152,11 @@ DIRS = {
     "ChartOfCalculationTypes": "ChartsOfCalculationTypes",
     "Recalculation": "Recalculations",
 }
+
+
+def creatable_kinds(version):
+    excluded = {kind for profile in PROFILES[len(active(version)):] for kind in profile.kinds}
+    return {kind: label for kind, label in KINDS.items() if kind not in excluded}
 
 
 def tree_order(kind):

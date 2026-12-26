@@ -346,6 +346,36 @@ class Reader(unittest.TestCase):
             ["CommonModule", "FilterCriterion"],
         )
 
+    def test_empty_tree_categories_follow_xml_version(self):
+        def categories(nodes):
+            return {n["type"]: n for n in nodes if n["kind"] == "group"}
+
+        original = self.config.read_bytes()
+        for version, has_palette in ((b"2.20", False), (b"2.21", True)):
+            with self.subTest(version=version):
+                raw = original.replace(b'version="2.20"', b'version="' + version + b'"')
+                self.config.write_bytes(raw)
+                tree = self.api("tree")
+                top = categories(tree["children"])
+                common = categories(top.pop("General")["children"])
+                documents = categories(top["Document"]["children"])
+                self.assertEqual((top | common | documents).keys(), self.api("metadata")["kinds"].keys())
+                self.assertEqual("PaletteColor" in common, has_palette)
+                self.assertNotIn("Queue", common)
+                self.assertEqual(tree["count"], 0)
+                self.assertEqual(self.config.read_bytes(), raw)
+
+        entries = {kind: name() for kind in ("Queue", "PaletteColor", "FutureKind")}
+        children = "".join(f"<{kind}>{key}</{kind}>" for kind, key in entries.items())
+        self.config.write_bytes(original.replace(b"<ChildObjects/>", f"<ChildObjects>{children}</ChildObjects>".encode()))
+        tree = self.api("tree")
+        top = categories(tree["children"])
+        groups = top | categories(top["General"]["children"])
+        self.assertEqual(tree["count"], len(entries))
+        for kind, key in entries.items():
+            self.assertEqual([(n["kind"], n["path"]) for n in groups[kind]["children"]],
+                             [(kind, metadata.object_path(kind, key))])
+
     def test_fetch_leaves_writer_free_but_pull_needs_it(self):
         calls = []
 
