@@ -119,6 +119,27 @@ class ModuleEdits(Browser):
                 page.wait_for_function("!active.saving && !active.dirty")
                 self.assertEqual((self.root / path).read_text("utf-8-sig"), code)
 
+    def test_borrowed_command(self):
+        ext = self.folder / "extension"
+        write(ext, "Configuration.xml", descriptor(
+            "Configuration", "Дополнение", "<CommonCommand>Просмотр</CommonCommand><CommonCommand>Доп_Отчёт</CommonCommand>",
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(ext, "CommonCommands/Просмотр.xml", descriptor(
+            "CommonCommand", "Просмотр", properties="<ObjectBelonging>Adopted</ObjectBelonging>"))
+        write(ext, "CommonCommands/Доп_Отчёт.xml", descriptor("CommonCommand", "Доп_Отчёт"))
+        with self.session() as page:
+            prefix = page.evaluate("""async path => (await projects.post({
+                op:"project", kind:"extension", owner:"main", path
+            })).projects.at(-1).prefix""", str(ext))
+            page.reload()
+            action = page.locator("#commandHandler")
+            open_module(page, prefix + "CommonCommands/Доп_Отчёт/Ext/CommandModule.bsl")
+            expect(action).to_be_visible()
+            open_module(page, prefix + "CommonCommands/Просмотр/Ext/CommandModule.bsl")
+            self.assertEqual(page.evaluate("active.n.parent.extensionOrigin"), "borrowed")
+            self.assertEqual(page.evaluate("active.model.getValue()"), "")
+            expect(action).to_be_hidden()
+
     def test_same_insertion_in_editor_and_mcp(self):
         method = "Процедура Новая()\nКонецПроцедуры"
 

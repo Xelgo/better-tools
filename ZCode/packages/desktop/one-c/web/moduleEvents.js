@@ -268,6 +268,7 @@ window.moduleEvents = (() => {
     const readOnly = monaco.editor.EditorOption.readOnly;
     function showCommand() {
       command.hidden = active?.mode !== "bsl" || !active.path.endsWith("/Ext/CommandModule.bsl") ||
+        active.n.parent?.extensionOrigin === "borrowed" ||
         !active.model || instance.getModel() !== active.model || instance.getOption(readOnly) ||
         active.support === 0 || !!active.model.getValue().trim();
     }
