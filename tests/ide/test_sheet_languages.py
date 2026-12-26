@@ -1,5 +1,7 @@
 """The language selected in a spreadsheet also governs the text shown in Designer."""
 
+from itertools import permutations
+
 from test_mcp_modules import McpArea, PURPOSE
 from test_sheet_borders import SAMPLES, save
 from check_forms import descriptor, expect, write
@@ -100,6 +102,38 @@ class SheetLanguages(McpArea):
         native = spreadsheet.patch(SAMPLES["Сетки"], {"0:1": dict(value="B")})
         self.assertIsNone(xml(native).find("languageSettings"))
         self.assertEqual({el.text for el in xml(native).iter("lang")}, {"#"})
+
+    def test_cell_variants_after_save(self):
+        def items(codes):
+            return "".join(f"<v8:item><v8:lang>{code}</v8:lang><v8:content>{code}</v8:content></v8:item>"
+                           for code in codes)
+
+        settings = ("", "<languageSettings/>", "<languageSettings><currentLanguage/></languageSettings>",
+                    "<languageSettings><defaultLanguage>en</defaultLanguage></languageSettings>",
+                    *[f"<languageSettings><currentLanguage>{code}</currentLanguage>"
+                      "<defaultLanguage>de</defaultLanguage></languageSettings>" for code in ("ru", "en", "#")])
+        variants = [group for n in range(4) for group in permutations(("ru", "#", "en"), n)]
+        for block in settings:
+            for codes in variants:
+                for neighbor in ("ru", "#"):
+                    with self.subTest(block=block, codes=codes, neighbor=neighbor):
+                        cells = (f"<c><c><f>1</f><tl>{items(codes)}</tl></c></c>"
+                                 f"<c><c><tl>{items([neighbor])}</tl></c></c>")
+                        raw = SAMPLES["Новый"].replace(b"<columns>", (block + "<columns>").encode())
+                        raw = raw.replace(b"<empty>true</empty>", cells.encode()).replace(
+                            b"</document>", f"<format><format>{items(codes)}</format></format></document>".encode())
+                        for text in ("Цена", "Сумма"):
+                            raw = spreadsheet.patch(raw, {"0:0": dict(value=text, numberFormat=text)})
+                            sheet = spreadsheet.project(raw)
+                            cell = sheet["rows"][0]["cells"][0]
+                            self.assertEqual(cell["value"], text)
+                            self.assertEqual(sheet["formats"][cell["f"]]["format"], text)
+                            if block:
+                                self.assertIn(block.encode(), raw)
+                            fmt = xml(raw).findall("format")[cell["f"] - 1]
+                            code = sheet["language"]
+                            self.assertEqual([i.findtext("lang") for i in fmt.findall("format/item")
+                                              if i.findtext("content") == text], [code if code and code != "#" else "ru"])
 
     def test_external_wizard_and_save(self):
         for kind, name in (("ExternalReport", "Продажи"), ("ExternalDataProcessor", "Обмен")):

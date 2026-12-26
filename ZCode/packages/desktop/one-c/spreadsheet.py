@@ -64,6 +64,18 @@ def language_settings(dump, doc=None):
     return settings
 
 
+def variant_language(language, tag, languages):
+    # 1C ignores number formats for "#". Old IDE cells may use "ru" even on a neutral sheet.
+    if tag == 'format':
+        return language if language and language != '#' else 'ru'
+    return language or ('ru' if 'ru' in languages else '#')
+
+
+def sheet_text(parent, tag, language):
+    languages = (el.text for el in parent.iterfind(tag + '/item/lang'))
+    return localized(parent, tag, variant_language(language, tag, languages))
+
+
 def grid_cells(height, rows, widths):
     default = widths['']
     return ((height - len(rows)) * max(1, default)
@@ -83,7 +95,7 @@ def project(raw):
     for f in root.findall('format'):
         props = {e.tag:e.text for e in f if e.text}
         if f.find('format') is not None:
-            props['format'] = localized(f, 'format', language or 'ru')
+            props['format'] = sheet_text(f, 'format', language)
         formats.append(props)
     fonts = [f.attrib for f in root.findall('font')]
     lines = [dict(style=e.findtext('style','Solid'), width=e.get('width','1')) for e in root.findall('line')]
@@ -114,7 +126,7 @@ def project(raw):
             for idx in (default, grid['cols'].get(col,0),rf,f):
                 if 0 < idx < len(formats):
                     kind = formats[idx].get('fillType',kind)
-            value = cell.findtext('parameter','') if kind=='Parameter' else localized(cell,'tl',language or 'ru')
+            value = cell.findtext('parameter','') if kind=='Parameter' else sheet_text(cell, 'tl', language)
             special = cell.find('v') is not None or cell.find('pictureParameter') is not None
             if special and not value:
                 value = cell.findtext('v') or cell.findtext('pictureParameter','')
@@ -257,7 +269,7 @@ class SheetWriter:
         self.areas=children(self.root,'namedItem')
 
     def prepare_language(self, dump):
-        self.language = self.sheet['language'] or '#'
+        self.language = self.sheet['language']
         if first(self.root, 'languageSettings') is not None:
             return
         # A native sheet without languages uses "#". Older IDE sheets used "ru" even outside Russian projects.
@@ -393,8 +405,7 @@ class SheetWriter:
     def localized_text(self, parent, tag, text, before=()):
         field = ensure(parent, tag, before)
         locales = children(field, 'item')
-        # 1C does not apply a number format for the neutral language.
-        language = 'ru' if tag == 'format' and self.language == '#' else self.language
+        language = variant_language(self.language, tag, (value(el, 'lang') for el in locales))
         item = next((el for el in locales if value(el, 'lang') == language), None)
         if self.settings is not None and len(locales) == 1 and value(locales[0], 'lang') == 'ru':
             item = locales[0]
