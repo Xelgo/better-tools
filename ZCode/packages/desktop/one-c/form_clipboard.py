@@ -13,7 +13,7 @@ import form_controls
 import form_rename
 from data_types import ALL_GROUPS
 from extension_forms import _children, _clean, _section, _text
-from form_resources import picture_path, picture_sources, safe_file
+from form_resources import valid_part, picture_path, picture_sources, safe_file
 from metadata import xml
 from properties import _ITEM_REFERENCES
 
@@ -107,11 +107,25 @@ def copy_items(dump, rel, raw, names, renames, pictures):
 def _unpack(source, raw):
     target = _namespaces(minidom.parseString(raw).documentElement)
     items = []
+    if not source["items"] or len(source["items"]) > 10000:
+        raise ValueError(tr(clipboard_data.INVALID))
+    seen = set()
     for fragment, namespaces, _ in source["items"]:
+        if not all(re.fullmatch(r"xmlns:[\w.-]+", key) and isinstance(uri, str) for key, uri in namespaces.items()):
+            raise ValueError(tr(clipboard_data.INVALID))
         # Preserve QName values too, e.g. xsi:type="xs:string".
         attrs = "".join(f" {key}={quoteattr(uri)}" for key, uri in namespaces.items())
         wrapped = f"<ChildItems{attrs}>{fragment}</ChildItems>"
+        tree = clipboard_data.checked_xml(wrapped.encode())
+        if len(tree) != 1:
+            raise ValueError(tr(clipboard_data.INVALID))
         item = minidom.parseString(wrapped).documentElement.firstChild
+        for node in (item, *_items(item)):
+            name = _name(node)
+            if (not valid_part(name) or name.casefold() in seen or len(name) > 256
+                    or not re.fullmatch(r"-?\d{1,10}", node.getAttribute("id"))):
+                raise ValueError(tr(clipboard_data.INVALID))
+            seen.add(name.casefold())
         for key, uri in namespaces.items():
             if target.get(key) != uri:
                 item.setAttribute(key, uri)
@@ -401,7 +415,7 @@ def paste(dump, rel, raw, spec, available, pictures):
     for old, filename, encoded in source["pictures"]:
         name = names[old.casefold()]
         picture_path(rel, name, filename)
-        pictures[name, filename] = base64.b64decode(encoded)
+        pictures[name, filename] = base64.b64decode(encoded, validate=True)
     content = "".join(n.toxml() for n in items)
     content = re.sub(r">[^<]*<", lambda m: m[0].replace("&quot;", '"'), content)
     return root, parent, content, dict(names=[_name(n) for n in items], cleared=cleared)

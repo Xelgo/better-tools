@@ -395,9 +395,8 @@ window.bslContext = (() => {
     if (target === preview?.model && preview.node) {
       const node = preview.node;
       const owner = node.owner ? pathOf(node).find(n => n.path === node.owner) : node;
-      locate(node);
-      await show(owner, "object", false, node.ref);
-      reveal();
+      const tab = await show(owner, "object", false, node.ref);
+      if (tab?.ready && active === tab) await showInTree(node);
       return true;
     }
     if (target === preview?.model && preview.help) {

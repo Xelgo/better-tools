@@ -141,6 +141,7 @@
                 <div class="fill"></div>
                 <button id="createObject" title="Создать объект метаданных" aria-label="Создать объект метаданных" data-icon="plus"></button>
                 <button id="config" title="Свойства конфигурации" data-icon="settings-2"></button>
+                <button id="changedOnly" title="Только изменённые" aria-label="Только изменённые" aria-pressed="false" data-icon="git-branch" hidden></button>
                 <button id="subsystems" title="Отбор по подсистемам" data-icon="list-filter"></button>
                 <button id="collapse" title="Свернуть все" data-icon="fold-vertical"></button>
                 <button id="reload" title="Перечитать выгрузку" data-icon="refresh-cw"></button>
@@ -165,6 +166,7 @@
               <button id="clearSub" hidden></button>
               <div id="projectAssistant" hidden></div>
               <div id="tree" role="tree" aria-label="Метаданные" tabindex="0"></div>
+              <div class="foot" id="branchLoading" role="status" hidden>Загружаем изменения…</div>
               <div class="foot" id="total"></div>
             </aside>
           </div>
@@ -1443,6 +1445,7 @@
     <script src="palette.js"></script>
     <script src="treeSearch.js"></script>
     <script src="treeProperties.js"></script>
+    <script src="objectClipboard.js"></script>
     <script src="memberClipboard.js"></script>
     <script src="treeOperations.js"></script>
     <script src="treeActions.js"></script>

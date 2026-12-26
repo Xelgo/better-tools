@@ -1,11 +1,12 @@
-"""Snapshots of Designer members for a single running editor."""
+"""Snapshots of Designer members between editor windows."""
 from language import tr
 from xml.sax.saxutils import escape
 from uuid import uuid5
 
 import clipboard_data
+from designer_xml import namespaces
 from data_types import GROUPS, adopted_types, description, read_types
-from metadata import indexed, object_path, type_summary, validate_name, xml
+from metadata import existing_name, indexed, object_path, type_summary, xml
 from properties import _LABELS, _STANDARD_NAMES, _spans
 from standard_attributes import DEFAULTS
 from xml_schema import REGISTERS, SECTIONS, initial_xml
@@ -16,7 +17,7 @@ _FIELDS = {"Attribute", "Dimension", "Resource"}
 
 def check_owner(dump, rel, owner):
     if (dump.external or owner.tag not in _OWNERS
-            or rel != object_path(owner.tag, validate_name(owner.findtext("Properties/Name")))):
+            or rel != object_path(owner.tag, existing_name(owner.findtext("Properties/Name")))):
         raise ValueError(tr("Выберите объект конфигурации или расширения"))
 
 
@@ -43,7 +44,7 @@ def copy_members(dump, rel, raw, refs):
         if kind not in (_FIELDS | {"TabularSection", "EnumValue"}) or column and kind != "Attribute":
             raise ValueError(tr("Этот элемент нельзя скопировать"))
         props = el.find("Properties")
-        name = validate_name(props.findtext("Name"))
+        name = existing_name(props.findtext("Name"))
         record = dict(kind=kind, name=name, values={
             field.tag: raw[slice(*spans[key])].decode() for field, key in indexed(el, ref, "Properties")
             if field.tag not in ("Name", "ObjectBelonging", "ExtendedConfigurationObject", "Type")
@@ -71,17 +72,43 @@ def copy_members(dump, rel, raw, refs):
         record = capture(members[ref], ref)
         record["owner"] = owner.tag + "." + owner.findtext("Properties/Name")
         record["table"] = tables.get(ref)
-        # Bind the complete snapshot to this server, including non-editable property XML.
         items.append(dict(kind=record["kind"], paste=clipboard_data.pack("member", record)))
     if errors:
         raise ValueError(tr("Не удалось прочитать типы полей. Снимите с них выделение: {join}", {'join': (", ".join(errors))}))
     return dict(items=items, text="\n".join(lines))
 
 
+def _validate(record, column=False):
+    kind = record["kind"]
+    if kind not in (_FIELDS | {"TabularSection", "EnumValue"}) or column and kind != "Attribute":
+        raise ValueError(tr(clipboard_data.INVALID))
+    existing_name(record["name"])
+    if not column:
+        group, _, name = record["owner"].partition(".")
+        if group not in _OWNERS:
+            raise ValueError(tr(clipboard_data.INVALID))
+        existing_name(name)
+        if record["table"] is not None:
+            existing_name(record["table"])
+    if kind == "TabularSection":
+        for child in record["columns"]:
+            _validate(child, True)
+    elif kind in _FIELDS:
+        for entry in record["types"]:
+            if "reference" in entry:
+                existing_name(entry["reference"])
+    attrs = namespaces("app cfg v8 v8ui xr xs xsi style sys web win pal", "2.21")
+    for key, fragment in record["values"].items():
+        item = clipboard_data.checked_xml(f"<Properties{attrs}>{fragment}</Properties>".encode())
+        if len(item) != 1 or item[0].tag != key or key in ("Name", "ObjectBelonging", "ExtendedConfigurationObject", "Type"):
+            raise ValueError(tr(clipboard_data.INVALID))
+
+
 def unpack(spec, owner):
     if set(spec) != {"paste", "kind", "parent", "token"} or not spec["token"]:
         raise ValueError(tr("Данные буфера изменились. Скопируйте элементы заново."))
     source = clipboard_data.unpack("member", spec["paste"])
+    _validate(source)
     if source["kind"] != spec["kind"] and not (
             source["kind"] == "Attribute" and owner.tag in REGISTERS and spec["kind"] in ("Dimension", "Resource")):
         raise ValueError(tr("В эту группу нельзя вставить выбранный элемент"))
@@ -120,7 +147,7 @@ def standard_names(kind):
 
 def free_name(name, children, reserved):
     used = reserved | {e.findtext("Properties/Name", "").casefold() for e in children}
-    result, number = validate_name(name), 0
+    result, number = existing_name(name), 0
     while result.casefold() in used:
         number += 1
         result = name[:80 - len(str(number))] + str(number)

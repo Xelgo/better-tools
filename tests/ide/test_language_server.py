@@ -273,6 +273,58 @@ class ReaderWindows(browser.Browser):
     window = ui.Workspace.window
     ready = ui.Workspace.ready
 
+    def test_changed_only(self):
+        from test_git_tree import start
+
+        start(self.root)
+        with self.window() as page:
+            ui.expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            page.get_by_role("button", name="Changed only", exact=True).click()
+            ui.expect(page.locator("#tree p")).to_have_text("No uncommitted changes")
+            ui.expect(page.locator("#showAll")).to_have_text("Show all")
+            ui.shot(page, "changed-only")
+            page.click("#showAll")
+            ui.expect(page.locator("#changedOnly")).to_have_attribute("aria-pressed", "false")
+
+    def test_copy_dialog(self):
+        from test_copy_objects import configuration, descriptor, object_path, write
+
+        self.root = self.folder / "copy"
+        configuration(self.root, [("AccumulationRegister", "Остатки"), ("HTTPService", "Выгрузка")])
+        write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
+        write(self.root, object_path("HTTPService", "Выгрузка"),
+              descriptor("HTTPService", "Выгрузка", properties="<RootURL>api</RootURL>"))
+        with self.window() as page:
+            tree = page.locator("#tree")
+            for name, message in (("Остатки", 'Copy the register "Остатки"'), ("Выгрузка", 'Root URL "Выгрузка1"')):
+                page.fill("#filter", name)
+                tree.get_by_text(name, exact=True).first.click()
+                page.click("#locate")
+                tree.press("F9")
+                ui.expect(page.locator("#wsFields")).to_contain_text(message)
+                if name == "Остатки":
+                    ui.expect(page.locator("#wsFields")).to_contain_text("Cannot paste.")
+                    ui.expect(page.locator("#wsApply")).to_be_hidden()
+                    ui.shot(page, "copy-blocked")
+                else:
+                    ui.expect(page.locator("#treeCopyName")).to_have_value("Выгрузка1")
+                    ui.expect(page.locator("#wsApply")).to_have_text("Copy")
+                    ui.expect(page.locator('#palette [data-key="Module"] label')).to_have_text("Module")
+                    ui.shot(page, "copy-service")
+                page.click("#wsCancel")
+
+    def test_status_after_launch(self):
+        with self.window() as page:
+            result = page.evaluate("""() => {
+                const request = {status: $("status").firstChild};
+                status("Выгрузка");
+                const job = {chainId: "launch", state: "done", message: "Designer", request};
+                projects.progress(job);
+                projects.progress({...job, request: null});
+                return [$("wsProgress").textContent, $("status").textContent];
+            }""")
+            self.assertEqual(result, ["Command completed", "Выгрузка"])
+
     def test_shared_setting_and_mcp(self):
         with self.window("ru-RU") as page:
             url = page.url + "api/"

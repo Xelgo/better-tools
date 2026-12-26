@@ -20,6 +20,19 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   let pending;
   let lastRun;
   let offered;
+  let starting;
+
+  async function run(body) {
+    // A poll can see the new command before the launch request returns.
+    const request = { status: $("status").firstChild };
+    starting = request;
+    try {
+      const result = await post(body);
+      progress({ ...result, request });
+    } finally {
+      if (starting === request) starting = null;
+    }
+  }
 
   function show(visible, activate = true) {
     panel.hidden = !visible;
@@ -84,7 +97,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
 
   function render(value, pick) {
     const jobs = visible(value);
-    const fresh = snapshot !== value;
+    const previous = snapshot;
+    const fresh = previous !== value;
     snapshot = value;
     const choice = (fresh && value.selectedChain) || selected;
     const job = pick || jobs.find((item) => item.chainId === choice) ||
@@ -154,7 +168,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       if (chosen && (pick || (fresh && value.selectedChain))) row.scrollIntoView({ block: "nearest" });
     }
     for (const row of rows.values()) row.remove();
-    indicator(value, jobs, activeJobs, fresh);
+    indicator(value, jobs, activeJobs, previous);
     const promptAllowed = !stopping.has(stopRequest(job)?.token) && ((pick && expanded) ||
       !jobs.some((other) => other !== job && !other.cache && !other.bsl && ["running", "review", "question"].includes(other.state)));
     details(job, promptAllowed);
@@ -320,7 +334,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     return active.length > 0 || bslContext.installing;
   }
 
-  function indicator(job, jobs, active, fresh) {
+  function indicator(job, jobs, active, previous) {
     const indicator = $("wsProgress");
     const current = active.find((item) => !item.cache && !item.bsl) || active[0] ||
       jobs.find(item => item.chainId === job.chainId) || jobs.find(item => item.state === "error") ||
@@ -340,9 +354,15 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     else if (current.state === "error") text = current.build ? tr("Ошибка сборки") : tr("Ошибка команды");
     else if (current.state === "cancelled") text = tr("Операция отменена");
     indicator.textContent = text || "";
-    if (fresh && !indicator.hidden && !current.cache && !current.bsl)
-      status(current.message.split("\n")[0], current.state === "error", false);
+    if (job === previous || indicator.hidden || current.cache || current.bsl) return;
+    const last = previous && items(previous).find(item => item.chainId === current.chainId);
+    const request = job.request || starting;
+    // status() replaces the text node even if the new text is identical.
+    if (!last && request && request.status !== $("status").firstChild) return;
+    const message = current.message.split("\n")[0];
+    if (!last || last.state !== current.state || last.message.split("\n")[0] !== message)
+      status(message, current.state === "error", false);
   }
 
-  return { update, show };
+  return { update, show, run };
 };

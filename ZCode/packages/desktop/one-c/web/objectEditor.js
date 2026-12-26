@@ -122,7 +122,8 @@ window.addModuleProperties = function addModuleProperties(t, props) {
   const key = {HTTPService: "RootURL", WebService: "Namespace"}[t.n.kind];
   const anchor = props.findIndex(p => p.key === key);
   const modules = (t.n.children || []).filter(child => child.kind === "bsl").map(child => ({
-    kind: "readonly", id: child.path, key: "Module", label: child.label,
+    kind: "readonly", id: child.path, key: "Module",
+    label: child.path.endsWith("/Ext/Module.bsl") ? tr("Модуль") : child.label,
     value: tr("Открыть"), group: "Основные", target: child.path,
   }));
   props.splice(anchor < 0 ? props.length : anchor + 1, 0, ...modules);

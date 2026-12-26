@@ -17,6 +17,8 @@ from test_base_status import patiently
 
 COMMON = "CommonModules/ОбщегоНазначения/Ext/Module.bsl"
 MANAGER = f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl"
+MODIFIER = "Cmd" if sys.platform == "darwin" else "Ctrl"
+COPY_ACTIONS = [f"Копировать{MODIFIER}+C", f"Вставить{MODIFIER}+V", "Создать копию…F9"]
 
 
 class Browser(unittest.TestCase):
@@ -35,7 +37,7 @@ class Browser(unittest.TestCase):
         self.root = dump(self.folder / "src")
 
     @contextmanager
-    def session(self, width=1500):
+    def session(self, width=1500, *, route=None):
         """Start the reader and a clean page. The next session sees what this one has saved."""
         reader = subprocess.Popen(
             [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
@@ -46,6 +48,9 @@ class Browser(unittest.TestCase):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.set_default_timeout(20000)
         try:
+            # Chromium can still send the first request to the server when routing starts on a loaded page.
+            if route:
+                page.route(*route)
             page.goto(reader.stdout.readline().strip())
             wait_for_ide(page)
             yield page
@@ -368,7 +373,7 @@ class CommonModuleTree(Tree):
             page.click("#clear")
             menu = self.menu(page, "Пустой")
             expect(menu.locator("button")).to_have_text(
-                ["Создать объект…", "Удалить объект…", "Свойства", "Модуль", "Найти использованияShift+F12", "Проверить объект", "Исходный XML"])
+                ["Создать объект…", *COPY_ACTIONS, "Удалить объект…", "Свойства", "Модуль", "Найти использованияShift+F12", "Проверить объект", "Исходный XML"])
             menu.get_by_text("Свойства", exact=True).click()
             page.wait_for_function("active?.ready && active.mode === 'object'")
             self.leaf(page, "Пустой")
@@ -435,7 +440,7 @@ class CommonModuleTree(Tree):
             open_module(page, COMMON)
             expect(self.menu(page, "ОбщегоНазначения").locator("button")).to_have_text([
                 "Создать объект…", re.compile("^Добавить в расширение"), "Добавить модуль в расширение",
-                "Удалить объект…", "Свойства", "Модуль", "Найти использованияShift+F12", "Проверить объект", "Исходный XML"])
+                *COPY_ACTIONS, "Удалить объект…", "Свойства", "Модуль", "Найти использованияShift+F12", "Проверить объект", "Исходный XML"])
             page.keyboard.press("Escape")
             page.evaluate("path => window.openReference(path)", f"Documents/{DOCUMENT}/Forms/{FORM}.xml")
             page.wait_for_function("active?.ready && active.mode === 'form'")

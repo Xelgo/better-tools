@@ -133,6 +133,7 @@ def tree_marks(path, external):
         base = parts.pop(0) + "/"
     elif parts[0] == "Ext":
         yield "General"
+        yield "Configuration.xml"
     elif parts[0] in FOLDERS:
         kind = FOLDERS[parts[0]]
         if kind in GENERAL:

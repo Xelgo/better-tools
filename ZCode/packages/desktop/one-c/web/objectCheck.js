@@ -190,7 +190,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     const node = await resolveFileNode(file);
     if (row.code === "missing-file" && !row.ref || row.code === "unread") {
       const owner = await resolveFileNode(ownerPath(path));
-      if (owner) locate(owner);
+      if (owner) await showInTree(owner);
       return status(row.message, true, false);
     }
     const form = node?.kind === "xml" && isForm(node.parent);
@@ -198,11 +198,14 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
         (!form && !available(node) && node.kind !== "Template")) {
       const source = node || {path: file, label: file.split("/").at(-1), workspaceId: project.workspaceId};
       const t = await show(source, row.module ? "bsl" : "xml");
-      if (t?.ready && t === active) jumpLine(row.moduleLine || row.line || 1);
+      if (t?.ready && t === active) {
+        await showInTree(node);
+        if (t === active) jumpLine(row.moduleLine || row.line || 1);
+      }
       return;
     }
-    locate(form ? node.parent : node);
     const t = await show(form ? node.parent : node, form ? "form" : "object");
+    if (t?.ready && t === active) await showInTree(t.n);
     if (!t?.ready || t !== active || !row.ref) return;
     let ref = row.ref;
     while (ref && !t.byId.has(ref)) ref = ref.slice(0, Math.max(0, ref.lastIndexOf(".")));

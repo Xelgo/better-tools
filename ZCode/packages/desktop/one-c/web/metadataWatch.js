@@ -270,6 +270,7 @@ window.watchMetadata = () => {
     const { revision } = t;
     const doc = await api("document", t.path).catch(() => null);
     if (!doc || !t.dirty || t.saving || t.revision !== revision) return;
+    if (doc.revision === revision && !t.outside) return;
     t.outside = doc.revision !== revision &&
       tr("Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.");
     mark(t);

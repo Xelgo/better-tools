@@ -64,13 +64,14 @@ class ObjectCommands(Browser):
             expect(page.locator("#wsDialog")).to_be_hidden()
 
     def test_escape_during_failed_help_save(self):
-        with self.session() as page:
+        pending = []
+        with self.session(route=("**/api/save", lambda route: pending.append(route))) as page:
             page.evaluate(OPEN_HELP, CARD)
             source = page.locator("#helpSource")
             source.fill("Черновик")
-            pending = []
-            page.route("**/api/save", lambda route: pending.append(route))
-            page.keyboard.press("ControlOrMeta+s")
+            with page.expect_request("**/api/save") as save:
+                page.keyboard.press("ControlOrMeta+s")
+            self.assertEqual(save.value.post_data_json["treeProperty"], "Help")
             expect(page.locator("#wsForm")).to_have_js_property("inert", True)
             # A Playwright DOM check between key presses would renew user activation in Chromium.
             page.evaluate("""() => {

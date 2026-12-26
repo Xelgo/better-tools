@@ -41,51 +41,74 @@ function groupCount(n) {
   const items = n.type === "Document" ? n.children.filter(c => c.kind === "Document") : n.children;
   return subsystemPaths && (n.parent?.project || isSubgroup(n)) ? items.filter(available).length : items.length;
 }
-function paint() {
+function paint(loadingBranches = false) {
   window.bslDiagnostics?.selectionChanged();
   const q = treeSearch.query;
+  const changed = gitTree.filtering();
+  const first = Math.floor(tree.scrollTop / rowHeight);
+  const anchor = changed && first > 0 && rows[first]?.n;
+  const oldLength = rows.length;
+  const bottom = loadingBranches && anchor && tree.scrollHeight - tree.scrollTop <= tree.clientHeight + 1;
   rows = [];
   const drafts = new Map(tabs.filter(t => t.mode === "object" && Object.keys(t.orders).length)
     .map(t => [t.path, t]));
   function append(n, depth, match) {
     if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
+    if (changed && !gitTree.marked(n)) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
     if (filtering && !n.children?.length) return;
     const pos = rows.length;
-    const row = { n, depth, filtering, open: !!(n.open || filtering) };
+    const row = { n, depth, filtering, open: !!(changed || n.open || filtering) };
     rows.push(row);
     if (row.open && n.cfg?.kind === "Configuration" && !subsystemPaths) append(n.cfg,depth+1,match || hit);
     if (row.open && n.children) {
       const draft = n.kind === "group" && drafts.get(n.children[0]?.owner);
       const children = draft ? ordered(draft, n.children, "ref") : n.children;
-      children.forEach(c => append(c, depth + 1, match || hit));
+      let count = 0;
+      for (const c of children) {
+        const before = rows.length;
+        append(c, depth + 1, match || hit);
+        if (changed && rows.length > before && (n.type !== "Document" || c.kind === "Document")) count++;
+      }
+      if (changed) row.count = count;
     }
-    if (filtering && rows.length === pos + 1) rows.pop();
-    else if (filtering && n.foldQuery === q) {
+    const empty = rows.length === pos + 1;
+    const keepProject = n.project && !q && !subsystemPaths;
+    if (empty && (filtering || (changed && n.kind === "group" && !keepProject))) rows.pop();
+    else if (changed ? gitTree.folded.has(n) : filtering && n.foldQuery === q) {
       rows.length = pos + 1;
       row.open = false;
     }
+    if (changed) row.leaf = empty && (row.open || !gitTree.needsBranch(n));
   }
   projects.nodes.filter(available).forEach((n) => append(n, 0, false));
-  renderTreeRows(true);
+  const index = anchor ? rows.findIndex(r => r.n === anchor) : -1;
+  let top;
+  if (index >= 0) {
+    const shift = bottom ? rows.length - oldLength : index - first;
+    top = Math.max(0, tree.scrollTop + shift * rowHeight);
+  }
+  renderTreeRows(true, top);
 }
 
 const rowHeight = 27;
 tree.style.setProperty("--tree-row-height", rowHeight + "px");
 let windowStart, windowEnd;
-function renderTreeRows(force = false) {
+function renderTreeRows(force = false, scrollTop) {
   // 常用单字可能命中上万行。只创建可视区及缓冲行，否则后台检索后仍会阻塞输入。
-  const first = Math.floor(tree.scrollTop / rowHeight);
+  const first = Math.floor((scrollTop ?? tree.scrollTop) / rowHeight);
   const last = first + Math.ceil(tree.clientHeight / rowHeight) + 1;
+  if (gitTree.changedOnly) void gitTree.loadBranches(first, last);
   if (!force && first >= windowStart && (last <= windowEnd || windowEnd === rows.length)) return;
   const start = Math.max(0, Math.min(first, rows.length) - 16);
   const end = Math.min(rows.length, last + 16);
   windowStart = start;
   windowEnd = end;
   function rowHtml(i) {
-    const { n, depth, open } = rows[i];
+    const { n, depth, open, count, leaf } = rows[i];
+    const expandable = !leaf && branch(n);
     const group = n.kind === "group";
     const detail = treeSearch.detailHtml(n);
     const support = projects.isConfiguration(n) ? n.support : undefined;
@@ -96,7 +119,7 @@ function renderTreeRows(force = false) {
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
       '" ' +
-      (branch(n) ? 'aria-expanded="' + open + '" ' : "") +
+      (expandable ? 'aria-expanded="' + open + '" ' : "") +
       'data-i="' +
       i +
       '" class="row ' +
@@ -107,7 +130,7 @@ function renderTreeRows(force = false) {
       '" title="' +
       esc(projects.metadataTitle(n, support) + info) +
       '"><span class="arrow">' +
-      (branch(n) ? icon(open ? "chevron-down" : "chevron-right") : "") +
+      (expandable ? icon(open ? "chevron-down" : "chevron-right") : "") +
       "</span>" +
       projects.metadataIcon(n) +
       supportEditor.badge(support) +
@@ -117,7 +140,7 @@ function renderTreeRows(force = false) {
       (git ? '<small class="gitBranch">[' + esc(git.folder) + " " + esc(git.branch) + "]</small>" : "") +
       (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
-        ? "<small>" + groupCount(n) + "</small>"
+        ? "<small>" + (count ?? groupCount(n)) + "</small>"
         : detail
           ? '<small class="typeLabel">' + detail + "</small>"
           : "") +
@@ -142,7 +165,8 @@ function renderTreeRows(force = false) {
     else html = root < start ? spacer(start - 1) + rowHtml(root) : spacer(start);
   }
   for (let i = start; i < end; i++) html += rowHtml(i);
-  tree.innerHTML = rows.length ? html + spacer(rows.length - end) : `<p>${tr("Объекты не найдены")}</p>`;
+  tree.innerHTML = rows.length ? html + spacer(rows.length - end) : gitTree.empty();
+  if (scrollTop !== undefined) tree.scrollTop = scrollTop;
   window.thumbnails.paint(rows);
   const shifts = [];
   for (const mark of tree.querySelectorAll("mark:first-of-type")) {
@@ -218,7 +242,9 @@ async function choose(n, arrow = false, raw = false) {
       return;
     }
     if (n.kind === "group" || (arrow && branch(n))) {
-      if (rows.find((r) => r.n === n)?.filtering) {
+      if (gitTree.filtering()) {
+        if (!gitTree.folded.delete(n)) gitTree.folded.add(n);
+      } else if (rows.find((r) => r.n === n)?.filtering) {
         const q = treeSearch.query;
         n.foldQuery = n.foldQuery === q ? "" : q;
       } else if (n.open) n.open = false;
@@ -261,6 +287,23 @@ async function choose(n, arrow = false, raw = false) {
     paint();
   }
 }
+// Tab activation also calls locate. Only an explicit request may clear the Git filter.
+async function showInTree(n, open = false) {
+  if (!n) return;
+  const project = pathOf(n)[0];
+  if (gitTree.filtering() && project.project?.gitRoot && !project.git) {
+    const request = ++treeRequest;
+    await (project.firstGit ??= Promise.withResolvers()).promise;
+    if (request !== treeRequest) return;
+  }
+  const target = treeSelection(n);
+  const clear = gitTree.filtering() && !gitTree.marked(target);
+  if (clear) $("changedOnly").click();
+  else for (const parent of pathOf(target)) gitTree.folded.delete(parent);
+  locate(n);
+  if (open) await choose(n);
+  if (clear && (!open || !$("status").classList.contains("error"))) status(tr('Снят отбор "Только изменённые"'));
+}
 function locate(n) {
   if (!n) return;
   if (subsystemPaths && !pathOf(n).some((p) => subsystemPaths.has(p.path)))
@@ -289,8 +332,7 @@ window.openReference = async function openReference(path) {
     status(tr("Объект отсутствует в дереве"), true);
     return;
   }
-  locate(n);
-  await choose(n);
+  await showInTree(n, true);
 };
 window.installTreeActions();
 function reveal() {
@@ -668,7 +710,7 @@ function locateActive() {
   const n = active.n;
   const nested =
     active.mode === "object" && walkTree(n.children || [], (c) => c.ref === active.ref);
-  locate(nested || n);
+  void showInTree(nested || n);
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
