@@ -1,6 +1,7 @@
 """Read a hierarchical Designer XML export. No writes into the configuration."""
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from collections import defaultdict
 from contextlib import nullcontext
 import re
@@ -312,6 +313,24 @@ def xml(source):
     root=ET.fromstring(source) if isinstance(source,bytes) else ET.parse(source).getroot()
     for el in root.iter():
         el.tag=el.tag.rpartition('}')[2]
+    return root
+
+
+def role_xml(raw, path, needle, key):
+    try:
+        header = raw[:256].lower()
+        utf8 = b"\0" not in header and (b"encoding" not in header or b"utf-8" in header)
+        if utf8 and needle not in raw and b"&#" not in raw and re.search(rb"<Rights[\s/>]", raw):
+            names = re.findall(rb'<(?:\w+:)?name\b[^>]*>([^<.]+\.[^<]+)', raw)
+            if not any(value.decode().strip().casefold() == key for value in names):
+                # Проверить целостность XML без построения дерева прав.
+                expat.ParserCreate(namespace_separator="}").Parse(raw, True)
+                return None
+        root = xml(raw)
+    except (ET.ParseError, expat.ExpatError, ValueError, LookupError) as exc:
+        raise ValueError(f"Не удалось прочитать права в {path}") from exc
+    if root.tag != "Rights":
+        raise ValueError(f"В файле {path} нет корневого элемента Rights")
     return root
 
 EXTERNAL_FORMATS = {"ExternalDataProcessor": ".epf", "ExternalReport": ".erf"}
@@ -696,13 +715,12 @@ class Dump:
             path=object_path(kind,label)
             try:
                 if kind == 'Role':
+                    rights_path = path[:-4] + suffix
                     with writer:
-                        raw = self.path(path[:-4]+suffix).read_bytes()
-                    if needle not in raw:
-                        names = re.findall(rb'<(?:\w+:)?name\b[^>]*>([^<.]+\.[^<]+)', raw)
-                        if not any(value.decode().strip().casefold() == key for value in names):
-                            continue
-                    root = xml(raw)
+                        raw = self.path(rights_path).read_bytes()
+                    root = role_xml(raw, rights_path, needle, key)
+                    if root is None:
+                        continue
                 else:
                     root=xml(self.path(path[:-4]+suffix if suffix else path))
             except FileNotFoundError:

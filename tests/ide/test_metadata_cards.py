@@ -64,6 +64,28 @@ class Cards(unittest.TestCase):
         self.assertEqual(replies, [dict(missing=1, items=[
             dict(name="Просмотр", target=scope + "Roles/Просмотр.xml", detail="Read — да")])])
 
+    def test_broken_role_reports_path(self):
+        self.configuration("<Role>Просмотр</Role>")
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        path = "Roles/Просмотр/Ext/Rights.xml"
+        for content in ("<Rights><object>", "<Rights><object></Rights>", "<Wrong/>",
+                        "<Rights><object><name>Catalog.Товары</name>"):
+            with self.subTest(content=content):
+                write(self.root, path, content)
+                with self.assertRaisesRegex(ValueError, path):
+                    self.dump.relations("Catalogs/Товары.xml", "Role")
+
+    def test_encoded_role_name(self):
+        self.configuration("<Role>Просмотр</Role>")
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        path = "Roles/Просмотр/Ext/Rights.xml"
+        raw = "<Rights><object><name>Catalog.Товары</name></object></Rights>"
+        write(self.root, path, raw.replace("Catalog", "&#67;atalog"))
+        result = self.dump.relations("Catalogs/Товары.xml", "Role")
+        self.assertEqual([r["name"] for r in result["items"]], ["Просмотр"])
+        self.dump.path(path).write_bytes(raw.encode("utf-16"))
+        self.assertEqual(self.dump.relations("Catalogs/Товары.xml", "Role"), result)
+
     def role(self, members):
         self.configuration("<Role>Новая</Role>" + members)
         write(self.root, "Roles/Новая.xml", descriptor("Role", "Новая"))
