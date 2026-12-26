@@ -1,5 +1,6 @@
 """Rename an embedded metadata object by the occurrences of one usage search."""
 from collections import OrderedDict, defaultdict
+from html import unescape
 import re
 from threading import Lock
 from uuid import uuid4
@@ -156,8 +157,10 @@ def composition(root, member):
         return False
     query = queries[0].text or ""
     tables = SOURCE.findall(query)
-    if len(tables) != 1 or not member.source(*tables[0][:3]):
+    if len(tables) != 1:
         return False
+    if not member.source(*tables[0][:3]):
+        return None
     columns = re.split(r"\b(?:ИЗ|FROM)\b", query, maxsplit=1, flags=re.I)[0]
     column = r"(?:(?:\w+)\s*\.\s*)?" + re.escape(member.field.name)
     return bool(re.search(r"(?:\bВЫБРАТЬ\b|\bSELECT\b|,)\s*" + column + r"\s*(?:,|$)", columns, re.I))
@@ -200,6 +203,17 @@ class Search(usages.Search):
             left = text[text.rfind(">", 0, start) + 1:start]
             right = text[end:text.find("<", end)]
             before = left.strip().casefold()
+            if tag in usages.QUERIES:
+                cdata = text.rfind("<![CDATA[", 0, start)
+                if cdata > text.rfind("]]>", 0, start):
+                    left, right = text[cdata + 9:start], text[end:text.find("]]>", end)]
+                else:
+                    left, right = unescape(left), unescape(right)
+                if not usages.commented(left.split("\n")[-1]):
+                    kind = member.query(left, right)
+                    if kind:
+                        yield match, kind, "", ""
+                continue
             if "<" in left:
                 # The generated types carry the name of a tabular section in an XML attribute.
                 if tag == "GeneratedType" and before.split('"')[-1] + member.old in member.types:
@@ -207,11 +221,11 @@ class Search(usages.Search):
                 continue
             if tag in usages.TEXTS + ("Title", "title"):
                 continue
-            if tag in usages.QUERIES:
-                if not usages.commented(left.split("\n")[-1].replace("&quot;", '"')):
-                    kind = member.query(left.replace("&quot;", '"'), right.replace("&quot;", '"'))
-                    if kind:
-                        yield match, kind, "", ""
+            if schema and tag.lower().endswith("expression"):
+                # In Сумма(Сумма) the first word names the function and the second one a field.
+                if (dcs is not None and not before.endswith((".", "&", "&amp;")) and
+                        not unescape(left).count('"') % 2 and not right.lstrip().startswith("(")):
+                    yield match, "выражение схемы" if dcs else "по имени", "", ""
                 continue
             if right.strip() and not right.lstrip().startswith("."):
                 continue
@@ -219,10 +233,11 @@ class Search(usages.Search):
             if key == member.fqn.casefold() or key.removeprefix("cfg:") in member.types:
                 yield match, "ссылка", "", ""
             elif form and (tag.endswith("DataPath") or tag == "Field" or tags & LINKS) and before in paths:
-                yield match, "путь к данным", "", ""
+                kind = "параметр выбора" if "ChoiceParameterLinks" in tags else "связь по типу" if tags & LINKS else "путь к данным"
+                yield match, kind, "", ""
             elif rel == member.rel and tags & LINKS and before == member.table and tag in ("DataPath", "Field", "LinkByType", "Attribute"):
                 yield match, "связь", "", ""
-            elif tag in ("dataPath", "field", "expression", "left", "right") and not before:
+            elif dcs is not None and tag in ("dataPath", "field", "left", "right") and not before:
                 yield match, "поле схемы" if dcs else "по имени", "", ""
 
     def access(self, dump, rel, rows):

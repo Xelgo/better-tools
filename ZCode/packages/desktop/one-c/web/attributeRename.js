@@ -57,9 +57,11 @@ window.attributeRename = (() => {
     const check = row.required ? icon(row.locked ? "lock" : "check") :
       '<input type="checkbox" value="' + row.id + '"' + (row.checked ? " checked" : "") + (row.locked ? " disabled" : "") + ">";
     const {text, at, match} = row;
+    const left = text.slice(0, at), right = text.slice(at + match.length);
+    const value = row.required && row.kind !== "тип табличной части";
     return '<label class="renamePlace">' + check + '<span><small' + (row.locked ? ' class="warning"' : "") + ">" +
-      esc(label) + "</small><code>" + esc(text.slice(0, at)) + "<mark>" + esc(match) + "</mark>" +
-      esc(text.slice(at + match.length)) + "</code></span></label>";
+      esc(label) + "</small><code>" + esc(value ? left.slice(left.lastIndexOf(">") + 1) : left) + "<mark>" + esc(match) + "</mark>" +
+      esc(value ? right.split("<", 1)[0] : right) + "</code></span></label>";
   }
 
   function review(plan, name, newName, back) {

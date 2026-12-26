@@ -132,7 +132,9 @@ class Rename(unittest.TestCase):
         write(self.root, SCHEMA + ".xml", descriptor("Template", "Схема"))
         template = SCHEMA + "/Ext/Template.xml"
         write(self.root, template, f"""<DataCompositionSchema><dataSet><field><dataPath>Сумма</dataPath>
-<field>Сумма</field><title><content>Сумма</content></title></field><query>{QUERY}</query></dataSet>
+<field>Сумма</field><title><content>Сумма</content></title></field><query><![CDATA[{QUERY} ГДЕ З.Сумма > &Сумма И З.Сумма < 100]]></query></dataSet>
+<totalField><dataPath>Сумма</dataPath><expression>Сумма(Сумма)</expression></totalField>
+<calculatedField><expression>Сумма / 100</expression></calculatedField>
 <settingsVariant><field>Сумма</field></settingsVariant></DataCompositionSchema>""")
         write(self.root, "CommonModules/Расчеты.xml", descriptor("CommonModule", "Расчеты"))
         write(self.root, COMMON, f"""З = "{QUERY}";
@@ -145,7 +147,9 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         self.assertFalse(any("Счет" in row["path"] for row in plan["rows"]))
         self.apply(plan)
         after = content(self.root)
-        self.assertEqual(after[template].decode("utf-8-sig").count(NEW), 4)
+        self.assertEqual(after[template].decode("utf-8-sig").count(NEW), 9)
+        self.assertIn("Сумма(Стоимость)", after[template].decode("utf-8-sig"))
+        self.assertIn("З.Стоимость > &Сумма И З.Стоимость < 100", after[template].decode("utf-8-sig"))
         self.assertIn("<content>Сумма</content>", after[template].decode("utf-8-sig"))
         self.assertEqual(after[COMMON].decode("utf-8-sig").count(NEW), 3)
         self.assertIn("С.Сумма, З.Стоимость", after[COMMON].decode("utf-8-sig"))
@@ -331,6 +335,9 @@ class Interface(unittest.TestCase):
                 self.assertEqual(page.locator("#wsError").inner_text(), "")
                 review = page.locator("#renamePlaces")
                 expect(review.locator("summary")).to_have_text(["Будут изменены · 5", "Код и запросы · 3", "Возможно · 1"])
+                expect(review.locator("code").first).to_have_text(OLD)
+                expect(review).to_contain_text("параметр выбора")
+                expect(review).to_contain_text("связь по типу")
                 expect(review.locator("input:checked")).to_have_count(3)
                 expect(review.locator("input:not(:checked)")).to_have_count(1)
                 self.assertEqual(before, content(root))
