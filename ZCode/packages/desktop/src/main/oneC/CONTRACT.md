@@ -110,6 +110,12 @@ Debug client selection is a closed enum. Profiles cannot specify executables or 
 Platform owns one HTTP debugger per workspace. The local editor sends launch options with
 the application command and uses authenticated same-origin POST /api/debug for snapshots,
 settings, execution and frame evaluation. The session and stop IDs fence commands.
+RunToCursor takes a module path and base line at the current stop. DebugSession alone owns
+the temporary breakpoint. A repeated stack or a return to another target of the same
+seanceNo keeps it. A new stop, the last target's exit, manual detachment of the original
+target, disconnect or loss of contact cancels it. The panel, bulk removal or disabling of
+points and a base update can also cancel it via cancelCursor.
+The editor and MCP share only permanent points, including bulk changes made in the editor.
 The reader sends a private pipe notification when an attached target first pauses or the error window
 of 1C asks to open the module. The place of that error is in one snapshot only. The reader resolves
 the module by UUID and module slot within the configuration or its linked extension. If the dump
@@ -128,7 +134,7 @@ terminated by the terminate operation. Disconnect and workspace close leave that
 The reader registers a local dbgs as a supervised service before attaching. One session owns
 that service until disconnect, termination, client exit or workspace close. Cleanup waits for
 its exit even on failed startup. Explicit server addresses never transfer process ownership.
-Debug expressions and evaluated values stay in memory. No debug operations are exposed via MCP.
+Debug expressions and evaluated values stay in memory. RunToCursor is only available in the IDE.
 The watch entry, watch dialog and breakpoint condition dialog use independent in-memory
 models without syncing drafts to the language server. Watches follow the selected frame.
 Conditions use the breakpoint location and can inspect the selected frame in the same

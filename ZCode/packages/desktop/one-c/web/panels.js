@@ -55,7 +55,7 @@ window.initPanels = function initPanels(saved) {
   const bottom = defaults.docks.bottom;
   const apps = bottom.find(area => area.active === "wsPanel");
   apps.tabs.unshift("problems");
-  const extraTabs = ["processes", "journal", "searchPanel"];
+  const extraTabs = ["processes", "journal", "searchPanel", "usages"];
   apps.tabs.push(...extraTabs);
   defaults.docks.bottom = bottom.filter(area => !["problems", ...extraTabs].includes(area.active));
   const splits = {
@@ -204,6 +204,8 @@ window.initPanels = function initPanels(saved) {
         const active = selected(area);
         if (area.tabs.includes("processes"))
           $("toggleProcesses").setAttribute("aria-expanded", String(active === "processes"));
+        if (area.tabs.includes("problems"))
+          $("toggleProblems").setAttribute("aria-expanded", String(active === "problems"));
         if (area.tabs.includes("journal"))
           $("toggleJournal").setAttribute("aria-expanded", String(active === "journal"));
         if (area.tabs.includes("dbgTargets"))
@@ -236,7 +238,6 @@ window.initPanels = function initPanels(saved) {
     // A comparison may cover the module, its panel cannot be closed then.
     const module = active?.ready && active.mode === "bsl" && !$("panelToggle").disabled;
     if (module) $("inspector").hidden = !layout.inspector;
-    $("toggleProblems").setAttribute("aria-expanded", String(!$("problems").hidden));
     if (module && layout.inspector) paintPalette(active);
     $("panelToggle").classList.toggle("pressed", !$("inspector").hidden);
     renderDocks();

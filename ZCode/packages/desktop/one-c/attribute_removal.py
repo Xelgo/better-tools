@@ -45,7 +45,7 @@ def checked_patch(raw, changes, orders, data, mode, removals=()):
     return patch_xml(raw, changes, orders, removals)
 
 
-def files(dump):
+def files(dump, nested=()):
     folders = [str(dump.source_root)]
     if dump.external:
         yield dump.external, dump.path(dump.external).stat()
@@ -61,7 +61,8 @@ def files(dump):
                         raise ValueError("Нельзя проверить ссылку в проекте: " + item.name)
                     continue
                 if item.is_dir(follow_symlinks=False):
-                    folders.append(item.path)
+                    if item.path not in nested:
+                        folders.append(item.path)
                 elif item.name.lower().endswith((".bsl", ".xml")) and item.is_file(follow_symlinks=False):
                     yield item.path[len(str(dump.root)):].lstrip("\\/").replace("\\", "/"), info
 

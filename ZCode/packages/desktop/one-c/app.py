@@ -466,7 +466,7 @@ def module_update(raw, body):
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("Некорректный текст модуля")
     # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-    return encode_text(raw, text, empty_eol="\r\n"), None
+    return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), None
 
 
 def save(dump, body, preview=False):
@@ -486,6 +486,8 @@ def save(dump, body, preview=False):
         if preview or set(body) - {"path", "treeProperty", "revision", "rows", "text"}:
             raise ValueError("Свойства дерева сохраняются отдельно")
         return tree_properties.Property(dump, rel, body["treeProperty"]).save(body, commit, conflict)
+    if preview and path.suffix.lower() == ".bsl":
+        conflict = "Модуль изменён на диске"
     if "method" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
@@ -577,6 +579,8 @@ def save(dump, body, preview=False):
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
         raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+    if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
+        return document(dump, rel, raw)
     if 'bindCommand' in body:
         if preview or set(body) - {"path", "revision", "bindCommand"}:
             raise ValueError("Сначала сохраните форму")
@@ -740,7 +744,8 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/metadata':
             return creation.catalog(dump)
         if path=='/api/modules':
-            return sorted(project_files(dump, include_form_slots=True, skip=self.server.workspace.nested(dump)))
+            return sorted(project_files(dump, include_form_slots=True, include_locked=True,
+                                        skip=self.server.workspace.nested(dump)))
         if path=='/api/subscription-modules':
             return subscriptions.modules(dump, rel)
         if path=='/api/job-modules':
@@ -790,9 +795,38 @@ class Handler(BaseHTTPRequestHandler):
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError('Нет такого запроса')
 
+    def start_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+
+    def check_objects(self, dump, targets):
+        if not isinstance(targets, list) or not all(isinstance(name, str) for name in targets):
+            raise ValueError("Укажите список объектов.")
+
+        def source_revision():
+            guard = self.server.workspace.sources
+            return (guard.token, guard.revision) if guard else None
+
+        # 仅在请求期间保留索引。逐个发送结果，断开连接后不再检查下一个对象。
+        try:
+            self.start_stream()
+            for result in object_check.scan(dump, targets, source_revision):
+                self.wfile.write((json.dumps(result, ensure_ascii=False) + "\n").encode())
+                if self.gone():
+                    break
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            pass
+
     def search_panel(self, body, query, limit):
         workspace = self.server.workspace
         projects = body["projects"]
+        drafts = body.get("drafts", {})
+        if not isinstance(drafts, dict) or not all(isinstance(text, str) for text in drafts.values()):
+            raise ValueError("Проверьте тексты черновиков")
         opened = body.get("opened")
         folder = body.get("folder", "")
         if (not isinstance(projects, list) or not all(isinstance(p, str) for p in projects)
@@ -801,13 +835,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Проверьте область поиска и длину строки (до 512 знаков)")
         if opened is not None:
             opened = set(opened)
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.end_headers()
+        self.start_stream()
         pending = []
+        binaries = []
         scanned = missed = unavailable_count = count = 0
         last = time.monotonic()
 
@@ -815,18 +845,22 @@ class Handler(BaseHTTPRequestHandler):
             nonlocal scanned, missed, unavailable_count, last, count
             scanned += checked
             missed += skipped
-            unavailable_count += unavailable
+            if unavailable:
+                unavailable_count += 1
+                binaries.append(unavailable)
             if hit:
                 pending.append(hit)
                 count += 1
             now = time.monotonic()
-            if not end and not (hit and count == 1) and len(pending) < 40 and now - last < 0.1:
+            if not end and not (hit and count == 1) and len(pending) + len(binaries) < 40 and now - last < 0.1:
                 return
             if self.gone():
                 raise ConnectionAbortedError
-            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count, **end)
+            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count,
+                          binaries=binaries, **end)
             self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
             pending.clear()
+            binaries.clear()
             last = now
 
         try:
@@ -837,7 +871,8 @@ class Handler(BaseHTTPRequestHandler):
                     dump, _, scope = workspace.resolve(address)
                     result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
                                          panel=publish, scope=scope, folder=folder, opened=opened,
-                                         whole_word=body.get("wholeWord"))
+                                         whole_word=body.get("wholeWord"), drafts=drafts,
+                                         busy=workspace.busy(scope[1:-1] if scope else "main"))
                 except ConnectionError:
                     raise
                 except (OSError, ValueError, ET.ParseError):
@@ -985,7 +1020,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/check-object':
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
-                self.reply(object_check.check(dump, body))
+                if body.get("ide") is True and "targets" in body:
+                    self.check_objects(dump, body["targets"])
+                else:
+                    self.reply(object_check.check(dump, body))
                 return
             if self.path == '/api/syntax-help':
                 self.reply(syntax_help.request(workspace.platform, body))
@@ -1058,9 +1096,11 @@ class Handler(BaseHTTPRequestHandler):
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
-                    if not dump.external and self.path in ('/api/save', '/api/create', '/api/remove-object', '/api/support'):
+                    module_preview = self.path == '/api/preview' and body["path"].lower().endswith(".bsl")
+                    if module_preview or (not dump.external and self.path in (
+                            '/api/save', '/api/create', '/api/remove-object', '/api/support')):
                         locks.enter_context(project_lock(dump.root))
-                    if self.path!='/api/preview' and workspace.busy(project):
+                    if (self.path != '/api/preview' or module_preview) and workspace.busy(project):
                         raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
                     if self.path in ('/api/create', '/api/remove-object') or (
                             self.path == '/api/save' and body["path"].endswith(".xml")):

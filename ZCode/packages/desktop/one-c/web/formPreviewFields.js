@@ -76,8 +76,8 @@ window.formPreviewFields = function formPreviewFields({
     const showSearch = x.SearchStringAddition?.Visible !== "false";
     if (showSearch && x.SearchStringLocation === "Top") el.append(bind(searchBox(), x.SearchStringAddition || {}));
     let status;
-    // Do not insert an extra row of sample filters when the table has no status control.
-    const showStatus = dynamic || x.ViewStatusAddition || ["Top", "Bottom"].includes(x.ViewStatusLocation);
+    // Ordinary tables also have a ViewStatusAddition in the XML, even without filters.
+    const showStatus = dynamic || ["Top", "Bottom"].includes(x.ViewStatusLocation);
     if (showStatus && x.ViewStatusLocation !== "None" && x.ViewStatusAddition?.Visible !== "false") {
       status = bind(make("viewStatus"), x.ViewStatusAddition || {});
       for (const i of [1, 2])
@@ -92,6 +92,7 @@ window.formPreviewFields = function formPreviewFields({
     const tbl = document.createElement("table");
     const head = tbl.createTHead();
     const leaves = [];
+    let autoTreeColumn = false;
     const footers = [];
     const switches = new Set();
     const showColumn = (c) => visible(c) && !c.kind.endsWith("Addition") &&
@@ -198,6 +199,7 @@ window.formPreviewFields = function formPreviewFields({
           }
           const gutter = !leaves.length && !modern ? (x.RowPictureDataPath ? 50 : 20) : 0;
           const check = c.kind === "CheckBoxField";
+          if (!leaves.length) autoTreeColumn = !modern && x.Representation === "Tree" && !Number(c.Width);
           column(spec.width + gutter, spec.stretch, check);
           if (modern && check) switches.add(cell);
           cell.scope = "col";
@@ -211,7 +213,8 @@ window.formPreviewFields = function formPreviewFields({
     measure.font = font;
     if (leaves.length) {
       tbl.style.tableLayout = "fixed";
-      if (split) tbl.classList.add("fitColumns");
+      if (autoTreeColumn && leaves.length === 1) columnsBox.firstElementChild.style.width = "100%";
+      else if (split) tbl.classList.add("fitColumns");
       else columnsBox.append(document.createElement("col"));
     } else columnsBox.remove();
     if (!leaves.length) head.rows[0].insertCell().textContent = title(x);
@@ -315,7 +318,7 @@ window.formPreviewFields = function formPreviewFields({
     const numeric = type.startsWith("Число") || root.numericTypes?.includes(type);
     const choices = x.DropListButton === "true" || (editable && x.DropListButton !== "false" &&
       (x.ListChoiceMode === "true" || (reference && x.ChoiceButton !== "false")));
-    const open = (modern && x.OpenButton === "true") ||
+    const open = x.OpenButton === "true" ||
       (reference && x.OpenButton !== "false" && !type.startsWith("Перечисление"));
     const choice = x.ChoiceButton !== "false" && x.ChoiceButtonRepresentation !== "ShowInDropList" &&
       (x.ChoiceButton === "true" || (editable && (date || numeric || reference)));
@@ -338,6 +341,10 @@ window.formPreviewFields = function formPreviewFields({
     }
     const autoNumber = documentForm && x.data === main.name + ".Number" && root.autoNumber;
     if (autoNumber) input.classList.add("autoNumber");
+    const large = !modern && x.font?.style === "LargeTextFont";
+    if (large) input.dataset.font = x.font.style;
+    const unit = large ? 15 : sizes.unit;
+    const fieldLimit = large ? 40 * unit + 11 : sizes.fieldLimit;
     const length = Number(numeric ? attribute?.digits : attribute?.length);
     const width = Number(x.Width);
     const code = !autoNumber && documentForm && x.data === main.name + ".Number" && x.HorizontalStretch !== "true";
@@ -357,16 +364,16 @@ window.formPreviewFields = function formPreviewFields({
     if (fixed || x.HorizontalStretch === "false") {
       const extra = modern ? 0 : buttons.length * sizes.chooser;
       const pixels = Math.min(
-        width || fixed ? (width || fixed) * sizes.unit + sizes.fieldPadding + extra : sizes.fieldLimit,
-        maximum ? maximum * sizes.unit + 11 + extra : Infinity);
+        width || fixed ? (width || fixed) * unit + sizes.fieldPadding + extra : fieldLimit,
+        maximum ? maximum * unit + 11 + extra : Infinity);
       el.classList.add("fixed-size");
       editor.style.flex = "none";
       editor.style.width = pixels + "px";
       el.fieldWidth = { fixed: pixels };
     } else {
-      const implicit = !modern && free && length ? Math.max(40, Math.min(length, 50)) * sizes.unit + 11 : sizes.fieldLimit;
-      const base = width ? width * sizes.unit + 11 : implicit;
-      const limit = maximum ? maximum * sizes.unit + 11 : free ? Infinity : Math.max(base, sizes.fieldLimit);
+      const implicit = !modern && free && length ? Math.max(40, Math.min(length, 50)) * unit + 11 : fieldLimit;
+      const base = width ? width * unit + 11 : implicit;
+      const limit = maximum ? maximum * unit + 11 : free ? Infinity : Math.max(base, fieldLimit);
       const natural = maximum && !width ? limit : Math.min(base, limit);
       const least = Math.min(natural, sizes.leastField);
       el.fieldWidth = { natural, least, limit };
@@ -399,6 +406,8 @@ window.formPreviewFields = function formPreviewFields({
     // 增减按钮也用于字符串，只有数值类型才有零值。
     if (numeric && !x.InputHint) {
       const zero = make("zero", "0");
+      if (x.HorizontalAlign === "Center") zero.style.marginInline = "auto";
+      else if (x.HorizontalAlign === "Left" || (modern && x.HorizontalAlign !== "Right")) zero.style.marginInline = "0 auto";
       if (input.style.color) zero.style.color = "inherit";
       input.prepend(zero);
     }

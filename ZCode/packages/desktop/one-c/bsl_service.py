@@ -83,14 +83,16 @@ def _candidates(root, locked, forms, tick=None, descend=None):
             tick(skipped=True)
 
 
-def project_files(dump, *, include_form_slots=False, skip=()):
+def project_files(dump, *, include_form_slots=False, include_locked=False, skip=()):
     support = dump.support
-    if support.locked or support.error:
+    if not include_locked and (support.locked or support.error):
         return
     root = dump.source_root
     if not root.is_dir() or root.resolve() != root:
         return
-    locked = support.locked_folders(root) | set(skip)
+    locked = set(skip)
+    if not include_locked:
+        locked.update(support.locked_folders(root))
     for candidate in _candidates(root, locked, include_form_slots and not dump.external):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
@@ -104,13 +106,15 @@ def project_files(dump, *, include_form_slots=False, skip=()):
             if path.exists() or path.resolve() != path or not descriptor.is_file():
                 continue
         rel = module.as_posix()
-        if dump.permission(rel, support=support)[0]:
+        if include_locked or dump.permission(rel, support=support)[0]:
             yield rel
 
 
-def _panel_files(dump, skip, panel, scope, folder, opened):
+def _search_files(dump, skip, panel, scope, folder, opened):
     # Narrow the walk without trusting paths from the browser or bypassing directory exclusions.
     root = dump.source_root
+    if dump.external and not root.exists() and dump.path(dump.external).is_file():
+        return
     if not root.is_dir() or root.resolve() != root:
         raise ValueError("Каталог проекта недоступен")
 
@@ -122,7 +126,8 @@ def _panel_files(dump, skip, panel, scope, folder, opened):
 
     restrict = descend if folder or opened is not None else None
     for candidate in _candidates(root, set(skip), False, panel, restrict):
-        panel()
+        if panel:
+            panel()
         module = Path(candidate).relative_to(dump.root)
         binary = module.suffix.lower() == ".bin"
         rel = (module.with_suffix(".bsl") if binary else module).as_posix()
@@ -131,7 +136,7 @@ def _panel_files(dump, skip, panel, scope, folder, opened):
             continue
         if binary:
             if "Ext" in module.parts and not (dump.root / rel).is_file():
-                panel(unavailable=True)
+                panel(unavailable=path)
         else:
             yield rel
 
@@ -157,7 +162,7 @@ def _positions(line, normalize, pattern):
 
 
 def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
-                whole_word=False):
+                whole_word=False, drafts=None, busy=False):
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
     literal = re.escape(needle)
@@ -167,16 +172,32 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
         if re.match(r"\w", query[-1]):
             literal += r"(?!\w)"
     pattern = re.compile(literal)
-    matches = []
-    files = _panel_files(dump, skip, panel, scope, folder, opened) if panel else sorted(project_files(dump, skip=skip))
+    matches, locked, unread = [], [], []
+
+    def result(truncated):
+        rows = matches + locked
+        response = dict(results=rows[:limit], truncated=truncated or len(rows) > limit)
+        if unread:
+            response.update(unread=unread[:20], unreadTotal=len(unread))
+        return response
+
+    files = _search_files(dump, skip, panel, scope, folder, opened)
+    if not panel:
+        files = sorted(files)
+    support = dump.support
     for rel in files:
         path = scope + rel
         try:
-            source = dump.path(rel).read_text("utf-8-sig")
+            raw = dump.path(rel).read_bytes()
+            source = raw.decode("utf-8-sig")
+            if panel and drafts and path in drafts:
+                source = drafts[path]
+            source = source.replace("\r\n", "\n").replace("\r", "\n")
         except (OSError, ValueError):
-            if not panel:
-                raise
-            panel(skipped=True)
+            if panel:
+                panel(skipped=True)
+            else:
+                unread.append(rel)
             continue
         if panel:
             panel(checked=True)
@@ -185,16 +206,31 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
         else:
             rows = source.split("\n") if panel else source.splitlines()
             lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
+        read_only = None
+        info = {}
         for number, line in lines:
+            if read_only is None:
+                read_only = not dump.permission(rel, support=support)[0]
+                if read_only:
+                    info["readOnly"] = True
+                if panel:
+                    info["revision"] = sha256(raw).hexdigest()
+                    if busy:
+                        info["reason"] = "Проект занят"
+            if read_only and len(locked) > limit:
+                break
             positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
             for position in positions:
                 if len(matches) == limit:
-                    return dict(results=matches, truncated=True)
-                hit = dict(modulePath=path, line=number, **position)
-                matches.append(hit)
+                    return result(True)
+                hit = dict(modulePath=path, line=number, **position, **info)
+                if not panel and read_only:
+                    locked.append(hit)
+                else:
+                    matches.append(hit)
                 if panel:
                     panel(hit)
-    return dict(results=matches, truncated=False)
+    return result(False)
 
 
 class LanguageServer:
@@ -688,7 +724,8 @@ class LanguageServer:
         uri = document.as_uri()
         if self.external_root and action in ('close','checkFile'):
             self._refresh_external()
-        if action in ('diagnostic','checkFile') and not self.dump.permission(path.relative_to(self.dump.root))[0]:
+        if (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')) and not self.dump.permission(
+                path.relative_to(self.dump.root))[0]:
             return dict(skipped=True,items=[])
         # Serialize the open/change/request/close sequence per file. A project
         # check must not hold up completion in an unrelated editor.

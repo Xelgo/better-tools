@@ -322,8 +322,8 @@ class CopyItems(unittest.TestCase):
 
     def test_command_source_of_the_same_form(self):
         # A typical configuration has a panel with the commands of a group.
-        raw = """<Form><ChildItems><UsualGroup name="Условия" id="1"/><CommandBar name="Команды" id="3"><ChildItems>
-            <ButtonGroup name="Панель" id="2">
+        raw = """<Form><ChildItems><UsualGroup name="Условия" id="1"/>
+            <CommandBar name="Команды" id="3"><ChildItems><ButtonGroup name="Панель" id="2">
             <CommandSource>Item.Условия</CommandSource></ButtonGroup></ChildItems></CommandBar></ChildItems></Form>"""
         self.file.write_bytes(raw.encode())
         result = save(self.dump, paste(self.dump, self.rel, self.copy("Панель"), parent="Команды"))
@@ -510,6 +510,8 @@ class CopyItems(unittest.TestCase):
         preview = page.locator(f"#preview [data-control='{page.evaluate('active.ref')}']").first
         preview.click(button="right")
         menu = page.locator("#context")
+        mod = "⌘" if sys.platform == "darwin" else "Ctrl+"
+        expect(menu.locator("small")).to_have_text([mod + "C", mod + "V"])
         menu.get_by_text("Копировать", exact=True).click()
         expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
         part("Состав").click(button="right")

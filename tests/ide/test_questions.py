@@ -289,6 +289,25 @@ class Questions(Browser):
             expect(page.locator("dialog.question")).to_have_count(0)
             self.assertIn("из другой выгрузки", module.read_text("utf-8-sig"))
 
+    def test_priority_keeps_the_directive_but_not_the_module_header(self):
+        other = shutil.copytree(self.root, self.folder / "other")
+        left = "// Описание\nПроцедура Слева()\nКонецПроцедуры\n"
+        right = "&НаКлиенте\n \n\nПроцедура Справа()\nКонецПроцедуры\n"
+        header = "// Заголовок модуля\n\n"
+        write(self.root, COMMON, header + left)
+        write(other, COMMON, header + right)
+        with self.session() as page:
+            page.locator(".projectRow").first.click(button="right")
+            page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.click(".moduleGear")
+            for mode, first, second in (("preferLeft", left, right), ("preferRight", right, left)):
+                page.select_option("#moduleMode", mode)
+                result = page.evaluate("""() => monaco.editor.getEditors().find(e =>
+                    e.getDomNode()?.closest('#moduleResult')).getModel().getLinesContent()""")
+                self.assertEqual("\n".join(result), header + first + "\n" + second)
+
     def test_closing_the_comparison(self):
         other = self.folder / "other"
         shutil.copytree(self.root, other)

@@ -613,7 +613,17 @@ window.gitTools = (() => {
 
   $("gitConnect").onclick = () => projects.connectGit(projects.nodes.find((n) => n.workspaceId === project));
   $("gitProject").onchange = (e) => select(e.target.value);
-  $("gitRefresh").onclick = () => {
+  $("gitRefresh").onclick = async () => {
+    const node = projects.nodes.find(n => n.workspaceId === project);
+    if (node && !node.project.gitRoot) {
+      try {
+        const state = await api("workspace");
+        if (node.workspaceId !== project || !projects.nodes.includes(node)) return;
+        node.project.gitRoot = state.projects.find(p => p.id === project)?.gitRoot || "";
+      } catch (error) {
+        return message(error.message, true);
+      }
+    }
     disabled.delete(project);
     void open();
   };

@@ -1,6 +1,5 @@
 window.formClipboard = (() => {
   const mime = "web application/x-bettertools-form-items";
-  const mod = /Mac/.test(navigator.platform) ? "Cmd+" : "Ctrl+";
 
   async function snapshot(t) {
     const copyItems = [...(t.multi || [t.ref])].map(id => t.byId.get(id).name);
@@ -35,10 +34,10 @@ window.formClipboard = (() => {
     const node = t.byId.get(t.ref);
     if (!node || !t.doc.formElementKinds || (host === $("outline") && t.leftPane === "interface")) return;
     if (node.orderGroup)
-      action("Копировать", "copy", !!t.previewing, () => run(t, host, true), mod + "C");
+      action("Копировать", "copy", !!t.previewing, () => run(t, host, true), ideSettings.commandKey("Ctrl+C"));
     const locked = !t.support || !!t.previewing || (!node.orderGroup && !node.support);
     if (node.orderGroup || t.doc.formElementKinds[node.kind])
-      action("Вставить", "clipboard-paste", locked, () => run(t, host, false), mod + "V");
+      action("Вставить", "clipboard-paste", locked, () => run(t, host, false), ideSettings.commandKey("Ctrl+V"));
   }
 
   for (const host of [$("outline"), $("preview")]) {

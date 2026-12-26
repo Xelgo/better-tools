@@ -146,6 +146,20 @@ class Session(Rules):
         self.assertEqual(self.stored(), good)
         self.assertEqual({key: self.session1c.settings[key] for key in good}, good)
 
+    def test_accepted_rules_survive_target_errors(self):
+        self.debug()
+        for command, kind, rules in (
+            ("getDbgTargets", "Server", dict(errors=True, filters=[])),
+            ("attachDetachDbgTargets", "ManagedClient", dict(errors=False, filters=[rule(FIRST)])),
+        ):
+            with self.subTest(command=command):
+                self.fake.refused = {command}
+                reply = self.configure(self.session1c.http.uid, types=[kind], users=[], **rules)
+                self.assertIn(command, reply["error"])
+                self.assertEqual(self.stored(), rules)
+                self.assertEqual(reply["session"], self.session1c.http.uid)
+                self.assertEqual({key: self.session1c.settings[key] for key in rules}, rules)
+
     def test_file(self):
         self.assertEqual(self.stored(), OFF)
         rules = dict(errors=True, filters=[rule(FIRST, False)])

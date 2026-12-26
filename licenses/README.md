@@ -16,6 +16,12 @@ Better Tools подключает локальный анализатор чер
 
 [Текст лицензии](BSL-Analyzer/LICENSE-MIT) · [Уведомления авторов](BSL-Analyzer/NOTICE) · [Сведения о лицензировании этой версии](https://github.com/itrous/bsl-analyzer/blob/e30d061e0f14480c19970e267e36fe38772d58fb/LICENSING.md)
 
+## Python для IDE
+
+Стартер по запросу скачивает [CPython 3.14.11](https://github.com/python/cpython/tree/28de0e370c679378fe11ef1de8aecc6df1329e99) в [сборке Astral 20261215](https://github.com/astral-sh/python-build-standalone/tree/e71e6429170678ded6b7c5033cb9a71254df6260). Архивы Better Tools не содержат Python. [Лицензия Python](https://github.com/python/cpython/blob/v3.14.11/LICENSE) и [лицензии компонентов сборки](https://github.com/astral-sh/python-build-standalone/blob/20261215/docs/running.md#licensing) действуют отдельно от [лицензии средств сборки](https://github.com/astral-sh/python-build-standalone/blob/20261215/LICENSE).
+
+Для распаковки стартер использует flate2 и [tar 0.4.47](https://github.com/alexcrichton/tar-rs/tree/345f692523563e3c57f204b936aa97c75320b610) ([MIT](tar-rs/LICENSE-MIT)) с [filetime 0.2.30](https://github.com/alexcrichton/filetime/tree/13bf4e976d2488444a9c0245fe05bf177126cb28) ([MIT](filetime/LICENSE-MIT)).
+
 ## Редактор и предпросмотр
 
 | Компонент | Назначение | Лицензия |

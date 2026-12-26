@@ -25,7 +25,9 @@
 }
 #formElementKinds option:checked {
   background: linear-gradient(#1768b7, #1768b7);
+  /* Chromium overrides the text color when a list loses focus. */
   color: white;
+  -webkit-text-fill-color: white;
 }
 #formElementKinds option:not(:checked):hover {
   background: var(--hover);

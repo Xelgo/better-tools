@@ -2,7 +2,8 @@
 globalThis.commonFormProperties = (nodes, changes = {}) => {
   if (!nodes.length || nodes.some((n) => !n?.orderGroup || n.support === 0)) return [];
   const value = (p) => changes[p.id] ?? p.value;
-  const indexes = nodes.map((n) => new Map(n.props.map((p) => [p.key, p])));
+  const groupKey = (p) => p.key + ":" + (p.language ?? "ru");
+  const indexes = nodes.map((n) => new Map(n.props.map((p) => [groupKey(p), p])));
   const result = [];
   for (const first of nodes[0].props) {
     if (
@@ -12,7 +13,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
       )
     )
       continue;
-    const group = indexes.map((index) => index.get(first.key));
+    const group = indexes.map((index) => index.get(groupKey(first)));
     if (group.some((p) => !p || p.kind !== first.kind)) continue;
     const prop = {
       ...first,

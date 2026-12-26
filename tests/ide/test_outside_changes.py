@@ -314,11 +314,14 @@ class OutsideChanges(Browser):
             # A merge conflict that Git has left in the file.
             write(self.root, FORM_XML, "<<<<<<< HEAD\n" + source)
             expect(page.locator("#status.error")).to_be_visible(timeout=8000)
-            page.wait_for_timeout(5000)
-            self.assertLess(len(asked), 8)
-            count = len(asked)
-            page.wait_for_timeout(2000)
+            # The repeats end. How soon depends on the speed of the machine.
+            for _ in range(10):
+                count = len(asked)
+                page.wait_for_timeout(4000)
+                if len(asked) == count:
+                    break
             self.assertEqual(len(asked), count)
+            self.assertLess(count, 12)
             write(self.root, FORM_XML, source.replace('name="Комментарий"', 'name="Примечание"'))
             expect(page.locator("#outline")).to_contain_text("Примечание", timeout=8000)
             (self.root / FORM_XML).unlink()

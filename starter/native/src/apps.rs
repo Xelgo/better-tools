@@ -209,8 +209,7 @@ impl Source {
     }
 }
 
-/// The kind and the version when this is an archive for this system with a correct checksum.
-fn package(name: &str, digest: &str) -> Option<Value> {
+pub fn target() -> String {
     let system = if cfg!(windows) {
         "win"
     } else if cfg!(target_os = "macos") {
@@ -223,7 +222,12 @@ fn package(name: &str, digest: &str) -> Option<Value> {
         "aarch64" => "arm64",
         other => other,
     };
-    let suffix = format!("-{system}-{arch}.zip");
+    format!("{system}-{arch}")
+}
+
+/// The kind and the version when this is an archive for this system with a correct checksum.
+fn package(name: &str, digest: &str) -> Option<Value> {
+    let suffix = format!("-{}.zip", target());
     let name = name.strip_prefix("better-tools-")?.strip_suffix(&suffix)?;
     let (kind, version) = name.split_once('-')?;
     let known = matches!(kind, "ide" | "starter") && parse(version).is_some();

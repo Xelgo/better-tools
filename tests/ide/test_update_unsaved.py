@@ -1,8 +1,10 @@
 """An update of a base offers to save the drafts of the updated projects. The command of 1C is answered in the page."""
 
 from contextlib import contextmanager
+from shutil import copytree
 import unittest
 
+from test_git_tree import start
 from test_module_panel import (CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Browser, descriptor, expect, open_module,
                                write)
 from test_outside_changes import documents
@@ -151,6 +153,52 @@ class Update(Browser):
             self.assertIn("// черновик", self.source(COMMON))
             self.assertEqual((self.runs[-1]["command"], self.runs[-1]["syncMode"]), ("update", "compare"))
             self.assertEqual(len(self.runs), 2)
+
+    def test_extension_review_leaves_the_configuration_draft_open(self):
+        with self.bound() as page:
+            self.edit(page, COMMON)
+            open_module(page, self.added())
+            page.evaluate("""id => createMerge({
+                post: async body => body.op === "review"
+                    ? {title: "База", alerts: [], updateProjects: [id], database: true,
+                       rows: [{id: 0, path: ["Дополнение", "Модуль"], file: "Module.bsl", kind: "edit"}]}
+                    : {progress: body},
+                progress: body => { window.merged = body; }
+            }).openReview("test")""", self.extension)
+            page.locator(".mergeRow.leaf input").check()
+            page.evaluate("() => { active.saving = true; }")
+            page.click("#mergeApply")
+            expect(page.locator("#mergeMessage")).to_contain_text("Сохраните или закройте")
+            page.evaluate("() => { active.saving = false; }")
+            page.click("#mergeApply")
+            page.click("dialog.question .yes")
+            expect(page.locator("#mergeDialog")).to_be_hidden()
+            self.assertEqual(page.evaluate("window.merged.selected"), [0])
+            self.assertEqual(self.dirty(page), [COMMON])
+            self.assertNotIn("// черновик", self.source(COMMON))
+
+    def test_folder_and_git_merge_check_drafts_in_other_projects_before_reload(self):
+        other = copytree(self.root, self.folder / "other")
+        start(self.root)
+        write(self.root, COMMON, "// Новая версия")
+        with self.bound() as page:
+            self.edit(page, self.added())
+            for source in ("folder", "git"):
+                page.locator(".projectRow").filter(has_text="src").first.click(button="right")
+                page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+                if source == "folder":
+                    page.fill("#wsCompareFolder", str(other))
+                else:
+                    page.select_option("#wsCompareSource", "git")
+                    expect(page.locator("#wsCommitList")).to_contain_text("Начало")
+                page.click("#wsApply")
+                page.locator(".mergeRow.leaf input").first.check()
+                page.click("#mergeApply")
+                expect(page.locator("#mergeMessage")).to_contain_text("Сохраните или закройте")
+                self.assertEqual(self.dirty(page), [self.added()])
+                page.click("#mergeCancel")
+                page.click("dialog.question .yes")
+                expect(page.locator("#mergeDialog")).to_be_hidden()
 
     def test_without_extensions_the_command_has_its_own_window(self):
         with self.bound(extension=False) as page:

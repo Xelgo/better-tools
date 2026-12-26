@@ -206,7 +206,7 @@
 .modern .caption.valueAbove {align-items:start;min-height:49px;color:var(--title)}
 .modern .caption[data-font] {min-height:16px;font:13px/16px var(--family)}
 .modern .caption[data-font=NormalTextFont] {font:16px/20px var(--family)}
-.modern .caption[data-font=LargeTextFont] {font:20px/28px var(--family)}
+.modern .caption[data-font=LargeTextFont] {font:20px/29px var(--family)}
 .modern .caption[data-font=ExtraLargeTextFont] {font:28px/38px var(--family)}
 .modern .withTip:after,.modern .calendarToday {color:var(--link)}
 .modern :is(.month,.month>div,.monthHeader>div) {border-color:var(--row-line)}
