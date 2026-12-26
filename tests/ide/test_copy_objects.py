@@ -218,10 +218,11 @@ class Objects(unittest.TestCase):
     def test_settings_and_read_only(self):
         mode = "<CompatibilityMode>Version8_3_27</CompatibilityMode>"
         ws = self.area(configuration(self.src, [("Catalog", "Товары")], mode))
-        write(self.src, CAT, descriptor("Catalog", "Товары", properties="<Comment>Catalog.Товары</Comment>"))
+        literal = '<Comment>name="Catalog.Товары"</Comment><FillValue xsi:type="xs:string">Catalog.Товары</FillValue>'
+        write(self.src, CAT, descriptor("Catalog", "Товары", properties=literal))
         data = self.copy(ws, ITEMS[1:])
         self.paste(ws, data)
-        self.assertIn("<Comment>Catalog.Товары</Comment>", (self.src / "Catalogs/Товары1.xml").read_text("utf-8-sig"))
+        self.assertIn(literal, (self.src / "Catalogs/Товары1.xml").read_text("utf-8-sig"))
         target = self.area(configuration(self.dst, version="2.21"))
         request = dict(op="preview", path=CONFIG, paste=data)
         with self.assertRaisesRegex(ValueError, "XML"):
@@ -354,6 +355,14 @@ class Objects(unittest.TestCase):
         page.fill("#treeCopyName", "ОбменДанными")
         page.click("#wsApply")
         expect(tree.get_by_text("ОбменДанными", exact=True)).to_be_visible()
+        select("Обмен")
+        tree.get_by_text("ОбменДанными", exact=True).first.click(modifiers=["ControlOrMeta"])
+        tree.focus()
+        page.keyboard.press("ControlOrMeta+c")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#wsFields")).to_contain_text("Обмен1")
+        expect(page.locator("#wsFields")).to_contain_text("ОбменДанными1")
+        page.click("#wsCancel")
         select("Товары")
         tree.get_by_text("Заказы", exact=True).first.click(modifiers=["ControlOrMeta"])
         tree.focus()

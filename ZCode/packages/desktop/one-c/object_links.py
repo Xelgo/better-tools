@@ -26,6 +26,13 @@ _LISTS = {"Content", "BasedOn", "Owners", "RegisterRecords", "FunctionalOptions"
 _OPTIONAL = {"ChoiceForm", "ChoiceParameterLinks", "LinkByType", "TypeLink", "FillValue", "UnfilledParentValue",
              "Numerator", "CommandName", "AuxiliaryForm", "DefaultForm", "CharacteristicExtValues"}
 _REF = re.compile(r"(?:(\w+):)?(\w+)\.(\w+)((?:\.\w+)*)")
+_XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+
+
+def link_text(node):
+    if len(node) or node.tag in _TEXT or node.get(_XSI_TYPE) == "xs:string":
+        return ""
+    return (node.text or "").strip()
 
 
 def reference(value):
@@ -55,12 +62,11 @@ def rename(raw, names, parts):
 
     # Only metadata leaves and attributes. A caption can itself be "Catalog.Name".
     pattern = r"""(\b(?:name|ref|xsi:type)=["'])([\w.:]+)(["'])"""
-    raw = re.sub(pattern, change, raw.decode()).encode()
+    raw = re.sub(r"<[\w:.-]+\s+[^<>]+>", lambda tag: re.sub(pattern, change, tag[0]), raw.decode()).encode()
     edits = {}
 
     def visit(node, path):
-        if not len(node) and node.tag not in _TEXT and node.text:
-            value = node.text.strip()
+        if value := link_text(node):
             new = update(value)
             if new != value:
                 edits[path] = escape(new).encode()
@@ -153,9 +159,9 @@ class Links:
 
         def visit(node, path, stack):
             stack.append((node, path))
-            if not len(node) and node.tag not in _TEXT:
-                missing((node.text or "").strip(), stack)
-            for key in ("name", "ref", "{http://www.w3.org/2001/XMLSchema-instance}type"):
+            if value := link_text(node):
+                missing(value, stack)
+            for key in ("name", "ref", _XSI_TYPE):
                 if node.get(key) and node.tag != "GeneratedType":
                     missing(node.get(key), stack)
             for child, key in indexed(node, path):

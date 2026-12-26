@@ -8,7 +8,7 @@ window.memberClipboard = (() => {
   const picked = n => multi.has(selected) && multi.has(n);
 
   function pick(e, n) {
-    const previous = selected;
+    const previous = treeSelection();
     const container = objectClipboard.container(n);
     const compatible = container ? container === objectClipboard.container(previous) :
       member(n) && member(previous) && n.owner === previous.owner;
