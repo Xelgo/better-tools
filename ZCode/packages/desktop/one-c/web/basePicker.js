@@ -86,7 +86,7 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
       else if (count) highlight((active + (e.key === "ArrowDown" ? 1 : -1) + count) % count);
     } else if (e.key === "Enter" && isPath() && (list.hidden || !list.childElementCount)) {
       e.preventDefault();
-      folder(input.value.trim());
+      void folder(input.value.trim());
     } else if (!list.hidden && (e.key === "Enter" || e.key === "Escape")) {
       e.preventDefault();
       if (e.key === "Enter") list.children[active]?.click();
