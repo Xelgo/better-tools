@@ -601,7 +601,7 @@ window.sheetEditor = (() => {
       sheetWidth:t.geometry.overrides.get(row(t,r).grid+":"+c) ?? width(t,r,c),sheetDetail:model(t,r,c).detail};
     $("sheetHeading").textContent=({assign:"Назначить имя",rename:"Переименовать область",
       remove:'Удалить имя "'+a?.name+'"?'}[action] || "Свойства · "+address(r,c));
-    $("sheetWarning").hidden=!(rename || remove);
+    $("sheetWarning").hidden = !(rename || remove);
     form.querySelector("button[type=submit]").textContent=remove?"Удалить":"Применить";
     const inputName=$("sheetName");
     inputName.setCustomValidity("");
