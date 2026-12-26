@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function themeChoice(value: unknown) {
@@ -12,6 +12,7 @@ function preference(folder: string, key: string) {
     const read = (...path: string[]) => JSON.parse(readFileSync(join(settings, ...path), "utf8"));
     const { storageId } = read("workspace-id.json");
     if (!/^[a-f0-9]{32}$/.test(storageId)) return "system";
+    if (key === "language" && !existsSync(join(settings, storageId, "language.json"))) return "ru";
     return read(storageId, key + ".json")[key];
   } catch {
     return "system";

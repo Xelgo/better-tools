@@ -251,7 +251,8 @@ class Workspace(browser.Browser):
                 result = page.request.post(page.url + "api/language", data={"language": value},
                                            headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"})
                 self.assertEqual(result.status, 400)
-            self.assertFalse(list(self.root.rglob("language.json")))
+            file, = (self.root / ".BetterTools").glob("*/language.json")
+            self.assertEqual(json.loads(file.read_text("utf8")), {"language": "system"})
             expect(page.locator("#queryCompare option").last).to_have_text("ЕСТЬ НЕ NULL")
             expect(page.locator("#queryVerify")).to_have_attribute("title", "Check query")
             expect(page.locator("#gitAction optgroup").last).to_have_attribute("label", "Working tree")
@@ -561,28 +562,50 @@ class Workspace(browser.Browser):
             self.assertFalse(list(external.rglob("language.json")))
             self.assertFalse((external / ".metadata").exists())
 
-    def test_older_workspace_follows_system_until_explicit_choice(self):
-        # The workspace already has settings and no language file.
+    def desktop_language(self, system):
+        module = (DESKTOP / "theme.ts").as_uri()
+        code = f'import {{ savedLanguage }} from "{module}"; console.log(savedLanguage(...process.argv.slice(1)))'
+        return subprocess.check_output(["node", "--input-type=module", "-e", code, self.root, system],
+                                       encoding="utf8").strip()
+
+    def test_older_workspace_stays_russian_until_explicit_choice(self):
+        self.assertEqual(self.desktop_language("en-US"), "en")
         with self.window("ru-RU") as page:
             page.evaluate("() => projects.post({theme:'dark'}, 'theme')")
         theme, = (self.root / ".BetterTools").glob("*/theme.json")
         original = theme.read_bytes()
-        for system, lang in (("ru-RU", "ru"), ("en-US", "en")):
+        file = theme.with_name("language.json")
+        file.rename(self.folder / "initial.json")
+        for system in ("en-US", "ru-RU"):
+            self.assertEqual(self.desktop_language(system), "ru")
             with self.window("de-DE", ONEC_SYSTEM_LANGUAGE=system) as page:
-                expect(page.locator("html")).to_have_attribute("lang", lang)
+                expect(page.locator("html")).to_have_attribute("lang", "ru")
                 self.settings(page)
-                expect(page.locator("#wsLanguage")).to_have_value("system")
+                expect(page.locator("#wsLanguage")).to_have_value("ru")
                 expect(page.locator("#wsTheme")).to_have_value("dark")
-                self.assertFalse(theme.with_name("language.json").exists())
-                if lang == "en":
-                    page.select_option("#wsLanguage", "ru")
-                    page.click("#wsApply")
-                    expect(page.locator(".question")).to_be_visible()
-        with self.window("en-US", ONEC_SYSTEM_LANGUAGE="en-US") as page:
-            expect(page.locator("html")).to_have_attribute("lang", "ru")
-            self.settings(page)
-            expect(page.locator("#wsLanguage")).to_have_value("ru")
+                self.assertEqual(json.loads(file.read_text("utf8")), {"language": "ru"})
+                if system == "ru-RU":
+                    page.select_option("#wsLanguage", "system")
+                    with page.expect_response("**/api/language"):
+                        page.click("#wsApply")
+        self.assertEqual(json.loads(file.read_text("utf8")), {"language": "system"})
+        self.assertEqual(self.desktop_language("en-US"), "en")
+        with self.window("en-US") as page:
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            expect(page.locator("html")).to_have_attribute("data-language", "system")
         self.assertEqual(theme.read_bytes(), original)
+
+    def test_broken_language_file_follows_system(self):
+        with self.window() as page:
+            page.evaluate("() => projects.post({language:'ru'}, 'language')")
+        file, = (self.root / ".BetterTools").glob("*/language.json")
+        file.write_text("{", "utf8")
+        for system, lang in (("en-US", "en"), ("ru-RU", "ru")):
+            self.assertEqual(self.desktop_language(system), lang)
+            with self.window(system) as page:
+                expect(page.locator("html")).to_have_attribute("lang", lang)
+                expect(page.locator("html")).to_have_attribute("data-language", "system")
+        self.assertEqual(file.read_text("utf8"), "{")
 
     def test_narrow_navigator_and_support_status(self):
         with self.window() as page:
@@ -643,6 +666,26 @@ class Starter(starter.Window):
                 self.assertIn("Could not create folder", result.stderr)
             else:
                 self.assertRegex(result.stderr, "Could not create folder|Не удалось создать папку")
+
+    def test_first_launch_and_upgrade(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder) / "one-c"
+            env = dict(os.environ, ZCODE_DATA_BASE_DIR=folder)
+
+            def page():
+                return json.loads(subprocess.check_output([env["BT_STARTER"], "--cli", "page"], env=env))
+
+            self.assertIn('data-language="system"', page())
+            (home / "starter.lock").touch()
+            self.assertIn('data-language="system"', page())
+            file = home / "starter-language.json"
+            file.rename(Path(folder) / "initial.json")
+            for _ in range(2):
+                self.assertIn('lang="ru" data-language="ru"', page())
+            self.assertEqual(json.loads(file.read_text("utf8")), {"language": "ru"})
+            file.write_text("{", "utf8")
+            self.assertIn('data-language="system"', page())
+            self.assertEqual(file.read_text("utf8"), "{")
 
     def test_languages(self):
         with TemporaryDirectory() as folder:

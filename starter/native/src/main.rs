@@ -273,6 +273,7 @@ fn profile() -> Result<PathBuf> {
         .context(tr!("Нет каталога профиля"))?;
     let home = profile.join("one-c");
     fs::create_dir_all(&home).with_context(|| tr!("Не удалось создать папку \"{path}\"", { path: home.display() }))?;
+    language::prepare(&home)?;
     Ok(dunce::canonicalize(profile)?)
 }
 

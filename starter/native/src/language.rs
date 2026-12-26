@@ -44,6 +44,18 @@ pub fn fill(text: &str, values: &[(&str, String)]) -> String {
     output
 }
 
+// The IDE also creates this directory. Check for the starter before it opens its lock.
+pub fn prepare(home: &Path) -> Result<()> {
+    let file = home.join(FILE);
+    if !file.try_exists()? {
+        let existing = [crate::WINDOW, "launcher.json", "starter-theme.json", "applications.json"]
+            .iter().any(|name| home.join(name).is_file());
+        let choice = if existing { "ru" } else { "system" };
+        write(&file, &json!({"language": choice}))?;
+    }
+    Ok(())
+}
+
 pub fn load(home: &Path) -> &'static str {
     let data = fs::read(home.join(FILE)).ok().and_then(|bytes| read(&bytes));
     match data.as_ref().and_then(|v| v["language"].as_str()) {
@@ -185,14 +197,34 @@ mod tests {
     }
 
     #[test]
-    fn old_profile_and_broken_file() {
+    fn first_launch_and_upgrade() {
+        for marker in [crate::WINDOW, "launcher.json", "starter-theme.json", "applications.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path();
+            fs::write(home.join(marker), "").unwrap();
+            prepare(home).unwrap();
+            assert_eq!(load(home), "ru");
+            write(&home.join(FILE), &json!({"language":"system"})).unwrap();
+            prepare(home).unwrap();
+            assert_eq!(load(home), "system");
+        }
+    }
+
+    #[test]
+    fn new_profile_and_broken_file() {
         let dir = tempfile::tempdir().unwrap();
+        prepare(dir.path()).unwrap();
+        fs::write(dir.path().join(crate::WINDOW), "").unwrap();
+        prepare(dir.path()).unwrap();
         assert_eq!(load(dir.path()), "system");
         for name in ["ru", "en", "system", "other"] {
             write(&dir.path().join(FILE), &json!({"language":name})).unwrap();
+            prepare(dir.path()).unwrap();
             assert_eq!(load(dir.path()), if name == "other" { "system" } else { name });
         }
         fs::write(dir.path().join(FILE), "{").unwrap();
+        prepare(dir.path()).unwrap();
         assert_eq!(load(dir.path()), "system");
+        assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), "{");
     }
 }

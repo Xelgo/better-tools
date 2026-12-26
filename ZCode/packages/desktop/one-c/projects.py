@@ -153,6 +153,8 @@ class Workspace:
         if self.file == self.index:
             prepare_private_dir(local_dir(dump.root))
             self.file = initialize_registry(self.index, dump.root, self.state)
+        if not checked(self.file.with_name("language.json")).exists():
+            ide_settings.save_language(self, "system" if saved is None else "ru", "")
         prepare_source(dump.root, self)
         self.prepare_projects(self.state["projects"])
         if not self.file.exists():
