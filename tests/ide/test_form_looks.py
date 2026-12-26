@@ -259,7 +259,7 @@ PLACES = """names => {
     const pane = document.querySelector(".paper"), {left, top} = (%s)();
     const canvas = Object.assign(document.createElement("canvas"), {width: 1000, height: 30});
     const pen = canvas.getContext("2d", {willReadFrequently: true});
-    pen.font = '13px "Segoe UI", sans-serif';
+    pen.font = "13px Arial, sans-serif";
     // The forms were measured by pixels, so the letters end at their last drawn column. The box of measureText is
     // a fraction and on Windows it is wider than the letters.
     const lettersEnd = text => {
@@ -574,6 +574,66 @@ def compare_samples(page, look, report=None, capture=None):
 
 
 class MeasuredForms(unittest.TestCase):
+    def test_nested_rows(self):
+        # The order and the report were measured at two window widths through the application.
+        header = group("Шапка", field("Номер"), field("Дата"), field("Статус"), way="HorizontalIfPossible")
+        grid = table("Товары", field("Товар"), bar=True, ViewStatusAddition={"ref": "Состояние"})
+        main = group("Главное", header, field("Клиент", OpenButton="true"), field("Соглашение"),
+                     item("Pages", "Разделы", item("Page", "Товары и услуги", grid), item("Page", "Оплата")))
+        order = across("Основа", main, group("Настройки", field("Склад"), title="Условия отгрузки"))
+        report = group("Параметры", group("Начало", field("Дата")),
+                       group("Право", item("RadioButtonField", "Вид", choices=["По дням", "По неделям", "По месяцам"]),
+                             field("Порог")), title="Параметры отчета", Behavior="Collapsible", way="HorizontalIfPossible")
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+            for look in ("light", "dark"):
+                show(page, "Отчет", [report], room=804, look=look)
+                self.assertEqual(page.locator(".input").evaluate_all("els => els.map(e => e.offsetWidth)"), [380, 380])
+                for room, width in ((1704, 451), (804, 337)):
+                    show(page, "Заказ", [order], room=room, look=look)
+                    boxes = page.evaluate(MODERN_BOXES, ["Номер", "Дата", "Статус", "Клиент", "Склад", "Товары"])
+                    for i, (x, y, w, _) in enumerate(boxes[:4]):
+                        self.assertEqual([x, y], [0, 25 + 81 * i])
+                        self.assertAlmostEqual(w, width - (40 if i == 3 else 0), delta=1)
+                    self.assertAlmostEqual(boxes[4][2], 451, delta=1)
+                    self.assertAlmostEqual(boxes[5][2], room - 451 - 16, delta=1)
+                    self.assertEqual(boxes[5][1], 530)
+                    self.assertEqual(page.locator(".viewStatus").count(), 0)
+                show(page, "Шапка отдельно", [header], room=804, look=look)
+                self.assertEqual(page.locator(".stackGroup").count(), 0)
+            browser.close()
+
+    def test_field_appearance(self):
+        cases = modern_forms()
+        with sync_playwright() as tools:
+            browser = tools.chromium.launch()
+            page = browser.new_page(viewport={"width": 1900, "height": 1060})
+            preview(page)
+            for look in ("taxi", "light", "dark"):
+                taxi = look == "taxi"
+                items, types, _ = cases["КнопкиВПоле"]
+                show(page, "Кнопки", items, types, 867, look)
+                self.assertEqual(page.locator(".input>.openRef").count(), 2 if taxi else 0)
+                left = page.locator(".zero").evaluate("e => e.getBoundingClientRect().x - e.parentElement.getBoundingClientRect().x")
+                if taxi:
+                    self.assertGreater(left, 80)
+                else:
+                    self.assertEqual(left, 11)
+                items, types, _ = cases["ШрифтыСтиля"]
+                show(page, "Шрифты", items, types, 867, look)
+                large = page.locator('[data-control="НLargeTextFont"]')
+                self.assertEqual(large.bounding_box()["height"], 24 if taxi else 29)
+                self.assertEqual(page.locator(".input").first.evaluate("e => [e.offsetWidth, e.offsetHeight]"),
+                                 [611, 34] if taxi else [451, 40])
+            show(page, "Надписи", cases["Надписи"][0], room=867)
+            self.assertEqual(page.locator(".caption").nth(1).bounding_box()["height"], 66)
+            tree = table("Дерево", field("Группа"), Representation="Tree", Width="30", HorizontalStretch="false")
+            show(page, "Остатки", [tree], room=867)
+            self.assertEqual(page.locator("th").bounding_box()["width"], 298)
+            browser.close()
+
     def test_samples(self):
         self.assertEqual(len(SAMPLES), 60)
         with sync_playwright() as tools:
@@ -584,9 +644,10 @@ class MeasuredForms(unittest.TestCase):
                 errors = compare_samples(page, look)
                 share(look + " 60", list(errors.values()))
                 share(look + " 5", [e for (name, _, _), e in errors.items() if name.startswith("Типов")])
-                # Only places that do not follow the letters of a left title: the fonts differ between machines.
-                # test_field_widths checks the widths of "ДлинаСтроки".
                 for size in ("wide", "narrow"):
+                    if look == "taxi":
+                        for key in SAMPLES["ДлинаСтроки"][look][size]:
+                            self.assertLessEqual(errors["ДлинаСтроки", size, key], 1)
                     for key in ("С5", "С20", "С50", "Ч5"):
                         self.assertLessEqual(errors["КолонкиПоТипу", size, key], 1)
                 name = "ВысотаПоровну" if look == "taxi" else "ВысотаСвободно"

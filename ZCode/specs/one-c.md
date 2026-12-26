@@ -1610,6 +1610,10 @@ Vertical groups with United=false share rows with their neighbours. A visible he
 
 Size rows from the inside out. Use the measured captions, embedded actions and natural widths of controls. At the preview's assumed screen width of 1920 px, stack a horizontal group if its natural width exceeds 1440 px. AlwaysHorizontal keeps a row. The panel width determines compression and scrolling. A missing Group on a usual group means horizontal.
 
+In 8.5, when a forced row pairs a flexible column with a settings column, allow for the settings and the gap in the 1440 px budget of a nested adaptive row. If that row stacks, reserve the natural width of the settings. Treat this as an estimate based on one measured form.
+
+Measure and draw Taxi text with Arial or its system fallback. Use 24 px lines for LargeTextFont labels and 34 px high single-line inputs with a 15 px width unit. In 8.5 use 29 px lines for these labels and keep the standard input size. Align numeric inputs on the left in 8.5. Show explicit OpenButton actions inside Taxi inputs and outside in 8.5. A single Taxi tree column fills the table viewport. Show sample filters automatically only for dynamic lists.
+
 Apply one multiplier to flexible widths. Each field stops at its own limit or minimum (normally 71 px in Taxi and 84 px in 8.5). A vertical group needs the width of its widest child at that multiplier. Group titles, tabs and command bars count with the width of their contents. A table keeps at least 160 px (a choice of the preview, not measured). Keep fixed controls together. Ignore ChildItemsWidth and MinWidth. MaxWidth applies only with AutoMaxWidth=false. Width on a flexible input sets its natural width and allows growth to at least the automatic limit unless an explicit maximum applies.
 
     XML or property draft → render controls → measure rows → allocate width

@@ -796,10 +796,10 @@ footer:has(.error) {
   --row-gap:9px;
   --column-gap:10px;
   --cell-padding:8px;
-  --text-font:13px/16px "Segoe UI",sans-serif;
-  --legend-font:16px/20px "Segoe UI",sans-serif;
+  --text-font:13px/16px Arial,sans-serif;
+  --legend-font:16px/20px Arial,sans-serif;
   gap:var(--row-gap);
-  font:13px/17px "Segoe UI",sans-serif;
+  font:13px/17px Arial,sans-serif;
   --label:84px;
   --label-gap:3px;
   --chooser-width:21px;
@@ -1004,6 +1004,9 @@ footer:has(.error) {
 .paper .numericValue.valueTitle {width:calc(var(--label) + var(--label-gap) + var(--value-width));min-height:20px}
 .paper .numericValue.valueAbove {width:var(--value-width)}
 .paper .caption {min-height:18px;line-height:16px}
+.paper:not(.modern) .caption:not(.formattedTitle,[data-font]) {padding-block:1px}
+.paper:not(.modern) .caption[data-font=LargeTextFont] {font-size:20px;line-height:24px}
+.paper .input[data-font=LargeTextFont] {font-size:20px;--field-height:34px}
 .paper .caption:not(.growAcross,.formattedTitle) {max-width:400px}
 .paper .check {min-height:17px;white-space:nowrap}
 .paper .caption.formattedTitle {display:block;white-space:pre-wrap;line-height:normal;max-width:100%}
