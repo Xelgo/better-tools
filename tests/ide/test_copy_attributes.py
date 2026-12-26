@@ -230,7 +230,8 @@ class Clipboard(unittest.TestCase):
                              ["Марка", "Масса"])
             expect(card.locator(".picked")).to_have_text("Масса")
             page.click("#undoDraft")
-            expect(card.get_by_text("Марка", exact=True)).to_have_count(0)
+            self.assertFalse(page.evaluate("active.doc.nodes.some(n => n.kind === 'Dimension')"))
+            expect(tree.locator(".selected .label")).to_have_text("Цены")
             expect(page.locator("#save")).to_be_disabled()
             show("Приход")
             if not tree.get_by_text("Строки", exact=True).is_visible():
@@ -249,6 +250,7 @@ class Clipboard(unittest.TestCase):
             card.get_by_text("Строки", exact=True).click()
             key("ControlOrMeta+v")
             expect(card.locator(".picked")).to_have_text("Строки1")
+            expect(tree.locator(".selected .label")).to_have_text("Строки1")
             page.click("#undoDraft")
             page.click("#undoDraft")
             self.assertFalse(page.evaluate("active.dirty"))
