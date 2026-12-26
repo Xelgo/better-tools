@@ -291,6 +291,31 @@ tool("get_configuration_properties", "Свойства основной конф
   return { revision: doc.revision, properties: doc.nodes[0].props };
 });
 tool(
+  "set_configuration_properties",
+  'Сохранить свойства корня основной конфигурации в исходниках. Возьмите projectName из list_projects, revision из get_configuration_properties. Укажите хотя бы одно свойство. Synonym меняет русский перевод. DefaultLanguage принимает ссылку на существующий язык, например Language.Английский. Ответ содержит revision и свойства корня. Пример аргументов для записи синонима. {"projectName":"Конфигурация","revision":"<из get_configuration_properties>","properties":{"Synonym":"Учёт"}}',
+  {
+    projectName: z.string().min(1),
+    revision: z.string().regex(/^[a-f0-9]{64}$/).describe("Редакция из get_configuration_properties."),
+    properties: z
+      .strictObject({
+        Name: z.string().min(1).optional().describe("Имя конфигурации по правилам 1С, до 80 символов."),
+        Synonym: z.string().optional().describe("Русский синоним. Пустая строка очищает перевод."),
+        DefaultLanguage: z.string().min(1).optional().describe("Существующий язык в формате Language.Имя."),
+      })
+      .refine((values) => Object.keys(values).length > 0, "Укажите хотя бы одно свойство.")
+      .meta({ minProperties: 1 }),
+  },
+  async ({ projectName, revision, properties }) => {
+    const saved = await api("save", "Configuration.xml", {
+      revision,
+      configurationProject: projectName,
+      configurationProperties: properties,
+    });
+    return { revision: saved.revision, properties: saved.nodes[0].props };
+  },
+  false,
+);
+tool(
   "get_metadata_objects",
   "Список объектов верхнего уровня с фильтром и страницами. Для расширения origin: own - собственный, borrowed - заимствованный, unknown - описание объекта не прочитано.",
   {

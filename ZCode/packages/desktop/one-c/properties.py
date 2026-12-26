@@ -993,6 +993,31 @@ def inspect_xml(raw: bytes) -> dict:
     return {"nodes": nodes}
 
 
+def configuration_changes(raw, values):
+    """Resolve the MCP allowlist to the field IDs used by the IDE save."""
+    if (not isinstance(values, dict) or not values or values.keys() - {"Name", "Synonym", "DefaultLanguage"}
+            or not all(isinstance(value, str) for value in values.values())):
+        raise ValueError("Укажите Name, Synonym или DefaultLanguage строковыми значениями")
+    root = inspect_xml(raw)["nodes"][0]
+    if root["kind"] != "Configuration":
+        raise ValueError("Требуется корень конфигурации")
+    if "DefaultLanguage" in values:
+        language = values["DefaultLanguage"]
+        languages = xml(raw)[0].findall("ChildObjects/Language")
+        # Свойство IDE может показывать прежнее значение отсутствующего языка.
+        if not any(item.text and language == "Language." + item.text for item in languages):
+            raise ValueError("Укажите существующий язык конфигурации в формате Language.Имя")
+    changes = {}
+    for key, value in values.items():
+        fields = [p for p in root["props"] if p["key"] == key and "language" not in p]
+        if len(fields) != 1:
+            if key == "Synonym" and not fields and any(p["key"] == key for p in root["props"]):
+                raise ValueError("У свойства Synonym нет русского перевода")
+            raise ValueError(f"Свойство {key} недоступно для однозначного изменения")
+        changes[fields[0]["id"]] = value
+    return changes
+
+
 def _spans(raw, wanted, whole=False):
     """Locate a complete element for a move, or one leaf's text for editing."""
     parser = expat.ParserCreate()
