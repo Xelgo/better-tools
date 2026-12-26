@@ -159,10 +159,19 @@ def table_fields(obj):
     return source_fields
 
 
-def selection(attr, main, dump):
+def sections(obj):
+    if obj is None:
+        return set()
+    return {e.text.casefold() for e in obj.findall("ChildObjects/TabularSection/Properties/Name") if e.text}
+
+
+def selection(attr, obj, dump, implicit):
     """Return known columns and whether the selection is complete enough to reject other paths."""
+    main = table_fields(obj)
     if attr.findtext("Settings/ManualQuery") != "true":
+        implicit.update(sections(obj))
         return main, bool(main)
+    main_name = attr.findtext("Settings/MainTable", "").casefold()
     # Mask literals before splitting the batch. Keep a token for an unnamed string expression.
     text = re.sub(r'//[^\r\n]*|"[^"]*"', lambda m: " " if m[0].startswith("//") else "?",
                   attr.findtext("Settings/QueryText", ""))
@@ -173,60 +182,96 @@ def selection(attr, main, dump):
                      r"(?:ПЕРВЫЕ|TOP)\s+\d+)\b\s*)*", query, re.I)
     if not start or re.search(r"\b(?:ПОМЕСТИТЬ|INTO)\b", query, re.I):
         return {}, False
-    query = query[start.end():]
+    query = re.split(r"\b(?:ОБЪЕДИНИТЬ|UNION)\b", query[start.end():], maxsplit=1, flags=re.I)[0]
     complete = not re.search(r"\b(?:ВЫБРАТЬ|SELECT)\b", query, re.I) and query.count("(") == query.count(")")
+    # The prefix of a virtual table or a tabular section is not its source.
+    sources = re.search(r"\b(?:ИЗ|FROM)\b(.*?)(?:\b(?:ГДЕ|WHERE|СГРУППИРОВАТЬ|GROUP|УПОРЯДОЧИТЬ|ORDER)\b|$)", query, re.I | re.S)
+    if (sources and "," in sources[1]) or re.search(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+\w+\s*\.\s*\w+\s*\.", query, re.I):
+        complete = False
     tables = {}
     for prefix, name, alias in re.findall(
             r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(\w+)\s*\.\s*(\w+)(?:\s+(?:КАК|AS)\s+(\w+))?", query, re.I):
         kind = TABLES.get(prefix.casefold().replace("ё", "е"))
         if kind:
             table = kind + "." + name
-            fields = main if table == attr.findtext("Settings/MainTable") else table_fields(source(dump, table))
-            tables[(alias or name).casefold()] = fields
+            target = obj if table.casefold() == main_name else source(dump, table)
+            tables[(alias or name).casefold()] = (target, main if target is obj else table_fields(target))
+    # 1C supplies these fields only when the query does not select them from the main table.
+    automatic = set()
+    if obj is not None:
+        automatic = {"Ref", "DeletionMark", "IsFolder", "Date", "Posted", "Period", "Recorder", "LineNumber"}.intersection(DEFAULTS.get(obj.tag, ()))
+        automatic.update(e.text for e in obj.findall("ChildObjects/Dimension/Properties/Name"))
+    elif main_name:
+        complete = False
     result = {}
-    single = next(iter(tables.values())) if len(tables) == 1 else None
+    used = set()
+
+    def add(key, info):
+        number = 0
+        suffix = ""
+        while (key + suffix).casefold() in used or (info[0] + suffix).casefold() in used:
+            number += 1
+            suffix = str(number)
+        result[key + suffix] = (info[0] + suffix, info[1], info[2])
+        used.update(((key + suffix).casefold(), (info[0] + suffix).casefold()))
+
+    single = next(iter(tables.values())) if len(tables) == 1 else (None, {})
     for alias, field, owner in projection(query):
-        fields = tables.get(owner) if owner else single
+        target, fields = tables.get(owner, (None, {})) if owner else single
         if field == "*":
             # An unqualified star may also include temporary tables, which have no metadata.
             if not owner and len(tables) != len(re.findall(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\b", query, re.I)):
                 complete = False
-            groups = [fields] if owner else tables.values()
-            if not groups or not all(groups) or not complete:
+            groups = [(target, fields)] if owner else tables.values()
+            if not groups or not all(group for _, group in groups) or not complete:
                 complete = False
                 continue
-            for group in groups:
-                result.update(group)
+            for table_obj, group in groups:
+                implicit.update(sections(table_obj))
+                if group is main:
+                    automatic.clear()
+                for key, info in group.items():
+                    add(key, info)
             continue
-        key, info = next(((key, info) for key, info in (fields or {}).items()
+        key, info = next(((key, info) for key, info in fields.items()
                           if field.casefold() in (key.casefold(), info[0].casefold())), (field, None))
+        if fields is main:
+            automatic.discard(key)
+        if fields and not info:
+            for standard, label in (("DataVersion", "ВерсияДанных"), ("PointInTime", "МоментВремени")):
+                if field.casefold() in (standard.casefold(), label.casefold()):
+                    key, info = standard, (label, label, "")
         if alias and NAME.fullmatch(alias):
-            result[alias] = (alias, info[1] if info and alias == info[0] else alias, info[2] if info else "")
+            if alias.casefold() in used:
+                complete = False
+            add(alias, (alias, info[1] if info and alias == info[0] else alias, info[2] if info else ""))
         elif info:
-            result[key] = info
+            add(key, info)
         else:
             complete = False
             if NAME.fullmatch(field):
                 result[field] = (field, field, "")
+    for key in automatic.intersection(main):
+        implicit.update((key.casefold(), main[key][0].casefold()))
     return result, complete and bool(result)
 
 
 def columns(attr, obj, dump):
-    result, complete = selection(attr, table_fields(obj), dump)
+    implicit = {"defaultpicture", "settingscomposer", "filter", "order"}
+    result, complete = selection(attr, obj, dump, implicit)
     for field in attr.findall("Settings/CalculatedField"):
         name = field.findtext("dataPath", "")
         if NAME.fullmatch(name):
             result[name] = (name, localized(field, "title") or name, "")
         else:
             complete = False
-    return result, complete
+    return result, complete, implicit
 
 
-def bindings(root, attr, fields, complete, dump):
+def bindings(root, attr, fields, complete, implicit, dump):
     """Only the first field belongs to the selection. A reference may have further members."""
     name = attr.get("name").casefold()
     known = {value.casefold() for key, info in fields.items() for value in (key, info[0])}
-    implicit = {"defaultpicture", "settingscomposer", "filter", "order"}
     always = [e.text for e in attr.findall("UseAlways/Field") if e.text]
 
     def missing(path):

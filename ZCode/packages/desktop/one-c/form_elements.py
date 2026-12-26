@@ -100,8 +100,8 @@ def data_paths(root, owner, dump=None):
             obj = sources.get((kind, name))
             if obj is None or obj.findtext("Properties/ObjectBelonging") == "Adopted":
                 obj = dynamic_list.source(dump, table)
-            fields, complete = dynamic_list.columns(attr, obj, dump)
-            result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, dump))
+            fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
+            result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, implicit, dump))
             for key, (label, title, datatype) in fields.items():
                 path = prefix + "." + key
                 result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
@@ -447,16 +447,19 @@ def project(dump, rel, raw, structure, draft, support, mode):
                     raw = drop_lost_fields(raw, table, name, available)
         elif "dynamicList" in step:
             spec = step["dynamicList"]
-            if not isinstance(spec, dict) or spec.keys() != {"name", "settings"} or not mode:
+            if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
                 raise ValueError("Настройки списка недоступны для изменения")
             name = creation.validate_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
-            raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
+            if "removeAlways" in spec:
+                available = paths(dump, rel, raw, draft)
+                lost = available.get(name, {}).get("lostAlways")
+                if not lost or lost != spec["removeAlways"]:
+                    raise ValueError("Состав полей изменился. Проверьте список заново.")
+                raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
+            else:
+                raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
             available = paths(dump, rel, raw, draft)
-            info = available[name]
-            if not info["unchecked"] and info["lostAlways"]:
-                raw = drop_lost_fields(raw, None, name, available, lost_always=info["lostAlways"])
-                info["removedAlways"] = info.pop("lostAlways")
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)

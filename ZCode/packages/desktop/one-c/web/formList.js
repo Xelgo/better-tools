@@ -34,15 +34,9 @@ window.formList = (() => {
       if (n.kind === "Table") check(formProp(t, n, "RowPictureDataPath"), "Данные картинки строки — ");
     }
     for (const path of info.lostAlways || []) missing.add('"Использовать всегда" — ' + path);
-    const messages = [];
-    if (missing.size) {
-      messages.push("1С не загрузит форму, пока путь не исправлен. " + [...missing].join(". ") + ".",
-        "Верните поле в запрос, удалите лишнюю колонку или исправьте путь к картинке.");
-      if (info.lostAlways?.length) messages.push('Чтобы убрать поле из "Использовать всегда", примените настройки списка.');
-    }
-    if (info.removedAlways?.length) messages.push('Убрано из "Использовать всегда" — ' + info.removedAlways.join(", ") + ".");
-    if (messages.length) messages.push("Проверьте отбор, порядок и условное оформление.");
-    return { text: messages.join(" "), error: missing.size > 0 };
+    if (!missing.size) return { text: "" };
+    return { error: true, text: "1С не загрузит форму, пока путь не исправлен. " + [...missing].join(". ") +
+      ". Проверьте отбор, порядок и условное оформление.", lostAlways: info.lostAlways };
   }
   function properties(t, node) {
     const s = settings(t, node);
@@ -55,11 +49,14 @@ window.formList = (() => {
     ];
     const lost = node.extensionOrigin !== "source" && warning(t, node.name);
     if (lost?.text) rows.push([lost.error ? "MissingPaths" : "ListNotice", "Пути к данным", lost.text]);
+    if (lost?.lostAlways?.length && t.support && node.support)
+      rows.push(["RemoveAlways", "Использовать всегда", "Убрать из списка", lost.lostAlways]);
     if (s.manual) {
       rows.push(["QueryText", "Текст запроса", s.query.length > 80 ? s.query.slice(0, 80) + "…" : s.query || "Открыть…"]);
       if (!s.table) rows.push(["KeyField", "Поля ключа", s.keys.join(", ") || "Не выбраны"]);
     }
-    return rows.map(([key, label, value]) => ({ key, label, value, group: "Динамический список", kind: "formDetail", list: true }));
+    return rows.map(([key, label, value, removeAlways]) =>
+      ({ key, label, value, removeAlways, group: "Динамический список", kind: "formDetail", list: true }));
   }
   function open(t, node, focus) {
     const doc = t.doc, s = settings(t, node);
@@ -89,8 +86,7 @@ window.formList = (() => {
           keyType: customKey ? key.value : "",
           keys: customKey && key.value !== "RowNumber" ? keys.value.split(/[,\s]+/).filter(Boolean) : [],
         };
-        const info = doc.formPaths?.[node.name];
-        if (JSON.stringify(next) !== JSON.stringify(s) || info?.lostAlways?.length)
+        if (JSON.stringify(next) !== JSON.stringify(s))
           await formElementsDraft.changeList(t, { name: node.name, settings: next });
       });
     const table = $("listTable"), query = $("listQuery"), manual = $("listManual");

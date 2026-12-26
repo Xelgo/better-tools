@@ -157,7 +157,11 @@ window.formPropertyGroups = (() => {
     if (p.kind === "formDetail") {
       const open = document.createElement("button");
       open.textContent = p.list ? p.value : "Открыть";
-      if (p.list) {
+      if (p.removeAlways) {
+        open.title = "Убрать только эти поля из списка \"Использовать всегда\" — " + p.removeAlways.join(", ");
+        open.onclick = () => formElementsDraft.changeList(t, { name: node.name, removeAlways: p.removeAlways })
+          .catch(e => status(e.message, true));
+      } else if (p.list) {
         open.title = "Открыть настройки списка";
         open.onclick = () => formList.open(t, node, p.key);
         div.ondblclick = () => formList.open(t, node, p.key);
