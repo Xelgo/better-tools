@@ -63,6 +63,40 @@ class ObjectCommands(Browser):
             page.keyboard.press("Escape")
             expect(page.locator("#wsDialog")).to_be_hidden()
 
+    def test_escape_during_failed_help_save(self):
+        with self.session() as page:
+            page.evaluate(OPEN_HELP, CARD)
+            source = page.locator("#helpSource")
+            source.fill("Черновик")
+            pending = []
+            page.route("**/api/save", pending.append)
+            with page.expect_request("**/api/save"):
+                page.keyboard.press("ControlOrMeta+s")
+            page.keyboard.press("Escape")
+            pending[0].fulfill(status=409, json={"error": "Файл изменился на диске"})
+            error = page.locator("#wsError")
+            expect(error).to_contain_text("изменился на диске")
+            page.keyboard.press("Escape")
+            expect(source).to_be_visible()
+            expect(source).to_have_value("Черновик")
+            expect(error).to_contain_text("ещё раз Esc")
+
+    def test_undo_typing_in_crlf_help(self):
+        path = self.root / "Catalogs" / CATALOG / "Ext/Help/ru.html"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"<p>Help</p>\r\n")
+        with self.session() as page:
+            page.evaluate(OPEN_HELP, CARD)
+            source = page.locator("#helpSource")
+            expect(source).to_have_value("<p>Help</p>\n")
+            page.keyboard.press("a")
+            self.assertTrue(page.evaluate(BLOCKS_CLOSE))
+            page.keyboard.press("Backspace")
+            self.assertFalse(page.evaluate(BLOCKS_CLOSE))
+            expect(page.locator("#wsTitle")).not_to_contain_text("*")
+            page.keyboard.press("Escape")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+
     def test_new_draft_before_watcher_sees_save(self):
         with self.session() as page:
             # Deliver the notification only after the user has started a second edit.
