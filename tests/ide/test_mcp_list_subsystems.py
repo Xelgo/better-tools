@@ -1,8 +1,12 @@
 """Read subsystem composition from the selected XML export through MCP."""
 
 import json
+from pathlib import Path
+import sys
 import subprocess
 from xml.etree import ElementTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from check_forms import descriptor, write
 from test_mcp_modules import McpArea, PURPOSE
