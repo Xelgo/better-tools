@@ -95,13 +95,27 @@ async function resolve(schema, address, { api: read, missing } = { api }) {
   return { path, doc, node, kind, revision: doc.revision };
 }
 
+const numberSigns = new Map([
+  ["any", "Any"],
+  ["nonnegative", "Nonnegative"],
+  ["любой", "Any"],
+  ["неотрицательный", "Nonnegative"],
+  ["неотрицательное", "Nonnegative"],
+]);
 function dataType(raw) {
   const value = String(raw);
-  const match = /^(String|Строка|Number|Число)(?:\((\d+)(?:,\s*(\d+))?\))?$/iu.exec(value);
+  const match = /^(String|Строка|Number|Число)(?:\((\d+)(?:,\s*(\d+)(?:,([^,()]+))?)?\))?$/iu.exec(value);
   if (match) {
     const number = /number|число/iu.test(match[1]);
+    let sign;
+    if (match[4] !== undefined) {
+      // 数值符号是类型限定符，读取器将其与长度和精度一起写入。
+      if (!number) throw Error("Допустимый знак задаётся только для числового типа.");
+      sign = numberSigns.get(match[4].trim().toLowerCase());
+      if (!sign) throw Error("Допустимый знак числа должен быть Any или Nonnegative.");
+    }
     return number
-      ? { type: "decimal", digits: Number(match[2] || 15), fraction: Number(match[3] || 0) }
+      ? { type: "decimal", digits: Number(match[2] || 15), fraction: Number(match[3] || 0), sign }
       : { type: "string", length: Number(match[2] || 50) };
   }
   const [type, reference, ...rest] = value.split(".");
@@ -383,9 +397,10 @@ const formOptions = {
     .optional(),
   setAsDefault: z.boolean().optional(),
 };
+const numberTypeGuide = 'Для неотрицательного числа передайте в properties {"name":"type","value":"Number(15,2,Nonnegative)"}. Number(15,2,Any) разрешает любой знак, как и Number(15,2). Также принимаются Число, Неотрицательный, Неотрицательное и Любой.';
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedProject,
@@ -405,7 +420,7 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
+  "Сохранить свойства объекта или поля по FQN. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений передайте RegisterRecords массивом ссылок.",
   edit,
   (args, project) => change(args, false, project),
   changedProject,
