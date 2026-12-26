@@ -314,7 +314,7 @@ window.metadataTools = (() => {
     if (t?.saving || t?.previewing) return;
     const formAttribute = t?.mode === "form";
     if (t) projects.focus(t.n);
-    const revision = t
+    let revision = t
       ? null
       : api("metadata",configuration.path).then(
           (data) => data.revision,
@@ -364,6 +364,24 @@ window.metadataTools = (() => {
       suggested = "",
       busy = false;
     const prefix = t ? "" : schema.prefix;
+    const project = projects.forPath(configuration.path);
+    async function borrowType(node) {
+      if (busy || field("Done").disabled) return false;
+      busy = field("Form").inert = true;
+      field("Error").textContent = "";
+      try {
+        await projects.borrowType(node, project.workspaceId);
+        if (!projects.objects(node.kind, project).some(n => n.label === node.label))
+          throw Error("Не удалось обновить список типов");
+        if (!t) revision = project.schema.revision;
+        return true;
+      } catch (err) {
+        field("Error").textContent = err.message;
+        return false;
+      } finally {
+        busy = field("Form").inert = false;
+      }
+    }
     const suggest = () => {
       if (manual) return;
       const raw = name.value.startsWith(prefix) ? name.value.slice(prefix.length) : name.value;
@@ -438,6 +456,8 @@ window.metadataTools = (() => {
       const objectOnly = formAttribute && editing && formProp(t, editing, "MainAttribute") === "true";
       editor = hasType ? dataTypeEditor(schema, initial, {
         numeric, focusType, formAttribute, objectOnly, adopted: prop?.adopted,
+        extension: !locked && project.project.kind === "extension" && project.project.owner ? project : null,
+        borrowType,
       }) : null;
       showField("Template", ["Template","CommonTemplate"].includes(k));
       template.onchange();

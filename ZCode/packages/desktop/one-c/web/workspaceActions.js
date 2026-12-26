@@ -130,6 +130,7 @@ window.workspaceActions = ({
     const destination = target.project.prefix + request.path.slice(source.project.prefix.length);
     if (tabs.some(t => {
       if (!(t.dirty || t.saving || t.previewing)) return false;
+      if (request.typeOnly) return [target.cfg.path, destination, request.path].includes(t.path);
       if (!module)
         return t.n.workspaceId === id || t.path === request.path || t.path?.startsWith(request.path.slice(0, -4) + "/");
       if (t.n.workspaceId !== id) return false;
@@ -137,13 +138,13 @@ window.workspaceActions = ({
       return t.path === target.cfg.path || destination.startsWith(t.path.slice(0, -4) + "/");
     }))
       throw Error("Сначала сохраните изменения объекта и расширения.");
-    const follow = !request.ref && !request.formAttribute;
+    const follow = !request.ref && !request.formAttribute && !request.typeOnly;
     const serial = treeRequest;
     borrowing.add(id);
     try {
       const result = await post({...request, id, mainAttribute});
       if (byId.get(id) !== target) return;
-      await window.refreshBorrowedMetadata(target, result.paths, follow ? result.path : null);
+      await window.refreshBorrowedMetadata(target, result.paths, follow || request.typeOnly ? result.path : null, request.typeOnly);
       const draft = follow && await openBorrowed(request, result, target, serial);
       if (module && draft) {
         if (handler) moduleBorrow.insert(draft, handler, result.prefix);
@@ -158,6 +159,10 @@ window.workspaceActions = ({
     } finally {
       borrowing.delete(id);
     }
+  }
+  function borrowType(node, id) {
+    return submitBorrow({op:"borrow", revision:currentRevision(), path:node.path, kind:node.kind,
+      name:node.label, typeOnly:true}, id);
   }
   async function borrowFormAttribute(t, formAttribute, mainAttribute = "") {
     const target = byId.get(t.n.workspaceId);
@@ -315,5 +320,5 @@ window.workspaceActions = ({
     else if (kind !== "configuration" && owners.length) $("wsParent").focus();
   }
   return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, adopted, projectSettings,
-    originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
+    originalAction, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

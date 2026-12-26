@@ -1,5 +1,7 @@
 // The dialog owns the selection until OK. Filtering only changes visible rows.
-window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups }) => {
+window.dataTypeEditor = (schema, initial, {
+  numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups, extension, borrowType,
+}) => {
   const field = key => $("metadata" + key);
   const tree = field("Types"), search = field("Search"), compound = field("Compound");
   const labels = sourceGroups ? Object.create(null) : { ...schema.typeLabels };
@@ -122,7 +124,9 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
     return '<div class="typeRow' + (name || enums[type] ? " child" : "") + '" data-type="' + key + '">' +
       twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
   }
+  const candidates = new Map();
   function render() {
+    candidates.clear();
     const query = normalized(search.value);
     const rows = [];
     for (const type of keys) {
@@ -135,11 +139,16 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
         if (open) for (const [key, text] of items) rows.push(row(key, text));
         continue;
       }
-      let names = [];
+      let names = [], available = [];
       if (groups[type] && (open || query)) {
         if (sourceGroups) names = sourceGroups.get(type).names;
         else {
-          names = projects.objects(groups[type]).map(n => n.label);
+          names = projects.objects(groups[type], extension || undefined).map(n => n.label);
+          if (query && extension) {
+            available = projects.group(groups[type], extension).filter(n =>
+              n.workspaceId === extension.project.owner && n.exists !== false &&
+              (match || normalized(label + "." + n.label).includes(query)));
+          }
           for (const item of initial) {
             if (item.type === type && item.reference && !names.includes(item.reference)) names.push(item.reference);
           }
@@ -147,11 +156,18 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
         if (!match) names = names.filter(n => normalized(label + "." + n).includes(query) ||
           (!!sourceGroups && normalized(type + "." + n).includes(query)));
       }
-      if (!match && !names.length) continue;
+      if (!match && !names.length && !available.length) continue;
       rows.push(row(type, label, "", open));
       if (!open) continue;
       for (const name of names) rows.push(row(type, name, name));
-      if (groups[type] && open && !names.length) rows.push('<div class="typeEmpty">Нет объектов</div>');
+      for (const node of available) {
+        const key = type + "." + node.label;
+        candidates.set(key, node);
+        rows.push('<div class="typeRow child typeCandidate" data-borrow="' + esc(key) + '">' +
+          nodeIcon(node.kind) + '<span title="' + esc(node.label) + '">' + esc(node.label) + '</span>' +
+          '<small>Основная конфигурация</small><button type="button">Добавить в расширение</button></div>');
+      }
+      if (groups[type] && !names.length && !available.length) rows.push('<div class="typeEmpty">Нет объектов</div>');
     }
     tree.innerHTML = rows.join("") || '<div class="typeEmpty">Ничего не найдено</div>';
     refresh();
@@ -183,7 +199,17 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
       e.target.title = modeNames[e.target.value];
     } else choose(e.target.value, e.target.checked);
   };
-  tree.onclick = e => {
+  tree.onclick = async e => {
+    const candidate = e.target.closest(".typeCandidate button");
+    if (candidate) {
+      const key = candidate.parentElement.dataset.borrow;
+      if (await borrowType(candidates.get(key))) {
+        choose(key, true);
+        render();
+        focus();
+      }
+      return;
+    }
     const row = e.target.closest("[data-type]");
     if (!row || e.target.closest("input, select")) return;
     const key = row.dataset.type;
@@ -223,9 +249,9 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
   search.onkeydown = e => {
     if (!["ArrowDown", "Enter"].includes(e.key)) return;
     e.preventDefault();
-    const first = tree.querySelector(".child input") || tree.querySelector("input");
+    const first = tree.querySelector(".child input, .typeCandidate button") || tree.querySelector("input");
     first?.focus();
-    if (first && e.key === "Enter") choose(first.value, true);
+    if (first?.matches("input") && e.key === "Enter") choose(first.value, true);
   };
   render();
   return { read, focus };
