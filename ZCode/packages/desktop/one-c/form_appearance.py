@@ -39,6 +39,8 @@ def _known(node):
     if (len(node) and (node.text or "").strip()) or any((c.tail or "").strip() for c in node):
         return False
     if tag == "value" and kind == "v8ui:Font":
+        if node.get("kind") == "AutoFont":
+            return not len(node) and not (node.text or "").strip() and set(node.attrib) == {TYPE, "kind"}
         return (not len(node) and not (node.text or "").strip() and node.get("ref")
                 and node.get("kind") in ("StyleItem", "WindowsFont")
                 and not node.attrib.keys() - {TYPE, "ref", "kind", "height", "bold", "italic", "underline", "strikeout"})

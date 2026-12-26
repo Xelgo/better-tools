@@ -49,7 +49,9 @@
 .apEditor .dcs-ca-top:nth-child(2) {display:block}
 .apEditor .dcs-rows-box {min-height:74px;max-height:165px}
 .apEditor .dcs-tool {cursor:pointer}
-.apEditor .dcs-add-form {z-index:50;box-shadow:0 6px 22px #0004}
+.apEditor .dcs-add-form {z-index:50;min-width:min(400px,65vw);box-shadow:0 6px 22px #0004}
+.apEditor .dcs-add-buttons .dcs-button {background:var(--sidebg);color:var(--fg);border-color:var(--line)}
+.apEditor .dcs-add-buttons .dcs-button:hover {background:var(--active)}
 .apEditor [inert] {opacity:.52}
 .apExtra {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 15px;border-top:1px solid var(--line);padding-top:10px}
 .apExtra>div {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:4px}

@@ -204,6 +204,24 @@ class Appearance(unittest.TestCase):
         self.assertEqual(params["РежимПодсветки"].text, "Auto")
         self.assertFalse(describe(self.file.read_bytes())[0]["locked"])
 
+    def test_edit_value_and_auto_font(self):
+        self.file.write_bytes(form(section(item(parts()))))
+        page = self.page("en")
+        page.locator(".apList tbody tr").dblclick()
+        frame = page.frame_locator("#appearance iframe")
+        frame.locator('[data-prop="comparisonType"]').dblclick()
+        frame.locator(".dcs-cell-choice").select_option("NotEqual")
+        frame.locator('[data-prop="right"]').dblclick()
+        frame.locator(".dcs-cell-editor").fill("Change")
+        frame.locator(".dcs-cell-editor").press("Enter")
+        frame.locator('input[type="text"][aria-label="Font"]').fill("")
+        page.locator("#appearance .primary").click()
+        expect(page.locator(".apList tbody")).to_contain_text("Строка Not equal to Change")
+        page.locator(".apList tbody tr").dblclick()
+        expect(frame.locator('input[type="checkbox"][aria-label="Font"]')).to_be_checked()
+        expect(frame.locator('input[type="text"][aria-label="Font"]')).to_have_value("")
+        self.assertIn('kind="AutoFont"', page.evaluate("active.doc.appearanceRules[0].xml"))
+
     def test_locked_filter(self):
         rule = item(parts()).replace("Contains", "InList")
         self.file.write_bytes(form(section(rule)))

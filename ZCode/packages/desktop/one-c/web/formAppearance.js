@@ -397,7 +397,8 @@ window.formAppearance = (() => {
         for (const [v, text] of Object.entries(choices)) field.append(new Option(text, v));
         field.value = setting?.textContent || (key === "ТолькоПросмотр" ? "false" : Object.keys(choices)[0]);
       } else if (key === "Шрифт") {
-        field.value = setting?.getAttribute("ref") || "style:NormalTextFont";
+        field.value = setting ? setting.getAttribute("ref") || "" : "style:NormalTextFont";
+        field.placeholder = tr("Авто");
         const font = doc.createElement("div");
         font.className = "apFont";
         const height = input(font, "number", tr("Размер шрифта"), setting?.getAttribute("height"));
@@ -416,6 +417,9 @@ window.formAppearance = (() => {
       row.oninput = e => {
         dirty = true;
         if (e.target !== enabled) enabled.checked = true;
+        if (key === "Шрифт" && e.target !== field && !field.value &&
+            (row.querySelector("input[name]:checked") || row.querySelector("input[type=number]").value))
+          field.value = "style:NormalTextFont";
       };
       extras.set(key, () => {
         if (!dirty) return existing && sectionXml(existing);
@@ -425,6 +429,10 @@ window.formAppearance = (() => {
         attrs += ' xsi:type="' + type + '"';
         if (picture && content) {
           content = "<xr:Ref>" + content + "</xr:Ref><xr:LoadTransparent>true</xr:LoadTransparent>";
+        } else if (type === "v8ui:Font" && !content) {
+          if (row.querySelector("input[name]:checked") || row.querySelector("input[type=number]").value)
+            throw Error(tr("Укажите шрифт стиля или системный шрифт."));
+          attrs += ' kind="AutoFont"';
         } else if (type === "v8ui:Font") {
           if (!/^(sys|style):[\wА-Яа-яЁё]+$/.test(field.value)) throw Error(tr("Укажите шрифт стиля или системный шрифт."));
           attrs += ' ref="' + content + '"';
