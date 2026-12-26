@@ -456,7 +456,7 @@ def structure_rows(path, left, right, positions, records, renames, defaults):
 
 
 def locked_hint(row):
-    return f'Строка "{row["path"][-1]}" закрыта. {row["reason"]}'
+    return f'Нельзя отметить строку "{row["path"][-1]}". {row["reason"]}'
 
 
 def other_owner(dump, source, rel):
@@ -698,7 +698,8 @@ class Comparison:
             # 新对象的描述文件尚未写入本地，已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
             elif rules.rules and (not writable(dump, source, rel, left, right, rules)
                                   or is_xml and kind != "edit" and has_lock(ET.fromstring(left or right), rules)):
-                reason = "Объект закрыт правилами поддержки или его описание не найдено."
+                reason = ("Объект закрыт правилами поддержки." if owners.get(rel) == rel else
+                          "Объект закрыт правилами поддержки или его описание не найдено.")
             modes = support.file(rel, left, right) if support and (is_xml or is_bsl or resource) else None
             exact = bool(modes and (modes.exact or resource) and not invalid_owner)
             if is_xml and kind == "edit" and not exact:
@@ -726,6 +727,12 @@ class Comparison:
                     closed = ("Это описание из другой конфигурации."
                               if replaced and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
                               "Изменение закрыто правилами поддержки или описание принадлежит другому объекту.")
+                    if trail == ["Состав и порядок"]:
+                        locked = next((item for raw in (left, right) for item in xml(raw)[0].iter()
+                                       if not rules.mode(item.get("uuid", "").lower())), None)
+                        if locked is not None:
+                            name = locked.findtext("Properties/Name", "")
+                            closed = f'Правила поддержки запрещают менять "{LABELS.get(locked.tag, locked.tag)} → {name}".'
                 change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
                 full = path + trail
                 index = len(self.changes)
@@ -815,7 +822,7 @@ class Comparison:
             for owner, target, row in defaults:
                 for needed in (self.files.get(target), self.records.get((owner, target))):
                     if needed and needed["locked"] and not row["locked"]:
-                        row["warning"] = (f'В проекте не будет "{target.stem}". {locked_hint(needed)} '
+                        row["warning"] = (f'Не удастся добавить "{target.stem}". {locked_hint(needed)} '
                                           f'Снимите отметку со строки "{row["path"][-1]}".')
                         break
 
@@ -1025,8 +1032,9 @@ class Comparison:
             if message not in self.warnings:
                 self.warnings.append(message)
 
-        for key, (dump, _, _, _) in self.targets.items():
-            validate_structure(dump.root, writes, extension=key in self.extensions, review=self, problem=problem)
+        for key, (dump, other, _, _) in self.targets.items():
+            validate_structure(dump.root, writes, extension=key in self.extensions, review=self, problem=problem,
+                               source=other)
         if activity:
             for warning in self.warnings:
                 activity.step("Предупреждение · " + warning)
@@ -1075,7 +1083,7 @@ def merge_references(a, b, pos, span, chosen, newline):
     )
 
 
-def validate_structure(root, writes, *, extension=None, review=None, problem=None):
+def validate_structure(root, writes, *, extension=None, review=None, problem=None, source=None):
     """A comparison can distinguish a missing choice from an already incomplete export."""
 
     owners = {}
@@ -1111,7 +1119,8 @@ def validate_structure(root, writes, *, extension=None, review=None, problem=Non
             if not target or target in b and exists(target):
                 continue
             missing = "языка" if prop.tag == "DefaultLanguage" else "формы"
-            message = f'Нет {missing} "{target.stem}" для "{path.stem}".'
+            scope = "в конфигурации" if path == root / CONFIG else f'у объекта "{path.stem}"'
+            message = f'Нет {missing} "{target.stem}" {scope}.'
             assignment = review.records.get((path, prop.tag))
             if before.findtext("Properties/" + prop.tag) == prop.text:
                 intact = target in a and checked(target).is_file()
@@ -1172,5 +1181,10 @@ def validate_structure(root, writes, *, extension=None, review=None, problem=Non
                     raise ValueError("Выберите также изменение состава · " + parent.name)
                 problem(f'Состав и описание "{path.stem}" не совпадают.', review.records.get((parent, path)))
             rest = path.with_suffix("").rglob("*") if new is None else ()
-            if left := next((p for p in rest if p.is_file() and exists(p)), None):
-                raise ValueError(f"Остались файлы объекта · {path.name} · {left.relative_to(root).as_posix()}")
+            for left in rest:
+                if left.is_file() and exists(left):
+                    rel = left.relative_to(root).as_posix()
+                    message = f"Остались файлы объекта · {path.name} · {rel}"
+                    if not problem or not accepted(rel) or not checked(source / rel).is_file():
+                        raise ValueError(message)
+                    problem(message)

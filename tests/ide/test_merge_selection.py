@@ -154,7 +154,7 @@ class MergeSelection(unittest.TestCase):
                               catalog(attr + member("Command", "Run", 5)) | {MODULE: b"// run"} | support)
         module = next(r for r in review.rows if r["file"] == MODULE)
         self.assertTrue(module["locked"])
-        self.assertRegex(module["reason"], "Состав и порядок.*поддержк")
+        self.assertRegex(module["reason"], "Состав и порядок.*поддержк.*Code")
         self.assertEqual(review.apply(available(review)), 0)
         self.assertFalse((self.root / MODULE).exists())
 
@@ -170,6 +170,7 @@ class MergeSelection(unittest.TestCase):
         assigned = form() | catalog("<Form>Main</Form>", DEFAULT)
         for left, right, name in (
             (defined, orphan, "Run"),
+            (defined, {CONFIG: obj("Configuration", "Sample", 1), MODULE: b"// run"}, "Run"),
             (catalog(), orphan, "Run"),
             (orphan, catalog() | {MODULE: b"// edit"}, "Run"),
             (orphan, catalog(props="<Comment>new</Comment>") | {MODULE: b"// run"}, "Run"),
@@ -179,7 +180,8 @@ class MergeSelection(unittest.TestCase):
             review = self.compare(left, right)
             review.apply(available(review))
             self.assertIn(name, " ".join(review.warnings))
-            self.assertTrue(all((self.root / rel).read_bytes() == data for rel, data in right.items()))
+            self.assertTrue(all((self.root / rel).read_bytes() == data for rel, data in right.items() if rel != CONFIG))
+            self.assertFalse(any((self.root / rel).exists() for rel in left.keys() - right.keys()))
 
         # A composition change unrelated to the orphan cannot fix it.
         review = self.compare(catalog(), catalog(member("Attribute", "Extra", 8)) | {MODULE: b"// run"})
