@@ -1,3 +1,4 @@
+import { translator } from "./language.js";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -35,9 +36,10 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
     if (children.has(id)) return;
     // 旧版在 Windows 上总是启动 .node，导致已验证的官方应用无法运行。
     // 只有私有 reader 管道能指定已解析的文件，命令参数由宿主固定。
-    const [provider, file] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    const [provider, file, language] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    const tr = translator(cwd, language);
     if (!["module", "upstream", "legacy", "override"].includes(provider) || !isAbsolute(file)) {
-      throw new Error("Неверная команда запуска BSL Analyzer");
+      throw new Error(tr("Неверная команда запуска BSL Analyzer"));
     }
     const embedded = provider === "module";
     const exe = embedded ? process.execPath : file;
@@ -70,7 +72,9 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
     const onError = (error: Error) => ended(name + " · " + error.message);
     child.once("error", onError);
     child.once("close", (code, signal) =>
-      ended(name + (signal ? " · сигнал " + signal : " · код завершения " + code)),
+      ended(signal
+        ? tr("{name} · сигнал {signal}", { name, signal })
+        : tr("{name} · код завершения {code}", { name, code: String(code) })),
     );
     child.stdin.on("error", onError);
     child.stdout.on("error", onError);

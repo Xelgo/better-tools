@@ -1,5 +1,6 @@
 """Three-way update of Designer's working Form and its embedded BaseForm."""
 
+from language import tr
 from pathlib import Path
 from collections import defaultdict
 from difflib import SequenceMatcher
@@ -44,7 +45,7 @@ class Tree:
 
     def visit(self, node, key, parent, ref):
         if key in self.nodes:
-            raise ValueError("Повторяется идентификатор элемента формы " + key[-1])
+            raise ValueError(tr("Повторяется идентификатор элемента формы {value}", {'value': key[-1]}))
         self.nodes[key], self.parent[key], self.paths[ref] = node, parent, key
         for i, child in enumerate(_children(node)):
             if child.tagName == "BaseForm":
@@ -142,13 +143,13 @@ def _compare_properties(before, now, nodes):
 
 def _parse(raw):
     if b"<!DOCTYPE" in raw:
-        raise ValueError("Требуется XML формы без DTD")
+        raise ValueError(tr("Требуется XML формы без DTD"))
     try:
         root = minidom.parseString(raw).documentElement
     except ExpatError as error:
-        raise ValueError("Не удалось прочитать XML формы") from error
+        raise ValueError(tr("Не удалось прочитать XML формы")) from error
     if root.tagName != "Form":
-        raise ValueError("Нужна управляемая форма")
+        raise ValueError(tr("Нужна управляемая форма"))
     _clean(root)
     return root
 
@@ -191,7 +192,7 @@ def describe_changes(raw, source, nodes):
                            and node.tagName not in ("ContextMenu", "ExtendedTooltip")]
         info["changedCount"] = sum(node["extensionChanged"] for node in nodes) + len(info["removed"])
         if not source:
-            info["reason"] = "Исходная форма недоступна или изменился её идентификатор"
+            info["reason"] = tr("Исходная форма недоступна или изменился её идентификатор")
         else:
             fresh = _snapshot(source, base)
             info.update(available=True, outdated=_signature(base) != _signature(fresh))
@@ -205,14 +206,14 @@ def _pick(old, local, fresh, label, key=lambda v: v):
         return fresh
     if key(fresh) in (key(old), key(local)):
         return local
-    raise ValueError("Конфликт обновления формы — " + label)
+    raise ValueError(tr("Конфликт обновления формы — {label}", {'label': label}))
 
 
 def _sequence(old, local, fresh, wanted, label):
     # Merge the surviving order first, then anchor additions to the closest surviving sibling.
     common = set(old) & set(local) & set(fresh) & wanted
     orders = [[k for k in seq if k in common] for seq in (old, local, fresh)]
-    result = _pick(*orders, label + " · порядок")[:]
+    result = _pick(*orders, tr("{label} · порядок", {'label': label}))[:]
     for seq in (fresh, local):
         cursor = 0
         for i, item in enumerate(seq):
@@ -239,10 +240,10 @@ def _renumber(old, local, fresh):
     for index, key in enumerate(sorted(ids), maximum + 1):
         node = local.nodes[key]
         if node.getAttribute("name") == fresh.nodes[key].getAttribute("name"):
-            raise ValueError("Совпали имена новых элементов — " + local.label(key))
+            raise ValueError(tr("Совпали имена новых элементов — {label}", {'label': (local.label(key))}))
         if any(e.firstChild and e.firstChild.nodeValue == key[1]
                for e in local.nodes[ROOT].getElementsByTagName("*") if e.tagName.lower().endswith("id")):
-            raise ValueError("Нельзя перенумеровать элемент со ссылками — " + local.label(key))
+            raise ValueError(tr("Нельзя перенумеровать элемент со ссылками — {label}", {'label': (local.label(key))}))
         node.setAttribute("id", str(index))
     return Tree(local.nodes[ROOT])
 
@@ -255,21 +256,21 @@ def _merge(old, local, fresh):
         a, b, c = (tree.nodes.get(k) for tree in (old, local, fresh))
         if a is not None and (b is None or c is None):
             if k in local_changes or k in upstream_changes:
-                raise ValueError("Удаление изменённого элемента — " + old.label(k))
+                raise ValueError(tr("Удаление изменённого элемента — {label}", {'label': (old.label(k))}))
             continue
         label = local.label(k) if b is not None else fresh.label(k)
-        parents[k] = _pick(old.parent.get(k), local.parent.get(k), fresh.parent.get(k), label + " · перемещение")
+        parents[k] = _pick(old.parent.get(k), local.parent.get(k), fresh.parent.get(k), tr("{label} · перемещение", {'label': label}))
         if b is None or c is None:
             source = local if b is not None else fresh
             merged[k], props[k] = source.nodes[k].cloneNode(False), source.props[k]
             continue
         if a is None and b.tagName not in GROUPS:
-            raise ValueError("Два новых элемента имеют одинаковый идентификатор — " + label)
+            raise ValueError(tr("Два новых элемента имеют одинаковый идентификатор — {label}", {'label': label}))
         merged[k] = b.cloneNode(False)
         if k != ROOT and a is not None:
-            _pick(a.tagName, b.tagName, c.tagName, label + " · вид элемента")
+            _pick(a.tagName, b.tagName, c.tagName, tr("{label} · вид элемента", {'label': label}))
             if b.tagName != c.tagName:
-                raise ValueError("Изменился вид элемента — " + label)
+                raise ValueError(tr("Изменился вид элемента — {label}", {'label': label}))
             for attr in set(a.attributes.keys()) | set(b.attributes.keys()) | set(c.attributes.keys()):
                 value = _pick(*(e.getAttribute(attr) if e.hasAttribute(attr) else None for e in (a, b, c)),
                               label + " · " + attr)
@@ -286,12 +287,12 @@ def _merge(old, local, fresh):
     names = set()
     for key, parent in parents.items():
         if key != ROOT and parent not in merged:
-            raise ValueError("Удалён контейнер изменённого элемента — " + merged[key].getAttribute("name"))
+            raise ValueError(tr("Удалён контейнер изменённого элемента — {getAttribute}", {'getAttribute': (merged[key].getAttribute("name"))}))
         children[parent].add(key)
         if len(key) == 2 and merged[key].hasAttribute("name"):
             ident = key[0], merged[key].getAttribute("name").casefold()
             if ident in names:
-                raise ValueError("Повторяется имя элемента формы — " + ident[1])
+                raise ValueError(tr("Повторяется имя элемента формы — {value}", {'value': ident[1]}))
             names.add(ident)
     reached = set()
 
@@ -310,7 +311,7 @@ def _merge(old, local, fresh):
 
     result = assemble(ROOT)
     if reached != merged.keys():
-        raise ValueError("Конфликт перемещений образует цикл в иерархии формы")
+        raise ValueError(tr("Конфликт перемещений образует цикл в иерархии формы"))
     return result
 
 
@@ -318,11 +319,11 @@ def refresh(source: Path, existing: bytes) -> bytes:
     working = _parse(existing)
     before = _section(working, "BaseForm")
     if before is None:
-        raise ValueError("Обновить можно только заимствованную форму")
+        raise ValueError(tr("Обновить можно только заимствованную форму"))
     raw = source.read_bytes()
     fresh = _snapshot(raw, before)
     if working.getAttribute("version") != fresh.getAttribute("version"):
-        raise ValueError("Версии XML основной формы и расширения различаются. Сначала приведите проекты к одной версии.")
+        raise ValueError(tr("Версии XML основной формы и расширения различаются. Сначала приведите проекты к одной версии."))
     if _signature(before) == _signature(fresh):
         return existing
     result = _merge(Tree(before), Tree(working), Tree(fresh))
@@ -335,11 +336,11 @@ def refresh(source: Path, existing: bytes) -> bytes:
     if removed:
         for node in result.getElementsByTagName("*"):
             if node.tagName.endswith("DataPath") and _text(node).partition(".")[0].casefold() in removed:
-                raise ValueError("Удалённый реквизит ещё используется на форме — " + _text(node))
+                raise ValueError(tr("Удалённый реквизит ещё используется на форме — {value}", {'value': (_text(node))}))
     for key, value in _parse(raw).attributes.items():
         if key.startswith("xmlns"):
             if result.hasAttribute(key) and result.getAttribute(key) != value:
-                raise ValueError("Изменилось пространство имён исходной формы")
+                raise ValueError(tr("Изменилось пространство имён исходной формы"))
             result.setAttribute(key, value)
     result.appendChild(fresh)
     return b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>\r\n' + result.toprettyxml(

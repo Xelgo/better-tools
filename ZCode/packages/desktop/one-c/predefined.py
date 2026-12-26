@@ -1,4 +1,5 @@
 """Designer predefined data. Only the reader constructs XML and resolves the owner."""
+from language import tr
 import codecs
 import re
 from hashlib import sha256
@@ -23,7 +24,7 @@ def matches(path):
 def owner_path(rel):
     parts = Path(rel).parts
     if len(parts) != 4 or not matches(Path(rel)) or ".." in parts:
-        raise ValueError("Неверный путь к предопределённым данным")
+        raise ValueError(tr("Неверный путь к предопределённым данным"))
     return f"{parts[0]}/{parts[1]}.xml"
 
 
@@ -31,7 +32,7 @@ def parse(raw):
     try:
         return minidom.parseString(raw).documentElement
     except ExpatError as exc:
-        raise ValueError(f"Не удалось прочитать XML: {exc}") from exc
+        raise ValueError(tr("Не удалось прочитать XML: {exc}", {'exc': format(exc)})) from exc
 
 
 def children(parent, name=None):
@@ -87,20 +88,20 @@ def type_label(node):
 def check_row(row, old, rules):
     name, code, desc = (row[k] for k in ("name", "code", "description"))
     if type(row["folder"]) is not bool or not all(isinstance(s, str) for s in (name, code, desc)):
-        raise ValueError("Неверные поля элемента")
+        raise ValueError(tr("Неверные поля элемента"))
     if not re.fullmatch(r"[^\W\d]\w{0,79}", name) and name != old.get("name"):
-        raise ValueError("Имя должно начинаться с буквы или _ и содержать до 80 букв, цифр или _")
+        raise ValueError(tr("Имя должно начинаться с буквы или _ и содержать до 80 букв, цифр или _"))
     if row["folder"] and not rules["folders"] and not old.get("folder"):
-        raise ValueError("У объекта нет иерархии групп")
+        raise ValueError(tr("У объекта нет иерархии групп"))
     if old and row["folder"] != old["folder"]:
-        raise ValueError("Нельзя менять вид элемента")
+        raise ValueError(tr("Нельзя менять вид элемента"))
     if code != old.get("code"):
         if len(code) > rules["codeLength"]:
-            raise ValueError(f"Слишком длинный код у элемента «{name}»")
+            raise ValueError(tr("Слишком длинный код у элемента «{name}»", {'name': format(name)}))
         if code and rules["numeric"] and not re.fullmatch("[0-9]+", code):
-            raise ValueError("Код должен состоять из цифр")
+            raise ValueError(tr("Код должен состоять из цифр"))
     if desc != old.get("description") and len(desc) > rules["descriptionLength"]:
-        raise ValueError(f"Слишком длинное наименование у элемента «{name}»")
+        raise ValueError(tr("Слишком длинное наименование у элемента «{name}»", {'name': format(name)}))
 
 
 class Predefined:
@@ -108,13 +109,13 @@ class Predefined:
         self.path = dump.path(rel)
         self.owner = dump.path(owner_path(rel))
         if self.path != dump.root / rel or self.owner != dump.root / owner_path(rel):
-            raise ValueError("Путь не должен содержать ссылок")
+            raise ValueError(tr("Путь не должен содержать ссылок"))
         self.source = self.owner.read_bytes()
         root = xml(self.source)
         obj = root[0]
         self.kind = obj.tag
         if self.kind not in PREDEFINED or plural(self.kind) != Path(rel).parts[0]:
-            raise ValueError("Объект не поддерживает предопределённые данные")
+            raise ValueError(tr("Объект не поддерживает предопределённые данные"))
         self.raw = self.path.read_bytes() if self.path.exists() else None
         self.support = dump.support
         self.mode, self.uid = dump.permission(rel, support=self.support)
@@ -148,7 +149,7 @@ class Predefined:
         root = parse(raw if raw is not None else "<PredefinedData/>")
         if (root.tagName != "PredefinedData" or root.namespaceURI not in (None, NS)
                 or root.getAttributeNS(XSI, "type").split(":")[-1] not in ("", expected)):
-            raise ValueError("Формат Predefined.xml не соответствует объекту")
+            raise ValueError(tr("Формат Predefined.xml не соответствует объекту"))
         # 空集合可能没有声明命名空间。首次添加带类型的字段时必须补齐前缀。
         bindings = {"xmlns": NS, "xmlns:v8": "http://v8.1c.ru/8.1/data/core",
                     "xmlns:xr": "http://v8.1c.ru/8.3/xcf/readable",
@@ -166,7 +167,7 @@ class Predefined:
         for item in children(parent, "Item"):
             key = item.getAttribute("id")
             if not key or key in self.nodes:
-                raise ValueError("Отсутствует или повторяется идентификатор элемента")
+                raise ValueError(tr("Отсутствует или повторяется идентификатор элемента"))
             self.nodes[key] = item
             row = dict(id=key, parent=parent_id, name=value(item, "Name"), code=value(item, "Code"),
                        description=value(item, "Description"), folder=value(item, "IsFolder") == "true")
@@ -190,7 +191,7 @@ class Predefined:
     def set_type(self, item, selection):
         # Choose from the owner's types only. Carry over its qualifiers and QName bindings.
         if selection != "all" and (type(selection) != int or not 0 <= selection < len(self.types)):
-            raise ValueError("Выберите допустимый тип значения")
+            raise ValueError(tr("Выберите допустимый тип значения"))
         dst = child(item, "Type") or append(item, "Type")
         for n in list(dst.childNodes):
             dst.removeChild(n)
@@ -228,11 +229,11 @@ class Predefined:
             put(item, "IsFolder", str(row["folder"]).lower())
         elif self.kind == ACCOUNT:
             if row["account"] not in ("Active", "Passive", "ActivePassive") or type(row["offBalance"]) != bool:
-                raise ValueError("Проверьте вид счёта")
+                raise ValueError(tr("Проверьте вид счёта"))
             put(item, "AccountType", row["account"])
             put(item, "OffBalance", str(row["offBalance"]).lower())
             if row["order"] != old.get("order") and len(row["order"]) > self.rules["orderLength"]:
-                raise ValueError("Проверьте длину порядка счёта")
+                raise ValueError(tr("Проверьте длину порядка счёта"))
             put(item, "Order", row["order"])
             if not old:
                 append(item, "AccountingFlags")
@@ -243,17 +244,17 @@ class Predefined:
 
     def patch(self, rows):
         if not isinstance(rows, list) or (not rows and self.raw is None):
-            raise ValueError("Нужен список предопределённых данных")
+            raise ValueError(tr("Нужен список предопределённых данных"))
         original = {r["id"]: r for r in self.rows}
         by_id, names, items, codes = {}, set(), {}, {}
         for row in rows:
             key = row["id"]
             if str(UUID(key)) != key.lower() or key.lower() in items:
-                raise ValueError("Неверный или повторный идентификатор")
+                raise ValueError(tr("Неверный или повторный идентификатор"))
             old = original.get(key, {})
             check_row(row, old, self.rules)
             if row["name"].casefold() in names:
-                raise ValueError(f'Имя «{row["name"]}» уже используется')
+                raise ValueError(tr("Имя «{value}» уже используется", {'value': format(row["name"])}))
             names.add(row["name"].casefold())
             if self.rules["uniqueCodes"] and row["code"]:
                 code = row["code"].casefold()
@@ -264,7 +265,7 @@ class Predefined:
                 unchanged = old.get("code") == row["code"] and (
                     not self.rules["perParent"] or old.get("parent") == row["parent"])
                 if series in codes and not (unchanged and codes[series]):
-                    raise ValueError(f'Код «{row["code"]}» уже используется')
+                    raise ValueError(tr("Код «{value}» уже используется", {'value': format(row["code"])}))
                 codes[series] = unchanged
             by_id[key] = row
             items[key.lower()] = self.update(row, old)
@@ -278,12 +279,12 @@ class Predefined:
             if parent:
                 if (not self.rules["hierarchy"] or parent not in by_id
                         or self.rules["folders"] and not by_id[parent]["folder"]):
-                    raise ValueError("Неверный родитель элемента")
+                    raise ValueError(tr("Неверный родитель элемента"))
                 seen = {key}
                 ancestor = parent
                 while ancestor:
                     if ancestor in seen or len(seen) >= (self.rules["levels"] or 128):
-                        raise ValueError("Цикл или превышение глубины иерархии")
+                        raise ValueError(tr("Цикл или превышение глубины иерархии"))
                     seen.add(ancestor)
                     ancestor = by_id[ancestor]["parent"]
                 parent_node = items[parent.lower()]

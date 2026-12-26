@@ -1,5 +1,6 @@
 """Workspace registry and project associations."""
 
+from language import localized, tr, using
 import os
 import re
 import threading
@@ -71,7 +72,7 @@ def qualify(value, scope):
 
 def label(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 160 or not value.isprintable():
-        raise ValueError("Укажите короткое название без переносов строк")
+        raise ValueError(tr("Укажите короткое название без переносов строк"))
     return value.strip()
 
 
@@ -124,7 +125,7 @@ class Workspace:
             # 旧版工作区使用首个配置目录作为工作区标识。
             saved_root = self.state.get("workspacePath") or self.state["projects"][0]["path"]
             if Path(saved_root) != dump.root:
-                raise ValueError("Корень рабочей области изменён")
+                raise ValueError(tr("Корень рабочей области изменён"))
             self.state["workspacePath"] = str(dump.root)
             for project in self.state["projects"]:
                 project.pop("bslEngine", None)
@@ -160,7 +161,8 @@ class Workspace:
         self.migrate_connection(dump.root)
         if any(p["id"] == "main" and Path(p["path"]) == dump.root for p in self.state["projects"]):
             self.dumps["main"] = dump
-        self.events = EventLog(dump.root)
+        with using(ide_settings.request_language(self, os.environ.get("ONEC_SYSTEM_LANGUAGE", "ru"))):
+            self.events = EventLog(dump.root)
         self.main_connection = WorkspaceConnection(self.events, self.connection_extension_paths)
         self.platform = Platform(self.guard, self.events,
                                  on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
@@ -221,13 +223,13 @@ class Workspace:
             if not worker.busy() and not worker.progress.get("review"):
                 continue
             if not worker.sync_app or worker.progress.get("build"):
-                raise ValueError("Дождитесь завершения команды платформы")
+                raise ValueError(tr("Дождитесь завершения команды платформы"))
             if same:
                 if worker.busy() or self.parallel or body.get("verifyReview"):
-                    raise ValueError("Для этой базы уже выполняется операция")
+                    raise ValueError(tr("Для этой базы уже выполняется операция"))
                 continue
             if worker.merging and targets & worker.updating:
-                raise ValueError("Дождитесь завершения записи файлов проекта")
+                raise ValueError(tr("Дождитесь завершения записи файлов проекта"))
             concurrent = True
         if not concurrent:
             if owner and owner is not self.platform:
@@ -241,8 +243,8 @@ class Workspace:
         kept = self.kept_base(app)
         if kept and session_identity(kept) == session_identity(update.base):
             if self.connection_used(kept):
-                self.events.add("warning", "1С", kept["name"] + " · Постоянное соединение занято другой базой. "
-                                "Используется пакетный режим.")
+                self.events.add("warning", tr("1С"), tr("{value} · Постоянное соединение занято другой базой. Используется пакетный режим.", {
+                    'value': kept["name"]}))
             else:
                 update.connection, worker.agent_base = self.main_connection, kept
         if update.connection:
@@ -262,7 +264,7 @@ class Workspace:
                 return self.progress()
         if self.sources and self.sources.stop_cache(token):
             return self.progress()
-        raise ValueError("Операция уже завершена или сменилась")
+        raise ValueError(tr("Операция уже завершена или сменилась"))
 
     @workspace_method
     def start_guard(self):
@@ -278,11 +280,11 @@ class Workspace:
     def resolve(self, address):
         scope = ""
         if not isinstance(address, str):
-            raise ValueError("Неверный путь")
+            raise ValueError(tr("Неверный путь"))
         if address.startswith("@"):
             key, slash, address = address[1:].partition("/")
             if not slash or not re.fullmatch("[a-f0-9]{32}", key):
-                raise ValueError("Неизвестный проект")
+                raise ValueError(tr("Неизвестный проект"))
             scope = prefix(key)
         else:
             key = "main"
@@ -292,14 +294,14 @@ class Workspace:
             or Path(address).is_absolute()
             or ".." in Path(address).parts
         ):
-            raise ValueError("Недопустимый адрес файла")
+            raise ValueError(tr("Недопустимый адрес файла"))
         with self.guard:
             project = self.require(self.state["projects"], key)
             if key not in self.dumps:
                 external = project["kind"] == "external"
                 root = external_source(project["path"]) if external else configuration_source(project["path"])[0]
                 if str(root) != project["path"]:
-                    raise ValueError("Изменился путь проекта")
+                    raise ValueError(tr("Изменился путь проекта"))
                 self.dumps[key] = Dump(root.parent, external=root.name) if external else Dump(root)
             if project["kind"] == "extension":
                 dump = self.dumps[key]
@@ -323,17 +325,17 @@ class Workspace:
     def check_removal(self, dump, rel):
         folder = dump.root / rel.removesuffix(".xml")
         if any(Path(root).is_relative_to(folder) for root in self.nested(dump)):
-            raise ValueError("Удалить объект нельзя: в его каталоге находится другой проект рабочей области. "
-                             "Сначала перенесите этот проект в другую папку.")
+            raise ValueError(tr("Удалить объект нельзя: в его каталоге находится другой проект рабочей области. "
+                             "Сначала перенесите этот проект в другую папку."))
 
     def check_kind(self, key):
         """A folder can be connected as the wrong kind. Its metadata must not be changed by the rules of that kind."""
         project = self.require(self.state["projects"], key)
         extension = project["kind"] == "extension"
         if project["kind"] != "external" and configuration_source(project["path"])[1] != extension:
-            kinds = ("конфигурация", "расширение")
-            raise ValueError(f'Проект "{project["label"]}" подключён как {kinds[extension]}, а в его папке '
-                             f'{kinds[not extension]}. Отключите проект и подключите его с верным видом.')
+            kinds = (tr("конфигурация"), tr("расширение"))
+            raise ValueError(tr("Проект \"{value}\" подключён как {value2}, а в его папке {value3}. Отключите проект и подключите его с верным видом.", {
+                'value': format(project["label"]), 'value2': format(kinds[extension]), 'value3': format(kinds[not extension])}))
 
     def default_application(self, owner, state=None):
         state = state or self.state
@@ -411,8 +413,8 @@ class Workspace:
             if not main or session_identity(main) != session_identity(base):
                 return False
             if self.connection_used(base):
-                self.events.add("info", "1С", base["name"] + " · Постоянное соединение занято другой базой. "
-                                "Оно откроется при следующем обновлении или сравнении.")
+                self.events.add("info", tr("1С"), tr("{value} · Постоянное соединение занято другой базой. Оно откроется при следующем обновлении или сравнении.", {
+                    'value': base["name"]}))
                 return False
             return True
 
@@ -420,9 +422,9 @@ class Workspace:
             try:
                 self.main_connection.ensure(self.platform.platform_folder(base), base, current=current)
             except (OSError, ValueError) as exc:
-                self.events.add("warning", "1С", "Не удалось открыть соединение с основной базой", str(exc))
+                self.events.add("warning", tr("1С"), tr("Не удалось открыть соединение с основной базой"), str(exc))
 
-        threading.Thread(target=in_workspace(warm), name="main-infobase-connection", daemon=True).start()
+        threading.Thread(target=in_workspace(localized(warm)), name="main-infobase-connection", daemon=True).start()
 
     def release_connection(self, base):
         held = self.main_connection.base
@@ -473,7 +475,7 @@ class Workspace:
             except (OSError, ValueError) as exc:
                 self.events.add("error", "BSL", str(exc))
                 return dict(error=str(exc))
-            self.events.add("info", "BSL", "Официальный файл BSL Analyzer установлен и проверен")
+            self.events.add("info", "BSL", tr("Официальный файл BSL Analyzer установлен и проверен"))
         with self.guard:
             for source, server in list(self.languages.items()):
                 if server.state in ("failed", "missing"):
@@ -489,7 +491,7 @@ class Workspace:
             if dump not in self.languages:
                 project = next((p for p in self.state["projects"] if self.dumps.get(p["id"]) is dump), None)
                 if not project:
-                    raise ValueError("Проект больше недоступен")
+                    raise ValueError(tr("Проект больше недоступен"))
                 dependencies = []
                 for target in project.get("visibleExtensions", []):
                     try:
@@ -535,7 +537,7 @@ class Workspace:
         for r in rows:
             if r["id"] == key:
                 return r
-        raise ValueError("Проект или приложение больше недоступны")
+        raise ValueError(tr("Проект или приложение больше недоступны"))
 
     def view(self):
         with self.guard:
@@ -573,14 +575,14 @@ class Workspace:
             if body["op"] == "run" and body["command"] not in (
                 "launch", "designer", "cf", "backup", "restore", "check", "integrity",
             ):
-                raise ValueError("Сначала привяжите базу к конфигурации")
+                raise ValueError(tr("Сначала привяжите базу к конфигурации"))
             for base in connections():
                 if listed_id(base) == key:
                     return dict(id=key, base=base)
-            raise ValueError("Список баз изменился. Обновите его и повторите команду.")
+            raise ValueError(tr("Список баз изменился. Обновите его и повторите команду."))
         app = self.require(self.state["apps"], key)
         if self.require(self.state["projects"], app["owner"])["kind"] != "configuration":
-            raise ValueError("Выберите основную конфигурацию")
+            raise ValueError(tr("Выберите основную конфигурацию"))
         return app
 
     def requested_base(self, row):
@@ -594,7 +596,7 @@ class Workspace:
             if not saved.get("protectedPassword") or any(
                 saved.get(key) != base.get(key) for key in ("kind", "folder", "server", "ref", "user")
             ):
-                raise ValueError("Подключение изменилось. Введите пароль 1С заново.")
+                raise ValueError(tr("Подключение изменилось. Введите пароль 1С заново."))
             base["protectedPassword"] = saved["protectedPassword"]
         return base
 
@@ -620,7 +622,7 @@ class Workspace:
     def check_debugged_base(self, state):
         held, debug = self.main_connection.base, self.platform.debug_session
         if held and debug and debug.agent and debug.active() and not self.kept_application(held, state):
-            raise ValueError("Отладка использует постоянное соединение с базой. Завершите отладку и повторите.")
+            raise ValueError(tr("Отладка использует постоянное соединение с базой. Завершите отладку и повторите."))
 
     def update_connection(self, previous):
         """Keep the session until its base changes or another main base asks for it."""
@@ -673,15 +675,15 @@ class Workspace:
         if kind != "external":
             root, is_extension = configuration_source(path)
             if is_extension and kind != "extension":
-                raise ValueError("В этой папке расширение. Выберите вид «Расширение».")
+                raise ValueError(tr("В этой папке расширение. Выберите вид «Расширение»."))
             return root, None
         if path.suffix.lower() not in EXTERNAL_FORMATS.values() or path.is_dir():
             return external_source(path), None
         if not path.is_absolute() or not path.is_file():
-            raise ValueError("Укажите полный путь к файлу .epf или .erf")
+            raise ValueError(tr("Укажите полный путь к файлу .epf или .erf"))
         source = path.resolve()
         if any(x.get("source") and Path(x["source"]) == source for x in projects):
-            raise ValueError("Этот файл уже импортирован")
+            raise ValueError(tr("Этот файл уже импортирован"))
         label(project_label or source.stem)
         base = self.default_base(owner)
         output = self.platform.import_processor(
@@ -697,7 +699,7 @@ class Workspace:
 
     def attach(self, projects, root, kind):
         if any(Path(x["path"]) == root for x in projects):
-            raise ValueError("Этот проект уже есть в навигаторе")
+            raise ValueError(tr("Этот проект уже есть в навигаторе"))
         # Never reuse an unqualified address for a different project's pins or pending requests.
         first = not projects and not self.state.get("mainRemoved")
         item = dict(id="main" if first else uuid4().hex, path=str(root), kind=kind)
@@ -708,7 +710,7 @@ class Workspace:
         root = directory(body["root"])
         items = body["items"]
         if not isinstance(items, list) or not items:
-            raise ValueError("Выберите хотя бы один проект")
+            raise ValueError(tr("Выберите хотя бы один проект"))
         owners = {p["id"]: p["id"] for p in projects if p["kind"] == "configuration"}
         version = body.get("version", "")
         if version:
@@ -718,7 +720,7 @@ class Workspace:
             path, source = selected_source(root, row)
             kind, owner = source["kind"], row.get("owner", "")
             if owner and (kind == "configuration" or owner not in owners):
-                raise ValueError("Выберите подключаемую или уже подключённую конфигурацию")
+                raise ValueError(tr("Выберите подключаемую или уже подключённую конфигурацию"))
             title = label(row.get("label", source["name"]))
             original = None
             if source.get("binary"):
@@ -744,27 +746,27 @@ class Workspace:
             if owner:
                 parent = self.require(projects, owner)
                 if body["kind"] == "configuration" or parent["kind"] != "configuration":
-                    raise ValueError("Выберите базовую конфигурацию")
+                    raise ValueError(tr("Выберите базовую конфигурацию"))
                 if body["kind"] == "extension":
                     # 所有者的扩展兼容级别可能与配置本身不同，只继承已保存的配置兼容级别。
                     cfg, extension = configuration_descriptor(directory(parent["path"]))
                     compatibility = cfg.findtext("Properties/CompatibilityMode", "").strip()
                     if extension or not compatibility:
-                        raise ValueError("Не найден режим совместимости базовой конфигурации")
+                        raise ValueError(tr("Не найден режим совместимости базовой конфигурации"))
             source = new_project(self.platform, body, target, compatibility=compatibility)
             self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
                                                version=body["version"]))
             return
 
         if body.get("id") or body.get("confirm"):
-            raise ValueError("Импорт из базы создаёт только новые проекты")
+            raise ValueError(tr("Импорт из базы создаёт только новые проекты"))
         main = body.get("importConfiguration", True)
         if not isinstance(main, bool):
-            raise ValueError("Укажите, нужно ли импортировать основную конфигурацию")
+            raise ValueError(tr("Укажите, нужно ли импортировать основную конфигурацию"))
         if not main and not body["extensions"]:
-            raise ValueError("Выберите основную конфигурацию или хотя бы одно расширение")
+            raise ValueError(tr("Выберите основную конфигурацию или хотя бы одно расширение"))
         if not main and body.get("bind"):
-            raise ValueError("Привязать базу можно только к основной конфигурации")
+            raise ValueError(tr("Привязать базу можно только к основной конфигурации"))
 
         # 先检查整批项目名，再检查目录，避免后面的冲突导致前面的项目已开始导出。
         existing = {p["label"].strip().casefold() for p in projects}
@@ -772,14 +774,14 @@ class Workspace:
 
         def project_label(value):
             if not isinstance(value, str) or not value.strip():
-                raise ValueError("Укажите имя проекта")
+                raise ValueError(tr("Укажите имя проекта"))
             title = label(value)
             key = title.casefold()
             if key in existing:
-                raise ValueError(f"Невозможно создать новый проект «{title}». "
-                                 "Проект с таким именем уже есть в рабочей области.")
+                raise ValueError(tr("Невозможно создать новый проект «{title}». Проект с таким именем уже есть в рабочей области.", {
+                    'title': format(title)}))
             if key in selected:
-                raise ValueError(f"Имя «{title}» указано для нескольких проектов.")
+                raise ValueError(tr("Имя «{title}» указано для нескольких проектов.", {'title': format(title)}))
             selected.add(key)
             return title
 
@@ -788,19 +790,19 @@ class Workspace:
         for row in body["extensions"]:
             name = validate_name(row["name"])
             if name.casefold() in names:
-                raise ValueError("Повторяется имя расширения")
+                raise ValueError(tr("Повторяется имя расширения"))
             names.add(name.casefold())
             labels[name] = project_label(row.get("label"))
 
         owner = body.get("owner", "")
         if main and owner:
-            raise ValueError("Расширения будут связаны с новой конфигурацией")
+            raise ValueError(tr("Расширения будут связаны с новой конфигурацией"))
         if not main:
             configs = [p["id"] for p in projects if p["kind"] == "configuration"]
             if not owner and len(configs) == 1:
                 owner = configs[0]
             if (owner or configs) and owner not in configs:
-                raise ValueError("Выберите основную конфигурацию для расширений")
+                raise ValueError(tr("Выберите основную конфигурацию для расширений"))
 
         parent = directory(body["path"])
         if main:
@@ -840,7 +842,7 @@ class Workspace:
         count = len(paths)
         total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
-        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database, import_new=create)
+        self.platform.start_transfer(tr("Импорт · {value} · {title}", {'value': format(base['name']), 'title': format(title)}), total, import_database, import_new=create)
         return self.progress(self.platform)
 
     def publish_import(self, state, activity, imported, base, generations):
@@ -855,7 +857,7 @@ class Workspace:
             snapshot.inputs[name] = snapshot.file_hashes(name, activity, refresh=True)
         with self.guard:
             if self.platform.closed or state["revision"] != self.state["revision"]:
-                raise ValueError("Рабочая область изменилась. Повторите импорт.")
+                raise ValueError(tr("Рабочая область изменилась. Повторите импорт."))
             activity.control.commit()
             for name, index in snapshot.indexes.items():
                 snapshot.record(name, index, snapshot.inputs[name])
@@ -867,10 +869,10 @@ class Workspace:
         owner = body.get("owner", "")
         extension = body["command"] == "importExtension"
         if owner and (not extension or self.require(projects, owner)["kind"] != "configuration"):
-            raise ValueError("Выберите основную конфигурацию для привязки")
+            raise ValueError(tr("Выберите основную конфигурацию для привязки"))
         if body.get("attach") is not True:
             if owner:
-                raise ValueError("Для привязки подключите расширение к Workspace")
+                raise ValueError(tr("Для привязки подключите расширение к Workspace"))
             return None
 
         def publish(activity, base, generation):
@@ -879,7 +881,7 @@ class Workspace:
             if source["kind"] != ("extension" if extension else "configuration") or (
                 extension and source["name"].casefold() != body["name"].casefold()
             ):
-                raise ValueError("Выгруженный проект не соответствует выбранному в базе")
+                raise ValueError(tr("Выгруженный проект не соответствует выбранному в базе"))
             self.import_projects(projects, dict(root=root, items=[dict(source, owner=owner)],
                                                version=app["base"]["version"]))
             name = source["name"] if extension else ""
@@ -900,7 +902,7 @@ class Workspace:
 
     def compare(self, project, body):
         if project["kind"] == "external":
-            raise ValueError("Выберите конфигурацию или расширение")
+            raise ValueError(tr("Выберите конфигурацию или расширение"))
         root = Path(project["path"])
         if body["op"] == "commits":
             return dict(commits=history(root))
@@ -910,14 +912,14 @@ class Workspace:
             other = view.folder / "source"
             if source == "git":
                 commit = export_commit(root, body["commit"], other)
-                view.title = "Коммит · " + commit[:12]
+                view.set_title(tr.mark("Коммит · {value}"), {'value': commit[:12]})
             elif source == "folder":
                 other = directory(body["path"])
                 view.title = str(other)
             elif source == "cf":
                 export_supplier(self.platform, root, other, project.get("version",""))
             else:
-                raise ValueError("Укажите источник сравнения")
+                raise ValueError(tr("Укажите источник сравнения"))
             def progress(done, total):
                 self.compare_progress = dict(done=done, total=total)
             view.compare(project, other, source == "cf" or body.get("supplier") is True, progress=progress)
@@ -933,7 +935,7 @@ class Workspace:
     def review(self, b):
         worker = next((p for p in self.platforms() if p.review and p.review.token == b["token"]), None)
         if not worker or worker.busy() or worker.review.revision != self.state["revision"]:
-            raise ValueError("Сравнение устарело. Повторите его.")
+            raise ValueError(tr("Сравнение устарело. Повторите его."))
         view = worker.review
         if b["op"] == "review":
             return view.view()
@@ -944,14 +946,14 @@ class Workspace:
             return dict(cancelled=True, progress=self.progress())
         resume = b.get("resume") is True
         if b.get("confirm") is not True or (not b["selected"] and not resume):
-            raise ValueError("Подтвердите объединение")
+            raise ValueError(tr("Подтвердите объединение"))
         if resume and (not view.can_resume or b.get("application") != view.update.app["id"]):
-            raise ValueError("Подтвердите обновление приложения")
+            raise ValueError(tr("Подтвердите обновление приложения"))
         if view.update:
             selection = view.selection(b["selected"], b.get("moduleResults", []))
             projects = {p["id"] for p in view.update.projects.values()}
             if any(p.busy() and projects & p.updating for p in self.platforms()):
-                raise ValueError("Дождитесь завершения другой операции с этим проектом")
+                raise ValueError(tr("Дождитесь завершения другой операции с этим проектом"))
             worker.start_merge(view, selection, resume, self.writer, self.update_source_identities)
             return dict(progress=self.progress(worker))
         count = view.apply(b["selected"], b.get("moduleResults", []))
@@ -976,9 +978,9 @@ class Workspace:
                     self.extension_query[1].stop()
                 return {}
             if b.get("revision") != self.state["revision"]:
-                raise ValueError("Настройки уже изменены. Перечитайте рабочую область.")
+                raise ValueError(tr("Настройки уже изменены. Перечитайте рабочую область."))
             if self.busy() or (self.extension_query and not self.extension_query[1].stopped.is_set()):
-                raise ValueError("Дождитесь завершения команды платформы")
+                raise ValueError(tr("Дождитесь завершения команды платформы"))
             if b.get("id"):
                 app = self.command_app(b)
                 base = command_connection(app["base"], dict(b, command="importExtension"))
@@ -1005,7 +1007,7 @@ class Workspace:
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
         if b.get("createBase") is True:
             if not binding or b["base"]["kind"] != "file":
-                raise ValueError("Создать можно только файловую базу при привязке")
+                raise ValueError(tr("Создать можно только файловую базу при привязке"))
             # Both the import and the saved application connect without a user.
             login = {"user", "password", "passwordFrom", "protectedPassword", "windowsAuth"}
             b = dict(b, base={k: v for k, v in b["base"].items() if k not in login})
@@ -1021,12 +1023,12 @@ class Workspace:
             if b.get("op") == "databaseUpdate":
                 return database_update(self, b)
             if b.get("revision") != self.state["revision"]:
-                raise ValueError("Настройки уже изменены. Перечитайте рабочую область.")
+                raise ValueError(tr("Настройки уже изменены. Перечитайте рабочую область."))
             if b.get("op") == "original":
                 extension, rel, scope = self.resolve(b["path"])
                 target = self.require(self.state["projects"], scope[1:-1] if scope else "main")
                 if target["kind"] != "extension" or not target["owner"] or not extension.base_dump:
-                    raise ValueError("У расширения нет доступной основной конфигурации")
+                    raise ValueError(tr("У расширения нет доступной основной конфигурации"))
                 result = original_location(extension, rel, b)
                 return qualify(dict(result, project=target["owner"]), prefix(target["owner"]))
             if b.get("op") == "stopOperation":
@@ -1036,15 +1038,15 @@ class Workspace:
                     if worker.question and worker.question.data["token"] == b.get("token"):
                         worker.answer_sessions(b["token"], b.get("decision"))
                         return self.progress(worker)
-                raise ValueError("Запрос устарел. Проверьте состояние обновления.")
+                raise ValueError(tr("Запрос устарел. Проверьте состояние обновления."))
             if b["op"] in ("merge", "difference", "review", "cancelMerge"):
                 return self.review(b)
             sync = b["op"] == "run" and b["command"] in ("update", "extension")
             if not sync and self.busy():
-                raise ValueError("Дождитесь завершения команды платформы")
+                raise ValueError(tr("Дождитесь завершения команды платформы"))
             if not sync and self.parallel:
                 if any(p.review for p in self.platforms()):
-                    raise ValueError("Сначала завершите открытые сравнения")
+                    raise ValueError(tr("Сначала завершите открытые сравнения"))
                 self.parallel.clear()
             s = deepcopy(self.state)
             projects, apps, defaults = s["projects"], s["apps"], s["defaults"]
@@ -1054,7 +1056,7 @@ class Workspace:
                 extension, rel, scope = self.resolve(b["path"])
                 target = self.require(projects, scope[1:-1] if scope else "main")
                 if target["kind"] != "extension" or not target["owner"] or not extension.base_dump:
-                    raise ValueError("У формы нет связанной основной конфигурации")
+                    raise ValueError(tr("У формы нет связанной основной конфигурации"))
                 result = refresh_form(extension.base_dump, extension, rel, b)
                 return qualify(dict(result, project=target["id"]), scope)
             if op == "borrow":
@@ -1063,7 +1065,7 @@ class Workspace:
                 target = self.require(projects, b["id"])
                 if (owner["kind"] != "configuration" or target["kind"] != "extension"
                         or target["owner"] != owner["id"]):
-                    raise ValueError("Выберите расширение, связанное с этой конфигурацией")
+                    raise ValueError(tr("Выберите расширение, связанное с этой конфигурацией"))
                 scope = prefix(target["id"])
                 extension, _, _ = self.resolve(scope + "Configuration.xml")
                 result = borrow(source, extension, rel, b)
@@ -1073,7 +1075,7 @@ class Workspace:
             if op == "run":
                 app = self.command_app(b)
                 if b["command"] in ("debugCheck", "debug") and any(p.review for p in self.platforms()):
-                    raise ValueError("Сначала завершите открытое сравнение")
+                    raise ValueError(tr("Сначала завершите открытое сравнение"))
                 if b["command"] == "debugCheck":
                     return self.start_sync(app, projects, {"command": "update", "checkOnly": True})
                 if sync:
@@ -1091,7 +1093,7 @@ class Workspace:
                         result["lastLaunched"] = ide_settings.remember_launch(self, b["profile"])
                     except (OSError, ValueError) as exc:
                         # Клиент уже запущен. Ошибка сохранения не должна приводить к повторному запуску.
-                        self.events.add("warning", "1С", "Не удалось сохранить последний профиль отладки", str(exc))
+                        self.events.add("warning", tr("1С"), tr("Не удалось сохранить последний профиль отладки"), str(exc))
                 return result
             if op == "databaseExport":
                 app = self.command_app(b)
@@ -1100,12 +1102,12 @@ class Workspace:
                 paths = export_paths(b.get("targets"))
                 folder = self.platform.platform_folder(base)
                 self.platform.start_transfer(
-                    f"Выгрузка XML · {base['name']}", 2 * len(paths),
+                    tr("Выгрузка XML · {value}", {'value': format(base['name'])}), 2 * len(paths),
                     lambda activity: export_xml(folder, base, paths, activity), files_only=True,
                 )
                 return self.progress(self.platform)
             if op in ("project", "databaseImport") and "hashThreads" in b:
-                raise ValueError("Число потоков SHA-256 задаётся в настройках рабочей области (F2)")
+                raise ValueError(tr("Число потоков SHA-256 задаётся в настройках рабочей области (F2)"))
             if op == "databaseImport":
                 return self.setup(s, b)
             if op == "newProject":
@@ -1118,7 +1120,7 @@ class Workspace:
                 allowed = {p["id"] for p in context_candidates(projects, item)}
                 if (item["kind"] not in ("extension", "external") or not isinstance(ids, list)
                         or any(not isinstance(key, str) or key not in allowed for key in ids)):
-                    raise ValueError("Выберите другие расширения этой конфигурации")
+                    raise ValueError(tr("Выберите другие расширения этой конфигурации"))
                 item["visibleExtensions"] = ids
             elif op == "project":
                 item = self.require(projects, b["id"]) if b.get("id") else None
@@ -1126,14 +1128,14 @@ class Workspace:
                 # 扩展可以先加入工作区，不能用是否已绑定来推断新项目的类型。
                 kind = b.get("kind", item["kind"] if item else "extension" if owner else "configuration")
                 if kind not in ("configuration", "extension", "external") or not isinstance(owner, str):
-                    raise ValueError("Неверный вид проекта или конфигурация")
+                    raise ValueError(tr("Неверный вид проекта или конфигурация"))
                 if owner and (kind == "configuration" or self.require(projects, owner)["kind"] != "configuration"):
-                    raise ValueError("Выберите основную конфигурацию для привязки")
+                    raise ValueError(tr("Выберите основную конфигурацию для привязки"))
                 if item:
                     root = Path(item["path"])
                     path = Path(b["path"])
                     if kind != item["kind"] or not path.is_absolute() or (path != root and path.resolve() != root):
-                        raise ValueError("Нельзя менять папку или вид подключённого проекта")
+                        raise ValueError(tr("Нельзя менять папку или вид подключённого проекта"))
                     if item["owner"] != owner:
                         for app in apps:
                             app["updates"] = [x for x in app["updates"] if x != item["id"]]
@@ -1161,7 +1163,7 @@ class Workspace:
             elif op == "bind":
                 owner = self.require(projects, b["owner"])
                 if owner["kind"] != "configuration":
-                    raise ValueError("Выберите основную конфигурацию")
+                    raise ValueError(tr("Выберите основную конфигурацию"))
                 key = owner["id"]
                 base = self.requested_base(b["base"])
                 if any(
@@ -1170,11 +1172,11 @@ class Workspace:
                     and a["base"]["name"].casefold() == base["name"].casefold()
                     for a in apps
                 ):
-                    raise ValueError("Приложение с таким именем уже привязано")
+                    raise ValueError(tr("Приложение с таким именем уже привязано"))
                 if b.get("id"):
                     app = self.require(apps, b["id"])
                     if app["owner"] != key:
-                        raise ValueError("Другая конфигурация")
+                        raise ValueError(tr("Другая конфигурация"))
                 else:
                     app = dict(id=uuid4().hex, owner=key, updates=[key])
                     apps.append(app)
@@ -1188,12 +1190,12 @@ class Workspace:
                         create_file_base(folder, base, activity)
                         with self.guard:
                             if self.platform.closed or s["revision"] != self.state["revision"]:
-                                raise ValueError("Рабочая область изменилась. Привяжите созданную базу заново.")
+                                raise ValueError(tr("Рабочая область изменилась. Привяжите созданную базу заново."))
                             activity.control.commit()
                             self.save(s)
                             return s["revision"]
 
-                    self.platform.start_transfer(f"Создание базы · {base['name']}", 1, create, create_base=True)
+                    self.platform.start_transfer(tr("Создание базы · {value}", {'value': format(base['name'])}), 1, create, create_base=True)
                     return self.progress(self.platform)
             elif op in ("default", "unbind", "updates"):
                 app = self.require(apps, b["id"])
@@ -1207,7 +1209,7 @@ class Workspace:
                         if p["id"] == key or (p["kind"] == "extension" and p["owner"] == key)
                     }
                     if not isinstance(ids, list) or not ids or not set(ids) <= allowed:
-                        raise ValueError("Выберите проекты этой конфигурации")
+                        raise ValueError(tr("Выберите проекты этой конфигурации"))
                     app["updates"] = list(dict.fromkeys(ids))
                 else:
                     apps.remove(app)
@@ -1217,7 +1219,7 @@ class Workspace:
                         if other:
                             defaults[key] = other["id"]
             else:
-                raise ValueError("Неизвестное действие с рабочей областью")
+                raise ValueError(tr("Неизвестное действие с рабочей областью"))
             self.save(s)
             self.platform.discard_review()
             if op == "detach":

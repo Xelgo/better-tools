@@ -1,4 +1,5 @@
 """Typed ChildItems and the auxiliary XML emitted by the managed form designer."""
+from language import tr
 from xml.sax.saxutils import escape
 
 from creation import validate_name
@@ -37,7 +38,7 @@ def controls(root):
 def find(items, name):
     found = [c for c in items if c.get("name") == name]
     if len(found) != 1:
-        raise ValueError("Элемент формы отсутствует или его имя неоднозначно · " + name)
+        raise ValueError(tr("Элемент формы отсутствует или его имя неоднозначно · {name}", {'name': name}))
     return found[0]
 
 
@@ -62,36 +63,36 @@ def reserved_names(kind, candidate):
 def check_placement(working, parent, available, path, kind):
     info = available.get(path) if path else None
     if path and not info:
-        raise ValueError("Путь к данным не найден. Проверьте имя и сохраните новые реквизиты объекта.")
+        raise ValueError(tr("Путь к данным не найден. Проверьте имя и сохраните новые реквизиты объекта."))
     if info:
         allowed = {"Table"} if info["kind"] == "Table" else {"InputField", "LabelField"}
         if info["kind"] == "CheckBoxField":
             allowed.add("CheckBoxField")
         if kind not in allowed:
-            raise ValueError("Вид элемента не подходит к типу данных")
+            raise ValueError(tr("Вид элемента не подходит к типу данных"))
         if info["table"]:
             if parent.tag not in ("Table", "ColumnGroup"):
-                raise ValueError("Разместите колонку в таблице с путём " + info["table"])
+                raise ValueError(tr("Разместите колонку в таблице с путём {value}", {'value': info["table"]}))
             table = next((c for c in working if c.tag == "Table" and parent in c.iter()), None)
             if table is None or table.findtext("DataPath") != info["table"]:
-                raise ValueError("Колонка не принадлежит этой таблице")
+                raise ValueError(tr("Колонка не принадлежит этой таблице"))
         elif parent.tag in ("Table", "ColumnGroup"):
-            raise ValueError("В таблицу можно добавить только её колонки")
+            raise ValueError(tr("В таблицу можно добавить только её колонки"))
     placement = "InputField" if info and kind in ("CheckBoxField", "LabelField") else kind
     if placement not in KINDS.get(parent.tag, ()):
-        raise ValueError("Элемент этого вида нельзя разместить в выбранном контейнере")
+        raise ValueError(tr("Элемент этого вида нельзя разместить в выбранном контейнере"))
 
 
 def template(root, spec, available):
     if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k != "dataPaths"):
-        raise ValueError("Проверьте параметры элемента формы")
+        raise ValueError(tr("Проверьте параметры элемента формы"))
     working = controls(root)
     parent = find(working, spec["parent"]) if spec.get("parent") else root
     paths = spec.get("dataPaths")
     if "dataPaths" in spec:
         if (not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths)
                 or spec.keys() - {"dataPaths", "parent", "before"}):
-            raise ValueError("Проверьте пути к данным")
+            raise ValueError(tr("Проверьте пути к данным"))
     path = spec.get("dataPath", "").strip()
     kind = spec.get("kind") or available.get(path, {}).get("kind")
     if not paths:
@@ -100,14 +101,14 @@ def template(root, spec, available):
     addition = spec.get("additionType") or "SearchStringRepresentation"
     if kind == "FormItemAddition":
         if addition not in ADDITIONS or source and find(working, source).tag != "Table":
-            raise ValueError("Выберите тип дополнения и таблицу формы")
+            raise ValueError(tr("Выберите тип дополнения и таблицу формы"))
     elif source or spec.get("additionType"):
-        raise ValueError("Источник дополнения доступен только для дополнения формы")
+        raise ValueError(tr("Источник дополнения доступен только для дополнения формы"))
     command = spec.get("command", "")
     if command:
         validate_name(command)
         if kind != "Button":
-            raise ValueError("Команда доступна только для кнопки")
+            raise ValueError(tr("Команда доступна только для кнопки"))
         command = next((c.get("name") for c in root.findall("Commands/Command")
                         if c.get("name", "").casefold() == command.casefold()), command)
 
@@ -133,7 +134,7 @@ def template(root, spec, available):
                 taken.update(names)
                 return candidate
             if name:
-                raise ValueError("Имя элемента уже занято — " + name)
+                raise ValueError(tr("Имя элемента уже занято — {name}", {'name': name}))
             number += 1
 
     def auxiliary(kind, name):
@@ -158,7 +159,7 @@ def template(root, spec, available):
         if kind == "LabelDecoration" and not value:
             value = candidate
         if len(value) > 4096:
-            raise ValueError("Слишком длинный заголовок")
+            raise ValueError(tr("Слишком длинный заголовок"))
         if value:
             formatted = ' formatted="false"' if kind in ("LabelDecoration", "PictureDecoration") else ""
             parts.append(f'<Title{formatted} xmlns:v8="http://v8.1c.ru/8.1/data/core"><v8:item><v8:lang>ru</v8:lang>'
@@ -202,7 +203,7 @@ def template(root, spec, available):
             if field["kind"] == "Table":
                 tables.add(key)
         if not names:
-            raise ValueError("Не удалось добавить поля. " + " · ".join(skipped))
+            raise ValueError(tr("Не удалось добавить поля. {join}", {'join': (" · ".join(skipped))}))
         return parent, "".join(fragments), dict(names=names, skipped=skipped)
 
     content, name = build(kind, path, spec.get("name", ""), spec.get("title", ""))

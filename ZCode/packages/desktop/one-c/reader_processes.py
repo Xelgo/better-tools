@@ -1,5 +1,6 @@
 """Process lifetime of a single IDE workspace reader."""
 
+from language import current, tr
 import os
 import subprocess
 import threading
@@ -24,6 +25,7 @@ class OperationStopped(Exception):
 
 class BatchControl:
     def __init__(self):
+        self.language = current.get()
         self.token = uuid4().hex
         self.stopped = threading.Event()
         self.process = None
@@ -50,7 +52,7 @@ class BatchControl:
     def stop(self):
         with _guard:
             if self.committed:
-                raise ValueError("Операция уже завершена")
+                raise ValueError(tr("Операция уже завершена"))
             self.stopped.set()
             if self.process is not None:
                 self.process.kill()
@@ -111,17 +113,17 @@ def _bind_windows_job():
 def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
-        raise OSError("Не удалось привязать процессы 1С к сеансу IDE. " + str(_job_error))
+        raise OSError(tr("Не удалось привязать процессы 1С к сеансу IDE. {str}", {'str': (str(_job_error))}))
     output = subprocess.PIPE if capture_output else subprocess.DEVNULL
     ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
     if (ibcmd_user or password is not None) and not ibcmd:
-        raise ValueError("Пароль разрешён только для ibcmd")
+        raise ValueError(tr("Пароль разрешён только для ibcmd"))
     control = _current.get()
     with _guard:
         if control:
             control.check()
         if _closing:
-            raise OSError("Сеанс IDE закрывается")
+            raise OSError(tr("Сеанс IDE закрывается"))
         process = client_auth.spawn(
             args, client_base,
             cwd=cwd,
@@ -171,7 +173,7 @@ def start_service(args, **options):
     """Start a workspace-owned process that outlives a single batch."""
     with _guard:
         if _job_error is not None or _closing:
-            raise OSError("Сеанс IDE закрывается или не может контролировать процессы 1С")
+            raise OSError(tr("Сеанс IDE закрывается или не может контролировать процессы 1С"))
         process = client_auth.spawn(args, None, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options)
         _active.add(process)
         return process

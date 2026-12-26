@@ -1,5 +1,6 @@
 """User-bound 1C credentials and non-interactive ibcmd authentication."""
 
+from language import tr
 import base64
 import ctypes as ct
 import os
@@ -27,7 +28,7 @@ def crypt(scope, data, protect):
         import linux_credentials
         return linux_credentials.crypt(scope, data, protect)
     if os.name != "nt":
-        raise ValueError("Защита паролей 1С недоступна на этой платформе")
+        raise ValueError(tr("Защита паролей 1С недоступна на этой платформе"))
     source = Blob(len(data), ct.cast(ct.c_char_p(data), ct.c_void_p))
     entropy = Blob(len(scope), ct.cast(ct.c_char_p(scope), ct.c_void_p))
     result = Blob()
@@ -35,8 +36,8 @@ def crypt(scope, data, protect):
     call = api.CryptProtectData if protect else api.CryptUnprotectData
     if not call(ct.byref(source), None, ct.byref(entropy), None, None, 1, ct.byref(result)):
         if protect:
-            raise ValueError("Windows не удалось защитить пароль 1С")
-        raise ValueError("Не удалось прочитать сохранённый пароль 1С. Введите его заново.")
+            raise ValueError(tr("Windows не удалось защитить пароль 1С"))
+        raise ValueError(tr("Не удалось прочитать сохранённый пароль 1С. Введите его заново."))
     try:
         return ct.string_at(result.data, result.size)
     finally:
@@ -46,9 +47,9 @@ def crypt(scope, data, protect):
 
 def set_password(base, password):
     if not base.get("user"):
-        raise ValueError("Укажите имя пользователя 1С для входа с паролем")
+        raise ValueError(tr("Укажите имя пользователя 1С для входа с паролем"))
     if not isinstance(password, str) or any(c in password for c in "\0\r\n") or len(password) > 1024:
-        raise ValueError("Недопустимый пароль 1С")
+        raise ValueError(tr("Недопустимый пароль 1С"))
     base["protectedPassword"] = base64.b64encode(_crypt(base, password.encode(), True)).decode("ascii")
 
 
@@ -58,7 +59,7 @@ def password_bytes(base):
     try:
         data = base64.b64decode(base["protectedPassword"], validate=True)
     except (ValueError, TypeError):
-        raise ValueError("Повреждён сохранённый пароль 1С. Введите его заново.") from None
+        raise ValueError(tr("Повреждён сохранённый пароль 1С. Введите его заново.")) from None
     return _crypt(base, data, False)
 
 
@@ -78,8 +79,8 @@ DENIED = re.compile(
 def check_windows_login(args, output):
     if "/WA+" in args and DENIED.search(output):
         raise ValueError(
-            "Вход Windows не выполнен. Проверьте привязку текущей учётной записи Windows "
-            "или домена к пользователю информационной базы."
+            tr("Вход Windows не выполнен. Проверьте привязку текущей учётной записи Windows "
+            "или домена к пользователю информационной базы.")
         )
 
 
@@ -87,8 +88,8 @@ class LoginError(ValueError):
     def __init__(self, code):
         self.code = code
         super().__init__(
-            "ibcmd · Не удалось войти в базу. Проверьте логин и пароль 1С. "
-            "Для доменной авторизации снимите флажок автономного сервера и выберите «Вход Windows»."
+            tr("ibcmd · Не удалось войти в базу. Проверьте логин и пароль 1С. "
+            "Для доменной авторизации снимите флажок автономного сервера и выберите «Вход Windows».")
         )
 
 

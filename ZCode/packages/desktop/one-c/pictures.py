@@ -1,4 +1,5 @@
 """Designer common pictures. Binary paths are derived from a registered owner only."""
+from language import tr
 from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
@@ -31,7 +32,7 @@ def image_type(data):
             return ext
     if b"<svg" in data[:8192] and xml(data).tag == "svg":
         return "svg"
-    raise ValueError("Поддерживаются PNG, JPG, GIF, BMP, ICO и SVG")
+    raise ValueError(tr("Поддерживаются PNG, JPG, GIF, BMP, ICO и SVG"))
 
 
 def resource(dump, rel):
@@ -41,10 +42,10 @@ def resource(dump, rel):
     sources = [checked(folder / "Picture" / ("Picture." + ext)) for ext in (*PICTURE_TYPES, "zip")]
     found = [p for p in sources if p.exists()]
     if len(found) > 1:
-        raise ValueError("Найдено несколько файлов Picture. Проверьте каталог картинки.")
+        raise ValueError(tr("Найдено несколько файлов Picture. Проверьте каталог картинки."))
     path = found[0] if found else None
     if (path and path.stat().st_size > LIMIT) or (link.exists() and link.stat().st_size > 256 * 1024):
-        raise ValueError("Размер картинки превышает 16 МБ")
+        raise ValueError(tr("Размер картинки превышает 16 МБ"))
     meta = link.read_bytes() if link.exists() else None
     data = path.read_bytes() if path else None
     return link, meta, path, data, version(meta, path, data)
@@ -61,12 +62,12 @@ def unpack(data, *, keep_extras=False):
     with ZipFile(BytesIO(data)) as archive:
         files = archive.infolist()
         if len(files) > 65 or sum(i.file_size for i in files) > LIMIT + 256 * 1024:
-            raise ValueError("Набор вариантов слишком велик")
+            raise ValueError(tr("Набор вариантов слишком велик"))
         actual = {i.filename.casefold(): i.filename for i in files}
         if len(actual) != len(files):
-            raise ValueError("В архиве повторяются имена файлов")
+            raise ValueError(tr("В архиве повторяются имена файлов"))
         if any(re.search(r"(?:^[\\/])|[\\:]|(?:^|/)\.\.?(?:/|$)", n) for n in actual):
-            raise ValueError("Недопустимое имя файла в наборе вариантов")
+            raise ValueError(tr("Недопустимое имя файла в наборе вариантов"))
         if "manifest.xml" in archive.namelist():
             manifest = xml(archive.read("manifest.xml"))
             entries = [dict(v.attrib) for v in manifest.findall("PictureVariant")]
@@ -82,7 +83,7 @@ def unpack(data, *, keep_extras=False):
                 or "manifest.xml" in names
                 or sum(archive.getinfo(v["name"]).file_size for v in entries) > LIMIT
                 or any(re.search(r"[/\\:]", n) or n in (".", "..") for n in names)):
-            raise ValueError("Неизвестная структура набора вариантов")
+            raise ValueError(tr("Неизвестная структура набора вариантов"))
         extras = {}
         if keep_extras:
             extras = {n: archive.read(n) for n in archive.namelist() if n not in names and n != "manifest.xml"}
@@ -95,7 +96,7 @@ def project(meta, path, data, revision):
         root = xml(meta)
         picture = root.find("Picture")
         if root.tag != "ExtPicture" or picture is None or (picture.findtext("Abs") or "") != (path.name if path else ""):
-            raise ValueError("Файл картинки не соответствует Picture.xml")
+            raise ValueError(tr("Файл картинки не соответствует Picture.xml"))
         if picture.findtext("LoadTransparent") == "true":
             point = picture.find("TransparentPixel")
             if point is not None:
@@ -119,7 +120,7 @@ def read(dump, rel):
         _, meta, path, data, revision = resource(dump, rel)
         return project(meta, path, data, revision)
     except READ_ERRORS as error:
-        return dict(error="Не удалось открыть картинку. " + str(error))
+        return dict(error=tr("Не удалось открыть картинку. {str}", {'str': (str(error))}))
 
 
 def stamp(dump, rel):
@@ -156,9 +157,9 @@ def thumbnail(dump, rel):
 def encode(draft, previous, extras):
     variants = draft.get("variants")
     if not isinstance(variants, list) or len(variants) > 64:
-        raise ValueError("Допустимо до 64 вариантов")
+        raise ValueError(tr("Допустимо до 64 вариантов"))
     if not variants:
-        raise ValueError("Выберите картинку")
+        raise ValueError(tr("Выберите картинку"))
     items = []
     seen = set()
     total = 0
@@ -167,17 +168,17 @@ def encode(draft, previous, extras):
         attrs = {}
         if index is not None:
             if type(index) is not int or not 0 <= index < len(previous):
-                raise ValueError("Неизвестный вариант картинки")
+                raise ValueError(tr("Неизвестный вариант картинки"))
             attrs = previous[index][0].copy()
         density = v["density"]
         key = (density, attrs.get("interfaceVariant"), attrs.get("theme"))
         if density not in DENSITIES or key in seen:
-            raise ValueError("Проверьте масштаб и уникальность вариантов")
+            raise ValueError(tr("Проверьте масштаб и уникальность вариантов"))
         seen.add(key)
         content = b64decode(v["data"].split(",", 1)[1], validate=True)
         total += len(content)
         if total > LIMIT:
-            raise ValueError("Размер картинок превышает 16 МБ")
+            raise ValueError(tr("Размер картинок превышает 16 МБ"))
         ext = image_type(content)
         attrs.update(screenDensity=density)
         items.append((attrs, content, ext))
@@ -202,7 +203,7 @@ def encode(draft, previous, extras):
                 written[name] = content
         archive.writestr("manifest.xml", ET.tostring(manifest, encoding="utf-8", xml_declaration=True))
     if buf.tell() > LIMIT:
-        raise ValueError("Размер архива превышает 16 МБ")
+        raise ValueError(tr("Размер архива превышает 16 МБ"))
     return "zip", buf.getvalue()
 
 
@@ -211,11 +212,11 @@ def description(raw, path, pixel):
         return None
     version = xml(raw).get("version", "2.20")
     if not re.fullmatch(r"\d+\.\d+", version):
-        raise ValueError("Неизвестная версия XML")
+        raise ValueError(tr("Неизвестная версия XML"))
     point = ""
     if pixel is not None:
         if not isinstance(pixel, list) or len(pixel) != 2 or any(type(p) is not int or not 0 <= p < 65536 for p in pixel):
-            raise ValueError("Укажите пиксель прозрачного фона")
+            raise ValueError(tr("Укажите пиксель прозрачного фона"))
         point = f'\n\t\t<xr:TransparentPixel x="{pixel[0]}" y="{pixel[1]}"/>'
     return (f'<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<ExtPicture xmlns="http://v8.1c.ru/8.3/xcf/extrnprops" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="{version}">\n'
@@ -228,7 +229,7 @@ def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, mess
     name, = creation.owner_chain(dump, rel)
     obj = xml(raw)[0]
     if obj.tag != "CommonPicture" or obj.findtext("Properties/Name") != name:
-        raise ValueError("Ожидалась общая картинка")
+        raise ValueError(tr("Ожидалась общая картинка"))
     link, meta, old, data, revision = resource(dump, rel)
     if draft.get("revision") != revision:
         raise conflict_type(message)
@@ -242,7 +243,7 @@ def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, mess
             previous, extras = unpack(data, keep_extras=True) if current["archive"] else ([({}, data)] if old else [], {})
             ext, content = encode(draft, previous, extras)
     except READ_ERRORS as error:
-        raise ValueError("Проверьте набор картинок. " + str(error)) from error
+        raise ValueError(tr("Проверьте набор картинок. {str}", {'str': (str(error))})) from error
     path = checked(link.parent / "Picture" / ("Picture." + ext)) if ext else None
     description_xml = description(raw, path, draft.get("pixel"))
     result = project(description_xml, path, content, version(description_xml, path, content))

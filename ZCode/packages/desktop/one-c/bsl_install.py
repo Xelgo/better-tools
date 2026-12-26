@@ -1,4 +1,5 @@
 """Pinned upstream distribution. BetterTools builds never share its installation slot."""
+from language import tr
 from dataclasses import dataclass
 from hashlib import file_digest
 from http.client import HTTPException
@@ -49,13 +50,13 @@ def current_asset():
 def verify(path, asset, *, executable=True):
     checked(path)
     if not path.is_file() or path.stat().st_size != asset.size:
-        raise ValueError("Проверка SHA-256 не пройдена. Размер файла не совпадает с выпуском.")
+        raise ValueError(tr("Проверка SHA-256 не пройдена. Размер файла не совпадает с выпуском."))
     with path.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != asset.sha256:
-            raise ValueError("SHA-256 файла не совпадает с официальным выпуском.")
+            raise ValueError(tr("SHA-256 файла не совпадает с официальным выпуском."))
     if executable and os.name != "nt" and not os.access(path, os.X_OK):
         if path.stat().st_nlink != 1:
-            raise ValueError("Нельзя изменить права файла с несколькими жёсткими ссылками.")
+            raise ValueError(tr("Нельзя изменить права файла с несколькими жёсткими ссылками."))
         path.chmod(0o755)
 
 
@@ -87,7 +88,7 @@ def copy_input(stream, path, size, log):
         while dst.tell() < size:
             part = stream.read(min(size - dst.tell(), 1024 * 1024))
             if not part:
-                raise ValueError("Файл получен не полностью. Проверка SHA-256 не пройдена.")
+                raise ValueError(tr("Файл получен не полностью. Проверка SHA-256 не пройдена."))
             dst.write(part)
             log.current.update(percent=dst.tell() * 100 // size, received=dst.tell(), size=size)
             log.publish(log.snapshot())
@@ -95,7 +96,7 @@ def copy_input(stream, path, size, log):
 
 def offline_file(stream, size, stage, asset, log):
     if not 0 < size <= 128 * 1024 * 1024:
-        raise ValueError("Выберите файл приложения или ZIP размером до 128 МБ.")
+        raise ValueError(tr("Выберите файл приложения или ZIP размером до 128 МБ."))
     source = stage.with_suffix(".upload")
     copy_input(stream, source, size, log)
     if not is_zipfile(source):
@@ -105,18 +106,18 @@ def offline_file(stream, size, stage, asset, log):
         with ZipFile(source) as archive:
             entries = [item for item in archive.infolist() if item.filename.split("/")[-1] == asset.name]
             if len(entries) != 1:
-                raise ValueError(f"В ZIP должен быть ровно один файл {asset.name}.")
+                raise ValueError(tr("В ZIP должен быть ровно один файл {name}.", {'name': format(asset.name)}))
             item = entries[0]
             if item.file_size != asset.size:
-                raise ValueError("Проверка SHA-256 не пройдена. Размер файла в ZIP не соответствует выпуску.")
+                raise ValueError(tr("Проверка SHA-256 не пройдена. Размер файла в ZIP не соответствует выпуску."))
             if item.flag_bits & 1 or item.compress_type not in (0, 8):
-                raise ValueError("Выберите обычный ZIP без пароля с методом Store или Deflate.")
+                raise ValueError(tr("Выберите обычный ZIP без пароля с методом Store или Deflate."))
             with archive.open(item) as src, stage.open("xb") as dst:
                 while chunk := src.read(1024 * 1024):
                     dst.write(chunk)
         return stage
     except (BadZipFile, CompressionError, EOFError, NotImplementedError) as exc:
-        raise ValueError("Не удалось прочитать ZIP с анализатором.") from exc
+        raise ValueError(tr("Не удалось прочитать ZIP с анализатором.")) from exc
 
 
 class AnalyzerInstall:
@@ -146,7 +147,7 @@ class AnalyzerInstall:
 
     def select(self):
         if os.environ.get("ONEC_NO_LSP"):
-            raise FileNotFoundError("Анализатор отключён переменной ONEC_NO_LSP.")
+            raise FileNotFoundError(tr("Анализатор отключён переменной ONEC_NO_LSP."))
         home = Path(os.getenv("LOCALAPPDATA") or Path.home())
         legacy = home / "BetterTools" / "bsl-analyzer" / ("v" + VERSION)
         module = legacy / "better-tools-bsl.node"
@@ -157,16 +158,16 @@ class AnalyzerInstall:
         if override:
             file = Path(override)
             if not file.is_file():
-                raise FileNotFoundError("Файл из ONEC_BSL_ANALYZER не найден.")
+                raise FileNotFoundError(tr("Файл из ONEC_BSL_ANALYZER не найден."))
             return "override", file.resolve()
         if not self.asset:
-            raise FileNotFoundError(f"Нет готовой сборки для {sys.platform} {platform.machine()}.")
+            raise FileNotFoundError(tr("Нет готовой сборки для {platform} {machine}.", {'platform': format(sys.platform), 'machine': format(platform.machine())}))
         if self.installed():
             return "upstream", self.path
         old = legacy / "bsl-analyzer-app.exe"
         if old.is_file() and (not self.electron or sys.platform != "win32"):
             return "legacy", old.resolve()
-        raise FileNotFoundError("BSL Analyzer не установлен. Доступны локальные подсказки.")
+        raise FileNotFoundError(tr("BSL Analyzer не установлен. Доступны локальные подсказки."))
 
     def installed(self):
         if not checked(self.path).exists():
@@ -182,7 +183,7 @@ class AnalyzerInstall:
         try:
             verify(self.path, self.asset)
         except ValueError as exc:
-            raise ValueError(f"{exc} Переместите файл из папки установки и повторите попытку.") from exc
+            raise ValueError(tr("{exc} Переместите файл из папки установки и повторите попытку.", {'exc': format(exc)})) from exc
         return True
 
     def available(self):
@@ -191,20 +192,20 @@ class AnalyzerInstall:
 
     def install(self, stream=None, size=0, notify=None):
         if not self.available():
-            raise ValueError("Установка недоступна для текущей системы или настроек запуска.")
+            raise ValueError(tr("Установка недоступна для текущей системы или настроек запуска."))
         if not self.lock.acquire(blocking=False):
-            raise ValueError("Установка BSL Analyzer уже выполняется.")
-        activity = self.activity = BslActivity("bsl-install", "BSL Analyzer · Установка " + VERSION, 3, notify)
+            raise ValueError(tr("Установка BSL Analyzer уже выполняется."))
+        activity = self.activity = BslActivity("bsl-install", tr("BSL Analyzer · Установка {VERSION}", {'VERSION': VERSION}), 3, notify)
         try:
             log = activity.log
-            with exclusive_lock(self.path.parent.parent / (self.asset.target + ".lock"), "Установка BSL Analyzer уже выполняется."):
+            with exclusive_lock(self.path.parent.parent / (self.asset.target + ".lock"), tr("Установка BSL Analyzer уже выполняется.")):
                 if stream is None and self.installed():
-                    log.step("Проверка установленного файла")
-                    activity.finish("done", "Официальный файл уже установлен")
+                    log.step(tr("Проверка установленного файла"))
+                    activity.finish("done", tr("Официальный файл уже установлен"))
                     return
-                log.step("Чтение офлайн-архива" if stream is not None else "Скачивание с GitHub")
+                log.step(tr("Чтение офлайн-архива") if stream is not None else tr("Скачивание с GitHub"))
                 self._publish(stream, size, log)
-            activity.finish("done", "BSL Analyzer установлен и проверен")
+            activity.finish("done", tr("BSL Analyzer установлен и проверен"))
         except Exception as exc:
             activity.finish("error", str(exc))
             raise
@@ -221,15 +222,15 @@ class AnalyzerInstall:
                 try:
                     with urlopen(RELEASE + asset.name, timeout=45) as response:
                         if response.status != 200 or not response.url.startswith("https://"):
-                            raise ValueError("Сервер не вернул файл выпуска по HTTPS.")
+                            raise ValueError(tr("Сервер не вернул файл выпуска по HTTPS."))
                         copy_input(response, stage, asset.size, log)
                         if response.read(1):
-                            raise ValueError("Размер загрузки превышает размер официального файла.")
+                            raise ValueError(tr("Размер загрузки превышает размер официального файла."))
                 except (OSError, HTTPException) as exc:
-                    raise ValueError(f"Не удалось скачать BSL Analyzer с GitHub. {exc}") from exc
-            log.step("Проверка SHA-256")
+                    raise ValueError(tr("Не удалось скачать BSL Analyzer с GitHub. {exc}", {'exc': format(exc)})) from exc
+            log.step(tr("Проверка SHA-256"))
             verify(stage, asset)
-            log.step("Установка для всех рабочих областей")
+            log.step(tr("Установка для всех рабочих областей"))
             checked(target).parent.mkdir(parents=True, exist_ok=True)
             try:
                 # A link would keep the rights of the workspace, a copy gets the ones of the profile.

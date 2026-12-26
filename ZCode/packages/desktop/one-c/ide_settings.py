@@ -22,43 +22,43 @@ def validate_profile(profile):
     if not isinstance(profile, dict) or set(profile) != {
         "name", "client", "auth", "user", "parameter", "url", "alias"
     }:
-        raise ValueError("Проверьте поля конфигурации отладки")
+        raise ValueError(tr("Проверьте поля конфигурации отладки"))
     for key, value in profile.items():
         if not isinstance(value, str) or len(value) > (1024 if key == "parameter" else 160) or (
             value and (not value.isprintable() or '"' in value)
         ):
-            raise ValueError("Проверьте длину полей, кавычки и переносы строк в конфигурации отладки")
+            raise ValueError(tr("Проверьте длину полей, кавычки и переносы строк в конфигурации отладки"))
     if not profile["name"].strip() or profile["client"] not in CLIENTS or profile["auth"] not in AUTH:
-        raise ValueError("Проверьте название, клиент и способ входа")
+        raise ValueError(tr("Проверьте название, клиент и способ входа"))
     if profile["auth"] == "named" and not profile["user"].strip():
-        raise ValueError("Укажите имя пользователя 1С")
+        raise ValueError(tr("Укажите имя пользователя 1С"))
     if profile["client"] == "attach" and not profile["url"]:
-        raise ValueError("Укажите сервер отладки для подключения без запуска")
+        raise ValueError(tr("Укажите сервер отладки для подключения без запуска"))
     if profile["url"] and not re.fullmatch(r"https?://[\w.-]+:\d{1,5}", profile["url"]):
-        raise ValueError("Пример адреса сервера отладки — http://localhost:1550")
+        raise ValueError(tr("Пример адреса сервера отладки — http://localhost:1550"))
     for key in ("user", "parameter", "alias"):
         if profile[key].lstrip().startswith(("/", "-")):
-            raise ValueError("Значение поля не должно быть ключом командной строки")
+            raise ValueError(tr("Значение поля не должно быть ключом командной строки"))
     return profile
 
 
 def validate_editor(data):
     if not isinstance(data, dict) or set(data) - {"fontFamily", "fontSize", "colors"}:
-        raise ValueError("Проверьте формат настроек редактора")
+        raise ValueError(tr("Проверьте формат настроек редактора"))
     family = data.get("fontFamily", "Consolas")
     if not isinstance(family, str) or not family.strip() or not re.fullmatch(r"[\w .-]{1,80}", family):
-        raise ValueError("Проверьте имя шрифта редактора")
+        raise ValueError(tr("Проверьте имя шрифта редактора"))
     size = data.get("fontSize", 15)
     if type(size) is not int or not 10 <= size <= 36:
-        raise ValueError("Укажите размер шрифта от 10 до 36 пикселей")
+        raise ValueError(tr("Укажите размер шрифта от 10 до 36 пикселей"))
     colors = data.get("colors", {})
     if not isinstance(colors, dict) or set(colors) - {"light", "dark"}:
-        raise ValueError("Проверьте темы цветов редактора")
+        raise ValueError(tr("Проверьте темы цветов редактора"))
     for palette in colors.values():
         if not isinstance(palette, dict) or set(palette) - EDITOR_COLORS or any(
             not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in palette.values()
         ):
-            raise ValueError("Проверьте цвета редактора")
+            raise ValueError(tr("Проверьте цвета редактора"))
 
 
 def valid_autosave(seconds):
@@ -68,22 +68,22 @@ def valid_autosave(seconds):
 def validate(data):
     optional = {"autosave", "density", "lastLaunched", "minimap", "editor"}
     if not isinstance(data, dict) or set(data) - optional != {"bindings", "profiles", "selected"}:
-        raise ValueError("Проверьте формат настроек IDE")
+        raise ValueError(tr("Проверьте формат настроек IDE"))
     if data.get("density", "compact") not in ("compact", "medium", "large"):
-        raise ValueError("Выберите плотность интерфейса")
+        raise ValueError(tr("Выберите плотность интерфейса"))
     if type(data.get("minimap", False)) is not bool:
-        raise ValueError("Проверьте настройку карты кода")
+        raise ValueError(tr("Проверьте настройку карты кода"))
     if not valid_autosave(data.get("autosave", 0)):
-        raise ValueError("Укажите автосохранение от 0 до 3600 секунд")
+        raise ValueError(tr("Укажите автосохранение от 0 до 3600 секунд"))
     if "editor" in data:
         validate_editor(data["editor"])
     bindings, profiles, selected = data["bindings"], data["profiles"], data["selected"]
     if not isinstance(bindings, dict) or len(bindings) > 128:
-        raise ValueError("Проверьте список команд")
+        raise ValueError(tr("Проверьте список команд"))
     assigned = {}
     for command, key in bindings.items():
         if not re.fullmatch(r"[a-zA-Z]\w{0,63}", command) or not isinstance(key, str):
-            raise ValueError("Проверьте команду и сочетание клавиш")
+            raise ValueError(tr("Проверьте команду и сочетание клавиш"))
         if key:
             tree = command.startswith("tree")
             editor = command in ("point", "watch", "definition", "fold", "unfold", "foldAll", "unfoldAll",
@@ -94,19 +94,19 @@ def validate(data):
             if (not SHORTCUT.fullmatch(key) or (named and not tree)
                     or not re.search(r"F\d+$|Ctrl\+|Alt\+|Meta\+|Insert$|Delete$", key)
                     or scope in scopes or "global" in scopes or (scope == "global" and scopes)):
-                raise ValueError("Проверьте сочетания клавиш и повторы")
+                raise ValueError(tr("Проверьте сочетания клавиш и повторы"))
             scopes.add(scope)
     if not isinstance(profiles, list) or len(profiles) > 64 or type(selected) is not int or not (
         0 <= selected < max(1, len(profiles))
     ):
-        raise ValueError("Выберите конфигурацию отладки из списка (до 64)")
+        raise ValueError(tr("Выберите конфигурацию отладки из списка (до 64)"))
     if "lastLaunched" in data:
         last = data["lastLaunched"]
         if type(last) is not int or not 0 <= last < len(profiles):
-            raise ValueError("Проверьте последний профиль отладки")
+            raise ValueError(tr("Проверьте последний профиль отладки"))
     names = {validate_profile(p)["name"].strip().casefold() for p in profiles}
     if len(names) != len(profiles):
-        raise ValueError("Названия конфигураций отладки должны различаться")
+        raise ValueError(tr("Названия конфигураций отладки должны различаться"))
     return data
 
 
@@ -152,13 +152,15 @@ def preference(workspace):
     return value if value in ("ru", "en") else "system"
 
 
+def request_language(workspace, preferred):
+    if not language.enabled():
+        return "ru"
+    return language.resolve(preference(workspace), preferred)
+
+
 def save_language(workspace, value, preferred):
     if not language.enabled() or value not in ("ru", "en", "system"):
-        token = language.current.set(language.resolve(preference(workspace), preferred))
-        try:
-            raise ValueError(tr("Выберите язык интерфейса"))
-        finally:
-            language.current.reset(token)
+        raise ValueError(tr("Выберите язык интерфейса"))
     write_json(workspace.file.with_name("language.json"), {"language": value})
     return {"language": value, "lang": language.resolve(value, preferred)}
 
@@ -210,7 +212,7 @@ def save(workspace, data):
 
 def save_theme(workspace, theme):
     if theme not in ("system", "light", "dark"):
-        raise ValueError("Проверьте тему IDE")
+        raise ValueError(tr("Проверьте тему IDE"))
     # Not in ide-settings.json: IDE 1.0.20 and older refuse the whole file, with the debug profiles, for an unknown key.
     write_json(workspace.file.with_name("theme.json"), {"theme": theme})
     return {"theme": theme}
@@ -218,7 +220,7 @@ def save_theme(workspace, theme):
 
 def save_form_look(workspace, look):
     if look not in FORM_LOOKS:
-        raise ValueError("Выберите вид формы")
+        raise ValueError(tr("Выберите вид формы"))
     # Как и тему IDE, вид формы храним отдельно для совместимости со старыми версиями.
     data = {"formLook": look}
     write_json(workspace.file.with_name("formLook.json"), data)
@@ -227,7 +229,7 @@ def save_form_look(workspace, look):
 
 def save_server_calls(workspace, calls):
     if not valid_colors(calls):
-        raise ValueError("Проверьте цвет вызовов сервера")
+        raise ValueError(tr("Проверьте цвет вызовов сервера"))
     # A file of its own for the same reason as the theme.
     write_json(workspace.file.with_name("serverCalls.json"), {"serverCalls": calls})
     return {"serverCalls": calls}
@@ -235,7 +237,7 @@ def save_server_calls(workspace, calls):
 
 def save_git_colors(workspace, colors):
     if not valid_colors(colors):
-        raise ValueError("Проверьте цвет изменений Git")
+        raise ValueError(tr("Проверьте цвет изменений Git"))
     data = {"gitColors": colors}
     write_json(workspace.file.with_name("gitColors.json"), data)
     return data
@@ -246,7 +248,7 @@ def save_toolbar(workspace, sets, replace=False):
     if isinstance(sets, dict) and not replace:
         sets = {name: items for name, items in {**stored_toolbar(workspace), **sets}.items() if items is not None}
     if not valid_toolbar(sets):
-        raise ValueError("Проверьте кнопки панели")
+        raise ValueError(tr("Проверьте кнопки панели"))
     # A file of its own for the same reason as the theme.
     write_json(workspace.file.with_name("toolbar.json"), {"toolbar": sets})
     return {"toolbar": sets}

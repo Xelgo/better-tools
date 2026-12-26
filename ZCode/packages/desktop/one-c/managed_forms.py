@@ -1,5 +1,6 @@
 """Managed form purposes, main attributes and default owner references."""
 
+from language import tr
 import re
 from xml.sax.saxutils import escape
 
@@ -121,14 +122,14 @@ def document_list(owner, name, purpose, form=()):
 def build(spec, owner, version, ancestors=()):
     purpose = purpose_for(spec, owner)
     if purpose != "CUSTOM" and (spec["kind"] != "Form" or purpose not in PURPOSES.get(owner.tag, ())):
-        raise ValueError("Недопустимое назначение формы")
+        raise ValueError(tr("Недопустимое назначение формы"))
     # 平台根据 TableDataType 只注册 Object 或 RecordManager，错误的类型会导致 XDTO 导入失败。
     if owner.tag == "Table":
         objects = owner.findtext("Properties/TableDataType") == "ObjectData"
         if (objects and purpose == "RECORD") or (not objects and purpose in ("OBJECT", "CHOICE")):
-            raise ValueError("Назначение формы не соответствует типу данных таблицы")
+            raise ValueError(tr("Назначение формы не соответствует типу данных таблицы"))
     if purpose in ("FOLDER", "FOLDER_CHOICE") and owner.findtext("Properties/Hierarchical") != "true":
-        raise ValueError("Форма группы требует иерархического справочника или плана характеристик")
+        raise ValueError(tr("Форма группы требует иерархического справочника или плана характеристик"))
     name = owner.findtext("Properties/Name")
     main = "<Attributes/>"
     settings = controls = ""
@@ -205,7 +206,7 @@ def change_document_purpose(raw, owner, purpose):
     """Patch only the main flags and list mode. Existing bindings keep their attribute names."""
     form = xml(raw)
     if form.tag != "Form" or owner.tag != "Document" or purpose not in ("CUSTOM", *PURPOSES["Document"]):
-        raise ValueError("Недопустимый тип формы документа")
+        raise ValueError(tr("Недопустимый тип формы документа"))
     document = owner.findtext("Properties/Name")
     attrs = form.findall("Attributes/Attribute")
     kind = "LIST" if purpose == "CHOICE" else purpose
@@ -256,7 +257,7 @@ def change_document_purpose(raw, owner, purpose):
     elif kind != "CUSTOM":
         name = "Объект" if kind == "OBJECT" else "Список"
         if any(a.get("name", "").casefold() == name.casefold() for a in attrs):
-            raise ValueError(f"Реквизит «{name}» уже имеет другой тип. Изменение отменено.")
+            raise ValueError(tr("Реквизит «{name}» уже имеет другой тип. Изменение отменено.", {'name': format(name)}))
         uid = max((int(a.get("id", 0)) for a in attrs), default=0) + 1
         datatype = f"DocumentObject.{document}" if kind == "OBJECT" else "DynamicList"
         tail = ("<SavedData>true</SavedData>" if kind == "OBJECT" else
@@ -269,19 +270,19 @@ def change_document_purpose(raw, owner, purpose):
             flag(table, "ChoiceMode", purpose == "CHOICE", table.find("DataPath"))
         else:
             if not re.fullmatch(r"[^\W\d]\w*", name):
-                raise ValueError("Недопустимое имя реквизита списка")
+                raise ValueError(tr("Недопустимое имя реквизита списка"))
             append("ChildItems", document_list(owner, name, purpose, form),
                    ("Attributes","Commands","Parameters","CommandInterface","BaseForm"))
     for start, end, text in sorted(edits, key=lambda e:e[0], reverse=True):
         raw = raw[:start] + text.encode() + raw[end:]
     if document_purpose(raw, document) != purpose:
-        raise ValueError("Не удалось изменить тип формы")
+        raise ValueError(tr("Не удалось изменить тип формы"))
     return raw
 
 
 def catalog_fields(owner):
     if owner.tag != "Catalog":
-        raise ValueError("Нужна форма элемента справочника")
+        raise ValueError(tr("Нужна форма элемента справочника"))
     result = []
     for key, name in (("CodeLength", "Код"), ("DescriptionLength", "Наименование")):
         if owner.findtext("Properties/" + key) != "0":
@@ -301,9 +302,9 @@ def place_fields(raw, owner, names):
                  if a.findtext("MainAttribute") == "true"), None)
     expected = "cfg:CatalogObject." + owner.findtext("Properties/Name")
     if form.tag != "Form" or main is None or main.findtext("Type/Type") != expected:
-        raise ValueError("Требуется форма с главным реквизитом объекта справочника")
+        raise ValueError(tr("Требуется форма с главным реквизитом объекта справочника"))
     if not isinstance(names, list) or not 1 <= len(names) <= 128:
-        raise ValueError("Выберите от 1 до 128 полей")
+        raise ValueError(tr("Выберите от 1 до 128 полей"))
     paths = {(e.text or "").casefold() for e in form.findall("ChildItems//DataPath")}
     available = data_paths(form, owner)
     # 向导生成标准行号列，拖放单个属性时仍按用户选择生成。
@@ -317,10 +318,10 @@ def place_fields(raw, owner, names):
     available = numbers | available | numbers
     for name in names:
         if not isinstance(name, str) or name not in allowed:
-            raise ValueError("Нет такого реквизита или табличной части справочника")
+            raise ValueError(tr("Нет такого реквизита или табличной части справочника"))
         path = data_path(main.get("name") + "." + name, available)
         if path.casefold() in paths:
-            raise ValueError("Поле уже размещено — " + name)
+            raise ValueError(tr("Поле уже размещено — {name}", {'name': name}))
         paths.add(path.casefold())
         raw, _ = place(raw, dict(name=name, dataPath=path), available)
     return raw
@@ -330,7 +331,7 @@ def set_default(raw, spec, ancestors=()):
     owner = xml(raw)[0]
     prop = slot(owner.tag, purpose_for(spec, owner))
     if not prop or spec["kind"] != "Form":
-        raise ValueError("У назначения нет основной формы")
+        raise ValueError(tr("У назначения нет основной формы"))
     value = f"{reference(owner, ancestors)}.Form.{spec['name']}"
     return _write_default(raw, owner, prop, value)
 
@@ -361,15 +362,15 @@ def default_slots(owner):
 def patch_forms(raw, settings, ancestors):
     owner = xml(raw)[0]
     if not isinstance(settings, dict) or not settings or set(settings) - {"order", "defaults"}:
-        raise ValueError("Неверные настройки форм")
+        raise ValueError(tr("Неверные настройки форм"))
     children = owner.find("ChildObjects")
     names = [e.text for e in children.findall("Form")]
     if len(names) != len(set(names)):
-        raise ValueError("Имена форм в объекте повторяются")
+        raise ValueError(tr("Имена форм в объекте повторяются"))
     if "order" in settings:
         order = settings["order"]
         if not isinstance(order, list) or len(order) != len(names) or set(order) != set(names):
-            raise ValueError("Изменился список форм объекта")
+            raise ValueError(tr("Изменился список форм объекта"))
         base = "0.0." + str(list(owner).index(children))
         refs = {e.text: f"{base}.{i}" for i, e in enumerate(children) if e.tag == "Form"}
         spans = _spans(raw, set(refs.values()), whole=True)
@@ -380,10 +381,10 @@ def patch_forms(raw, settings, ancestors):
             raw = raw[:start] + source[a:b] + raw[end:]
     defaults = settings.get("defaults", {})
     if not isinstance(defaults, dict) or set(defaults) - set(default_slots(owner)):
-        raise ValueError("У объекта нет такого назначения формы")
+        raise ValueError(tr("У объекта нет такого назначения формы"))
     prefix = reference(owner, ancestors) + ".Form."
     for prop, name in defaults.items():
         if not isinstance(name, str) or (name and name not in names):
-            raise ValueError("Выберите форму этого объекта")
+            raise ValueError(tr("Выберите форму этого объекта"))
         raw = _write_default(raw, xml(raw)[0], prop, prefix + name if name else "")
     return raw

@@ -1,4 +1,5 @@
 """Read and publish the Designer JobSchedule companion of a ScheduledJob."""
+from language import tr
 from datetime import date, time
 from hashlib import sha256
 import re
@@ -29,7 +30,7 @@ def resource(dump, rel):
     if not path.exists():
         return path, None
     if not path.is_file() or path.stat().st_nlink != 1:
-        raise ValueError("Расписание должно быть обычным файлом")
+        raise ValueError(tr("Расписание должно быть обычным файлом"))
     return path, path.read_bytes()
 
 
@@ -40,17 +41,17 @@ def children(node, tag):
 def parse(raw, version):
     if raw is None:
         if not re.fullmatch(r"\d+\.\d+", version):
-            raise ValueError("Неизвестная версия XML")
+            raise ValueError(tr("Неизвестная версия XML"))
         raw = (f'<JobSchedule xmlns="http://v8.1c.ru/8.3/xcf/extrnprops" xmlns:ent="{ENTERPRISE}" '
                f'version="{version}">\n\t<Schedule WeeksPeriod="1" DaysRepeatPeriod="1">'
                '\n\t\t<ent:WeekDays>1 2 3 4 5 6 7</ent:WeekDays>'
                '\n\t\t<ent:Months>1 2 3 4 5 6 7 8 9 10 11 12</ent:Months>\n\t</Schedule>\n</JobSchedule>').encode()
     if b"<!DOCTYPE" in raw or b"\0" in raw:
-        raise ValueError("Требуется XML расписания в UTF-8 без DTD")
+        raise ValueError(tr("Требуется XML расписания в UTF-8 без DTD"))
     doc = minidom.parseString(raw)
     root = doc.documentElement
     if root.localName != "JobSchedule" or len(children(root, "Schedule")) != 1:
-        raise ValueError("Неверный формат Schedule.xml")
+        raise ValueError(tr("Неверный формат Schedule.xml"))
     return children(root, "Schedule")[0]
 
 
@@ -65,7 +66,7 @@ def decode(node, detail=False):
         for key in MASKS:
             elements = children(node, key)
             if len(elements) > 1:
-                raise ValueError("Повторяющийся элемент " + key)
+                raise ValueError(tr("Повторяющийся элемент {key}", {'key': key}))
             text = "".join(c.data for e in elements for c in e.childNodes if c.nodeType in (c.TEXT_NODE, c.CDATA_SECTION_NODE))
             result[key] = sorted(int(v) for v in text.split())
         result[DETAIL] = [dict(decode(item, True), index=i) for i, item in enumerate(children(node, DETAIL))]
@@ -75,12 +76,12 @@ def decode(node, detail=False):
 def validate(value, detail=False):
     keys = {*TIMES, *SECONDS, "index"} if detail else {*DATES, *TIMES, *NUMBERS, *MASKS, DETAIL}
     if not isinstance(value, dict) or value.keys() != keys:
-        raise ValueError("Проверьте состав полей расписания")
+        raise ValueError(tr("Проверьте состав полей расписания"))
     for key in TIMES if detail else (*DATES, *TIMES):
         text = value[key]
         pattern = r"\d{4}-\d\d-\d\d" if key in DATES else r"\d\d:\d\d:\d\d"
         if not isinstance(text, str) or text and not re.fullmatch(pattern, text):
-            raise ValueError("Проверьте дату и время")
+            raise ValueError(tr("Проверьте дату и время"))
         if text:
             (date if key in DATES else time).fromisoformat(text)
     for key in SECONDS if detail else NUMBERS:
@@ -88,18 +89,18 @@ def validate(value, detail=False):
         limit = {"WeekDayInMonth": 5, "DayInMonth": 31}.get(key)
         low, high = (-limit, limit) if limit else (0, 2147483647)
         if type(number) is not int or not low <= number <= high:
-            raise ValueError(f"{key} вне диапазона {low}…{high}")
+            raise ValueError(tr("{key} вне диапазона {low}…{high}", {'key': format(key), 'low': format(low), 'high': format(high)}))
     if detail:
         return
     if value["EndDate"] and value["BeginDate"] > value["EndDate"]:
-        raise ValueError("Дата окончания раньше даты начала")
+        raise ValueError(tr("Дата окончания раньше даты начала"))
     for key, maximum in MASKS.items():
         items = value[key]
         if (not isinstance(items, list) or any(type(n) is not int or not 1 <= n <= maximum for n in items)
                 or items != sorted(set(items))):
-            raise ValueError("Проверьте дни недели и месяцы")
+            raise ValueError(tr("Проверьте дни недели и месяцы"))
     if not isinstance(value[DETAIL], list):
-        raise ValueError("Проверьте детальное расписание дня")
+        raise ValueError(tr("Проверьте детальное расписание дня"))
     for item in value[DETAIL]:
         validate(item, True)
 
@@ -114,7 +115,7 @@ def read(dump, rel):
     try:
         return model(resource(dump, rel)[1])
     except (OSError, ValueError, ExpatError) as exc:
-        return dict(error=f"Не удалось прочитать расписание. {exc}")
+        return dict(error=tr("Не удалось прочитать расписание. {exc}", {'exc': format(exc)}))
 
 
 def append(node, key, indent):
@@ -167,7 +168,7 @@ def encode(raw, version, value):
             el.appendChild(doc.createTextNode("\n\t\t"))
         else:
             if type(i) is not int or not 0 <= i < len(original) or i in used:
-                raise ValueError("Неверный номер интервала")
+                raise ValueError(tr("Неверный номер интервала"))
             used.add(i)
             node.replaceChild(original[i], el)
             el = original[i]
@@ -182,10 +183,10 @@ def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, mess
     name, = creation.owner_chain(dump, rel)
     root = xml(raw)
     if root[0].tag != "ScheduledJob" or root[0].findtext("Properties/Name") != name:
-        raise ValueError("Ожидалось регламентное задание")
+        raise ValueError(tr("Ожидалось регламентное задание"))
     path, before = resource(dump, rel)
     if not isinstance(draft, dict) or set(draft) != {"revision", "value"}:
-        raise ValueError("Неверные данные расписания")
+        raise ValueError(tr("Неверные данные расписания"))
     if draft["revision"] != (sha256(before).hexdigest() if before is not None else None):
         raise conflict_type(message)
     after = encode(before, root.get("version", "2.20"), draft["value"])

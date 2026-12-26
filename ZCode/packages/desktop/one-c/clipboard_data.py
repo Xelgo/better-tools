@@ -1,4 +1,5 @@
 """Signed clipboard data and metadata links for the current editor session."""
+from language import tr
 import hmac
 import json
 import secrets
@@ -26,7 +27,7 @@ def pack(kind, data):
 
 def unpack(kind, value):
     if not isinstance(value, str) or not hmac.compare_digest(value[:64].encode(), _signature(kind, value[64:]).encode()):
-        raise ValueError("Данные буфера изменились. Скопируйте элементы заново.")
+        raise ValueError(tr("Данные буфера изменились. Скопируйте элементы заново."))
     return json.loads(value[64:])
 
 

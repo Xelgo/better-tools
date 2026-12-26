@@ -1,5 +1,6 @@
 """Map platform property IDs and metadata UUIDs to workspace BSL paths."""
 
+from language import tr
 import re
 from collections import defaultdict
 
@@ -55,11 +56,11 @@ class Modules:
             dump, ext = self.roots[prefix]
             rel = path[len(prefix) :]
             if not rel.endswith(".bsl") or not dump.path(rel).is_file():
-                raise ValueError("Сохраните модуль перед отладкой · " + path)
+                raise ValueError(tr("Сохраните модуль перед отладкой · {path}", {'path': path}))
             slot = rel.rpartition("Ext/")[2][:-4]
             obj = dump.owner_id(rel)
             if slot not in PROPERTIES or not obj or type(row["line"]) is not int or row["line"] < 1:
-                raise ValueError("Не удалось сопоставить точку с модулем · " + path)
+                raise ValueError(tr("Не удалось сопоставить точку с модулем · {path}", {'path': path}))
             key = (ext, obj, PROPERTIES[slot])
             self.paths[key] = path
             groups[key].append((row["line"], row["condition"].strip()))

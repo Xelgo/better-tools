@@ -1,5 +1,6 @@
 """Form commands share Ext/Form/Items/Picture.*, controls have their own folders."""
 
+from language import tr
 import os
 import re
 from contextlib import contextmanager, suppress
@@ -37,7 +38,7 @@ def local_picture(name, filename):
 def picture_path(rel, name, filename):
     item = local_picture(name, filename)
     if not valid_form(rel) or not item:
-        raise ValueError(f"Недопустимая ссылка на картинку формы · {rel} · {name} · {filename}")
+        raise ValueError(tr("Недопустимая ссылка на картинку формы · {rel} · {name} · {filename}", {'rel': format(rel), 'name': format(name), 'filename': format(filename)}))
     return f"{rel[:-4]}/{item}"
 
 
@@ -46,10 +47,10 @@ def safe_file(root, rel):
         body, sep, item = rel.partition("/Ext/Form/Items/")
         name, _, filename = item.rpartition("/")
         if not sep or picture_path(body + "/Ext/Form.xml", name, filename) != rel:
-            raise ValueError("Недопустимый путь ресурса формы · " + rel)
+            raise ValueError(tr("Недопустимый путь ресурса формы · {rel}", {'rel': rel}))
     path = checked(Path(root) / rel)
     if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
-        raise ValueError("Недопустимый файл ресурса формы · " + rel)
+        raise ValueError(tr("Недопустимый файл ресурса формы · {rel}", {'rel': rel}))
     return path
 
 
@@ -63,16 +64,16 @@ def picture_links(form):
 
 def picture_paths(raw, rel, *, borrowed_only=False):
     if not valid_form(rel) or b"<!DOCTYPE" in raw.upper():
-        raise ValueError("Недопустимая разметка формы · " + rel)
+        raise ValueError(tr("Недопустимая разметка формы · {rel}", {'rel': rel}))
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as error:
-        raise ValueError("Ошибка чтения XML формы · " + rel) from error
+        raise ValueError(tr("Ошибка чтения XML формы · {rel}", {'rel': rel})) from error
     if borrowed_only and root.find("{*}BaseForm") is None:
         return set()
     paths = {picture_path(rel, folder, name) for folder, name in picture_links(root)}
     if len({os.path.normcase(item) for item in paths}) != len(paths):
-        raise ValueError("Различается регистр имён ресурсов формы · " + rel)
+        raise ValueError(tr("Различается регистр имён ресурсов формы · {rel}", {'rel': rel}))
     return paths
 
 
@@ -130,7 +131,7 @@ def replace_pictures(root, rel, raw, updated, stamps, conflict, renames=(), copi
             if not path.exists():
                 continue
             if not isinstance(stamps, dict) or stamps.get(item) != _stamp(path):
-                raise conflict("Картинка изменилась на диске. Откройте форму заново · " + item)
+                raise conflict(tr("Картинка изменилась на диске. Откройте форму заново · {item}", {'item': item}))
             move_verified(path, backup / item)
             moved.append((path, backup / item))
             cleanup.add(path.parent)

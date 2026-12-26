@@ -1,5 +1,6 @@
 """Per-component version index and immutable ZIP input for one 1C update."""
 
+from language import tr
 import json
 import os
 import re
@@ -49,7 +50,7 @@ def read_xml(root, rel):
 
 def broken_xml(rel, exc):
     # The position alone does not tell which of the thousands of sources is broken.
-    return ValueError(f"Ошибка XML в файле {rel} · {exc}")
+    return ValueError(tr("Ошибка XML в файле {rel} · {exc}", {'rel': format(rel), 'exc': format(exc)}))
 
 
 def blank_xml(root, rel):
@@ -128,15 +129,15 @@ class PartialPlan:
             # A command has no row of its own, it is listed with its owner.
             names = chain((name for name, _ in result.rows.values()), *(children.values() for children in result.children.values()))
             if left := next((name for name in names if name and erased(name, self.deleted)), None):
-                raise ValueError("Платформа не подтвердила удаление · " + left)
+                raise ValueError(tr("Платформа не подтвердила удаление · {left}", {'left': left}))
         for rel in sorted(self.new_modules - result.modules.keys()):
-            raise ValueError("Платформа не подтвердила добавление модуля · " + rel)
+            raise ValueError(tr("Платформа не подтвердила добавление модуля · {rel}", {'rel': rel}))
         for uid, name in self.added.items():
             if result.rows.get(uid, (None,))[0] != name:
-                raise ValueError("Платформа не подтвердила добавление объекта · " + name)
+                raise ValueError(tr("Платформа не подтвердила добавление объекта · {name}", {'name': name}))
         names = {name for name, _ in result.rows.values()} if self.new_resources else set()
         for name in sorted(self.new_resources - self.optional - names):
-            raise ValueError("Платформа не подтвердила загрузку · " + name)
+            raise ValueError(tr("Платформа не подтвердила загрузку · {name}", {'name': name}))
 
 
 def module_descriptor(rel):
@@ -237,7 +238,7 @@ def module_plan(previous, current):
 def command_line_plan(plan):
     """Only ibcmd takes the files as arguments, everything else reads them from a list file."""
     if isinstance(plan, PartialPlan) and len(subprocess.list2cmdline(plan.files)) > 24000:
-        return FullPlan("список файлов превышает лимит в 24 000 символов")
+        return FullPlan(tr("список файлов превышает лимит в 24 000 символов"))
     return plan
 
 
@@ -250,7 +251,7 @@ def version_entries(text):
     root = ET.fromstring(text)
     entries = root.find("{*}ConfigVersions")
     if entries is None or root.tag.split("}")[-1] != "ConfigDumpInfo":
-        raise ValueError("Платформа не вернула версии конфигурации")
+        raise ValueError(tr("Платформа не вернула версии конфигурации"))
     for item in entries:
         children = None
         if len(item):
@@ -273,7 +274,7 @@ class VersionIndex:
         values = []
         for name, uid, version, children in version_entries(text):
             if not name or not uid or not version or uid in self.rows:
-                raise ValueError("Неполная или повторная запись версии метаданных")
+                raise ValueError(tr("Неполная или повторная запись версии метаданных"))
             self.rows[uid] = (name, version)
             if children is not None:
                 self.children[uid] = children
@@ -530,7 +531,7 @@ class VersionIndex:
             plan.dependencies.update(rel for rel, match in files.items() if match[2])
             main = {rel: match[1] for rel, match in files.items() if not match[2]}
             if lost := groups - set(main.values()):
-                return FullPlan("нет основного файла " + min(lost))
+                return FullPlan(tr("нет основного файла {min}", {'min': (min(lost))}))
             selected.update(main)
         return selected
 
@@ -542,20 +543,20 @@ class VersionIndex:
                 continue
             owner = "/".join(parts[:2]) + ".xml"
             if owner not in changed or owner not in self.descriptors:
-                return FullPlan("не подтверждён владелец новой формы " + rel)
+                return FullPlan(tr("не подтверждён владелец новой формы {rel}", {'rel': rel}))
             if rel[:-4] + "/Ext/Form.xml" not in pending:
-                return FullPlan("нет разметки новой формы " + rel)
+                return FullPlan(tr("нет разметки новой формы {rel}", {'rel': rel}))
             obj = read_xml(root, owner)[0]
             form = parts[3][:-4]
             if form not in [child.text for child in obj.findall("ChildObjects/Form")]:
-                return FullPlan("у владельца не зарегистрирована форма " + rel)
+                return FullPlan(tr("у владельца не зарегистрирована форма {rel}", {'rel': rel}))
             name = self.rows[self.descriptors[owner]][0] + ".Form." + form
             if not self.register_new(root, rel, name, plan):
-                return FullPlan("не подтверждены имя или UUID новой формы " + rel)
+                return FullPlan(tr("не подтверждены имя или UUID новой формы {rel}", {'rel': rel}))
             forms.update([rel, rel[:-4] + "/Ext/Form.xml", rel[:-4] + "/Ext/Form/Module.bsl"])
         unknown = pending - forms
         if unknown:
-            return FullPlan("не удалось сопоставить новый файл с объектом · " + min(unknown))
+            return FullPlan(tr("не удалось сопоставить новый файл с объектом · {min}", {'min': (min(unknown))}))
 
     def expand_forms(self, root, added, changed, current, plan, by_name):
         selected = set()
@@ -567,14 +568,14 @@ class VersionIndex:
             if not (group & changed or module in added):
                 continue
             if descriptor not in current or layout not in current:
-                return FullPlan("нет описания или разметки формы " + prefix)
+                return FullPlan(tr("нет описания или разметки формы {prefix}", {'prefix': prefix}))
             obj = read_xml(root, descriptor)[0]
             name = self.rows[uid][0]
             if obj.get("uuid") != uid or obj.tag + "." + obj.findtext("Properties/Name", "") != ".".join(name.split(".")[-2:]):
-                return FullPlan("изменено имя или UUID формы " + descriptor)
+                return FullPlan(tr("изменено имя или UUID формы {descriptor}", {'descriptor': descriptor}))
             resource = by_name.get(name + ".Form")
             if not resource:
-                return FullPlan("в индексе базы нет разметки формы " + layout)
+                return FullPlan(tr("в индексе базы нет разметки формы {layout}", {'layout': layout}))
             plan.existing.update([uid, resource])
             selected.update(group & current.keys())
             changed.difference_update(group)
@@ -590,29 +591,29 @@ class VersionIndex:
             parent, _, template = prefix.rpartition("/Templates/")
             owner = parent + ".xml"
             if owner not in current or owner not in self.descriptors:
-                return FullPlan("не подтверждён владелец макета " + descriptor)
+                return FullPlan(tr("не подтверждён владелец макета {descriptor}", {'descriptor': descriptor}))
             if descriptor not in current or not any(path.startswith(prefix + "/Ext/Template.") for path in group):
-                return FullPlan("нет описания или содержимого макета " + prefix)
+                return FullPlan(tr("нет описания или содержимого макета {prefix}", {'prefix': prefix}))
             if owner not in registrations:
                 links = read_xml(root, owner).findall("./*/ChildObjects/Template")
                 registrations[owner] = Counter((link.text or "").strip() for link in links)
             if registrations[owner][template] != 1:
-                return FullPlan("у владельца не зарегистрирован макет " + descriptor)
+                return FullPlan(tr("у владельца не зарегистрирован макет {descriptor}", {'descriptor': descriptor}))
             name = self.rows[self.descriptors[owner]][0] + ".Template." + template
             if descriptor in added:
                 if owner not in changed or not group <= added or name in by_name:
-                    return FullPlan("не подтверждена регистрация нового макета " + descriptor)
+                    return FullPlan(tr("не подтверждена регистрация нового макета {descriptor}", {'descriptor': descriptor}))
                 if not self.register_new(root, descriptor, name, plan):
-                    return FullPlan("не подтверждены имя или UUID нового макета " + descriptor)
+                    return FullPlan(tr("не подтверждены имя или UUID нового макета {descriptor}", {'descriptor': descriptor}))
             else:
                 uid = by_name.get(name)
                 resource = by_name.get(name + ".Template")
                 obj = read_xml(root, descriptor)
                 if (not uid or len(obj) != 1 or obj[0].tag != "Template" or obj[0].get("uuid") != uid
                         or obj[0].findtext("Properties/Name") != template):
-                    return FullPlan("изменено имя или UUID макета " + descriptor)
+                    return FullPlan(tr("изменено имя или UUID макета {descriptor}", {'descriptor': descriptor}))
                 if not resource:
-                    return FullPlan("в индексе базы нет содержимого макета " + prefix)
+                    return FullPlan(tr("в индексе базы нет содержимого макета {prefix}", {'prefix': prefix}))
                 plan.existing.update((uid, resource))
             selected.update(group)
         added.difference_update(selected)
@@ -652,12 +653,12 @@ class VersionIndex:
         added = current.keys() - previous.keys()
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
-            return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
+            return FullPlan(tr('изменены настройки поддержки не в окне "Поддержка"'))
         self.moved_pictures(root, previous, current, added, changed, removed)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:
-            return FullPlan("удалён файл " + min(removed))
+            return FullPlan(tr("удалён файл {min}", {'min': (min(removed))}))
         plan = PartialPlan([], set(), {}, deleted=deleted)
         if not added and not changed:
             return plan
@@ -680,7 +681,7 @@ class VersionIndex:
             rules = [uid for uid, (name, _) in self.rows.items()
                      if self.configuration and name == self.configuration[1] + ".ParentConfigurations"]
             if not delivery or len(rules) != 1 or "Configuration.xml" not in previous:
-                return FullPlan(SUPPORT_CHANGED)
+                return FullPlan(tr(SUPPORT_CHANGED))
             plan.existing.update((self.configuration[0], rules[0]))
             plan.dependencies.add(delivery)
             changed.remove(RULES)
@@ -698,14 +699,14 @@ class VersionIndex:
                 elif rel in added:
                     plan.new_modules.add(rel)
                 else:
-                    return FullPlan("в индексе базы нет версии модуля " + rel)
+                    return FullPlan(tr("в индексе базы нет версии модуля {rel}", {'rel': rel}))
             added -= roots
             changed -= roots
         if "Configuration.xml" in changed:
             folders = self.new_objects(root, previous, added, plan, by_name)
             if folders is None:
                 # An object that keeps its UUID under another name.
-                return FullPlan("удалён файл " + min(removed) if removed else "не удалось подтвердить состав объектов в Configuration.xml")
+                return FullPlan(tr("удалён файл {min}", {'min': (min(removed))}) if removed else tr("не удалось подтвердить состав объектов в Configuration.xml"))
             changed.remove("Configuration.xml")
             added = {rel for rel in added if "/".join(rel.split("/")[:2]).removesuffix(".xml") not in folders}
         templates = self.expand_templates(root, added, changed, current, plan, by_name)
@@ -737,15 +738,15 @@ class VersionIndex:
             elif self.same_descriptor(root, rel, plan=plan):
                 plan.existing.add(self.described(rel))
             elif self.described(rel):
-                return FullPlan("изменено имя, UUID или состав объекта " + rel)
+                return FullPlan(tr("изменено имя, UUID или состав объекта {rel}", {'rel': rel}))
             else:
-                return FullPlan("частичная загрузка не поддерживается для " + rel)
+                return FullPlan(tr("частичная загрузка не поддерживается для {rel}", {'rel': rel}))
         if copy := self.repeated(plan):
-            return FullPlan("повторяются идентификаторы · " + copy)
+            return FullPlan(tr("повторяются идентификаторы · {copy}", {'copy': copy}))
         if missing := plan.unknown - set(plan.added.values()):
-            return FullPlan("файлы лежали в проекте до регистрации · " + min(missing))
+            return FullPlan(tr("файлы лежали в проекте до регистрации · {min}", {'min': (min(missing))}))
         if early := self.unregistered(previous, plan):
-            return FullPlan("файлы лежали в проекте до регистрации · " + early)
+            return FullPlan(tr("файлы лежали в проекте до регистрации · {early}", {'early': early}))
         for rel in plan.files:
             kind = rel.rpartition("/")[2].removesuffix(".xml")
             if current[rel] in EMPTY_MODULES or rel in resources and kind in MAY_BE_BLANK and blank_xml(root, rel):
@@ -784,7 +785,7 @@ class VersionIndex:
                     continue
             elif (name := self.rows.get(key, ("",))[0]) in plan.optional or erased(name, plan.deleted):
                 continue
-            raise ValueError("Во время частичной загрузки в базе изменились другие объекты. Повторите сравнение.")
+            raise ValueError(tr("Во время частичной загрузки в базе изменились другие объекты. Повторите сравнение."))
 
 
 def package(root, path, selected, hashes, activity):
@@ -802,7 +803,7 @@ def write_inputs(root, selected, hashes, activity, open_target, kind):
                 digest.update(chunk)
                 dest.write(chunk)
         if digest.hexdigest() != hashes[rel]:
-            raise ValueError(f"При подготовке {kind} файл изменился. Повторите обновление · {rel}")
+            raise ValueError(tr("При подготовке {kind} файл изменился. Повторите обновление · {rel}", {'kind': format(kind), 'rel': format(rel)}))
         activity.files(number, len(selected))
 
 
@@ -819,9 +820,9 @@ def extension_pictures(root, name, files, hashes, activity):
             form = rel.removesuffix("/Ext/Form.xml")
             items = ", ".join(p.removeprefix(form + "/Ext/Form/") for p in missing[:8])
             raise ValueError(
-                f"Расширение «{name}» · Для заимствованной формы {form} не хватает картинок в ZIP "
-                f"({len(missing)}). В основной конфигурации повторите «Добавить в расширение» для этой формы. "
-                + items + ("…" if len(missing) > 8 else "")
+                tr("Расширение «{name}» · Для заимствованной формы {form} не хватает картинок в ZIP ({len}). В основной конфигурации повторите «Добавить в расширение» для этой формы. {items}{value}", {
+                    'name': format(name),
+                    'form': format(form), 'len': format(len(missing)), 'items': items, 'value': ("…" if len(missing) > 8 else "")})
             )
         pictures.update(required)
     return pictures
@@ -830,10 +831,10 @@ def extension_pictures(root, name, files, hashes, activity):
 def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, agent=False):
     partial = isinstance(plan, PartialPlan)
     files = plan.files if partial else sorted(hashes)
-    mode = "только изменения" if partial else "полная загрузка"
+    mode = tr("только изменения") if partial else tr("полная загрузка")
     reason = "" if partial else " · " + plan.reason
     kind = "XML" if agent else "ZIP"
-    activity.step(f"{label} · Подготовка {kind} · {mode}" + reason)
+    activity.step(tr("{label} · Подготовка {kind} · {mode}{reason}", {'label': format(label), 'kind': format(kind), 'mode': format(mode), 'reason': reason}))
     pictures = extension_pictures(root, name, files, hashes, activity) if name else set()
     # 同时加载 Configuration.xml 和所有者时，1С 还会读取未修改的子对象描述。
     # 它们只随包传输，不作为独立修改写入 listFile 或 ibcmd 参数。
@@ -841,7 +842,7 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
     if partial and (pictures or plan.dependencies):
         missing = [rel for rel in plan.dependencies if rel not in hashes]
         if missing:
-            raise ValueError("В снимке проекта нет связанного файла · " + min(missing))
+            raise ValueError(tr("В снимке проекта нет связанного файла · {min}", {'min': (min(missing))}))
         selected = sorted(set(files) | pictures | plan.dependencies)
         files = [rel for rel in files if rel not in pictures]
     if agent:
@@ -856,7 +857,7 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
         write_inputs(root, selected, hashes, activity, open_target, kind)
     else:
         package(root, path, selected, hashes, activity)
-    title = f"{label} · Импорт {kind} · {mode} · файлов {len(selected)}"
+    title = tr("{label} · Импорт {kind} · {mode} · файлов {len}", {'label': format(label), 'kind': format(kind), 'mode': format(mode), 'len': format(len(selected))})
     if autonomous:
         opts = ["--extension=" + name] if name else []
         args = (["files", *opts, "--partial", "--archive=" + str(path), *files]
@@ -875,4 +876,4 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
             listing.write_text("\n".join(files), encoding="utf-8-sig")
             load.extend(["-listFile", listing, "-Format", "Hierarchical", "-partial"])
         apply = ["/UpdateDBCfg", *opts]
-    return [(title, load), (label + " · Применение к базе", apply)]
+    return [(title, load), (tr("{label} · Применение к базе", {'label': label}), apply)]

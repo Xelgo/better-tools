@@ -1,4 +1,5 @@
 """Project Designer spreadsheet XML and patch only explicit edits to the selected revision."""
+from language import tr
 import re
 import xml.etree.ElementTree as ET
 from bisect import bisect_left, bisect_right
@@ -36,10 +37,10 @@ def integer(el, path, default=0):
 
 def project(raw):
     if b'<!DOCTYPE' in raw or b'\0' in raw or NS.encode() not in raw[:4096]:
-        raise ValueError('Ожидался макет табличного документа')
+        raise ValueError(tr('Ожидался макет табличного документа'))
     root = xml(raw)
     if root.tag != 'document':
-        raise ValueError('Ожидался табличный документ')
+        raise ValueError(tr('Ожидался табличный документ'))
     formats = [{}] + [{e.tag:e.text for e in f if e.text} for f in root.findall('format')]
     fonts = [f.attrib for f in root.findall('font')]
     lines = [dict(style=e.findtext('style','Solid'), width=e.get('width','1')) for e in root.findall('line')]
@@ -79,10 +80,10 @@ def project(raw):
         start=integer(item,'index')
         end=integer(item,'indexTo',start)
         if not 0<=start<=end<MAX_ROWS:
-            raise ValueError('Недопустимый диапазон строк макета')
+            raise ValueError(tr('Недопустимый диапазон строк макета'))
         for r in range(start,end+1):
             if r in rows:
-                raise ValueError('Диапазоны строк макета пересекаются')
+                raise ValueError(tr('Диапазоны строк макета пересекаются'))
             rows[r]=dict(grid=gid, f=rf, cells=cells)
     merges = []
     for node in root.findall('merge'):
@@ -104,7 +105,7 @@ def project(raw):
     height = max(1,integer(root,'height'),max(rows,default=0)+1,
                  max((m['r']+m['h']+1 for m in merges),default=0))
     if height>MAX_ROWS or any(g['size']>MAX_COLUMNS for g in grids.values()):
-        raise ValueError('Размер листа превышает возможности редактора')
+        raise ValueError(tr('Размер листа превышает возможности редактора'))
     # 工作区留白不属于 XML 尺寸，接近渲染上限时先保留原表格。
     used=sum(max(1,grids.get(rec['grid'],grids[''])['size']) for rec in rows.values())
     default_width=max(1,grids['']['size'])
@@ -159,13 +160,13 @@ def remove(parent, name):
 
 def bounded(v, low, high):
     if type(v) is not int or not low<=v<=high:
-        raise ValueError('Число вне допустимого диапазона')
+        raise ValueError(tr('Число вне допустимого диапазона'))
     return v
 
 
 def verify_text(v):
     if not isinstance(v,str) or len(v)>65535 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f]',v):
-        raise ValueError('Недопустимое содержимое ячейки')
+        raise ValueError(tr('Недопустимое содержимое ячейки'))
     return v
 
 
@@ -195,7 +196,7 @@ class SheetWriter:
         self.doc=doc
         self.root=doc.documentElement
         if self.root.namespaceURI!=NS or self.root.prefix or not self.sheet['writable']:
-            raise ValueError('Запись этого варианта XML табличного документа не поддерживается')
+            raise ValueError(tr('Запись этого варианта XML табличного документа не поддерживается'))
         self.original=children(self.root)
         self.changed=set()
         self.removed=set()
@@ -231,7 +232,7 @@ class SheetWriter:
 
     def line(self, choice):
         if not isinstance(choice,str) or choice not in LINES:
-            raise ValueError('Неизвестный вид линии')
+            raise ValueError(tr('Неизвестный вид линии'))
         if choice in self.cache:
             return self.cache[choice]
         spec=LINES[choice]
@@ -253,7 +254,7 @@ class SheetWriter:
 
     def borders(self, fmt, updates, inherited):
         if not isinstance(updates,dict) or not updates or updates.keys()-set(EDGES):
-            raise ValueError('Неверные границы ячейки')
+            raise ValueError(tr('Неверные границы ячейки'))
         old=self.sheet['formats'][fmt]
         edges={k:old.get(k,old.get('border')) for k in EDGES}
         before=edges.copy()
@@ -380,26 +381,26 @@ class SheetWriter:
 
     def cell(self, r, c, updates):
         if updates.keys()-{'type','value','align','wrap','detail','bold','italic','underline','size','borders'}:
-            raise ValueError('Неизвестное свойство ячейки')
+            raise ValueError(tr('Неизвестное свойство ячейки'))
         for k,modes in [('type',('Text','Parameter','Template')),('align',('Left','Center','Right')),
                         ('wrap',('Wrap','Cut','Auto'))]:
             if k in updates and updates[k] not in modes:
-                raise ValueError('Недопустимое свойство ячейки')
+                raise ValueError(tr('Недопустимое свойство ячейки'))
         for k in ('bold','italic','underline'):
             if k in updates and type(updates[k]) is not bool:
-                raise ValueError('Неверный признак шрифта')
+                raise ValueError(tr('Неверный признак шрифта'))
         if 'size' in updates:
             bounded(updates['size'],1,200)
         info=self.sheet['rows'].get(r,{})
         prev=info.get('cells',{}).get(c,{})
         if prev.get('special'):
-            raise ValueError('Ячейка со значением или картинкой доступна только для чтения')
+            raise ValueError(tr('Ячейка со значением или картинкой доступна только для чтения'))
         gid=info.get('grid','')
         grid=self.sheet['grids'][gid]
         inherited=[self.sheet['default'],grid['cols'].get(c,0),info.get('f',0)]
         if 'borders' in updates:
             if any(m['grid']==gid and m['c']<=c<=m['c']+m['w'] for m in self.column_merges):
-                raise ValueError('Нельзя менять границы в объединённых колонках')
+                raise ValueError(tr('Нельзя менять границы в объединённых колонках'))
             borders=self.borders(prev.get('f',0),updates['borders'],inherited)
             if not borders and len(updates)==1:
                 return False
@@ -432,7 +433,7 @@ class SheetWriter:
             text=verify_text(updates.get('value',prev.get('value','')))
             if updates.get('type',prev.get('type'))=='Parameter':
                 if not re.fullmatch(r'[^\W\d]\w*',text):
-                    raise ValueError('Укажите имя параметра без пробелов и угловых скобок')
+                    raise ValueError(tr('Укажите имя параметра без пробелов и угловых скобок'))
                 remove(cell,'tl')
                 put(cell,'parameter',text,('detailParameter',))
             else:
@@ -456,19 +457,19 @@ class SheetWriter:
     def area(self, index, edit, widths):
         if index.startswith('new'):
             if edit.keys()!={'name','r','end','c','right','grid'}:
-                raise ValueError('Нужны координаты области')
+                raise ValueError(tr('Нужны координаты области'))
             gid=edit['grid']
             if not isinstance(gid,str) or gid not in self.sheet['grids']:
-                raise ValueError('Неизвестная сетка колонок')
+                raise ValueError(tr('Неизвестная сетка колонок'))
             r=bounded(edit['r'],-1,self.sheet['viewHeight']-1)
             c=bounded(edit['c'],-1,self.sheet['grids'][gid]['viewSize']-1)
             end=bounded(edit['end'],r,self.sheet['viewHeight']-1 if r>=0 else -1)
             right=bounded(edit['right'],c,self.sheet['grids'][gid]['viewSize']-1 if c>=0 else -1)
             if c<0 and (r<0 or gid):
-                raise ValueError('Выберите строки или колонки')
+                raise ValueError(tr('Выберите строки или колонки'))
             if c>=0:
                 if r>=0 and any(self.sheet['rows'].get(i,{}).get('grid','')!=gid for i in range(r,end+1)):
-                    raise ValueError('Выбраны разные сетки колонок')
+                    raise ValueError(tr('Выбраны разные сетки колонок'))
                 widths[gid]=max(widths.get(gid,0),right+1)
             item=self.doc.createElement('namedItem')
             self.typed(item,'NamedItemCells')
@@ -481,19 +482,19 @@ class SheetWriter:
         else:
             old=self.areas[bounded(int(index),0,len(self.areas)-1)]
             if first(old,'area') is None or old in self.removed:
-                raise ValueError('Нет такой области')
+                raise ValueError(tr('Нет такой области'))
             self.removed.add(old)
             if edit.keys()=={'remove'} and edit['remove'] is True:
                 return 0
             if edit.keys()!={'name'}:
-                raise ValueError('Неверные свойства области')
+                raise ValueError(tr('Неверные свойства области'))
             item=old.cloneNode(True)
             end=-1
         name=verify_text(edit['name'])
         if not re.fullmatch(r'[^\W\d]\w*',name):
-            raise ValueError('Некорректное имя области')
+            raise ValueError(tr('Некорректное имя области'))
         if re.fullmatch(r'R\d+(?:C\d+)?|C\d+',name,re.I):
-            raise ValueError('Имя области не должно совпадать с адресом')
+            raise ValueError(tr('Имя области не должно совпадать с адресом'))
         put(item,'name',name,('area',))
         anchor=next((el for el in children(self.root,'namedItem')
                      if el not in self.removed and value(el,'name').casefold()>name.casefold()),None)
@@ -502,7 +503,7 @@ class SheetWriter:
 
     def edit(self, changes):
         if not isinstance(changes,dict) or len(changes)>MAX_CELLS:
-            raise ValueError('Неверный список изменений макета')
+            raise ValueError(tr('Неверный список изменений макета'))
         merges={(item['r'],item['c']):node for item,node in
                 zip(self.sheet['merges'],children(self.root,'merge'))}
         rects={(m['r'],m['c']):(m['h'],m['w']) for m in self.sheet['merges']}
@@ -510,13 +511,13 @@ class SheetWriter:
         widths={}
         for key,v in changes.items():
             if not isinstance(v,dict) or not v:
-                raise ValueError('Нет свойств для записи')
+                raise ValueError(tr('Нет свойств для записи'))
             if re.fullmatch(r'area:(?:new)?\d+',key):
                 height=max(height,self.area(key.split(':')[1],v,widths))
                 continue
             match=re.fullmatch(r'(?:(row|col|merge):)?(\d+)(?::(\d+))?',key)
             if not match:
-                raise ValueError('Неверный адрес ячейки')
+                raise ValueError(tr('Неверный адрес ячейки'))
             kind=match[1]
             r=bounded(int(match[2]),0,self.sheet['viewHeight']-1)
             info=self.sheet['rows'].get(r,{})
@@ -554,9 +555,9 @@ class SheetWriter:
                 if not (h or w):
                     continue
                 if any(self.sheet['rows'].get(i,{}).get('grid','')!=gid for i in range(r,r+h+1)):
-                    raise ValueError('Нельзя объединить разные сетки колонок')
+                    raise ValueError(tr('Нельзя объединить разные сетки колонок'))
                 if any(y<=r+h and y+dy>=r and x<=c+w and x+dx>=c for (y,x),(dy,dx) in rects.items()):
-                    raise ValueError('Область пересекает существующее объединение')
+                    raise ValueError(tr('Область пересекает существующее объединение'))
                 rects[r,c]=(h,w)
                 m=self.doc.createElement('merge')
                 for k,n in [('r',r),('c',c),('h',h),('w',w)]:
@@ -564,14 +565,14 @@ class SheetWriter:
                         put(m,k,n)
                 self.add(m)
             else:
-                raise ValueError('Недопустимое изменение макета')
+                raise ValueError(tr('Недопустимое изменение макета'))
             if kind!='col':
                 height=max(height,r+h+1)
             widths[gid]=max(widths.get(gid,0),c+w+1)
         self.grow(height,widths)
         names=Counter(value(a,'name').casefold() for a in children(self.root,'namedItem') if a not in self.removed)
         if any(names[value(a,'name').casefold()]>1 for a in self.changed if a.localName=='namedItem'):
-            raise ValueError('Имя области должно быть уникальным')
+            raise ValueError(tr('Имя области должно быть уникальным'))
         return self.serialize()
 
     def records(self):
@@ -631,6 +632,6 @@ class SheetWriter:
 
 def patch(raw, changes):
     if b'<!DOCTYPE' in raw or b'\0' in raw:
-        raise ValueError('Ожидался XML в UTF-8 без DTD')
+        raise ValueError(tr('Ожидался XML в UTF-8 без DTD'))
     with minidom.parseString(raw) as doc:
         return SheetWriter(raw,doc).edit(changes)

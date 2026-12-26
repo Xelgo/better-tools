@@ -1,0 +1,161 @@
+"""Language of the reader, including requests sharing one workspace and jobs sharing one worker."""
+
+import ast
+from base64 import b64decode
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+
+import test_language as ui
+import test_module_panel as browser
+from bsl_host import ElectronHost
+from event_log import EventLog
+import language
+from language import tr
+from platform1c import Platform
+from properties import _STANDARD_NAMES, inspect_xml, translate_properties
+
+
+class ServerLanguage(unittest.TestCase):
+    def test_forms_and_context(self):
+        numbers = [0, 1, 2, 5, 11, 12, 14, 21, 22, 111]
+        with ThreadPoolExecutor(1) as pool:
+            with language.using("en"):
+                read = language.localized(lambda: tr("Имя"))
+                self.assertEqual([tr.n(i, "модуль|модуля|модулей") for i in numbers], ["modules", "module"] + ["modules"] * 8)
+            self.assertEqual(pool.submit(read).result(), "Name")
+            self.assertEqual(pool.submit(tr, "Имя").result(), "Имя")
+        self.assertEqual([tr.n(i, "модуль|модуля|модулей") for i in numbers],
+                         ["модулей", "модуль", "модуля", "модулей", "модулей",
+                          "модулей", "модулей", "модуль", "модуля", "модулей"])
+
+    def test_data_and_cached_choices_are_unchanged(self):
+        raw = ('<Form version="2.20"><ChildItems><InputField name="Да" id="1">'
+               '<DataPath>Объект.Имя</DataPath></InputField></ChildItems></Form>').encode()
+        original = deepcopy(inspect_xml(raw))
+        with language.using("en"):
+            report = inspect_xml(raw)
+            self.assertEqual(report, original)
+            translate_properties(report["nodes"])
+            item = report["nodes"][1]
+            self.assertEqual(item["name"], "Да")
+            path = next(p for p in item["props"] if p["key"] == "DataPath")
+            self.assertEqual((path["label"], path["value"]), ("Data path", "Объект.Имя"))
+            self.assertIn("Width", [p["label"] for p in item["props"]])
+            self.assertEqual(_STANDARD_NAMES["Code"], "Код")
+            props = [{"key": "DefaultLanguage", "label": "Основной язык",
+                      "choices": {"": "Не выбрано", "Language.Да": "Да"}},
+                     {"key": "Flag", "label": "Имя", "choices": {"true": "Да"}},
+                     {"key": "ScriptVariant", "label": "Вариант встроенного языка",
+                      "choices": {"Russian": "Русский", "English": "Английский"}}]
+            translate_properties([dict(kind="Configuration", props=props)])
+            self.assertEqual(props[0]["choices"]["Language.Да"], "Да")
+            self.assertEqual(props[1]["choices"], {"true": "Yes"})
+            self.assertEqual(props[2]["choices"], {"Russian": "Russian", "English": "English"})
+        self.assertEqual(inspect_xml(raw), original)
+
+    def test_queue_and_history(self):
+        with TemporaryDirectory() as folder:
+            log = EventLog(Path(folder))
+            finished, ready, resume = threading.Event(), threading.Event(), threading.Event()
+            platform = Platform(events=log, versions=[], on_finish=finished.set)
+            seen = []
+
+            def transfer(activity):
+                ready.set()
+                if not resume.wait(10):
+                    raise TimeoutError
+                activity.step(tr("Подключение к базе"))
+
+            def build(path, base, returned):
+                seen.append((path.name, tr("Имя")))
+                returned(0)
+                return "ok"
+
+            platform.build_external = build
+            try:
+                with language.using("en"):
+                    platform.start_transfer("Имя", 1, transfer, files_only=True)
+                self.assertTrue(ready.wait(10))
+                platform.enqueue_build(Path("Да"), {"name": "Имя"})
+                with language.using("en"):
+                    platform.enqueue_build(Path("Нет"), {"name": "Имя"})
+                resume.set()
+                self.assertTrue(finished.wait(10))
+                self.assertEqual(seen, [("Да", "Имя"), ("Нет", "Name")])
+                steps = platform.progress["process"]["steps"]
+                self.assertEqual([s["title"] for s in steps], ["Connecting to infobase", "Сборка Да", "Build Нет"])
+                rows = log.read(0)["entries"]
+                self.assertEqual([r["message"] for r in rows[-3:]], [
+                    "Platform command completed", "Сборка завершена · Да", "Build completed · Нет"])
+            finally:
+                resume.set()
+                log.close()
+
+    def test_analyzer_language_on_start(self):
+        host = ElectronHost()
+        frames = []
+        host.send = lambda key, frame: frames.append(frame)
+        for lang in ("ru", "en"):
+            with language.using(lang):
+                host.open("module", "file")
+        self.assertEqual([json.loads(b64decode(frame.split()[1])) for frame in frames],
+                         [["module", "file"], ["module", "file", "en"]])
+
+    def test_report_unwrapped_messages(self):
+        # Advisory. Data, source code and protocol tokens may legitimately be in Russian.
+        for file in sorted(ui.READER.glob("*.py")):
+            if file.stem in {"database_update", "debug_agent", "module_methods", "workspace_mcp"}:
+                continue
+            tree = ast.parse(file.read_bytes())
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = getattr(node.func, "id", None) or getattr(node.func, "attr", "")
+                values = [arg.value for arg in node.keywords if arg.arg in {"message", "error", "warning", "hint"}]
+                if name.endswith("Error") or name in {"step", "fail", "Conflict", "Changed"}:
+                    values.extend(node.args[:1])
+                for value in values:
+                    if isinstance(value, (ast.Constant, ast.JoinedStr)) and ui.CYRILLIC.search(ast.unparse(value)):
+                        print("Unwrapped", file.name, value.lineno, ast.unparse(value))
+
+
+class ReaderWindows(browser.Browser):
+    window = ui.Workspace.window
+    ready = ui.Workspace.ready
+
+    def test_shared_setting_and_mcp(self):
+        with self.window("ru-RU") as page:
+            url = page.url + "api/"
+            headers = {"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"}
+            key = page.request.get(url + "mcp").json()["mcpServers"]["better-tools"]["args"][2]
+            other = self.browser.new_page(locale="en-US")
+            try:
+                for lang, label, message in (("en", "Name", "Check IDE theme"), ("ru", "Имя", "Проверьте тему IDE")):
+                    response = page.request.post(url + "language", headers=headers, data={"language": lang})
+                    self.assertEqual(response.json()["lang"], lang)
+                    other.goto(page.url)
+                    self.ready(other)
+                    self.assertEqual(other.locator("html").get_attribute("lang"), lang)
+                    for window in (page, other):
+                        error = window.request.post(url + "theme", headers=headers, data={"theme": "bad"})
+                        self.assertEqual(error.status, 400)
+                        self.assertEqual(error.json()["error"], message)
+                        doc = window.request.get(url + "document", params={"path": "Configuration.xml"}).json()
+                        prop = next(p for p in doc["nodes"][0]["props"] if p["key"] == "Name")
+                        self.assertEqual((prop["label"], prop["value"]), (label, "Пример"))
+                    agent = {**headers, "X-Better-Tools-Workspace": key}
+                    error = page.request.post(url + "theme", headers=agent, data={"theme": "bad"})
+                    self.assertEqual(error.json()["error"], "Проверьте тему IDE")
+            finally:
+                other.close()
+
+    def test_hidden_language(self):
+        with self.window("en-US", BETTER_TOOLS_LANGUAGE="") as page:
+            self.assertEqual(page.locator("html").get_attribute("lang"), "ru")
+            self.assertEqual(page.evaluate("async () => (await projects.post({theme:'bad'}, 'theme')"
+                                           ".catch(e => e.message))"), "Проверьте тему IDE")

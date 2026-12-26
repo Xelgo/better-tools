@@ -1,5 +1,6 @@
 """Designer role rights. Patch only addressed spans of the original XML."""
 
+from language import tr
 import codecs
 import re
 from collections import defaultdict
@@ -72,7 +73,7 @@ def matches(path):
 def owner_path(rel):
     p = Path(rel)
     if not matches(p) or len(p.parts) != 4 or p.parts[0] != "Roles" or ".." in p.parts:
-        raise ValueError("Неверный путь прав роли")
+        raise ValueError(tr("Неверный путь прав роли"))
     return object_path("Role", p.parts[1])
 
 
@@ -81,7 +82,7 @@ def fields(dump, rel):
     obj = xml(dump.path(rel))[0]
     name = obj.findtext("Properties/Name")
     if not name or rel != object_path(obj.tag, name):
-        raise ValueError("Не найдено описание объекта")
+        raise ValueError(tr("Не найдено описание объекта"))
     result = []
 
     def collect(node, base):
@@ -103,13 +104,13 @@ def fields(dump, rel):
 
 def boolean(node):
     if node is None or node.text not in ("true", "false"):
-        raise ValueError("Ожидалось логическое значение в файле прав")
+        raise ValueError(tr("Ожидалось логическое значение в файле прав"))
     return node.text == "true"
 
 
 def empty(version):
     if not re.fullmatch(r"\d+\.\d+", version):
-        raise ValueError("Неизвестная версия выгрузки")
+        raise ValueError(tr("Неизвестная версия выгрузки"))
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<Rights xmlns="{NS}" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="Rights" version="{version}">',
@@ -124,11 +125,11 @@ class Rights:
         self.owner = dump.path(owner_path(rel))
         path = dump.path(rel)
         if path != dump.root / rel or self.owner != dump.root / owner_path(rel):
-            raise ValueError("Путь роли содержит ссылку")
+            raise ValueError(tr("Путь роли содержит ссылку"))
         self.source = self.owner.read_bytes()
         desc = xml(self.source)
         if desc[0].tag != "Role" or desc[0].findtext("Properties/Name") != self.owner.stem:
-            raise ValueError("Проверьте описание роли")
+            raise ValueError(tr("Проверьте описание роли"))
         self.support = dump.support
         self.mode, self.uid = dump.permission(rel, support=self.support)
         cfg = xml(dump.path("Configuration.xml"))
@@ -153,7 +154,7 @@ class Rights:
             or b"<!DOCTYPE" in self.buffer
             or not re.search(rb"<Rights[\s>]", self.buffer)
         ):
-            raise ValueError("Неподдерживаемый формат Rights.xml")
+            raise ValueError(tr("Неподдерживаемый формат Rights.xml"))
         self.paths = {}
         self.cells = {}
         self.blocks = {}
@@ -171,13 +172,13 @@ class Rights:
         for obj in self.root.findall("object"):
             key = obj.findtext("name")
             if not key or key in self.blocks or "/" in key:
-                raise ValueError(f"Пустой или повторный объект прав — {key}")
+                raise ValueError(tr("Пустой или повторный объект прав — {key}", {'key': format(key)}))
             self.blocks[key] = obj
             self.assigned[key] = {}
             for rt in obj.findall("right"):
                 right = rt.findtext("name")
                 if not right or right in self.assigned[key]:
-                    raise ValueError("Повторное право в " + key)
+                    raise ValueError(tr("Повторное право в {key}", {'key': key}))
                 val = rt.find("value")
                 self.cells[key + "/" + right] = val
                 self.assigned[key][right] = boolean(val)
@@ -204,8 +205,8 @@ class Rights:
                 types=TYPES,
                 labels={
                     **LABELS,
-                    "Configuration": "Конфигурация",
-                    "StandardAttribute": "Стандартные реквизиты",
+                    "Configuration": tr("Конфигурация"),
+                    "StandardAttribute": tr("Стандартные реквизиты"),
                 },
                 assigned=self.assigned,
                 conditions=self.conditions,
@@ -216,7 +217,7 @@ class Rights:
 
     def patch(self, changes):
         if not isinstance(changes, dict) or not changes:
-            raise ValueError("Нет изменений прав")
+            raise ValueError(tr("Нет изменений прав"))
         known = set(self.objects) | set(self.blocks)
         expanded = set()
         values = {}
@@ -226,7 +227,7 @@ class Rights:
             el = self.cells.get(addr)
             if addr.startswith("#"):
                 if el is None or not isinstance(value, str) or not value.strip() or len(el):
-                    raise ValueError("Проверьте текст ограничения доступа")
+                    raise ValueError(tr("Проверьте текст ограничения доступа"))
                 values[self.paths[el]] = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
                 continue
             if addr.startswith("@") and el is not None and type(value) is bool:
@@ -235,7 +236,7 @@ class Rights:
             key, sep, right = addr.partition("/")
             parts = key.split(".")
             if not sep or len(parts) < 2 or len(parts) % 2:
-                raise ValueError("Неверный адрес права")
+                raise ValueError(tr("Неверный адрес права"))
             parent = ".".join(parts[:2])
             if key not in known and parent in known and parent not in expanded:
                 known.update(fields(self.dump, object_path(*parts[:2])))
@@ -247,7 +248,7 @@ class Rights:
                 elif value is None and key in self.blocks:
                     block = self.blocks[key]
                     if any(child.startswith(key + ".") for child in self.blocks):
-                        raise ValueError("У объекта есть отдельные права подчинённых данных")
+                        raise ValueError(tr("У объекта есть отдельные права подчинённых данных"))
                     if (
                         block.attrib
                         or any(node.tag not in ("name", "right") for node in block)
@@ -256,21 +257,21 @@ class Rights:
                             for rt in block.findall("right")
                         )
                     ):
-                        raise ValueError("Нельзя убрать объект с ограничениями или дополнительными данными")
+                        raise ValueError(tr("Нельзя убрать объект с ограничениями или дополнительными данными"))
                     remove.add(self.paths[block])
                 else:
-                    raise ValueError("Проверьте состав роли")
+                    raise ValueError(tr("Проверьте состав роли"))
                 continue
             if key not in known or (el is None and right not in TYPES.get(parts[-2], ())):
-                raise ValueError("Неизвестный объект или право — " + addr)
+                raise ValueError(tr("Неизвестный объект или право — {addr}", {'addr': addr}))
             if value is None and el is not None:
                 entry = next(x for x in self.blocks[key].findall("right") if x.find("value") is el)
                 if entry.attrib or [x.tag for x in entry] != ["name", "value"]:
-                    raise ValueError("Нельзя убрать запись с ограничениями. Укажите явное значение.")
+                    raise ValueError(tr("Нельзя убрать запись с ограничениями. Укажите явное значение."))
                 remove.add(self.paths[entry])
                 continue
             if type(value) is not bool:
-                raise ValueError("Проверьте значение права")
+                raise ValueError(tr("Проверьте значение права"))
             if el is not None:
                 values[self.paths[el]] = str(value).lower()
             else:
@@ -302,7 +303,7 @@ class Rights:
             for p in remove:
                 start, end = spans[p]
                 if b"<!--" in raw[start:end]:
-                    raise ValueError("Нельзя удалить право с комментариями")
+                    raise ValueError(tr("Нельзя удалить право с комментариями"))
                 edits.append((start, end, b""))
             for p, entries in inserts.items():
                 start, end = spans[p]
@@ -319,7 +320,7 @@ class Rights:
         last = 0
         for start, end, content in sorted(edits):
             if start < last:
-                raise ValueError("Пересекающиеся изменения прав")
+                raise ValueError(tr("Пересекающиеся изменения прав"))
             pieces.extend([raw[last:start], content])
             last = end
         self.read(b"".join([*pieces, raw[last:]]))

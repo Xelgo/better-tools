@@ -1,5 +1,6 @@
 """Publish a group of project files. The originals and the journal stay together in the workspace."""
 
+from language import tr
 from contextlib import ExitStack, contextmanager, suppress
 from hashlib import file_digest, sha256
 import json
@@ -14,13 +15,13 @@ from creation import replace_checked
 from storage import (ProjectBusy, checked, project_data, project_identity, project_lock, publication_dir, remember_source,
                      workspace_method, workspace_runtime, write_json)
 
-STALE = "Исходники или правила поддержки изменились. Повторите сравнение."
+STALE = tr.mark("Исходники или правила поддержки изменились. Повторите сравнение.")
 JOURNAL = "unfinished.json"
 WRITTEN = "written.json"
 CONFIG = "Configuration.xml"
 RULES = "Ext/ParentConfigurations.bin"
-INVALID = "Не удалось проверить журнал записи."
-UNSAFE = "Файлы изменились после записи. Вернуть прежние версии автоматически нельзя."
+INVALID = tr.mark("Не удалось проверить журнал записи.")
+UNSAFE = tr.mark("Файлы изменились после записи. Вернуть прежние версии автоматически нельзя.")
 
 
 class Changed(ValueError):
@@ -41,9 +42,9 @@ def inspect(path, writing=False):
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise Changed("Нужен обычный файл без ссылок: " + path.name)
+        raise Changed(tr("Нужен обычный файл без ссылок: {name}", {'name': path.name}))
     if writing and (not info.st_mode & 0o222 or not os.access(path, os.W_OK)):
-        raise Changed("Файл доступен только для чтения: " + path.name)
+        raise Changed(tr("Файл доступен только для чтения: {name}", {'name': path.name}))
     return stamp(info)
 
 
@@ -56,7 +57,7 @@ def fingerprint(path):
 
 def folder_of(root, token):
     if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
-        raise ValueError("Неизвестная операция")
+        raise ValueError(tr("Неизвестная операция"))
     return checked(project_data(root) / "merge" / token)
 
 
@@ -65,7 +66,7 @@ def copy_of(folder, index, expected):
         return None
     path = checked(folder / f"{index}.copy")
     if not inspect(path) or digest(raw := path.read_bytes()) != expected:
-        raise ValueError("Копия прежнего файла повреждена: " + path.name)
+        raise ValueError(tr("Копия прежнего файла повреждена: {name}", {'name': path.name}))
     return raw
 
 
@@ -91,7 +92,7 @@ def put(path, old, new, *, mode=None, original=None, verify=None, stage=None, re
         current = inspect(path, True)
         if (current is None) != (old is None) or current and (
                 original and current != original or path.read_bytes() != old):
-            raise Changed(STALE)
+            raise Changed(tr(STALE))
 
     if new is None:
         check()
@@ -119,7 +120,7 @@ def put(path, old, new, *, mode=None, original=None, verify=None, stage=None, re
                 (os.rename if os.name == "nt" else os.link)(stage, path)
                 moved = os.name == "nt"
             except FileExistsError:
-                raise Changed(STALE) from None
+                raise Changed(tr(STALE)) from None
         else:
             check()
             try:
@@ -163,7 +164,7 @@ def dependencies(paths):
 
 def prepare(roots, paths, writes, folder, step, about):
     if (folder / JOURNAL).exists():
-        raise ValueError("Прошлая запись этих файлов прервана. Откройте IDE заново и проверьте проект.")
+        raise ValueError(tr("Прошлая запись этих файлов прервана. Откройте IDE заново и проверьте проект."))
     if folder.exists():
         # A comparison can be applied again after a failed attempt. Keep all its copies.
         folder.rename(folder.with_name(uuid4().hex))
@@ -190,7 +191,7 @@ def prepare(roots, paths, writes, folder, step, about):
             volumes[dev] = base if temp == parent else temp
         before = inspect(path, True)
         if (before is None) != (old is None):
-            raise Changed(STALE)
+            raise Changed(tr(STALE))
         if old is not None:
             remember_source(roots[number], path, old)
             with (folder / f"{index}.copy").open("xb") as copy:
@@ -206,7 +207,7 @@ def prepare(roots, paths, writes, folder, step, about):
             try:
                 os.link(probe, link)
             except OSError as error:
-                raise ValueError("Диск проекта не позволяет безопасно создать файл. Перенесите проект на другой диск.") from error
+                raise ValueError(tr("Диск проекта не позволяет безопасно создать файл. Перенесите проект на другой диск.")) from error
             link.unlink()
         finally:
             probe.unlink()
@@ -238,7 +239,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
     def append(row):
         line = json.dumps(row).encode() + b"\n"
         if log.write(line) != len(line):
-            raise OSError("Не удалось записать журнал.")
+            raise OSError(tr("Не удалось записать журнал."))
 
     def publish(index, path, old, new):
         number, rel, _, _, before = files[index]
@@ -259,7 +260,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
 
         def verify():
             if stamp(parent_dir.stat())[:2] != key:
-                raise Changed(STALE)
+                raise Changed(tr(STALE))
             if guard:
                 guard[0](path)
 
@@ -293,7 +294,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
                 append(["complete"])
         except Exception as error:
             if registered:
-                raise ValueError(f"{error}. Проверьте реестр и файлы. Прежние версии: {folder}") from error
+                raise ValueError(tr("{error}. Проверьте реестр и файлы. Прежние версии: {folder}", {'error': format(error), 'folder': format(folder)})) from error
             changed, failed = [], []
             for path, old, new, before, after in reversed(completed):
                 try:
@@ -309,17 +310,17 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
                 raise
             text = str(error).rstrip(". ") + ". "
             if failed:
-                text += "Не удалось вернуть прежние файлы: " + ", ".join(failed[:5]) + ". "
+                text += tr("Не удалось вернуть прежние файлы: {join}. ", {'join': (", ".join(failed[:5]))})
             if changed:
-                text += "Файлы изменила другая программа: " + ", ".join(changed[:5]) + ". "
-            raise ValueError(text + "Прежние версии: " + str(folder)) from error
+                text += tr("Файлы изменила другая программа: {join}. ", {'join': (", ".join(changed[:5]))})
+            raise ValueError(tr("{text}Прежние версии: {str}", {'text': text, 'str': (str(folder))})) from error
         remove_empty(remove)
         replace_checked(folder / JOURNAL, folder / WRITTEN, lambda: None)
 
 
 def require(value):
     if not value:
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
 
 
 def numbers(values, length):
@@ -440,7 +441,7 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
         if now == old and not undo:
             continue
         if i not in done or now != new or inspect(target, True) != done[i]:
-            raise Changed(UNSAFE + " " + rel)
+            raise Changed(tr(UNSAFE) + " " + rel)
         for item, expected in ((target, new), (folder / f"{i}.copy", old)):
             if expected is not None:
                 length = checked(item).stat().st_size
@@ -463,13 +464,13 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
         check(workspace, key, dump, group, data["parent"])
         for rel, expected in guards.items():
             if fingerprint(root / rel) != expected:
-                raise Changed(UNSAFE + " " + rel)
+                raise Changed(tr(UNSAFE) + " " + rel)
     if data["scope"]:
         file, members = data["scope"]
         directory = unit(file)[1]
         paths = {row[1] for row in data["files"]}
         if present_files(roots[0], file, directory, except_paths=paths) != members:
-            raise Changed(UNSAFE)
+            raise Changed(tr(UNSAFE))
     return writes, modes
 
 
@@ -480,7 +481,7 @@ def recover(workspace, project, folder, *, preview=False, undo=False):
     with ExitStack() as locks:
         locks.enter_context(locked(roots))
         if any(workspace.busy(identity[0]) for identity, _ in data["projects"]):
-            raise ProjectBusy("Дождитесь завершения операции платформы 1С.")
+            raise ProjectBusy(tr("Дождитесь завершения операции платформы 1С."))
         done, dirs, complete, pending = progress(folder, roots, data["files"])
         if undo:
             require(complete and data["parent"] is not None)
@@ -550,5 +551,5 @@ def finish(workspace, body):
         except ProjectBusy:
             raise
         except INVALID_DATA as error:
-            raise ValueError(f"{UNSAFE} Прежние версии: {folder}") from error
+            raise ValueError(tr("{UNSAFE} Прежние версии: {folder}", {'UNSAFE': tr(UNSAFE), 'folder': format(folder)})) from error
     return dict(message="")

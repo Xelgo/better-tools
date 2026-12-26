@@ -3,6 +3,7 @@
 The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C.
 """
 
+from language import localized, tr
 import threading
 from hashlib import sha256
 from pathlib import Path
@@ -116,7 +117,7 @@ class BaseStatus:
         self.snapshots = {}
         self.structure = None
         self.descriptions = {}
-        self.worker = threading.Thread(target=in_workspace(self.run), name="base-status", daemon=True)
+        self.worker = threading.Thread(target=in_workspace(localized(self.run)), name="base-status", daemon=True)
         self.worker.start()
         self.changed()
 
@@ -184,7 +185,7 @@ class BaseStatus:
             if not found or found.version != version or not saved or key in self.calculating:
                 return dict(outdated=True)
         if rel not in found.texts:
-            raise ValueError("Нет такого файла в списке изменений")
+            raise ValueError(tr("Нет такого файла в списке изменений"))
         before, after = found.texts[rel]
         state = self.workspace.state
         app = next((a for a in state["apps"] if a["id"] == key and project in a["updates"]), None)
@@ -195,13 +196,13 @@ class BaseStatus:
         root = Path(entry["path"])
         path = checked(root / rel)
         if not path.is_relative_to(root) or path.relative_to(root).as_posix() != rel:
-            raise ValueError("Недопустимый путь файла")
+            raise ValueError(tr("Недопустимый путь файла"))
 
         def read(file):
             with open_shared(file) as stream:
                 raw = stream.read(MAX_DIFF_BYTES + 1)
             if len(raw) > MAX_DIFF_BYTES:
-                raise ValueError("Файл больше 32 МБ. Предпросмотр недоступен.")
+                raise ValueError(tr("Файл больше 32 МБ. Предпросмотр недоступен."))
             return raw
 
         try:
@@ -215,9 +216,9 @@ class BaseStatus:
             try:
                 original = read(source_version(self.workspace, before))
             except FileNotFoundError:
-                return dict(unavailable="Текст до первой правки не сохранён для этого приложения.")
+                return dict(unavailable=tr("Текст до первой правки не сохранён для этого приложения."))
             if sha256(original).hexdigest() != before:
-                return dict(unavailable="Сохранённая версия повреждена.")
+                return dict(unavailable=tr("Сохранённая версия повреждена."))
         with self.wake:
             if self.lists.get(key, {}).get(project) is not found or key in self.calculating:
                 return dict(outdated=True)

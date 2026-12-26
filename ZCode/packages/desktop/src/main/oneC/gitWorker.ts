@@ -1,4 +1,9 @@
+import { fileURLToPath } from "node:url";
+import { translator } from "./language.js";
 import { createGitService } from "@zcode/services/node";
+
+const folder = fileURLToPath(new URL("../../one-c/", import.meta.url));
+let tr = translator(folder, "ru");
 
 type Request = { op: string; path: string; branch: string; message: string; staged: boolean };
 
@@ -10,7 +15,7 @@ async function execute({ op, path, branch, message, staged }: Request) {
     case "status": {
       const { summary, stagedChanges, unstagedChanges } = await git.refresh(request);
       if (!summary.isGitAvailable || !summary.isRepository)
-        throw Error("Не найден репозиторий Git в папке проекта.");
+        throw Error(tr("Не найден репозиторий Git в папке проекта."));
       const { branches } = await git.getLocalBranches(request);
       const { commits } =
         branches.length || summary.headRefType === "detached"
@@ -30,7 +35,7 @@ async function execute({ op, path, branch, message, staged }: Request) {
     }
     case "fileDiff": {
       const diff = await git.getDiff({ workspacePath, path, staged });
-      return { text: diff.patch || diff.summary || "Нет различий" };
+      return { text: diff.patch || diff.summary || tr("Нет различий") };
     }
     case "stage":
       return git.stagePaths({ workspacePath, paths: [path] });
@@ -50,7 +55,7 @@ async function execute({ op, path, branch, message, staged }: Request) {
       return {};
     }
     default:
-      throw Error("Неизвестная команда Git");
+      throw Error(tr("Неизвестная команда Git"));
   }
 }
 
@@ -58,10 +63,12 @@ let input = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) input += chunk;
 try {
-  const data = await execute(JSON.parse(input));
+  const request = JSON.parse(input);
+  tr = translator(folder, request.uiLanguage);
+  const data = await execute(request);
   process.stdout.write(JSON.stringify(data ?? {}));
 } catch (error) {
   process.stdout.write(
-    JSON.stringify({ error: error instanceof Error ? error.message : "Ошибка Git" }),
+    JSON.stringify({ error: error instanceof Error ? error.message : tr("Ошибка Git") }),
   );
 }

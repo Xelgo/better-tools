@@ -23,6 +23,7 @@
 # SOFTWARE.
 
 
+from language import tr
 import json
 import re
 from pathlib import Path
@@ -76,14 +77,14 @@ def owner_kind(root, source=None):
 
 def target(root, ref):
     if not isinstance(ref, str) or not re.fullmatch(r"0(?:\.\d+)*", ref):
-        raise ValueError("Неверный адрес элемента")
+        raise ValueError(tr("Неверный адрес элемента"))
     item = root
     for part in ref.split(".")[1:]:
         if int(part) >= len(item) or item.tag in ("BaseForm", "Attributes", "Commands", "CommandInterface"):
-            raise ValueError("Элемент формы недоступен")
+            raise ValueError(tr("Элемент формы недоступен"))
         item = item[int(part)]
     if item.tag not in CATALOG or (item.tag == "Form" and item is not root):
-        raise ValueError("Для элемента нет обработчиков")
+        raise ValueError(tr("Для элемента нет обработчиков"))
     return item
 
 

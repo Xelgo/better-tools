@@ -1,5 +1,6 @@
 """Fixed ibcmd operations on local file bases only."""
 
+from language import tr
 import re
 from pathlib import Path
 from storage import temporary_directory
@@ -23,10 +24,10 @@ def command_output(result):
 
 def run(folder, base, *operation, on_return=None, timeout=None):
     if base["kind"] != "file":
-        raise ValueError("Автономный сервер требует файловую базу")
+        raise ValueError(tr("Автономный сервер требует файловую базу"))
     exe = folder / program("ibcmd")
     if not available(exe):
-        raise ValueError("В выбранной версии платформы нет ibcmd")
+        raise ValueError(tr("В выбранной версии платформы нет ibcmd"))
     with temporary_directory(prefix="bt-ibcmd-") as data:
         args = [exe, *operation, "--db-path=" + base["folder"], "--data=" + data]
         password = None
@@ -40,7 +41,7 @@ def run(folder, base, *operation, on_return=None, timeout=None):
                 on_return(exc.code)
             raise
         except OSError as exc:
-            raise ValueError("Не удалось запустить ibcmd: " + str(exc)) from exc
+            raise ValueError(tr("Не удалось запустить ibcmd: {str}", {'str': (str(exc))})) from exc
         if on_return:
             on_return(result.returncode)
     output = command_output(result)
@@ -78,7 +79,7 @@ def run(folder, base, *operation, on_return=None, timeout=None):
     if operation == ("config", "extension", "list"):
         names = re.findall(r'(?m)^[ \t]*name[ \t]*:[ \t]*"([^"\n]+)"[ \t]*$', output)
         if output.strip() and not names and not prompt_only:
-            raise ValueError("Не удалось прочитать список расширений ibcmd")
+            raise ValueError(tr("Не удалось прочитать список расширений ibcmd"))
         return sorted(names)
     return [line.replace(password.decode(), "[скрыто]") for line in warnings] if password else warnings
 
@@ -109,12 +110,12 @@ def prepare_supplier(folder, source, data, cf):
         cfg, extension = configuration_descriptor(root)
         props = tuple(cfg.findtext("Properties/" + k, "") for k in ("Name", "Vendor", "Version"))
         if extension or props != (data.name, data.vendor, data.version):
-            raise ValueError("Имя, поставщик или версия конфигурации не совпадают с данными поставки")
+            raise ValueError(tr("Имя, поставщик или версия конфигурации не совпадают с данными поставки"))
         return cfg.get("uuid", "").lower()
 
     uid = identity(source)
     if uid not in data.rules:
-        raise ValueError("В правилах поставки нет UUID конфигурации")
+        raise ValueError(tr("В правилах поставки нет UUID конфигурации"))
     build = data.store_mode == "Self"
     before = inventory(source) if build else None
     with temporary_directory(prefix="bt-support-") as tmp:
@@ -124,7 +125,7 @@ def prepare_supplier(folder, source, data, cf):
             run(folder, base, "config", "import", source)
             run(folder, base, "config", "save", cf)
         if not cf.is_file() or not cf.stat().st_size:
-            raise ValueError("Не найден файл поставщика " + cf.name)
+            raise ValueError(tr("Не найден файл поставщика {name}", {'name': cf.name}))
         # 验证实际 CF 中的供应商和版本，不能仅凭文件名或非零长度切换支持状态。
         verify = dict(kind="file", folder=str(Path(tmp) / "verify"))
         run(folder, verify, "infobase", "create")
@@ -135,16 +136,16 @@ def prepare_supplier(folder, source, data, cf):
         if (identity(out) != data.parent_ids.get(uid, uid)
                 or original.parent_id != data.parent_id or original.version_id != data.version_id
                 or original.store_mode != "Self" or original.file_state != "Distributive"):
-            raise ValueError("Файл CF не соответствует поставке этой конфигурации")
+            raise ValueError(tr("Файл CF не соответствует поставке этой конфигурации"))
     if build and inventory(source) != before:
-        raise ValueError("Исходники изменились при создании поставки. Повторите операцию.")
+        raise ValueError(tr("Исходники изменились при создании поставки. Повторите операцию."))
 
 
 def load_steps(root, extension=""):
     options = ["--extension=" + extension] if extension else []
     return [
-        ("Импорт XML", ["config", "import", *options, root]),
-        ("Применение к базе", ["config", "apply", *options, "--force"]),
+        (tr("Импорт XML"), ["config", "import", *options, root]),
+        (tr("Применение к базе"), ["config", "apply", *options, "--force"]),
     ]
 
 
@@ -168,15 +169,15 @@ def identities(folder):
             if child.find("Properties") is None:
                 path = directory / object_path(child.tag, name)
                 if not path.resolve().is_relative_to(folder):
-                    raise ValueError("Файл вне выгрузки — " + reference)
+                    raise ValueError(tr("Файл вне выгрузки — {reference}", {'reference': reference}))
                 item = xml(path)[0]
                 if item.tag != child.tag or item.findtext("Properties/Name") != name:
-                    raise ValueError("Описание не соответствует ссылке — " + reference)
+                    raise ValueError(tr("Описание не соответствует ссылке — {reference}", {'reference': reference}))
                 location = path.with_suffix("")
             else:
                 item = child
             if reference in result:
-                raise ValueError("Повторная ссылка — " + reference)
+                raise ValueError(tr("Повторная ссылка — {reference}", {'reference': reference}))
             result[reference] = item.get("uuid")
             visit(item, reference + ".", location)
 
@@ -188,7 +189,7 @@ def verify_export(expected, out):
     actual = identities(out)
     for reference, uid in expected.items():
         if reference not in actual or uid and uid != actual[reference]:
-            raise ValueError("После загрузки отсутствует объект или изменился UUID — " + reference)
+            raise ValueError(tr("После загрузки отсутствует объект или изменился UUID — {reference}", {'reference': reference}))
 
 
 def validate(folder, root):

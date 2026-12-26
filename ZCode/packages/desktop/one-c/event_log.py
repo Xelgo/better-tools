@@ -1,5 +1,6 @@
 """Bounded local history for the workspace reader, its platform queue and renderer."""
 
+from language import tr
 from pathlib import Path
 import re
 import sqlite3
@@ -15,17 +16,17 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS events (
     source TEXT NOT NULL, message TEXT NOT NULL, details TEXT NOT NULL
 )"""
 WORKSPACE_ACTIONS = {
-    "databaseExport": "Начата выгрузка XML",
-    "newProject": "Создан проект", "databaseImport": "Начат импорт из базы",
-    "import": "Импортированы проекты", "project": "Сохранены настройки проекта",
-    "detach": "Проект отключён", "bind": "Сохранена привязка базы",
-    "unbind": "Удалена привязка базы", "default": "Выбрано приложение по умолчанию",
-    "updates": "Изменён состав обновления", "merge": "Завершено объединение",
+    "databaseExport": tr.mark("Начата выгрузка XML"),
+    "newProject": tr.mark("Создан проект"), "databaseImport": tr.mark("Начат импорт из базы"),
+    "import": tr.mark("Импортированы проекты"), "project": tr.mark("Сохранены настройки проекта"),
+    "detach": tr.mark("Проект отключён"), "bind": tr.mark("Сохранена привязка базы"),
+    "unbind": tr.mark("Удалена привязка базы"), "default": tr.mark("Выбрано приложение по умолчанию"),
+    "updates": tr.mark("Изменён состав обновления"), "merge": tr.mark("Завершено объединение"),
 }
 SOURCES = {
-    "/api/workspace": "Проекты", "/api/discover": "Проекты", "/api/bsl": "BSL",
-    "/api/save": "Сохранение", "/api/document": "Документы", "/api/support": "Поддержка",
-    "/api/create": "Метаданные", "/api/preview": "Предпросмотр", "/api/validate": "1С",
+    "/api/workspace": tr.mark("Проекты"), "/api/discover": tr.mark("Проекты"), "/api/bsl": "BSL",
+    "/api/save": tr.mark("Сохранение"), "/api/document": tr.mark("Документы"), "/api/support": tr.mark("Поддержка"),
+    "/api/create": tr.mark("Метаданные"), "/api/preview": tr.mark("Предпросмотр"), "/api/validate": tr.mark("1С"),
 }
 
 
@@ -66,11 +67,11 @@ class EventLog:
         except (ValueError, OSError, sqlite3.Error):
             if self.db:
                 self.db.close()
-            self.warning = "Файл журнала недоступен. События сохраняются только до закрытия IDE."
+            self.warning = tr("Файл журнала недоступен. События сохраняются только до закрытия IDE.")
             self.db = sqlite3.connect(":memory:", check_same_thread=False)
             self.db.execute(SCHEMA)
         self.db.row_factory = sqlite3.Row
-        self.add("info", "IDE", "Рабочая область открыта")
+        self.add("info", "IDE", tr("Рабочая область открыта"))
 
     def close(self):
         with self.lock:
@@ -91,22 +92,22 @@ class EventLog:
                 with self.db:
                     row = self.db.execute(
                         "INSERT INTO events(time,level,source,message,details) VALUES(?,?,?,?,?)",
-                        (stamp, level, source, message, details),
+                        (stamp, level, tr("Интерфейс") if source == "Интерфейс" else source, message, details),
                     )
                     self.db.execute("DELETE FROM events WHERE id <= ?", (row.lastrowid - LIMIT,))
             except sqlite3.Error:
-                self.warning = "Не удалось записать событие. История может быть неполной."
+                self.warning = tr("Не удалось записать событие. История может быть неполной.")
 
     def read(self, after):
         if not 0 <= after < 2**63:
-            raise ValueError("Неверный номер события")
+            raise ValueError(tr("Неверный номер события"))
         with self.lock:
             try:
                 rows = self.db.execute("SELECT id,time,level,source,message,details FROM events "
                                        "WHERE id > ? ORDER BY id LIMIT ?", (after, LIMIT))
                 entries = [dict(row) for row in rows]
             except sqlite3.Error:
-                raise ValueError("Не удалось прочитать журнал рабочей области") from None
+                raise ValueError(tr("Не удалось прочитать журнал рабочей области")) from None
             return dict(entries=entries, limit=LIMIT, warning=self.warning)
 
     def renderer(self, body):
@@ -114,57 +115,59 @@ class EventLog:
         if (set(body) - {"level", "message", "details"} or body.get("level") not in ("warning", "error")
                 or not isinstance(message, str) or not message.strip() or not isinstance(details, str)
                 or max(len(message), len(details)) > 8192):
-            raise ValueError("Недопустимая запись журнала")
+            raise ValueError(tr("Недопустимая запись журнала"))
         self.add(body["level"], "Интерфейс", message, details)
 
     def failure(self, route, status, exc, message):
         frames = traceback.extract_tb(exc.__traceback__, limit=-12)
         stack = [f"{type(exc).__name__} · HTTP {status}"]
         stack.extend(f"{Path(f.filename).name}:{f.lineno} · {f.name}" for f in frames)
-        self.add("warning" if status == 409 else "error", SOURCES.get(route, "Сервер IDE"),
+        self.add("warning" if status == 409 else "error", tr(SOURCES[route]) if route in SOURCES else tr("Сервер IDE"),
                  message, "\n".join(stack))
 
     def platform(self, result):
         # Record one command outcome before queued builds can replace the progress snapshot.
         process = result["process"]
-        commands = [step["command"] + (f" · код {step['code']}" if "code" in step else "")
+        commands = [step["command"] + (tr(" · код {value}", {'value': format(step['code'])}) if "code" in step else "")
                     for step in process["steps"] if "command" in step]
         if result["state"] == "cancelled":
-            level, message = "info", "Операция отменена пользователем"
+            level, message = "info", tr("Операция отменена пользователем")
         elif result["state"] == "review":
-            level, message = "warning", "Требуется сравнение. База не изменена."
+            level, message = "warning", tr("Требуется сравнение. База не изменена.")
         elif result["state"] == "error":
             level = "error"
-            message = result["message"].removeprefix(process["title"] + " · ").split("\nВыполнено ранее")[0]
+            message = result["message"].removeprefix(process["title"] + " · ")
+            marker = tr("\nВыполнено ранее\n{join}", {"join": ""}).rstrip("\n")
+            message = message.partition(marker)[0]
             if result.get("sessions"):
-                message = "База занята. Сведения о сеансах доступны в «Процессах»."
+                message = tr("База занята. Сведения о сеансах доступны в «Процессах».")
             elif result.get("platformDetails"):
                 message = message.split("\n", 1)[0]
                 commands.insert(0, result["platformDetails"])
         else:
-            level, message = "info", "Команда платформы выполнена"
+            level, message = "info", tr("Команда платформы выполнена")
             if "workspaceRevision" in result:
-                message = "База создана и привязана" if result.get("createdBase") else "Завершён импорт из базы"
+                message = tr("База создана и привязана") if result.get("createdBase") else tr("Завершён импорт из базы")
             if commands:
                 message += " · " + commands[-1].split(" · ")[0]
-        self.add(level, "1С", message, "\n".join(commands))
+        self.add(level, tr("1С"), message, "\n".join(commands))
 
     def completed(self, route, body, result):
         if route == "/api/workspace":
             title = WORKSPACE_ACTIONS.get(body.get("op"))
             if title and not (body.get("op") == "merge" and "count" not in result):
-                self.add("info", "Проекты", title)
+                self.add("info", tr("Проекты"), tr(title))
             if result.get("removalError"):
-                self.add("error", "Проекты", result["removalError"])
+                self.add("error", tr("Проекты"), result["removalError"])
         elif route == "/api/save":
-            self.add("info", "Сохранение", "Сохранён документ · " + body["path"])
+            self.add("info", tr("Сохранение"), tr("Сохранён документ · {value}", {'value': body["path"]}))
         elif route == "/api/create":
-            self.add("info", "Метаданные", "Создан объект · " + result["item"]["path"])
+            self.add("info", tr("Метаданные"), tr("Создан объект · {value}", {'value': (result["item"]["path"])}))
         elif route == "/api/remove-object":
-            self.add("info", "Метаданные", "Удалён объект · " + body["path"])
+            self.add("info", tr("Метаданные"), tr("Удалён объект · {value}", {'value': body["path"]}))
         elif route == "/api/support":
-            self.add("info", "Поддержка", "Сохранены правила поддержки")
+            self.add("info", tr("Поддержка"), tr("Сохранены правила поддержки"))
         elif route == "/api/validate":
-            self.add("info", "1С", "Пробная загрузка завершена")
+            self.add("info", tr("1С"), tr("Пробная загрузка завершена"))
             if result.get("warnings"):
-                self.add("warning", "1С", "Предупреждения при загрузке", "\n".join(result["warnings"]))
+                self.add("warning", tr("1С"), tr("Предупреждения при загрузке"), "\n".join(result["warnings"]))

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu } from "electron";
-import { oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow } from "./oneC/index.js";
+import { oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, oneCLocale, tr } from "./oneC/index.js";
 import {
   DesktopCommandIds,
   desktopMenuMessageIds,
@@ -97,7 +97,7 @@ function buildApplicationMenuTemplate(options: {
   disableShortcutAccelerators?: boolean;
 }): Electron.MenuItemConstructorOptions[] {
   const getLabel = (id: (typeof desktopMenuMessageIds)[keyof typeof desktopMenuMessageIds]) =>
-    getDesktopMenuLabel(options.currentApplicationLocale, id);
+    getDesktopMenuLabel(process.env.ZCODE_1C_ROOT ? oneCLocale : options.currentApplicationLocale, id);
   const getAppLabel = (id: (typeof desktopMenuMessageIds)[keyof typeof desktopMenuMessageIds]) =>
     getLabel(id).replaceAll("{appName}", app.name);
   const stdioTapState = readZCodeStdioTapDevState();
@@ -163,7 +163,7 @@ function buildApplicationMenuTemplate(options: {
       label: getLabel(desktopMenuMessageIds.file),
       submenu: [
           {
-            label: "better tools · Рабочая область…",
+            label: tr("better tools · Рабочая область…"),
             accelerator: "CmdOrCtrl+Alt+1",
             click: () => void showOneCWindow(),
           },

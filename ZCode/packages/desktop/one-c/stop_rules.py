@@ -1,6 +1,7 @@
 """Rules "stop on error" of a workspace: all exceptions, or messages with one of the chosen fragments.
 The page sends them with "configure", with or without a session. A launch gets them in its settings."""
 
+from language import tr
 import json
 import re
 
@@ -14,14 +15,14 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 def validate(data):
     errors, filters = data.get("errors"), data.get("filters")
     if type(errors) is not bool or not isinstance(filters, list) or len(filters) > MAX_FILTERS:
-        raise ValueError(f"Проверьте правила остановки по ошибке. Фильтров может быть до {MAX_FILTERS}.")
+        raise ValueError(tr("Проверьте правила остановки по ошибке. Фильтров может быть до {MAX_FILTERS}.", {'MAX_FILTERS': format(MAX_FILTERS)}))
     for row in filters:
         if (not isinstance(row, dict) or set(row) != {"text", "enabled"} or type(row["enabled"]) is not bool
                 or not isinstance(row["text"], str) or not 0 < len(row["text"].strip()) <= 1000
                 or CONTROL.search(row["text"])):
-            raise ValueError("Фрагмент сообщения - одна строка до 1000 символов")
+            raise ValueError(tr("Фрагмент сообщения - одна строка до 1000 символов"))
     if len({row["text"] for row in filters}) != len(filters):
-        raise ValueError("Фрагменты сообщений не должны повторяться")
+        raise ValueError(tr("Фрагменты сообщений не должны повторяться"))
     return {"errors": errors, "filters": filters}
 
 

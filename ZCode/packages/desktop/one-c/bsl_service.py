@@ -1,4 +1,5 @@
 """One LSP client per project, over Electron channels or standalone stdio."""
+from language import localized, tr
 from concurrent.futures import Future
 from hashlib import sha256
 from pathlib import Path
@@ -116,7 +117,7 @@ def _search_files(dump, skip, panel, scope, folder, opened):
     if dump.external and not root.exists() and dump.path(dump.external).is_file():
         return
     if not root.is_dir() or root.resolve() != root:
-        raise ValueError("Каталог проекта недоступен")
+        raise ValueError(tr("Каталог проекта недоступен"))
 
     def descend(path):
         prefix = scope + Path(path).relative_to(dump.root).as_posix() + "/"
@@ -216,7 +217,7 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
                 if panel:
                     info["revision"] = sha256(raw).hexdigest()
                     if busy:
-                        info["reason"] = "Проект занят"
+                        info["reason"] = tr("Проект занят")
             if read_only and len(locked) > limit:
                 break
             positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
@@ -274,9 +275,9 @@ class LanguageServer:
             if self.state == 'idle' and not self.closed:
                 self.state = 'starting'
                 if not os.environ.get("ONEC_NO_LSP"):
-                    self.activity = BslActivity("bsl-start", "BSL Analyzer · Запуск", 3)
-                    self.activity.log.step("Проверка файла анализатора")
-                threading.Thread(target=in_workspace(self._start), daemon=True).start()
+                    self.activity = BslActivity("bsl-start", tr("BSL Analyzer · Запуск"), 3)
+                    self.activity.log.step(tr("Проверка файла анализатора"))
+                threading.Thread(target=in_workspace(localized(self._start)), daemon=True).start()
             return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
                         reason=self.reason, provider=self.provider, release=VERSION,
                         asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
@@ -347,10 +348,10 @@ class LanguageServer:
     def _analysis_root(self):
         folder = self.dump.source_root
         if not folder.is_dir() or folder.resolve() != folder:
-            raise ValueError("Недоступна папка модулей")
+            raise ValueError(tr("Недоступна папка модулей"))
         base = self.base_dump.source_root if self.base_dump is not None else folder
         if self.base_dump is not None and (not base.is_dir() or base.resolve() != base):
-            raise ValueError("Недоступна основная конфигурация")
+            raise ValueError(tr("Недоступна основная конфигурация"))
 
         # 直接打开配置时，创建扩展的临时数据库也在源码目录下。Rust 的文件监听器
         # 会被这些事件阻塞，即使状态仍为 ready 也无法响应补全请求。
@@ -420,10 +421,10 @@ class LanguageServer:
                 source = tomllib.loads(config.read_text("utf-8-sig")).get("source", {})
                 entries = source.get("exclude", [])
                 if not isinstance(entries, list):
-                    raise ValueError("Ожидается список путей в source.exclude")
+                    raise ValueError(tr("Ожидается список путей в source.exclude"))
                 for entry in entries:
                     if not isinstance(entry, str) or not entry.strip() or Path(entry).anchor:
-                        raise ValueError("Неверный путь в source.exclude")
+                        raise ValueError(tr("Неверный путь в source.exclude"))
                     excluded.append(folder / entry)
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
@@ -444,7 +445,7 @@ class LanguageServer:
                 if self.closed:
                     return
                 if self.activity:
-                    self.activity.log.step("Запуск языкового сервера")
+                    self.activity.log.step(tr("Запуск языкового сервера"))
                 folder = self._analysis_root()
                 if self.analyzer_host:
                     self.process = self.analyzer_host.open(self.provider, executable)
@@ -454,7 +455,7 @@ class LanguageServer:
                         cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            threading.Thread(target=self._read, daemon=True).start()
+            threading.Thread(target=localized(self._read), daemon=True).start()
             uri = folder.as_uri()
             capabilities = dict(workspace=dict(workspaceFolders=True),
                 textDocument=dict(diagnostic=dict(dynamicRegistration=False),
@@ -475,17 +476,17 @@ class LanguageServer:
             self.diagnostics = True
             with self.lifecycle:
                 if self.activity and self.state == "starting":
-                    self.activity.log.step("Индексация модулей и метаданных")
+                    self.activity.log.step(tr("Индексация модулей и метаданных"))
             if not self.loaded.wait(300):
-                raise RuntimeError('Истекло время загрузки проекта BSL Analyzer.')
+                raise RuntimeError(tr('Истекло время загрузки проекта BSL Analyzer.'))
             with self.lifecycle:
                 if not self.closed and self.state == 'starting':
                     self.state = 'ready'
                     if self.activity:
-                        self.activity.finish("done", "BSL Analyzer " + self.version + " готов")
+                        self.activity.finish("done", tr("BSL Analyzer {version} готов", {'version': self.version}))
         except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-            reason = str(exc) or "Истекло время ожидания ответа BSL Analyzer."
-            self._fail(f"Не удалось запустить BSL Analyzer. {reason}")
+            reason = str(exc) or tr("Истекло время ожидания ответа BSL Analyzer.")
+            self._fail(tr("Не удалось запустить BSL Analyzer. {reason}", {'reason': format(reason)}))
             self.close()
 
     def close(self):
@@ -545,7 +546,7 @@ class LanguageServer:
         pipe = self.process.stdout
         # Читающий поток не должен ждать записи: анализатор не примет её, пока мы не прочитаем его вывод.
         replies = SimpleQueue()
-        threading.Thread(target=self._answer, args=(replies,), daemon=True).start()
+        threading.Thread(target=localized(self._answer), args=(replies,), daemon=True).start()
         try:
             while True:
                 headers = {}
@@ -592,8 +593,8 @@ class LanguageServer:
             if not self.closed:
                 reason = reason or getattr(self.process, "reason", "")
                 code = self.process.poll()
-                self._fail(reason or (f"BSL Analyzer завершился с кодом {code}." if code is not None
-                                      else "BSL Analyzer закрыл канал связи."))
+                self._fail(reason or (tr("BSL Analyzer завершился с кодом {code}.", {'code': format(code)}) if code is not None
+                                      else tr("BSL Analyzer закрыл канал связи.")))
             self.loaded.set()
             for future in list(self.pending.values()) + list(self.reports.values()):
                 if not future.done():
@@ -716,7 +717,7 @@ class LanguageServer:
         path = self.dump.path(body['path'])
         if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
-            raise ValueError('Неверный запрос редактора')
+            raise ValueError(tr('Неверный запрос редактора'))
         if not path.is_file():
             from module_slots import missing
             missing(self.dump,body['path'])
@@ -739,20 +740,20 @@ class LanguageServer:
                 if not body.get('saved'):
                     return self._check_file(uri, body['path'], path)
                 if not path.is_file():
-                    raise ValueError('У модуля ещё нет файла, проверять нечего')
+                    raise ValueError(tr('У модуля ещё нет файла, проверять нечего'))
                 try:
                     return self._check_file(uri, body['path'], path, True)
                 except (RuntimeError, OSError):
                     return dict(state='failed')
             text = body['text']
             if not isinstance(text,str):
-                raise ValueError('Неверный текст модуля')
+                raise ValueError(tr('Неверный текст модуля'))
             if action == 'diagnostic':
                 self._sync(uri, text)
                 return self._diagnose(uri,body['path'],text)
             line, char = body['line'], body['character']
             if not all(isinstance(n,int) and n>=0 for n in (line,char)):
-                raise ValueError('Неверная позиция')
+                raise ValueError(tr('Неверная позиция'))
             self._sync(uri, text)
             params = dict(textDocument=dict(uri=uri), position=dict(line=line,character=char))
             if action == 'completion':

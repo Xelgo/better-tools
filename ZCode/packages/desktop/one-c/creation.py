@@ -1,5 +1,6 @@
 """Designer descriptors and structural edits. Only the reader builds XML."""
 
+from language import tr
 from collections import Counter
 from copy import deepcopy
 import hashlib
@@ -167,7 +168,7 @@ def properties(spec):
     def text(key):
         s = spec.get(key, "")
         if not isinstance(s, str) or len(s) > 65535:
-            raise ValueError("Некорректное текстовое свойство")
+            raise ValueError(tr("Некорректное текстовое свойство"))
         return escape(s)
 
     synonym = text("synonym")
@@ -192,7 +193,7 @@ def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", o
         tables = [e.text for e in owner.findall("ChildObjects/DimensionTable")]
         table = spec.get("reference") or (tables[0] if len(tables) == 1 else None)
         if not table or table not in tables:
-            raise ValueError("Выберите таблицу измерения куба")
+            raise ValueError(tr("Выберите таблицу измерения куба"))
         ref = ".".join((*ancestors, validate_name(table)))
         type_xml = f"<Type><v8:Type>cfg:ExternalDataSourceCubeDimensionTableRef.{ref}</v8:Type></Type>"
     elif tag == "Recalculation" and kind == "Dimension":
@@ -207,7 +208,7 @@ def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", o
     if kind in ("Template", "CommonTemplate"):
         template = spec.get("templateType", "SpreadsheetDocument")
         if template not in templates.TYPES:
-            raise ValueError("Неизвестный вид макета")
+            raise ValueError(tr("Неизвестный вид макета"))
         props += f"<TemplateType>{template}</TemplateType>"
     else:
         props += initial_xml(kind, name, tag, version=version, in_section=in_section, type_xml=type_xml)
@@ -220,7 +221,7 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     cfg = root[0]
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
     if not header or cfg.tag != "Configuration":
-        raise ValueError("Нужна выгрузка XML Конфигуратора")
+        raise ValueError(tr("Нужна выгрузка XML Конфигуратора"))
     content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
                                  version=root.get("version", "2.20")), 1)
     line = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -267,17 +268,17 @@ def check_line_numbers(dump, raw, updated):
         return
     before, after = (Counter(e.text for e in xml(data).iter("LineNumberLength")) for data in (raw, updated))
     if set(after - before) - {"5"}:
-        raise ValueError("В режиме совместимости 8.3.26 и ниже длина номера строки должна быть равна 5")
+        raise ValueError(tr("В режиме совместимости 8.3.26 и ниже длина номера строки должна быть равна 5"))
 
 
 def property_changes(node, properties):
     if not isinstance(properties, dict):
-        raise ValueError("Нужен набор свойств")
+        raise ValueError(tr("Нужен набор свойств"))
     keys = {p["key"].lower(): p["id"] for p in node["props"]}
     changes = {}
     for key, value in properties.items():
         if key.lower() not in keys or not isinstance(value, str):
-            raise ValueError("Недопустимое свойство " + key)
+            raise ValueError(tr("Недопустимое свойство {key}", {'key': key}))
         changes[keys[key.lower()]] = value
     return changes
 
@@ -299,11 +300,11 @@ def catalog(dump):
         kinds=available(raw),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
-        templateTypes=templates.TYPES,
+        templateTypes={k: tr(v) for k, v in templates.TYPES.items()},
         templateFiles=templates.FILES,
-        subsystemKinds=[dict(kind=k, label=LABELS[k], general=k in GENERAL) for k in SUBSYSTEM_KINDS],
+        subsystemKinds=[dict(kind=k, label=tr(LABELS[k]), general=k in GENERAL) for k in SUBSYSTEM_KINDS],
         folders={plural(kind): kind for kind in KINDS},
-        moduleLabels=MODULES,
+        moduleLabels={k: tr(v) for k, v in MODULES.items()},
         children=EMBEDDED,
         descriptors=SEPARATE,
         formPurposes=managed_forms.PURPOSES,
@@ -359,7 +360,7 @@ def companion(spec, version, owner, ancestors=()):
     template = spec.get("templateType")
     if "templateFile" in spec:
         if kind not in ("Template", "CommonTemplate"):
-            raise ValueError("Файл доступен только для макета")
+            raise ValueError(tr("Файл доступен только для макета"))
         templates.validate(template, spec["templateFile"])
         return templates.FILES[template], spec["templateFile"]
     if kind == "XDTOPackage":
@@ -409,13 +410,13 @@ def companion(spec, version, owner, ancestors=()):
 def owner_chain(dump, rel):
     parts = Path(rel).with_suffix("").parts
     if len(parts) < 2 or len(parts) % 2 or not rel.endswith(".xml"):
-        raise ValueError("Нужен объект метаданных")
+        raise ValueError(tr("Нужен объект метаданных"))
     ancestor = "Configuration.xml"
     for i in range(0, len(parts), 2):
         name = validate_name(parts[i + 1])
         parent = xml(dump.path(ancestor))[0]
         if not any(plural(e.tag) == parts[i] and e.text == name for e in parent.findall("ChildObjects/*")):
-            raise ValueError("Владелец не зарегистрирован")
+            raise ValueError(tr("Владелец не зарегистрирован"))
         ancestor = "/".join(parts[: i + 2]) + ".xml"
     return parts[1::2]
 
@@ -485,7 +486,7 @@ def create(dump, body, conflict, release=None):
     cfgfile = dump.path(owner)
     raw = cfgfile.read_bytes()
     data = dump.support
-    message = "Конфигурация изменилась. Откройте мастер заново."
+    message = tr("Конфигурация изменилась. Откройте мастер заново.")
     if hashlib.sha256(raw).hexdigest() != body.get("revision"):
         raise conflict(message)
     if (
@@ -493,31 +494,31 @@ def create(dump, body, conflict, release=None):
         or cfgfile.stat().st_nlink != 1
         or not dump.permission(owner, raw, data)[0]
     ):
-        raise ValueError("Изменение конфигурации запрещено")
+        raise ValueError(tr("Изменение конфигурации запрещено"))
     root = xml(raw)
     cfg = root[0]
     ancestors = () if top else owner_chain(dump, owner)
     if not top and (
         ancestors[-1] != cfg.findtext("Properties/Name") or Path(owner).parent.name != plural(cfg.tag)
     ):
-        raise ValueError("Путь не соответствует владельцу")
+        raise ValueError(tr("Путь не соответствует владельцу"))
     kind = body.get("kind")
     if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
-        raise ValueError("Поля доступны для формы элемента справочника")
+        raise ValueError(tr("Поля доступны для формы элемента справочника"))
     allowed = available(raw) if top else SEPARATE.get(cfg.tag, ())
     if kind not in allowed:
-        raise ValueError("Недопустимый вид метаданных для этого владельца")
+        raise ValueError(tr("Недопустимый вид метаданных для этого владельца"))
     name = validate_name(body.get("name"))
     rel = ("" if top else owner[:-4] + "/") + object_path(kind, name)
     dst = dump.path(rel)
     folder = dst.with_suffix("")
     if dst != dump.root / rel or dst.exists() or folder.exists() or folder.is_symlink():
-        raise ValueError("Файл или каталог объекта уже существует")
+        raise ValueError(tr("Файл или каталог объекта уже существует"))
     children = cfg.find("ChildObjects")
     if children is None:
-        raise ValueError("Нет списка объектов конфигурации")
+        raise ValueError(tr("Нет списка объектов конфигурации"))
     if any((e.text or "").strip().casefold() == name.casefold() for e in children.findall(kind)):
-        raise ValueError("Объект с таким именем уже существует")
+        raise ValueError(tr("Объект с таким именем уже существует"))
     header = raw if top else dump.path("Configuration.xml").read_bytes()
     copy_files = {}
     verify_copy = None
@@ -608,14 +609,14 @@ def create(dump, body, conflict, release=None):
 
 def project(dump, raw, draft, data, mode, rel="", verify=False, cleared=None):
     if not isinstance(draft, dict) or not isinstance(draft.get("attributeSteps", []), list):
-        raise ValueError("Некорректная структура изменений")
+        raise ValueError(tr("Некорректная структура изменений"))
     if "treeOrder" in draft:
         if rel != "Configuration.xml" or set(draft) != {"treeOrder"} or not mode:
-            raise ValueError("Изменение порядка недоступно")
+            raise ValueError(tr("Изменение порядка недоступно"))
         return tree_edits.reorder(dump, raw, draft["treeOrder"], data)
     for step in draft.get("attributeSteps", []):
         if not isinstance(step, dict):
-            raise ValueError("Нет подтверждения удаления")
+            raise ValueError(tr("Нет подтверждения удаления"))
         if step.get("draft"):
             raw = project_fields(dump, raw, step["draft"], data, mode, rel)
         target = attribute_removal.Target(dump, rel, raw, step, data, mode)
@@ -633,15 +634,15 @@ def patch_members(raw, owner, prop, refs, known=None):
     content = owner.find("Properties/Content")
     if (content is None or not prop or content.attrib or (content.text or "").strip()
             or any(e.tag != "Item" or len(e) or not (e.text or "").strip() for e in content)):
-        raise ValueError("Неподдерживаемый формат состава")
+        raise ValueError(tr("Неподдерживаемый формат состава"))
     if (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)
             or len({r.casefold() for r in refs}) != len(refs)):
-        raise ValueError("Нужен список уникальных ссылок для состава")
+        raise ValueError(tr("Нужен список уникальных ссылок для состава"))
     base = prop["id"]
     existing = [item.text.strip() for item in content]
     added = set(refs) - set(existing)
     if known is not None and added - known:
-        raise ValueError("Объект отсутствует в конфигурации или недоступен для включения в подсистему")
+        raise ValueError(tr("Объект отсутствует в конфигурации или недоступен для включения в подсистему"))
     # 部分导出的引用可能是 UUID。原有条目直接复用原始字节，只有新增条目才生成 XML。
     # 保留已有重复引用的相对位置；一个复选框控制该引用的全部原始条目。
     selected = set(refs)
@@ -725,11 +726,11 @@ def attribute_order(raw, draft, original):
 def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     """Append in the preview so existing positional property IDs remain valid."""
     if not isinstance(draft, dict):
-        raise ValueError("Некорректная структура изменений")
+        raise ValueError(tr("Некорректная структура изменений"))
     additions = draft.get("add", [])
     types = draft.get("types", {})
     if not isinstance(additions, list) or not isinstance(types, dict):
-        raise ValueError("Некорректная структура изменений")
+        raise ValueError(tr("Некорректная структура изменений"))
     # 按添加顺序复制，这样尚未保存的新字段也能作为后续复制的源。
     if len(additions) > 1 and any(isinstance(a, dict) and "copyFrom" in a for a in additions):
         start = 0
@@ -745,14 +746,14 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     root = xml(raw)
     owner = root[0]
     if root.tag != "MetaDataObject" or owner.tag not in KINDS and owner.tag not in NESTED_TYPES:
-        raise ValueError("Требуется описание объекта конфигурации")
+        raise ValueError(tr("Требуется описание объекта конфигурации"))
     cfg = xml(dump.path("Configuration.xml"))[0]
     data.annotate(nodes, mode)
     writable = {n["id"] for n in nodes if n["support"]}
     criterion = owner.tag == "FilterCriterion"
     if "criterionContent" in draft or (criterion and types):
         if not criterion or "0.0" not in writable or dump.external:
-            raise ValueError("Изменение критерия отбора недоступно")
+            raise ValueError(tr("Изменение критерия отбора недоступно"))
         owner_chain(dump, rel)
         props = owner.find("Properties")
         # 旧描述没有类型或组成时只追加缺失节点，避免已有属性的位置标识发生偏移。
@@ -764,7 +765,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     def container(parent, ref):
         child = parent.find("ChildObjects")
         if child is None:
-            raise ValueError("В описании объекта нет ChildObjects")
+            raise ValueError(tr("В описании объекта нет ChildObjects"))
         return child, ref + "." + str(list(parent).index(child))
 
     if additions:
@@ -778,12 +779,12 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     errors = []
     for spec in additions:
         if not isinstance(spec, dict):
-            raise ValueError("Неверное описание поля")
+            raise ValueError(tr("Неверное описание поля"))
         ref = spec.get("parent")
         parent = parents.get(ref)
         kind = spec.get("kind")
         if parent is None or ref not in writable or kind not in EMBEDDED.get(parent.tag, []):
-            raise ValueError("Нельзя добавить такое поле в выбранный объект")
+            raise ValueError(tr("Нельзя добавить такое поле в выбранный объект"))
         children, base = container(parent, ref)
         pasted = None
         if "paste" in spec:
@@ -809,7 +810,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
         if name.casefold() in reserved or any(
             e.findtext("Properties/Name", "").casefold() == name.casefold() for e in children
         ):
-            raise ValueError("Имя уже занято в этом объекте")
+            raise ValueError(tr("Имя уже занято в этом объекте"))
         # A draft keeps its UUID across repeated preview requests and final save.
         token = spec.get("token")
         uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
@@ -821,7 +822,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
             source = next((e for e in children if e.tag == kind and
                            e.findtext("Properties/Name") == spec["copyFrom"]), None)
             if source is None or not uid:
-                raise ValueError("Не найден исходный элемент для копирования")
+                raise ValueError(tr("Не найден исходный элемент для копирования"))
             content = tree_edits.clone_member(raw, source, f"{base}.{list(children).index(source)}", name, uid)
         else:
             content = fragment(spec, cfg, owner, uid, Path(rel).with_suffix("").parts[1::2] if rel else (),
@@ -864,10 +865,10 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
         for ref, spec in types.items():
             item = by_id.get(ref)
             if not item or item["kind"] not in TYPED or not item["support"] or not isinstance(spec, dict):
-                raise ValueError("Тип недоступен для изменения")
+                raise ValueError(tr("Тип недоступен для изменения"))
             prop = next((p for p in item["props"] if p["key"] == "Type"), None)
             if not prop:
-                raise ValueError("У объекта нет свойства «Тип»")
+                raise ValueError(tr("У объекта нет свойства «Тип»"))
             numeric = item["kind"] == "Resource" and owner.tag != "InformationRegister"
             if prop.get("adopted"):
                 updates[prop["id"]], type_states[ref] = adopted_description(spec, prop["types"], cfg, numeric)
@@ -876,13 +877,13 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
         if "registers" in draft:
             refs = draft["registers"]
             if owner.tag != "Document" or not isinstance(refs, list) or len(set(refs)) != len(refs):
-                raise ValueError("Неверный список регистров")
+                raise ValueError(tr("Неверный список регистров"))
             known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in REGISTERS}
             if not set(refs) <= known:
-                raise ValueError("Регистр отсутствует в конфигурации")
+                raise ValueError(tr("Регистр отсутствует в конфигурации"))
             prop = next((p for p in nodes[0]["props"] if p["key"] == "RegisterRecords"), None)
             if not prop:
-                raise ValueError("В документе нет свойства «Движения»")
+                raise ValueError(tr("В документе нет свойства «Движения»"))
             # 导出按寄存器 UUID 排序，与选择顺序和寄存器类型无关。
             def register_uuid(ref):
                 path = object_path(*ref.split(".", 1))
@@ -912,11 +913,11 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
             raw = patch_members(raw, owner, prop, refs)
     if "subsystemContent" in draft:
         if owner.tag != "Subsystem" or "0.0" not in writable or dump.external:
-            raise ValueError("Состав подсистемы недоступен для изменения")
+            raise ValueError(tr("Состав подсистемы недоступен для изменения"))
         prop = next((p for p in nodes[0]["props"] if p["key"] == "Content"), None)
         raw = patch_subsystem(raw, owner, cfg, prop, draft["subsystemContent"])
     if "forms" in draft:
         if "Form" not in SEPARATE.get(owner.tag, ()) or "0.0" not in writable or dump.external:
-            raise ValueError("Настройки форм недоступны для изменения")
+            raise ValueError(tr("Настройки форм недоступны для изменения"))
         raw = managed_forms.patch_forms(raw, draft["forms"], owner_chain(dump, rel))
     return raw

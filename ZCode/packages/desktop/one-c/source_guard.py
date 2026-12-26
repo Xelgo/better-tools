@@ -1,5 +1,6 @@
 """Background verification and scoped source notifications for a single workspace."""
 
+from language import localized, tr, current
 import json
 import os
 import shutil
@@ -10,7 +11,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
 from uuid import uuid4
@@ -41,6 +42,7 @@ class Scan:
     key: str
     paths: set[str] | None
     marker: str | None = None
+    language: str = field(default_factory=current.get)
 
 
 class ProjectIndex:
@@ -67,7 +69,7 @@ class ProjectIndex:
 
     def update(self, paths, activity, threads):
         """Only the worker mutates the in-memory map. Reconcile moved subtrees locally."""
-        activity.step("Обновление кеша изменённых файлов")
+        activity.step(tr("Обновление кеша изменённых файлов"))
         stamp = stamp_reader(self.root)
         files, removed, replaced = set(), set(), set()
         for rel in paths:
@@ -100,7 +102,7 @@ class ProjectIndex:
 
         if files:
             with ThreadPoolExecutor(max_workers=threads) as pool:
-                for count, (rel, (digest, info, _)) in enumerate(pool.map(read, files), 1):
+                for count, (rel, (digest, info, _)) in enumerate(pool.map(localized(read), files), 1):
                     activity.files(count, len(files))
                     self.hashes[rel] = digest
                     if info is None:
@@ -127,8 +129,8 @@ class SourceGuard:
         self.cache = None
         self.activity = None
         self.process = None
-        self.worker = threading.Thread(target=in_workspace(self.run), name="source-index", daemon=True)
-        self.listener = threading.Thread(target=in_workspace(self.observe), name="source-events", daemon=True)
+        self.worker = threading.Thread(target=in_workspace(localized(self.run)), name="source-index", daemon=True)
+        self.listener = threading.Thread(target=in_workspace(localized(self.observe)), name="source-events", daemon=True)
         if projects:
             self.worker.start()
             self.listener.start()
@@ -157,12 +159,12 @@ class SourceGuard:
             heard, reason = self.listen(command)
             fallback = watcher_command(rust=False)
             if not heard and fallback != command and not self.stopped.is_set():
-                self.events.add("warning", "SHA-256", "Программа слежения не запустилась, работает запасная", reason)
+                self.events.add("warning", "SHA-256", tr("Программа слежения не запустилась, работает запасная"), reason)
                 _, reason = self.listen(fallback)
             raise OSError(reason)
         except (OSError, ValueError, KeyError) as error:
             if not self.stopped.is_set():
-                self.events.add("warning", "SHA-256", "Наблюдение недоступно, включена периодическая сверка", str(error))
+                self.events.add("warning", "SHA-256", tr("Наблюдение недоступно, включена периодическая сверка"), str(error))
         finally:
             if not self.stopped.is_set():
                 for key, item in self.projects.items():
@@ -215,7 +217,7 @@ class SourceGuard:
         except OSError as error:
             if proc is None:
                 return heard, str(error)
-        return heard, f"Код завершения: {proc.returncode}"
+        return heard, tr("Код завершения: {returncode}", {'returncode': format(proc.returncode)})
 
     def publish(self, key, paths):
         if paths is not None and not paths:
@@ -351,7 +353,8 @@ class SourceGuard:
                     result.append(item.hashes.copy() if item.reusable and item.hashes is not None else None)
                     done.set()
                 continue
-            title = "Кеш · " + item.project["label"]
+            token = current.set(batch.language)
+            title = tr("Кеш · {value}", {'value': item.project["label"]})
             activity = ProcessLog(self._publish_cache, title, 1)
             with self.lock:
                 if self.stopped.is_set():
@@ -383,14 +386,14 @@ class SourceGuard:
                 item.reusable = False
                 outcome = "cancelled" if activity.control.stopped.is_set() else "error"
                 if outcome == "error" and not self.stopped.is_set():
-                    self.events.add("warning", "SHA-256", "Не удалось проверить файлы проекта", str(error))
+                    self.events.add("warning", "SHA-256", tr("Не удалось проверить файлы проекта"), str(error))
             finally:
                 with self.lock:
                     self.activity = None
                     if outcome == "done":
                         self.cache = None
                     else:
-                        message = "Расчёт кеша остановлен" if outcome == "cancelled" else "Не удалось проверить файлы проекта"
+                        message = tr("Расчёт кеша остановлен") if outcome == "cancelled" else tr("Не удалось проверить файлы проекта")
                         self.cache = dict(self.cache, state=outcome, process=activity.finish(outcome),
                                           stopping=False, message=message)
                     item.working = False
@@ -398,6 +401,7 @@ class SourceGuard:
                 item.initialized.set()
                 if self.on_hashes:
                     self.on_hashes(key, updated)
+                current.reset(token)
 
     def close(self):
         self.stopped.set()

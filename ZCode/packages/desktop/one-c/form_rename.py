@@ -1,5 +1,6 @@
 """Rename a placed form control and review references in the form's own module."""
 
+from language import tr
 import re
 from collections import Counter
 
@@ -18,7 +19,7 @@ def name_edit(raw, start, end, new_name):
     match = re.match(rb"""<[^\s>]+(?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*?\s+name\s*=\s*(["'])(.*?)\1""",
                      raw[start:end])
     if not match:
-        raise ValueError("Не найдено имя узла в XML")
+        raise ValueError(tr("Не найдено имя узла в XML"))
     return start + match.start(2), start + match.end(2), new_name.encode()
 
 
@@ -32,9 +33,9 @@ def replacements(root, name, new, source):
     items = controls(root)
     target = form_controls.find(items, name)
     if target not in root.iterfind(".//ChildItems/*"):
-        raise ValueError("Эта часть формы меняет имя вместе с владельцем")
+        raise ValueError(tr("Эта часть формы меняет имя вместе с владельцем"))
     if target in extension_forms.borrowed_items(root):
-        raise ValueError("Элемент принадлежит основной форме. Переименовать его можно в основной конфигурации.")
+        raise ValueError(tr("Элемент принадлежит основной форме. Переименовать его можно в основной конфигурации."))
     changes = {target: new}
     for owner in target.iter():
         if owner not in changes:
@@ -52,11 +53,11 @@ def replacements(root, name, new, source):
     taken = {n.get("name").casefold() for n in others}
     names = {n.get("name").casefold() for n in changes}
     if len(names) != len(changes) or names.intersection(taken):
-        raise ValueError("Имя элемента неоднозначно")
+        raise ValueError(tr("Имя элемента неоднозначно"))
     reserved = set(form_controls.reserved_names(target.tag, new)) | set(changes.values())
     for candidate in reserved:
         if candidate.casefold() in taken:
-            raise ValueError("Имя элемента уже занято — " + candidate)
+            raise ValueError(tr("Имя элемента уже занято — {candidate}", {'candidate': candidate}))
     return changes
 
 
@@ -82,7 +83,7 @@ def reference(parent, node, names, links):
 
 def rename(dump, rel, raw, spec, support, mode):
     if not isinstance(spec, dict) or spec.keys() - {"name", "newName", "moduleRevision", "selected"}:
-        raise ValueError("Укажите элемент формы и новое имя")
+        raise ValueError(tr("Укажите элемент формы и новое имя"))
     name, new = validate_name(spec.get("name")), validate_name(spec.get("newName"))
     root = xml(raw)
     source = extension_forms.original(dump, rel) if root.find("BaseForm") is not None else None
@@ -106,7 +107,7 @@ def rename(dump, rel, raw, spec, support, mode):
         support.annotate(nodes, mode)
         if any(not n["support"] and any(ref == n["id"] or ref.startswith(n["id"] + ".") for ref in attrs.keys() | links.keys())
                for n in nodes):
-            raise ValueError("Переименование запрещено правилами поддержки")
+            raise ValueError(tr("Переименование запрещено правилами поддержки"))
     edits = []
     for ref, (start, end) in _spans(raw, attrs, whole=True).items():
         edits.append(name_edit(raw, start, end, attrs[ref]))
@@ -171,21 +172,21 @@ def module_edits(dump, rel, steps, support, revision, preview, skipped):
         selected, original = spec.get("selected"), spec.get("moduleRevision")
         if (not isinstance(original, list) or not isinstance(selected, list)
                 or any(type(i) is not int or not 0 <= i < len(original) for i in selected)):
-            raise ValueError("Проверьте выбранные места в модуле")
+            raise ValueError(tr("Проверьте выбранные места в модуле"))
         positions = {key: i for i, (_, _, key) in enumerate(stamp)}
         found = set()
         for i in sorted(set(selected)):
             row = original[i]
             if not isinstance(row, list) or len(row) != 3 or not isinstance(row[2], str):
-                raise ValueError("Проверьте выбранные места в модуле")
+                raise ValueError(tr("Проверьте выбранные места в модуле"))
             line, name, key = row
             if key in positions:
                 found.add(positions[key])
             else:
-                skipped.append(f'"{name}" (строка {line})')
+                skipped.append(tr("\"{name}\" (строка {line})", {'name': format(name), 'line': format(line)}))
         if found:
             if locked:
-                raise ValueError("Модуль формы заблокирован правилами поддержки")
+                raise ValueError(tr("Модуль формы заблокирован правилами поддержки"))
             for i in sorted(found, reverse=True):
                 a, b, new, _ = hits[i]
                 text = text[:a] + new + text[b:]

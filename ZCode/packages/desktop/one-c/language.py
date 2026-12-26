@@ -1,5 +1,6 @@
-"""Localize the bundled template before serving it. No project data enters this module."""
+"""Language of one request or background operation, and localization of the bundled template."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from html import escape, unescape
@@ -45,6 +46,44 @@ def tr(text, values=None, meaning=None):
     if current.get() == "en":
         text = dictionary("").get(translation_key(text, meaning), text)
     return text.format_map(values) if values else text
+
+
+@contextmanager
+def using(lang):
+    token = current.set(lang)
+    try:
+        yield
+    finally:
+        current.reset(token)
+
+
+def localized(fn):
+    """Carry only the language to a worker, never the cancellation scope of its caller."""
+    lang = current.get()
+
+    def run(*args, **kwargs):
+        with using(lang):
+            return fn(*args, **kwargs)
+    return run
+
+
+def count(number, forms):
+    words = tr(forms).split("|")
+    n = abs(number)
+    if len(words) == 2:
+        return words[0 if n == 1 else 1]
+    if 11 <= n % 100 <= 14:
+        return words[2]
+    return words[0 if n % 10 == 1 else 1 if 2 <= n % 10 <= 4 else 2]
+
+
+def mark(text):
+    """A key kept in Russian until the point of display."""
+    return text
+
+
+tr.mark = mark
+tr.n = count
 
 
 # Only static markup. Leave comments, scripts, code examples, identifiers and option values alone.

@@ -1,5 +1,6 @@
 """Data types shared by metadata descriptors and managed form attributes."""
 
+from language import tr
 import json
 import re
 from pathlib import Path
@@ -114,21 +115,21 @@ def adopted_types(owner, field):
 
 def adopted_description(spec, original, cfg, numeric):
     if original is None:
-        raise ValueError("Неподдерживаемое описание типа заимствованного реквизита")
+        raise ValueError(tr("Неподдерживаемое описание типа заимствованного реквизита"))
     entries = spec.get("types")
     if not isinstance(entries, list) or not entries or "type" in spec:
-        raise ValueError("Выберите типы и режимы заимствованного реквизита")
+        raise ValueError(tr("Выберите типы и режимы заимствованного реквизита"))
     prior = {(t["type"], t.get("reference")): t["mode"] for t in original}
     groups = {mode: [] for mode in TYPE_MODES}
     seen = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("type"), str) or not isinstance(entry.get("reference", ""), str):
-            raise ValueError("Некорректный тип заимствованного реквизита")
+            raise ValueError(tr("Некорректный тип заимствованного реквизита"))
         item = entry.copy()
         key = item["type"], item.get("reference")
         mode = item.pop("mode", prior.get(key, "Extend"))
         if mode not in TYPE_MODES or key in seen:
-            raise ValueError("Неизвестный режим или повторение типа заимствованного реквизита")
+            raise ValueError(tr("Неизвестный режим или повторение типа заимствованного реквизита"))
         seen.add(key)
         groups[mode].append(item)
     if len(groups["Check"]) == len(entries) or len(groups["Notify"]) == len(entries):
@@ -164,7 +165,7 @@ def description(spec, cfg, numeric=False, *, form=False):
     if "types" in spec:
         entries = spec["types"]
         if not isinstance(entries, list) or not entries or "type" in spec:
-            raise ValueError("Выберите тип данных")
+            raise ValueError(tr("Выберите тип данных"))
     else:
         kind = spec.get("type", "decimal" if numeric else "string")
         entry = {key: spec[key] for key in ("length", "digits", "fraction", "reference", "sign", "allowedLength")
@@ -184,17 +185,17 @@ def description(spec, cfg, numeric=False, *, form=False):
     known = None
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("type"), str):
-            raise ValueError("Неизвестный тип данных")
+            raise ValueError(tr("Неизвестный тип данных"))
         kind = entry["type"]
         if numeric and (len(entries) != 1 or kind != "decimal"):
-            raise ValueError("Для этого ресурса требуется число")
+            raise ValueError(tr("Для этого ресурса требуется число"))
         name = entry.get("reference", "")
         if not isinstance(name, str) or (kind, name) in seen:
-            raise ValueError("Неверная ссылка или повторяющийся тип")
+            raise ValueError(tr("Неверная ссылка или повторяющийся тип"))
         seen.add((kind, name))
         section, fields = QUALIFIERS.get(kind, ("", {}))
         if entry.keys() - {"type", "reference"} - fields.keys() or (name and kind not in groups):
-            raise ValueError("Квалификаторы не соответствуют типу реквизита")
+            raise ValueError(tr("Квалификаторы не соответствуют типу реквизита"))
         if kind in PRIMITIVES:
             simple.append(PRIMITIVES[kind])
         elif form and kind in FORM_VALUES:
@@ -203,13 +204,13 @@ def description(spec, cfg, numeric=False, *, form=False):
             if known is None:
                 known = {(obj.tag, obj.text) for obj in cfg.findall("ChildObjects/*")} if cfg is not None else set()
             if (groups[kind], name) not in known or not name.isidentifier():
-                raise ValueError("Выберите существующий объект для ссылки")
+                raise ValueError(tr("Выберите существующий объект для ссылки"))
             target = sets if kind in ("DefinedType", "Characteristic") else simple
             target.append(f"cfg:{kind}.{name}")
         elif kind in REFS or kind == "AnyIBRef":
             sets.append("cfg:" + kind)
         else:
-            raise ValueError("Неизвестный тип данных")
+            raise ValueError(tr("Неизвестный тип данных"))
         if not fields:
             continue
         values = {key: entry.get(key, default) for key, (_, default) in fields.items()}
@@ -217,14 +218,14 @@ def description(spec, cfg, numeric=False, *, form=False):
             length = values["length"]
             if (values["allowedLength"] not in ("Fixed", "Variable") or type(length) != int
                     or not (1 if values["allowedLength"] == "Fixed" else 0) <= length <= 1024):
-                raise ValueError("Укажите длину строки от 1 до 1024 или выберите неограниченную длину")
+                raise ValueError(tr("Укажите длину строки от 1 до 1024 или выберите неограниченную длину"))
         elif kind == "decimal":
             digits, fraction = values["digits"], values["fraction"]
             if (type(digits) != int or type(fraction) != int or not 1 <= digits <= 38
                     or not 0 <= fraction <= digits or values["sign"] not in ("Any", "Nonnegative")):
-                raise ValueError("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа")
+                raise ValueError(tr("Длина числа должна быть от 1 до 38, точность — от 0 до длины числа"))
         elif values["fractions"] not in DATES:
-            raise ValueError("Выберите состав даты")
+            raise ValueError(tr("Выберите состав даты"))
         parts = "".join(f"<v8:{tag}>{values[key]}</v8:{tag}>" for key, (tag, _) in fields.items())
         qualifiers[kind] = f"<v8:{section}>{parts}</v8:{section}>"
     body = "".join(f"<v8:Type>{escape(v)}</v8:Type>" for v in simple)

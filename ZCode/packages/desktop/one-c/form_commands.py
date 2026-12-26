@@ -1,4 +1,5 @@
 """Bindings in managed form XML and its own client module."""
+from language import tr
 import re
 from codecs import BOM_UTF8
 from pathlib import Path
@@ -41,7 +42,7 @@ def module(dump, rel):
     relative = (Path(rel).parent / "Form/Module.bsl").as_posix()
     path = dump.path(relative)
     if path != dump.root / relative or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
-        raise ValueError("Недопустимый путь модуля формы")
+        raise ValueError(tr("Недопустимый путь модуля формы"))
     return relative, path, path.read_bytes() if path.exists() else None
 
 
@@ -83,27 +84,27 @@ GENERATIONS = {"client": "НаКлиенте", "server": "НаСервере", "
 def handler_source(source, name, create, context, args, generation=None, *, empty_body=False):
     if generation is not None and (not isinstance(generation, str) or generation not in GENERATIONS
                                    or context != "НаКлиенте" and GENERATIONS[generation] != context):
-        raise ValueError("Недоступный вариант создания обработчика для этого события")
+        raise ValueError(tr("Недоступный вариант создания обработчика для этого события"))
     helper_context = GENERATIONS.get(generation) if context == "НаКлиенте" and generation != "client" else None
     text = (source or b"").decode("utf-8-sig")
     names = [s for _, s in DECL.findall(text)]
     declared = [s for s in names if s.casefold() == name.casefold()]
     if helper_context and (declared or create is not True):
-        raise ValueError("Для создания пары укажите имя новой клиентской процедуры")
+        raise ValueError(tr("Для создания пары укажите имя новой клиентской процедуры"))
     if declared:
         count = len(args.split(",")) if args else 0
         if len(declared) != 1 or not any(m["name"] == declared[0] and m["context"] == context and
                                         m["count"] == count for m in procedures(text)):
-            raise ValueError(f"Нужна процедура &{context} с параметрами ({args})")
+            raise ValueError(tr("Нужна процедура &{context} с параметрами ({args})", {'context': format(context), 'args': format(args)}))
         return source
     if create is not True:
-        raise ValueError("Обработчик не найден. Выберите процедуру или разрешите её создание.")
+        raise ValueError(tr("Обработчик не найден. Выберите процедуру или разрешите её создание."))
     nl = "\n" if "\n" in text and "\r\n" not in text else "\r\n"
     call = helper = ""
     if helper_context:
         helper = validate_name(name + helper_context)
         if any(s.casefold() == helper.casefold() for s in names):
-            raise ValueError("Имя серверной процедуры уже занято · " + helper)
+            raise ValueError(tr("Имя серверной процедуры уже занято · {helper}", {'helper': helper}))
         if not empty_body:
             call = helper + "();"
     block = nl.join(["&" + context, f"Процедура {name}({args})", "\t" + call, "КонецПроцедуры", ""])
@@ -129,35 +130,35 @@ def event_slot(root, item, event, handler, call_type):
     """Match the selected hook, keeping other hooks of the same event intact."""
     inherited = item in borrowed_items(root)
     if len(item.findall("Events")) > 1:
-        raise ValueError("Обнаружено несколько секций событий")
+        raise ValueError(tr("Обнаружено несколько секций событий"))
     current = {}
     for node in item.findall(f"Events/Event[@name='{event}']"):
         mode = node.get("callType", "")
         if len(node) or node.attrib.keys() - {"name", "callType"} or mode and mode not in CALL_TYPES:
-            raise ValueError("Составной обработчик нельзя заменить")
+            raise ValueError(tr("Составной обработчик нельзя заменить"))
         if inherited:
             mode = mode or "Before"
         if mode in current:
-            raise ValueError("Для события уже есть несколько привязок одного типа")
+            raise ValueError(tr("Для события уже есть несколько привязок одного типа"))
         current[mode] = node
     if inherited:
         if not handler and call_type is None and len(current) > 1:
-            raise ValueError("Уточните режим вызова обработчика, чтобы снять привязку")
+            raise ValueError(tr("Уточните режим вызова обработчика, чтобы снять привязку"))
         if not handler and call_type is None and len(current) == 1:
             mode = next(iter(current))
         else:
             mode = next((k for k, v in CALL_TYPES.items() if v == (call_type or "after")), None)
         if not mode:
-            raise ValueError("Недоступный режим вызова обработчика")
+            raise ValueError(tr("Недоступный режим вызова обработчика"))
         if handler and {"Before", "Override"} <= current.keys() | {mode}:
-            raise ValueError("Для одного события нельзя одновременно выбрать «Перед» и «Вместо»")
+            raise ValueError(tr("Для одного события нельзя одновременно выбрать «Перед» и «Вместо»"))
     else:
         if call_type or len(current) > 1:
-            raise ValueError("Режим перехвата доступен только для заимствованных событий")
+            raise ValueError(tr("Режим перехвата доступен только для заимствованных событий"))
         mode = next(iter(current), "")
     existing = current.get(mode)
     if not handler and existing is None:
-        raise ValueError("Обработчик не назначен")
+        raise ValueError(tr("Обработчик не назначен"))
     attribute = f' callType="{mode}"' if mode else ""
     return existing, f'<Event name="{event}"{attribute}>{handler}</Event>', mode
 
@@ -166,7 +167,7 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
          call_type=None, original_form=None):
     root = xml(raw)
     if root.tag != "Form":
-        raise ValueError("Нужна управляемая форма")
+        raise ValueError(tr("Нужна управляемая форма"))
     refs = {root: "0"}
     for parent in root.iter():
         for i, item in enumerate(parent):
@@ -193,7 +194,7 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
             insert(parent, f"<{tag}>{value}</{tag}>", before)
             return
         if len(nodes) != 1 or nodes[0].attrib or len(nodes[0]):
-            raise ValueError("Составная привязка доступна только для просмотра")
+            raise ValueError(tr("Составная привязка доступна только для просмотра"))
         if nodes[0].text != value:
             ref = refs[nodes[0]]
             start, end, prefix, suffix = _spans(raw, {ref})[ref]
@@ -202,7 +203,7 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
     def named(nodes, name):
         matches = [x for x in nodes if x.get("name", "").casefold() == name.casefold()]
         if len(matches) > 1 or matches and matches[0].get("name") != name:
-            raise ValueError("Уточните имя с учётом регистра — " + name)
+            raise ValueError(tr("Уточните имя с учётом регистра — {name}", {'name': name}))
         return matches[0] if matches else None
 
     def apply():
@@ -258,7 +259,7 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
     if btn is None:
         used = {n.get("name", "").casefold() for g in root if g.tag in ("ChildItems","AutoCommandBar") for n in g.iter()}
         if {button.casefold(), (button+"РасширеннаяПодсказка").casefold()} & used:
-            raise ValueError("Имя элемента уже занято")
+            raise ValueError(tr("Имя элемента уже занято"))
         fragment = (f'<Button name="{button}" id="{index+1}"><Type>UsualButton</Type>'
                     f'<CommandName>{target}</CommandName>'
                     f'<ExtendedTooltip name="{button}РасширеннаяПодсказка" id="{index+2}"/></Button>')
@@ -270,7 +271,7 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
             if before_button:
                 anchor = named(items, before_button)
                 if anchor is None:
-                    raise ValueError("Позиция кнопки изменилась")
+                    raise ValueError(tr("Позиция кнопки изменилась"))
                 ref = refs[anchor]
                 start = _spans(raw, {ref}, whole=True)[ref][0]
                 edits.append((start, start, fragment.encode()))
@@ -285,13 +286,13 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
     parts = Path(rel).parts
     if (dump.external or len(parts) < 4 or parts[-2:] != ("Ext", "Form.xml")
             or parts[-4] not in ("Forms", "CommonForms") or not isinstance(binding, dict)):
-        raise ValueError("Нужна управляемая форма конфигурации")
+        raise ValueError(tr("Нужна управляемая форма конфигурации"))
     owner_chain(dump, "/".join(parts[:-2]) + ".xml")
     event = binding.get("event")
     event_ref = binding.get("elementRef","0")
     call_type = binding.get("callType")
     if call_type is not None and call_type not in CALL_TYPES.values():
-        raise ValueError("Недоступный режим вызова обработчика")
+        raise ValueError(tr("Недоступный режим вызова обработчика"))
     handler = "" if event and binding.get("handler") == "" else validate_name(binding.get("handler"))
     button = command = None
     context, args = "НаКлиенте", "Команда"
@@ -302,29 +303,29 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
         source = original(dump, rel) if root.find("BaseForm") is not None else None
         signature = next((e for e in available(root, item, source) if e["event"] == event), None)
         if not signature:
-            raise ValueError("Событие недоступно для этой формы")
+            raise ValueError(tr("Событие недоступно для этой формы"))
         context, args = signature["context"], signature["args"]
     else:
         if call_type:
-            raise ValueError("Режим перехвата недоступен для действия команды")
+            raise ValueError(tr("Режим перехвата недоступен для действия команды"))
         command = validate_name(binding.get("command"))
         if b"<BaseForm" in raw:
             source = original(dump, rel)
             if source and any(c.get("name", "").casefold() == command.casefold()
                               for c in xml(source[1]).findall("Commands/Command")):
-                raise ValueError(f'Команда "{command}" принадлежит основной форме. Укажите другое имя.')
+                raise ValueError(tr("Команда \"{command}\" принадлежит основной форме. Укажите другое имя.", {'command': format(command)}))
         if "button" in binding:
             button = validate_name(binding["button"])
     title = binding.get("title", "")
     if not isinstance(title, str) or len(title) > 255:
-        raise ValueError("Недопустимый заголовок команды")
+        raise ValueError(tr("Недопустимый заголовок команды"))
     address, path, old = module(dump, rel)
     if binding.get("moduleRevision") != (revision(old) if old is not None else "missing"):
-        raise ValueError("Модуль формы изменился. Повторите привязку.")
+        raise ValueError(tr("Модуль формы изменился. Повторите привязку."))
     updated = handler_source(old, handler, binding.get("createHandler"), context, args,
                              binding.get("generation"), empty_body=call_type == "instead") if handler else old
     if not dump.permission(address, old, data)[0]:
-        raise ValueError("Модуль формы заблокирован правилами поддержки")
+        raise ValueError(tr("Модуль формы заблокирован правилами поддержки"))
     projected = bind(raw, button, command, handler, title, event, binding.get("before"), event_ref,
                      call_type, source)
     result = document(dump, rel, projected)
@@ -339,7 +340,7 @@ def commit_pair(dump, rel, raw, projected, changes, data, commit, conflict):
     commit(dump, address, path, old, updated, data, conflict)
     try:
         if (path.read_bytes() if path.exists() else None) != updated:
-            raise ValueError("Модуль формы изменился")
+            raise ValueError(tr("Модуль формы изменился"))
         commit(dump, rel, dump.path(rel), raw, projected, data, conflict)
     except Exception:
         if old != updated and path.read_bytes() == updated:

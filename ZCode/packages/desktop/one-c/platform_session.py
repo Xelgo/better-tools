@@ -1,5 +1,6 @@
 """One optional platform session, owned by the current workspace reader."""
 
+from language import localized, tr
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
@@ -61,7 +62,7 @@ def import_failure(label, base, name, scratch, error):
         output = output.replace(prefix + "/input/", "")
     output = output.replace(str(scratch / "input") + os.sep, "")
     output = client_auth.redact(base, output)
-    context = "Расширение " + name if name else "Основная конфигурация"
+    context = tr("Расширение {name}", {'name': name}) if name else tr("Основная конфигурация")
     if error.reason:
         context += " · " + error.reason
     details = [context, output[:2400] + ("…" if len(output) > 2400 else "")]
@@ -69,13 +70,13 @@ def import_failure(label, base, name, scratch, error):
     try:
         if listing.is_file():
             files = listing.read_text("utf-8-sig").splitlines()
-            details.append(f"Список частичной загрузки · файлов {len(files)}")
+            details.append(tr("Список частичной загрузки · файлов {len}", {'len': format(len(files))}))
             details.extend(files[:20])
             if len(files) > 20:
-                details.append(f"… ещё {len(files) - 20}")
+                details.append(tr("… ещё {value}", {'value': format(len(files) - 20)}))
     except (OSError, UnicodeError):
-        details.append("Не удалось прочитать список файлов")
-    return PlatformFailure(label + " · " + (output[:1400] or "команда не завершена"), output,
+        details.append(tr("Не удалось прочитать список файлов"))
+    return PlatformFailure(label + " · " + (output[:1400] or tr("команда не завершена")), output,
                            reason=error.reason, details="\n".join(details))
 
 
@@ -103,13 +104,13 @@ class DesignerTransport:
     def __init__(self, directory):
         node = os.environ.get("ONEC_NODE") or shutil.which("node")
         if not node:
-            raise ValueError("Для постоянного соединения с Конфигуратором требуется Node.js")
+            raise ValueError(tr("Для постоянного соединения с Конфигуратором требуется Node.js"))
         env = process_env(dict(os.environ, ELECTRON_RUN_AS_NODE="1"))
         self.proc = reader_processes.start_service([node, Path(__file__).with_name("designerAgent.cjs")],
                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                    stderr=subprocess.DEVNULL, cwd=directory, env=env)
         self.replies = Queue()
-        threading.Thread(target=self.read, daemon=True, name="designer-agent-replies").start()
+        threading.Thread(target=localized(self.read), daemon=True, name="designer-agent-replies").start()
 
     def read(self):
         try:
@@ -133,11 +134,11 @@ class DesignerTransport:
             except Empty:
                 continue
             if reply is None:
-                raise OSError("SSH-транспорт агента 1С завершил работу")
+                raise OSError(tr("SSH-транспорт агента 1С завершил работу"))
             if "error" in reply:
                 raise OSError(reply["error"])
             return reply["messages"]
-        raise OSError("Агент 1С не ответил вовремя")
+        raise OSError(tr("Агент 1С не ответил вовремя"))
 
     def close(self):
         reader_processes.stop_service(self.proc)
@@ -206,7 +207,7 @@ class PlatformSession:
 
     @property
     def label(self):
-        return "Агент ibsrv" if self.autonomous else "Агент Конфигуратора"
+        return tr("Агент ibsrv") if self.autonomous else tr("Агент Конфигуратора")
 
     def start(self):
         from platform1c import arguments
@@ -245,7 +246,7 @@ class PlatformSession:
             user, = users
             self.files = checked(self.root / user["dir"])
         if self.files == self.root or not self.files.is_relative_to(self.root):
-            raise ValueError("Некорректный рабочий каталог агента Конфигуратора")
+            raise ValueError(tr("Некорректный рабочий каталог агента Конфигуратора"))
 
     def autonomous_file_root(self, users):
         # ibsrv 为命名用户提供独立的 SFTP 根目录，实际目录名由平台决定。
@@ -253,14 +254,14 @@ class PlatformSession:
         self.transport.request(20, probe=name)
         markers = list(users.rglob(name))
         if len(markers) != 1:
-            raise ValueError("Не удалось определить рабочий каталог пользователя агента ibsrv")
+            raise ValueError(tr("Не удалось определить рабочий каталог пользователя агента ibsrv"))
         marker = checked(markers[0])
         marker.rmdir()
         return marker.parent
 
     def autonomous_arguments(self, ssh_port, key):
         if self.base["kind"] != "file":
-            raise ValueError("Автономный сервер требует файловую базу")
+            raise ValueError(tr("Автономный сервер требует файловую базу"))
         self.files = checked(self.root / "users")
         with socket.socket() as http, socket.socket() as debug, socket.socket() as monitor:
             http.bind(("127.0.0.1", 0))
@@ -292,22 +293,22 @@ class PlatformSession:
                         no_java.set()
 
         # SSH 端口可能先于数据库可用，须等待 ibsrv 的就绪消息并持续读取管道。
-        threading.Thread(target=read, daemon=True, name="ibsrv-output").start()
+        threading.Thread(target=localized(read), daemon=True, name="ibsrv-output").start()
         deadline = monotonic() + 60
         while not ready.wait(0.1):
             reader_processes.check_batch()
             if no_java.is_set():
-                raise OSError("Автономный сервер не смог запустить Java. Установите Java, укажите её папку "
-                              "в переменной JAVA_HOME и перезапустите IDE")
+                raise OSError(tr("Автономный сервер не смог запустить Java. Установите Java, укажите её папку "
+                              "в переменной JAVA_HOME и перезапустите IDE"))
             code = process.poll()
             if code is not None:
-                raise OSError(f"Автономный сервер завершился до готовности (код {code})")
+                raise OSError(tr("Автономный сервер завершился до готовности (код {code})", {'code': format(code)}))
             if monotonic() >= deadline:
-                raise OSError("Автономный сервер не сообщил о готовности за 60 секунд")
+                raise OSError(tr("Автономный сервер не сообщил о готовности за 60 секунд"))
 
     def command(self, command, timeout=600):
         if not self.alive():
-            raise OSError("Сеанс агента 1С завершён")
+            raise OSError(tr("Сеанс агента 1С завершён"))
         try:
             replies = self.transport.request(timeout, command=command)
         except (OSError, reader_processes.OperationStopped):
@@ -339,7 +340,7 @@ class PlatformSession:
                 self.close()
         output = "\n".join(messages).strip()
         if failed or not any(reply.get("type") == "success" for reply in replies):
-            raise PlatformFailure(self.label + " · " + (output[-1400:] or "команда не завершена"), output, reason=reason)
+            raise PlatformFailure(self.label + " · " + (output[-1400:] or tr("команда не завершена")), output, reason=reason)
         return output
 
     def cache_generation(self, name, output):
@@ -361,10 +362,10 @@ class PlatformSession:
 
     def execute(self, flags, timeout=None):
         if not self.alive():
-            raise OSError("Сеанс агента 1С завершён")
+            raise OSError(tr("Сеанс агента 1С завершён"))
         name = option(flags, "-Extension", "")
         if not re.fullmatch(r"\w*", name):
-            raise ValueError("Некорректное имя расширения")
+            raise ValueError(tr("Некорректное имя расширения"))
         extension = " --extension=" + name if name else ""
         action = flags[0]
         if action == "/GetConfigGenerationID":
@@ -398,11 +399,11 @@ class PlatformSession:
                     # 两种代理都在导入目录生成索引。仅交给本次更新，应用成功后才能发布。
                     index = checked(scratch / "input" / "ConfigDumpInfo.xml")
                     if not index.is_file():
-                        raise ValueError("Агент не вернул ConfigDumpInfo.xml после загрузки")
+                        raise ValueError(tr("Агент не вернул ConfigDumpInfo.xml после загрузки"))
                     index.rename(checked(result_dir / "ConfigDumpInfo.xml"))
                 return output
             if action != "/DumpConfigToFiles":
-                raise ValueError("Команда не поддерживается в постоянном сеансе Конфигуратора")
+                raise ValueError(tr("Команда не поддерживается в постоянном сеансе Конфигуратора"))
             target = Path(flags[1])
             dump = scratch / "dump"
             args = " --dir=" + rel + "/dump"
@@ -478,11 +479,11 @@ class WorkspaceConnection:
                     generation_id(folder, base, "", None, base["name"], timeout=20)
                     if base["kind"] == "file" and self.extension_paths:
                         self.warm_extensions(folder, base)
-                self.events.add("info", "1С", self.session.label + " · открыто постоянное соединение с базой")
+                self.events.add("info", tr("1С"), tr("{label} · открыто постоянное соединение с базой", {'label': self.session.label}))
                 return self.session
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 self.release()
-                self.events.add("warning", "1С", "Не удалось удержать соединение с базой. Используется пакетный режим.", str(exc))
+                self.events.add("warning", tr("1С"), tr("Не удалось удержать соединение с базой. Используется пакетный режим."), str(exc))
             except BaseException:
                 self.release()
                 raise
@@ -505,7 +506,7 @@ class WorkspaceConnection:
                 # сохраняем, а штатная проверка при обновлении повторит запрос.
                 if not self.session.alive():
                     raise
-                self.events.add("warning", "1С", "Не удалось заранее получить поколение расширения · " + path.name,
+                self.events.add("warning", tr("1С"), tr("Не удалось заранее получить поколение расширения · {name}", {'name': path.name}),
                                 str(exc))
 
     def _matching_session(self, base):

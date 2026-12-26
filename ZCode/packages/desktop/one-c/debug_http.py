@@ -1,5 +1,6 @@
 """The XML protocol of the 1C HTTP debug server."""
 
+from language import tr
 import base64
 import xml.etree.ElementTree as ET
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -33,7 +34,7 @@ def decode(text):
 
 def value(name, node):
     if node is None:
-        return {"name": name, "value": "Нет значения", "type": ""}
+        return {"name": name, "value": tr("Нет значения"), "type": ""}
     kind = node.findtext("typeName", "")
     rendered = node.findtext("pres")
     indexed = node.findtext("isIIndexedCollectionRO") == "true"
@@ -88,7 +89,7 @@ class DebugHTTP:
         self.connection = HTTPSConnection if endpoint.scheme == "https" else HTTPConnection
         self.host, self.port = endpoint.hostname, endpoint.port
         if not self.port:
-            raise ValueError("Укажите порт сервера отладки")
+            raise ValueError(tr("Укажите порт сервера отладки"))
 
     def request(self):
         node = ET.Element("request", {"xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"})
@@ -113,18 +114,18 @@ class DebugHTTP:
             reply = client.getresponse()
             raw = reply.read(64 * 1024 * 1024 + 1)
             if len(raw) > 64 * 1024 * 1024:
-                raise ValueError("Ответ отладчика превышает 64 МБ")
+                raise ValueError(tr("Ответ отладчика превышает 64 МБ"))
             if b"<!DOCTYPE" in raw:
-                raise ValueError("Недопустимый XML отладчика")
+                raise ValueError(tr("Недопустимый XML отладчика"))
             root = ET.fromstring(raw) if raw.strip() else ET.Element("response")
             for element in root.iter():
                 element.tag = element.tag.rpartition("}")[2]
             if reply.status not in (200, 204) or root.tag != "response":
-                detail = root.findtext(".//descr", "Ошибка сервера отладки")
+                detail = root.findtext(".//descr", tr("Ошибка сервера отладки"))
                 raise ValueError(f"{command} · HTTP {reply.status} · {detail[:500]}")
             return root
         except (HTTPException, OSError, ET.ParseError) as exc:
-            raise ValueError(f"Нет ответа сервера отладки 1С ({command}) · {exc}") from exc
+            raise ValueError(tr("Нет ответа сервера отладки 1С ({command}) · {exc}", {'command': format(command), 'exc': format(exc)})) from exc
         finally:
             client.close()
 
@@ -135,7 +136,7 @@ class DebugHTTP:
         add(add(node, "options"), "foregroundAbility", False)
         result = self.send("attachDebugUI", node).findtext("result")
         if result != "registered":
-            raise ValueError(f"Сервер отладки отклонил подключение ({result}). Проверьте псевдоним и пароль.")
+            raise ValueError(tr("Сервер отладки отклонил подключение ({result}). Проверьте псевдоним и пароль.", {'result': format(result)}))
 
     def initial(self):
         node = self.request()
@@ -238,7 +239,7 @@ class DebugHTTP:
         error = decode(response.findtext("errorDescr"))
         if result is not None:
             error = decode(result.findtext("exceptionStr")) or error
-        raise ValueError(error or "1С не установила новое значение")
+        raise ValueError(error or tr("1С не установила новое значение"))
 
 
 def properties(node, path):
@@ -259,9 +260,9 @@ def properties(node, path):
 
 def values(result, expression, path, view, offset):
     if result.findtext("evalResultState") != "correctly":
-        message = decode(result.findtext("exceptionStr")) or "Не удалось вычислить значение"
+        message = decode(result.findtext("exceptionStr")) or tr("Не удалось вычислить значение")
         if expression is None or (view == "none" and not path):
-            return {"values": [{"name": expression or "Переменные", "type": "Ошибка", "value": message}]}
+            return {"values": [{"name": expression or tr("Переменные"), "type": "Ошибка", "value": message}]}
         raise ValueError(message)
     data = result.find("calculationResult")
     info = result.find("resultValueInfo")
@@ -270,7 +271,7 @@ def values(result, expression, path, view, offset):
     if view == "none":
         return {"values": [dict(value(path[-1] if path else expression, info), path=path)]}
     if info is None or info.findtext("collectionSize") is None:
-        raise ValueError("1С не вернула размер коллекции")
+        raise ValueError(tr("1С не вернула размер коллекции"))
     count = int(info.findtext("collectionSize"))
     field = "valueOfCollectionInfo" if view == "collection" else "valueOfEnumInfo"
     items = [] if data is None else data.findall(field)

@@ -1,4 +1,5 @@
 """Selectable FilterCriterion fields from registered, persistent object descriptors."""
+from language import tr
 from functools import lru_cache
 
 from data_types import REFS, description, read_types
@@ -43,7 +44,7 @@ def descriptor(path, kind, name, stamp):
     # 仅缓存与文件版本绑定的字段信息，不持有整棵 XML 树或跨文件的推导结果。
     owner = xml(path)[0]
     if owner.tag != kind or owner.findtext("Properties/Name") != name:
-        raise ValueError("Описание объекта не соответствует конфигурации: " + name)
+        raise ValueError(tr("Описание объекта не соответствует конфигурации: {name}", {'name': name}))
     fields = []
 
     def collect(parent, prefix):
@@ -125,7 +126,7 @@ def candidates(dump, cfg, types, refs=None):
 
 def validate(dump, cfg, owner, refs):
     if not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs):
-        raise ValueError("Укажите список реквизитов критерия отбора")
+        raise ValueError(tr("Укажите список реквизитов критерия отбора"))
     if not refs:
         return
     selected = set(refs)
@@ -133,4 +134,4 @@ def validate(dump, cfg, owner, refs):
     allowed = candidates(dump, cfg, types, selected)
     missing = selected - {row["ref"] for row in allowed}
     if missing:
-        raise ValueError("Реквизит не найден или не подходит по типу: " + min(missing))
+        raise ValueError(tr("Реквизит не найден или не подходит по типу: {min}", {'min': (min(missing))}))

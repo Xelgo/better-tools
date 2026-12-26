@@ -1,4 +1,5 @@
 """Offline XDTO name resolution and XSD 1.0 projection. Never dereference an import URI."""
+from language import tr
 import re
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree as ET
@@ -49,22 +50,22 @@ def validate(root, packages, imported):
         issues.append(dict(id=n["id"], message=message))
 
     if not own or re.search(r'[\s{}]', own) or own in (XS, XSI, XDTO):
-        error(root, "Укажите пространство имён пакета без пробелов и фигурных скобок")
+        error(root, tr("Укажите пространство имён пакета без пробелов и фигурных скобок"))
     elif own in packages:
-        error(root, "Пространство имён уже занято другим пакетом: " + own)
+        error(root, tr("Пространство имён уже занято другим пакетом: {own}", {'own': own}))
     for n in root["children"]:
         a, k = n["values"], n["kind"]
         if k == "import":
             key = a.get("namespace", "")
             if key in packages and packages[key] is None:
-                error(n, f"Найдено несколько пакетов с пространством имён «{key}»")
+                error(n, tr("Найдено несколько пакетов с пространством имён «{key}»", {'key': format(key)}))
             elif not key or key == own or key not in imported:
-                error(n, f"Импортируемый пакет типов «{key}» не определён")
+                error(n, tr("Импортируемый пакет типов «{key}» не определён", {'key': format(key)}))
         else:
             key = a.get("name", "")
         group = groups[k if k in groups else "type"]
         if key and key in group:
-            error(n, "Имя или пространство имён повторяется: " + key)
+            error(n, tr("Имя или пространство имён повторяется: {key}", {'key': key}))
         group[key] = n
 
     def resolve(n, key, value):
@@ -79,20 +80,20 @@ def validate(root, packages, imported):
         elif ns in groups["import"]:
             kind = imported.get(ns, {}).get(target, {}).get(name)
         elif ns != XS:
-            error(n, "Добавьте директиву импорта: " + ns)
+            error(n, tr("Добавьте директиву импорта: {ns}", {'ns': ns}))
             return
         if not kind:
-            error(n, "Не найдена ссылка: " + value)
+            error(n, tr("Не найдена ссылка: {value}", {'value': value}))
         elif key == "ref":
             form = (groups["property"][name]["values"].get("form", "Element") if ns == own else
                     imported[ns].get("forms", {}).get(name, "Element"))
             if form != n["values"].get("form", "Element"):
-                error(n, "Форма свойства не совпадает с формой по ссылке: " + value)
+                error(n, tr("Форма свойства не совпадает с формой по ссылке: {value}", {'value': value}))
         elif key == "base" and kind != n["kind"] and not (n["kind"] == "objectType" and kind == "valueType"):
-            error(n, "Несовместимый базовый тип: " + value)
+            error(n, tr("Несовместимый базовый тип: {value}", {'value': value}))
         elif kind == "objectType" and (key in ("itemType", "memberTypes") or
                                       n["values"].get("form") in ("Attribute", "Text")):
-            error(n, "Требуется тип значения: " + value)
+            error(n, tr("Требуется тип значения: {value}", {'value': value}))
 
     def check(n, parent):
         a, k, children = n["values"], n["kind"], n["children"]
@@ -101,12 +102,12 @@ def validate(root, packages, imported):
         if k in ("objectType", "valueType", "property") and (top or k == "property") and not (
                 k == "property" and a.get("ref") and not name):
             if not NAME.fullmatch(name):
-                error(n, "Неверное или пустое имя: " + name)
+                error(n, tr("Неверное или пустое имя: {name}", {'name': name}))
         if a.get("localName") and not NAME.fullmatch(a["localName"]):
-            error(n, "Неверное локальное имя")
+            error(n, tr("Неверное локальное имя"))
         for key, value in a.items():
             if key in OPTIONS and value not in OPTIONS[key]:
-                error(n, f"Недопустимое значение {key}: {value}")
+                error(n, tr("Недопустимое значение {key}: {value}", {'key': format(key), 'value': format(value)}))
             if key in REFS and value:
                 resolve(n, key, value)
             if key == "memberTypes":
@@ -118,56 +119,56 @@ def validate(root, packages, imported):
                 continue
             value = a[key]
             if not re.fullmatch(r"[0-9]{1,9}", value) and not (key == "upperBound" and value == "-1"):
-                error(n, "Недопустимое число: " + key)
+                error(n, tr("Недопустимое число: {key}", {'key': key}))
             else:
                 numbers[key] = int(value)
         if k == "property":
             if sum((bool(a.get("ref")), bool(a.get("type")), len(children))) > 1:
-                error(n, "Выберите один источник типа: ссылка, тип или вложенное определение")
+                error(n, tr("Выберите один источник типа: ссылка, тип или вложенное определение"))
             if a.get("form") == "Attribute" and any(c["kind"] == "objectType" for c in children):
-                error(n, "Атрибуту требуется тип значения")
+                error(n, tr("Атрибуту требуется тип значения"))
             if top and (a.get("ref") or a.get("form") == "Text"):
-                error(n, "Глобальному свойству нужно собственное определение")
+                error(n, tr("Глобальному свойству нужно собственное определение"))
             low, high = numbers.get("lowerBound", 1), numbers.get("upperBound", 1)
             if high != -1 and high < low:
-                error(n, "Минимальное количество превышает максимальное")
+                error(n, tr("Минимальное количество превышает максимальное"))
             if a.get("form") in ("Attribute", "Text") and (high != 1 or low > 1):
-                error(n, "Атрибут или текст не может повторяться")
+                error(n, tr("Атрибут или текст не может повторяться"))
             if a.get("fixed") == "true" and "default" not in a:
-                error(n, "Укажите фиксированное значение")
+                error(n, tr("Укажите фиксированное значение"))
         if k == "objectType":
             used = set()
             for child in children:
                 v = child["values"]
                 key = v.get("localName") or v.get("name") or v.get("ref")
                 if key in used and key:
-                    error(child, "Имя свойства повторяется: " + key)
+                    error(child, tr("Имя свойства повторяется: {key}", {'key': key}))
                 used.add(key)
             if sum(c["values"].get("form") == "Text" for c in children) > 1:
-                error(n, "Допустимо одно текстовое свойство")
+                error(n, tr("Допустимо одно текстовое свойство"))
         if k == "valueType":
             variety = a.get("variety", "Atomic")
             nested = [c for c in children if c["kind"] == "valueType"]
             required = {"Atomic": "base", "Union": "memberTypes", "List": "itemType"}.get(variety)
             if variety != "Atomic" and not a.get(required) and not nested:
-                error(n, "Не указан базовый тип, тип элемента или состав объединения")
+                error(n, tr("Не указан базовый тип, тип элемента или состав объединения"))
             if any(a.get(key) for key in ("base", "itemType", "memberTypes") if key != required):
-                error(n, "Тип не соответствует варианту определения")
+                error(n, tr("Тип не соответствует варианту определения"))
             if variety != "Union" and len(nested) + bool(a.get(required)) > 1:
-                error(n, "Лишнее вложенное определение типа")
+                error(n, tr("Лишнее вложенное определение типа"))
             if numbers.get("minLength", 0) > numbers.get("maxLength", 10**10):
-                error(n, "Минимальная длина превышает максимальную")
+                error(n, tr("Минимальная длина превышает максимальную"))
             if "length" in numbers and not numbers.get("minLength",0) <= numbers["length"] <= numbers.get("maxLength",10**10):
-                error(n, "Длина вне указанного диапазона")
+                error(n, tr("Длина вне указанного диапазона"))
             if numbers.get("totalDigits") == 0 or numbers.get("fractionDigits", 0) > numbers.get("totalDigits", 10**10):
-                error(n, "Проверьте общее и дробное количество цифр")
+                error(n, tr("Проверьте общее и дробное количество цифр"))
             if ("minInclusive" in a and "minExclusive" in a) or ("maxInclusive" in a and "maxExclusive" in a):
-                error(n, "Укажите один вариант каждой границы")
+                error(n, tr("Укажите один вариант каждой границы"))
             try:
                 lo = Decimal(a.get("minInclusive", a.get("minExclusive", "-Infinity")))
                 hi = Decimal(a.get("maxInclusive", a.get("maxExclusive", "Infinity")))
                 if lo > hi or lo == hi and ("minExclusive" in a or "maxExclusive" in a):
-                    error(n, "Неверный диапазон значений")
+                    error(n, tr("Неверный диапазон значений"))
             except InvalidOperation:
                 pass
         for child in children:
@@ -188,7 +189,7 @@ def validate(root, packages, imported):
                 continue
             n = groups["type"][key]
             if key in active:
-                error(n, "Цикл определений типов: " + key)
+                error(n, tr("Цикл определений типов: {key}", {'key': key}))
                 continue
             active.add(key)
             pending.append((key, True))

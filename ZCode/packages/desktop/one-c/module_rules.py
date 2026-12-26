@@ -1,4 +1,5 @@
 """Own checks of BSL modules for what BSL Analyzer does not report. In doubt a rule stays silent."""
+from language import tr
 import re
 from bisect import bisect_left, bisect_right
 from module_methods import ENDINGS, ENDS, EOL, TOKEN, Module
@@ -157,9 +158,9 @@ def check(text):
         return dict(range=dict(start=places[start], end=places[end]), severity=severity, code=code, message=message)
 
     items = [item(start, end, 2, "QueryParameterNotSet",
-                  f'Параметру запроса "{name}" не задано значение через УстановитьПараметр.')
+                  tr("Параметру запроса \"{name}\" не задано значение через УстановитьПараметр.", {'name': format(name)}))
              for start, end, name in unset]
     # 1C does not compile such a module.
     return items + [item(start, end, 1, "AwaitOutsideAsync",
-                         'Оператор "Ждать" допустим только в процедуре или функции с "Асинх".')
+                         tr('Оператор "Ждать" допустим только в процедуре или функции с "Асинх".'))
                     for start, end in awaits]

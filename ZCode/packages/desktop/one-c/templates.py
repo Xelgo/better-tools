@@ -1,4 +1,5 @@
 """Designer template companions. Paths and formats are determined by the descriptor."""
+from language import tr
 import hashlib
 import json
 import re
@@ -6,16 +7,16 @@ from xml.etree import ElementTree as ET
 
 
 TYPES = {
-    "SpreadsheetDocument": "Табличный документ",
-    "TextDocument": "Текстовый документ",
-    "BinaryData": "Двоичные данные",
+    "SpreadsheetDocument": tr.mark("Табличный документ"),
+    "TextDocument": tr.mark("Текстовый документ"),
+    "BinaryData": tr.mark("Двоичные данные"),
     "ActiveDocument": "Active document",
-    "HTMLDocument": "HTML-документ",
-    "GeographicalSchema": "Географическая схема",
-    "GraphicalSchema": "Графическая схема",
-    "DataCompositionSchema": "Схема компоновки данных",
-    "DataCompositionAppearanceTemplate": "Макет оформления компоновки данных",
-    "AddIn": "Внешняя компонента",
+    "HTMLDocument": tr.mark("HTML-документ"),
+    "GeographicalSchema": tr.mark("Географическая схема"),
+    "GraphicalSchema": tr.mark("Графическая схема"),
+    "DataCompositionSchema": tr.mark("Схема компоновки данных"),
+    "DataCompositionAppearanceTemplate": tr.mark("Макет оформления компоновки данных"),
+    "AddIn": tr.mark("Внешняя компонента"),
 }
 SCHEMES = {
     "GraphicalSchema": {"GraphicalSchema"},
@@ -31,25 +32,25 @@ LIMIT = 128 * 1024 * 1024
 def upload(stream, size):
     # A single JSON line carries the usual create/save command. The rest is opaque.
     if not 0 < size <= LIMIT + 65536:
-        raise ValueError("Максимальный размер файла макета — 128 МБ")
+        raise ValueError(tr("Максимальный размер файла макета — 128 МБ"))
     header = stream.readline(min(size, 65536))
     if not header.endswith(b"\n"):
-        raise ValueError("Неверный заголовок файла макета")
+        raise ValueError(tr("Неверный заголовок файла макета"))
     body = json.loads(header)
     if not isinstance(body, dict):
-        raise ValueError("Неверный формат запроса")
+        raise ValueError(tr("Неверный формат запроса"))
     length = size - len(header)
     if length > LIMIT:
-        raise ValueError("Максимальный размер файла макета — 128 МБ")
+        raise ValueError(tr("Максимальный размер файла макета — 128 МБ"))
     body["templateFile"] = stream.read(length)
     if len(body["templateFile"]) != length:
-        raise ValueError("Файл макета передан не полностью")
+        raise ValueError(tr("Файл макета передан не полностью"))
     return body
 
 
 def validate(kind, raw):
     if kind not in FILES or not isinstance(raw, bytes) or len(raw) > LIMIT:
-        raise ValueError("Выберите файл макета размером до 128 МБ")
+        raise ValueError(tr("Выберите файл макета размером до 128 МБ"))
     if kind in SCHEMES:
         try:
             if b"<!DOCTYPE" not in raw and b"\0" not in raw:
@@ -58,20 +59,20 @@ def validate(kind, raw):
                     return
         except ET.ParseError:
             pass
-        raise ValueError(f"Нужен XML выгрузки 1С для типа «{TYPES[kind]}»")
+        raise ValueError(tr("Нужен XML выгрузки 1С для типа «{value}»", {'value': format(tr(TYPES[kind]))}))
 
 
 def entries(kind, ext):
     if kind in FILES:
-        yield FILES[kind], "templateFile", TYPES[kind]
+        yield FILES[kind], "templateFile", tr(TYPES[kind])
     elif kind == "TextDocument":
-        yield "Template.txt", "plaintext", TYPES[kind]
+        yield "Template.txt", "plaintext", tr(TYPES[kind])
     elif kind == "HTMLDocument":
         folder = ext / "Template"
         pages = sorted((p for p in folder.glob("*.html") if re.fullmatch(r"[\w-]+\.html", p.name)
                         and p.is_file()), key=lambda p: (p.stem != "ru", p.name))
         for page in pages:
-            yield "Template/" + page.name, "html", TYPES[kind] + " · " + page.stem
+            yield "Template/" + page.name, "html", tr(TYPES[kind]) + " · " + page.stem
 
 
 class Resource:
@@ -81,15 +82,15 @@ class Resource:
         self.source = source
         tag = "CommonTemplate" if base.startswith("CommonTemplates/") else "Template"
         if obj.tag.rpartition("}")[2] != tag or obj.findtext("{*}Properties/{*}Name") != self.owner.stem:
-            raise ValueError("Не найдено описание макета")
+            raise ValueError(tr("Не найдено описание макета"))
         self.kind = obj.findtext("{*}Properties/{*}TemplateType")
         self.path = dump.path(rel)
         if self.path != dump.root / rel or (self.path.exists() and
                 (not self.path.is_file() or self.path.stat().st_nlink != 1)):
-            raise ValueError("Недопустимый путь файла макета")
+            raise ValueError(tr("Недопустимый путь файла макета"))
         ext = self.owner.with_suffix("") / "Ext"
         if not any(file == match["file"] for file, _, _ in entries(self.kind, ext)):
-            raise ValueError("Файл не соответствует типу макета")
+            raise ValueError(tr("Файл не соответствует типу макета"))
         self.support = dump.support
         self.mode, self.uid = dump.permission(base + ".xml", self.source, self.support)
         self.raw = self.path.read_bytes() if self.path.exists() else None
@@ -116,7 +117,7 @@ def resource(dump, rel):
     descriptor = match["base"] + ".xml"
     owner = dump.path(descriptor)
     if owner != dump.root / descriptor:
-        raise ValueError("Недопустимый путь описания макета")
+        raise ValueError(tr("Недопустимый путь описания макета"))
     if match["file"] == "Template.xml" and not owner.is_file():
         return None
     source = owner.read_bytes()

@@ -1,4 +1,5 @@
 """Read the local platform's Russian Syntax Assistant without starting 1C or LSP."""
+from language import tr
 from functools import lru_cache
 from html import escape
 from html.parser import HTMLParser
@@ -24,7 +25,7 @@ def block(file, offset):
     seen = set()
     while offset != END:
         if offset in seen:
-            raise ValueError("Циклическая ссылка в справке")
+            raise ValueError(tr("Циклическая ссылка в справке"))
         seen.add(offset)
         file.seek(offset)
         size, capacity, offset = (int(x, 16) for x in file.read(31).split())
@@ -33,7 +34,7 @@ def block(file, offset):
         data.extend(file.read(min(total - len(data), capacity)))
         if len(data) == total:
             return data
-    raise ValueError("Неполная запись в справке")
+    raise ValueError(tr("Неполная запись в справке"))
 
 
 def record(path, name):
@@ -41,7 +42,7 @@ def record(path, name):
         for header, body, _ in iter_unpack("<III", block(file, 16)):
             if block(file, header)[20:].decode("utf-16-le").rstrip("\0") == name:
                 return block(file, body)
-    raise ValueError("В справке отсутствует " + name)
+    raise ValueError(tr("В справке отсутствует {name}", {'name': name}))
 
 
 def page_kind(entry):
@@ -77,7 +78,7 @@ def ordered_nodes(toc):
         yield node
         stack.extend(reversed(node[3:-1]))
     if nodes:
-        raise ValueError("В оглавлении есть недоступные разделы")
+        raise ValueError(tr("В оглавлении есть недоступные разделы"))
 
 
 @lru_cache(maxsize=1)
@@ -154,8 +155,8 @@ def request(platform, body):
     folder = platform.version_folder(body.get("version", ""))
     version = build_number(folder)
     if not (folder / "shcntx_ru.hbk").is_file():
-        raise ValueError(f"В платформе 1С {version} нет файла справки shcntx_ru.hbk. "
-                         "Установите толстый клиент этой версии вместе со справкой на русском языке.")
+        raise ValueError(tr("В платформе 1С {version} нет файла справки shcntx_ru.hbk. Установите толстый клиент этой версии вместе со справкой на русском языке.", {
+            'version': format(version)}))
     try:
         with lock:
             rows, pages, links = catalog(folder)
@@ -163,7 +164,7 @@ def request(platform, body):
                 return dict(version=version, rows=rows)
             number = body["page"]
             if type(number) is not int or not 0 <= number < len(rows):
-                raise ValueError("Неизвестная статья")
+                raise ValueError(tr("Неизвестная статья"))
             path, source, entry = pages[number]
             files = storage(path)
             if entry not in files.NameToInfo:
@@ -178,4 +179,4 @@ def request(platform, body):
         article.close()
         return dict(html="".join(article.parts))
     except (OSError, BadZipFile, ValueError, KeyError, IndexError) as exc:
-        raise ValueError(f"Не удалось прочитать Синтакс-помощник 1С {version}. Проверьте установку справки.") from exc
+        raise ValueError(tr("Не удалось прочитать Синтакс-помощник 1С {version}. Проверьте установку справки.", {'version': format(version)})) from exc

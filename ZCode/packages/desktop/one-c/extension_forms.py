@@ -1,5 +1,6 @@
 """Projection of a managed form into an extension. No file writes here."""
 
+from language import tr
 from pathlib import Path
 from uuid import UUID
 import re
@@ -136,7 +137,7 @@ def _project(form, mode, attribute, previous):
     by_name = {n.getAttribute("name"): n for n in fields}
     main = next((key for key, n in by_name.items() if any(_text(e) == "true" for e in _children(n, "MainAttribute"))), "")
     if attribute and attribute not in by_name:
-        raise ValueError("Реквизит отсутствует в основной форме")
+        raise ValueError(tr("Реквизит отсутствует в основной форме"))
     selected = previous.intersection(by_name)
     if attribute:
         selected.add(attribute)
@@ -179,10 +180,10 @@ def _project(form, mode, attribute, previous):
 def _merge(form, working):
     base = _section(working, "BaseForm")
     if base is None:
-        raise ValueError("Нельзя заменить собственную форму расширения заимствованной")
+        raise ValueError(tr("Нельзя заменить собственную форму расширения заимствованной"))
     attrs, before = (_section(part, "Attributes") for part in (working, base))
     if attrs is None or before is None:
-        raise ValueError("Нет секции реквизитов заимствованной формы")
+        raise ValueError(tr("Нет секции реквизитов заимствованной формы"))
 
     def names(section):
         return {e.getAttribute("name").casefold() for e in _children(section, "Attribute")}
@@ -194,12 +195,12 @@ def _merge(form, working):
         return False
     occupied = names(attrs)
     if any(n.getAttribute("name").casefold() in occupied for n in additions):
-        raise ValueError("Одноимённый реквизит уже добавлен в расширении")
+        raise ValueError(tr("Одноимённый реквизит уже добавлен в расширении"))
     # 保留两个版本的独立编辑，只向两边补缺少的数据绑定。
     for key, value in form.attributes.items():
         if key.startswith("xmlns"):
             if working.hasAttribute(key) and working.getAttribute(key) != value:
-                raise ValueError("Изменилось пространство имён исходной формы")
+                raise ValueError(tr("Изменилось пространство имён исходной формы"))
             working.setAttribute(key, value)
     last = max([1000000] + [int(n.getAttribute("id")) for part in (attrs, before)
                             for n in _children(part, "Attribute")])
@@ -215,7 +216,7 @@ def _merge(form, working):
         if not bindings:
             continue
         if key not in original or node.getAttribute("name") != original[key].getAttribute("name"):
-            raise ValueError("Состав основной формы изменился. Проверьте заимствованные элементы.")
+            raise ValueError(tr("Состав основной формы изменился. Проверьте заимствованные элементы."))
         for path in bindings:
             if _section(original[key], path.tagName):
                 continue
@@ -229,14 +230,14 @@ def _merge(form, working):
 
 def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "") -> bytes:
     if mode not in ("", "Form", "All"):
-        raise ValueError("Неизвестный режим заимствования формы")
+        raise ValueError(tr("Неизвестный режим заимствования формы"))
     raw = source.read_bytes()
     if b"<!DOCTYPE" in raw or existing is not None and b"<!DOCTYPE" in existing:
-        raise ValueError("Поддерживается XML формы без DTD")
+        raise ValueError(tr("Поддерживается XML формы без DTD"))
     doc = minidom.parseString(raw)
     form = doc.documentElement
     if form.tagName != "Form" or _section(form, "BaseForm"):
-        raise ValueError("Требуется управляемая форма основной конфигурации")
+        raise ValueError(tr("Требуется управляемая форма основной конфигурации"))
     dest = minidom.parseString(existing).documentElement if existing is not None else None
     previous = set()
     if dest is not None:
@@ -365,7 +366,7 @@ def check_items(raw, removed, moved):
         for i, item in enumerate(parent):
             ref = refs[item] = f"{refs[parent]}.{i}"
             if item in inherited and (ref in selected or ref == moved):
-                raise ValueError(f'Элемент "{item.get("name")}" принадлежит основной форме. Удалять и перемещать его нельзя.')
+                raise ValueError(tr("Элемент \"{get}\" принадлежит основной форме. Удалять и перемещать его нельзя.", {'get': format(item.get("name"))}))
 
 
 def describe(dump, rel, raw, doc):

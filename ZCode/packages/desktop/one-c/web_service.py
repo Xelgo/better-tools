@@ -1,4 +1,5 @@
 """Designer WebService fields with namespace-sensitive values."""
+from language import tr
 from io import BytesIO
 import re
 from xml.etree import ElementTree as ET
@@ -50,10 +51,10 @@ def type_names(raw, root):
 def encode_type(tag, value):
     match = re.fullmatch(r"([^\W\d][\w.-]*) \(([^\s{}]+)\)", value)
     if not match:
-        raise ValueError("Укажите тип XDTO в виде Имя (URI пространства имен)")
+        raise ValueError(tr("Укажите тип XDTO в виде Имя (URI пространства имен)"))
     name, uri = match.groups()
     if uri == XS and name not in BUILTINS:
-        raise ValueError("Неизвестный тип XML Schema")
+        raise ValueError(tr("Неизвестный тип XML Schema"))
     prefix = "xs" if uri == XS else "t"
     return f"<{tag} xmlns:{prefix}={quoteattr(uri)}>{prefix}:{name}</{tag}>".encode()
 
@@ -73,14 +74,14 @@ def package_values(field):
 def encode_packages(raw, path, before, value, spans):
     items = [v.strip() for v in value.splitlines() if v.strip()]
     if len(set(items)) != len(items):
-        raise ValueError("В списке пакетов XDTO есть повторы")
+        raise ValueError(tr("В списке пакетов XDTO есть повторы"))
     paths = {v: f"{path}.{i}" for i, v in enumerate(before.splitlines())}
     opening = b"<XDTOPackages>"
     if path:
         locations = spans(raw, set(paths.values()) | {path}, whole=True)
         start, end = locations[path]
         if b"<!--" in raw[start:end] or b"<?" in raw[start:end] or b"<![CDATA[" in raw[start:end]:
-            raise ValueError("Список пакетов содержит дополнительные данные XML")
+            raise ValueError(tr("Список пакетов содержит дополнительные данные XML"))
         # Keep declarations inherited by the original items.
         opening = raw[start:raw.index(b">", start)].rstrip(b"/") + b">"
     result = []
@@ -94,7 +95,7 @@ def encode_packages(raw, path, before, value, spans):
         elif re.fullmatch(r"[A-Za-z][\w+.-]*:[^\s{}]+", token):
             kind = "xs:string"
         else:
-            raise ValueError("Укажите URI пакета XDTO или ссылку XDTOPackage.Имя")
+            raise ValueError(tr("Укажите URI пакета XDTO или ссылку XDTOPackage.Имя"))
         result.append(('<xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>'
                        f'<xr:Value xsi:type="{kind}">{escape(token)}</xr:Value></xr:Item>').encode())
     if not result:

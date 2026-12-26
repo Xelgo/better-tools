@@ -1,4 +1,5 @@
 """1C module paths relative to Ext. Empty modules may be omitted by Designer."""
+from language import tr
 from pathlib import Path
 
 ROOT_MODULES = {f"Ext/{slot}.bsl": slot for slot in (
@@ -29,10 +30,10 @@ def module_owner(dump, rel):
 
     parts = Path(rel).parts
     if dump.external or len(parts) < 4 or rel != Path(rel).as_posix() or not rel.endswith(".bsl"):
-        raise ValueError("Недопустимый путь модуля")
+        raise ValueError(tr("Недопустимый путь модуля"))
     depth = 3 if parts[-3:] == ("Ext","Form","Module.bsl") else 2
     if parts[-depth] != "Ext":
-        raise ValueError("Ожидается модуль в Ext")
+        raise ValueError(tr("Ожидается модуль в Ext"))
     owner = parts[:-depth]
     stem = "/".join(parts[1-depth:])[:-4]
     inline = len(owner) >= 4 and owner[-2] == "Commands"
@@ -41,16 +42,16 @@ def module_owner(dump, rel):
     descriptor = dump.path(base)
     obj = xml(descriptor)[0]
     if descriptor != dump.root / base or plural(obj.tag) != Path(base).parent.name or obj.findtext("Properties/Name") != descriptor.stem:
-        raise ValueError("Неверный владелец модуля")
+        raise ValueError(tr("Неверный владелец модуля"))
     kind = obj.tag
     name = None
     if inline:
         name = validate_name(owner[-1])
         if not any(c.findtext("Properties/Name") == name for c in obj.findall("ChildObjects/Command")):
-            raise ValueError("Команда отсутствует")
+            raise ValueError(tr("Команда отсутствует"))
         kind = "Command"
     if stem not in SLOTS.get(kind, ()) or dump.path(rel) != dump.root / rel:
-        raise ValueError("У этого объекта нет такого модуля")
+        raise ValueError(tr("У этого объекта нет такого модуля"))
     return base, obj, name
 
 

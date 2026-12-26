@@ -33,7 +33,8 @@ FIELD = re.compile(r"\{\w+\}")
 
 def sources():
     yield WEB, list(WEB.glob("*.js"))
-    yield READER, [*READER.glob("*.py"), *READER.glob("*.mjs"), *DESKTOP.glob("*.ts"), ROOT / "packaging/ide.mjs"]
+    yield READER, [*READER.glob("*.py"), *READER.glob("*.mjs"), *DESKTOP.glob("*.ts"),
+                   DESKTOP.parent / "desktopApplicationMenu.ts", ROOT / "packaging/ide.mjs"]
     yield STARTER, [STARTER / "window.js", STARTER / "workspace.py", *(STARTER / "native/src").glob("*.rs")]
 
 
@@ -50,6 +51,34 @@ def keys(text):
             yield language.translation_key(ast.literal_eval(match[1]), match[2])
 
 
+def reader_keys():
+    # Adjacent string literals form one Python key. Tables are looked up only when an answer is ready.
+    for path in [*READER.glob("*.py"), Path(__file__).with_name("test_language_server.py")]:
+        for node in ast.walk(ast.parse(path.read_bytes())):
+            if isinstance(node, ast.Call) and node.args:
+                func = node.func
+                method = getattr(func, "id", "") if isinstance(func, ast.Name) else ""
+                if isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "tr":
+                    method = func.attr
+                if method in ("tr", "mark", "n"):
+                    first = node.args[1 if method == "n" else 0]
+                    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                        yield language.translation_key(first.value, node.args[2].value if len(node.args) > 2 else None)
+                if method == "_words" and path.name == "properties.py":
+                    for line in node.args[0].value.strip().splitlines():
+                        yield line.split(" ", 1)[1]
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if path.stem in {"configuration_fields", "web_service", "xml_schema", "metadata", "properties",
+                             "object_kinds", "usages"} and CYRILLIC.search(node.value):
+                # Only exact dictionary matches count here. Code, names and protocol keys are not required.
+                if node.value in language.dictionary(""):
+                    yield node.value
+    for profile in json.loads((READER / "form_schema.json").read_text("utf8")).values():
+        for values in [profile.get("labels", {}), *profile.get("enums", {}).values()]:
+            yield from values.values()
+
+
 class Dictionaries(unittest.TestCase):
     def test_translator_name(self):
         for name in ("rights.js", "treeProperties.js"):
@@ -59,7 +88,10 @@ class Dictionaries(unittest.TestCase):
     def test_translations(self):
         for folder, files in sources():
             with self.subTest(folder=folder.name):
-                used = {key for path in files for key in keys(source(path))}
+                used = {key for path in files if folder != READER or path.suffix != ".py"
+                        for key in keys(source(path))}
+                if folder == READER:
+                    used.update(k for k in reader_keys() if CYRILLIC.search(k))
                 if folder in (WEB, STARTER):
                     def collect(key):
                         if key != "Русский" and CYRILLIC.search(key):

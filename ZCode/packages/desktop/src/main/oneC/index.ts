@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme, screen, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { translator } from "./language.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,20 +15,17 @@ export const workspaceBrand = {
   icon: join(app.getAppPath(), "one-c", "web", "brand", "better-tools.png"),
 };
 
-let language = "ru";
-let words: Record<string, string> | undefined;
+const readerFolder = join(app.getAppPath(), "one-c");
+export let tr = translator(readerFolder, "ru");
+export let oneCLocale: "ru-RU" | "en-US" = "ru-RU";
 
-export function prepareLanguage(folder?: string) {
-  language = savedLanguage(folder, app.getPreferredSystemLanguages()[0] ?? "");
+function setLanguage(language: string) {
+  oneCLocale = language === "en" ? "en-US" : "ru-RU";
+  tr = translator(readerFolder, language);
 }
 
-export function tr(text: string, values?: Record<string, string | number>, meaning?: string): string {
-  if (language === "en") {
-    words ??= JSON.parse(readFileSync(join(app.getAppPath(), "one-c", "locale", "en.json"), "utf8"));
-    const key = meaning ? text + "\u0004" + meaning : text;
-    if (words && Object.hasOwn(words, key)) text = words[key];
-  }
-  return values ? text.replace(/\{(\w+)\}/g, (_, name) => String(values[name])) : text;
+export function prepareLanguage(folder?: string) {
+  setLanguage(savedLanguage(folder, app.getPreferredSystemLanguages()[0] ?? ""));
 }
 
 let current: BrowserWindow | undefined;
@@ -189,7 +186,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     win.webContents.ipc.on("one-c:language", (event, value: unknown) => {
       if (event.senderFrame !== win.webContents.mainFrame || win !== current) return;
       if (value !== "ru" && value !== "en") return;
-      language = value;
+      setLanguage(value);
       refreshMenu();
     });
     win.webContents.ipc.on("one-c:theme", (event, theme: unknown) => {

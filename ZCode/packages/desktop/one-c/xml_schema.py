@@ -1,6 +1,7 @@
 """Designer XML mappings. Creation seeds are explicit, omission defaults are sparse."""
 
 import json
+from language import tr
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -260,7 +261,7 @@ def initial_xml(kind, name, owner, *, version="2.20", in_section=False, type_xml
     parts = [type_xml] if "Type" not in fields else []
     for key, field in fields.items():
         if field.kind != field.editor(field.initial):
-            raise ValueError(f"Некорректное начальное значение {kind}.{key}")
+            raise ValueError(tr("Некорректное начальное значение {kind}.{key}", {"kind": kind, "key": key}))
         if key == "Type" and type_xml:
             parts.append(type_xml)
         elif copied and key in copied:

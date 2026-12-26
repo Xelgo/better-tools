@@ -20,6 +20,7 @@ import time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from language import current as ui_language, tr, using, enabled as language_enabled
 from metadata import Dump, ET, Support
 import spreadsheet
 import templates
@@ -64,7 +65,7 @@ from storage import (checked, project_data, project_lock, publication_dir, publi
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
-from properties import inspect_xml
+from properties import inspect_xml, translate_properties
 from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
@@ -94,7 +95,7 @@ def revision(data):
 def metadata_stamp(dump, rel):
     file = dump.path(rel)
     if file.suffix.lower() not in (".xml", ".bsl", ".bin", ".txt", ".html"):
-        raise ValueError("Ожидается файл, который открывается в редакторе")
+        raise ValueError(tr("Ожидается файл, который открывается в редакторе"))
     try:
         info = file.stat()
     except FileNotFoundError:
@@ -130,10 +131,10 @@ MAX_PINS = 512
 
 def pin_record(entry):
     if not isinstance(entry, dict) or entry.get("mode") not in PIN_MODES:
-        raise ValueError("Неизвестный тип вкладки")
+        raise ValueError(tr("Неизвестный тип вкладки"))
     rel = entry.get("path")
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
-        raise ValueError("Нужен путь внутри выгрузки")
+        raise ValueError(tr("Нужен путь внутри выгрузки"))
     return {"path": rel, "mode": entry["mode"]}
 
 
@@ -158,7 +159,7 @@ def read_pins(workspace, fallback=()):
 
 def write_pins(workspace, records):
     if not isinstance(records, list) or len(records) > MAX_PINS:
-        raise ValueError("Недопустимый список вкладок")
+        raise ValueError(tr("Недопустимый список вкладок"))
     pins = [pin for pin in map(pin_record, records) if valid_pin(pin["path"], workspace)]
     write_json(workspace.file.with_name("tabs.json"), pins)
     return {"count": len(pins)}
@@ -168,7 +169,7 @@ def session_tab(entry, workspace=None):
     tab = pin_record(entry)
     for key in ("title", "kind"):
         if not isinstance(entry.get(key), str) or not entry[key]:
-            raise ValueError("Неверная запись вкладки")
+            raise ValueError(tr("Неверная запись вкладки"))
         tab[key] = entry[key]
     if entry.get("pinned") is True:
         tab["pinned"] = True
@@ -214,7 +215,7 @@ def write_session(workspace, body):
     records, active, stamp = body.get("tabs"), body.get("active"), body.get("stamp")
     if (not isinstance(records, list) or len(records) > MAX_PINS
             or type(active) is not int or type(stamp) is not int):
-        raise ValueError("Недопустимый список вкладок")
+        raise ValueError(tr("Недопустимый список вкладок"))
     # A final keepalive request can overtake an earlier save under the writer lock.
     if stamp < getattr(workspace, "tab_stamp", 0):
         return {"saved": False}
@@ -233,11 +234,11 @@ def validate_layout(data, nested=False):
     optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives'}
     if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
             or type(data['version']) is not int or data['version'] not in (1, 2)):
-        raise ValueError('Неизвестный формат расположения панелей')
+        raise ValueError(tr('Неизвестный формат расположения панелей'))
     docks, sizes, flipped = data['docks'], data['sizes'], data['flipped']
     if (not isinstance(docks, dict) or set(docks) != edges
             or any(not isinstance(ids, list) for ids in docks.values())):
-        raise ValueError('Неверное расположение панелей')
+        raise ValueError(tr('Неверное расположение панелей'))
     panels = [key for ids in docks.values() for key in ids]
     if data['version'] == 2:
         areas = panels
@@ -246,32 +247,32 @@ def validate_layout(data, nested=False):
             if (not isinstance(area, dict) or set(area) != {'tabs', 'active', 'weight'}
                     or not isinstance(area['tabs'], list) or area['active'] not in area['tabs']
                     or type(area['weight']) is not int or not 1 <= area['weight'] <= 1000000):
-                raise ValueError('Неверная группа панелей')
+                raise ValueError(tr('Неверная группа панелей'))
             panels.extend(area['tabs'])
     if (not 1 <= len(panels) <= 128
             or any(not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key)
                    for key in panels)
             or len(set(panels)) != len(panels)):
-        raise ValueError('Неверный состав панелей')
+        raise ValueError(tr('Неверный состав панелей'))
     visible = data.get('visible', [])
     if not isinstance(visible, list) or len(visible) > 128 or any(
             not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) for key in visible):
-        raise ValueError('Неверная видимость панелей')
+        raise ValueError(tr('Неверная видимость панелей'))
     if type(data.get('inspector', True)) is not bool:
-        raise ValueError('Неверная видимость структуры модуля')
+        raise ValueError(tr('Неверная видимость структуры модуля'))
     if not nested:
         perspectives = data.get('perspectives', {})
         if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:
-            raise ValueError('Неизвестная перспектива')
+            raise ValueError(tr('Неизвестная перспектива'))
         for layout in perspectives.values():
             validate_layout(layout, nested=True)
     if (not isinstance(sizes, dict) or not sizes.keys() <= edges | splits
             or any(type(v) is not int or not (22 <= v <= 78 if k in splits else 1 <= v <= 32768)
                    for k, v in sizes.items())):
-        raise ValueError('Неверные размеры панелей')
+        raise ValueError(tr('Неверные размеры панелей'))
     if (not isinstance(flipped, list) or not set(flipped) <= splits
             or len(set(flipped)) != len(flipped)):
-        raise ValueError('Неверный порядок панелей')
+        raise ValueError(tr('Неверный порядок панелей'))
     return data
 
 
@@ -327,19 +328,21 @@ def document(dump, rel, raw, *, renames=(), copied=None):
                 doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
         elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
             doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))
+    if "nodes" in doc:
+        translate_properties(doc["nodes"])
     return doc
 
 
 def save_support(dump, body, folder=None):
     data=dump.support
     path=dump.support_path
-    conflict='Правила поддержки изменились на диске. Перечитайте выгрузку.'
+    conflict=tr('Правила поддержки изменились на диске. Перечитайте выгрузку.')
     if data.revision!=body.get('revision'):
         raise Conflict(conflict)
     enable=body.get('action')=='enableEditing'
     if enable:
         if set(body)-{'objects'}!={'revision','action'} or folder is None or dump.external:
-            raise ValueError('Включение изменений выполняется отдельно от настройки правил поставки')
+            raise ValueError(tr('Включение изменений выполняется отдельно от настройки правил поставки'))
         def configuration_id():
             cfg,_=configuration_descriptor(dump.root)
             return cfg.get('uuid','').lower()
@@ -348,7 +351,7 @@ def save_support(dump, body, folder=None):
         updated=data.enable_editing(root_id,body.get('objects',0))
     else:
         if set(body) - {'revision','changes','locked'} or ('locked' in body and body['locked'] is not data.locked):
-            raise ValueError('Редактор правил не меняет состояние конфигурации и место хранения поставщика')
+            raise ValueError(tr('Редактор правил не меняет состояние конфигурации и место хранения поставщика'))
         updated=data.rewrite(body.get('changes'))
     if path.resolve()!=path or path.stat().st_nlink!=1 or path.read_bytes()!=data.raw:
         raise Conflict(conflict)
@@ -363,17 +366,17 @@ def save_support(dump, body, folder=None):
             f.flush()
             os.fsync(f.fileno())
     if backup.read_bytes()!=data.raw:
-        raise ValueError('Не удалось проверить резервную копию поддержки')
+        raise ValueError(tr('Не удалось проверить резервную копию поддержки'))
     if enable:
         cf=checked(path.parent/'ParentConfigurations'/(data.name+'.cf'))
         def prepare(file):
             standalone.prepare_supplier(folder,dump.root,data,file)
             if configuration_id()!=root_id:
-                raise Conflict('Во время проверки поставки изменилась конфигурация. Перечитайте выгрузку.')
+                raise Conflict(tr('Во время проверки поставки изменилась конфигурация. Перечитайте выгрузку.'))
 
         if data.store_mode=='Self':
             if cf.exists():
-                raise ValueError('Файл поставщика уже существует. Перезапись запрещена: '+str(cf))
+                raise ValueError(tr("Файл поставщика уже существует. Перезапись запрещена: {str}", {'str': (str(cf))}))
             with temporary_directory(prefix="bt-delivery-") as staging:
                 built=Path(staging)/cf.name
                 prepare(built)
@@ -389,7 +392,7 @@ def save_support(dump, body, folder=None):
                     raise
         else:
             if not cf.is_file():
-                raise ValueError('Не найден файл поставщика: '+str(cf))
+                raise ValueError(tr("Не найден файл поставщика: {str}", {'str': (str(cf))}))
             # ibcmd 读取 CF 可能更新访问时间，只有文件标识、大小和修改时间参与冲突检测。
             def supplier_stamp():
                 info=checked(cf).stat()
@@ -397,7 +400,7 @@ def save_support(dump, body, folder=None):
             stamp=supplier_stamp()
             prepare(cf)
             if supplier_stamp()!=stamp:
-                raise Conflict('Файл поставщика изменился. Повторите операцию.')
+                raise Conflict(tr('Файл поставщика изменился. Повторите операцию.'))
             replace_support(path,data,updated,conflict)
     else:
         replace_support(path,data,updated,conflict)
@@ -464,7 +467,7 @@ def module_update(raw, body):
         return module_methods.edit(raw, body["method"])
     text = body.get("text")
     if not isinstance(text, str) or "\x00" in text:
-        raise ValueError("Некорректный текст модуля")
+        raise ValueError(tr("Некорректный текст модуля"))
     # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
     return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), None
 
@@ -472,50 +475,50 @@ def module_update(raw, body):
 def save(dump, body, preview=False):
     rel = body.get('path')
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
-        raise ValueError('Нужен относительный путь к существующему файлу')
+        raise ValueError(tr('Нужен относительный путь к существующему файлу'))
     removals = body.get('removeFormItems', [])
     if 'removeFormItems' in body and (
             preview or not rel.endswith('/Ext/Form.xml') or not isinstance(removals, list)
             or not removals or not all(isinstance(v, str) for v in removals)
             or len(set(removals)) != len(removals)
             or 'formFields' in body or 'bindCommand' in body):
-        raise ValueError("Укажите элементы одной управляемой формы")
+        raise ValueError(tr("Укажите элементы одной управляемой формы"))
     path = dump.path(rel)
-    conflict = 'Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.'
+    conflict = tr('Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.')
     if "treeProperty" in body:
         if preview or set(body) - {"path", "treeProperty", "revision", "rows", "text"}:
-            raise ValueError("Свойства дерева сохраняются отдельно")
+            raise ValueError(tr("Свойства дерева сохраняются отдельно"))
         return tree_properties.Property(dump, rel, body["treeProperty"]).save(body, commit, conflict)
     if preview and path.suffix.lower() == ".bsl":
-        conflict = "Модуль изменён на диске"
+        conflict = tr("Модуль изменён на диске")
     if "method" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
                                or body.get('structure') or set(body) - {'path', 'revision', 'changes', 'orders', 'structure', 'schedule'}):
-        raise ValueError("Выберите регламентное задание")
+        raise ValueError(tr("Выберите регламентное задание"))
     resource = templates.resource(dump, rel)
     if resource:
         binary = resource.kind in templates.FILES
         key = "templateFile" if binary else "text"
         if preview or set(body) != {"path", "revision", key}:
-            raise ValueError("Неверные данные макета")
+            raise ValueError(tr("Неверные данные макета"))
         if not resource.mode:
-            raise ValueError(resource.support.error or "Макет не редактируется по правилам поддержки")
+            raise ValueError(resource.support.error or tr("Макет не редактируется по правилам поддержки"))
         if resource.revision(resource.raw) != body["revision"]:
-            raise Conflict("Макет изменён на диске. Откройте его заново перед заменой." if binary else conflict)
+            raise Conflict(tr("Макет изменён на диске. Откройте его заново перед заменой.") if binary else conflict)
         if binary:
             updated = body[key]
             templates.validate(resource.kind, updated)
         else:
             if not isinstance(body[key], str) or "\0" in body[key]:
-                raise ValueError("Некорректный текст макета")
+                raise ValueError(tr("Некорректный текст макета"))
             updated = encode_text(resource.raw if resource.raw is not None else codecs.BOM_UTF8, body[key])
         commit(dump, rel, resource.path, resource.raw, updated, resource.support, conflict, resource)
         return resource.document(updated)
     if "templateFile" in body:
-        raise ValueError("Укажите файл макета")
+        raise ValueError(tr("Укажите файл макета"))
     if 'picture' in body and (preview or dump.external or not pictures.matches(rel) or body.get('structure')):
-        raise ValueError("Выберите общую картинку")
+        raise ValueError(tr("Выберите общую картинку"))
     if xdto.matches(Path(rel)):
         package = xdto.Package(dump, rel)
         if body.get("revision") != package.revision:
@@ -525,7 +528,7 @@ def save(dump, body, preview=False):
         return package.save(body["changes"], commit, conflict)
     if rights.matches(Path(rel)) or predefined.matches(path) or exchange.matches(Path(rel)):
         if preview or body.get('structure'):
-            raise ValueError('Требуется описание объекта')
+            raise ValueError(tr('Требуется описание объекта'))
         if exchange.matches(Path(rel)):
             model = exchange.ExchangeContent(dump, rel)
         elif rights.matches(Path(rel)):
@@ -533,12 +536,12 @@ def save(dump, body, preview=False):
         else:
             model = predefined.Predefined(dump, rel)
         if not model.mode:
-            raise ValueError(model.support.error or 'Объект не редактируется по правилам поддержки')
+            raise ValueError(model.support.error or tr('Объект не редактируется по правилам поддержки'))
         raw = model.raw
         if body.get('revision') != model.revision(raw):
             raise Conflict(conflict)
         if raw is not None and path.stat().st_nlink != 1:
-            raise ValueError('Файл является ссылкой')
+            raise ValueError(tr('Файл является ссылкой'))
         result = model.patch(body['changes']['rows'] if isinstance(model, predefined.Predefined) else body['changes'])
         commit(dump, rel, path, raw, model.raw, model.support, conflict, model)
         return result
@@ -548,12 +551,12 @@ def save(dump, body, preview=False):
             raise Conflict(conflict)
         data = dump.support
         if not dump.permission(rel, None, data)[0]:
-            raise ValueError("Модуль недоступен по правилам поддержки")
+            raise ValueError(tr("Модуль недоступен по правилам поддержки"))
         updated, lines = module_update(codecs.BOM_UTF8, body)
         commit(dump, rel, path, None, updated, data, conflict)
         return dict(document(dump, rel, updated), **({"method": lines} if lines else {}))
     if not path.is_file() or path != dump.root / rel or path.stat().st_nlink != 1:
-        raise ValueError('Файл отсутствует или является ссылкой')
+        raise ValueError(tr('Файл отсутствует или является ссылкой'))
     raw = path.read_bytes()
     data=dump.support
     mode,_=dump.permission(rel,raw,data)
@@ -578,12 +581,12 @@ def save(dump, body, preview=False):
             raw = attribute_removal.checked_patch(raw, body["changes"], {}, data, mode)
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
-        raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+        raise ValueError(data.error or tr('Объект не редактируется по правилам поддержки'))
     if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
         return document(dump, rel, raw)
     if 'bindCommand' in body:
         if preview or set(body) - {"path", "revision", "bindCommand"}:
-            raise ValueError("Сначала сохраните форму")
+            raise ValueError(tr("Сначала сохраните форму"))
         result = form_commands.save(dump, rel, raw, body["bindCommand"], data, revision, document, commit, conflict)
         result["stamp"] = metadata_stamp(dump, rel)
         return result
@@ -592,7 +595,7 @@ def save(dump, body, preview=False):
     skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
         if "formFields" in body:
-            raise ValueError("Сначала сохраните изменения формы")
+            raise ValueError(tr("Сначала сохраните изменения формы"))
         projected, added_name, available = form_elements.project(
             dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames, copied)
         if renames:
@@ -612,14 +615,14 @@ def save(dump, body, preview=False):
         if (preview or body.get('structure') or body.get('orders') or body.get('changes')
                 or len(parts) != 6 or parts[0] != "Catalogs" or parts[2] != "Forms"
                 or parts[-2:] != ("Ext", "Form.xml")):
-            raise ValueError("Требуется сохранённая форма элемента справочника")
+            raise ValueError(tr("Требуется сохранённая форма элемента справочника"))
         descriptor = "/".join(parts[:4]) + ".xml"
         creation.owner_chain(dump, descriptor)
         owner = creation.xml(dump.path("Catalogs/" + parts[1] + ".xml"))[0]
         projected = managed_forms.place_fields(raw, owner, body["formFields"])
     elif preview or body.get('structure'):
         if path.suffix.lower()!='.xml' or spreadsheet.is_template(path):
-            raise ValueError('Требуется описание объекта')
+            raise ValueError(tr('Требуется описание объекта'))
         cleared = {}
         projected = creation.project(dump, raw, body["structure"], data, mode, rel, verify=not preview, cleared=cleared)
         if preview:
@@ -683,6 +686,18 @@ def save(dump, body, preview=False):
     return result
 
 
+def request_language(method):
+    def dispatch(self):
+        if not language_enabled() or not self.path.startswith("/api/"):
+            return method(self)
+        # The first MCP request fetches the workspace key. All subsequent calls carry it.
+        agent = "X-Better-Tools-Workspace" in self.headers or urlsplit(self.path).path == "/api/mcp"
+        lang = "ru" if agent else ide_settings.request_language(self.server.workspace, self.preferred_language())
+        with using(lang):
+            return method(self)
+    return dispatch
+
+
 class Handler(BaseHTTPRequestHandler):
     def handle(self):
         with workspace_scope(self.server.workspace):
@@ -718,7 +733,7 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.view()
         if path=='/api/mcp':
             if not self.server.mcp_enabled:
-                raise ValueError("MCP отключён в настройках рабочей области.")
+                raise ValueError(tr("MCP отключён в настройках рабочей области."))
             return workspace_mcp.client_config(Path(workspace.state["workspacePath"]), self.server.server_port)
         if path=='/api/compare-progress':
             return workspace.compare_progress or {}
@@ -793,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
                 key = module_slots.missing(dump, rel)
                 return dict(document(dump,rel,b""),revision=key,missing=True)
             return document(dump,rel,dump.path(rel).read_bytes())
-        raise ValueError('Нет такого запроса')
+        raise ValueError(tr('Нет такого запроса'))
 
     def start_stream(self):
         self.send_response(200)
@@ -805,7 +820,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def check_objects(self, dump, targets):
         if not isinstance(targets, list) or not all(isinstance(name, str) for name in targets):
-            raise ValueError("Укажите список объектов.")
+            raise ValueError(tr("Укажите список объектов."))
 
         def source_revision():
             guard = self.server.workspace.sources
@@ -826,13 +841,13 @@ class Handler(BaseHTTPRequestHandler):
         projects = body["projects"]
         drafts = body.get("drafts", {})
         if not isinstance(drafts, dict) or not all(isinstance(text, str) for text in drafts.values()):
-            raise ValueError("Проверьте тексты черновиков")
+            raise ValueError(tr("Проверьте тексты черновиков"))
         opened = body.get("opened")
         folder = body.get("folder", "")
         if (not isinstance(projects, list) or not all(isinstance(p, str) for p in projects)
                 or not isinstance(folder, str) or len(query) > 512
                 or opened is not None and (not isinstance(opened, list) or not all(isinstance(p, str) for p in opened))):
-            raise ValueError("Проверьте область поиска и длину строки (до 512 знаков)")
+            raise ValueError(tr("Проверьте область поиска и длину строки (до 512 знаков)"))
         if opened is not None:
             opened = set(opened)
         self.start_stream()
@@ -887,6 +902,7 @@ class Handler(BaseHTTPRequestHandler):
         except ConnectionError:
             pass  # The page stopped the search or started a new one.
 
+    @request_language
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
@@ -899,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get('Content-Length','0'))
             if self.path == '/api/events' and size > 64 * 1024:
-                raise ValueError('Слишком большая запись журнала')
+                raise ValueError(tr('Слишком большая запись журнала'))
             if upload and self.path == "/api/bsl":
                 self.reply(self.server.workspace.retry_analyzer(True, self.rfile, size))
                 return
@@ -907,10 +923,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = templates.upload(self.rfile, size)
             else:
                 if not 0 < size <= 32*1024*1024:
-                    raise ValueError('Размер запроса вне допустимых пределов (до 32 МБ)')
+                    raise ValueError(tr('Размер запроса вне допустимых пределов (до 32 МБ)'))
                 body=json.loads(self.rfile.read(size))
             if not isinstance(body,dict):
-                raise ValueError('Неверный формат запроса')
+                raise ValueError(tr('Неверный формат запроса'))
             workspace=self.server.workspace
             if self.path == '/api/git-tree':
                 self.reply(git_workspace.navigator(workspace, body))
@@ -925,6 +941,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/git':
+                if body.get("op") in git_workspace.SERVICE:
+                    body.pop("uiLanguage", None)
+                    if ui_language.get() == "en":
+                        body["uiLanguage"] = "en"
                 if body.get("op") in ("fetch", "pull"):
                     self.reply(git_workspace.execute(workspace, body))
                     return
@@ -958,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.reply(stop_rules.configure(workspace, None, body))
                         return
                     if body.get('op') != 'state':
-                        raise ValueError('Нет подключения к серверу отладки')
+                        raise ValueError(tr('Нет подключения к серверу отладки'))
                     self.reply({})
                 else:
                     with session.lock:
@@ -989,14 +1009,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/criterion-fields':
                 dump, rel, _ = workspace.resolve(body["path"])
                 if dump.external or not re.fullmatch(r"FilterCriteria/\w+\.xml", rel):
-                    raise ValueError("Выберите критерий отбора")
+                    raise ValueError(tr("Выберите критерий отбора"))
                 creation.owner_chain(dump, rel)
                 if revision(dump.path(rel).read_bytes()) != body["revision"]:
-                    raise Conflict("Критерий отбора изменён на диске. Обновите вкладку.")
+                    raise Conflict(tr("Критерий отбора изменён на диске. Обновите вкладку."))
                 cfg = creation.xml(dump.path("Configuration.xml"))[0]
                 refs = body.get("refs")
                 if refs is not None and (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)):
-                    raise ValueError("Укажите список реквизитов")
+                    raise ValueError(tr("Укажите список реквизитов"))
                 self.reply(filter_criterion.candidates(dump, cfg, body["types"], None if refs is None else set(refs)))
                 return
             if self.path in ('/api/attribute-usage', '/api/object-usage'):
@@ -1011,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
                 query = body.get("query")
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
-                    raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
+                    raise ValueError(tr("Укажите строку поиска и лимит от 1 до 1000"))
                 if "projects" in body:
                     self.search_panel(body, query, limit)
                     return
@@ -1046,7 +1066,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=language.assist(body)
                     self.reply(qualify(result,scope) if body.get('action')=='projectFiles' else result)
                 except (RuntimeError, OSError) as exc:
-                    self.failure(exc, 503, 'Сервер BSL не ответил')
+                    self.failure(exc, 503, tr('Сервер BSL не ответил'))
                 return
             if self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
                 self.reply(dict(writes=project_writes.unfinished(workspace)))
@@ -1065,7 +1085,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
                     if not isinstance(paths, list) or len(paths) > 128:
-                        raise ValueError("Ожидается до 128 путей метаданных")
+                        raise ValueError(tr("Ожидается до 128 путей метаданных"))
                     payload = {}
                     for address in paths:
                         dump, rel, _ = workspace.resolve(address)
@@ -1106,19 +1126,19 @@ class Handler(BaseHTTPRequestHandler):
                             '/api/save', '/api/create', '/api/remove-object', '/api/support')):
                         locks.enter_context(project_lock(dump.root))
                     if (self.path != '/api/preview' or module_preview) and workspace.busy(project):
-                        raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
+                        raise Conflict(tr('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.'))
                     if self.path in ('/api/create', '/api/remove-object') or (
                             self.path == '/api/save' and body["path"].endswith(".xml")):
                         workspace.check_kind(project)
                     if self.path == '/api/convert-xml':
                         if scope or dump.external or body['path'] != 'Configuration.xml' or not any(
                                 p["id"] == "main" and p["kind"] == "configuration" for p in workspace.state["projects"]):
-                            raise ValueError("Выберите основную конфигурацию")
+                            raise ValueError(tr("Выберите основную конфигурацию"))
                         payload = xml_conversion.convert(dump.root, body["targetVersion"], revision=body.get("revision"))
                     elif self.path == '/api/validate':
                         if scope or dump.external or workspace.busy() or not any(
                                 p["id"]=="main" and p["kind"]=="configuration" for p in workspace.state["projects"]):
-                            raise ValueError("Выберите свободную основную конфигурацию")
+                            raise ValueError(tr("Выберите свободную основную конфигурацию"))
                         folder = workspace.platform.version_folder(body.get("version", ""))
                         payload = standalone.validate(folder, dump.root)
                     elif self.path == '/api/remove-object':
@@ -1126,16 +1146,16 @@ class Handler(BaseHTTPRequestHandler):
                         payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/create':
                         if dump.external:
-                            raise ValueError('Для создания объекта выберите конфигурацию или расширение')
+                            raise ValueError(tr('Для создания объекта выберите конфигурацию или расширение'))
                         payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/support':
                         # 路径仅用于定位项目，不能作为规则字段传给严格校验器。
                         if dump.external or body.pop('path') != 'Configuration.xml':
-                            raise ValueError('Для изменения поддержки выберите конфигурацию')
+                            raise ValueError(tr('Для изменения поддержки выберите конфигурацию'))
                         folder=None
                         if body.get('action')=='enableEditing':
                             if workspace.busy():
-                                raise Conflict('Дождитесь завершения команды платформы 1С.')
+                                raise Conflict(tr('Дождитесь завершения команды платформы 1С.'))
                             folder=workspace.platform.version_folder('')
                         payload=save_support(dump,body,folder)
                     elif dump.external and self.path == '/api/save':
@@ -1156,11 +1176,12 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError,ValueError,IndexError,TypeError,KeyError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:
-            self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
+            self.failure(exc, 500, tr('Внутренняя ошибка сервера IDE'))
 
     def preferred_language(self):
         return os.environ.get("ONEC_SYSTEM_LANGUAGE") or self.headers.get("Accept-Language", "")
 
+    @request_language
     def do_GET(self):
         if not self.local():
             self.send_error(403)
@@ -1221,16 +1242,16 @@ class Handler(BaseHTTPRequestHandler):
                         dump, rel, _ = self.server.workspace.resolve(rel)
                         resource = templates.resource(dump, rel)
                         if not resource or resource.kind not in templates.FILES or resource.raw is None:
-                            raise ValueError("Нет файла макета")
+                            raise ValueError(tr("Нет файла макета"))
                         if resource.revision(resource.raw) != parse_qs(url.query).get("revision", [""])[0]:
-                            raise Conflict("Макет изменён на диске. Откройте его заново.")
+                            raise Conflict(tr("Макет изменён на диске. Откройте его заново."))
                     self.reply(resource.raw, 200, "application/octet-stream")
                     return
                 if path == "/api/thumbnail":
                     with self.server.writer:
                         dump, rel, _ = self.server.workspace.resolve(rel)
                         if dump.external or not pictures.matches(rel):
-                            raise ValueError("Миниатюра есть только у общих картинок")
+                            raise ValueError(tr("Миниатюра есть только у общих картинок"))
                         # The stamp is taken first: a later change is then noticed by the client.
                         stamp = metadata_stamp(dump, rel)
                         image = pictures.thumbnail(dump, rel) if stamp else None
@@ -1268,7 +1289,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:
-            self.failure(exc, 500, 'Внутренняя ошибка сервера IDE')
+            self.failure(exc, 500, tr('Внутренняя ошибка сервера IDE'))
 
     def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
@@ -1317,21 +1338,22 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         options = workspace_mcp.settings(dump.root)
         enabled = options["enabled"]
         if not enabled and not electron_bsl:
-            raise ValueError("MCP отключён в настройках рабочей области.")
+            raise ValueError(tr("MCP отключён в настройках рабочей области."))
         port = options["port"] if enabled else 0
     try:
         server = WorkspaceServer(('127.0.0.1',port),Handler)
     except OSError as exc:
-        raise ValueError(f"Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).") from exc
+        raise ValueError(tr("Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).", {'port': format(port)})) from exc
     with server, workspace_mcp.reader_lock(dump.root) if managed else nullcontext():
         server.workspace_key = root_key(dump.root)
         server.mcp_enabled = enabled
         host = ElectronHost() if electron_bsl else None
         server.workspace=Workspace(dump, analyzer_host=host)
         server.writer=server.workspace.writer
-        server.workspace.start_guard()
-        server.workspace.start_main_connection()
-        server.workspace.snapshots.start()
+        with using(ide_settings.request_language(server.workspace, os.environ.get("ONEC_SYSTEM_LANGUAGE", "ru"))):
+            server.workspace.start_guard()
+            server.workspace.start_main_connection()
+            server.workspace.snapshots.start()
         if stdio_parent or host:
             # py.exe 是启动器。父进程关闭管道后由实际运行的 Python 结束服务。
             def watch_parent():

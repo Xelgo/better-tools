@@ -16,6 +16,7 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # The isolated native path picker runs this file without sibling imports.
 if __name__ != "__main__":
+    from language import localized, tr, current, using
     from storage import temporary_directory, in_workspace, move_verified, project_data, process_env, replace_file
     from platform_paths import installed, available, bases_file, program
     import client_auth
@@ -27,7 +28,7 @@ if __name__ != "__main__":
 
 def text(value):
     if not isinstance(value, str) or not value.strip() or not value.isprintable() or '"' in value:
-        raise ValueError("Проверьте обязательные поля подключения")
+        raise ValueError(tr("Проверьте обязательные поля подключения"))
     return value.strip()
 
 
@@ -35,7 +36,7 @@ def connection(row):
     kind = row["kind"]
     version = row.get("version", "")
     if version and not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
-        raise ValueError("Неверная версия платформы")
+        raise ValueError(tr("Неверная версия платформы"))
     base = dict(name=text(row["name"]), kind=kind, version=version)
     if row.get("windowsAuth") is True and not (kind == "file" and row.get("useStandalone") is True):
         base["windowsAuth"] = True
@@ -44,17 +45,17 @@ def connection(row):
     if kind == "file":
         path = Path(text(row["folder"]))
         if not path.is_absolute():
-            raise ValueError("Укажите полный путь к каталогу файловой базы")
+            raise ValueError(tr("Укажите полный путь к каталогу файловой базы"))
         base["folder"] = str(path)
         if row.get("useStandalone") is True:
             base["useStandalone"] = True
     elif kind == "server":
         server, ref = text(row["server"]), text(row["ref"])
         if not re.fullmatch(r"[\w.-]+(?::\d{1,5})?", server) or any(x in ref for x in "/\\;="):
-            raise ValueError("Укажите сервер в формате хост[:порт] и имя базы")
+            raise ValueError(tr("Укажите сервер в формате хост[:порт] и имя базы"))
         base.update(server=server, ref=ref)
     else:
-        raise ValueError("Выберите файловую или серверную базу")
+        raise ValueError(tr("Выберите файловую или серверную базу"))
     if row.get("keepConnection") is True:
         base["keepConnection"] = True
     return base
@@ -72,7 +73,7 @@ def command_connection(row, body):
         base["useStandalone"] = True
         base.pop("windowsAuth", None)
     else:
-        raise ValueError("Неподдерживаемый режим команды платформы")
+        raise ValueError(tr("Неподдерживаемый режим команды платформы"))
     if base.get("user") and row.get("protectedPassword"):
         base["protectedPassword"] = row["protectedPassword"]
     return base
@@ -120,12 +121,14 @@ def connections():
 
 def choose_path(mode):
     if mode not in ("folder", "backup", "cf", "restore", "processor"):
-        raise ValueError("Неизвестный режим выбора пути")
+        raise ValueError(tr("Неизвестный режим выбора пути"))
+    label = {"processor": tr("Внешние обработки и отчёты 1С"), "restore": tr("Выгрузка базы")}.get(
+        mode, tr("Файл платформы"))
     reply = subprocess.run(
-        [sys.executable, "-I", "-B", "-X", "utf8", __file__, mode], capture_output=True, creationflags=HIDDEN, env=process_env()
+        [sys.executable, "-I", "-B", "-X", "utf8", __file__, mode, label], capture_output=True, creationflags=HIDDEN, env=process_env()
     )
     if reply.returncode:
-        raise ValueError("Не удалось открыть диалог выбора. Введите путь вручную.")
+        raise ValueError(tr("Не удалось открыть диалог выбора. Введите путь вручную."))
     return dict(path=reply.stdout.decode("utf8").strip())
 
 
@@ -136,7 +139,7 @@ def arguments(base, *, create=False):
     args = ["/F", base["folder"]] if base["kind"] == "file" else ["/S", base["server"] + "\\" + base["ref"]]
     if base.get("windowsAuth"):
         if os.name != "nt":
-            raise ValueError("Вход Windows недоступен. Укажите пользователя 1С в свойствах приложения.")
+            raise ValueError(tr("Вход Windows недоступен. Укажите пользователя 1С в свойствах приложения."))
         args.append("/WA+")
     elif base.get("user"):
         args.extend(["/N", base["user"]])
@@ -147,14 +150,14 @@ def extension_name(path):
     root = ET.parse(path / "Configuration.xml")
     name = root.findtext("./{*}Configuration/{*}Properties/{*}Name", "")
     if not re.fullmatch(r"[^\W\d]\w*", name):
-        raise ValueError("Не найдено имя расширения")
+        raise ValueError(tr("Не найдено имя расширения"))
     return name
 
 
 def update_targets(app, body):
     if "fullTarget" in body:
         if body.get("syncMode") != "full" or body["command"] != "update" or body["fullTarget"] != app["owner"]:
-            raise ValueError("Проверьте цель полного обновления")
+            raise ValueError(tr("Проверьте цель полного обновления"))
         return [app["owner"]]
     if body["command"] == "extension":
         return [body.get("extension")]
@@ -170,9 +173,9 @@ def batch(app, projects, body, autonomous=False):
     sync = cmd in ("update", "extension")
     mode = body.get("syncMode", "auto")
     if mode != "auto" and (not sync or mode not in ("full", "compare")):
-        raise ValueError("Неизвестный режим обновления")
+        raise ValueError(tr("Неизвестный режим обновления"))
     if (cmd == "restore" or (sync and mode != "compare")) and body.get("confirm") != app["id"]:
-        raise ValueError("Не подтверждена запись в выбранную базу")
+        raise ValueError(tr("Не подтверждена запись в выбранную базу"))
     if sync:
         ids = update_targets(app, body)
         allowed = [
@@ -188,53 +191,53 @@ def batch(app, projects, body, autonomous=False):
                 continue
             path = Path(p["path"])
             if path.resolve() != path or not (path / "Configuration.xml").is_file():
-                raise ValueError("Проверьте папку проекта " + p["label"])
+                raise ValueError(tr("Проверьте папку проекта {value}", {'value': p["label"]}))
             config = ET.parse(path / "Configuration.xml")
             is_extension = (
                 config.find("./{*}Configuration/{*}Properties/{*}ConfigurationExtensionPurpose") is not None
             )
             if bool(p["owner"]) != is_extension:
                 raise ValueError(
-                    "Вид проекта не совпадает с XML. Проверьте настройки проекта " + p["label"]
+                    tr("Вид проекта не совпадает с XML. Проверьте настройки проекта {value}", {'value': p["label"]})
                 )
             name = extension_name(path) if is_extension else ""
             if name.casefold() in loaded:
-                raise ValueError("Повторяется имя расширения " + name)
+                raise ValueError(tr("Повторяется имя расширения {name}", {'name': name}))
             loaded.add(name.casefold())
             plan.append((name, path))
         if not plan or len(loaded) != len(ids):
-            raise ValueError("Проверьте состав обновляемых проектов")
+            raise ValueError(tr("Проверьте состав обновляемых проектов"))
         return plan
     if cmd == "check":
-        return [("Проверка конфигурации", ["/CheckConfig", "-ConfigLogicalIntegrity"])]
+        return [(tr("Проверка конфигурации"), ["/CheckConfig", "-ConfigLogicalIntegrity"])]
     if cmd == "integrity":
-        return [("Проверка базы без исправлений", ["/IBCheckAndRepair", "-LogIntegrity", "-TestOnly"])]
+        return [(tr("Проверка базы без исправлений"), ["/IBCheckAndRepair", "-LogIntegrity", "-TestOnly"])]
     path = Path(text(body.get("path")))
     if not path.is_absolute():
-        raise ValueError("Укажите полный путь")
+        raise ValueError(tr("Укажите полный путь"))
     if cmd in ("import", "importExtension"):
         if path.exists() and (not path.is_dir() or any(path.iterdir())):
-            raise ValueError("Для импорта нужна новая или пустая папка")
+            raise ValueError(tr("Для импорта нужна новая или пустая папка"))
         name = ""
         if cmd == "importExtension":
             name = body.get("name", "")
             if not re.fullmatch(r"[^\W\d]\w*", name):
-                raise ValueError("Укажите имя расширения в базе")
+                raise ValueError(tr("Укажите имя расширения в базе"))
         if autonomous:
             args = standalone.export_args(path, extension=name)
         else:
             args = ["/DumpConfigToFiles", str(path)]
             if name:
                 args.extend(["-Extension", name])
-        return [("Импорт в " + str(path), args)]
+        return [(tr("Импорт в {str}", {'str': (str(path))}), args)]
     flag = {"backup": "/DumpIB", "cf": "/DumpCfg", "restore": "/RestoreIB"}.get(cmd)
     if not flag or path.suffix.lower() != (".cf" if cmd == "cf" else ".dt"):
-        raise ValueError("Проверьте команду и расширение файла")
+        raise ValueError(tr("Проверьте команду и расширение файла"))
     if cmd == "restore":
         if not path.is_file():
-            raise ValueError("Файл DT не найден")
+            raise ValueError(tr("Файл DT не найден"))
     elif path.exists() or not path.parent.is_dir():
-        raise ValueError("Выберите новое имя файла в существующей папке")
+        raise ValueError(tr("Выберите новое имя файла в существующей папке"))
     if autonomous:
         operation = {"backup": "dump", "restore": "restore", "cf": "save"}[cmd]
         return [(str(path), ["config" if cmd == "cf" else "infobase", operation, path])]
@@ -277,7 +280,7 @@ class Platform:
 
     def _event(self, level, message, details=""):
         if self.events:
-            self.events.add(level, "1С", message, details)
+            self.events.add(level, tr("1С"), message, details)
 
     def import_processor(self, source, destination, version=""):
         from metadata import EXTERNAL_FORMATS, external_object
@@ -288,7 +291,7 @@ class Platform:
             (p for p in self.versions.values() if available(p / program("ibcmd"))), None
         )
         if not folder or not available(folder / program("ibcmd")):
-            raise ValueError("Для импорта .epf и .erf нужна платформа 1С с ibcmd. Можно выбрать XML-выгрузку.")
+            raise ValueError(tr("Для импорта .epf и .erf нужна платформа 1С с ibcmd. Можно выбрать XML-выгрузку."))
         destination.mkdir(parents=True, exist_ok=True)
         with temporary_directory(prefix="bt-epf-") as temp, temporary_directory(prefix="bt-import-") as staging:
             db = Path(temp) / "db"
@@ -302,12 +305,12 @@ class Platform:
                 try:
                     result = reader_processes.run_batch(args, cwd=temp, capture_output=True, timeout=120)
                 except subprocess.TimeoutExpired:
-                    raise ValueError("Истекло время ожидания импорта внешнего объекта") from None
+                    raise ValueError(tr("Истекло время ожидания импорта внешнего объекта")) from None
                 if result.returncode:
                     details = log.read_text("utf-8-sig", errors="replace") if log.is_file() else command_output(result)
-                    raise ValueError("Не удалось импортировать внешний объект. " + details[-1200:])
+                    raise ValueError(tr("Не удалось импортировать внешний объект. {value}", {'value': details[-1200:]}))
             if not output.is_file() or EXTERNAL_FORMATS[external_object(output).tag] != source.suffix.lower():
-                raise ValueError("1С не выгрузила внешнюю обработку или отчёт нужного вида")
+                raise ValueError(tr("1С не выгрузила внешнюю обработку или отчёт нужного вида"))
             target = destination / uuid4().hex
             move_verified(Path(staging), target)
             return target / output.name
@@ -337,7 +340,7 @@ class Platform:
                     continue
                 yield f"http://127.0.0.1:{port}"
                 return
-            raise ValueError("Не удалось запустить локальный сервер отладки")
+            raise ValueError(tr("Не удалось запустить локальный сервер отладки"))
         finally:
             reader_processes.stop_service(proc)
 
@@ -352,16 +355,16 @@ class Platform:
         )
         if not folder:
             raise ValueError(
-                "Платформа "
-                + version
-                + " не найдена. Выберите установленную версию в свойствах приложения."
+                tr(
+                    "Платформа {version} не найдена. Выберите установленную версию в свойствах приложения.", {
+                    'version': version})
             )
         return folder
 
     def platform_folder(self, base):
         folder = self.version_folder(base["version"])
         if base["kind"] == "file" and not (Path(base["folder"]) / "1Cv8.1CD").is_file():
-            raise ValueError("Файл 1Cv8.1CD не найден в каталоге базы")
+            raise ValueError(tr("Файл 1Cv8.1CD не найден в каталоге базы"))
         return folder
 
     def discard_review(self):
@@ -383,19 +386,20 @@ class Platform:
     def stop_operation(self, token):
         with self.guard:
             if self.progress["state"] != "running" or not self.active or self.active.token != token:
-                raise ValueError("Операция уже завершена или сменилась")
+                raise ValueError(tr("Операция уже завершена или сменилась"))
             self.active.stop()
-            self.progress = dict(self.progress, stopping=True, message="Остановка операции…")
+            with using(self.active.language):
+                self.progress = dict(self.progress, stopping=True, message=tr("Остановка операции…"))
             return self.progress
 
     @staticmethod
     def _cancelled(activity, *, creating=False):
         if creating:
-            return dict(state="cancelled", message=activity.title + " · Создание остановлено. Привязка не изменилась.")
+            return dict(state="cancelled", message=tr("{title} · Создание остановлено. Привязка не изменилась.", {'title': activity.title}))
         return {
             "state": "cancelled",
-            "message": activity.title + " · Операция остановлена принудительно. "
-                       "Изменения могут быть записаны частично. Проверьте результат перед повторным запуском.",
+            "message": tr("{title} · Операция остановлена принудительно. Изменения могут быть записаны частично. Проверьте результат перед повторным запуском.", {
+                'title': activity.title}),
         }
 
     def start(self, app, projects, body, update=None, *, publish=None, debug_execution=None):
@@ -426,7 +430,7 @@ class Platform:
                 address, alias, agent = execution.debug_target(folder, kind, common, address, alias)
                 exe = thin if kind == "thin" else program("1cv8")
                 if not available(folder / exe):
-                    raise ValueError("Не установлен выбранный клиент 1С · " + exe)
+                    raise ValueError(tr("Не установлен выбранный клиент 1С · {exe}", {'exe': exe}))
                 if kind != "thin":
                     common.append("/RunModeManagedApplication" if kind == "managed" else "/RunModeOrdinaryApplication")
                 if profile and profile["auth"] != "application":
@@ -436,11 +440,11 @@ class Platform:
             args = [folder / exe, "DESIGNER" if cmd == "designer" else "ENTERPRISE", *common]
             if cmd == "debug":
                 if address and not re.fullmatch(r"https?://[\w.-]+:\d{1,5}", address):
-                    raise ValueError("Пример адреса сервера отладки — http://localhost:1550")
+                    raise ValueError(tr("Пример адреса сервера отладки — http://localhost:1550"))
                 if self.debug_session and self.debug_session.active():
-                    raise ValueError("Сначала отключите активный отладчик")
+                    raise ValueError(tr("Сначала отключите активный отладчик"))
                 if not address and (base["kind"] == "server" or body.get("attachOnly")):
-                    raise ValueError("Укажите адрес сервера отладки")
+                    raise ValueError(tr("Укажите адрес сервера отладки"))
                 from debug_session import DebugSession
                 alias = alias or base.get("ref", "DefAlias")
                 server = nullcontext(address) if address else self.local_debug_server(folder)
@@ -449,7 +453,7 @@ class Platform:
                 args += ["/Debug", "-http", "/DebuggerURL", address]
             if cmd == "debug" and body.get("attachOnly"):
                 self.debug_session = session
-                self.progress = dict(state="done", message=base["name"] + " · отладчик подключён " + address)
+                self.progress = dict(state="done", message=tr("{value} · отладчик подключён {address}", {'value': base["name"], 'address': address}))
                 return self.progress
             try:
                 client = client_auth.spawn(
@@ -464,31 +468,31 @@ class Platform:
                 session.client = client
                 self.debug_session = session
             self.progress = dict(
-                state="done", message=base["name"] + " · команда запуска передана платформе " + address
+                state="done", message=tr("{value} · команда запуска передана платформе {address}", {'value': base["name"], 'address': address})
             )
-            self._event("info", "Команда запуска передана платформе", args[1])
+            self._event("info", tr("Команда запуска передана платформе"), args[1])
         else:
             check_only = update and update.check_only
             plan = [] if check_only else batch(app, projects, body, base.get("useStandalone", False))
             if cmd in ("update", "extension") and update is None:
-                raise ValueError("Обновление требует проверки синхронизации")
+                raise ValueError(tr("Обновление требует проверки синхронизации"))
             self.sync_app = app if update else None
             self.chain_id = uuid4().hex
             if update:
-                self.sync_label = "Проверка перед отладкой" if check_only else {"auto": "Обновление", "compare": "Сравнение", "full": "Полное обновление"}[update.mode]
+                self.sync_label = tr("Проверка перед отладкой") if check_only else {"auto": tr("Обновление"), "compare": tr("Сравнение"), "full": tr("Полное обновление")}[update.mode]
             self.updating = set(update_targets(app, body)) if update else set()
             total = len(plan) if not update else 2 if update.mode == "compare" else 2 * len(plan) + 2
             activity = self._activity(base["name"], total + (2 if publish else 0))
             if check_only:
-                activity.step("Подготовка проверки перед отладкой")
+                activity.step(tr("Подготовка проверки перед отладкой"))
             else:
-                self.progress = {"state": "running", "message": base["name"] + " · подготовка", "process": activity.snapshot()}
+                self.progress = {"state": "running", "message": tr("{value} · подготовка", {'value': base["name"]}), "process": activity.snapshot()}
             try:
-                threading.Thread(target=in_workspace(self.execute), args=(folder, base, common, plan, update),
+                threading.Thread(target=in_workspace(localized(self.execute)), args=(folder, base, common, plan, update),
                                  kwargs={"activity": activity, "publish": publish}, daemon=True).start()
             except RuntimeError as exc:
                 self.updating = set()
-                self.progress = dict(state="error", message="Не удалось запустить команду · " + str(exc))
+                self.progress = dict(state="error", message=tr("Не удалось запустить команду · {str}", {'str': (str(exc))}))
                 self._event("error", self.progress["message"])
         return self.progress
 
@@ -504,13 +508,13 @@ class Platform:
                     # 比较时若回退到批处理，确认时也不能静默切换到刚刚重连的代理。
                     session = current_execution(base).session
                     if session is not update.connection_session or (session is not None and not session.alive()):
-                        raise ValueError("Сеанс базы изменился. Повторите сравнение.")
+                        raise ValueError(tr("Сеанс базы изменился. Повторите сравнение."))
                 if update.body.get("verifyReview"):
                     update.verify_review(self.platform_folder(base), activity)
                 count = view.apply_selection(selection, activity, writer, update_identities)
                 if count:
                     activity.merged_projects = sorted({key for key, _ in groups})
-                    activity.step(f"Перенесено файлов в проект · {count}")
+                    activity.step(tr("Перенесено файлов в проект · {count}", {'count': format(count)}))
                 if resume:
                     update.accept_review()
                     return batch(update.app, list(update.projects.values()), update.body, base.get("useStandalone"))
@@ -523,10 +527,10 @@ class Platform:
         ticket, self.update_ticket = self.update_ticket, None
         self.merging = True
         self.updating = {p["id"] for p in update.projects.values()}
-        activity.step("Подготовка объединения")
+        activity.step(tr("Подготовка объединения"))
         initial = self.progress
         try:
-            threading.Thread(target=in_workspace(self.execute), args=(None, base, None, [], update),
+            threading.Thread(target=in_workspace(localized(self.execute)), args=(None, base, None, [], update),
                              kwargs={"merge": merge, "activity": activity}, daemon=True).start()
         except RuntimeError as exc:
             self.updating = set()
@@ -534,7 +538,7 @@ class Platform:
             self.review = view
             self.update_ticket = ticket
             self.progress = previous
-            raise ValueError("Не удалось запустить объединение · " + str(exc)) from exc
+            raise ValueError(tr("Не удалось запустить объединение · {str}", {'str': (str(exc))})) from exc
         return initial
 
     def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False):
@@ -542,12 +546,12 @@ class Platform:
             try:
                 revision = operation(activity)
                 if files_only:
-                    result = dict(state="done", message=title + " · Выгрузка завершена")
+                    result = dict(state="done", message=tr("{title} · Выгрузка завершена", {'title': title}))
                 elif create_base:
-                    result = dict(state="done", message=title + " · База создана и привязана",
+                    result = dict(state="done", message=tr("{title} · База создана и привязана", {'title': title}),
                                   createdBase=True, workspaceRevision=revision)
                 else:
-                    result = dict(state="done", message=title + " · Импорт завершён", workspaceRevision=revision)
+                    result = dict(state="done", message=tr("{title} · Импорт завершён", {'title': title}), workspaceRevision=revision)
             except Exception as exc:
                 creating = create_base or (import_new and not activity.done)
                 result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
@@ -560,14 +564,14 @@ class Platform:
         self.chain_id = uuid4().hex
         self.updating = set()
         activity = self._activity(title, total)
-        initial = dict(state="running", message=title + " · Подготовка",
+        initial = dict(state="running", message=tr("{title} · Подготовка", {'title': title}),
                        process=activity.snapshot())
         self.progress = initial
         try:
-            threading.Thread(target=in_workspace(activity.control.run), args=(execute,), daemon=True).start()
+            threading.Thread(target=in_workspace(localized(activity.control.run)), args=(execute,), daemon=True).start()
         except RuntimeError as exc:
             self.updating = set()
-            self.progress = dict(state="error", message="Не удалось запустить операцию · " + str(exc))
+            self.progress = dict(state="error", message=tr("Не удалось запустить операцию · {str}", {'str': (str(exc))}))
             raise ValueError(self.progress["message"]) from exc
         return initial
 
@@ -579,14 +583,13 @@ class Platform:
         with self.guard:
             question = self.question
             if not question or question.data["token"] != token:
-                raise ValueError("Запрос устарел. Проверьте состояние обновления.")
+                raise ValueError(tr("Запрос устарел. Проверьте состояние обновления."))
             if decision not in ("cancel", question.data["decision"]):
-                raise ValueError("Выберите доступное действие для сеансов.")
+                raise ValueError(tr("Выберите доступное действие для сеансов."))
             self.question = None
-            self.progress = {
-                "state": "running", "process": self.progress["process"],
-                "message": "Отмена обновления…" if decision == "cancel" else "Продолжение обновления…",
-            }
+            with using(self.active.language):
+                message = tr("Отмена обновления…") if decision == "cancel" else tr("Продолжение обновления…")
+            self.progress = {"state": "running", "process": self.progress["process"], "message": message}
             question.answer = decision
             question.ready.set()
             return self.progress
@@ -598,7 +601,7 @@ class Platform:
             self.question = question
             self.progress = {
                 "state": "question", "process": activity.snapshot(), "sessions": question.data,
-                "message": activity.title + " · Активные сеансы. Ожидается решение.",
+                "message": tr("{title} · Активные сеансы. Ожидается решение.", {'title': activity.title}),
             }
         question.ready.wait()
         return question.answer
@@ -636,7 +639,7 @@ class Platform:
                         activity.close_step("done")
                     except ValueError as error:
                         activity.close_step("error")
-                        message += "\nСписок сеансов недоступен. " + str(error)
+                        message += tr("\nСписок сеансов недоступен. {str}", {'str': (str(error))})
                     rows = list(http_sessions.values()) or None
                 else:
                     message, rows = diagnose(folder, base, exc, activity, for_apply=True)
@@ -652,12 +655,12 @@ class Platform:
             if decision == "cancel":
                 return None
             if expected is not None and update.checkpoint(folder, base, activity) != expected:
-                raise ValueError("За время ожидания база или проект изменились. Запустите обновление заново.")
+                raise ValueError(tr("За время ожидания база или проект изменились. Запустите обновление заново."))
             # 授权仅用于本次应用。后续重试及下一项目均不继承强制结束会话参数。
             flags = apply
-            action = title + " · Повторное применение"
+            action = tr("{title} · Повторное применение", {'title': title})
             if decision == "terminate":
-                action = title + " · Завершение сеансов и применение"
+                action = tr("{title} · Завершение сеансов и применение", {'title': title})
                 if http_sessions:
                     live = autonomous_http_sessions(session, activity)
                     for uid in http_sessions:
@@ -683,7 +686,7 @@ class Platform:
             if update and update.connection:
                 from platform_session import session_scope
 
-                report_connection = (lambda: activity.step("Подключение к базе")) if update.check_only else None
+                report_connection = (lambda: activity.step(tr("Подключение к базе"))) if update.check_only else None
                 connection = update.connection.ensure(folder or self.platform_folder(base), base,
                                                       on_connect=report_connection)
                 scope.enter_context(session_scope(connection))
@@ -693,14 +696,14 @@ class Platform:
                 reason = update.debug_status(folder, update.inspection_base(), activity)
                 activity.control.commit()
                 self.drain_builds(dict(state="done", process=activity.finish("done"), debugReason=reason,
-                                       message=base["name"] + " · " + (reason or "База актуальна")))
+                                       message=base["name"] + " · " + (reason or tr("База актуальна"))))
                 return
             if merge:
                 plan = merge()
                 if plan is None:
                     activity.control.commit()
                     self.drain_builds(dict(state="done", process=activity.finish("done"),
-                                           message=base["name"] + " · Файлы проекта записаны. База не изменена."))
+                                           message=tr("{value} · Файлы проекта записаны. База не изменена.", {'value': base["name"]})))
                     return
                 folder = self.platform_folder(base)
                 common = arguments(base)
@@ -710,10 +713,10 @@ class Platform:
                 activity.control.commit()
                 if self.review:
                     self.drain_builds(dict(state="review", review=self.review.token, process=activity.finish("review"),
-                                           message=base["name"] + " · Найдены различия. База не изменена."))
+                                           message=tr("{value} · Найдены различия. База не изменена.", {'value': base["name"]})))
                 else:
                     self.drain_builds(dict(state="done", process=activity.finish("done"), identical=True,
-                                           message=base["name"] + " · Различий нет"))
+                                           message=tr("{value} · Различий нет", {'value': base["name"]})))
                 return
             if update:
                 review = None if merge else update.before(folder, update.inspection_base(), activity)
@@ -722,14 +725,14 @@ class Platform:
                     activity.control.commit()
                     self.drain_builds(dict(state="review", review=review.token,
                                            process=activity.finish("review"),
-                                           message=base["name"]+" · Требуется сравнение. База не изменена."))
+                                           message=tr("{value} · Требуется сравнение. База не изменена.", {'value': base["name"]})))
                     return
                 archives = temporary_directory(prefix="bt-update-", ignore_cleanup_errors=True)
                 plan = update.prepare(plan, Path(archives.name), activity, folder=folder)
                 activity.total = activity.completed = len(plan) + 2 if plan else 1
                 activity.done += 1
                 if not plan:
-                    completed.append("Нет изменений. Загрузка не требуется.")
+                    completed.append(tr("Нет изменений. Загрузка не требуется."))
                 elif self.before_update:
                     self.before_update(base, activity)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
@@ -738,18 +741,18 @@ class Platform:
                     if report is None:
                         self.drain_builds({
                             "state": "cancelled", "process": activity.finish("cancelled"),
-                            "message": base["name"] + " · Обновление отменено. Ранее выполненные шаги сохранены.",
+                            "message": tr("{value} · Обновление отменено. Ранее выполненные шаги сохранены.", {'value': base["name"]}),
                         })
                         return
                     completed.extend(report)
                     activity.done += 1
             if update and plan:
                 update.after(folder, base, activity)
-            result = dict(state="done", message=base["name"] + " · Готово\n" + "\n".join(completed))
+            result = dict(state="done", message=tr("{value} · Готово\n{join}", {'value': base["name"], 'join': ("\n".join(completed))}))
             if update:
                 result.update(synchronized=True, updated=[p["id"] for p in update.projects.values()])
             if attach:
-                activity.step("Подключение к Workspace")
+                activity.step(tr("Подключение к Workspace"))
                 result["workspaceRevision"] = attach()
             else:
                 activity.control.commit()
@@ -766,13 +769,13 @@ class Platform:
                 self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
                 return
             if isinstance(exc, PlatformFailure) and message == str(exc) and {"-partial", "--partial"} & set(flags):
-                message += "\nЕсли ошибка повторится, выберите \"Полное обновление из проекта\"."
+                message += tr("\nЕсли ошибка повторится, выберите \"Полное обновление из проекта\".")
             if activity.merged_projects:
-                completed.insert(0, "Выбранные изменения уже записаны в проект.")
+                completed.insert(0, tr("Выбранные изменения уже записаны в проект."))
             result = {
                 "state": "error",
                 "message": base["name"] + " · " + message
-                + ("\nВыполнено ранее\n" + "\n".join(completed) if completed else ""),
+                + (tr("\nВыполнено ранее\n{join}", {'join': ("\n".join(completed))}) if completed else ""),
             }
             if rows:
                 result["sessions"] = {"name": base["name"], "rows": rows}
@@ -789,17 +792,17 @@ class Platform:
 
     def enqueue_build(self, source, base):
         with self.guard:
-            self.pending[source] = base
+            self.pending[source] = base, current.get()
             if not self.busy():
                 self.update_ticket = None
                 self.chain_id = uuid4().hex
                 self.sync_app = None
-                self.progress = dict(state="running", build=True, message="Сохранено · Сборка " + source.name)
+                self.progress = dict(state="running", build=True, message=tr("Сохранено · Сборка {name}", {'name': source.name}))
                 try:
-                    threading.Thread(target=in_workspace(self.drain_builds), daemon=True).start()
+                    threading.Thread(target=in_workspace(localized(self.drain_builds)), daemon=True).start()
                 except RuntimeError as exc:
                     self.pending.pop(source)
-                    self.progress = dict(state="error", build=True, message="Не удалось запустить сборку · " + str(exc))
+                    self.progress = dict(state="error", build=True, message=tr("Не удалось запустить сборку · {str}", {'str': (str(exc))}))
                     self._event("error", self.progress["message"])
             return self.progress
 
@@ -809,6 +812,10 @@ class Platform:
             self.on_finish()
 
     def drain_builds(self, previous=None):
+        with using(current.get()):
+            self._drain_builds(previous)
+
+    def _drain_builds(self, previous):
         # One outcome per command, including an early stop for comparison.
         if previous and self.events:
             self.events.platform(previous)
@@ -843,22 +850,23 @@ class Platform:
                     self._finish(summary)
                     return
                 source = next(iter(self.pending))
-                base = self.pending.pop(source)
-                title = f"{base['name']} · Сборка {source.name}"
+                base, lang = self.pending.pop(source)
+                current.set(lang)
+                title = tr("{value} · Сборка {name}", {'value': format(base['name']), 'name': format(source.name)})
                 activity = self._activity(base["name"], 1, process, build=True, **published)
-                activity.step("Сборка " + source.name, "1cv8 DESIGNER /LoadExternalDataProcessorOrReportFromFiles")
+                activity.step(tr("Сборка {name}", {'name': source.name}), "1cv8 DESIGNER /LoadExternalDataProcessorOrReportFromFiles")
             try:
                 output = activity.control.run(self.build_external, source, base, activity.returned)
                 process = activity.finish("done")
                 if output:
-                    self._event("info", "Сборка завершена · " + source.name)
-                    results[source] = dict(state="done", message=f"{base['name']} · Собрано · {output}")
+                    self._event("info", tr("Сборка завершена · {name}", {'name': source.name}))
+                    results[source] = dict(state="done", message=tr("{value} · Собрано · {output}", {'value': format(base['name']), 'output': format(output)}))
             except reader_processes.OperationStopped:
                 process = activity.finish("cancelled")
                 results[source] = self._cancelled(activity)
             except (ValueError, OSError, ET.ParseError, RuntimeError) as exc:
                 process = activity.finish("error")
-                self._event("error", "Ошибка сборки · " + source.name, str(exc))
+                self._event("error", tr("Ошибка сборки · {name}", {'name': source.name}), str(exc))
                 with self.guard:
                     if source not in self.pending:
                         results[source] = dict(state="error", message=f"{title} · {exc}")
@@ -869,11 +877,11 @@ class Platform:
         base = command_connection(base, {"command": "build"})
         folder = self.platform_folder(base)
         if source.resolve(strict=True) != source or source.with_suffix("").resolve() != source.with_suffix(""):
-            raise ValueError("Изменился путь исходников")
+            raise ValueError(tr("Изменился путь исходников"))
         suffix = EXTERNAL_FORMATS[external_object(source).tag]
         target = project_data(source) / "bin"
         if target.resolve() != target or target == source.with_suffix(""):
-            raise ValueError("Недопустимый каталог bin")
+            raise ValueError(tr("Недопустимый каталог bin"))
         destination = target / (source.stem + suffix)
         with temporary_directory(prefix="bt-build-") as tmp:
             output = Path(tmp) / destination.name
@@ -884,20 +892,20 @@ class Platform:
             try:
                 process = reader_processes.run_batch(args, cwd=tmp, timeout=180, client_base=base)
             except subprocess.TimeoutExpired:
-                raise ValueError("Истекло время ожидания сборки") from None
+                raise ValueError(tr("Истекло время ожидания сборки")) from None
             if on_return:
                 on_return(process.returncode)
             if process.returncode or not output.is_file() or not output.stat().st_size:
                 details = client_auth.redact(base, log.read_text("utf-8-sig", errors="replace"))[-2500:] if log.is_file() else ""
                 check_windows_login(args, details)
-                raise ValueError(f"1С не создала {destination.name} · код {process.returncode} {details}")
+                raise ValueError(tr("1С не создала {name} · код {returncode} {details}", {'name': format(destination.name), 'returncode': format(process.returncode), 'details': format(details)}))
             with self.guard:
                 # 新保存已排队时丢弃旧产物，保留上次成功的文件。
                 if source in self.pending:
                     return None
                 target.mkdir(parents=True, exist_ok=True)
                 if target.resolve() != target or destination.is_symlink():
-                    raise ValueError("Недопустимая ссылка в bin")
+                    raise ValueError(tr("Недопустимая ссылка в bin"))
                 if self.active:
                     self.active.commit()
                 replace_file(output, destination)
@@ -924,14 +932,14 @@ if __name__ == "__main__":
     if mode == "folder":
         print(filedialog.askdirectory(parent=root) or "")
     elif mode == "processor":
-        print(filedialog.askopenfilename(parent=root, filetypes=[("Внешние обработки и отчёты 1С", "*.xml *.epf *.erf")]) or "")
+        print(filedialog.askopenfilename(parent=root, filetypes=[(sys.argv[2], "*.xml *.epf *.erf")]) or "")
     elif mode == "restore":
-        print(filedialog.askopenfilename(parent=root, filetypes=[("Выгрузка базы", "*.dt")]) or "")
+        print(filedialog.askopenfilename(parent=root, filetypes=[(sys.argv[2], "*.dt")]) or "")
     else:
         ext = ".cf" if mode == "cf" else ".dt"
         print(
             filedialog.asksaveasfilename(
-                parent=root, defaultextension=ext, filetypes=[("Файл платформы", "*" + ext)]
+                parent=root, defaultextension=ext, filetypes=[(sys.argv[2], "*" + ext)]
             )
             or ""
         )

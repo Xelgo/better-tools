@@ -1,5 +1,6 @@
 """Support for an export obtained by Platform. Folder and Git comparisons never use it."""
 
+from language import tr
 import csv
 import re
 from collections import defaultdict
@@ -12,7 +13,7 @@ from storage import checked, project_data
 
 RULES = "Ext/ParentConfigurations.bin"
 DELIVERIES = "Ext/ParentConfigurations/"
-MODES = ("Не редактируется", "Редактируется с поддержкой", "Без поддержки")
+MODES = (tr.mark("Не редактируется"), tr.mark("Редактируется с поддержкой"), tr.mark("Без поддержки"))
 
 
 def matches_snapshot(raw, baseline):
@@ -120,7 +121,7 @@ class DatabaseRules:
         self.source = source
         self.inherited = only is not None and RULES not in only
         if self.inherited and (self.local.error or not matches_snapshot(self.local.raw, baseline)):
-            raise ValueError("Правила поддержки изменились. Повторите полное сравнение с базой.")
+            raise ValueError(tr("Правила поддержки изменились. Повторите полное сравнение с базой."))
         self.incoming = self.local if self.inherited else self.source.support
         self.modes = changed_modes(self.local, self.incoming) if self.local.raw != self.incoming.raw else {}
         self.groups = defaultdict(list)
@@ -135,12 +136,12 @@ class DatabaseRules:
                     names.setdefault(uid, name)
         for uid, mode in self.modes.items():
             parts = names.get(uid, uid).split(".")
-            path = [LABELS.get(part, part) if i % 2 == 0 else part for i, part in enumerate(parts)]
+            path = [tr(LABELS[part]) if i % 2 == 0 and part in LABELS else part for i, part in enumerate(parts)]
             if parts[0] == "Configuration":
-                path = ["Конфигурация", *path[2:]]
+                path = [tr("Конфигурация"), *path[2:]]
             elif parts[0] in GENERAL:
-                path.insert(0, "Общие")
-            yield uid, path, MODES[self.local.mode(uid)], MODES[mode]
+                path.insert(0, tr("Общие"))
+            yield uid, path, tr(MODES[self.local.mode(uid)]), tr(MODES[mode])
 
     def rewrite(self, ids):
         raw = self.local.rewrite({uid: self.modes[uid] for uid in ids})
@@ -163,7 +164,7 @@ class DatabaseRules:
                     related.update(item.get("uuid", "").lower() for item in ET.fromstring(raw).iter()
                                    if item.get("uuid", "").lower() in self.modes)
         a, b = self.local.mode(uid), self.incoming.mode(uid)
-        labels = ["Неизвестно" if data.error else MODES[mode]
+        labels = [tr("Неизвестно") if data.error else tr(MODES[mode])
                   for data, mode in ((self.local, a), (self.incoming, b))]
         return FileSupport(labels, related, bool(related or not a or not b))
 
@@ -196,6 +197,6 @@ def link_choices(changes, rows, groups):
         locked = cause is not None
         for i in linked:
             if locked and not changes[i].locked:
-                rows[i]["reason"] = f"Переносится только вместе с закрытым файлом {cause['file']}. {cause['reason']}"
+                rows[i]["reason"] = tr("Переносится только вместе с закрытым файлом {value}. {value2}", {'value': format(cause['file']), 'value2': format(cause['reason'])})
             changes[i].locked = locked
             rows[i].update(locked=locked, linked=linked)

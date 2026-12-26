@@ -1,5 +1,6 @@
 """Compare Designer exports. Only server-derived paths and byte spans are writable."""
 
+from language import localized, tr
 from codecs import BOM_UTF8
 import os
 import re
@@ -57,7 +58,7 @@ def scoped_files(root, only):
     files = {}
     for rel in only:
         if not accepted(rel):
-            raise ValueError("Недопустимый путь сравнения · " + rel)
+            raise ValueError(tr("Недопустимый путь сравнения · {rel}", {'rel': rel}))
         path = checked(root / rel)
         if path.is_file():
             files[rel] = (path.stat().st_size,)
@@ -86,6 +87,7 @@ def different_files(root, other, names, local, incoming, progress):
         with open(base + rel, "rb", buffering=0) as f:
             return f.read()
 
+    @localized
     def inspect(chunk):
         if core:
             return core.different(root, other, [(rel, rel in local, rel in incoming) for rel in chunk])
@@ -121,22 +123,23 @@ def different_files(root, other, names, local, incoming, progress):
 
 def tree_path(rel):
     parts = rel.split("/")
-    path = ["Общие"] if parts[0] in GENERAL_DIRS else []
+    path = [tr("Общие")] if parts[0] in GENERAL_DIRS else []
     for i, part in enumerate(parts[:-1]):
         if part == "Form" and i and parts[i - 1] == "Ext":
-            path.append("Форма")
+            path.append(tr("Форма"))
         elif part != "Ext":
-            path.append(DIR_LABEL.get(part, part) if i == 0 or i % 2 == 0 else part)
+            path.append(tr(DIR_LABEL[part]) if i % 2 == 0 and part in DIR_LABEL else part)
     name = Path(rel).stem
     if rel == CONFIG:
-        return ["Конфигурация"]
+        return [tr("Конфигурация")]
     if len(parts) == 2 and parts[0] == "Ext":
-        path.append("Конфигурация")
+        path.append(tr("Конфигурация"))
     if "Ext" not in parts:
         return path + [name]
     if parts[-1] == "Form.xml":
-        return path + ["Форма", "Содержимое формы"]
-    return path + [MODULES.get(name, EXTRAS.get(name, parts[-1]))]
+        return path + [tr("Форма"), tr("Содержимое формы")]
+    label = MODULES.get(name) or EXTRAS.get(name)
+    return path + [tr(label) if label else parts[-1]]
 
 
 def summary(el):
@@ -219,7 +222,7 @@ def reference_changes(x, y, pos, config, locked):
         for rel in sorted(removed | added):
             value = Path(rel).stem
             yield (
-                tree_path(rel) + ["В составе конфигурации" if config else "В составе объекта"],
+                tree_path(rel) + [tr("В составе конфигурации") if config else tr("В составе объекта")],
                 (pos, rel),
                 value if rel in removed else "—",
                 value if rel in added else "—",
@@ -249,14 +252,14 @@ def replacement_rows(a, b, rel):
         old, new = (item[int(pos.rsplit(".", 1)[1])] for item in (x, y))
         if any(len(c) or c.attrib or not (c.text or "").strip() for c in (*old, *new)):
             return
-        yield ["Описание"], DESCRIPTION, ids[0], ids[1], False
+        yield [tr("Описание")], DESCRIPTION, ids[0], ids[1], False
         members = list(reference_changes(old, new, pos, True, False))
         if members:
             yield from members
         elif normalized(old) != normalized(new):
-            yield ["Состав и порядок"], pos, summary(old), summary(new), False
+            yield [tr("Состав и порядок")], pos, summary(old), summary(new), False
     elif Path(rel).parts[-2:] == Path(object_path(kind, name)).parts:
-        yield ["Описание"], None, ids[0], ids[1], False
+        yield [tr("Описание")], None, ids[0], ids[1], False
 
 
 def fragments(left, right, rules, supplier, replacement=None):
@@ -314,19 +317,19 @@ def fragments(left, right, rules, supplier, replacement=None):
                         continue
                     sub = trail.copy()
                     if name == "Properties":
-                        sub += ["Свойства", _LABELS.get(tag(u), tag(u))]
+                        sub += [tr("Свойства"), tr(_LABELS.get(tag(u), tag(u)))]
                     elif name == "ChildObjects":
                         sub += [
-                            LABELS.get(tag(u), tag(u)),
+                            tr(LABELS.get(tag(u), tag(u))),
                             u.findtext("./{*}Properties/{*}Name") or u.text or tag(u),
                         ]
                     elif tag(u) not in ("ChildObjects", "Properties") and name != "MetaDataObject":
-                        sub += ["Служебные данные" if tag(u) == "InternalInfo" else tag(u)]
+                        sub += [tr("Служебные данные") if tag(u) == "InternalInfo" else tag(u)]
                     yield from visit(u, v, child, sub, locked)
                 return
-        label = {"ChildObjects": "Состав и порядок", "Properties": "Свойства"}.get(name)
+        label = {"ChildObjects": tr("Состав и порядок"), "Properties": tr("Свойства")}.get(name)
         yield (
-            trail + ([label] if label else []) or ["Описание"],
+            trail + ([label] if label else []) or [tr("Описание")],
             pos,
             summary(x),
             summary(y),
@@ -339,7 +342,7 @@ def fragments(left, right, rules, supplier, replacement=None):
 
     if tag(a) != "MetaDataObject":
         if not same(a, b, "0"):
-            yield [], None, "Изменено", "Изменено", False
+            yield [], None, tr("Изменено"), tr("Изменено"), False
         return
     yield from visit(a, b, "0", [], False)
 
@@ -349,7 +352,7 @@ def read(root, rel):
     if not path.exists():
         return None
     if path.stat().st_nlink != 1:
-        raise ValueError("Файл имеет несколько ссылок · " + rel)
+        raise ValueError(tr("Файл имеет несколько ссылок · {rel}", {'rel': rel}))
     return path.read_bytes()
 
 
@@ -438,6 +441,7 @@ class Comparison:
     def __init__(self, revision, title):
         self.revision = revision
         self.title = title
+        self.caption = None
         self.token = uuid4().hex
         self.temp = temporary_directory(prefix="bt-compare-")
         self.folder = Path(self.temp.name).resolve()
@@ -458,11 +462,16 @@ class Comparison:
     def close(self):
         self.temp.cleanup()
 
+    def set_title(self, text, values):
+        # Write history uses the original title, even when the comparison is in English.
+        self.title = text.format_map(values)
+        self.caption = tr(text, values)
+
     def view(self):
         return dict(
             token=self.token,
             moduleMerge=True,
-            title=self.title,
+            title=self.caption or self.title,
             rows=self.rows,
             outgoing=self.outgoing,
             database=self.can_resume,
@@ -476,10 +485,10 @@ class Comparison:
         """The base holds another configuration. Names may repeat, the UUID of the root may not."""
         names = [f'"{cfg.findtext("Properties/Name")}" {cfg.findtext("Properties/Version", "")}'.strip()
                  for cfg in (project, base)]
-        text = f"В базе другая конфигурация: {names[1]}. В проекте {names[0]}."
+        text = tr("В базе другая конфигурация: {value}. В проекте {value2}.", {'value': format(names[1]), 'value2': format(names[0])})
         if names[0] == names[1]:
-            text += " Имя и версия совпадают, но идентификаторы разные."
-        self.other = dict(name=names[1], text=text + " Проект и база не изменены.")
+            text += tr(" Имя и версия совпадают, но идентификаторы разные.")
+        self.other = dict(name=names[1], text=tr("{text} Проект и база не изменены.", {'text': text}))
 
     def show_outgoing(self, project, baseline, files, incoming):
         # 增量导出只包含数据库变更。未导出的本地改动没有可合并的右侧文本，
@@ -497,7 +506,7 @@ class Comparison:
                 database=False, stop=None):
         root = Path(project["path"])
         if root.resolve() != root or other == root:
-            raise ValueError("Выберите другую папку исходников")
+            raise ValueError(tr("Выберите другую папку исходников"))
         _cfg, ext = configuration_descriptor(root)
         if only is not None and CONFIG not in only and not supplier:
             # При выгрузке изменений платформа может не повторять неизменённый корень.
@@ -505,7 +514,7 @@ class Comparison:
         else:
             ref, other_ext = configuration_descriptor(other)
         if ext != other_ext or ext != (project["kind"] == "extension"):
-            raise ValueError("Вид исходников не совпадает с видом проекта")
+            raise ValueError(tr("Вид исходников не совпадает с видом проекта"))
         dump, source = ComparedDump(root), ComparedDump(other)
         rules = dump.support
         replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
@@ -514,7 +523,7 @@ class Comparison:
                                  or _cfg.findtext("Properties/Name") == ref.findtext("Properties/Name")))
         if supplier:
             if ext:
-                raise ValueError("Выберите основную конфигурацию")
+                raise ValueError(tr("Выберите основную конфигурацию"))
             name = ref.findtext("Properties/Name")
             version = ref.findtext("Properties/Version", "")
             vendor = ref.findtext("Properties/Vendor", "")
@@ -522,8 +531,8 @@ class Comparison:
                 a and a != b
                 for a, b in [(rules.name, name), (rules.version, version), (rules.vendor, vendor)]
             ):
-                raise ValueError("Имя, версия или поставщик не совпадают с правилами поддержки")
-            self.title = "Типовая · " + f"{name} {version} {vendor}".strip()
+                raise ValueError(tr("Имя, версия или поставщик не совпадают с правилами поддержки"))
+            self.set_title(tr.mark("Типовая · {strip}"), {'strip': (f"{name} {version} {vendor}".strip())})
         key = project["id"]
         support = None
         replaced = False
@@ -538,14 +547,14 @@ class Comparison:
             progress(0, 0)
         if only is None:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                local, incoming = pool.map(lambda path: inventory(path, stop=stop), (root, other))
+                local, incoming = pool.map(localized(lambda path: inventory(path, stop=stop)), (root, other))
         else:
             # 选择性导出只比较索引给出的路径，未导出的本地文件不表示删除。
             local, incoming = scoped_files(root, only), scoped_files(other, only)
         self.targets[key] = (dump, other, rules, None if database else local)
         names = local.keys() | incoming.keys()
         if len({os.path.normcase(n) for n in names}) != len(names):
-            raise ValueError("Различается регистр имён файлов. Согласуйте имена перед объединением.")
+            raise ValueError(tr("Различается регистр имён файлов. Согласуйте имена перед объединением."))
         owners = added_object_files(names, local, incoming)
         groups = defaultdict(list)
         members, entries = defaultdict(list), set()
@@ -572,12 +581,12 @@ class Comparison:
                     index = len(self.changes)
                     support.groups[uid].append(index)
                     self.changes.append(Change(key, rel, None, *hashes, False, rule_id=uid))
-                    self.rows.append(dict(id=index, path=[project["label"], *trail, "Поддержка"],
+                    self.rows.append(dict(id=index, path=[project["label"], *trail, tr("Поддержка")],
                                           kind="edit", left=a, right=b, locked=False, file=rel,
                                           origin="", rule=True))
                 if support.modes and support.rewrite(support.modes) == right:
                     continue
-                path = [project["label"], "Настройки поставки"]
+                path = [project["label"], tr("Настройки поставки")]
             is_xml = rel.lower().endswith(".xml")
             is_bsl = rel.lower().endswith(".bsl")
             # Pictures, help, templates and packages are opaque: any file inside Ext is taken byte for byte.
@@ -586,23 +595,23 @@ class Comparison:
             invalid_owner = owners.get(rel) == rel and not valid_added_owner(rel, right)
             reason = ""
             if rel.lower() == RULES.lower():
-                reason = ("Смена поставки или общих настроек требует отдельной проверки. "
-                          "Правила других объектов останутся без изменений."
-                          if support else "Настройки поставки нельзя перенести из этого источника.")
+                reason = (tr("Смена поставки или общих настроек требует отдельной проверки. "
+                          "Правила других объектов останутся без изменений.")
+                          if support else tr("Настройки поставки нельзя перенести из этого источника."))
             elif not (is_xml or is_bsl or resource):
-                reason = "Файл лежит вне папки Ext, IDE не знает, к чему он относится."
+                reason = tr("Файл лежит вне папки Ext, IDE не знает, к чему он относится.")
             elif replaced and is_xml and kind != "edit" and other_owner(dump, source, rel):
-                reason = "Добавить или удалить объект нельзя: его владелец из другой конфигурации."
+                reason = tr("Добавить или удалить объект нельзя: его владелец из другой конфигурации.")
             elif rules.error:
-                reason = "Не удалось прочитать правила поддержки проекта."
+                reason = tr("Не удалось прочитать правила поддержки проекта.")
             elif rules.locked:
-                reason = "Изменение конфигурации запрещено правилами поддержки."
+                reason = tr("Изменение конфигурации запрещено правилами поддержки.")
             elif invalid_owner:
-                reason = "В описании нового объекта неверный вид, имя или идентификатор."
+                reason = tr("В описании нового объекта неверный вид, имя или идентификатор.")
             # 新对象的描述文件尚未写入本地，已有文件仍按本地所有者检查，避免用传入的 UUID 绕过限制。
             elif rules.rules and (not writable(dump, source, rel, left, right, rules)
                                   or is_xml and kind != "edit" and has_lock(ET.fromstring(left or right), rules)):
-                reason = "Объект закрыт правилами поддержки или его описание не найдено."
+                reason = tr("Объект закрыт правилами поддержки или его описание не найдено.")
             modes = support.file(rel, left, right) if support and (is_xml or is_bsl or resource) else None
             exact = bool(modes and (modes.exact or resource) and not invalid_owner)
             if is_xml and kind == "edit" and not exact:
@@ -632,12 +641,12 @@ class Comparison:
                     origin = "Обе стороны"
             for trail, pos, a, b, protected in items:
                 if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
-                    trail = ["Описание"]
+                    trail = [tr("Описание")]
                 closed = reason
                 if protected and not reason:
-                    closed = ("Это описание из другой конфигурации."
+                    closed = (tr("Это описание из другой конфигурации.")
                               if replaced and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
-                              "Изменение закрыто правилами поддержки или описание принадлежит другому объекту.")
+                              tr("Изменение закрыто правилами поддержки или описание принадлежит другому объекту."))
                 change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
                 full = path + trail
                 index = len(self.changes)
@@ -700,12 +709,12 @@ class Comparison:
         dump, other, rules, _ = self.targets[change.project]
         a, b = read(dump.root, change.rel), read(other, change.rel)
         if (digest(a), digest(b)) != (change.left, change.right) or dump.support is not rules:
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         return a, b
 
     def detail(self, index):
         if type(index) is not int or not 0 <= index < len(self.changes):
-            raise ValueError("Не выбрано различие")
+            raise ValueError(tr("Не выбрано различие"))
         change = self.changes[index]
         a, b = self.pair(change)
         if change.rule_id:
@@ -715,7 +724,7 @@ class Comparison:
             if raw is None:
                 return ""
             if not change.rel.lower().endswith((".xml", ".bsl")):
-                return f"{len(raw)} Б · SHA-256 {sha256(raw).hexdigest()}"
+                return tr("{len} Б · SHA-256 {hexdigest}", {'len': format(len(raw)), 'hexdigest': format(sha256(raw).hexdigest())})
             if isinstance(change.position, tuple):
                 pos, rel = change.position
                 names = references(xml(raw)[0].find("ChildObjects"))
@@ -731,13 +740,13 @@ class Comparison:
                 start, end = _spans(raw, {change.position}, True)[change.position]
                 raw = raw[start:end]
             if len(raw) > 8 * 1024 * 1024:
-                raise ValueError("Фрагмент больше 8 МБ. Откройте файл отдельно.")
+                raise ValueError(tr("Фрагмент больше 8 МБ. Откройте файл отдельно."))
             return raw.decode("utf-8-sig")
 
         return dict(left=content(a), right=content(b))
 
     def module_results(self, selected, results):
-        error = "Неверный результат объединения модуля"
+        error = tr("Неверный результат объединения модуля")
         if not isinstance(results, list):
             raise ValueError(error)
         texts = {}
@@ -759,16 +768,16 @@ class Comparison:
         if not isinstance(ids, list) or any(
             type(i) is not int or not 0 <= i < len(self.changes) for i in ids
         ):
-            raise ValueError("Неверный выбор изменений")
+            raise ValueError(tr("Неверный выбор изменений"))
         groups = defaultdict(list)
         selected = set(ids)
         results = {} if module_results is None else self.module_results(selected, module_results)
         for i in selected:
             c = self.changes[i]
             if c.locked:
-                raise ValueError(f"Изменение недоступно · {c.rel} · {self.rows[i]['reason']}")
+                raise ValueError(tr("Изменение недоступно · {rel} · {value}", {'rel': format(c.rel), 'value': format(self.rows[i]['reason'])}))
             if not selected.issuperset(self.rows[i].get("linked", ())):
-                raise ValueError("Выберите все связанные изменения · " + c.rel)
+                raise ValueError(tr("Выберите все связанные изменения · {rel}", {'rel': c.rel}))
             groups[c.project, c.rel].append(c)
         return groups, results
 
@@ -789,7 +798,7 @@ class Comparison:
                     "Properties/ObjectBelonging") != "Adopted":
                 continue
             if not dump.permission(owner, raw, rules)[0]:
-                raise ValueError("Изменение недоступно · " + owner)
+                raise ValueError(tr("Изменение недоступно · {owner}", {'owner': owner}))
             pictures = self.form_pictures[key]
             if isinstance(pictures, str):
                 raise ValueError(pictures)
@@ -799,17 +808,17 @@ class Comparison:
                     continue
                 if item not in pictures:
                     if not target.is_file():
-                        raise ValueError(STALE)
+                        raise ValueError(tr(STALE))
                     continue
                 expected = pictures[item]
                 if target.exists():
-                    raise ValueError(STALE)
+                    raise ValueError(tr(STALE))
                 safe_file(other, item)
                 payload = read(other, item)
                 if digest(payload) != expected:
-                    raise ValueError(STALE)
+                    raise ValueError(tr(STALE))
                 if payload is None:
-                    raise ValueError("Не найдена картинка входящей формы · " + item)
+                    raise ValueError(tr("Не найдена картинка входящей формы · {item}", {'item': item}))
                 writes[target] = (None, payload)
 
     def apply(self, ids, module_results=None):
@@ -822,15 +831,15 @@ class Comparison:
         writes = {}
         identities = {}
         if activity:
-            activity.step("Проверка правил поддержки")
+            activity.step(tr("Проверка правил поддержки"))
         if any(not support.verify(read) for support in self.database_rules.values()):
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         # 数据库比较只重读所选文件，pair 和 commit 分别校验两侧内容和写入前的原文。
         for dump, _, rules, local in self.targets.values():
             if dump.support is not rules or (local is not None and inventory(dump.root) != local):
-                raise ValueError(STALE)
+                raise ValueError(tr(STALE))
         if activity:
-            activity.step("Проверка выбранных файлов и объединение")
+            activity.step(tr("Проверка выбранных файлов и объединение"))
         for (project, rel), changes in groups.items():
             first = changes[0]
             a, b = self.pair(first)
@@ -843,7 +852,7 @@ class Comparison:
                 updated = line_endings(
                     text.encode("utf-8-sig" if original.startswith(BOM_UTF8) else "utf-8"), original)
                 if len(updated) > 8 * 1024 * 1024:
-                    raise ValueError("Результат объединения модуля больше 8 МБ")
+                    raise ValueError(tr("Результат объединения модуля больше 8 МБ"))
             elif any(c.position == DESCRIPTION for c in changes):
                 newline = line_endings(b"\n", a)
                 refs = [c.position for c in changes if isinstance(c.position, tuple)]
@@ -886,7 +895,7 @@ class Comparison:
         for dump, _, _, _ in self.targets.values():
             validate_structure(dump.root, writes)
         if activity:
-            activity.step("Запись файлов проекта и резервных копий")
+            activity.step(tr("Запись файлов проекта и резервных копий"))
         # 仅提交阶段与文档读写互斥，等待平台和扫描目录不占用 HTTP 写锁。
         with writer if writer is not None else nullcontext():
             commit(writes, self.token, activity, update_identities, identities, title=self.title)
@@ -941,7 +950,7 @@ def validate_structure(root, writes):
             return set()
         obj = xml(raw)
         if obj.tag != "MetaDataObject" or not len(obj):
-            raise ValueError("Неверное описание метаданных · " + path.name)
+            raise ValueError(tr("Неверное описание метаданных · {name}", {'name': path.name}))
         base = root if path == root / CONFIG else path.with_suffix("")
         return {
             base / object_path(item.tag, item.text.strip())
@@ -964,23 +973,23 @@ def validate_structure(root, writes):
                 idx -= 2
             parent = root.joinpath(*parts[:idx]).with_suffix(".xml") if idx else root / CONFIG
             if new is not None and not exists(parent):
-                raise ValueError("Выберите также описание объекта · " + str(parent))
+                raise ValueError(tr("Выберите также описание объекта · {str}", {'str': (str(parent))}))
             continue
         if path.suffix.lower() != ".xml":
-            raise ValueError("Неизвестный файл " + path.name)
+            raise ValueError(tr("Неизвестный файл {name}", {'name': path.name}))
         a, b = refs(path, old), refs(path, new)
         for child in a ^ b:
             if exists(child) != (child in b):
-                raise ValueError("Согласуйте состав объекта и описание · " + child.name)
+                raise ValueError(tr("Согласуйте состав объекта и описание · {name}", {'name': child.name}))
         if old is None or new is None:
             if len(parts) < 2:
-                raise ValueError("Нельзя удалить конфигурацию")
+                raise ValueError(tr("Нельзя удалить конфигурацию"))
             parent = root / CONFIG if len(parts) == 2 else path.parent.parent.with_suffix(".xml")
             if parent not in owners:
                 owner = writes[parent][1] if parent in writes else read(root, parent.relative_to(root))
                 owners[parent] = refs(parent, owner)
             if (path in owners[parent]) != (new is not None):
-                raise ValueError("Выберите также изменение состава · " + parent.name)
+                raise ValueError(tr("Выберите также изменение состава · {name}", {'name': parent.name}))
             rest = path.with_suffix("").rglob("*") if new is None else ()
             if left := next((p for p in rest if p.is_file() and exists(p)), None):
-                raise ValueError(f"Остались файлы объекта · {path.name} · {left.relative_to(root).as_posix()}")
+                raise ValueError(tr("Остались файлы объекта · {name} · {as_posix}", {'name': format(path.name), 'as_posix': format(left.relative_to(root).as_posix())}))

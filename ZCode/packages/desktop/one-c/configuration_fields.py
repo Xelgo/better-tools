@@ -1,5 +1,6 @@
 """Editable root properties of Designer configurations and extensions."""
 
+from language import tr
 from xml.sax.saxutils import escape
 
 from xml_schema import Field
@@ -104,14 +105,14 @@ def list_value(field):
 def render_values(key, value):
     rows = [s.strip() for s in value.splitlines() if s.strip()]
     if len(rows) != len(set(rows)):
-        raise ValueError("Уберите повторяющиеся значения")
+        raise ValueError(tr("Уберите повторяющиеся значения"))
     items = []
     for row in rows:
         content = escape(row)
         if key == "AllowedIncomingShareRequestTypes":
             tag, _, data = row.partition("=")
             if tag not in ("mime", "uti", "ext") or not data.strip():
-                raise ValueError("Укажите по одному типу в строке, например ext=txt или mime=text/plain")
+                raise ValueError(tr("Укажите по одному типу в строке, например ext=txt или mime=text/plain"))
             content = "".join(f"<app:{k}>{escape(data)}</app:{k}>" if tag == k else f"<app:{k}/>"
                               for k in ("mime", "uti", "ext"))
             content += ('<app:processingVariant xsi:type="xs:decimal">0</app:processingVariant>'
@@ -125,7 +126,7 @@ def compatibility_modes(modern):
     if modern:
         versions.append("8.5.1")
     return {"DontUse": "Не использовать",
-            **{"Version" + v.replace(".", "_"): "Версия " + v for v in reversed(versions)}}
+            **{"Version" + v.replace(".", "_"): tr("Версия {v}", {"v": v}) for v in reversed(versions)}}
 
 
 def fields(cfg, version):

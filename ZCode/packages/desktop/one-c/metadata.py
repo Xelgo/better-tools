@@ -1,4 +1,5 @@
 """Read a hierarchical Designer XML export. No writes into the configuration."""
+from language import tr
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -23,9 +24,9 @@ NAME = re.compile(r"(?:[^\W\d]|_)[\w]{0,79}")
 
 def validate_name(value):
     if not isinstance(value, str) or not NAME.fullmatch(value):
-        raise ValueError("Имя должно начинаться с буквы или _ и содержать до 80 букв, цифр или _")
+        raise ValueError(tr("Имя должно начинаться с буквы или _ и содержать до 80 букв, цифр или _"))
     if re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", value, re.IGNORECASE):
-        raise ValueError("Имя зарезервировано системой")
+        raise ValueError(tr("Имя зарезервировано системой"))
     return value
 
 
@@ -44,7 +45,7 @@ def _support_tail(raw, offset):
         token = _TOKEN.match(raw, offset)
         if (not token or token[2] != (b'}' if last else b',')
                 or not re.fullmatch(pattern, token[1])):
-            raise ValueError('Повреждены параметры поддержки формата 6')
+            raise ValueError(tr('Повреждены параметры поддержки формата 6'))
         offset = token.end()
         return token[1]
 
@@ -64,7 +65,7 @@ def _support_tail(raw, offset):
         take(rb'[01]')
         take(rb'-?\d+', last=index == 3)
     if raw[offset:].strip():
-        raise ValueError('Неизвестные данные после параметров поддержки')
+        raise ValueError(tr('Неизвестные данные после параметров поддержки'))
     return update_available, warning_mode
 
 
@@ -86,7 +87,7 @@ class Support:
             return
         header = _HEADER.match(raw)
         if not header:
-            raise ValueError('Ожидается одна поставка формата 6.')
+            raise ValueError(tr('Ожидается одна поставка формата 6.'))
         # File state and storage mode are independent. Changing the mode cannot create the supplier CF.
         self.file_state = 'Normal' if header[1] == b'0' else 'Distributive'
         self.parent_id = header[2].decode().lower()
@@ -97,16 +98,16 @@ class Support:
         for _ in range(int(header[6])):
             item = _RULE.match(raw, offset)
             if not item:
-                raise ValueError('Не удалось прочитать правила поддержки')
+                raise ValueError(tr('Не удалось прочитать правила поддержки'))
             uid = item[3].decode().lower()
             if uid in self.rules:
-                raise ValueError('Повторяющийся объект поставки')
+                raise ValueError(tr('Повторяющийся объект поставки'))
             if item[3].lower() != item[4].lower():
                 self.parent_ids[uid] = item[4].decode().lower()
             self.rules[uid] = (int(item[1]), int(item[2]), offset)
             offset = item.end()
         if not self.rules:
-            raise ValueError('В поставке отсутствуют правила объектов')
+            raise ValueError(tr('В поставке отсутствуют правила объектов'))
         self.update_available, self.new_warning_mode = _support_tail(raw, offset)
 
     @property
@@ -123,13 +124,13 @@ class Support:
     def enable_editing(self, root_id, objects=0):
         """Open the root. The other objects get one rule: 0 keeps them locked, 1 edits them with support."""
         if not self.locked or self.error or not self.name.isidentifier():
-            raise ValueError('Включить изменения можно только для закрытой поставки формата 6')
+            raise ValueError(tr('Включить изменения можно только для закрытой поставки формата 6'))
         if root_id not in self.rules:
-            raise ValueError('В правилах поставки нет UUID конфигурации')
+            raise ValueError(tr('В правилах поставки нет UUID конфигурации'))
         if self.rules[root_id][1] == 2:
-            raise ValueError('Поставщик запретил изменение корня конфигурации')
+            raise ValueError(tr('Поставщик запретил изменение корня конфигурации'))
         if type(objects) is not int or objects not in (0, 1):
-            raise ValueError('Недопустимое правило для объектов поставки')
+            raise ValueError(tr('Недопустимое правило для объектов поставки'))
         header = _HEADER.match(self.raw)
         result = bytearray(self.raw)
         # 仅切换到 Normal/File 会让被全局锁遮蔽的可编辑规则全部生效。按本地 UUID 解锁配置根，其余对象用用户选择的规则。
@@ -141,14 +142,14 @@ class Support:
 
     def rewrite(self, changes):
         if self.error or self.locked or not self.rules or not isinstance(changes,dict):
-            raise ValueError('Невозможно записать правила поддержки в этом режиме')
+            raise ValueError(tr('Невозможно записать правила поддержки в этом режиме'))
         result = bytearray(self.raw)
         for uid, mode in changes.items():
             if uid not in self.rules or type(mode) is not int or mode not in (0,1,2):
-                raise ValueError('Недопустимый объект или правило поддержки')
+                raise ValueError(tr('Недопустимый объект или правило поддержки'))
             _, delivery, pos = self.rules[uid]
             if delivery == 2 and mode != 0:
-                raise ValueError('Поставщик запретил изменение объекта')
+                raise ValueError(tr('Поставщик запретил изменение объекта'))
             result[pos] = 48 + mode
         return bytes(result)
 
@@ -177,7 +178,7 @@ class Support:
         rows = [[uid,names.get(uid,''),mode,delivery,self.parent_ids.get(uid)]
                 for uid,(mode,delivery,_) in self.rules.items()]
         rows.extend([uid,name,2,None] for uid,name in names.items() if uid not in self.rules)
-        return dict(**self.summary(), rows=rows, labels=dict(LABELS, Configuration='Конфигурация'))
+        return dict(**self.summary(), rows=rows, labels=dict({k: tr(v) for k, v in LABELS.items()}, Configuration=tr('Конфигурация')))
 
     def locked_folders(self, root):
         # 跳过锁定对象自身的 Ext，不能跳过 Forms 等有独立支持规则的子目录。
@@ -313,7 +314,7 @@ def external_object(file):
     root = xml(file)
     if (root.tag != "MetaDataObject" or len(root) != 1 or root[0].tag not in EXTERNAL_FORMATS
             or not root[0].findtext("Properties/Name")):
-        raise ValueError("В XML нет внешней обработки или отчёта")
+        raise ValueError(tr("В XML нет внешней обработки или отчёта"))
     return root[0]
 
 
@@ -326,7 +327,7 @@ def node(label, kind, **keys):
     return dict(label=label,kind=kind,**keys)
 
 def group(t,children):
-    return node(LABELS.get(t,t),'group',type=t,children=children)
+    return node(tr(LABELS[t]) if t in LABELS else t,'group',type=t,children=children)
 
 PICTURE_TYPES = {"png": "png", "jpg": "jpeg", "gif": "gif", "bmp": "bmp", "ico": "x-icon", "svg": "svg+xml"}
 
@@ -360,7 +361,7 @@ class Dump:
                 except FileNotFoundError:
                     stamp=()
                 if file.resolve()!=file or file.is_symlink():
-                    raise ValueError('Недопустимая ссылка на файл поддержки')
+                    raise ValueError(tr('Недопустимая ссылка на файл поддержки'))
                 index=self.root/'ConfigDumpInfo.xml'
                 if stamp and index.is_file():
                     stat=index.stat()
@@ -374,7 +375,7 @@ class Dump:
                 return data
             except (OSError,ValueError,csv.Error) as exc:
                 data=Support()
-                data.error='Только чтение. '+str(exc)
+                data.error=tr("Только чтение. {str}", {'str': (str(exc))})
                 self._support,self._stamp=data,stamp if isinstance(exc,(ValueError,csv.Error)) else None
                 return data
 
@@ -476,12 +477,12 @@ class Dump:
         p=(self.root/rel).resolve()
         # 同一个目录可以有多个处理文件，只允许访问当前描述文件及同名子目录。
         if self.external and p != self.root/self.external and not p.is_relative_to(self.source_root):
-            raise ValueError('Файл не принадлежит внешней обработке или отчёту')
+            raise ValueError(tr('Файл не принадлежит внешней обработке или отчёту'))
         package = re.fullmatch(r'XDTOPackages/\w+/Ext/Package\.bin', str(rel)) and p == self.root / rel
         if not p.is_relative_to(self.root) or is_service_path(p.relative_to(self.root)) or ':' in str(rel) or (
                 p.suffix.lower() not in ('.xml','.bsl') and not package
                 and not (templates.RESOURCE.fullmatch(str(rel)) and p == self.root / rel)):
-            raise ValueError('Недопустимый путь к файлу')
+            raise ValueError(tr('Недопустимый путь к файлу'))
         return p
 
     def modules(self, base, kind=None):
@@ -492,7 +493,7 @@ class Dump:
         if not self.external and kind not in ("Form","CommonForm"):
             paths.update(ext/(stem+".bsl") for stem in SLOTS.get(kind, ()))
         for f in sorted(paths,key=lambda f:(f.stem!='ObjectModule', f.name)):
-            result.append(node(MODULES.get(f.stem,f.stem),'bsl',path=f.relative_to(self.root).as_posix()))
+            result.append(node(tr(MODULES[f.stem]) if f.stem in MODULES and f.stem != 'Module' else MODULES.get(f.stem,f.stem),'bsl',path=f.relative_to(self.root).as_posix()))
         return result
 
     def mark_adoption(self, entry):
@@ -528,7 +529,7 @@ class Dump:
                         children=self.children(self.external),support=self.support.mode(''),
                         supportId='',delivery=self.support.summary())
         cfg=xml(self.path('Configuration.xml')).find('Configuration')
-        if cfg is None: raise ValueError('В Configuration.xml отсутствует Configuration')
+        if cfg is None: raise ValueError(tr('В Configuration.xml отсутствует Configuration'))
         props=cfg.find('Properties')
         groups=defaultdict(list)
         extension = props.find("ConfigurationExtensionPurpose") is not None
@@ -549,7 +550,7 @@ class Dump:
         data=self.support
         uid=cfg.get('uuid','').lower()
         mode=data.mode(uid)
-        children=[node('Общие','group',type='General',children=common),*sections]
+        children=[node(tr('Общие'),'group',type='General',children=common),*sections]
         self.mark_tree(children,data,(mode,uid))
         return dict(name=props.findtext('Name'),title=localized(props,'Synonym') or props.findtext('Name'),
                     version=props.findtext('Version'),vendor=props.findtext('Vendor'),count=count,
@@ -587,7 +588,7 @@ class Dump:
             return []
         cfg=xml(self.path('Configuration.xml')).find('Configuration')
         if cfg is None:
-            raise ValueError('В Configuration.xml отсутствует Configuration')
+            raise ValueError(tr('В Configuration.xml отсутствует Configuration'))
         objects={}
         for child in cfg.findall('ChildObjects/*'):
             name=(child.text or '').strip()
@@ -603,7 +604,7 @@ class Dump:
                 # Partial Designer exports may omit some referenced objects.
                 return set()
             if definition is None:
-                raise ValueError(f'Нет описания подсистемы в {rel}')
+                raise ValueError(tr("Нет описания подсистемы в {rel}", {'rel': format(rel)}))
             paths=set()
             for item in definition.findall('Properties/Content/Item'):
                 # Nested references belong to their enclosing top-level object.
@@ -629,7 +630,7 @@ class Dump:
         owner = xml(self.path(rel))[0]
         name = owner.findtext("Properties/Name")
         if not name or owner.tag not in LABELS:
-            raise ValueError("Нет имени объекта")
+            raise ValueError(tr("Нет имени объекта"))
         key = f"{owner.tag}.{name}".casefold()
         cfg = xml(self.path("Configuration.xml"))
         rows = []
@@ -639,10 +640,10 @@ class Dump:
             try:
                 props = xml(self.path(path)).find("CommonAttribute/Properties")
                 if props is None:
-                    raise ValueError("Нет свойств общего реквизита")
+                    raise ValueError(tr("Нет свойств общего реквизита"))
             except (OSError, ET.ParseError, ValueError) as exc:
-                rows.append(dict(name=label, error="Нет файла" if isinstance(exc, FileNotFoundError)
-                                 else "Ошибка чтения"))
+                rows.append(dict(name=label, error=tr("Нет файла") if isinstance(exc, FileNotFoundError)
+                                 else tr("Ошибка чтения")))
                 continue
             override = next((item for item in props.findall("Content/Item")
                              if item.findtext("Metadata", "").strip().casefold() == key), None)
@@ -665,11 +666,11 @@ class Dump:
             'Role': ('/Ext/Rights.xml', 'object'),
         }
         if kind not in sources:
-            raise ValueError('Неизвестный вид связи')
+            raise ValueError(tr('Неизвестный вид связи'))
         source=xml(self.path(rel))[0]
         name=source.findtext('Properties/Name')
         if not name or source.tag not in LABELS:
-            raise ValueError('Нет имени объекта')
+            raise ValueError(tr('Нет имени объекта'))
         key=f'{source.tag}.{name}'.casefold()
         suffix,query=sources[kind]
         result=[]
@@ -695,18 +696,18 @@ class Dump:
                 detail=''
                 if kind=='Role':
                     detail=', '.join((right.findtext('name') or '')+' — '+
-                                     ('да' if right.findtext('value')=='true' else 'нет')
+                                     (tr('да') if right.findtext('value')=='true' else tr('нет'))
                                      for right in item.findall('right'))
                 elif kind=='ExchangePlan':
-                    detail='Авторегистрация — '+{'Allow':'разрешена','Deny':'запрещена'}.get(
-                        item.findtext('AutoRecord'),item.findtext('AutoRecord',''))
+                    detail=tr("Авторегистрация — {get}", {'get': ({'Allow':tr('разрешена'),'Deny':tr('запрещена')}.get(
+                        item.findtext('AutoRecord'),item.findtext('AutoRecord','')))})
                 result.append(dict(name=label,target=path,detail=detail))
                 break
         return dict(items=result,missing=missing)
 
     def children(self, rel, raw=None):
         file=self.path(rel)
-        if file.suffix.lower()!='.xml': raise ValueError('Требуется описание метаданных')
+        if file.suffix.lower()!='.xml': raise ValueError(tr('Требуется описание метаданных'))
         obj=xml(file if raw is None else raw)[0]
         data=self.support
         uid=obj.get('uuid','').lower()
@@ -779,17 +780,17 @@ class Dump:
         for file, kind, label in templates.entries(template, ext):
             result.append(node(label, kind, path=base+'/Ext/'+file, exists=(ext/file).is_file()))
         if obj.tag == 'XDTOPackage' and len(Path(rel).parts) == 2:
-            result.append(node('Пакет XDTO', 'xdto', path=base+'/Ext/Package.bin', exists=(ext/'Package.bin').is_file()))
+            result.append(node(tr('Пакет XDTO'), 'xdto', path=base+'/Ext/Package.bin', exists=(ext/'Package.bin').is_file()))
         role = obj.tag == 'Role' and len(Path(rel).parts)==2
         if role:
-            result.append(node('Права','rights',path=base+'/Ext/Rights.xml',exists=(ext/'Rights.xml').is_file()))
+            result.append(node(tr('Права'),'rights',path=base+'/Ext/Rights.xml',exists=(ext/'Rights.xml').is_file()))
         exchange = obj.tag == 'ExchangePlan' and len(Path(rel).parts) == 2
         if exchange:
-            result.append(node(EXTRAS['Content'], 'exchange', path=base+'/Ext/Content.xml',
+            result.append(node(tr(EXTRAS['Content']), 'exchange', path=base+'/Ext/Content.xml',
                                exists=(ext/'Content.xml').is_file()))
         predefined = obj.tag in PREDEFINED and len(Path(rel).parts) == 2
         if predefined:
-            result.append(node(EXTRAS['Predefined'], 'predefined', path=base+'/Ext/Predefined.xml',
+            result.append(node(tr(EXTRAS['Predefined']), 'predefined', path=base+'/Ext/Predefined.xml',
                                exists=(ext/'Predefined.xml').is_file()))
         for f in sorted(ext.glob('*.xml')):
             if f.name == 'Template.xml' and template in templates.SCHEMES:
@@ -801,12 +802,12 @@ class Dump:
             if (f.stem in ('Template','CommonTemplate') and obj.tag in ('Template','CommonTemplate')
                     and f.is_file()):
                 label, kind = {
-                    'SpreadsheetDocument': ('Табличный документ', 'sheet'),
-                    'DataCompositionSchema': ('Схема компоновки данных', 'dcs'),
-                }.get(obj.findtext('Properties/TemplateType'), (EXTRAS['Template'], 'xml'))
+                    'SpreadsheetDocument': (tr('Табличный документ'), 'sheet'),
+                    'DataCompositionSchema': (tr('Схема компоновки данных'), 'dcs'),
+                }.get(obj.findtext('Properties/TemplateType'), (tr(EXTRAS['Template']), 'xml'))
                 result.append(node(label, kind, path=f.relative_to(self.root).as_posix()))
             elif f.stem in EXTRAS and f.is_file():
-                result.append(node(EXTRAS[f.stem],'xml',path=f.relative_to(self.root).as_posix()))
+                result.append(node(EXTRAS[f.stem] if f.stem == 'Help' else tr(EXTRAS[f.stem]),'xml',path=f.relative_to(self.root).as_posix()))
         self.mark_tree(result,data,parent)
         return result
 
@@ -814,7 +815,7 @@ class Dump:
         result=[]
         # The tree shows a form with a layout as one row. A module without a layout opens only from its own row.
         layout=self.path(base+"/Ext/Form.xml").is_file()
-        for name,label,kind in [('Form/Module.bsl','Модуль формы','bsl'),('Form.xml','Описание формы','xml')]:
+        for name,label,kind in [('Form/Module.bsl',tr('Модуль формы'),'bsl'),('Form.xml',tr('Описание формы'),'xml')]:
             rel=f'{base}/Ext/{name}'
             if self.path(rel).is_file() or kind=="bsl" and not self.external and layout:
                 result.append(node(label,kind,path=rel,inline=layout))
@@ -1043,7 +1044,7 @@ class Dump:
 
     def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None):
         root=xml(self.path(rel) if raw is None else raw)
-        if root.tag!='Form': raise ValueError('Нет описания управляемой формы')
+        if root.tag!='Form': raise ValueError(tr('Нет описания управляемой формы'))
         reader = self
         if root.find('BaseForm') is not None:
             import extension_forms
