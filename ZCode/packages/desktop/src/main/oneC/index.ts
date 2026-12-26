@@ -151,6 +151,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     (
       await dialog.showOpenDialog({
         title: tr("better tools — выберите папку рабочей области"),
+        buttonLabel: tr("Выбрать"),
         properties: ["openDirectory"],
       })
     ).filePaths[0];
@@ -377,6 +378,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         throw new Error(tr("Выбор папки доступен только в окне рабочей области"));
       const result = await dialog.showOpenDialog(win, {
         title: tr("Выберите папку"),
+        buttonLabel: tr("Выбрать"),
         properties: ["openDirectory", "createDirectory"],
       });
       return result.canceled ? "" : result.filePaths[0] ?? "";
@@ -387,6 +389,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         throw new Error(tr("Экспорт настроек доступен только в окне рабочей области"));
       const { canceled, filePath } = await dialog.showSaveDialog(win, {
         title: tr("Экспорт настроек IDE"),
+        buttonLabel: tr("Сохранить"),
         defaultPath: name,
         filters: [{ name: tr("Настройки IDE"), extensions: ["json"] }],
       });

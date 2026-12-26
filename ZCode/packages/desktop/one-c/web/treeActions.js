@@ -42,7 +42,7 @@ window.installTreeActions = function installTreeActions() {
     $("clearSub").innerHTML = icon("filter") + esc(subsystemFilter.label(choice)) + icon("x");
     $("clearSub").title = tr("{value}\nОтключить отбор", { value: (subsystemFilter.title(choice)) + "" });
     $("total").textContent =
-      tr("{value} объектов метаданных", { value: ((subsystemPaths?.size ?? configuration.count).toLocaleString("ru")) + "" });
+      tr("{value} объектов метаданных", { value: ((subsystemPaths?.size ?? configuration.count).toLocaleString(document.documentElement.lang)) + "" });
     paint();
   }
   window.clearSubsystems = () => setSubsystems({ ...subsystemChoice, names: [], none: false }, null);

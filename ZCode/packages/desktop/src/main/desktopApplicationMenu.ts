@@ -98,7 +98,7 @@ function buildApplicationMenuTemplate(options: {
 }): Electron.MenuItemConstructorOptions[] {
   const getLabel = (id: (typeof desktopMenuMessageIds)[keyof typeof desktopMenuMessageIds]) =>
     getDesktopMenuLabel(
-      process.env.ZCODE_1C_ROOT && process.env.BETTER_TOOLS_LANGUAGE === "1" ? oneCLocale : options.currentApplicationLocale,
+      process.env.ZCODE_1C_ROOT ? oneCLocale : options.currentApplicationLocale,
       id,
     );
   const getAppLabel = (id: (typeof desktopMenuMessageIds)[keyof typeof desktopMenuMessageIds]) =>

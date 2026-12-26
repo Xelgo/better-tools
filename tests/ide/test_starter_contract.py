@@ -107,6 +107,7 @@ class Native(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.home = self.root / "Профиль/one-c"
         self.home.mkdir(parents=True)
+        (self.home / "starter-language.json").write_text('{"language":"ru"}', "utf8")
         self.file = self.home / "applications.json"
         self.parent = self.root / "Йога"
         self.parent.mkdir()
@@ -230,7 +231,8 @@ class StarterContract(Native):
                 self.assertEqual(copy.read_bytes(), before)
                 self.assertEqual(json.loads(self.file.read_bytes()),
                                  dict(directory=str(folder), ide={"1.2.3": str(self.parent)}, **extra))
-                self.assertEqual([p.name for p in self.home.iterdir() if p.suffix != ".lock"], [self.file.name])
+                self.assertCountEqual([p.name for p in self.home.iterdir() if p.suffix != ".lock"],
+                                      [self.file.name, "starter-language.json"])
                 state = self.call("list")
                 self.assertEqual(state["directory"], str(folder))
         before = self.file.read_bytes()

@@ -50,7 +50,7 @@ def read_xml(root, rel):
 
 def broken_xml(rel, exc):
     # The position alone does not tell which of the thousands of sources is broken.
-    return ValueError(tr("Ошибка XML в файле {rel} · {exc}", {'rel': format(rel), 'exc': format(exc)}))
+    return ValueError(tr.shared("Ошибка XML в файле {rel} · {exc}", {"rel": rel, "exc": str(exc)}))
 
 
 def blank_xml(root, rel):

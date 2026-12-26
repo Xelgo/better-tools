@@ -51,7 +51,7 @@ window.metadataTools = (() => {
     }
     folder.children.push(...link([item], folder));
     configuration.count++;
-    if (!subsystemPaths) $("total").textContent = tr("{value} объектов метаданных", { value: (configuration.count.toLocaleString("ru")) + "" });
+    if (!subsystemPaths) $("total").textContent = tr("{value} объектов метаданных", { value: (configuration.count.toLocaleString(document.documentElement.lang)) + "" });
     window.clearSubsystems();
     locate(item);
     reveal();

@@ -106,6 +106,13 @@ async function check(tmp) {
   try {
     const page = desktop.windows()[0] || await desktop.firstWindow();
     await page.waitForSelector("#addProject", { state: "attached" });
+    if (await page.getAttribute("html", "lang") !== "ru") {
+      await page.click("#ideSettings");
+      await page.click('[data-section="interface"]');
+      await page.selectOption("#wsLanguage", "ru");
+      await page.click("#wsApply");
+      await Promise.all([page.waitForEvent("domcontentloaded"), page.click(".question .yes")]);
+    }
     await page.bringToFront();
     const win = await desktop.browserWindow(page);
     await win.evaluate(w => w.focus());

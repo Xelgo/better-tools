@@ -9,10 +9,12 @@ async function check() {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), "lang-"));
   const root = path.join(profile, "workspace");
   await fs.mkdir(root);
+  const target = path.resolve(process.argv[2]);
+  const packaged = (await fs.stat(target)).isFile();
   const desktop = await _electron.launch({
-    executablePath: require("electron"),
-    args: [path.resolve(process.argv[2])],
-    env: { ...process.env, BETTER_TOOLS_LANGUAGE: "1", ONEC_NO_LSP: "1",
+    executablePath: packaged ? target : require("electron"),
+    args: packaged ? [] : [target],
+    env: { ...process.env, ONEC_NO_LSP: "1",
       ZCODE_DATA_BASE_DIR: profile, ZCODE_1C_ROOT: root },
   });
   try {
@@ -21,6 +23,16 @@ async function check() {
     const first = await desktop.evaluate(({ app }) => app.getPreferredSystemLanguages()[0]);
     const system = /^ru(-|$)/i.test(first) ? "ru" : "en";
     assert.equal(await page.locator("html").getAttribute("lang"), system);
+    await desktop.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = async (_parent, options) => {
+        globalThis.openOptions = options;
+        return { canceled: true, filePaths: [] };
+      };
+      dialog.showSaveDialog = async (_parent, options) => {
+        globalThis.saveOptions = options;
+        return { canceled: true };
+      };
+    });
     for (const lang of system === "en" ? ["ru", "en"] : ["en", "ru"]) {
       await page.click("#ideSettings");
       await page.click('[data-section="interface"]');
@@ -39,6 +51,13 @@ async function check() {
       await Promise.all([page.waitForEvent("domcontentloaded"), page.click(".question .yes")]);
       await page.waitForFunction("window.oneCLanguage && window.openReference");
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
+      await page.evaluate(() => oneCChooseFolder());
+      await page.evaluate(() => oneCSaveSettings("settings.json", "{}"));
+      const titles = await desktop.evaluate(() => [globalThis.openOptions, globalThis.saveOptions]
+        .map(({ title, buttonLabel }) => [title, buttonLabel]));
+      assert.deepEqual(titles, lang === "ru"
+        ? [["Выберите папку", "Выбрать"], ["Экспорт настроек IDE", "Сохранить"]]
+        : [["Select folder", "Select"], ["Export IDE settings", "Save"]]);
       if (!process.env.LANGUAGE_SHOTS || process.env.GITHUB_ACTIONS !== "true" || process.platform !== "linux") continue;
       for (const theme of ["light", "dark"]) {
         await page.evaluate(theme => ideTheme.set(theme), theme);

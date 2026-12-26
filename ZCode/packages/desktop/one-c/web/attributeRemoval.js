@@ -187,7 +187,7 @@ window.attributeRemoval = (() => {
     }
     $("attributeProgress").textContent =
       tr(
-        "Проверено файлов XML и BSL — {value}{value2}", { value: (report.files.toLocaleString("ru")) + "", value2: (report.total
+        "Проверено файлов XML и BSL — {value}{value2}", { value: (report.files.toLocaleString(document.documentElement.lang)) + "", value2: (report.total
         ? tr(". Совпадений — {total}, из них только по имени — {possible}.", { total: (report.total) + "", possible: (report.possible) + "" })
         : tr(". Совпадений не найдено.")) + "" }
       );

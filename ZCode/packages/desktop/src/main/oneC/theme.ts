@@ -23,7 +23,6 @@ export function savedTheme(folder: string) {
 }
 
 export function savedLanguage(folder: string | undefined, system: string) {
-  if (process.env.BETTER_TOOLS_LANGUAGE !== "1") return "ru";
   const value = folder && preference(folder, "language");
   return value === "ru" || value === "en" ? value : /^ru(-|$)/i.test(system) ? "ru" : "en";
 }

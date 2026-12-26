@@ -20,7 +20,8 @@ SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TEST
 def run(file, options):
     """Return the output, the result of unittest and the time of one file."""
     start = monotonic()
-    env = dict(os.environ)
+    # Existing scenarios check Russian labels. The language tests supply their own system preference.
+    env = dict(os.environ, ONEC_SYSTEM_LANGUAGE="ru-RU")
     if os.name == "nt":
         # test_proxy.py changes the proxy settings of Windows, others must reach their own servers meanwhile.
         env["NO_PROXY"] = "127.0.0.1,localhost"

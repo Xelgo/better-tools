@@ -284,7 +284,7 @@ function showManager(result) {
   displayAnalyzer();
   $("#progress").textContent = "";
   errorText.textContent = "";
-  $("#languageField").hidden = !document.documentElement.dataset.language || edit.open;
+  $("#languageField").hidden = edit.open;
   if (!manager.open) manager.showModal();
   readAnalyzer();
 }

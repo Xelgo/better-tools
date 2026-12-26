@@ -645,7 +645,7 @@ window.roleEditor = (() => {
     };
     $("roleCount").textContent =
       tr(
-        "Объекты · {value}{value2}", { value: (list.length.toLocaleString("ru")) + "", value2: (pages > 1 ? "   " + (v.page + 1) + " / " + pages : "") + "" }
+        "Объекты · {value}{value2}", { value: (list.length.toLocaleString(document.documentElement.lang)) + "", value2: (pages > 1 ? "   " + (v.page + 1) + " / " + pages : "") + "" }
       );
     $("rolePrev").disabled = !v.page;
     $("roleNext").disabled = v.page + 1 >= pages;

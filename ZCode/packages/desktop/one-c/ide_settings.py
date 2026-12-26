@@ -153,13 +153,11 @@ def preference(workspace):
 
 
 def request_language(workspace, preferred):
-    if not language.enabled():
-        return "ru"
     return language.resolve(preference(workspace), preferred)
 
 
 def save_language(workspace, value, preferred):
-    if not language.enabled() or value not in ("ru", "en", "system"):
+    if value not in ("ru", "en", "system"):
         raise ValueError(tr("Выберите язык интерфейса"))
     write_json(workspace.file.with_name("language.json"), {"language": value})
     return {"language": value, "lang": language.resolve(value, preferred)}
@@ -167,12 +165,10 @@ def save_language(workspace, value, preferred):
 
 def page(workspace, html, preferred=""):
     """Put the chosen theme and buttons into the page itself: a request for them would come after the first paint."""
-    attributes = ""
-    if language.enabled():
-        choice = preference(workspace)
-        attributes = f'data-language="{choice}" '
-        if language.resolve(choice, preferred) == "en":
-            html = language.english(html)
+    choice = preference(workspace)
+    attributes = f'data-language="{choice}" '
+    if language.resolve(choice, preferred) == "en":
+        html = language.english(html)
     theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
     if theme in ("light", "dark"):
         attributes += f'data-theme="{theme}" '

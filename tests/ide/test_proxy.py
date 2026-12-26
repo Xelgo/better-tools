@@ -564,6 +564,8 @@ class NativeProxies(Proxies):
 
     def setUp(self):
         super().setUp()
+        (self.root / "one-c").mkdir(exist_ok=True)
+        (self.root / "one-c/starter-language.json").write_text('{"language":"ru"}', "utf8")
         if os.name != "nt":
             # Record what other programs could see. CONNECT leads a direct connection to the server of the test.
             self.log, file = self.root / "curl.txt", self.root / "bin/curl"

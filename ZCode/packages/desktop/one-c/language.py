@@ -5,16 +5,11 @@ from contextvars import ContextVar
 from functools import lru_cache
 from html import escape, unescape
 import json
-import os
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).parent
 current = ContextVar("language", default="ru")
-
-
-def enabled():
-    return os.environ.get("BETTER_TOOLS_LANGUAGE") == "1"
 
 
 def resolve(choice, preferred):

@@ -232,7 +232,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
         mod.path = path;
       }
     }
-    $("problemTotal").textContent = total.toLocaleString("ru");
+    $("problemTotal").textContent = total.toLocaleString(document.documentElement.lang);
     $("problemFold").disabled = !total;
     if (!total) {
       rows = [];

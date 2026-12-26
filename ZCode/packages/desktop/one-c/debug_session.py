@@ -1,6 +1,6 @@
 """One debugger per desktop workspace. Only the listener consumes server events."""
 
-from language import error_text, localized, tr
+from language import error_text, localized, render, tr
 from contextlib import ExitStack
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
@@ -43,7 +43,7 @@ def error_view(event, resolve):
     text = " → ".join(" ".join(cause.split()) for cause in reversed(causes) if cause.strip())
     module = record.find("moduleID")
     return {
-        "text": text[:500] or tr("Ошибка 1С"),
+        "text": text[:500] or tr.shared("Ошибка 1С"),
         "module": record.findtext("moduleName", ""),
         "line": line,
         "path": resolve(module) if line and module is not None else "",
@@ -377,7 +377,7 @@ class DebugSession:
             self.measure_saved = True
             self.measure_error = ""
         except (ValueError, OSError) as exc:
-            self.measure_error = tr("Не удалось сохранить замер. {exc}", {'exc': format(exc)})
+            self.measure_error = tr.shared("Не удалось сохранить замер. {exc}", {"exc": error_text(exc)})
 
     def report(self, report):
         if not self.measure_id or report.findtext("sessionID") != self.measure_id:
@@ -547,10 +547,11 @@ class DebugSession:
                 "address": self.http.address,
                 "application": self.application,
                 "targets": [dict(t, connected=uid in self.connected) for uid, t in self.targets.items()],
-                "stops": dict(self.stops),
-                "error": self.listener_error or self.monitor_error or (tr(CURSOR_INTERRUPTED) if self.error is CURSOR_INTERRUPTED else self.error),
+                "stops": {uid: dict(stop, error=render(stop["error"])) for uid, stop in self.stops.items()},
+                "error": render(self.listener_error or self.monitor_error or
+                                (tr(CURSOR_INTERRUPTED) if self.error is CURSOR_INTERRUPTED else self.error)),
                 "recording": self.recording,
-                "measureError": self.measure_error,
+                "measureError": render(self.measure_error),
                 "measureId": self.measure_id.replace("-", ""),
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
@@ -559,7 +560,8 @@ class DebugSession:
                 result["cursor"] = dict(path=self.cursor["path"], line=self.cursor["line"])
             if self.error_view and not body.get("agent"):
                 # Given out once: a reload of the page must not open the module again.
-                result["errorView"], self.error_view = self.error_view, None
+                result["errorView"] = dict(self.error_view, text=render(self.error_view["text"]))
+                self.error_view = None
             if op == "measure" or body.get("version") != self.version or body.get("session") != self.http.uid:
                 result["rows"] = [dict(row) for row in self.rows.values()]
             if body.get("session") != self.http.uid:

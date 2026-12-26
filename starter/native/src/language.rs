@@ -3,7 +3,7 @@ use crate::apps::{read, write};
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{
-    env, fs,
+    fs,
     path::Path,
     sync::{atomic::{AtomicBool, Ordering::Relaxed}, LazyLock},
 };
@@ -42,10 +42,6 @@ pub fn fill(text: &str, values: &[(&str, String)]) -> String {
         output.push_str(rest);
     }
     output
-}
-
-pub fn enabled() -> bool {
-    env::var("BETTER_TOOLS_LANGUAGE").as_deref() == Ok("1")
 }
 
 pub fn load(home: &Path) -> &'static str {
@@ -109,12 +105,12 @@ fn system_russian() -> bool {
 
 pub fn init(home: Option<&Path>) {
     let choice = home.map_or("system", load);
-    let english = enabled() && (choice == "en" || choice == "system" && !system_russian());
+    let english = choice == "en" || choice == "system" && !system_russian();
     ENGLISH.store(english, Relaxed);
 }
 
 pub fn save(home: &Path, choice: &str) -> Result<()> {
-    ensure!(enabled() && matches!(choice, "system" | "ru" | "en"), tr!("Выберите язык интерфейса"));
+    ensure!(matches!(choice, "system" | "ru" | "en"), tr!("Выберите язык интерфейса"));
     write(&home.join(FILE), &json!({"language": choice}))?;
     init(Some(home));
     Ok(())
@@ -126,9 +122,6 @@ fn escape(value: &str) -> String {
 
 // Only the built-in template, before the webview sees it. Values and IDs stay intact.
 pub fn page(home: &Path, html: String) -> String {
-    if !enabled() {
-        return html;
-    }
     let choice = load(home);
     let lang = if ENGLISH.load(Relaxed) { "en" } else { "ru" };
     let html = html.replace("lang=\"ru\"", &format!("lang=\"{lang}\" data-language=\"{choice}\""));

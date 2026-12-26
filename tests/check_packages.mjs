@@ -167,10 +167,11 @@ function signature(path) {
   const contents = dirname(dirname(path));
   run("codesign", ["--verify", "--deep", "--strict", dirname(contents)]);
   const info = JSON.parse(run("plutil", ["-convert", "json", "-o", "-", join(contents, "Info.plist")]));
-  assert.deepEqual(info.CFBundleLocalizations, ["ru"]);
-  assert.equal(info.CFBundleDevelopmentRegion, "ru");
-  assert.ok(existsSync(join(contents, "Resources/ru.lproj/InfoPlist.strings")));
-  assert.ok(!existsSync(join(contents, "Resources/en.lproj/InfoPlist.strings")));
+  assert.deepEqual(info.CFBundleLocalizations, ["ru", "en"]);
+  assert.equal(info.CFBundleDevelopmentRegion, "en");
+  for (const lang of info.CFBundleLocalizations) {
+    assert.ok(existsSync(join(contents, "Resources", lang + ".lproj", "InfoPlist.strings")));
+  }
 }
 
 async function openIde(exe) {
@@ -179,11 +180,14 @@ async function openIde(exe) {
     const ide = await page(9333);
     await until("metadata tree", () => ide.evaluate('document.querySelectorAll("#tree .row").length > 3'));
     // Without tabs of an earlier session the IDE opens nothing by itself.
-    await until("empty start", () => ide.evaluate('document.body.innerText.includes("Выберите объект в навигаторе")'));
+    const lang = await ide.evaluate("document.documentElement.lang");
+    assert.ok(["ru", "en"].includes(lang));
+    const empty = lang === "ru" ? "Выберите объект в навигаторе" : "Select an object in the navigator";
+    await until("empty start", () => ide.evaluate(`document.body.innerText.includes(${JSON.stringify(empty)})`));
     await ide.evaluate('void openReference("CommonModules/ОбщегоНазначения/Ext/Module.bsl")');
     await until("module editor", () => ide.evaluate('typeof active === "object" && !!active?.ready'));
     const tree = await ide.evaluate('document.querySelector("#tree").innerText');
-    assert.match(tree, /Документы/);
+    assert.match(tree, lang === "ru" ? /Документы/ : /Documents/);
     await delay(1500);
     const { data } = await ide.call("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(report, "ide.png"), Buffer.from(data, "base64"));
@@ -270,7 +274,7 @@ async function main() {
     // The search for Python comes first here, the sandbox is checked below.
     const empty = { PATH: join(base, "empty"), ZCODE_DATA_BASE_DIR: join(base, "empty-profile") };
     const direct = start(exe, ["--no-sandbox"], { ...empty, ZCODE_1C_ROOT: project });
-    await said(direct, "Не найден Python 3.11");
+    await said(direct, "Python 3.11");
     await stop(direct);
     const list = start(starter, [], empty);
     await until("starter window without Python", () => windows("starter"));
@@ -330,7 +334,7 @@ async function main() {
     if (win) await until("source watcher", () => processes("bt_source_watch.exe").length);
     await delay(6000);
     screen("ide-from-starter.png");
-    if (!mac) assert.throws(() => manage("remove", version), /Закройте/);
+    if (!mac) assert.throws(() => manage("remove", version), /Закройте|Close the running IDE/);
   } finally {
     for (const pid of pids) try { process.kill(pid); } catch { /* A child has already stopped with its parent. */ }
   }

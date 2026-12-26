@@ -16,6 +16,7 @@ import test_language as ui
 import test_module_panel as browser
 from bsl_host import ElectronHost
 from bsl_service import LanguageServer
+from base_status import BaseStatus
 import debug_agent
 from debug_http import DebugHTTP
 from debug_session import DebugSession
@@ -24,6 +25,7 @@ import git_history
 import git_ops
 import git_restore
 import git_workspace
+from incremental import broken_xml
 import language
 from language import tr
 from metadata import Dump
@@ -207,6 +209,33 @@ class ServerLanguage(unittest.TestCase):
         session.listener_error = "External 1C message"
         self.assertEqual(debug_agent.state(workspace, session)["error"], "External 1C message")
 
+    def test_session_errors_follow_each_reader(self):
+        session = DebugSession("test", dict(owner="p", base={"name": "Test"}), [])
+        session.http = DebugHTTP("//:1", "test")
+        session.listener_error = tr.shared("Нет ответа сервера отладки 1С ({command}) · {exc}",
+                                           {"command": "ping", "exc": "Тайм-аут"})
+        session.stops = {"a": {"error": tr.shared("Ошибка 1С")}, "b": {"error": "Ошибка 1С"}}
+        session.error_view = {"text": tr.shared("Ошибка 1С")}
+        session.measure_error = tr.shared("Не удалось сохранить замер. {exc}", {"exc": "IO"})
+        with language.using("en"):
+            state = session.command({"op": "state"})
+            self.assertEqual(state["error"], "No response from 1C debug server (ping) · Тайм-аут")
+            self.assertEqual(state["stops"]["a"]["error"], "1C error")
+            self.assertEqual(state["stops"]["b"]["error"], "Ошибка 1С")
+            self.assertEqual(state["errorView"]["text"], "1C error")
+            self.assertEqual(state["measureError"], tr("Не удалось сохранить замер. {exc}", {"exc": "IO"}))
+        state = session.command({"op": "state"})
+        self.assertEqual(state["stops"]["a"]["error"], "Ошибка 1С")
+        self.assertEqual(state["error"], "Нет ответа сервера отладки 1С (ping) · Тайм-аут")
+
+    def test_calculation_error_keeps_original_details(self):
+        status = Mock()
+        status.snapshot.side_effect = broken_xml("Цена.xml", ValueError("Не найдено"))
+        group = BaseStatus.compare(status, {}, {"id": "p"}, None, {}, {})
+        with language.using("en"):
+            self.assertEqual(BaseStatus.translated(group)["details"], "XML error in file Цена.xml · Не найдено")
+        self.assertEqual(group["details"], "Ошибка XML в файле Цена.xml · Не найдено")
+
     def test_analyzer_language_on_start(self):
         host = ElectronHost()
         frames = []
@@ -288,8 +317,8 @@ class ReaderWindows(browser.Browser):
                 self.assertEqual(reply.status, 400)
                 self.assertTrue(reply.json()["error"].startswith(original), reply.json())
 
-    def test_hidden_language(self):
-        with self.window("en-US", BETTER_TOOLS_LANGUAGE="") as page:
-            self.assertEqual(page.locator("html").get_attribute("lang"), "ru")
+    def test_unsupported_system_language(self):
+        with self.window("ru-RU", ONEC_SYSTEM_LANGUAGE="de-DE") as page:
+            self.assertEqual(page.locator("html").get_attribute("lang"), "en")
             self.assertEqual(page.evaluate("async () => (await projects.post({theme:'bad'}, 'theme')"
-                                           ".catch(e => e.message))"), "Проверьте тему IDE")
+                                           ".catch(e => e.message))"), "Check IDE theme")

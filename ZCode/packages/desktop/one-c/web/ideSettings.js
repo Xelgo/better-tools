@@ -283,19 +283,17 @@ window.ideSettings = (() => {
 
   function appearance(host, draft) {
     host.innerHTML = `<div class="ideSectionHead"><strong>${tr("Интерфейс")}</strong></div>` +
-      (draft.language ? controls.select(tr("Тема"), "Theme", [["system", tr("Как в системе")],
+      controls.select(tr("Тема"), "Theme", [["system", tr("Как в системе")],
         ["light", tr("Светлая")], ["dark", tr("Тёмная")]], draft.theme) +
-        controls.select(tr("Язык интерфейса"), "Language", [["system", tr("Как в системе")],
-          ["ru", "Русский"], ["en", "English"]], draft.language) : "") +
+      controls.select(tr("Язык интерфейса"), "Language", [["system", tr("Как в системе")],
+        ["ru", "Русский"], ["en", "English"]], draft.language) +
       controls.select(tr("Размер интерфейса"), "Density",
         densities, draft.density || "compact") +
       `<p>${tr("Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.")}</p>` +
       `<label class="wsCheck"><input type="checkbox" id="wsMinimap">${tr("Показывать карту кода")}</label>` +
       `<p>${tr("Уменьшенный вид модуля с названиями областей справа от текста. Нажмите на карту, чтобы перейти к этому месту.")}</p>`;
-    if (draft.language) {
-      $("wsLanguage").onchange = e => { draft.language = e.target.value; };
-      $("wsTheme").onchange = e => { draft.theme = e.target.value; };
-    }
+    $("wsLanguage").onchange = e => { draft.language = e.target.value; };
+    $("wsTheme").onchange = e => { draft.theme = e.target.value; };
     $("wsDensity").onchange = e => { draft.density = e.target.value; };
     $("wsMinimap").checked = !!draft.minimap;
     $("wsMinimap").onchange = e => {

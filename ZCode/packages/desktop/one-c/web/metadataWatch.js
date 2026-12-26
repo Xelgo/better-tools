@@ -189,7 +189,7 @@ window.watchMetadata = () => {
       window.linkProjectTree(project, data);
       Object.assign(project.schema, schema);
       if (configuration === n && !subsystemPaths) {
-        $("total").textContent = tr("{value} объектов метаданных", { value: (data.count.toLocaleString("ru")) + "" });
+        $("total").textContent = tr("{value} объектов метаданных", { value: (data.count.toLocaleString(document.documentElement.lang)) + "" });
       }
       window.refreshProjectTitle(project);
     } else {

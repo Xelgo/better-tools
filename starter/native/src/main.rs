@@ -226,7 +226,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     );
     let _locks = changes.then(|| lock_command(&home)).transpose()?;
     match args[..] {
-        ["page"] if language::enabled() => Ok(json!(language::page(&home, theme::page(theme::load(&home))))),
+        ["page"] => Ok(json!(language::page(&home, theme::page(theme::load(&home))))),
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
         ["catalog", folder] => apps::catalog(&apps::Source::new(&home, folder, session)?),

@@ -20,7 +20,7 @@ import time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from language import current as ui_language, tr, using, enabled as language_enabled
+from language import current as ui_language, tr, using
 from metadata import Dump, ET, Support
 import spreadsheet
 import templates
@@ -688,7 +688,7 @@ def save(dump, body, preview=False):
 
 def request_language(method):
     def dispatch(self):
-        if not language_enabled() or not self.path.startswith("/api/"):
+        if not self.path.startswith("/api/"):
             return method(self)
         # The first MCP request fetches the workspace key. All subsequent calls carry it.
         agent = "X-Better-Tools-Workspace" in self.headers or urlsplit(self.path).path == "/api/mcp"

@@ -199,7 +199,7 @@ class Workspace(browser.Browser):
     @contextmanager
     def window(self, locale="en-US", **extra):
         env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1",
-                   BETTER_TOOLS_LANGUAGE="1", ONEC_SYSTEM_LANGUAGE="")
+                   ONEC_SYSTEM_LANGUAGE="")
         reader = subprocess.Popen([sys.executable, "-I", "-X", "utf8", str(READER / "app.py"), str(self.root),
                                    "--port", "0"], stdout=subprocess.PIPE, text=True, cwd=ROOT, env={**env, **extra})
         page = self.browser.new_page(locale=locale, viewport={"width": 1280, "height": 850})
@@ -534,10 +534,38 @@ class Workspace(browser.Browser):
             self.assertFalse(list(external.rglob("language.json")))
             self.assertFalse((external / ".metadata").exists())
 
-    def test_preview_off(self):
-        with self.session() as page:
+    def test_older_workspace_follows_system_until_explicit_choice(self):
+        # The workspace already has settings and no language file.
+        with self.window("ru-RU") as page:
+            page.evaluate("() => projects.post({theme:'dark'}, 'theme')")
+        theme, = (self.root / ".BetterTools").glob("*/theme.json")
+        original = theme.read_bytes()
+        for system, lang in (("ru-RU", "ru"), ("en-US", "en")):
+            with self.window("de-DE", ONEC_SYSTEM_LANGUAGE=system) as page:
+                expect(page.locator("html")).to_have_attribute("lang", lang)
+                self.settings(page)
+                expect(page.locator("#wsLanguage")).to_have_value("system")
+                expect(page.locator("#wsTheme")).to_have_value("dark")
+                self.assertFalse(theme.with_name("language.json").exists())
+                if lang == "en":
+                    page.select_option("#wsLanguage", "ru")
+                    page.click("#wsApply")
+                    expect(page.locator(".question")).to_be_visible()
+        with self.window("en-US", ONEC_SYSTEM_LANGUAGE="en-US") as page:
+            expect(page.locator("html")).to_have_attribute("lang", "ru")
             self.settings(page)
-            expect(page.locator("#wsLanguage")).to_have_count(0)
+            expect(page.locator("#wsLanguage")).to_have_value("ru")
+        self.assertEqual(theme.read_bytes(), original)
+
+    def test_grouped_count_after_filter_reset(self):
+        for locale in ("ru-RU", "en-US"):
+            with self.window(locale) as page:
+                label, count = page.evaluate("""() => {
+                    configuration.count = 12345;
+                    clearSubsystems();
+                    return [$("total").textContent, (12345).toLocaleString(document.documentElement.lang)];
+                }""")
+                self.assertIn(count, label)
 
 
 @unittest.skipUnless(os.environ.get("BT_STARTER"), "native starter not built")
@@ -560,7 +588,7 @@ class Starter(starter.Window):
         with TemporaryDirectory() as folder:
             file = Path(folder) / "file"
             file.touch()
-            env = dict(os.environ, BETTER_TOOLS_LANGUAGE="1", ZCODE_DATA_BASE_DIR=str(file), LANGUAGE="en")
+            env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(file), LANGUAGE="en")
             result = subprocess.run([env["BT_STARTER"], "--cli", "page"], env=env, capture_output=True, encoding="utf8")
             self.assertNotEqual(result.returncode, 0)
             if sys.platform.startswith("linux"):
@@ -575,7 +603,7 @@ class Starter(starter.Window):
             check = label_check(STARTER)
             for lang in ("ru", "en"):
                 (home / "starter-language.json").write_text(json.dumps({"language": lang}), "utf8")
-                env = dict(os.environ, ZCODE_DATA_BASE_DIR=folder, BETTER_TOOLS_LANGUAGE="1")
+                env = dict(os.environ, ZCODE_DATA_BASE_DIR=folder)
                 page = self.page
                 html = json.loads(subprocess.check_output([env["BT_STARTER"], "--cli", "page"], env=env, encoding="utf8"))
                 self.assertIn(f'lang="{lang}"', html)
