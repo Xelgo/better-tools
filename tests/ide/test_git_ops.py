@@ -313,7 +313,7 @@ class Operations(Repository):
     def test_ignored_folder_with_its_own_repository(self):
         git(self.repo, "switch", "-qc", "topic")
         write(self.root, "build/x", "topic")
-        self.commit("Файл в папке")
+        other = self.commit("Файл в папке")
         git(self.repo, "switch", "-q", "main")
         (self.repo / ".git/info/exclude").write_text("build/\n")
         write(self.root, "build/x", "keep")
@@ -323,7 +323,7 @@ class Operations(Repository):
             with self.assertRaisesRegex(ValueError, "cf/build"):
                 self.call(op, ref="topic")
         with self.assertRaisesRegex(ValueError, "cf/build"):
-            self.action("switch", ref="refs/heads/topic")
+            self.action("switch", other, "refs/heads/topic")
         self.assertEqual((self.root / "build/x").read_text(encoding="utf-8-sig"), "keep")
 
     def test_rebase_checks_file_only_in_intermediate_commit(self):
