@@ -111,7 +111,10 @@ Platform owns one HTTP debugger per workspace. The local editor sends launch opt
 the application command and uses authenticated same-origin POST /api/debug for snapshots,
 settings, execution and frame evaluation. The session and stop IDs fence commands.
 RunToCursor takes a module path and base line at the current stop. DebugSession alone owns
-the temporary breakpoint until the next stop, target exit, disconnect or loss of contact.
+the temporary breakpoint. A repeated stack or a return to another target of the same
+seanceNo keeps it. A new stop, the last target's exit, manual detachment of the original
+target, disconnect or loss of contact cancels it. The panel, bulk removal or disabling of
+points and a base update can also cancel it via cancelCursor.
 The editor and MCP share only permanent points, including bulk changes made in the editor.
 The reader sends a private pipe notification when an attached target first pauses or the error window
 of 1C asks to open the module. The place of that error is in one snapshot only. The reader resolves

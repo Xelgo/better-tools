@@ -245,6 +245,7 @@ window.debugTools = (() => {
         JSON.stringify(state.targets) !== JSON.stringify(next.targets) ||
         JSON.stringify(state.stops) !== JSON.stringify(next.stops);
       state = next;
+      if (JSON.stringify(previous.cursor) !== JSON.stringify(next.cursor)) render("points");
       if (priorSession !== state.session)
         panelDock.switchTo(state.session ? "debug" : "development");
       if (next.settings) {
@@ -435,24 +436,33 @@ window.debugTools = (() => {
 
   function pointCommands() {
     const all = tracker.all();
-    $("dbgRemoveAll").disabled = !all.length;
-    $("dbgDisableAll").disabled = !all.some((p) => p.enabled);
+    $("dbgRemoveAll").disabled = !state.cursor && !all.length;
+    $("dbgDisableAll").disabled = !state.cursor && !all.some((p) => p.enabled);
     $("dbgEnableAll").disabled = !all.some((p) => !p.enabled);
     for (const button of pointButtons) button.disabled = $(button.dataset.pointsCommand).disabled;
     updateMenu();
   }
 
+  function cancelCursor() {
+    if (state.cursor) send("cancelCursor").catch(() => {});
+  }
+
+  const visible = (p) => tracker.available(p) || tracker.missing(p);
+
   async function changeAll(id) {
     const all = tracker.all();
-    if (!all.length) return;
+    if (!all.length) return cancelCursor();
     if (id === "dbgRemoveAll") {
-      if (!await ask(`Убрать все точки останова (${all.length})?`,
+      const shown = points.filter(visible).length;
+      const count = shown === all.length ? shown : `в списке ${shown}, вне списка ${all.length - shown}`;
+      if (!await ask(`Убрать все точки останова (${count})?`,
         { title: "Точки останова", yes: "Убрать", danger: true })) return;
       // Another window can add points while the question is open.
       all.forEach(tracker.remove);
     } else {
       for (const point of all) point.enabled = id === "dbgEnableAll";
     }
+    if (id !== "dbgEnableAll") cancelCursor();
     pointsChanged();
   }
 
@@ -497,6 +507,7 @@ window.debugTools = (() => {
       // A module saved after the end of the update is newer than the base.
       if (["running", "question"].includes(item.state)) updating.set(item.chainId, tracker.texts());
       else if (texts && item.state === "done" && item.updated && state.session && item.base === state.application) {
+        cancelCursor();
         tracker.begin(texts, (path) => item.updated.includes(projects.forPath(path)?.workspaceId));
         sendPoints();
       }
@@ -612,10 +623,12 @@ window.debugTools = (() => {
         return;
       }
       shownPoints = [...points];
-      const visible = (p) => tracker.available(p) || tracker.missing(p);
+      const cursor = state.cursor;
+      const progress = cursor ? `<div class="dbgInfo"><span>Выполняется до курсора · ${esc(places.place(cursor.path))}, строка ${cursor.line}</span>
+        <button data-cancel-cursor>Отменить</button></div>` : "";
       const controls = () => [...body.querySelectorAll("button, [type=checkbox]")];
       const focused = controls().indexOf(document.activeElement);
-      body.innerHTML = table(
+      body.innerHTML = progress + table(
         ["Вкл.", "Место остановки", "Условие срабатывания", ""],
         debugErrors.rows() + points.map((p, i) => (visible(p) ? places.row(p, i) : "")).join(""),
       ) + (points.some(visible) ? "" : empty("Щелчок слева от номера строки · Shift + щелчок для условия"));
@@ -651,6 +664,7 @@ window.debugTools = (() => {
     const button = e.target.closest("button");
     if (!button) return;
     const d = button.dataset;
+    if ("cancelCursor" in d) cancelCursor();
     if ("go" in d) navigate(shownPoints[d.go]).catch(fail);
     if ("remove" in d) {
       tracker.remove(shownPoints[d.remove]);

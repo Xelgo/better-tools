@@ -726,34 +726,112 @@ class RunToCursor(Debugger):
 
     def test_target_quits(self):
         self.proceed()
+        self.fake.targets.clear()
         self.fake.events.put(f"<result><cmdID>targetQuit</cmdID><targetID>{TARGET}</targetID></result>")
         self.wait(lambda: self.fake.points[-1], [])
 
+    def test_server_returns_to_client(self):
+        client = OTHER.replace("Server", "ManagedClient")
+        self.fake.targets.append(client)
+        self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                  settings=dict(types=["Server", "ManagedClient"], users=[], errors=False, filters=[]))
+        self.proceed()
+        self.fake.targets.remove(TARGET)
+        self.fake.events.put(f"<result><cmdID>targetQuit</cmdID><targetID>{TARGET}</targetID></result>")
+        self.wait(lambda: self.session1c.connected, {"u"})
+        with self.session1c.lock:
+            self.session1c.discover()
+        self.assertEqual(self.fake.temporary, [7])
+        self.fake.stop(7, target=client)
+        self.wait(lambda: "u" in self.session1c.stops, True)
+        self.assertEqual(self.session1c.stops["u"]["frames"][0]["line"], 7)
+        self.assertEqual(self.fake.temporary, [])
+
     def test_target_disappears(self):
         self.proceed()
-        self.fake.targets.clear()
+        self.fake.targets[:] = [OTHER.replace(">7<", ">8<")]
         self.wait(lambda: self.fake.points[-1], [])
+
+    def test_uncheck_target(self):
+        self.proceed()
+        self.post("/api/debug", op="target", session=self.session1c.http.uid, target="t", enabled=False)
+        self.assertEqual(self.fake.temporary, [])
+
+    def test_repeated_stack_and_second_run(self):
+        self.fake.targets.append(OTHER)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: "u" in self.session1c.stops, True)
+        first = self.stop_of("u")
+        self.post("/api/debug", **self.request)
+        self.fake.stop(3, target=OTHER)
+        self.wait(lambda: self.stop_of("u") != first, True)
+        self.assertEqual(self.fake.temporary, [7])
+        self.post("/api/debug", **dict(self.request, target="u", stop=self.stop_of("u"), line=2))
+        self.assertEqual(self.fake.temporary, [2])
+        self.assertEqual(self.fake.steps, ["Continue", "Continue"])
 
     def test_lost_connection(self):
         self.proceed()
-        # Even the request to remove the point cannot get through until the server answers again.
-        with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("Нет связи")) as send:
-            self.fake.events.put("<broken")
-            self.wait(lambda: send.called, True)
+        self.fake.events.put("<broken")
+        self.wait(lambda: bool(self.session1c.listener_error), True)
+        with self.session1c.lock:
+            self.assertTrue(self.session1c.restore_pending)
+            self.assertEqual(self.fake.temporary, [7])
         self.wait(lambda: self.fake.points[-1], [])
+        for _ in range(2):
+            self.assertEqual(self.post("/api/debug", op="state")["error"],
+                             "Связь прерывалась, переход до курсора отменён")
         self.assertEqual(self.lines(), [])
+        self.stop(3)
+        self.assertEqual(self.post("/api/debug", op="state")["error"], "")
 
-    def test_disconnect(self):
+    def test_discovery_failure_waits_for_ping(self):
         self.proceed()
-        self.session1c.close()
+        session = self.session1c
+        send = session.http.breakpoints
+        threads = []
+
+        def record(groups):
+            threads.append(threading.current_thread().name)
+            send(groups)
+
+        with patch.object(session.http, "breakpoints", record), patch.object(session, "discover", side_effect=ValueError()):
+            self.wait(lambda: self.fake.points[-1], [])
+        self.assertEqual(threads, ["1C debug events"])
+        self.assertIn("переход до курсора отменён", session.error)
+        self.post("/api/debug", op="target", session=session.http.uid, target="t", enabled=False)
+        self.assertEqual(session.error, "")
+
+    def test_restore_before_step(self):
+        self.points("set", 7, condition="А = 1")
+        self.proceed()
+        session = self.session1c
+        send = session.http.breakpoints
+        with patch.object(session.http, "breakpoints", side_effect=ValueError("Нет связи")) as restore:
+            self.stop(3)
+            self.assertTrue(restore.called)
+            with session.lock:
+                self.assertTrue(session.restore_pending)
+                restore.side_effect = send
+                self.fake.log.clear()
+                session.command(dict(self.request, op="Step", stop=self.stop_of("t")))
+            self.assertEqual(self.fake.points[-1], [(7, "А = 1")])
+            self.assertLess(self.fake.log.index("setBreakpoints"), self.fake.log.index("step"))
+
+    def test_client_closed(self):
+        self.proceed()
+        self.session1c.client = Mock()
+        self.session1c.client.poll.return_value = 0
+        self.assertEqual(self.post("/api/debug", op="state"), {})
         self.assertEqual(self.fake.points[-1], [])
+        self.assertIn("detachDebugUI", self.fake.log)
 
     def test_wrong_project_and_failed_step_leave_the_target_paused(self):
         bad = dict(self.request, path="@other/" + COMMON)
-        self.assertIn("проект", self.post("/api/debug", **bad)["error"])
+        self.assertIn("не входит в отлаживаемую конфигурацию", self.post("/api/debug", **bad)["error"])
         with patch.object(self.session1c.http, "step", side_effect=ValueError("Ошибка шага")):
             self.assertIn("Ошибка шага", self.post("/api/debug", **self.request)["error"])
-        self.assertEqual(self.fake.points[-1], [])
+        self.assertEqual(self.fake.points[-2:], [[(7, None)], []])
         self.assertEqual(self.fake.steps, [])
         self.assertEqual(self.stop_of("t"), self.request["stop"])
 
@@ -861,6 +939,35 @@ class Window(Debugger):
         self.wait_1c(page, (7, None))
         self.assertEqual(self.fake.steps, ["Continue"] * 3)
 
+    def test_pending_run_in_panel(self):
+        self.debug()
+        page = self.page()
+        open_module(page, COMMON)
+        page.evaluate("panelDock.show('dbgPoints')")
+        button = page.locator('#toolbar [data-tool="dbgCursor"]')
+        info = page.locator("#dbgPoints .dbgInfo")
+        for action in ("Отменить", "Отключить все", "Убрать все точки останова", "Обновить базу"):
+            with self.subTest(action=action):
+                self.stop(3)
+                expect(button).to_be_enabled()
+                page.wait_for_function("editor.getPosition()?.lineNumber === 3")
+                page.evaluate("jumpLine(7)")
+                button.click()
+                expect(info).to_contain_text("Выполняется до курсора · ")
+                expect(info).to_contain_text("ОбщегоНазначения, строка 7")
+                self.assertEqual(self.fake.temporary, [7])
+                self.both(page)
+                if action == "Обновить базу":
+                    page.evaluate("""() => {
+                        const chain = {chainId: "test", base: "База", updated: ["main"]};
+                        debugTools.basesUpdated([{...chain, state: "running"}]);
+                        debugTools.basesUpdated([{...chain, state: "done"}]);
+                    }""")
+                else:
+                    page.locator("#dbgPoints").get_by_role("button", name=action, exact=True).click()
+                expect(info).to_have_count(0)
+                self.wait_1c(page)
+
     def test_all_points(self):
         extension = self.folder / "Дополнение"
         write(extension, "Configuration.xml", descriptor("Configuration", "Дополнение"))
@@ -885,12 +992,18 @@ class Window(Debugger):
         page.get_by_role("menuitem", name="Включить все", exact=True).click()
         self.both(page, (1, "", True), (3, "А = 1", True))
         self.wait_1c(page, (1, None), (3, "А = 1"))
+        self.stop(3)
+        page.wait_for_function("editor.getPosition()?.lineNumber === 3")
+        page.evaluate("jumpLine(7)")
+        page.click('#toolbar [data-tool="dbgCursor"]')
+        expect(page.locator("#dbgPoints [data-cancel-cursor]")).to_be_visible()
         page.click("#dbgMenuButton")
         page.click("#dbgRemoveAll")
         expect(page.locator("#questionText")).to_contain_text("2")
         page.keyboard.press("Escape")
         expect(page.locator("dialog.question")).to_have_count(0)
         self.both(page, (1, "", True), (3, "А = 1", True))
+        self.assertEqual(self.fake.temporary, [7])
         page.click('#dbgPoints [aria-label="Убрать все точки останова"]')
         page.click("dialog.question .yes")
         self.both(page)
@@ -925,6 +1038,11 @@ class Window(Debugger):
         delete = lambda line: (page.evaluate("line => jumpLine(line)", line), page.keyboard.press("ControlOrMeta+Shift+k"))
         delete(3)
         self.wait_rows(page, (6, "Истина", True))
+        page.evaluate("panelDock.show('dbgPoints')")
+        page.click('#dbgPoints [aria-label="Убрать все точки останова"]')
+        expect(page.locator("#questionText")).to_contain_text("в списке 1, вне списка 1")
+        page.keyboard.press("Escape")
+        page.evaluate("editor.focus()")
         self.hide(page, True)
         self.points("remove", 3)
         self.points("set", 2, condition="А = 1")

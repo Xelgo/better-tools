@@ -12,6 +12,8 @@ from debug_modules import Modules
 from stop_rules import validate, wire
 from storage import workspace_runtime
 
+CURSOR_INTERRUPTED = "Связь прерывалась, переход до курсора отменён"
+
 
 def target_info(node):
     return {
@@ -108,7 +110,7 @@ class DebugSession:
 
     def send_points(self, groups):
         if self.cursor:
-            _, key, line = self.cursor
+            key, line = self.cursor["key"], self.cursor["line"]
             # Only the wire copy replaces a condition. None means a temporary point.
             groups = groups.copy()
             groups[key] = [p for p in groups.get(key, []) if p[0] != line] + [(line, None)]
@@ -120,10 +122,30 @@ class DebugSession:
         self.send_points(groups)
         self.point_groups = groups
 
-    def cancel_cursor(self, target=None):
-        if self.cursor and (target is None or self.cursor[0] == target):
-            self.cursor = None
-            self.restore_pending = True
+    def check_cursor(self, detached=None):
+        if not self.cursor:
+            return
+        uid, number = self.cursor["target"], self.cursor["number"]
+        # A server call can end before execution reaches the cursor in the client.
+        if uid == detached:
+            self.cancel_cursor()
+        elif uid not in self.connected and not any(
+            number and t["number"] == number for key, t in self.targets.items() if key in self.connected
+        ):
+            self.cancel_cursor()
+
+    def cancel_cursor(self, *, interrupted=False):
+        if not self.cursor:
+            return
+        self.cursor = None
+        self.restore_pending = True
+        if interrupted:
+            # The server may still be silent. Wait for a successful ping.
+            self.error = CURSOR_INTERRUPTED
+        else:
+            self.restore_points()
+
+    def restore_points(self):
         if self.restore_pending:
             try:
                 self.send_points(self.point_groups)
@@ -137,8 +159,8 @@ class DebugSession:
             raise ValueError("Выберите строку в модуле")
         groups = self.modules.points([dict(path=path, line=line, condition="", enabled=True)])
         if not groups:
-            raise ValueError("Отладка идёт в другом проекте")
-        self.cursor = uid, next(iter(groups)), line
+            raise ValueError("Этот модуль не входит в отлаживаемую конфигурацию")
+        self.cursor = dict(target=uid, number=self.targets[uid]["number"], key=next(iter(groups)), path=path, line=line)
         try:
             self.send_points(self.point_groups)
             self.http.step(uid, "Continue")
@@ -169,7 +191,7 @@ class DebugSession:
         for uid in excluded:
             self.connected.discard(uid)
             self.stops.pop(uid, None)
-            self.cancel_cursor(uid)
+            self.check_cursor(detached=uid)
 
     def accept(self, target):
         return matches(target, self.types, self.users)
@@ -183,8 +205,6 @@ class DebugSession:
         available = {node.findtext("id"): target_info(node) for node in items}
         self.targets = {uid: t for uid, t in available.items() if uid and self.accept(t)}
         self.connected.intersection_update(available)
-        if self.cursor and self.cursor[0] not in self.connected:
-            self.cancel_cursor()
         self.excluded.intersection_update(available)
         for uid in self.stops.keys() - self.targets.keys():
             self.stops.pop(uid)
@@ -192,6 +212,7 @@ class DebugSession:
         if pending:
             self.http.connect_targets(pending, True)
             self.connected.update(pending)
+        self.check_cursor()
         if self.agent:
             for node in items:
                 if node.findtext("id") in self.connected:
@@ -208,7 +229,7 @@ class DebugSession:
             except ValueError as exc:
                 with self.lock:
                     self.monitor_error = str(exc)
-                    self.cancel_cursor()
+                    self.cancel_cursor(interrupted=True)
 
     def listen(self):
         while not self.done.is_set():
@@ -218,8 +239,7 @@ class DebugSession:
                     if self.done.is_set():
                         return
                     self.listener_error = ""
-                    if self.restore_pending:
-                        self.cancel_cursor()
+                    self.restore_points()
                     self.failures.clear()
                     for event in reply.findall("result"):
                         self.event(event)
@@ -229,7 +249,7 @@ class DebugSession:
                 if not self.done.is_set():
                     with self.lock:
                         self.listener_error = str(exc)
-                        self.cancel_cursor()
+                        self.cancel_cursor(interrupted=True)
                     self.done.wait(1)
 
     def event(self, event):
@@ -255,10 +275,10 @@ class DebugSession:
         target = target_info(node)
         uid = target["id"]
         if command == "targetQuit":
-            self.cancel_cursor(uid)
             self.connected.discard(uid)
             self.targets.pop(uid, None)
             self.stops.pop(uid, None)
+            self.check_cursor()
             return
         if uid in self.excluded or not self.accept(target):
             if command in ("targetStarted", "callStackFormed"):
@@ -285,10 +305,13 @@ class DebugSession:
                     }
                 )
             if frames:
-                self.cancel_cursor()
                 # The wire stack starts at the caller. Evaluation levels count from the callee.
                 frames.reverse()
                 newly_stopped = uid not in self.stops
+                if newly_stopped:
+                    self.cancel_cursor()
+                    if self.error == CURSOR_INTERRUPTED:
+                        self.error = ""
                 self.stops[uid] = {"id": str(uuid4()), "frames": frames, "error": self.failures.pop(uid, "")}
                 # The error of this stop belongs to its line, not to the whole session.
                 if self.error == self.stops[uid]["error"]:
@@ -423,6 +446,8 @@ class DebugSession:
             if op in ("disconnect", "terminate"):
                 self.close()
                 return {}
+            if op != "state" and self.error == CURSOR_INTERRUPTED:
+                self.error = ""
             if op == "configure":
                 self.configure(body["settings"])
                 if "types" in body["settings"]:
@@ -440,8 +465,10 @@ class DebugSession:
                     self.excluded.add(uid)
                     self.connected.discard(uid)
                     self.stops.pop(uid, None)
-                    self.cancel_cursor(uid)
+                    self.check_cursor(detached=uid)
                     self.calculated.notify_all()
+            elif op == "cancelCursor":
+                self.cancel_cursor()
             elif op == "points":
                 self.set_points(body["points"])
                 self.settings["points"] = body["points"]
@@ -502,6 +529,8 @@ class DebugSession:
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
+            if self.cursor and not body.get("agent"):
+                result["cursor"] = dict(path=self.cursor["path"], line=self.cursor["line"])
             if self.error_view and not body.get("agent"):
                 # Given out once: a reload of the page must not open the module again.
                 result["errorView"], self.error_view = self.error_view, None
