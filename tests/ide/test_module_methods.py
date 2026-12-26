@@ -120,6 +120,7 @@ class ModuleMethods(unittest.TestCase):
         for text, expected in (
             ("", new.replace("\n", "\r\n") + "\r\n"),
             (old, old + "\n\n" + new),
+            ("#Если Сервер Тогда\n#КонецЕсли", f"#Если Сервер Тогда\n\n{new}\n\n#КонецЕсли"),
             ("А = 1;\n", new + "\n\nА = 1;\n"),
             ("Перем А;\n\n// Тело\nА = 1;", f"Перем А;\n\n{new}\n\n// Тело\nА = 1;"),
             (
@@ -136,7 +137,6 @@ class ModuleMethods(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(change(text, "add", "Б", new)[0], expected)
         for text, place, message in (
-            ("#Если Сервер Тогда\n#КонецЕсли", {}, "#Если"),
             ("А = 1;\n#Область Х\n#КонецОбласти", dict(region="Х"), "до кода тела"),
             ("#Область Х\n#КонецОбласти\nПерем А;", dict(region="Х"), "после объявлений"),
             ("#Область Х\n#КонецОбласти\n" * 2, dict(region="Х"), "несколько раз"),
