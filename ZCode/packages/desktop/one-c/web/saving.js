@@ -21,6 +21,7 @@ async function saveTab(t, quiet = false) {
   }
   const body = { path: t.path, revision: t.revision };
   if (t.pictureDraft) body.picture = t.pictureDraft;
+  if (t.doc?.pictureStamps) body.pictureStamps = t.doc.pictureStamps;
   if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
   if (t.model) body.text = t.model.getValue();
   else Object.assign(body, { changes: t.changes, orders: t.orders, structure: t.structure, removeFormItems: t.removed?.length ? t.removed : undefined });

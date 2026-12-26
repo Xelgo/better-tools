@@ -36,6 +36,7 @@ import managed_forms
 import form_commands
 import form_controls
 import form_elements
+import form_resources
 import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
@@ -313,6 +314,8 @@ def document(dump, rel, raw):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
             doc['layout'] = dump.form(rel, raw, source=source)
+            if b"Abs>" in raw and form_resources.valid_form(rel):
+                doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
             if not dump.external:
                 doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
@@ -620,7 +623,11 @@ def save(dump, body, preview=False):
     elif 'picture' in body:
         result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
     else:
-        commit(dump, rel, path, raw, updated, data, conflict)
+        resources = nullcontext()
+        if "layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel):
+            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict)
+        with resources:
+            commit(dump, rel, path, raw, updated, data, conflict)
         if "layout" in result:
             # document() 在提交前验证 XML，提交后文件标识已经改变。
             result["stamp"] = metadata_stamp(dump, rel)
