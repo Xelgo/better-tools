@@ -2,12 +2,19 @@
 The server applies the changes one after another, and every window replays its log of the resulting points."""
 
 import json
+import re
 from pathlib import Path
 
 from storage import checked, write_json
 
 MAX_BREAKPOINTS = 2000
 AGENT = "agent"
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+
+
+def check_condition(text):
+    if CONTROL.search(text):
+        raise ValueError("Удалите управляющий символ из условия точки останова")
 
 
 def record(entry):
@@ -21,6 +28,7 @@ def record(entry):
             or not all(isinstance(entry.get(key), str) for key in ("condition", "code"))
             or base is not None and (type(base) is not int or base < 0)):
         raise ValueError("Недопустимая точка останова")
+    check_condition(entry["condition"])
     point = {key: entry[key] for key in ("id", "path", "line", "condition", "enabled", "code")}
     return point if base is None else dict(point, base=base)
 

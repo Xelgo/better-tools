@@ -19,6 +19,7 @@ FORMS = {"Form", "CommonForm"}
 FIELDS = {"Attribute", "TabularSection", "Dimension", "Resource", "AddressingAttribute",
           "AccountingFlag", "ExtDimensionAccountingFlag", "Column", "EnumValue"}
 GATES = {
+    "FunctionalOption": {"Location"},
     "InformationRegister": {"InformationRegisterPeriodicity", "WriteMode"},
     "CommonModule": {"Global", "ClientManagedApplication", "Server", "ExternalConnection",
                      "ClientOrdinaryApplication", "ServerCall"},
@@ -164,7 +165,8 @@ class BorrowPlan:
         self.original = {}
         self.files = {}
         self.descriptors = {}
-        self.adopted = set()
+        self.adopted = {}
+        self.objects = []
         base = xml(self.input(CONFIG))[0]
         cfg = self.current(CONFIG)
         root = xml(cfg)
@@ -197,9 +199,23 @@ class BorrowPlan:
         return self.descriptors[rel]
 
     def dependency(self, kind, name):
-        if (kind, name) not in self.names:
+        rel = object_path(kind, name)
+        if (kind, name) not in self.names or not checked(self.source.root / rel).is_file():
             raise ValueError(f"Зависимость отсутствует в основной конфигурации: {kind}.{name}")
-        return self.ensure(object_path(kind, name), shell=True)
+        return self.ensure(rel, shell=True)
+
+    def option_location(self, location):
+        parts = location.split(".")
+        if len(parts) == 2 and parts[0] == "Constant":
+            self.dependency(*parts)
+            return
+        if len(parts) == 4 and (parts[0], parts[2]) in {("Catalog", "Attribute"), ("InformationRegister", "Resource")}:
+            rel = self.dependency(*parts[:2])
+            for member, ref in indexed(self.descriptor(rel).obj, "0.0", "ChildObjects"):
+                if member.tag == parts[2] and object_name(member) == parts[3]:
+                    self.field(rel, [(member, ref)])
+                    return
+        raise ValueError("Не найдено место хранения функциональной опции: " + location)
 
     def ensure(self, rel, shell=False):
         if rel in self.adopted:
@@ -209,7 +225,7 @@ class BorrowPlan:
         kind, name = obj.tag, object_name(obj)
         owner = CONFIG
         if len(Path(rel).parts) > 2:
-            owner = self.ensure(rel.rsplit("/", 2)[0] + ".xml")
+            owner = self.ensure(rel.rsplit("/", 2)[0] + ".xml", shell=shell)
             if not any(e.text == name for e in self.descriptor(owner).obj.findall("ChildObjects/" + kind)):
                 raise ValueError(STALE)
         elif (kind, name) not in self.names:
@@ -231,8 +247,12 @@ class BorrowPlan:
             self.files[rel] = (self.header + self.line + b"\t" + content.replace(b"\n", self.line)
                                + self.line + b"</MetaDataObject>")
             self.files[owner] = insert_child(parent_raw, parent, "0.0", kind, f"<{kind}>{name}</{kind}>")
-        self.adopted.add(rel)
+        prefix = self.adopted[owner] + "." if owner != CONFIG else ""
+        self.adopted[rel] = prefix + kind + "." + name
         if raw is None:
+            self.objects.append(self.adopted[rel])
+            if kind == "FunctionalOption" and (location := obj.findtext("Properties/Location")):
+                self.option_location(location)
             for pair in references(obj):
                 self.dependency(*pair)
             if kind in CONTAINERS and not shell:
@@ -246,8 +266,10 @@ class BorrowPlan:
         doc = self.descriptor(rel)
         parent = xml(self.current(rel))[0]
         ref = "0.0"
+        fqn = self.adopted[rel]
         for obj, source_ref in chain:
             name, uid = object_name(obj), adoption_id(obj)
+            fqn += "." + obj.tag + "." + name
             matches = [(c, key) for c, key in indexed(parent, ref, "ChildObjects") if c.tag == obj.tag
                        and (c.findtext("Properties/Name", "").casefold() == name.casefold()
                             or c.findtext("Properties/ExtendedConfigurationObject", "").lower() == uid)]
@@ -260,6 +282,7 @@ class BorrowPlan:
             part = doc.fragment(obj, source_ref, self.property_state)
             raw = insert_child(self.current(rel), parent, ref, obj.tag, part)
             self.files[rel] = raw
+            self.objects.append(fqn)
             parent, ref = next((c, key) for c, key in all_fields(xml(raw)[0])
                                if c.findtext("Properties/ExtendedConfigurationObject", "").lower() == uid)
             for pair in references(obj):
@@ -329,8 +352,33 @@ class BorrowPlan:
             if pending:
                 raise ValueError("Не найдены значения перечисления " + name + ": " + ", ".join(sorted(pending)))
 
-    def form(self, rel, mode, attribute, updating=False):
-        from extension_forms import borrowed_form_xml, form_attribute_paths, form_dependencies
+    def form_links(self, body, projected):
+        from extension_forms import form_dependencies
+        from form_resources import picture_paths, safe_file
+
+        missing = []
+        try:
+            self.enum_values(projected)
+        except ValueError as error:
+            missing.append(str(error))
+        for kind, name in sorted(form_dependencies(projected, self.names)):
+            try:
+                self.dependency(kind, name)
+            except ValueError as error:
+                fqn = f"{kind}.{name}"
+                missing.append(str(error) if fqn in str(error) else f"{fqn} — {error}")
+        for item in sorted(picture_paths(projected, body)):
+            if self.current(item) is not None:
+                continue
+            if not safe_file(self.source.root, item).is_file():
+                missing.append("Не найдена картинка исходной формы · " + item)
+            else:
+                self.files[item] = self.input(item)
+        if missing:
+            raise ValueError("Не удалось добавить в расширение\n" + "\n".join(missing))
+
+    def form(self, rel, mode, attribute, updating=False, *, minimal=False):
+        from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
 
         body = rel[:-4] + "/Ext/Form.xml"
         source = self.source.path(body)
@@ -339,17 +387,13 @@ class BorrowPlan:
         if self.original[rel] is None and existing is not None:
             raise ValueError("Каталог формы уже существует")
         if updating:
-            from extension_forms import refresh
-
             projected = refresh(source, existing)
             mode = "Form" if any(a.findtext("MainAttribute") == "true" for a in
                                  xml(projected).findall("BaseForm/Attributes/Attribute")) else ""
         else:
-            projected = borrowed_form_xml(source, mode, existing, attribute)
+            projected = borrowed_form_xml(source, mode, existing, attribute, minimal=minimal)
         self.files[body] = projected
-        self.enum_values(projected)
-        for kind, name in sorted(form_dependencies(projected, self.names)):
-            self.dependency(kind, name)
+        self.form_links(body, projected)
         if mode:
             main = next((a for a in data.findall("Attributes/Attribute")
                          if a.findtext("MainAttribute") == "true"), None)
@@ -368,23 +412,17 @@ class BorrowPlan:
             module = body[:-4] + "/Module.bsl"
             if self.current(module) is None:
                 self.files[module] = b"\xef\xbb\xbf"
-        from form_resources import picture_paths, safe_file
 
-        for item in sorted(picture_paths(projected, body)):
-            if self.current(item) is not None:
-                continue
-            if not safe_file(self.source.root, item).is_file():
-                raise ValueError("Не найдена картинка исходной формы · " + item)
-            self.files[item] = self.input(item)
-
-    def module(self, rel):
+    def module(self, rel, mode):
+        if mode and not rel.endswith("/Ext/Form/Module.bsl"):
+            raise ValueError("Выберите модуль формы")
         if rel.startswith("Ext/"):
             if rel not in module_slots.ROOT_MODULES:
                 raise ValueError("Неизвестный модуль конфигурации")
             self.input(rel)
         else:
             owner, obj, command = module_slots.module_owner(self.source, rel)
-            self.ensure(owner)
+            self.ensure(owner, shell=not mode)
             doc = self.descriptor(owner)
             if adoption_id(obj) != adoption_id(doc.obj):
                 raise ValueError(STALE)
@@ -394,8 +432,8 @@ class BorrowPlan:
                 if not match:
                     raise ValueError(STALE)
                 self.field(owner, [match])
-            elif obj.tag in FORMS and self.current(owner[:-4] + "/Ext/Form.xml") is None:
-                self.form(owner, "", "")
+            elif obj.tag in FORMS and (mode or self.current(owner[:-4] + "/Ext/Form.xml") is None):
+                self.form(owner, mode, "", minimal=not mode)
         if self.current(rel) is None:
             self.files[rel] = b"\xef\xbb\xbf"
         return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
@@ -433,11 +471,12 @@ def all_fields(obj):
 
 
 def borrow(source, extension, rel, body):
+    mode = body.get("mainAttribute", "")
     if rel.endswith(".bsl") and body.get("kind") == "bsl":
         plan = BorrowPlan(source, extension)
-        prefix = plan.module(rel)
+        prefix = plan.module(rel, mode)
         changed = plan.publish()
-        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed)
+        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects)
     parts = rel.removesuffix(".xml").split("/")
     if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
             or not all(creation.NAME.fullmatch(p) for p in parts)):
@@ -458,7 +497,6 @@ def borrow(source, extension, rel, body):
     chosen = chain[-1][0] if chain else obj
     if (chosen.tag, object_name(chosen)) != (body["kind"], body["name"]):
         raise ValueError(STALE)
-    mode = body.get("mainAttribute", "")
     attribute = body.get("formAttribute", "")
     if (mode or attribute) and chosen.tag not in FORMS:
         raise ValueError("Выберите форму")
@@ -469,7 +507,7 @@ def borrow(source, extension, rel, body):
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)
     changed = plan.publish()
-    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed)
+    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects)
 
 
 def form_stamp(dump, body):

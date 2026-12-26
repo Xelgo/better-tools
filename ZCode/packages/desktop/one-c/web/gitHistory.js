@@ -592,7 +592,7 @@ window.gitHistory = (() => {
   async function showInNavigator(item) {
     const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
     const node = await resolveFileNode(prefix + item.path).catch(() => null);
-    if (node) locate(node);
+    if (node) showInTree(node);
     else status("Объекта нет в навигаторе", true);
   }
 

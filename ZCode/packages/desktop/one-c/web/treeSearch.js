@@ -176,6 +176,7 @@ self.createTreeSearch = function createTreeSearch() {
     // 输入或清空时立即使旧请求失效，不能等到下一次防抖计时结束。
     if (data.revision !== revision) return;
     const changed = query !== data.query;
+    if (changed && gitTree.filtering()) gitTree.unfold();
     query = data.query;
     term = data.term;
     hits = data.hits;

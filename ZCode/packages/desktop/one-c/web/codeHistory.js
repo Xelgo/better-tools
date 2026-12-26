@@ -43,6 +43,12 @@ window.codeHistory = (() => {
   function watch(list, model) {
     if (watched.has(model)) return;
     watched.add(model);
+    model.onWillDispose(() => {
+      for (const place of list.items) if (place.model === model) {
+        delete place.model;
+        delete place.id;
+      }
+    });
     model.onDidChangeContent(e => {
       const places = list.items.filter(place => place.model === model);
       if (e.isFlush) return restore(places, model);

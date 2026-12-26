@@ -392,9 +392,8 @@ window.bslContext = (() => {
     if (target === preview?.model && preview.node) {
       const node = preview.node;
       const owner = node.owner ? pathOf(node).find(n => n.path === node.owner) : node;
-      locate(node);
-      await show(owner, "object", false, node.ref);
-      reveal();
+      const tab = await show(owner, "object", false, node.ref);
+      if (tab?.ready && active === tab) await showInTree(node);
       return true;
     }
     if (target === preview?.model && preview.help) {
@@ -515,6 +514,8 @@ window.bslContext = (() => {
     const isObject=/\/(ObjectModule|RecordSetModule|ValueManagerModule)\.bsl$/i.test(t.path);
     const isForm=form && ["этаформа","этотобъект","thisobject","thisform"].includes(first);
     if (form) {
+      // A debugger expression can have a source without an open tab to watch for changes.
+      if (form.mode === "form") await ensureLoaded(form);
       const doc=form.doc || await api("document",form.path);
       const attribute = chain[isForm ? 1 : 0];
       const bound = attribute && doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && key(n.name) === attribute);
