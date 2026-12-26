@@ -604,6 +604,27 @@ class Usages(unittest.TestCase):
         self.assertEqual({(r["path"], r["line"], r.get("mentions", 1)) for r in result["results"]},
                          {(form + ".xml", 2, 1), (form + "/Module.bsl", 2, 1)})
 
+    def test_external_files_of_one_name(self):
+        ref = self.article_ref()
+        section = "<TabularSection><Properties><Name>Товар</Name></Properties></TabularSection>"
+        field = attribute("Товар", "cfg:CatalogRef.Товары")
+        for folder, content in ("Первая", section), ("Вторая", field):
+            write(self.base / folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен", content + "<Form>Загрузка</Form>"))
+            write(self.base / folder, "Обмен/Forms/Загрузка/Ext/Form.xml", "<Form><DataPath>Объект.Товар.Артикул</DataPath></Form>")
+            self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                       owner="main", path=str(self.base / folder / "Обмен.xml")))
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertIn("Обмен/Forms/Загрузка/Ext/Form.xml", {r["path"] for r in result["results"]})
+
+    def test_query_field_after_address_in_quotes(self):
+        ref = self.article_ref()
+        write(self.base / "Основная", "CommonModules/Другой/Ext/Module.bsl", '''З = "ВЫБРАТЬ 1 ИЗ Справочник.Товары КАК Т
+    |ГДЕ Т.Сайт = ""http://a"" И Т.Артикул = 1";
+З = "ВЫБРАТЬ ""http://a"" КАК
+    |Артикул ИЗ Справочник.Товары КАК Т";''')
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual([(r["kind"], r["line"]) for r in result["results"]], [("запрос", 2)])
+
     def test_external_descriptor_and_unreadable_link(self):
         folder = self.base / "Обработки"
         write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",

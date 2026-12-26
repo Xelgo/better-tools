@@ -724,15 +724,17 @@ class Member:
     def tabular_sections(self, rel):
         path = rel.partition("/Forms/")[0].partition("/Ext/")[0] + ".xml"
         if path not in self.sections:
-            names = set()
+            found = []
             for dump in self.owner.dumps:
                 try:
                     root = xml(dump.path(path))
-                    names.update(n.text.casefold() for n in root.findall("*/ChildObjects/TabularSection/Properties/Name")
-                                 if n.text)
+                    found.append({n.text.casefold() for n in root.findall("*/ChildObjects/TabularSection/Properties/Name")
+                                  if n.text})
                 except (OSError, ValueError, SyntaxError):
                     pass  # An incomplete dump cannot rule out a reference.
-            self.sections[path] = names
+            # External files of different folders may share a name: a section must be in each of them.
+            merge = set.union if "/" in path else set.intersection
+            self.sections[path] = merge(*found) if found else set()
         return self.sections[path]
 
     def other(self, rel, names):
@@ -746,7 +748,8 @@ class Member:
         return not self.field or len(names) == 1 or len(names) == 2 and names[1] in self.tabular_sections(rel)
 
     def string(self, code, token, match):
-        lead = code.lead(token, match.start())
+        # A doubled quote opens or closes a value of the query, so two slashes inside it are no comment.
+        lead = code.lead(token, match.start()).replace('""', '"')
         if commented(lead.split("\n")[-1]):
             return None
         if not self.field:
