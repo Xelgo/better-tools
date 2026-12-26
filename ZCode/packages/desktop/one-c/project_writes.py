@@ -460,7 +460,7 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
     for root, group, (identity, guards) in zip(roots, groups, data["projects"]):
         key = identity[0]
         dump = workspace.resolve(prefix(key) + CONFIG)[0]
-        check(workspace, key, dump, group, data["parent"])
+        check(workspace, key, dump, group, data["parent"], rename=data.get("rename") is True)
         for rel, expected in guards.items():
             if fingerprint(root / rel) != expected:
                 raise Changed(UNSAFE + " " + rel)

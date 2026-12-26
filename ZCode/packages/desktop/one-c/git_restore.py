@@ -18,7 +18,7 @@ from form_resources import picture_paths
 from git_history import MAX_FILES, History, commit_hash, part_titles, repository_path, split_owner
 from git_workspace import LIMIT, STATUS_LIMIT, file_path
 from metadata import NAME, validate_name, xml
-from metadata_merge import CONFIG, UUID, accepted, descriptor_path, foreign, has_lock, references, validate_structure
+from metadata_merge import CONFIG, UUID, accepted, descriptor_path, foreign, fragments, has_lock, references, validate_structure
 from object_kinds import KINDS, object_path
 from project_writes import RULES, commit as publish, dependencies, digest, fingerprint, folder_of, recover
 from projects import prefix
@@ -238,7 +238,7 @@ def reference_names(raw, kind):
     return [(item.text or "").strip() for item in xml(raw)[0].findall("ChildObjects/" + kind)]
 
 
-def check_support(dump, writes, parent):
+def check_support(dump, writes, parent, *, rename=False):
     """The present owners decide. A new part has no present one, its own description names it."""
     rules = dump.support
     if rules.error:
@@ -275,11 +275,18 @@ def check_support(dump, writes, parent):
                     if not raw or not rules.mode(xml(raw)[0].get("uuid", "").lower()):
                         closed = True
         # A closed attribute could change its type or place together with the open object.
-        if closed or rel == owner and rel != parent and any(raw and has_lock(xml(raw)[0], rules) for raw in (old, new)):
+        if rename and rel == owner and old and new:
+            # A rename patches individual names and links. An unchanged sibling can be locked.
+            for trail, _, _, _, locked in fragments(old, new, rules, False):
+                if locked:
+                    raise ValueError("Изменение запрещено поддержкой. " + rel + " · " + " / ".join(trail))
+            if closed:
+                raise ValueError("Объект на замке поддержки. " + rel)
+        elif closed or rel == owner and rel != parent and any(raw and has_lock(xml(raw)[0], rules) for raw in (old, new)):
             raise ValueError("Объект или его часть на замке поддержки, восстановить нельзя: " + rel)
 
 
-def check(workspace, project, dump, writes, parent, *, showing_pair=False):
+def check(workspace, project, dump, writes, parent, *, showing_pair=False, rename=False):
     """What has to be true for the restoring as well as for its undoing."""
     paths = {dump.root / rel: pair for rel, pair in writes.items()}
     for other in workspace.nested(dump):
@@ -290,7 +297,7 @@ def check(workspace, project, dump, writes, parent, *, showing_pair=False):
         if old is not None and (not path.stat().st_mode & 0o222 or not os.access(path, os.W_OK)):
             raise ValueError("Файл доступен только для чтения: " + path.name)
     workspace.check_kind(project)
-    check_support(dump, writes, parent)
+    check_support(dump, writes, parent, rename=rename)
     check_adoption(dump, writes)
     if not showing_pair:
         check_unique(dump.root, writes)

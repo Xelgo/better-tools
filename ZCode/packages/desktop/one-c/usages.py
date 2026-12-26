@@ -3,6 +3,7 @@ from bisect import bisect_right
 from codecs import BOM_UTF8
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,6 @@ import threading
 import time
 
 from attribute_removal import Target, _FOLD, files, stamp
-from hashlib import sha256
 from metadata import NAME, xml
 from module_methods import ENDINGS, ENDS, TOKEN, line_end, line_start
 from module_slots import events
@@ -913,7 +913,7 @@ class Search:
                 self.scanned += 1
             found = self.code if rel.lower().endswith(".bsl") else self.markup
             seen, line, offset = {}, 1, 0
-            for match, kind, method, note in found(rel, text, extends):
+            for match, kind, method, note in found(rel, text, extends, dump):
                 pos = match.start()
                 line += text.count("\n", offset, pos)
                 offset = pos
@@ -983,11 +983,13 @@ class Search:
             self.attributes[path] = frozenset(name.casefold() for name in names)
         return self.attributes[path]
 
-    def code(self, rel, text, extends):
+    def module(self, dump, rel, text):
+        return Code(text, lambda: self.members(rel))
+
+    def code(self, rel, text, extends, dump):
         code = None
         for match in self.pattern.finditer(text):
-            if code is None:
-                code = Code(text, lambda: self.members(rel)) if self.snapshot is None else Code(text, assignments=False)
+            code = code or self.module(dump, rel, text)
             kind = self.target.code(code, rel, match, extends and rel == self.target.rel)
             if kind:
                 i = code.method(match.start())
@@ -1000,7 +1002,7 @@ class Search:
                 else:
                     yield match, kind, method, ""
 
-    def markup(self, rel, text, extends):
+    def markup(self, rel, text, extends, dump):
         matches = self.pattern.finditer(text)
         if extends and self.target.adopted(rel) and "<ObjectBelonging>Adopted<" in text:
             match = re.search(r"<Name>", text)

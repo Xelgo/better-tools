@@ -8,6 +8,7 @@ import git_restore
 import project_writes as writes
 import usages
 from attribute_removal import files, stamp
+from extension_borrow import field_chain
 from metadata import validate_name, xml
 from metadata_merge import accepted
 from object_check import Check, FIELDS, GUID
@@ -45,12 +46,9 @@ class Member(usages.Member):
         self.old, self.table = field.name.casefold(), field.table.casefold()
         self.kind = field.fqn.split(".")[-2]
         root = xml(field.raw)[0]
-        parent = root
-        item = root
-        for part in body["ref"].split(".")[2:]:
-            if item.tag == "TabularSection":
-                parent = item
-            item = item[int(part)]
+        chain = field_chain(root, body["ref"])
+        parent = chain[0][0] if len(chain) > 1 else root
+        item = chain[-1][0]
         if root.tag != owner.kind or root.findtext("Properties/Name") != owner.name or field.name == self.new:
             raise ValueError("Проверьте объект и укажите новое имя.")
         if item.findtext("Properties/ObjectBelonging") == "Adopted":
@@ -66,7 +64,6 @@ class Member(usages.Member):
         ref = f'{body["ref"]}.{list(item).index(props)}.{list(props).index(props.find("Name"))}'
         start = _spans(field.raw, {ref})[ref][0]
         self.declaration = len(field.raw[:start].decode("utf-8-sig"))
-        self.tail = (self.table + self.old).split(".")
         self.types = {f"{owner.kind}{suffix}.{owner.name}.{field.name}".casefold()
                       for suffix in ("TabularSection", "TabularSectionRow")} if self.kind == "TabularSection" else set()
 
@@ -79,10 +76,14 @@ class Member(usages.Member):
         if (left.count('"') % 2 or re.search(r"(?:&|\b(?:КАК|AS)\s+)$", left, re.I)
                 or re.match(r"\s*\(", right)):
             return None
+        if re.search(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(?:\w+\s*\.\s*)?$", left, re.I):
+            return None
         if self.kind == "TabularSection" and (path := re.search(r"\b(\w+)\s*\.\s*(\w+)\s*\.\s*$", left)):
             return "запрос" if self.owns(*path.groups()) else None
         alias = re.search(r"(\w+)\s*\.\s*$", left)
         statement = left + self.field.name + right
+        if not alias and re.match(r"\s*\.", right):
+            return None
         sources = [(kind, name, table) for kind, name, table, label in SOURCE.findall(statement)
                    if not alias or (label or table or name).casefold() == alias[1].casefold()]
         if len(sources) != 1 or sources[0][0].casefold() not in usages.KIND_BY_NAME:
@@ -98,7 +99,13 @@ class Member(usages.Member):
         if token[0][0] in '"|':
             return self.string(code, token, match)
         names, _ = code.chain(match.start())
-        if self.other(rel, names) or code.next(match.end()) == "(" or code.parameter(match.start()):
+        if code.next(match.end()) == "(" or code.parameter(match.start()):
+            return None
+        if names and names[0] in code.form_fields:
+            if code.shadowed(match.start(), names[0]):
+                return usages.MEMBER
+            return "код" if ".".join(names) + "." in code.form_paths else None
+        if self.other(rel, names):
             return None
         if names and names[0] in usages.METADATA:
             path = names[1:]
@@ -116,9 +123,6 @@ class Member(usages.Member):
                     return None if code.shadowed(match.start(), self.old) else "код"
                 if names in (["этотобъект"], ["thisobject"]):
                     return None if self.table else "код"
-            if rel.endswith("/Ext/Form/Module.bsl") and names and names[0] in ("объект", "object", "запись", "record"):
-                if names[1:] == self.tail[:-1] and not code.shadowed(match.start(), names[0]):
-                    return "код"
         return usages.MEMBER if names and names[0] not in usages.FORM_PARTS else None
 
 
@@ -160,18 +164,34 @@ def composition(root, member):
 
 
 class Search(usages.Search):
-    def markup(self, rel, text, extends):
+    def module(self, dump, rel, text):
+        code = usages.Code(text, assignments=not rel.endswith("/Ext/ObjectModule.bsl"))
+        code.form_fields = set()
+        if rel.endswith("/Ext/Form/Module.bsl"):
+            path = dump.path(rel.removesuffix("/Module.bsl") + ".xml")
+            if path.is_file():
+                root = xml(path)
+                code.form_fields = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
+                code.form_paths = form_sources(root, self.target, self.target.owner.own(rel))
+        return code
+
+    def markup(self, rel, text, extends, dump):
         member = self.target
         local = member.owner.own(rel)
-        declaration = rel == member.rel and text == member.field.raw.decode("utf-8-sig")
+        declaration = dump is self.dumps[0][0] and rel == member.rel
         form = rel.endswith("/Ext/Form.xml")
         schema = rel.endswith("/Ext/Template.xml") and "DataCompositionSchema" in text
         paths = form_sources(xml(text.encode()), member, local) if form else set()
         dcs = schema and composition(xml(text.encode()), member)
         for match, stack in usages.places(text, self.pattern.finditer(text)):
-            if not stack or match.group().casefold() != member.old:
+            if not stack:
                 continue
             tag = stack[-1][0]
+            if match.group().casefold() != member.old:
+                if tag == "ExtendedConfigurationObject" and dump is not self.dumps[0][0]:
+                    label = next(label for d, label, _ in self.dumps if d is dump)
+                    raise ValueError(f"{label} · {rel}. Поле заимствовано. Согласуйте изменение в расширении.")
+                continue
             tags = {t for t, _ in stack}
             start, end = match.span()
             if declaration and start == member.declaration:
@@ -205,7 +225,7 @@ class Search(usages.Search):
             elif tag in ("dataPath", "field", "expression", "left", "right") and not before:
                 yield match, "поле схемы" if dcs else "по имени", "", ""
 
-    def access(self, dump, rel):
+    def access(self, dump, rel, rows):
         if not accepted(rel):
             return "Файл вне состава конфигурации"
         try:
@@ -214,7 +234,8 @@ class Search(usages.Search):
             rules = dump.support
             if rules.error or rules.rules or not rules.mode(""):
                 raw = git_restore.read(dump.root, rel)
-                git_restore.check_support(dump, {rel: (raw, raw)}, None)
+                proposed = replace(raw, rows, self.target.new)
+                git_restore.check_support(dump, {rel: (raw, proposed)}, None, rename=True)
         except (OSError, ValueError) as exc:
             return str(exc)
         return ""
@@ -248,12 +269,15 @@ class Search(usages.Search):
         if not any(r["path"] == address and r["kind"] == "имя" for r in self.rows):
             raise ValueError(STALE)
         self.blocked = ""
+        by_path = defaultdict(list)
+        for row in self.rows:
+            by_path[row["path"]].append(row)
         locks = {}
+        for path, rows in by_path.items():
+            dump, rel, _ = workspace.resolve(path)
+            locks[path] = self.access(dump, rel, rows)
         for i, row in enumerate(self.rows):
             path = row["path"]
-            if path not in locks:
-                dump, rel, _ = workspace.resolve(path)
-                locks[path] = self.access(dump, rel)
             locked = locks[path]
             fixed = row["kind"] not in (usages.POSSIBLE, "код", "запрос")
             row.update(id=i, required=fixed, checked=not locked and row["kind"] != usages.POSSIBLE, locked=locked)
@@ -300,7 +324,7 @@ class Search(usages.Search):
                     xml(new)
                 changes[dump.root / rel] = groups[dump][rel] = raw, new
             for dump, group in groups.items():
-                git_restore.check(workspace, self.projects[dump], dump, group, None)
+                git_restore.check(workspace, self.projects[dump], dump, group, None, rename=True)
             guard = git_restore.publication_guard(workspace, roots, changes)
             token = uuid4().hex
             writes.commit(changes, token, held=True, guard=guard, rename=True,

@@ -176,6 +176,18 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         self.assertEqual((self.root / LAYOUT).read_text("utf-8-sig").count("Данные.Позиции"), 2)
         self.assertIn("Т.Стоимость ИЗ Документ.Заказ.Позиции", (self.root / MODULE).read_text("utf-8-sig"))
 
+    def test_typed_form_members_query_aliases_and_shadows(self):
+        layout = (self.root / LAYOUT).read_text("utf-8-sig").replace("Объект", "Данные")
+        write(self.root, LAYOUT, layout.replace("</Attributes>",
+              '<Attribute name="Объект" id="2"><Type><Type>cfg:DocumentObject.Счет</Type></Type></Attribute></Attributes>'))
+        write(self.root, CODE, "А = Объект.Сумма + Данные.Сумма;")
+        text = ('Процедура Подсчитать(Сумма)\r\n    А = Сумма + ЭтотОбъект.Сумма;\r\nКонецПроцедуры\r\n'
+                'З = "ВЫБРАТЬ Сумма.Сумма КАК Сумма ИЗ Документ.Заказ КАК Сумма";')
+        (self.root / MODULE).write_bytes(text.encode("utf-16"))
+        self.apply(self.preview())
+        self.assertEqual((self.root / CODE).read_text("utf-8-sig"), "А = Объект.Сумма + Данные.Стоимость;")
+        self.assertEqual((self.root / MODULE).read_bytes(), text.replace(".Сумма", ".Стоимость").encode("utf-16"))
+
     def test_register_fields_and_collisions(self):
         reg = "InformationRegisters/Цены.xml"
         write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
@@ -238,6 +250,21 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         self.apply(plan)
         self.assertEqual(before[COMMON], (self.root / COMMON).read_bytes())
 
+    def test_locked_sibling_does_not_block_the_open_field(self):
+        write(self.root, CARD, descriptor("Document", "Заказ", field(OLD) + field("Валюта") + "<Form>Карточка</Form>"))
+        dump = self.ws.resolve(prefix(self.key) + CARD)[0]
+        target, sibling = xml(self.root / CARD)[0].findall("ChildObjects/Attribute")
+        dump.support.rules[sibling.get("uuid")] = (0, 0, None)
+        before = content(self.root)
+        self.undo(self.apply(self.preview()))
+        self.assertEqual(before, content(self.root))
+        dump.support.rules[target.get("uuid")] = (0, 0, None)
+        plan = self.preview()
+        self.assertIn(OLD, plan["blocked"])
+        with self.assertRaises(ValueError):
+            self.apply(plan)
+        self.assertEqual(before, content(self.root))
+
     def test_extension_in_same_journal_and_adopted_attribute_refused(self):
         ext = self.base / "extension"
         write(ext, "Configuration.xml", descriptor("Configuration", "Расширение", "<CommonModule>Расчеты</CommonModule>",
@@ -254,6 +281,9 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         write(ext, CARD, descriptor("Document", "Заказ", field(OLD, properties="<ObjectBelonging>Adopted</ObjectBelonging>"
               f"<ExtendedConfigurationObject>{uid}</ExtendedConfigurationObject>")))
         with self.assertRaisesRegex(ValueError, "заимствован"):
+            self.preview()
+        write(ext, CARD, (ext / CARD).read_text("utf-8-sig").replace(OLD, "ИноеИмя"))
+        with self.assertRaisesRegex(ValueError, "заимствовано"):
             self.preview()
 
     def test_two_hundred_occurrences_in_sixty_modules(self):
@@ -297,6 +327,8 @@ class Interface(unittest.TestCase):
                 name.fill(NEW)
                 apply = page.locator("#wsApply")
                 apply.click()
+                page.wait_for_selector("#renamePlaces, #wsError:not(:empty)")
+                self.assertEqual(page.locator("#wsError").inner_text(), "")
                 review = page.locator("#renamePlaces")
                 expect(review.locator("summary")).to_have_text(["Будут изменены · 5", "Код и запросы · 3", "Возможно · 1"])
                 expect(review.locator("input:checked")).to_have_count(3)
@@ -325,6 +357,8 @@ class Interface(unittest.TestCase):
                 other.close()
                 review.locator("input:checked").first.uncheck()
                 apply.click()
+                page.wait_for_function("() => $('wsApply').textContent === 'Отменить переименование' || $('wsError').textContent")
+                self.assertEqual(page.locator("#wsError").inner_text(), "")
                 expect(apply).to_have_text("Отменить переименование")
                 self.assertIn(NEW, (root / CARD).read_text("utf-8-sig"))
                 self.assertIn(OLD, (root / MODULE).read_text("utf-8-sig"))
