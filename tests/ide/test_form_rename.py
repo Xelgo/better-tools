@@ -342,6 +342,8 @@ EndProcedure
         page.wait_for_selector("#tree .row")
         page.evaluate("path => window.openReference(path)", self.form + ".xml")
         page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        if not page.locator("#palette").is_visible():
+            page.dispatch_event("#panelToggle", "click")
         page.select_option("#event-StartChoice", "use:Выбрать")
         expect(page.locator("#bindingMethods option[value='Выбрать']")).to_have_count(1)
         expect(page.locator("#bindCreate")).to_be_disabled()
