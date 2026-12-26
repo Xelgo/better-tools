@@ -92,7 +92,7 @@ class ExternalReportDcs(unittest.TestCase):
             guide = mcp.call('get_tool_guide', toolName='create_external_report_dcs')
             self.assertIn('ownerRevision', guide['schema']['properties'])
             self.refused(mcp, 'read_dcs', 'Макет не найден')
-            self.refused(mcp, 'create_metadata', 'Метаданные внешних отчётов',
+            self.refused(mcp, 'create_metadata', 'create_external_report_dcs',
                          properties=[dict(name='TemplateType', value='DataCompositionSchema')])
             self.refused(mcp, 'create_external_report_dcs', 'нет отчёта', projectName='Загрузка')
             self.refused(mcp, 'create_external_report_dcs', 'Описание внешнего отчёта изменилось', ownerRevision='0' * 64)

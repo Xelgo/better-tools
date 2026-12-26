@@ -211,6 +211,8 @@ async function change(
     address = kind + "." + name;
   }
   const ownerFqn = parts.slice(0, -2).join(".");
+  if (project.external && create && parts.length === 4 && parts[0] === "ExternalReport" && kind === "Template")
+    throw Error("Для первой основной СКД внешнего отчёта используйте create_external_report_dcs.");
   if (project.external && create && (parts.length !== 4 || !["Form", "Attribute"].includes(kind)))
     throw Error("Создайте форму или реквизит внутри выбранного внешнего объекта.");
   const owner = await resolve(schema, create ? ownerFqn : address, project);
