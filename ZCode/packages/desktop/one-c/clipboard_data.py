@@ -67,20 +67,25 @@ def link_checker(dump, cfg=None, owner=None):
         path = object_path(kind, name)[:-4] + "/Ext/Predefined.xml"
         return {e.text for e in xml(dump.path(path)).findall(".//Item/Name")}
 
+    # Form paste keeps links that cannot be checked. Member paste requires a known target.
+    keep_unknown = owner is None
+
     def exists(value):
         key_parts = value.split(".")
-        if len(key_parts) < 2 or not all(part.isidentifier() for part in key_parts):
-            return False
+        if dump.external or len(key_parts) < 2 or not all(part.isidentifier() for part in key_parts):
+            return keep_unknown
         kind, name, *parts = key_parts
         key = kind + "." + name
         try:
-            if dump.external or key not in declared():
+            if key not in declared():
                 return False
+            if keep_unknown and (parts == ["EmptyRef"] or kind in PREDEFINED and len(parts) == 1):
+                return True
             if not parts or ".".join(parts) in children(key):
                 return True
             return (kind in PREDEFINED and len(parts) == 2 and parts[0] in ("PredefinedItem", "Predefined", "PredefinedData")
                     and parts[1] in predefined(kind, name))
         except (OSError, ValueError, ParseError, IndexError):
-            return False
+            return keep_unknown
 
     return exists

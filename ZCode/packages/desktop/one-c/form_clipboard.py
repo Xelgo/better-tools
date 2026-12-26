@@ -167,16 +167,20 @@ def _main_type(root):
     return main.findtext("Type/Type", "").removeprefix("cfg:").split(".")[0] if main is not None else ""
 
 
-def _standard_command(command, main, source):
-    if command in ("Close", "Help"):
+def _standard_command(command, main, source, same):
+    if command in ("Close", "Help") or same and main and main == source:
         return True
     if command in ("Write", "WriteAndClose"):
-        return main.endswith(("Object", "RecordManager", "RecordSet")) and main not in ("ReportObject", "DataProcessorObject")
+        return main == "ConstantsSet" or (main.endswith(("Object", "RecordManager", "RecordSet"))
+                                          and main not in ("ReportObject", "DataProcessorObject"))
     if command in ("Post", "PostAndClose", "UndoPosting"):
         return main == "DocumentObject"
     if command in ("Create", "CreateFolder", "Copy", "Change", "Delete"):
         return main == "DynamicList"
     return main == source
+
+
+_LISTS = ("ChoiceParameters", "ChoiceList", "UserVisible", "UserEnabled", "AvailableTypes")
 
 
 def _missing_links(prop, exists):
@@ -187,8 +191,8 @@ def _missing_links(prop, exists):
         yield style
     if tag == "ChoiceForm" and value and not exists(value):
         yield value
-    if tag in ("ChoiceParameters", "ChoiceList", "UserVisible", "UserEnabled", "AvailableTypes"):
-        for node in prop.getElementsByTagName("*"):
+    if prop.parentNode.localName in _LISTS:
+        for node in (prop, *prop.getElementsByTagName("*")):
             ref = node.getAttribute("name")
             if ref.startswith("Role.") and not exists(ref):
                 yield ref
@@ -219,6 +223,8 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     controls = form_rename.controls(root)
     targets = {n.get("name").casefold(): n.get("name") for n in controls} | names
     tables = {n.get("name"): n.findtext("DataPath", "") for n in controls if n.tag == "Table"}
+    documents = {n.get("name") for n in controls if n.tag.endswith("DocumentField")}
+    attributes = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
     paths = {key.casefold(): key for key in available}
     for key, info in available.items():
         if info.get("alias"):
@@ -238,17 +244,24 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     def known_missing(value):
         # A complete dynamic list can disprove a missing column, even in the original form.
         first, _, tail = value.lstrip("~").partition(".")
+        if first.casefold() not in attributes:
+            return True
         info = available.get(first, {})
         return info.get("unchecked") is False and tail and not data_path(first + "." + tail.split(".")[0])
 
     container = next((tables[n.get("name")] for n in controls if n.tag == "Table" and parent in n.iter()), None)
     for item in items:
         for node in (item, *_items(item)):
-            if node.tagName == "Table":
+            if node.tagName.endswith("DocumentField"):
+                documents.add(_name(node))
+            elif node.tagName == "Table":
                 path = _section(node, "DataPath")
-                key = data_path(_text(path)) if path else None
-                tables[_name(node)] = _text(path) if path and same else (
-                    key if available.get(key, {}).get("kind") == "Table" else "")
+                value = _text(path) if path else ""
+                key = data_path(value)
+                if same:
+                    tables[_name(node)] = "" if known_missing(value) else value
+                else:
+                    tables[_name(node)] = key if available.get(key, {}).get("kind") == "Table" else ""
 
     def item_link(parts, index, data=False):
         if len(parts) <= index:
@@ -256,7 +269,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
         target = targets.get(parts[index].casefold())
         if not target:
             return None
-        if not data and (target not in tables or index == 2 and not tables[target]):
+        if not data and target not in documents and (target not in tables or index == 2 and not tables[target]):
             return None
         parts[index] = target
         if data and len(parts) >= 3 and parts[2].casefold() in ("currentdata", "текущиеданные"):
@@ -274,7 +287,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
                 command = commands.get(parts[-1].casefold())
                 return "Form.Command." + command if command else None
             if parts[:2] == ["Form", "StandardCommand"]:
-                return value if _standard_command(parts[-1], main, source["main"]) else None
+                return value if _standard_command(parts[-1], main, source["main"], same) else None
             if parts[0] == "CommonCommand" or len(parts) == 4 and parts[2] in ("Command", "StandardCommand"):
                 ref = ".".join(parts[:2]) if "StandardCommand" in parts else value
                 return value if exists(ref) else None
@@ -321,7 +334,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
             if child.localName == "ConditionalAppearance":
                 node.removeChild(child)
                 continue
-            missing = list(_missing_links(child, exists))
+            missing = [] if same else list(_missing_links(child, exists))
             if missing:
                 cleared.extend(f"{owner} — {link}" for link in missing)
                 node.removeChild(child)
@@ -346,7 +359,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
                     node.removeChild(child)
                     continue
             child.replaceChild(child.ownerDocument.createTextNode(result), child.firstChild)
-        if node.localName in ("Events", "ChoiceParameterLinks") and not _children(node):
+        if node.localName in ("Events", "ChoiceParameterLinks", *_LISTS) and not _children(node):
             node.parentNode.removeChild(node)
 
     for item, (_, _, table_path) in zip(items, source["items"]):
