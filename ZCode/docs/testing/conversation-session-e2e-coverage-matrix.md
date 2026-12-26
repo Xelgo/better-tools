@@ -8118,7 +8118,7 @@ ACT11 完成屏障补强：编辑请求使用独立 marker 与受控流，先证
 | ATC03 | 无修改轮后完整重启；手机打开和刷新                           | 最近有修改轮恢复，不依赖尾部窗口                   | desktop cold-start、mobile replayable E2E 与投影窗口回归通过            |
 | ATC04 | 子 session、旧轮及未知 target 的迟到 checkpoint              | 父子隔离，旧记录不抢占新轮                         | CLI projection 与 subagent runtime 回归通过；子 pane 切换专项 UI 未运行 |
 | ATC05 | 多文件部分失败、移动覆盖已有目标、外部修改插入、相同内容写入 | 已完成副作用可追溯；不混入外部 patch；no-op 不替换 | CLI file-tool-port/runtime 回归通过；原生磁盘故障注入未运行             |
-| ATC06 | 文件撤销与聊天历史截断；Git 仓库操作迁移                     | 撤销标记保留；截断重选；Git 入口独立可用           | CLI projection、Git 分支/图谱/刷新与提交弹窗 E2E 通过                   |
+| ATC06 | 文件撤销与聊天历史截断；Git 仓库操作迁移                     | 撤销标记保留；截断重选；Git 入口独立可用           | CLI projection、Git 分支/刷新与提交弹窗 E2E 通过                        |
 
 证据入口：`conversation-session-file-summary-cold-start.test.ts`、
 `conversation-session-status-panel-inline-layout.test.ts`、`conversation-session-git-review-entry.test.ts`、

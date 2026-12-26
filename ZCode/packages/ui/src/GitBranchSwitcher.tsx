@@ -5,7 +5,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -25,7 +24,6 @@ import {
   GitBranchCreateDialog,
   GitBranchSwitchAssistDialog,
 } from "@/git-branch-switcher/GitBranchDialogs.js";
-import { GitGraphDialog } from "@/git-graph/GitGraphDialog.js";
 import { useGitBranchSwitcher } from "@/hooks/useGitBranchSwitcher.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
@@ -36,7 +34,7 @@ import {
   isCoarseTouchDevice,
   shouldRestoreChatInputFocusAfterPickerClose,
 } from "@/lib/pickerFocus.js";
-import { ChevronDownIcon, GitBranchIcon, GitGraph, LoaderCircle, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, GitBranchIcon, LoaderCircle, PlusIcon } from "lucide-react";
 
 interface GitBranchSwitcherProps {
   workspacePath: string;
@@ -76,20 +74,13 @@ function useBranchController(props: Omit<GitBranchActionsHostProps, "children">)
     headRefType: props.gitSummary?.headRefType ?? "branch",
     onRefreshGit: props.onRefreshGit ?? noopRefresh,
   });
-  const [gitGraphDialogOpen, setGitGraphDialogOpen] = useState(false);
-  const graphScope = JSON.stringify([props.scopeKey, props.workspacePath]);
-  const [renderedGraphScope, setRenderedGraphScope] = useState(graphScope);
-  if (renderedGraphScope !== graphScope) {
-    setRenderedGraphScope(graphScope);
-    setGitGraphDialogOpen(false);
-  }
-  return { ...actions, graphScope, gitGraphDialogOpen, setGitGraphDialogOpen };
+  return actions;
 }
 
 type BranchController = ReturnType<typeof useBranchController>;
 const BranchActionsContext = createContext<BranchController | null>(null);
 
-// 操作状态属于会话宿主；入口卸载不能中断提交后的切换恢复或关闭已打开的图谱。
+// 操作状态属于会话宿主；入口卸载不能中断提交后的切换恢复。
 export function GitBranchActionsHost({ children, ...props }: GitBranchActionsHostProps) {
   const controller = useBranchController(props);
   return (
@@ -113,8 +104,7 @@ export function HostedGitBranchSwitcher(
 ) {
   const controller = useContext(BranchActionsContext);
   const modalOpen = Boolean(
-    controller &&
-    (controller.createDialogOpen || controller.switchAssistStep || controller.gitGraphDialogOpen),
+    controller && (controller.createDialogOpen || controller.switchAssistStep),
   );
   const setOpen = controller?.setOpen;
   const onModalOpen = props.onModalOpen;
@@ -134,7 +124,6 @@ export function GitBranchSwitcher(props: GitBranchSwitcherProps) {
 }
 
 function GitBranchSwitcherView({
-  workspacePath,
   gitSummary,
   dirtyFileCount,
   controller,
@@ -155,8 +144,6 @@ function GitBranchSwitcherView({
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const commandListRef = useRef<HTMLDivElement | null>(null);
   const {
-    gitGraphDialogOpen,
-    setGitGraphDialogOpen,
     open,
     setOpen,
     createDialogOpen,
@@ -418,19 +405,6 @@ function GitBranchSwitcherView({
                       id: "git.branchSwitcher.createAction",
                     })}
                   </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="lg"
-                    className="w-full justify-start px-2 text-foreground hover:bg-menu-hover hover:text-foreground"
-                    onClick={() => {
-                      setOpen(false);
-                      setGitGraphDialogOpen(true);
-                    }}
-                  >
-                    <GitGraph className="size-4 text-foreground-subtle" />
-                    {intl.formatMessage({ id: "gitGraph.menuAction" })}
-                  </Button>
                 </div>
               ) : null}
             </PopoverContent>
@@ -458,14 +432,6 @@ function GitBranchSwitcherView({
             onSubmit={() => {
               void createBranchAndSwitch();
             }}
-          />
-
-          {/* 只隔离图谱实例，防止旧会话回包覆盖新图谱；不能重建聊天区。 */}
-          <GitGraphDialog
-            key={controller.graphScope}
-            open={gitGraphDialogOpen}
-            workspacePath={workspacePath}
-            onOpenChange={setGitGraphDialogOpen}
           />
 
           <GitBranchSwitchAssistDialog

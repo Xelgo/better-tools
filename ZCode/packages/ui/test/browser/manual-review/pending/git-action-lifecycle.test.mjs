@@ -26,16 +26,12 @@ const query = new URLSearchParams(location.search);
 document.documentElement.className="theme-zai-"+query.get("theme")+" "+query.get("theme");
 const summary={isGitAvailable:true,isRepository:true,branchName:"main",headRefType:"branch"};
 let committed=false, releaseFailure;
-const graphRequests=[];
-window.graphRequests=graphRequests;
-const graphResult=(name,hasMore=false)=>({commits:[{hash:name,parents:[],refs:[],subject:name,authorName:"Example",authoredAtMs:0}],hasMore});
 const services={gitService:{
  getLocalBranches:async()=>({currentBranchName:"main",branches:[{name:"main",isCurrent:true},{name:"feature",isCurrent:false}]}),
  getChanges:async()=>[],getIdentity:async()=>null,
  switchBranch:async()=>{if(committed){await new Promise(r=>releaseFailure=r);throw new Error("E2E_SWITCH_FAILURE");}return {ok:false,branchName:"feature",action:"switch",summary,issues:[{code:"tracked-changes-would-be-overwritten",message:"blocked",paths:["file.txt"]}]};},
  stagePaths:async()=>{},commit:async()=>{committed=true;},
  createBranchAndSwitch:async()=>({ok:true,branchName:"new",summary,issues:[],didChange:true}),
- getCommitGraph:async(args)=>query.has("graphRace")?new Promise((resolve,reject)=>graphRequests.push({args,resolve:(name,more)=>resolve(graphResult(name,more)),reject})):graphResult("Retained commit")
 }};
 function Fixture(){
  const [hidden,setHidden]=useState(false),[dirty,setDirty]=useState(true),[session,setSession]=useState("a"),[cwd,setCwd]=useState("/example");
@@ -126,27 +122,6 @@ async function openBranch(page) {
 }
 for (const theme of ["light", "dark"])
   for (const width of [390, 1200]) {
-    test(`graph survives entry removal ${theme}/${width}`, async () => {
-      const page = await browser.newPage({ viewport: { width, height: 844 } });
-      try {
-        await page.goto(origin + `fixture?theme=${theme}`);
-        await openBranch(page);
-        await page.getByRole("button", { name: "Git Graph", exact: true }).click();
-        await page.getByText("Retained commit", { exact: true }).waitFor();
-        await page.locator('[data-status-capsule-content="git"]').waitFor({ state: "detached" });
-        const row = page.getByText("Retained commit", { exact: true });
-        await row.evaluate((node) => node.setAttribute("data-retained", "yes"));
-        await page
-          .getByTestId(width === 390 ? "hide-error" : "hide-quota")
-          .evaluate((node) => node.click());
-        assert.equal(await row.getAttribute("data-retained"), "yes");
-        await page.screenshot({ path: join(artifacts, `graph-${theme}-${width}.png`) });
-        await page.keyboard.press("Escape");
-        await page.getByRole("dialog").waitFor({ state: "detached" });
-      } finally {
-        await page.close();
-      }
-    });
     test(`create survives entry removal ${theme}/${width}`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       try {
@@ -251,70 +226,6 @@ for (const locale of ["zh-CN", "en-US"]) {
       );
       await submit.click();
       await page.getByRole("dialog").waitFor({ state: "detached" });
-    } finally {
-      await page.close();
-    }
-  });
-}
-
-// 真实图谱组件使用可控服务 Promise，明确安排新响应先返回、旧响应后返回。
-for (const scenario of ["initial", "initial-error", "refresh-error", "page", "cwd", "reopen"]) {
-  test(`graph rejects stale ${scenario} response`, async () => {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 844 } });
-    const openGraph = async () => {
-      await openBranch(page);
-      await page.getByRole("button", { name: "Git Graph", exact: true }).click();
-    };
-    const waitRequests = (count) =>
-      page.waitForFunction((n) => window.graphRequests.length === n, count);
-    const release = (index, name, more = false) =>
-      page.evaluate(({ index, name, more }) => window.graphRequests[index].resolve(name, more), {
-        index,
-        name,
-        more,
-      });
-    try {
-      await page.goto(origin + "fixture?theme=light&graphRace=1");
-      await page
-        .getByTestId("retained-editor")
-        .evaluate((n) => n.setAttribute("data-retained", "yes"));
-      await openGraph();
-      await waitRequests(1);
-      let stale = 0;
-      if (scenario === "refresh-error" || scenario === "page") {
-        await release(0, "Old initial", scenario === "page");
-        await page.getByText("Old initial", { exact: true }).waitFor();
-        if (scenario === "page") await page.getByRole("button", { name: /Load more/i }).click();
-        else await page.getByRole("button", { name: /Refresh/i }).click();
-        await waitRequests(2);
-        stale = 1;
-      }
-      await page.keyboard.press("Escape");
-      await page.getByRole("dialog").waitFor({ state: "detached" });
-      if (scenario !== "reopen") {
-        await page.getByTestId(scenario === "cwd" ? "cwd" : "session").click();
-        if (scenario !== "cwd") await page.getByTestId("session").click();
-      }
-      await openGraph();
-      await waitRequests(stale + 2);
-      await release(stale + 1, "Current history");
-      const current = page.getByText("Current history", { exact: true });
-      await current.waitFor();
-      const before = await page.getByRole("dialog").innerHTML();
-      if (scenario.endsWith("error")) {
-        await page.evaluate(
-          (i) => window.graphRequests[i].reject(new Error("STALE_GRAPH_ERROR")),
-          stale,
-        );
-      } else await release(stale, "Stale history", true);
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-      );
-      assert.equal(await page.getByRole("dialog").innerHTML(), before);
-      assert.equal(await page.getByText(/STALE_GRAPH_ERROR/).count(), 0);
-      assert.equal(await page.getByRole("button", { name: /Load more/i }).count(), 0);
-      assert.equal(await page.getByTestId("retained-editor").getAttribute("data-retained"), "yes");
-      await page.screenshot({ path: join(artifacts, `graph-race-${scenario}.png`) });
     } finally {
       await page.close();
     }
