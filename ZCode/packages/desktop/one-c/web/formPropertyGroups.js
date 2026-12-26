@@ -55,6 +55,7 @@ window.formPropertyGroups = (() => {
       .replace(/ ([А-ЯЁ])(?=[а-яё])/g, (_, l) => " " + l.toLowerCase());
   }
   function properties(t, node) {
+    if (!t.formMember && node.extensionOrigin === "source") $("propHelp").textContent = formOrigin(node);
     const info = t.doc.bindingInfo;
     const root = node.kind === "Form";
     const rows = events(info, node.id);

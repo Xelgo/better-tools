@@ -22,38 +22,85 @@ window.refreshProjectTitle = (project, doc) => {
   paint();
 };
 
+/** Keep the draft if an unchanged line separates each pair of edits. */
+function mergeDraft(t, text) {
+  const base = t.savedText.split(/\r\n?|\n/), mine = t.model.getLinesContent(), disk = text.split(/\r\n?|\n/);
+  const edits = window.moduleLineChanges(base, mine).concat(window.moduleLineChanges(base, disk));
+  const result = [];
+  let end = 0;
+  for (const edit of edits.sort((a, b) => a.from - b.from)) {
+    if (result.length && edit.from <= end) return text;
+    result.push(base.slice(end, edit.from), edit.part);
+    end = edit.to;
+  }
+  result.push(base.slice(end));
+  return result.flat().join("\n");
+}
+
 /** Show the text that another program has written. The cursor and the scroll position stay at their code. */
-window.reloadText = (t, text) => {
+window.reloadText = (t, text, undoable = false, join = false) => {
   const { model } = t;
   const from = model.getLinesContent(), to = text.split(/\r\n|\r|\n/);
-  // Only the line endings or the BOM have changed: the undo history is still valid.
-  if (from.length === to.length && from.every((line, i) => line === to[i])) return;
+  const changes = window.moduleLineChanges(from, to);
+  if (!changes.length) return false;
   const shown = active === t && editor.getModel() === model;
   const view = shown ? editor.saveViewState() : t.view;
-  let start = 0, end = 0;
-  const size = Math.min(from.length, to.length);
-  while (start < size && from[start] === to[start]) start++;
-  while (end < size - start && from.at(-1 - end) === to.at(-1 - end)) end++;
-  const move = p => {
-    if (p && p.lineNumber > from.length - end) p.lineNumber += to.length - from.length;
+  // 单次整段替换会把中间未改动代码的标记留在错误的字符偏移。按原行号从后往前移动。
+  const move = (p, key = "lineNumber") => {
+    for (const edit of changes) if (p && p[key] > edit.to) p[key] += edit.delta;
   };
   for (const cursor of view?.cursorState || []) {
     move(cursor.selectionStart);
     move(cursor.position);
   }
   move(view?.viewState?.firstPosition);
-  model.setValue(text);
+  const folding = view?.contributionsState?.["editor.contrib.folding"];
+  for (const region of folding?.collapsedRegions || []) {
+    move(region, "startLineNumber");
+    move(region, "endLineNumber");
+  }
+  if (folding) folding.lineCount = to.length;
+  if (undoable) {
+    // Changes come from the end. Monaco keeps the order of insertions at one position, so put them in reading order.
+    const edits = changes.map(e => window.moduleLineEdit(model, e.from, e.to, e.part)).reverse();
+    if (join) model.popStackElement();
+    else model.pushStackElement();
+    model.pushEditOperations(shown ? editor.getSelections() : null, edits, () => null);
+    model.pushStackElement();
+  } else model.setValue(text);
   if (shown) editor.restoreViewState(view);
+  return true;
 };
 
-window.reloadModule = (t, doc) => {
+window.reloadModule = (t, doc, agent = false) => {
   usageSearch.changed(t.path);
   moduleSearch.changed(t.path);
   t.revision = doc.revision;
   t.support = doc.support;
   t.moduleEvents = doc.moduleEvents;
-  window.reloadText(t, doc.text);
-  t.saved = t.model.getAlternativeVersionId();
+  const draft = agent && t.dirty;
+  const text = draft ? mergeDraft(t, doc.text) : doc.text;
+  // 内容变更通知会清除提示。保留被替换的草稿，直到用户编辑或保存，文件重载也并入同一步撤销。
+  const replaced = !t.dirty && t.mcpNotice;
+  const changed = window.reloadText(t, text, agent || replaced, replaced);
+  t.savedText = doc.text;
+  const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
+  t.saved = merged ? null : t.model.getAlternativeVersionId();
+  if (agent || replaced) {
+    t.outside = false;
+    delete t.autosaveError;
+    debugTools.saved(t, doc.text, t.saved);
+    // The tab has no edits now, but closing it would lose the replaced draft without a question.
+    if (draft && changed && !merged) t.replacedDraft = true;
+    if (replaced) t.mcpNotice = replaced;
+    else if (draft && changed) t.mcpNotice = merged
+      ? "MCP обновил модуль. Ваши правки остались во вкладке."
+      : "MCP заменил черновик. " + ideSettings.commandKey("Ctrl+Z") + " вернёт его за один шаг.";
+    else if (!merged) {
+      delete t.mcpNotice;
+      delete t.replacedDraft;
+    }
+  }
   mark(t);
   if (active === t) {
     updateEditorAccess(t);
@@ -81,6 +128,38 @@ function keepView(t, previous) {
 }
 
 window.watchMetadata = () => {
+  const events = new EventSource("/api/module-events");
+  window.addEventListener("pagehide", () => events.close());
+  events.onmessage = async ({ data }) => {
+    const { path, revision, check, digest } = JSON.parse(data);
+    const t = tabs.find(tab => tab.mode === "bsl" && tab.path === path);
+    if (check) {
+      let state = t?.loading ? "pending" : "closed";
+      if (t?.ready) {
+        const bytes = new TextEncoder().encode(t.model.getValue(monaco.editor.EndOfLinePreference.LF));
+        const hash = await crypto.subtle.digest("SHA-256", bytes);
+        const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+        state = hex === digest ? "current" : t.dirty ? "edited" : "pending";
+      }
+      return bslContext.rpc({ action: "tabState", path, check, state });
+    }
+    if (!t) return;
+    t.mcpRevision = revision;
+    const project = projects.forPath(path);
+    const current = () => tabs.includes(t) && projects.forPath(path) === project && t.mcpRevision === revision;
+    try {
+      await t.loading;
+      await t.saving;
+      if (!current() || !t.ready || t.revision === revision) return;
+      const previous = t.revision;
+      const doc = await api("document", path);
+      await t.saving;
+      // A newer write (including a non-MCP save) must never inherit the agent's priority.
+      if (current() && doc.revision === revision && t.revision === previous) window.reloadModule(t, doc, true);
+    } catch (error) {
+      if (current()) status(error.message, true);
+    }
+  };
   let running = false,
     requested = false;
   let token = "", revision = 0;
@@ -270,6 +349,7 @@ window.watchMetadata = () => {
     const { revision } = t;
     const doc = await api("document", t.path).catch(() => null);
     if (!doc || !t.dirty || t.saving || t.revision !== revision) return;
+    if (doc.revision === revision && !t.outside) return;
     t.outside = doc.revision !== revision &&
       "Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.";
     mark(t);

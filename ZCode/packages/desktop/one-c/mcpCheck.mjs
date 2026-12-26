@@ -3,15 +3,20 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const SEVERITIES = ["error", "warning", "info", "hint"];
 const MESSAGES = {
-  missing:
-    "BSL Analyzer не найден или отключён, модуль не проверен. Установите анализатор по руководству Better Tools и перезапустите рабочую область.",
+  disabled: "BSL Analyzer отключён. Модуль не проверен.",
+  missing: "BSL Analyzer не найден. Установите анализатор и перезапустите рабочую область.",
   starting: "BSL Analyzer запускается и читает конфигурацию, модуль ещё не проверен. Повторите вызов.",
   failed:
     "BSL Analyzer не ответил или остановился, модуль не проверен. Если повторный вызов не поможет, перезапустите рабочую область.",
   unsupported: "Эта версия BSL Analyzer не отдаёт замечания, модуль не проверен.",
   skipped: "Модуль закрыт правилами поддержки, анализатор его не проверяет.",
-  draft:
-    "Модуль открыт в редакторе с другим текстом: есть несохранённые правки или вкладка ещё не обновилась. Модуль не проверен. Повторите вызов через несколько секунд или попросите сохранить правки.",
+};
+
+const TAB_STATES = {
+  current: "Текст совпадает с сохранённым.",
+  pending: "Вкладка ещё не обновилась.",
+  edited: "Во вкладке есть несохранённые правки пользователя.",
+  unknown: "Окно не ответило.",
 };
 
 const KINDS = {
@@ -48,21 +53,20 @@ export async function checkObject(api, { projectName, ...args }) {
 export async function checkModule(api, { projectName, modulePath, includeAll, offset, limit, waitSeconds }) {
   const owner = await findProject(api, projectName);
   const path = owner.prefix + modulePath;
-  // Without a result there is no total: an agent must not read it as a module without errors.
-  const refuse = (state) => ({ modulePath, project: owner.kind, state, message: MESSAGES[state] ?? MESSAGES.failed });
-
   const deadline = Date.now() + waitSeconds * 1000;
   let status = await api("bsl", path, { action: "status" });
   while (status.state === "starting" && Date.now() < deadline) {
     await delay(Math.min(250, Math.max(0, deadline - Date.now())));
     status = await api("bsl", path, { action: "status" });
   }
-  if (status.state !== "ready") return refuse(status.state);
-
   const reply = await api("bsl", path, { action: "checkFile", saved: true });
-  if (reply.skipped) return refuse("skipped");
-  if (reply.open) return refuse("draft");
-  if (!reply.items) return refuse(reply.state);
+  const tabs = (reply.tabs ?? []).map((state) => ({ state, message: TAB_STATES[state] }));
+  const file = { modulePath, project: owner.kind, tabs };
+  // Without a result there is no total: an agent must not read it as a module without errors.
+  if (!reply.items || reply.skipped) {
+    const state = reply.skipped ? "skipped" : reply.state;
+    return { ...file, state, message: reply.disabled ? MESSAGES.disabled : MESSAGES[state] ?? MESSAGES.failed };
+  }
   const rows = reply.items.map(({ range, severity, code, message }) => ({
     line: range.start.line + 1,
     column: range.start.character + 1,
@@ -75,8 +79,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
     .sort((a, b) => a.line - b.line || a.column - b.column);
   const end = offset + limit;
   return {
-    modulePath,
-    project: owner.kind,
+    ...file,
     state: "checked",
     ...(reply.platform?.source === "builtin" && {
       message: `Справка установленной платформы 1С недоступна, использованы встроенные сведения анализатора о ${reply.platform.version}.`,

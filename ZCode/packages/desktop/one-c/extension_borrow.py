@@ -9,7 +9,7 @@ import creation
 import module_slots
 from data_types import ALL_GROUPS
 from designer_xml import formatted
-from metadata import indexed, xml
+from metadata import existing_name, indexed, xml
 from metadata_merge import CONFIG, commit, read, validate_structure
 from object_kinds import KINDS, object_path
 from properties import _spans
@@ -233,13 +233,19 @@ class BorrowPlan:
         raw = self.current(rel)
         parent_raw = self.current(owner)
         parent = xml(parent_raw)[0]
-        registered = any((item.text or "").casefold() == name.casefold()
-                         for item in parent.findall("ChildObjects/" + kind))
+        siblings = parent.findall("ChildObjects/" + kind)
+        registered = any((item.text or "").casefold() == name.casefold() for item in siblings)
         if registered != (raw is not None):
             raise ValueError("Нарушена регистрация объекта расширения: " + name)
         if raw is not None:
             verify_adoption(xml(raw)[0], obj)
         else:
+            uid = adoption_id(obj)
+            for item in siblings:
+                previous = existing_name((item.text or "").strip())
+                other = self.current(Path(rel).with_name(previous + ".xml").as_posix())
+                if other and xml(other).findtext(f"{kind}/Properties/ExtendedConfigurationObject", "").strip().lower() == uid:
+                    raise ValueError(f'Объект уже заимствован. Переименуйте "{previous}" в "{name}" в расширении через Конфигуратор.')
             folder = checked(self.target.root / rel[:-4])
             if folder.exists() and any(folder.iterdir()):
                 raise ValueError("Каталог объекта уже содержит файлы: " + name)

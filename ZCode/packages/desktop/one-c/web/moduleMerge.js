@@ -1,4 +1,17 @@
 (() => {
+  // At EOF the newline preceding the block belongs to the edit.
+  window.moduleLineEdit = (model, start, end, part) => {
+    const last = model.getLineCount(), eof = end === last, before = eof && start > 0;
+    const range = new monaco.Range(
+      before ? start : start + 1,
+      before ? model.getLineMaxColumn(start) : 1,
+      eof ? last : end + 1,
+      eof ? model.getLineMaxColumn(last) : 1,
+    );
+    const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+    return { range, text };
+  };
+
   const lineHeight = 20;
   const labels = {
     preferLeft: "Приоритет слева",
@@ -9,6 +22,22 @@
     /^\s*#\s*(?:Если|If|Иначе|Else|КонецЕсли|EndIf|Вставка|Удаление|Insert|Delete)(?=\s|$)/i;
   const endMethod =
     /^\s*(?:КонецПроцедуры|EndProcedure|КонецФункции|EndFunction)\s*;?\s*(?:\/\/.*)?$/i;
+  const inlineVariable = /^&\s*[\p{L}_][\p{L}\d_]*\s+(?:Перем|Var)\s/iu;
+
+  // An annotation left outside a recognised method may hide a whole declaration.
+  // Only directives on module variables are safe to leave behind.
+  function detached(lines, from, to) {
+    let variable = false;
+    for (let i = to - 1; i >= from; i--) {
+      const line = lines[i].trimStart();
+      if (!line || line.startsWith("//")) continue;
+      if (line.startsWith("&")) {
+        if (inlineVariable.test(line)) continue;
+        if (!variable || !bslDirective.test(line)) return true;
+      } else variable = bslVarStart.test(line);
+    }
+    return false;
+  }
 
   // A routine moves with its annotations. Never detach it from a conditional
   // compilation branch or insert it after executable module initialization.
@@ -32,28 +61,31 @@
       for (let i = start - 1; i >= cursor; i--) {
         const line = lines[i].trimStart();
         if (!line) continue;
-        if (!line.startsWith("&") && !line.startsWith("//")) break;
+        if (line.startsWith("&")) {
+          if (inlineVariable.test(line)) break;
+          if (/(?:Процедура|Функция|Procedure|Function)\s/i.test(bslCodeLine(line))) unsafe();
+        } else if (!line.startsWith("//")) break;
         // Only a directive binds the intervening blank lines to the method.
         if (i === start - 1 || line.startsWith("&")) start = i;
       }
-      if (lines.slice(cursor, start).some((line) => guarded.test(line))) unsafe();
+      if (detached(lines, cursor, start) || lines.slice(cursor, start).some((line) => guarded.test(line)))
+        unsafe();
       while (end < lines.length && !endMethod.test(lines[end])) end++;
       if (end === lines.length) unsafe();
       names.add(key);
       methods.push({ key, text: lines.slice(start, end + 1).join("\n") });
       cursor = insert = end + 1;
     }
+    if (detached(lines, cursor, lines.length)) unsafe();
     if (!methods.length) {
-      while (
-        insert < lines.length &&
-        /^\s*(?:$|\/\/|(?:Перем|Var)\s+.*;\s*(?:\/\/.*)?$)/i.test(lines[insert])
-      )
-        insert++;
-      if (
-        insert < lines.length &&
-        (/^\s*(?:Перем|Var)\s/i.test(lines[insert]) || guarded.test(lines[insert]))
-      )
-        unsafe();
+      for (; insert < lines.length; insert++) {
+        const line = lines[insert].trimStart();
+        if (!line || line.startsWith("//") || bslDirective.test(line)) continue;
+        if (/^#\s*(?:Область|КонецОбласти|Region|EndRegion)(?=[\s/]|$)/i.test(line)) continue;
+        if (guarded.test(line)) unsafe();
+        if (!bslVarStart.test(line) && !inlineVariable.test(line)) break;
+        if (!/^[^;]*;\s*$/.test(bslCodeLine(line))) unsafe();
+      }
     }
     return { lines, methods, names, insert };
   }
@@ -364,17 +396,7 @@
         end = start + block.counts[1],
         from = block.starts[col];
       const part = models[col].getLinesContent().slice(from, from + block.counts[col]);
-      // At EOF the newline preceding the block belongs to the edit.
-      const last = center.getLineCount(),
-        eof = end === last;
-      const before = eof && start > 0;
-      const range = new monaco.Range(
-        before ? start : start + 1,
-        before ? center.getLineMaxColumn(start) : 1,
-        eof ? last : end + 1,
-        eof ? center.getLineMaxColumn(last) : 1,
-      );
-      const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+      const { text, range } = window.moduleLineEdit(center, start, end, part);
       replace(text, range);
       result.setPosition({ lineNumber: Math.min(start + 1, center.getLineCount()), column: 1 });
       result.focus();

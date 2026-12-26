@@ -63,6 +63,9 @@ async function saveTab(t, quiet = false) {
       t.revision = data.revision;
       // An automatic save does not lock the editor: the text may have changed since it was sent.
       t.saved = version;
+      if (t.mode === "bsl") t.savedText = body.text;
+      delete t.mcpNotice;
+      delete t.replacedDraft;
       moduleSearch.changed(t.path);
       debugTools.saved(t, body.text, version);
     } else {

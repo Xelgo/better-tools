@@ -528,7 +528,7 @@ def _picture_ref(field, item=None):
     return field.findtext("Ref", "")
 
 
-def _project(raw, changes=()):
+def _project(raw, changes=(), *, explicit=False):
     # Element indices are shared with Expat's start/end events during patching.
     if b"<!DOCTYPE" in raw or b"\x00" in raw:
         raise ValueError("Поддерживается XML в UTF-8 без DTD")
@@ -932,7 +932,7 @@ def _project(raw, changes=()):
                     sparse[fields[-1]["id"]] = (key, spec, order, prop_root, None)
             fields.sort(key=lambda p: order.index(p["key"]) if p["key"] in order else len(order))
 
-        if schema:
+        if schema and not explicit:
             # 配置器省略默认属性。仅生成可编辑投影，不向源 XML 添加节点。
             present = {child.tag for child in el}
             for key, spec in schema.items():
@@ -1003,8 +1003,8 @@ def _project(raw, changes=()):
     return nodes, editable, sparse
 
 
-def inspect_xml(raw: bytes) -> dict:
-    nodes, _, _ = _project(raw)
+def inspect_xml(raw: bytes, *, explicit=False) -> dict:
+    nodes, _, _ = _project(raw, explicit=explicit)
     return {"nodes": nodes}
 
 
