@@ -886,7 +886,8 @@ class Objects(unittest.TestCase):
         url = self.enterContext(reader(self.src))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
-        page = browser.new_page(viewport=dict(width=1320, height=830), permissions=["clipboard-read", "clipboard-write"])
+        # The tree draws visible rows only, and empty categories make it longer than an ordinary window.
+        page = browser.new_page(viewport=dict(width=1320, height=2000), permissions=["clipboard-read", "clipboard-write"])
         page.goto(url)
         tree = page.locator("#tree")
 
