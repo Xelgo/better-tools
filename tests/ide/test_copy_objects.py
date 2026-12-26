@@ -367,6 +367,13 @@ class Objects(unittest.TestCase):
         path = self.adopted(ws, kind="Report", name="Продажи")
         self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Вид"])
 
+    def test_adopted_report_attribute(self):
+        ws, data = self.form_source("Report", "Продажи", "Отчет", "ReportObject.Продажи",
+                                    "Amount", children=field("Amount"))
+        path = self.adopted(ws, kind="Report", name="Продажи")
+        plan = execute(ws, dict(op="preview", path=path, paste=data))
+        self.assertIn('заимствуйте поле "Amount"', " ".join(plan["blocked"]))
+
     def test_adopted_common_attribute(self):
         common = [("CommonAttribute", "Зона")]
         ws, data = self.form_source("Catalog", "Товары", "Объект", "CatalogObject.Товары", "Зона", extra=common)

@@ -22,6 +22,9 @@ from properties import _spans
 from storage import checked, project_lock, workspace_method
 
 PARTS = {"Form", "Template", "Command"}
+# 1C rejects these own objects when it applies the extension in compatibility mode 8.5.1 or earlier.
+EXTENSION_LIMIT = {"Language", "Interface", "CommonAttribute", "WebSocketClient", "SettingsStorage",
+                   "Bot", "PaletteColor", "Sequence"}
 CHANGED = "Состав проекта изменился. Повторите вставку."
 INVALID = clipboard_data.INVALID
 
@@ -171,7 +174,7 @@ def allocate(dump, data, target, raw, obj, requested):
     if not top and old[0] == obj.tag:
         names[old] = obj.findtext("Properties/Name")
     prefix, owners = "", [obj]
-    adopted = obj.findtext("Properties/ObjectBelonging") == "Adopted"
+    adopted = not top and obj.findtext("Properties/ObjectBelonging") == "Adopted"
     if adopted or top and obj.find("Properties/ConfigurationExtensionPurpose") is not None:
         cfg = obj if top else xml(dump.path(CONFIG))[0]
         prefix = cfg.findtext("Properties/NamePrefix", "")
@@ -270,6 +273,11 @@ def prepare(dump, data, target, requested=None):
     for dst in commands:
         updated = add_command(updated, output[dst])
     links = object_links.Links(dump, {**output, target: updated}, target, sources)
+    if top and links.check.extension and current["mode"] and mode_version(current["mode"]) <= (8, 5, 1):
+        for item in data["items"]:
+            if item["kind"] in EXTENSION_LIMIT:
+                label = KINDS[item["kind"]]
+                links.blocked.add(f'{label} "{item["name"]}" нельзя добавить в расширение в режиме 8.5.1 и ниже.')
     for path, content in output.items():
         if path.endswith(".xml"):
             output[path] = links.clean(path, content)

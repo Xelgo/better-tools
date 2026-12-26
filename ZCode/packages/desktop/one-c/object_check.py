@@ -581,9 +581,15 @@ class Check:
 
 
 class FormCheck:
-    def __init__(self, check, rel, root, label, *, local_fields=False):
+    def __init__(self, check, rel, root, label, *, local_owner=None):
         self.check, self.rel, self.root, self.label = check, rel, root, label
-        self.local_fields = local_fields
+        self.local_owner = local_owner
+        self.base_fields = set()
+        if local_owner and local_owner[0] in ("Report", "DataProcessor") and check.base:
+            original = check.base.load(object_path(*local_owner))
+            if original:
+                self.base_fields = {member_name(m).casefold() for m in original.root[0].findall("ChildObjects/*")
+                                    if m.tag in FIELDS}
         # A changed form of an extension keeps a copy of the original in BaseForm.
         self.inherited = borrowed_items(root)
         self.borrowed = bool(self.inherited)
@@ -729,7 +735,9 @@ class FormCheck:
                     self.missing_field(severity, node, label, content, lost)
 
     def missing_field(self, severity, node, label, content, lost):
-        if self.local_fields:
+        if self.local_owner and self.check.base and ("CommonAttribute", lost.casefold()) in self.check.base.objects:
+            message = f'В форме заимствованного объекта недоступен общий реквизит по пути "{short(content)}".'
+        elif self.local_owner:
             message = f'Для пути "{short(content)}" сначала заимствуйте поле "{short(lost)}".'
         else:
             message = f'"{short(content)}": не найдено поле "{short(lost)}".'
@@ -765,6 +773,14 @@ class FormCheck:
         if len(types) == 1 and types[0].endswith((":ValueTable", ":ValueTree")):
             return "warning", {c.get("name", "").casefold() for c in attr.findall("Columns/Column")}, {}, False
         source = attribute_source(attr)
+        if self.local_owner and len(types) == 1:
+            # A custom query can define aliases unrelated to fields of the borrowed owner.
+            kind, name = self.local_owner
+            datatype = types[0].split(":")[-1]
+            if (datatype == f"{kind}RecordSet.{name}" or datatype == "DynamicList"
+                    and attr.findtext("Settings/ManualQuery") != "true"
+                    and attr.findtext("Settings/MainTable") == f"{kind}.{name}"):
+                source = self.local_owner
         if not source or self.check.objects is None and source[0] not in EXTERNAL_FORMATS:
             return None
         kind, name = source
@@ -778,7 +794,7 @@ class FormCheck:
             return None
         members = tree.root[0].findall("ChildObjects/*")
         complete = True
-        if self.check.extension and not self.local_fields:
+        if self.check.extension and not self.local_owner:
             # An extension describes only what it has borrowed, the rest is in the main configuration.
             base = self.check.base
             names = base and base.objects.get((kind, name.casefold()))
@@ -797,13 +813,13 @@ class FormCheck:
                 tables, kind in ("Report", "DataProcessor", *EXTERNAL_FORMATS))
 
     def lost(self, attr, path, names, tables, own):
-        sources = (self.check,) if self.local_fields else (self.check, self.check.base)
+        sources = () if self.local_owner else (self.check, self.check.base)
         common = [c.objects for c in sources if c and c.objects is not None]
 
         def known(name, group):
             # The footer of a table shows TotalСумма.
             keys = {name.casefold(), name.casefold().removeprefix("total")}
-            return bool(keys & group or keys & STANDARD or own and name.isascii() and not self.local_fields
+            return bool(keys & group or keys & STANDARD or own and name.isascii() and not keys & self.base_fields
                         or any(("CommonAttribute", key) in objects for objects in common for key in keys))
 
         if not known(path[0], names):

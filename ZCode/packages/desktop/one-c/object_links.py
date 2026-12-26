@@ -20,13 +20,12 @@ for role in creation.GENERATED["ChartOfCalculationTypes"].split():
     if role.endswith(("CalculationTypes", "CalculationTypesRow")):
         _TYPES[role] = "ChartOfCalculationTypes"
 _TEXT = {"Comment", "content", "Name", "Description", "QueryText", "query", "Text", "Expression", "Title"}
-_LISTS = {"Content", "BasedOn", "RegisterRecords", "FunctionalOptions", "Characteristics", "AvailableTypes",
+_LISTS = {"Content", "BasedOn", "RegisterRecords", "Owners", "FunctionalOptions", "Characteristics", "AvailableTypes",
           "Use", "ChoiceList", "ChoiceParameters", "UserVisible", "UserEnabled", "InputByString", "DefaultRoles"}
-# Do not silently turn a populated collection into an empty one. Content also occurs in subsystems.
-_REQUIRED = {("DocumentJournal", "RegisteredDocuments"), ("Catalog", "Owners"),
-             ("FilterCriterion", "Content"), ("FunctionalOption", "Content"),
-             ("FunctionalOptionsParameter", "Use"), ("ChartOfCalculationTypes", "BaseCalculationTypes"),
-             ("Sequence", "Documents"), ("Sequence", "RegisterRecords")}
+_REQUIRED = {("DocumentJournal", "RegisteredDocuments"), ("FunctionalOptionsParameter", "Use"),
+             ("ChartOfCalculationTypes", "BaseCalculationTypes"), ("Sequence", "Documents")}
+_PUBLICATION = {"HTTPService": ("RootURL", "", "Корневой URL"),
+                "WebService": ("DescriptorFileName", ".1cws", "Файл публикации")}
 _OPTIONAL = {"ChoiceForm", "ChoiceParameterLinks", "LinkByType", "TypeLink", "FillValue", "UnfilledParentValue",
              "Numerator", "CommandName", "AuxiliaryForm", "DefaultForm", "CharacteristicExtValues"}
 _REF = re.compile(r"(?:(\w+):)?(\w+)\.(\w+)((?:\.\w+)*)")
@@ -111,10 +110,18 @@ class Links:
                 check.objects[item.tag, item.text.casefold()] = [item.text]
         self.exists = cache(self._exists)
         self.nested = owner != "Configuration.xml"
-        self.adopted = check.trees[owner].root[0].findtext("Properties/ObjectBelonging") == "Adopted"
+        self.adopted = None
+        parent = check.trees[owner].root[0]
+        if self.nested and parent.findtext("Properties/ObjectBelonging") == "Adopted":
+            self.adopted = parent.tag, parent.findtext("Properties/Name")
+        self.service_edits = {}
         if not self.nested:
             # Only a new document can register a new register. Paste never edits existing documents.
             objects = {rel: tree.root[0] for rel, tree in check.trees.items() if rel.count("/") == 1}
+            for kind in _PUBLICATION:
+                services = {rel: obj for rel, obj in objects.items() if obj.tag == kind}
+                if services:
+                    self.services(kind, services, sources)
             recorded = {link_text(item).casefold() for obj in objects.values() if obj.tag == "Document"
                         for item in obj.findall("Properties/RegisterRecords/Item")}
             for rel, obj in objects.items():
@@ -125,6 +132,33 @@ class Links:
                     name = obj.findtext("Properties/Name")
                     if (obj.tag + "." + name).casefold() not in recorded:
                         self.blocked.add(f'Скопируйте регистр "{sources[rel]}" вместе с документом, который делает по нему движения.')
+
+    def services(self, kind, services, sources):
+        # The main configuration and its extensions publish services together.
+        prop, suffix, label = _PUBLICATION[kind]
+        used = set()
+        for check in (self.check, self.check.base):
+            if not check:
+                continue
+            for (tag, _), names in check.objects.items():
+                if tag != kind:
+                    continue
+                path = object_path(tag, names[0])
+                if check is self.check and path in services:
+                    continue
+                if tree := check.load(path):
+                    used.add(tree.root.findtext(f"{kind}/Properties/{prop}", "").casefold())
+        for rel, obj in services.items():
+            field = obj.find("Properties/" + prop)
+            if field is None or not field.text:
+                continue
+            value = field.text
+            if value.casefold() in used and value == sources[rel] + suffix:
+                value = obj.findtext("Properties/Name") + suffix
+                self.service_edits[rel] = {self.check.trees[rel].address(field): value.encode()}
+            if value.casefold() in used:
+                self.blocked.add(f'{KINDS[kind]} "{sources[rel]}". {label} "{value}" уже используется.')
+            used.add(value.casefold())
 
     def journal(self, rel, obj):
         """Prune the staged tree first so other objects cannot retain links to a removed column."""
@@ -170,6 +204,8 @@ class Links:
         return check.lost(kind, name, parts) is None
 
     def clean(self, rel, raw):
+        if rel in self.service_edits:
+            raw = apply(raw, self.service_edits[rel], whole=False)
         root = xml(raw)
         edits, required = self.journal_edits.get(rel, {}), {}
 
@@ -245,7 +281,7 @@ class Links:
             # A field path can look local while its second component belongs to the new owner.
             check = self.check
             check.trees[rel] = Tree(result)
-            FormCheck(check, rel, check.trees[rel].root, rel, local_fields=self.adopted).run()
+            FormCheck(check, rel, check.trees[rel].root, rel, local_owner=self.adopted).run()
             self.blocked.update(row["message"] for row in check.findings
                                 if row["code"] == "data-path" and row["severity"] == "error")
         return result
