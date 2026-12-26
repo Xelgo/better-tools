@@ -27,7 +27,7 @@ window.subscriptions = (() => {
     // 未识别的外部类型仍允许沿用原来的文本编辑方式。
     if (!known(t, source)) return p;
     const choices = { "": "" };
-    for (const e of items) choices[e.alias] = e.name;
+    for (const e of items) choices[e.alias] = document.documentElement.lang === "en" ? e.alias : e.name;
     const current = valueOfProp(t, p);
     if (current && !Object.hasOwn(choices, current)) choices[current] = current;
     return { ...p, kind: "choice", choices, disabled: !items.length && !current };

@@ -333,6 +333,11 @@ class Workspace(browser.Browser):
             saved = (self.root / path).read_text("utf-8-sig")
             for ref in (known, missing, "cfg:CatalogObject"):
                 self.assertIn(ref, saved)
+            self.assertIn("<Event>OnWrite</Event>", saved)
+            page.select_option('#palette [data-key="Source"] select', known)
+            event = page.locator('#palette [data-key="Event"] select')
+            expect(event).to_have_value("OnWrite")
+            expect(event.locator("option:checked")).to_have_text("OnWrite")
 
     def test_ambiguous_module_in_english(self):
         with self.window() as page:
