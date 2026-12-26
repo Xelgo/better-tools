@@ -99,6 +99,10 @@ class Dictionaries(unittest.TestCase):
         self.assertFalse(set(keys("\n".join(menu))) - reader.keys())
         self.assertEqual(reader["Определяемые типы"], "Type collections")
         self.assertEqual(reader["Перечисления"], "Enumerations")
+        self.assertEqual(reader["определяемый тип"], "type collection")
+        self.assertEqual(reader["Описание веб-сервиса"], "WSDL definition")
+        self.assertEqual(reader["Русский"], "Russian")
+        self.assertEqual(page["Включить возможность изменения"], "Enable editing")
 
     def test_translator_name(self):
         for name in ("rights.js", "treeProperties.js"):
@@ -245,6 +249,11 @@ class Workspace(browser.Browser):
                 self.assertEqual(result.status, 400)
             self.assertFalse(list(self.root.rglob("language.json")))
             expect(page.locator("#queryCompare option").last).to_have_text("ЕСТЬ НЕ NULL")
+            expect(page.locator("#queryVerify")).to_have_attribute("title", "Check query")
+            expect(page.locator("#gitAction optgroup").last).to_have_attribute("label", "Working tree")
+            for op, label in (("fetch", "Fetch"), ("pull", "Pull (fast-forward only)"),
+                              ("push", "Push branch"), ("stash", "Stash changes")):
+                expect(page.locator(f"#gitAction option[value={op}]")).to_have_text(label)
             self.assertEqual(page.evaluate("""() => tr('Стр {line}   Стлб {column}', {line: '{column}', column: 'Имя'})"""),
                              "Ln {column}   Col Имя")
             self.assertEqual(page.evaluate("() => [0,1,2].map(n => tr.n(n, 'file|files'))"), ["files", "file", "files"])
