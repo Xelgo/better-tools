@@ -133,8 +133,9 @@ class ServerLanguage(unittest.TestCase):
     def test_cached_support_error_follows_the_request(self):
         with TemporaryDirectory() as folder:
             dump = Dump(folder)
-            dump.support.error = "Правила поддержки"
-            self.assertEqual(dump.support.error, "Правила поддержки")
+            with patch.object(dump.support, "error", "Правила поддержки"):
+                self.assertEqual(dump.support.error, "Правила поддержки")
+            self.assertEqual(dump.support.error, "")
             dump.support_path.parent.mkdir()
             dump.support_path.write_bytes(b"invalid")
             with language.using("en"):

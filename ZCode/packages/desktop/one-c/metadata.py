@@ -118,6 +118,10 @@ class Support:
     def error(self, value):
         self._error = value
 
+    @error.deleter
+    def error(self):
+        del self._error
+
     @property
     def locked(self):
         # A configuration-wide lock takes precedence over individual object rules.
