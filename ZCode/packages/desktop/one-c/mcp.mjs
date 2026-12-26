@@ -542,9 +542,16 @@ tool(
   (args) => editDcs(api, args),
   false,
 );
-tool("list_subsystems", "Подсистемы проекта.", {}, async () => ({
-  subsystems: (await api("subsystems")).map(({ name, paths }) => ({ name, paths })),
-}));
+tool(
+  "list_subsystems",
+  "Подсистемы конфигурации или расширения. Укажите projectName из list_projects. В subsystems поле name содержит иерархическое имя через точку, а paths — пути объектов относительно выгрузки выбранного проекта, включая состав вложенных подсистем. Для пустой подсистемы paths — пустой массив. Только чтение.",
+  {},
+  async (_, project) => ({
+    // 按所选项目读取，去掉导航器添加的项目路径前缀。
+    subsystems: (await project.api("subsystems")).map(({ name, paths }) => ({ name, paths: paths.map(project.local) })),
+  }),
+  metadataProject,
+);
 tool(
   "convert_xml_sources",
   "Проверить переход на другой формат XML. Передайте revision успешного расчёта для записи отдельной копии в .metadata/BetterTools рабочей области. Исходники и базу не меняет.",
