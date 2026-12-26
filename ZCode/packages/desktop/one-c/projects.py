@@ -21,7 +21,7 @@ from metadata import Dump, EXTERNAL_FORMATS
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
-from database_dump import database_dump
+from database_dump import database_dump, dump_file, save_configuration
 from database_update import database_update
 from workspace_mcp import keep_main_connection, workspace_threads
 from platform_session import WorkspaceConnection, identity as session_identity
@@ -1307,6 +1307,8 @@ class Workspace:
                     raise ValueError(tr("У расширения нет доступной основной конфигурации"))
                 result = original_location(extension, rel, b)
                 return qualify(dict(result, project=target["owner"]), prefix(target["owner"]))
+            if b.get("op") == "dumpFile":
+                return dump_file(self, self.command_app(b), b)
             if b.get("op") == "stopOperation":
                 return self.stop_operation(b.get("token"))
             if b.get("op") == "sessionDecision":
@@ -1363,6 +1365,8 @@ class Workspace:
                 # 调试客户端可与常驻的 1C 代理并行运行。
                 if b["command"] != "debug":
                     self.release_connection(app["base"])
+                if b["command"] == "cf":
+                    return save_configuration(self, app, b)
                 publish = self.export_attachment(s, app, b) if b["command"] in ("import", "importExtension") else None
                 self.platform.discard_review()
                 execution = self.debug_execution(app["base"]) if b["command"] == "debug" else None

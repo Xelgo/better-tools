@@ -126,7 +126,6 @@ window.platformMenu = (e, app, helpers, listed) => {
 
 window.platformCommand = (command) => {
   const modes = {
-    cf: "cf",
     backup: "backup",
     restore: "restore",
   };
@@ -135,7 +134,6 @@ window.platformCommand = (command) => {
     restore:
       tr("Файл DT → база. Конфигурация и данные базы будут полностью заменены. Убедитесь, что есть резервная копия."),
     backup: tr("База → новый файл DT вместе с данными."),
-    cf: tr("Конфигурация базы → новый файл CF."),
     check: tr("Проверить логическую целостность конфигурации."),
     integrity:
       tr("Только тестирование без исправлений. Может потребоваться монопольный доступ."),
@@ -194,11 +192,96 @@ function syncOperation(app, command, title, helpers) {
   listUnsaved();
 }
 
+/** The configuration or an extension goes straight from the base into a CF or CFE. */
+function saveConfiguration(app, title, helpers) {
+  const { projects: list, details, linkedExtension, modal, note, select, field, val, run, post } = helpers;
+  const engines = [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")]];
+  const known = list.filter(p => app.owner && linkedExtension(p, app.owner))
+    .map(p => projects.nodes.find(n => n.workspaceId === p.id)?.data?.name).filter(Boolean);
+  modal(title, note(app.base.name + " · " + details(app.base)) +
+    select(tr("Что сохранить"), "Source", [], "") +
+    `<button type="button" id="wsReadExtensions">${esc(tr("Получить список расширений базы"))}</button>` +
+    (app.base.kind === "file" ? select(tr("Выполнить через"), "Engine", engines, app.base.useStandalone ? "ibcmd" : "designer") : "") +
+    field(tr("Файл"), "Target", "", "cf") +
+    `<label class="wsCheck warning" hidden><input id="wsReplace" type="checkbox">${esc(tr("Заменить существующий файл"))}</label>`,
+  tr("Начать"), async () => {
+    const path = val("Target"), extension = source.value;
+    if (!path) throw Error(tr("Укажите путь к файлу."));
+    const { exists } = await post({ op: "dumpFile", id: app.id, extension, path });
+    if (exists && !replace.checked) {
+      replace.closest("label").hidden = false;
+      throw Error(tr("Файл уже существует. Подтвердите замену или укажите другой путь."));
+    }
+    await run(app, "cf", { path, extension, engine: engine(), replace: exists });
+  });
+  const source = $("wsSource"), target = $("wsTarget"), replace = $("wsReplace"), read = $("wsReadExtensions");
+  const engine = () => $("wsEngine")?.value;
+  let proposed = "", reading;
+  function offer(names) {
+    const chosen = source.value;
+    source.replaceChildren(new Option(tr("Конфигурация"), ""),
+      ...names.map(name => new Option(tr("Расширение · {label}", { label: name }), name)));
+    source.value = names.includes(chosen) ? chosen : "";
+  }
+  function ask() {
+    replace.checked = false;
+    replace.closest("label").hidden = true;
+  }
+  async function propose() {
+    const extension = source.value;
+    ask();
+    target.nextElementSibling.dataset.browse = extension ? "cfe" : "cf";
+    const own = target.value !== proposed;
+    if (own) target.value = target.value.replace(/\.cfe?$/i, extension ? ".cfe" : ".cf");
+    try {
+      const { path } = await post({ op: "dumpFile", id: app.id, extension });
+      if (!target.isConnected || source.value !== extension || own || target.value !== proposed) return;
+      target.value = proposed = path;
+    } catch (error) {
+      if (target.isConnected) $("wsError").textContent = error.message;
+    }
+  }
+  source.onchange = propose;
+  target.oninput = ask;
+  function stop() {
+    if (!reading) return;
+    const requestId = reading;
+    reading = null;
+    post({ op: "cancelExtensionList", requestId }).catch(error => status(error.message, true));
+  }
+  $("wsDialog").addEventListener("close", stop, { once: true });
+  read.onclick = async () => {
+    const requestId = reading = crypto.randomUUID();
+    read.disabled = $("wsApply").disabled = true;
+    read.textContent = tr("Получение списка расширений…");
+    $("wsError").textContent = "";
+    try {
+      const { extensions } = await post({ op: "listExtensions", requestId, id: app.id, engine: engine() });
+      if (reading !== requestId || !source.isConnected) return;
+      offer(extensions);
+      read.textContent = extensions.length ? tr("Расширений в базе: {count}", { count: extensions.length }) : tr("Расширений нет");
+      await propose();
+    } catch (error) {
+      if (reading !== requestId || !source.isConnected) return;
+      read.textContent = tr("Получить список расширений базы");
+      $("wsError").textContent = error.message;
+    } finally {
+      if (reading === requestId) {
+        reading = null;
+        if (source.isConnected) read.disabled = $("wsApply").disabled = false;
+      }
+    }
+  };
+  offer(known);
+  void propose();
+}
+
 window.platformOperation = (app, command, title, helpers) => {
   if (projectCommand(command))
     return syncOperation(app, command, title, helpers);
 
   if (command === "debug") return debugTools.launchDialog(app, helpers);
+  if (command === "cf") return saveConfiguration(app, title, helpers);
   const { details, modal, note, select, field, val, run } = helpers;
   const overwrite = command === "restore";
   const { mode, description } = window.platformCommand(command);
