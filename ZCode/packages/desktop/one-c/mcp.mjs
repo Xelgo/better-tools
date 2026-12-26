@@ -10,6 +10,7 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
+import { registerSubsystemMembershipTools } from "./mcpSubsystemMemberships.mjs";
 import {
   borrowMetadata,
   changedProject,
@@ -545,6 +546,7 @@ tool(
 tool("list_subsystems", "Подсистемы проекта.", {}, async () => ({
   subsystems: (await api("subsystems")).map(({ name, paths }) => ({ name, paths })),
 }));
+registerSubsystemMembershipTools(tool, { fqn, resolve });
 tool(
   "convert_xml_sources",
   "Проверить переход на другой формат XML. Передайте revision успешного расчёта для записи отдельной копии в .metadata/BetterTools рабочей области. Исходники и базу не меняет.",
