@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 from check_forms import descriptor, expect, sync_playwright, write
 from clean_dump import CATALOG, DOCUMENT, FORM, dump, open_module, wait_for_ide
+from test_base_status import patiently
 
 COMMON = "CommonModules/ОбщегоНазначения/Ext/Module.bsl"
 MANAGER = f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl"
@@ -28,7 +29,8 @@ class Browser(unittest.TestCase):
 
     def setUp(self):
         temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
+        # A Git process of the closed IDE may still end there.
+        self.addCleanup(patiently, temp.cleanup)
         self.folder = Path(temp.name)
         self.root = dump(self.folder / "src")
 

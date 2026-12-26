@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import TimeoutError
 
+from test_base_status import move
 from test_module_panel import CATALOG, DOCUMENT, FORM, Browser, descriptor, expect, open_module, write
 
 FORM_MODULE = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl"
@@ -141,7 +142,7 @@ class ServerCalls(Browser):
         write(self.folder, "stage.xml", text)
         target = self.root / f"CommonModules/{name}.xml"
         target.parent.mkdir(parents=True, exist_ok=True)
-        (self.folder / "stage.xml").replace(target)
+        move(self.folder / "stage.xml", target)
 
     def marked(self, page, calls):
         try:
