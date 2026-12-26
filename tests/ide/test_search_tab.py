@@ -167,6 +167,29 @@ class SearchTab(unittest.TestCase):
 
 
 class PanelFiles(unittest.TestCase):
+    def test_case_sensitive_miss_counts_module_without_splitting(self):
+        class Miss(str):
+            def replace(self, old, new):
+                return Miss(super().replace(old, new))
+
+            def split(self, *args):
+                raise AssertionError("Модуль без совпадений разбит на строки")
+
+        checked = []
+
+        def panel(*args, **flags):
+            if flags.get("checked"):
+                checked.append(True)
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            write(root, MANAGER, "// Ё")
+            write(root, COMMON, "// ё")
+            drafts = {MANAGER: Miss("// ё"), COMMON: "// Ё"}
+            result = search_code(Dump(root), "Ё", True, 10, panel=panel, drafts=drafts)
+            self.assertEqual(len(checked), 2)
+            self.assertEqual([hit["modulePath"] for hit in result["results"]], [COMMON])
+
     def test_unreadable_folder_and_narrow_scopes(self):
         with TemporaryDirectory() as temp:
             root = Path(temp).resolve()
