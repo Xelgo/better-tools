@@ -397,6 +397,16 @@ pub fn install(
         _ => home.into(),
     };
     let dest = location(&parent, kind, version)?;
+    let recorded = match kind {
+        "ide" => old["ide"][version].as_str().map(Path::new) == Some(parent.as_path()),
+        _ => old["starter"] == version,
+    };
+    if recorded && dest.is_dir() && plain(&dest) && installed(&parent, kind, version)?.is_none() {
+        return Err(anyhow!(
+            "Установка повреждена. Переместите папку целиком и повторите установку.\n{}",
+            dest.display()
+        ));
+    }
     // Windows can resolve only an existing folder, and this one may be new.
     let mut known = parent.ancestors();
     let known = known.find(|p| cfg!(not(windows)) || p.symlink_metadata().is_ok());

@@ -153,6 +153,11 @@ class StarterInstall(contract.Native):
         state = self.install(other, kind="starter")
         self.assertEqual((list(state["ide"]), state["update"]), (["1.2.3"], "1.2.3"))
         self.assertTrue(Path(state["starterPath"]).is_file())
+        root = self.home / "better-tools-starter-1.2.3"
+        (root / MARKER).rename(self.root / MARKER)
+        self.assertIn("Установка повреждена", self.install(other, code=1, kind="starter"))
+        root.rename(self.root / "Стартер")
+        self.assertEqual(self.install(other, kind="starter")["update"], "1.2.3")
 
     def test_starter_requires_legacy_entry(self):
         app = packages.resources("starter")
@@ -175,6 +180,20 @@ class StarterInstall(contract.Native):
         file = next(self.feed.glob("*.zip"))
         file.write_bytes(file.read_bytes() + b"\0")
         self.assert_refused("Контрольная сумма", digest)
+
+    def test_damaged_target(self):
+        digest = self.pack()
+        self.install(digest)
+        self.assert_refused("Путь занят", digest)
+        (self.target / EXE).rename(self.root / "program")
+        (self.target / "Данные").write_bytes(b"keep")
+        error = self.install(digest, code=1)
+        self.assertIn("Установка повреждена. Переместите папку целиком", error)
+        self.assertIn(str(self.target), error)
+        backup = self.root / "Резерв"
+        self.target.rename(backup)
+        self.assertIn("1.2.3", self.install(digest)["ide"])
+        self.assertEqual((backup / "Данные").read_bytes(), b"keep")
 
     def test_busy_target(self):
         digest, text = self.pack(), "Путь занят или изменился"
