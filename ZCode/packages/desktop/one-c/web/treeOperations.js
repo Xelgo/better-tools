@@ -167,5 +167,5 @@ window.treeOperations = (() => {
       '<label class="wsField">' + label + '<input readonly value="' + esc(value) + '"></label>').join(""),
       "Исходный XML", () => show(owner, "xml"));
   }
-  return {siblings, reorder, sort, copy, standard, edit, more, links};
+  return {siblings, reorder, sort, copy, standard, edit, more, links, card};
 })();

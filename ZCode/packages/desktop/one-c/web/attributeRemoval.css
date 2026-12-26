@@ -1,3 +1,36 @@
+#wsDialog:has(#renamePlaces) {
+  width: min(94vw, 820px);
+}
+#renamePlaces {
+  max-height: 56vh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#renamePlaces summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px;
+  background: var(--sidebg);
+}
+#renamePlaces .renamePlace {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#renamePlaces small {
+  color: var(--muted);
+}
+#renamePlaces code {
+  display: block;
+  margin-top: 3px;
+}
+#renamePlaces mark {
+  background: #eead413d;
+  color: inherit;
+}
 #attributeReview {
   width: min(820px, 94vw);
   max-height: 90vh;

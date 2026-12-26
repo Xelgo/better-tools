@@ -224,7 +224,7 @@ def stage_name(token, index):
 
 
 def commit(writes, token, activity=None, update_identities=None, identities=None, source=None,
-           *, title="", parent=None, modes=None, guard=None, remove=(), held=False, scope=None):
+           *, title="", parent=None, modes=None, guard=None, remove=(), held=False, scope=None, rename=False):
     """One manifest and one append-only progress file, including for a configuration with extensions."""
     roots, paths = split(writes, source)
     if not roots:
@@ -279,7 +279,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
         if not held:
             locks.enter_context(locked(roots))
         parents, files = prepare(roots, paths, writes, folder, step,
-                                  dict(title=title, parent=parent, registry=bool(identities), scope=scope))
+                                  dict(title=title, parent=parent, registry=bool(identities), scope=scope, rename=rename))
         completed, created = [], []
         registered = False
         try:
@@ -473,7 +473,7 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
     return writes, modes
 
 
-def recover(workspace, project, folder, *, preview=False, undo=False):
+def recover(workspace, project, folder, *, preview=False, undo=False, rename=False):
     from git_restore import publication_guard
     name = WRITTEN if undo else JOURNAL
     data, roots = manifest(workspace, project, folder, name)
@@ -483,7 +483,7 @@ def recover(workspace, project, folder, *, preview=False, undo=False):
             raise ProjectBusy("Дождитесь завершения операции платформы 1С.")
         done, dirs, complete, pending = progress(folder, roots, data["files"])
         if undo:
-            require(complete and data["parent"] is not None)
+            require(complete and (data.get("rename") is True if rename else data["parent"] is not None))
         elif complete:
             replace_checked(folder / JOURNAL, folder / WRITTEN, lambda: None)
             return None

@@ -15,7 +15,7 @@ window.usageSearch = (() => {
     const body = {projectId:owner.workspaceId, fqn:owner.kind + "." + owner.label};
     if (node === owner) return body;
     if (node.kind === "Form") return {...body, member:node.label};
-    if (node.ref && ["Attribute", "TabularSection"].includes(node.kind))
+    if (node.ref && ["Attribute", "TabularSection", "Dimension", "Resource"].includes(node.kind))
       return {...body, member:node.label, ref:node.ref};
   }
 

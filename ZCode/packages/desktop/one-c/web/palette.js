@@ -621,6 +621,7 @@ function propertyRow(t, node, p, central) {
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
+  if (p.key === "Name" && attributeRename.field(t, node, row, help)) return row;
   const qualifier = p.group === "Тип данных";
   if (p.kind === "schedule") {
     scheduledJobs.scheduleField(t, row, label, central);

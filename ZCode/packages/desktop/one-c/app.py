@@ -42,6 +42,7 @@ import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
 import attribute_removal
+import attribute_rename
 import breakpoints
 import debug_agent
 import debug_measures
@@ -959,6 +960,14 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
+                return
+            if self.path == '/api/rename-attribute':
+                if body.get("op") == "preview":
+                    result = attribute_rename.preview(workspace, body)
+                else:
+                    with self.server.writer:
+                        result = attribute_rename.execute(workspace, body)
+                self.reply(result)
                 return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))

@@ -197,7 +197,10 @@ function treeMenu(n) {
   } else if (metadataTools.canCreate(n)) {
     metadataTools.actions(n, (label, glyph, run) => action(label, glyph, run, null));
   }
-  if (classic) action("Изменить", "pencil", () => treeOperations.edit(n, owner), "treeEdit");
+  const rename = attributeRename.available(owner, n);
+  if (rename) action("Переименовать…", "pencil", () => attributeRename.fromTree(n, owner), "treeEdit");
+  if (classic && (!rename || !table))
+    action(rename ? "Изменить тип…" : "Изменить", "pencil", () => treeOperations.edit(n, owner), rename ? null : "treeEdit");
   const original = projects.originalAction(n);
   if (original) action(...original);
   const borrow = projects.borrowTargets(n).length;

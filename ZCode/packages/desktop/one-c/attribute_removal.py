@@ -78,7 +78,8 @@ class Target:
         data.annotate(nodes, mode)
         by_id = {n["id"]: n for n in nodes}
         node = by_id.get(ref)
-        if not node or node["kind"] not in ("Attribute", "TabularSection") or not node.get("parent"):
+        kinds = ("Attribute", "TabularSection", "Dimension", "Resource") if search else ("Attribute", "TabularSection")
+        if not node or node["kind"] not in kinds or not node.get("parent"):
             raise ValueError("Выберите реквизит или табличную часть")
         if not search and (not mode or not node["support"] or any(
                 not child["support"] and child["id"].startswith(ref + ".") for child in nodes)):

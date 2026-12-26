@@ -9,7 +9,8 @@ import re
 import threading
 import time
 
-from attribute_removal import Target, _FOLD, files
+from attribute_removal import Target, _FOLD, files, stamp
+from hashlib import sha256
 from metadata import NAME, xml
 from module_methods import ENDINGS, ENDS, TOKEN, line_end, line_start
 from module_slots import events
@@ -126,7 +127,8 @@ def word_pattern(names):
 class Code:
     """Tokens near a match. Only a continuation line starts with "|", so any line is read without the whole module."""
 
-    def __init__(self, text, members=frozenset):
+    def __init__(self, text, members=frozenset, *, assignments=True):
+        self.assignments = assignments
         self.text, self.members = text, members
         self.heads = [(m.start(), m[1], m.end()) for m in HEAD.finditer(text)]
         self.names = {name.casefold() for _, name, _ in self.heads}
@@ -254,7 +256,7 @@ class Code:
                     parameters = depth > 0
                     previous, before = ";" if not parameters else word, ""
                     continue
-                if word == "=" and before in STARTS | LOOP:
+                if self.assignments and word == "=" and before in STARTS | LOOP:
                     found.add(previous)
                 declared = word in ("перем", "var") or declared and word != ";"
                 if declared or previous in ("каждого", "each"):
@@ -818,7 +820,9 @@ def category(kind, rel):
 
 
 class Search:
-    def __init__(self, target, dumps, scopes, unread, workspace):
+    def __init__(self, target, dumps, scopes, unread, workspace, *, detailed=False):
+        self.snapshot = {} if detailed else None
+        self.revisions = {}
         self.target, self.dumps, self.scopes, self.unread = target, dumps, scopes, unread
         self.nested = {dump: workspace.nested(dump) for dump, _, _ in dumps}
         self.rows, self.error = [], ""
@@ -850,7 +854,9 @@ class Search:
                         dump.path(dump.external).stat()
                         names.append(dump.external)
                     else:
-                        for rel, _ in (files(dump, nested) if nested else files(dump)):
+                        for rel, info in (files(dump, nested) if nested else files(dump)):
+                            if self.snapshot is not None:
+                                self.snapshot[dump, rel] = stamp(info)
                             if rel != "ConfigDumpInfo.xml":
                                 names.append(rel)
                             if self.over():
@@ -917,6 +923,10 @@ class Search:
                     note, kind = REASONS[kind], POSSIBLE
                 if kind == POSSIBLE and not note:
                     note = "неизвестен тип значения" if method else "совпало имя в XML"
+                if self.snapshot is not None:
+                    key = pos
+                    if not seen:
+                        self.revisions[dump, rel] = sha256(raw).hexdigest()
                 if key in seen:
                     seen[key]["mentions"] = seen[key].get("mentions", 1) + 1
                     continue
@@ -928,6 +938,9 @@ class Search:
                            match=match.group(),
                            column=len(text[start:pos].encode("utf-16-le")) // 2 + 1,
                            text="…" * (left > start) + source + "…" * (right < line_end(text, pos)))
+                if self.snapshot is not None:
+                    row["offset"] = pos
+                    row["at"] = len(("…" * (left > start) + text[left:pos].lstrip()).encode("utf-16-le")) // 2
                 if project:
                     row["project"] = project
                 if method:
@@ -973,7 +986,8 @@ class Search:
     def code(self, rel, text, extends):
         code = None
         for match in self.pattern.finditer(text):
-            code = code or Code(text, lambda: self.members(rel))
+            if code is None:
+                code = Code(text, lambda: self.members(rel)) if self.snapshot is None else Code(text, assignments=False)
             kind = self.target.code(code, rel, match, extends and rel == self.target.rel)
             if kind:
                 i = code.method(match.start())
