@@ -9,6 +9,7 @@ import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
+import { registerDumpTools } from "./mcpDump.mjs";
 import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
@@ -261,6 +262,7 @@ tool(
 );
 
 registerDatabaseTools(tool);
+registerDumpTools(tool);
 registerExternalFolderTools(tool);
 tool(
   "get_tool_guide",

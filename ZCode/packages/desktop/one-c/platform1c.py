@@ -165,6 +165,14 @@ def update_targets(app, body):
     return [app["owner"]] if body.get("syncMode") == "compare" else app["updates"]
 
 
+def configuration_dump_flags(path, *, extension="", autonomous=False):
+    if autonomous:
+        options = ["--extension=" + extension] if extension else []
+        return ["config", "save", *options, path]
+    options = ["-Extension", extension] if extension else []
+    return ["/DumpCfg", str(path), *options]
+
+
 def batch(app, projects, body, autonomous=False):
     if autonomous:
         # The isolated native path picker runs this module without sibling imports.
@@ -239,9 +247,10 @@ def batch(app, projects, body, autonomous=False):
             raise ValueError("Файл DT не найден")
     elif path.exists() or not path.parent.is_dir():
         raise ValueError("Выберите новое имя файла в существующей папке")
+    if cmd == "cf":
+        return [(str(path), configuration_dump_flags(path, autonomous=autonomous))]
     if autonomous:
-        operation = {"backup": "dump", "restore": "restore", "cf": "save"}[cmd]
-        return [(str(path), ["config" if cmd == "cf" else "infobase", operation, path])]
+        return [(str(path), ["infobase", "dump" if cmd == "backup" else "restore", path])]
     return [(str(path), [flag, str(path)])]
 
 
@@ -549,7 +558,13 @@ class Platform:
             raise ValueError("Не удалось запустить объединение · " + str(exc)) from exc
         return initial
 
-    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False):
+    def dump_configuration(self, folder, base, output, extension, activity):
+        flags = configuration_dump_flags(output, extension=extension, autonomous=base.get("useStandalone", False))
+        title = "Выгрузка расширения · " + extension if extension else "Выгрузка основной конфигурации"
+        self._plan_step(folder, base, arguments(base), title, flags, None, activity)
+
+    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False,
+                       on_result=None):
         def execute():
             try:
                 revision = operation(activity)
@@ -565,6 +580,9 @@ class Platform:
                 result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
                           else {"state": "error", "message": title + " · " + str(exc)})
             result["process"] = activity.finish(result["state"])
+            if on_result:
+                with self.guard:
+                    on_result(result)
             self.drain_builds(result)
 
         self.discard_review()
