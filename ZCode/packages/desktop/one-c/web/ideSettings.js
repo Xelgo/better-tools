@@ -66,6 +66,9 @@ window.ideSettings = (() => {
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
+    ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
+    ["searchNext", "Следующее совпадение в модулях", "F8", "searchNext"],
+    ["searchPrevious", "Предыдущее совпадение в модулях", "Shift+F8", "searchPrevious"],
     ["locate", "Показать в дереве", "Ctrl+T", "locate"],
     ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
     ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
@@ -141,13 +144,16 @@ window.ideSettings = (() => {
     const key = keyName(e, navigator);
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
-      commands.find(([id]) => ["save", "locate", "toggleProblems"].includes(id) &&
-        bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+")) ||
+      commands.find(([id]) => ["save", "locate", "toggleProblems", "searchModules"].includes(id) &&
+        bindings[id] === defaults[id] && key.replace("Shift+Meta+", "Meta+Shift+") === defaults[id].replace("Ctrl+", "Meta+")) ||
       // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     if (!command) return;
     const [id] = command;
     if (editorOnly(id) && !(editorAction(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
+    // Leave Monaco's diagnostics keys alone outside the search results.
+    if (["searchNext", "searchPrevious"].includes(id) &&
+        ($(id).disabled || !panelDock.isActive($("searchPanel")))) return;
     altUsed = e.altKey;
     if (inTree(id)) {
       if (!e.repeat) window.runTreeCommand(id);
@@ -166,6 +172,7 @@ window.ideSettings = (() => {
     if (id === "debug") debugTools.startOrContinue();
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
+    else if (id === "searchModules") moduleSearch.open();
     else if (id === "searchTree") {
       $("navigator").hidden = false;
       panelDock.refresh?.("navigator");

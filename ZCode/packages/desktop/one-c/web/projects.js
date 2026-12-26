@@ -374,7 +374,7 @@ window.projects = (() => {
   const note = (s) => "<p>" + esc(s) + "</p>";
   const { loginFields, loginControls, browse, offerCreation } = window.createPlatformLogin(
     field, val, dialog, () => data?.windowsAuthSupported, { note, post, progress });
-  const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
+  const mainActions = window.mainProjectActions({ modal, post, note, select, val });
   const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,

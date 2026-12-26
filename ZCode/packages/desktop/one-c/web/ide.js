@@ -309,6 +309,7 @@ function reveal() {
 const tabBar=window.createTabBar(closeOwners);
 function drawTabs(){
   tabBar.draw();
+  moduleSearch.drafts();
 }
 function closeOwners(owners, next, reopening = false){
   const removing = new Set(owners);
