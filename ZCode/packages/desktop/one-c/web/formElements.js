@@ -59,6 +59,9 @@ window.formElementsDraft = (() => {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error("Форма занята или недоступна для изменения");
     const before = snapshot(t);
+    const rename = operation.renameItem;
+    if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
+      throw Error("Сначала сохраните модуль формы.");
     const { purpose, move, attribute, attributeType, removeAttribute, renameAttribute } = operation;
     const step = { changes: before.changes, orders: t.orders, removed: t.removed, ...operation };
     const structure = { formSteps: [...(t.structure?.formSteps || []), step] };
@@ -80,6 +83,13 @@ window.formElementsDraft = (() => {
     )
       throw Error("Форма изменилась. Повторите действие.");
     step.previewRevision = doc.previewRevision;
+    if (rename && doc.renameReview) {
+      const review = doc.renameReview;
+      delete doc.renameReview;
+      rename.moduleRevision = review.revision;
+      if (review.rows.length) return reviewModule(t, rename, review);
+      rename.selected = [];
+    }
     doc.pictureStamps = before.doc.pictureStamps;
     // 跨组移动后所有位置地址都可能变化。使用表单内唯一的元素名称恢复选择。
     const controls = new Map(doc.nodes.filter(n => n.orderGroup).map(n => [n.name, n]));
@@ -131,7 +141,8 @@ window.formElementsDraft = (() => {
     t.propQuery = $("filterProps").value = "";
     mark(t);
     paintDocument(t, true);
-    if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
+    if (rename) status('Новое имя "' + node.name + '" · Замен в модуле при сохранении — ' + rename.selected.length + " · " + ideSettings.saveHint());
+    else if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
@@ -175,6 +186,38 @@ window.formElementsDraft = (() => {
 
   function changeAttribute(t, spec, editing) {
     return change(t, editing ? { attributeType: spec } : { attribute: spec });
+  }
+
+  function renameItem(t) {
+    const node = t.byId.get(t.ref);
+    if (t.multi || !node?.orderGroup || t.formMember) return status("Выберите один элемент формы.", true);
+    if (node.extensionOrigin === "borrowed")
+      return status("Элемент можно переименовать только в основной конфигурации.", true);
+    if (!node.support || !t.support || !t.doc.formPaths) return status("Элемент доступен только для чтения.", true);
+    projects.modal("Переименовать элемент формы",
+      '<label class="wsField"><span>Имя</span><span class="wsInput"><input id="formItemName" required maxlength="80"></span></label>' +
+      "<p>Ссылки на форме обновятся. Вы сможете выбрать, какие обращения заменить в модуле.</p>",
+      "Переименовать", async () => {
+        const newName = $("formItemName").value.trim();
+        if (newName !== node.name) await change(t, { renameItem: { name: node.name, newName } });
+      });
+    $("formItemName").value = node.name;
+    $("formItemName").select();
+  }
+
+  function reviewModule(t, rename, {rows, locked}) {
+    const hint = locked ? "Правила поддержки запрещают менять модуль. Изменится только форма."
+      : "Выберите замены в модуле. Редактор внесёт их при сохранении формы.";
+    const list = rows.map(({line, before, name, after, certain}, i) =>
+      '<label><input type="checkbox" value="' + i + '"' + (locked ? " disabled" : certain ? " checked" : "") + ">" +
+      '<span>' + line + (certain ? "" : " · возможно") + " — <code>" + esc(before) + "<strong>" +
+      esc(name) + "</strong>" + esc(after) + "</code></span></label>").join("");
+    projects.modal(rename.name + " → " + rename.newName, "<p>" + hint + "</p>" +
+      '<fieldset id="formItemUses" class="bindingOptions"><legend>Модуль формы</legend>' + list + "</fieldset>",
+      "Переименовать", () => {
+        const selected = [...$("formItemUses").querySelectorAll("input:checked")].map(input => Number(input.value));
+        return change(t, {renameItem: {...rename, selected}});
+      });
   }
 
   function renameAttribute(t, node) {
@@ -438,7 +481,7 @@ window.formElementsDraft = (() => {
     $("context").hidden = true;
     open(active);
   });
-  return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute,
+  return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute, renameItem,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

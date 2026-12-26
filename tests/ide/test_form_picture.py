@@ -170,8 +170,71 @@ class FormPicture(unittest.TestCase):
         with ZipFile(archive) as packed:
             self.assertEqual(set(packed.namelist()), {FORM + ".xml", LAYOUT, COMMAND, BUTTON, HEADER})
             self.assertEqual(packed.read(HEADER), png(0, 255, 0))
-        self.assertEqual(picture_paths(SHARED.encode(), LAYOUT), {COMMAND, BUTTON})
-        self.assertEqual(set(doc["pictureStamps"]), {COMMAND, BUTTON})
+        self.assertEqual(picture_paths(SHARED.encode(), LAYOUT), {COMMAND, BUTTON, HEADER})
+        self.assertEqual(set(doc["pictureStamps"]), {COMMAND, BUTTON, HEADER})
+
+    def rename(self, doc, name, new, **edits):
+        spec = dict(name=name, newName=new)
+        body = dict(path=LAYOUT, revision=doc["revision"], pictureStamps=doc["pictureStamps"], changes={},
+                    structure=dict(formSteps=[dict(renameItem=spec, **edits)]))
+        preview = self.api("preview", body)
+        spec.update(moduleRevision=preview["renameReview"]["revision"], selected=[])
+        return body, preview
+
+    def test_replace_before_rename(self):
+        doc = self.api("document", path=LAYOUT)
+        change = {pictures(doc)["Знак"]["id"]: PRINT}
+        body, preview = self.rename(doc, "Знак", "Логотип", changes=change)
+        self.assertEqual(preview["layout"]["children"][2]["picture"], PRINT)
+        saved = self.api("save", body)
+        self.assertEqual(saved["layout"]["children"][2]["picture"], PRINT)
+        self.assertFalse(self.local.parent.exists())
+        self.assertFalse(self.local.parent.with_name("Логотип").exists())
+        archived, = self.workspace.runtime.glob("projects/**/Removed/*/" + LOCAL)
+        self.assertEqual(archived.read_bytes(), png(220, 64, 32))
+
+    def test_rename_before_replace(self):
+        doc = self.api("document", path=LAYOUT)
+        body, preview = self.rename(doc, "Знак", "Логотип")
+        self.assertEqual(preview["layout"]["pictures"]["Items.Логотип"], inline(self.local.read_bytes()))
+        body["changes"] = {pictures(preview)["Логотип"]["id"]: COMMON}
+        self.local.write_bytes(png(0, 0, 255))
+        self.api("save", body, 409)
+        self.assertEqual(self.local.read_bytes(), png(0, 0, 255))
+        body["pictureStamps"] = self.api("document", path=LAYOUT)["pictureStamps"]
+        saved = self.api("save", body)
+        self.assertEqual(saved["layout"]["children"][2]["picture"], COMMON)
+        self.assertFalse(self.local.parent.with_name("Логотип").exists())
+        archived, = self.workspace.runtime.glob("projects/**/Removed/*/" + LOCAL)
+        self.assertEqual(archived.read_bytes(), png(0, 0, 255))
+
+    def reuse_name(self, separate):
+        doc = self.shared()
+        previous = hashes(self.root)
+        gone = [n["id"] for n in doc["nodes"] if n["kind"] == "Button" and n["name"] == "Общая"]
+        (self.root / BUTTON).with_name("Thumbs.db").write_bytes(b"extra")
+        if separate:
+            doc = self.api("save", dict(path=LAYOUT, revision=doc["revision"], pictureStamps=doc["pictureStamps"],
+                                        changes={}, removeFormItems=gone))
+        body, _ = self.rename(doc, "Код", "Общая", removed=[] if separate else gone)
+        saved = self.api("save", body)
+        new = HEADER.replace("/Код/", "/Общая/")
+        self.assertEqual(set(saved["pictureStamps"]), {COMMAND, new})
+        self.assertEqual((self.root / new).read_bytes(), png(0, 255, 0))
+        self.assertFalse((self.root / BUTTON).exists())
+        archived, = self.workspace.runtime.glob("projects/**/Removed/*/" + BUTTON)
+        self.assertEqual(archived.read_bytes(), png(220, 64, 32))
+        other, = self.workspace.runtime.glob("projects/**/Removed/**/Общая/Thumbs.db")
+        self.assertEqual(other.read_bytes(), b"extra")
+        index, _ = self.index()
+        plan = index.plan(self.root, previous, hashes(self.root))
+        self.assertEqual(plan.dependencies, {COMMAND, new})
+
+    def test_reuse_name_in_one_save(self):
+        self.reuse_name(False)
+
+    def test_reuse_name_after_save(self):
+        self.reuse_name(True)
 
     def test_command_and_button_with_same_name(self):
         layout = self.shared()["layout"]

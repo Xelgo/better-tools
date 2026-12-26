@@ -1019,7 +1019,7 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=...):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError('Нет описания управляемой формы')
         reader = self
@@ -1138,7 +1138,8 @@ class Dump:
                 folder = picture_folder(item)
                 ref = "Items." + folder if folder else "Commands." + filename
                 if ref not in pictures and len(pictures) < 128:
-                    pictures[ref] = reader.inline_picture(rel, folder, filename)
+                    original = picture_sources.get(folder, folder) if picture_sources else folder
+                    pictures[ref] = reader.inline_picture(rel, original, filename)
             elif ref and ref not in pictures and len(pictures) < 128:
                 pictures[ref] = reader.preview_picture(ref)
             return ref
