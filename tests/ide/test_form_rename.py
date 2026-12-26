@@ -1,5 +1,6 @@
 """A control, its pictures and selected module references share one form draft."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from check_forms import expect, project, reader, sync_playwright
 from app import Conflict, commit, revision, save
+from form_elements import DATA_PATHS, attribute_step, update_attribute
 from form_rename import rename
 from incremental import VersionIndex, zip_steps
 from metadata import Dump, xml
@@ -56,6 +58,104 @@ class RenameItem(unittest.TestCase):
         review = doc["renameReview"]
         spec.update(moduleRevision=review["revision"], selected=[])
         return spec, review
+
+    def test_attribute_and_column_paths(self):
+        def layout(owner, column):
+            return f"""<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:d="settings">
+<ChildItems><Table name="Grid" id="1"><DataPath>{owner}</DataPath>
+<RowPictureDataPath>~{owner}.{column}</RowPictureDataPath></Table>
+<Table name="Вторая" id="2"><DataPath>{owner}</DataPath></Table>
+<Table name="Другая" id="3"><DataPath>Другие</DataPath></Table>
+<InputField name="Цвет" id="4"><DataPath>  ~{owner}[0].{column}[1].Код  </DataPath>
+<ChoiceParameterLinks><Link><DataPath>Items.grid.CurrentData.{column}</DataPath></Link>
+<Link><DataPath>Элементы.Вторая.ТекущиеДанные.{column}.Имя</DataPath></Link>
+<Link><DataPath>Items.Другая.CurrentData.Цвет</DataPath></Link>
+<Link><DataPath>Строки2.Цвет</DataPath></Link></ChoiceParameterLinks></InputField></ChildItems>
+<Attributes><Attribute name="{owner}" id="1"><Type><Type>v8:ValueTable</Type></Type>
+<Columns><Column name="{column}" id="1"><Type><Type>xs:string</Type></Type></Column>
+<AdditionalColumns note="table='Строки.Иное'" table = '{owner}.Часть'/></Columns>
+<UseAlways><Field>~{owner}.{column}</Field></UseAlways></Attribute>
+<ConditionalAppearance><d:item><d:selection><d:field>Строки</d:field></d:selection>
+<d:left xsi:type="d:Field">{owner}[2].{column}</d:left><d:right xsi:type="d:Field">{owner}</d:right>
+<d:value xsi:type="d:Field">{owner}.{column}</d:value><d:value xsi:type="xs:string">Строки.Цвет</d:value>
+<d:right xsi:type="xs:string">Строки.Цвет</d:right></d:item></ConditionalAppearance></Attributes>
+<BaseForm><DataPath>Строки.Цвет</DataPath></BaseForm></Form>""".replace("\n", "\r\n").encode("utf-8-sig")
+
+        raw = layout("Строки", "Цвет")
+        for spec, expected in [(dict(name="Строки", newName="Данные"), layout("Данные", "Цвет")),
+                               (dict(table="Строки", name="Цвет", newName="Тон"), layout("Строки", "Тон"))]:
+            self.assertEqual(update_attribute(raw, spec, False, self.dump.support, 1)[0], expected)
+
+    def test_schema_data_paths(self):
+        schema = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c/form_schema.json"
+        profiles = json.loads(schema.read_text(encoding="utf8"))
+        paths = {key for profile in profiles.values() for _, fields in profile["types"].values()
+                 for key, (kind, _) in fields.items() if kind == "LFEDataPath"}
+        self.assertEqual(DATA_PATHS, paths)
+        for key in paths:
+            with self.subTest(key=key):
+                raw = (f'<Form><{key}>итог</{key}><Attributes><Attribute name="Итог" id="1"/>'
+                       '</Attributes><BaseForm><ReportResult>Итог</ReportResult></BaseForm></Form>').encode()
+                spec = dict(name="Итог")
+                with self.assertRaisesRegex(ValueError, key):
+                    update_attribute(raw, spec, True, self.dump.support, 1)
+                result, _ = update_attribute(raw, dict(spec, newName="Сводка"), False, self.dump.support, 1)
+                self.assertEqual(result, raw.replace("итог".encode(), "Сводка".encode())
+                                 .replace('name="Итог"'.encode(), 'name="Сводка"'.encode()))
+
+    def test_entities_and_named_owner(self):
+        raw = """<Form><ChildItems><Table name="Строки"><DataPath>&#1058;</DataPath></Table>
+<InputField name="Цена"><ChoiceParameterLinks><Link>
+<DataPath> &#32;Т[&quot;а&amp;б&quot;].&#x41A;.Цена </DataPath>
+<DataPath>Items.Строки.CurrentData.К</DataPath></Link></ChoiceParameterLinks></InputField></ChildItems>
+<Attributes><Attribute name="Т" id="1"><Type><Type>v8:ValueTable</Type></Type>
+<Columns><Column name="К" id="1"/></Columns></Attribute></Attributes></Form>""".encode()
+        spec = dict(table="Т", name="К")
+        with self.assertRaisesRegex(ValueError, '"Цена".*DataPath'):
+            update_attribute(raw, spec, True, self.dump.support, 1)
+        result, _ = update_attribute(raw, dict(spec, newName="Сумма"), False, self.dump.support, 1)
+        self.assertEqual(result, raw.replace(b"&#x41A;", "Сумма".encode()).replace("К".encode(), "Сумма".encode()))
+        result, _ = update_attribute(raw, dict(name="Т", newName="Данные"), False, self.dump.support, 1)
+        self.assertEqual(result, raw.replace(b"&#1058;", "Данные".encode()).replace("Т".encode(), "Данные".encode()))
+
+    def test_delete_only_when_no_reference_survives(self):
+        attr = ('<Attribute name="Т" id="1"><Type><Type>v8:ValueTable</Type></Type>'
+                '<Columns><Column name="К" id="1"/></Columns><UseAlways><Field>~Т.Поле</Field></UseAlways></Attribute>')
+        for link, place, spec in [
+            ("<DataPath>т[0]</DataPath>", "DataPath", dict(name="Т")),
+            ("<RowPictureDataPath>~Т.К</RowPictureDataPath>", "RowPictureDataPath", dict(name="Т")),
+            ('<ConditionalAppearance><right xsi:type="d:Field">Т</right></ConditionalAppearance>',
+             "условное оформление", dict(name="Т")),
+            ('<ConditionalAppearance><value xsi:type="d:Field">Т</value></ConditionalAppearance>',
+             "условное оформление", dict(name="Т")),
+            ('<Attribute name="Другой"><Columns><AdditionalColumns table="&#1058;.Часть"/></Columns></Attribute>',
+             '"Другой".*дополнительные колонки', dict(name="Т")),
+            ('<DataPath>Items.А.CurrentData.К</DataPath>', "Items.А.CurrentData.К", dict(name="К", table="Т")),
+        ]:
+            grid = '<ChildItems><Table name="А"><DataPath>Т</DataPath></Table></ChildItems>' if "table" in spec else ""
+            raw = f'<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">{grid}<Attributes>{attr}{link}</Attributes></Form>'
+            with self.subTest(place=place), self.assertRaisesRegex(ValueError, place):
+                update_attribute(raw.encode(), spec, True, self.dump.support, 1)
+        raw = f"<Form><Attributes>{attr}</Attributes></Form>".encode()
+        self.assertEqual(update_attribute(raw, dict(name="Т"), True, self.dump.support, 1)[0],
+                         b"<Form><Attributes></Attributes></Form>")
+
+    def test_shorten_imported_names(self):
+        old = "А" * 81
+        raw = f'<Form><ChildItems><InputField name="{old}" id="1"/></ChildItems></Form>'.encode()
+        spec = dict(name=old, newName="Поле")
+        self.assertEqual(rename(self.dump, self.rel, raw, spec, self.dump.support, 1)[0],
+                         raw.replace(old.encode(), "Поле".encode()))
+        raw = (f'<Form><Attributes><Attribute name="{old}" id="1"><Type><Type>v8:ValueTree</Type></Type>'
+               f'<Columns><Column name="{old}" id="1"/></Columns></Attribute></Attributes></Form>').encode()
+        scalar = f'<Form><Attributes><Attribute name="{old}" id="1"><Type><Type>xs:string</Type></Type></Attribute></Attributes></Form>'
+        changed, _ = attribute_step(scalar.encode(), dict(name=old, type="boolean"), None, True, self.dump.support, 1)
+        self.assertEqual(xml(changed).findtext("Attributes/Attribute/Type/Type"), "xs:boolean")
+        for args in (spec, dict(spec, table=old)):
+            result, _ = update_attribute(raw, args, False, self.dump.support, 1)
+            self.assertEqual(result.count(old.encode()), 1)
+            with self.assertRaisesRegex(ValueError, "80"):
+                update_attribute(raw, dict(args, newName=old + "Б"), False, self.dump.support, 1)
 
     def test_links_and_companions(self):
         raw = (f'<Form xmlns="urn:form" xmlns:xr="urn:xr"><ChildItems>{ITEMS}'
@@ -262,6 +362,47 @@ class RenameItem(unittest.TestCase):
             self.assertEqual(set(packed.namelist()), set(current))
             for old, new in (("Знак/Picture.png", "Значок/Picture.png"), ("Поле/HeaderPicture.png", "Поле2/HeaderPicture.png")):
                 self.assertEqual(packed.read(self.rel[:-4] + "/Items/" + new), old.encode())
+
+    def test_existing_handlers(self):
+        source = """&НаКлиенте
+Асинх Процедура Выбрать(Элемент, Данные, СтандартнаяОбработка)
+КонецПроцедуры
+
+&AtClient
+Async Procedure Run()
+EndProcedure
+""".encode("utf-8-sig")
+        self.module.write_bytes(source)
+        self.file.write_bytes(self.file.read_bytes().replace(
+            b'<Commands>', b'<Commands><Command name="Go" id="2"><Action>Run</Action></Command>'))
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1500, "height": 950})
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", self.form + ".xml")
+        page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        if not page.locator("#palette").is_visible():
+            page.dispatch_event("#panelToggle", "click")
+        self.assertIsNone(page.evaluate("""formPropertyGroups.parameters(
+            {context: "НаСервере", args: "Отказ, СтандартнаяОбработка"},
+            {context: "НаСервере", count: 2, async: true})"""))
+        page.select_option("#event-StartChoice", "use:Выбрать")
+        expect(page.locator("#bindingMethods option[value='Выбрать']")).to_have_count(1)
+        expect(page.locator("#bindCreate")).to_be_disabled()
+        expect(page.locator("#bindSignature")).to_contain_text("ДанныеВыбора, СтандартнаяОбработка)")
+        expect(page.locator("#bindSignature")).to_contain_text("Асинх")
+        expect(page.locator("#bindSignature")).to_contain_text("не вернутся в форму")
+        page.click("#wsApply")
+        expect(page.locator("#event-StartChoice option").first).to_have_text("Выбрать")
+        page.evaluate('formBindings.launch(active, "place", "Go")')
+        expect(page.locator("#bindMethod")).to_have_value("Run")
+        expect(page.locator("#bindCreate")).to_be_disabled()
+        expect(page.locator("#bindSignature")).to_contain_text("Run()")
+        page.click("#wsApply")
+        expect(page.locator("#outline .part").get_by_text("КнопкаGo", exact=True)).to_be_visible()
+        self.assertEqual(self.module.read_bytes(), source)
 
     def test_editor(self):
         url = self.enterContext(reader(self.root))

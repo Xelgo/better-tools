@@ -1363,6 +1363,8 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 Свойства реквизита объединяют имя, заголовок, тип и признак основного реквизита. При наличии основного реквизита остальные нельзя одновременно назначить основными. Переименование обновляет пути к данным, поля «Использовать всегда» и «Сохранение» в XML формы. Смена типа убирает из этих списков вложенные поля, которых нет у нового типа, и отметку самого реквизита, если новый тип не сохраняется. Отмена возвращает и тип, и списки. Текст модуля остаётся без изменений. Проверить сохранение нового имени вместе с привязкой элемента.
 
+При смене имени реквизита или колонки обновлять все свойства типа LFEDataPath из form_schema.json, включая ReportResult, DetailsData и VariantAppearance. Сохранять индексы, "~" и XML-сущности вне имени. Обновлять AdditionalColumns/@table и значения left, right и value типа Field в условном оформлении. Для CurrentData и ТекущиеДанные учитывать источник таблицы. Строковые значения, выбор элементов оформления и BaseForm оставлять без изменений. При удалении указывать имя ближайшего владельца оставшейся ссылки, свойство и путь. Ограничивать 80 знаками только новое имя реквизита, колонки или элемента.
+
     выбор → вкладка формы → свойства строки
     изменение состава или типа → formSteps → проверка XML → черновик вкладки → дерево, пути и предпросмотр
     Ctrl+S → повторная проверка и запись формы
@@ -2230,7 +2232,8 @@ reference in a standalone project and in an extension outside the active workspa
 ### Managed form command bindings
 
 Expose Привязать команду in the form toolbar and from the selected button or command.
-Select or create a button, a form command and a one-parameter client procedure. Show the current
+Select or create a button, a form command and a one-parameter client procedure.
+Keep an existing parameterless client action when placing its command button. Show the current
 binding, warn about shared commands, and offer explicit creation of a missing handler. Rebinding
 does not remove old procedures. Double-click the command to navigate to its procedure.
 
@@ -2259,7 +2262,9 @@ Test creation, rebind, stale writes, module navigation, import, apply and export
 
 Support commands before placement, dragging a command to the form to create its button,
 and assigning a form event to a compatible procedure or generating its stub. Use the
-form event signatures from cc-1c-skills for 8.3.27, filtered by main attribute.
+form event signatures from cc-1c-skills filtered by main attribute. Both event pickers and the
+reader accept existing client async procedures and all signature variants available for the form
+version. Reject async server handlers. Generate only the current variant. Keep the module intact when reusing a handler.
 Expose both revisions to MCP. No automatic handler creation without explicit intent.
 Dragging between sibling items in the tree or preview edits the current order draft.
 Drop one or more sibling controls onto the center of a group, page or form root

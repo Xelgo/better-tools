@@ -63,6 +63,14 @@ class DynamicList(unittest.TestCase):
         step = self.step(raw, **changes)
         return project_form(self.dump, self.path, raw, dict(formSteps=[step]), None, Support(), mode)
 
+    def test_long_imported_name(self):
+        old = "С" * 81
+        raw = self.raw.replace("Список".encode(), old.encode())
+        step = self.step(raw, read=False)
+        step["dynamicList"]["name"] = old
+        result, _, _ = project_form(self.dump, self.path, raw, dict(formSteps=[step]), None, Support(), 1)
+        self.assertFalse(settings(xml(result).find("Attributes/Attribute"))["read"])
+
     def test_list_and_base_are_preserved(self):
         for nl in (b"\n", b"\r\n"):
             base = f"<BaseForm><Attributes>{self.attr}</Attributes></BaseForm>".encode()

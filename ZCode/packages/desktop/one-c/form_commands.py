@@ -17,18 +17,22 @@ PROCEDURE = re.compile(
     r"(?im)^[ \t]*&(НаКлиенте|AtClient|НаСервере|AtServer|НаСервереБезКонтекста|AtServerNoContext"
     r"|НаКлиентеНаСервереБезКонтекста|AtClientAtServerNoContext)"
     r"[ \t]*(?://[^\n]*)?\r?\n(?:[ \t]*(?://[^\n]*)?\r?\n)*"
-    r"[ \t]*(?:Процедура|Procedure)\s+(\w+)\s*\(([^()]*)\)"
+    r"[ \t]*(?:(Асинх|Async)\s+)?(?:Процедура|Procedure)\s+(\w+)\s*\(([^()]*)\)"
 )
 
 
 def procedures(text):
-    for context, name, args in PROCEDURE.findall(text):
+    for context, asynchronous, name, args in PROCEDURE.findall(text):
         key = context.lower()
+        if asynchronous and key not in ("наклиенте", "atclient"):
+            continue
         execution = ("НаСервере" if key in ("насервере", "atserver") else
                      "НаСервереБезКонтекста" if key in ("насерверебезконтекста", "atservernocontext") else
                      "НаКлиенте")
-        yield dict(name=name, context=execution,
-                   count=len(args.split(",")) if args.strip() else 0)
+        method = dict(name=name, context=execution, count=len(args.split(",")) if args.strip() else 0)
+        if asynchronous:
+            method["async"] = True
+        yield method
 
 
 def signatures(source):
@@ -80,7 +84,7 @@ def describe(dump, rel, raw, revision, original_form=None):
 GENERATIONS = {"client": "НаКлиенте", "server": "НаСервере", "serverNoContext": "НаСервереБезКонтекста"}
 
 
-def handler_source(source, name, create, context, args, generation=None, *, empty_body=False):
+def handler_source(source, name, create, context, args, generation=None, *, empty_body=False, alternatives=()):
     if generation is not None and (not isinstance(generation, str) or generation not in GENERATIONS
                                    or context != "НаКлиенте" and GENERATIONS[generation] != context):
         raise ValueError("Недоступный вариант создания обработчика для этого события")
@@ -91,10 +95,11 @@ def handler_source(source, name, create, context, args, generation=None, *, empt
     if helper_context and (declared or create is not True):
         raise ValueError("Для создания пары укажите имя новой клиентской процедуры")
     if declared:
-        count = len(args.split(",")) if args else 0
+        counts = {len(variant.split(",")) if variant else 0 for variant in (args, *alternatives)}
         if len(declared) != 1 or not any(m["name"] == declared[0] and m["context"] == context and
-                                        m["count"] == count for m in procedures(text)):
-            raise ValueError(f"Нужна процедура &{context} с параметрами ({args})")
+                                        m["count"] in counts for m in procedures(text)):
+            options = " или ".join(f"({variant})" for variant in (args, *alternatives))
+            raise ValueError(f"Нужна процедура &{context} с параметрами {options}")
         return source
     if create is not True:
         raise ValueError("Обработчик не найден. Выберите процедуру или разрешите её создание.")
@@ -295,6 +300,7 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
     handler = "" if event and binding.get("handler") == "" else validate_name(binding.get("handler"))
     button = command = None
     context, args = "НаКлиенте", "Команда"
+    alternatives = ()
     source = None
     if event:
         root = xml(raw)
@@ -304,6 +310,7 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
         if not signature:
             raise ValueError("Событие недоступно для этой формы")
         context, args = signature["context"], signature["args"]
+        alternatives = signature.get("alternatives", ())
     else:
         if call_type:
             raise ValueError("Режим перехвата недоступен для действия команды")
@@ -315,6 +322,9 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
                 raise ValueError(f'Команда "{command}" принадлежит основной форме. Укажите другое имя.')
         if "button" in binding:
             button = validate_name(binding["button"])
+            # 放置原命令的按钮不改变动作，已有过程可以没有参数。
+            if xml(raw).findtext(f"Commands/Command[@name='{command}']/Action") == handler:
+                alternatives = ("",)
     title = binding.get("title", "")
     if not isinstance(title, str) or len(title) > 255:
         raise ValueError("Недопустимый заголовок команды")
@@ -322,7 +332,8 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
     if binding.get("moduleRevision") != (revision(old) if old is not None else "missing"):
         raise ValueError("Модуль формы изменился. Повторите привязку.")
     updated = handler_source(old, handler, binding.get("createHandler"), context, args,
-                             binding.get("generation"), empty_body=call_type == "instead") if handler else old
+                             binding.get("generation"), empty_body=call_type == "instead",
+                             alternatives=alternatives) if handler else old
     if not dump.permission(address, old, data)[0]:
         raise ValueError("Модуль формы заблокирован правилами поддержки")
     projected = bind(raw, button, command, handler, title, event, binding.get("before"), event_ref,

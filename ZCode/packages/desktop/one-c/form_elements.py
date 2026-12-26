@@ -1,5 +1,6 @@
 """Data-bound controls in a managed form. XML addresses are local to each draft step."""
 
+import re
 from hashlib import sha256
 from xml.sax.saxutils import escape
 
@@ -12,7 +13,7 @@ import form_rename
 import managed_forms
 from data_types import attribute_source, description, form_object, read_types
 from extension_fields import standards
-from metadata import localized, object_path, xml
+from metadata import existing_name, localized, object_path, xml
 from properties import _spans, inspect_xml, patch_xml
 
 
@@ -238,13 +239,81 @@ def check_name(name, siblings):
         raise ValueError("Имя реквизита уже занято — " + name)
 
 
+CURRENT_ROW = re.compile(r"(?:Items|Элементы)\.(\w+)\.(?:CurrentData|ТекущиеДанные)", re.I)
+FIELD_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+DATA_PATHS = {
+    "DataPath", "FooterDataPath", "HeaderDataPath", "TitleDataPath", "RowPictureDataPath",
+    "MultipleValueDataPath", "MultipleValuePictureDataPath", "MultipleValuePresentDataPath",
+    "ReportResult", "DetailsData", "VariantAppearance",
+}
+
+
+def attribute_references(root, target, name, table, remove):
+    # 当前行路径用控件名，只有表格的数据源指向目标表时才能改列名。
+    sources = {}
+    if table:
+        for item in root.iterfind("ChildItems//Table"):
+            path = item.findtext("DataPath", "").strip().lstrip("~")
+            sources[item.get("name", "").casefold()] = re.sub(r"\[[^]]*\]", "", path).casefold()
+
+    prefix = rf"{table}(?:\[[^]]*\])*\." if table else ""
+    suffix = rf"(?P<name>{name})(?=\.|\[|$)"
+    direct = re.compile(r"\s*~*" + prefix + suffix, re.I)
+    current = re.compile(r"\s*~*" + CURRENT_ROW.pattern + r"\." + suffix, re.I) if sources else None
+
+    def matches(path):
+        match = direct.match(path)
+        if match or not current:
+            return match
+        if match := current.match(path):
+            source = sources.get(match[1].casefold(), "")
+            seen = set()
+            while source not in seen and (row := CURRENT_ROW.fullmatch(source)):
+                seen.add(source)
+                source = sources.get(row[1], "")
+            if source == table.casefold():
+                return match
+
+    conditions = set(root.iterfind("Attributes/ConditionalAppearance//*"))
+    ids = {root: "0"}
+    owners = {root: ""}
+    for parent in root.iter():
+        if parent not in ids:
+            continue
+        for index, item in enumerate(parent):
+            ref = f"{ids[parent]}.{index}"
+            if item.tag == "BaseForm" or remove and ref == target:
+                continue
+            if len(item):
+                ids[item] = ref
+                if remove:
+                    owners[item] = item.get("name") or owners[parent]
+            attribute = parent.tag == "Columns" and item.tag == "AdditionalColumns"
+            if attribute:
+                value, place = item.get("table", ""), "дополнительные колонки"
+            elif item.tag in DATA_PATHS:
+                value, place = item.text, item.tag
+            elif parent.tag in ("Save", "UseAlways") and item.tag == "Field":
+                value, place = item.text, parent.tag
+            elif item.tag in ("left", "right", "value") and item in conditions and item.get(FIELD_TYPE, "").split(":")[-1] == "Field":
+                value, place = item.text, "условное оформление"
+            else:
+                continue
+            if match := matches((value or "").rstrip()):
+                if remove:
+                    if owner := owners[parent]:
+                        place = f'"{owner}", {place}'
+                    raise ValueError(f"Реквизит используется на форме ({place}) — {value.strip()}")
+                yield ref, attribute, match
+
+
 def update_attribute(raw, spec, remove, support, mode):
     keys = {"name", "table"} if remove else {"name", "table", "newName"}
     if not isinstance(spec, dict) or spec.keys() - keys:
         raise ValueError("Укажите реквизит формы")
-    name = creation.validate_name(spec.get("name"))
+    name = existing_name(spec.get("name"))
     new_name = None if remove else creation.validate_name(spec.get("newName"))
-    table = spec.get("table")
+    table = existing_name(spec["table"]) if spec.get("table") else None
     nodes = inspect_xml(raw)["nodes"]
     node = form_field(nodes, "0", "Attribute", table or name, support, mode)
     if table:
@@ -256,37 +325,34 @@ def update_attribute(raw, spec, remove, support, mode):
     if new_name:
         check_name(new_name, (n["name"] for n in nodes if n["parent"] == node["parent"]
                               and n["kind"] == node["kind"] and n is not node))
-    prefix = table + "." if table else ""
-    key = (prefix + name).casefold()
-    root = xml(raw)
-    ids = {root: "0"}
-    links = {}
-    if root.find("BaseForm") is not None:
-        # 不得把扩展表单字段的改名同步到基准快照。
-        root.remove(root.find("BaseForm"))
-    for parent in root.iter():
-        for index, item in enumerate(parent):
-            ids[item] = f"{ids[parent]}.{index}"
-            if not (item.tag.endswith("DataPath") or (parent.tag in ("UseAlways", "Save") and item.tag == "Field")):
-                continue
-            if remove and not table and parent.tag == "Save":
-                # Список сохранения принадлежит самому реквизиту и удаляется вместе с ним.
-                continue
-            path = (item.text or "").strip()
-            if path.casefold() == key or path.casefold().startswith(key + "."):
-                if remove:
-                    raise ValueError("Реквизит используется на форме — " + path)
-                links[ids[item]] = (prefix + new_name + path[len(key):]).encode()
-    start, end = _spans(raw, {node["id"]}, whole=True)[node["id"]]
+    target = node["id"]
+    links = list(attribute_references(xml(raw), target, name, table, remove))
+    whole = {target, *(ref for ref, attr, _ in links if attr)}
+    spans = _spans(raw, whole.union(ref for ref, _, _ in links), whole=whole)
+    start, end = spans[target]
     if remove:
         return raw[:start] + raw[end:], table
-    # 只修改目标起始标签的 name 和已知数据路径，保留元素名称、命名空间及其他 XML。
     edits = [form_rename.name_edit(raw, start, end, new_name)]
-    if links:
-        edits.extend((a, b, links[ref]) for ref, (a, b, _, _) in _spans(raw, links).items())
+    for ref, attribute, match in links:
+        a, b = spans[ref][:2]
+        if attribute:
+            a, b, _ = form_rename.name_edit(raw, a, b, new_name, b"table")
+        # 只替换标识符，保留路径的大小写、索引、空白和 XML 转义。
+        prefix = match[0].encode()
+        if raw.startswith(prefix, a, b):
+            end = a + len(prefix)
+            start = end - len(match["name"].encode())
+        else:
+            # Each XML reference and each CRLF represents one character in the parsed path.
+            chars = re.findall(r"&[^;]+;|\r\n|.", raw[a:b].decode(), re.S)
+            left, right = match.span("name")
+            start = a + len("".join(chars[:left]).encode())
+            end = start + len("".join(chars[left:right]).encode())
+        edits.append((start, end, new_name.encode()))
+    result = bytearray(raw)
     for a, b, value in sorted(edits, reverse=True):
-        raw = raw[:a] + value + raw[b:]
-    return raw, new_name
+        result[a:b] = value
+    return bytes(result), new_name
 
 
 def value_types(raw, table, name):
@@ -330,7 +396,7 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
     keys = {"types"} if "types" in spec else {"type", "reference", "length", "digits", "fraction", "allowedLength", "sign"}
     if spec.keys() - keys - {"name", "table"}:
         raise ValueError("Неизвестные параметры реквизита формы")
-    name = creation.validate_name(spec.get("name"))
+    name = existing_name(spec.get("name")) if editing else creation.validate_name(spec.get("name"))
     datatype = description(spec, cfg, form=True)
     table = spec.get("table")
     root = xml(raw)
@@ -457,7 +523,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             spec = step["dynamicList"]
             if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
                 raise ValueError("Настройки списка недоступны для изменения")
-            name = creation.validate_name(spec["name"])
+            name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
             if "removeAlways" in spec:
                 available = paths(dump, rel, raw, draft)
