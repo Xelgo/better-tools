@@ -897,6 +897,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
                 self.reply(workspace.change(body))
                 return
+            if self.path == '/api/workspace' and body.get('op') != 'finishWrite':
+                payload = workspace.change(body, writer=self.server.writer)
+                if not payload.get("missingBase") and not body.get("createBase"):
+                    workspace.events.completed(self.path, body, payload)
+                self.reply(payload)
+                return
             with self.server.writer, ExitStack() as locks:
                 if self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
@@ -910,8 +916,6 @@ class Handler(BaseHTTPRequestHandler):
                             subscriptions.execution(dump, rel), stamp=stamp)
                 elif self.path == '/api/workspace' and body.get('op') == 'finishWrite':
                     payload = project_writes.finish(workspace, body)
-                elif self.path == '/api/workspace':
-                    payload=workspace.change(body)
                 elif self.path == '/api/session':
                     payload=write_session(workspace, body)
                 elif self.path == '/api/pins':

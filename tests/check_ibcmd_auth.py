@@ -204,6 +204,8 @@ def credentials(root):
     source.mkdir()
     index = root / "profile/workspaces/test.json"
     ws = Workspace(Dump(source), index)
+    (root / "db").mkdir()
+    (root / "db" / "1Cv8.1CD").touch()
     base = dict(name="Test", kind="file", folder=str(root / "db"), useStandalone=True, user="Тест")
     secret = " Ж" + os.urandom(16).hex()
     try:
