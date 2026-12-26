@@ -14,6 +14,7 @@ from app import Dump, Handler, ThreadingHTTPServer, Workspace
 from infobase_sync import Update
 from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 
 def check_debug_progress(page, ws):
@@ -265,5 +266,5 @@ def exercise(tmp, browser):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, \
             patch.dict(os.environ, ONEC_NO_LSP="1", ZCODE_DATA_BASE_DIR=tmp, APPDATA=tmp):
-        exercise(Path(tmp), pw.chromium.launch(channel="msedge"))
+        exercise(Path(tmp).resolve(), launch(pw))
     print("Independent chains OK")

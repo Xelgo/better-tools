@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from time import monotonic
 
+import git_ops
 from git_connection import RULES, connect, project_folder
 from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
@@ -20,7 +21,7 @@ from storage import is_service_path, process_env, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame", "historyOptions"}
 TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
@@ -58,12 +59,18 @@ def run_until(gone, args, data, options, limit):
             process.kill()
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, errors="replace"):
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
+        english=False):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
-    index = int(env.get("GIT_CONFIG_COUNT", 0))
-    env.update({"GIT_CONFIG_COUNT": str(index + 1), f"GIT_CONFIG_KEY_{index}": "core.quotePath",
-                f"GIT_CONFIG_VALUE_{index}": "false"})
+    if english:
+        env["LC_ALL"] = "C"
+    count = int(env.get("GIT_CONFIG_COUNT", 0))
+    env.update({"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.quotePath",
+                f"GIT_CONFIG_VALUE_{count}": "false"})
+    if index:
+        # A separate index: the one of the repository stays as it is.
+        env["GIT_INDEX_FILE"] = str(index)
     if worker:
         node = os.environ.get("ONEC_NODE") or shutil.which("node")
         if not node or not WORKER.is_file():
@@ -387,6 +394,11 @@ def execute(workspace, body, *, gone=None):
     def revision(ref):
         return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
 
+    if op in git_ops.OPS:
+        return git_ops.Operations(workspace, git, in_project).execute(body)
+    if op not in READ and op not in ("ours", "theirs", "stage", "stageProject", "unstage", "unstageProject"):
+        if getattr(workspace, "git_pending", None) and op != "connect" and git_ops.Operations(workspace, git, in_project).pending():
+            raise ValueError(git_ops.BUSY)
     if op == "blame":
         path = scoped_file(body.get("path"), literal=True)
         return blame(git, root / path, path, body, gone)
@@ -440,6 +452,8 @@ def execute(workspace, body, *, gone=None):
         raise ValueError("Файл не найден")
     if op in ("create", "switch"):
         git("check-ref-format", "--branch", name_arg(body["branch"]))
+        if op == "switch" and (warning := git_ops.check_switch(git)):
+            return warning
     if op == "deleteBranch":
         branch = name_arg(body["branch"])
         git("check-ref-format", "--branch", branch)
@@ -483,7 +497,11 @@ def execute(workspace, body, *, gone=None):
             changes.sort(key=lambda row: row["workspaceRelativePath"])
             result["refs"] = git("for-each-ref", "--format=%(refname:short)", "refs/tags", "refs/remotes").splitlines()
             result["remotes"] = git("remote").splitlines()
-            result["stashes"] = git("stash", "list", "--format=%gd %s").splitlines()
+            stashes = git("stash", "list", "--format=%H%x00%gd %s").splitlines()
+            result["stashes"] = [row.partition("\0")[2] for row in stashes]
+            result["stashHashes"] = [row.partition("\0")[0] for row in stashes]
+            if getattr(workspace, "git_pending", None):
+                result["pending"] = git_ops.Operations(workspace, git, in_project).pending()
         return result
 
     if op == "compare":
@@ -525,13 +543,6 @@ def execute(workspace, body, *, gone=None):
             raise ValueError("Проверьте .gitignore")
         with ignore.open("a", encoding="utf8", newline="\n") as out:
             out.write("\n/" + path + "\n")
-    elif op == "stash":
-        git("stash", "push", "--include-untracked", "--", *scope)
-    elif op in ("stashApply", "stashDrop"):
-        ref = body["ref"]
-        if not re.fullmatch(r"stash@\{\d+\}", ref):
-            raise ValueError("Выберите сохранённые изменения")
-        git("stash", "apply" if op == "stashApply" else "drop", ref)
     elif op == "remoteAdd":
         address, _ = repository_address(body["address"])
         git("remote", "add", name_arg(body["remote"]), address)

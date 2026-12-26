@@ -3,6 +3,7 @@ from pathlib import Path
 import os, re, subprocess, sys, tempfile
 sys.path.insert(0, '.tools')
 from playwright.sync_api import sync_playwright, expect
+from clean_dump import launch
 
 from check_forms import open_document, project
 reader = Path('ZCode/packages/desktop/one-c/app.py')
@@ -61,13 +62,13 @@ def inspect(page, url):
     expect(page.locator('#gitDiff')).to_be_visible()
     expect(active).to_have_count(0)
     expect(page.locator('#save')).to_be_disabled()
-    page.keyboard.press('Control+s')
+    page.keyboard.press('ControlOrMeta+s')
     page.locator('#tabs .tab.dirty').click()
     expect(page.locator('#save')).to_be_enabled()
     expect(page.locator('#editor')).to_be_visible()
     expect(page.locator('#editor .view-lines')).to_contain_text('// test')
     page.click('#gitDiffTab')
-    page.keyboard.press('Control+w')
+    page.keyboard.press('ControlOrMeta+w')
     expect(page.locator('#editor')).to_be_visible()
     expect(tabs).to_have_count(2)
     page.click('#gitDiffTab')
@@ -75,7 +76,7 @@ def inspect(page, url):
     expect(page.locator('#editor .view-lines')).to_contain_text('// test')
     page.click('#formDesign')
     expect(page.locator('.tab.dirty')).to_have_count(1)
-    page.keyboard.press('Control+Shift+t')
+    page.keyboard.press('ControlOrMeta+Shift+t')
     expect(tabs).to_have_count(3)
     expect(active).to_have_text(doc+'.xml')
     menu(0,'others')
@@ -87,15 +88,15 @@ def inspect(page, url):
     expect(active).to_contain_text(data['form'])
     page.click('#formModule')
     page.wait_for_selector('#editor .view-line')
-    page.keyboard.press('Control+w')
+    page.keyboard.press('ControlOrMeta+w')
     page.click('dialog.question .yes')
     expect(tabs).to_have_count(1)
     expect(active).to_have_text(doc)
     expect(selected).to_have_text('Модуль менеджера')
-    page.keyboard.press('Control+Shift+t')
+    page.keyboard.press('ControlOrMeta+Shift+t')
     expect(tabs).to_have_count(2)
     expect(page.locator('#formModule')).to_have_attribute('aria-selected','true')
-    page.keyboard.press('Control+Shift+t')
+    page.keyboard.press('ControlOrMeta+Shift+t')
     expect(tabs).to_have_count(3)
     page.click('#tabActions')
     page.screenshot(path='.tools/tabs-menu.png')
@@ -151,7 +152,7 @@ with tempfile.TemporaryDirectory() as folder:
                           env=dict(os.environ,ZCODE_DATA_BASE_DIR=str(Path(folder)/'profile')))
     try:
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(channel='msedge',headless=True)
+            browser=launch(pw, headless=True)
             inspect(browser.new_page(viewport={'width':1450,'height':910}),proc.stdout.readline().strip())
             browser.close()
     finally:

@@ -8,7 +8,7 @@ from app import Dump, document, save, save_support, Conflict
 from bsl_service import LanguageServer, project_files
 from metadata import Support
 
-from clean_dump import open_support
+from clean_dump import launch, open_support
 from check_forms import descriptor, name, project, write
 from metadata import xml
 
@@ -221,7 +221,7 @@ def browser_check(root):
     try:
         url=proc.stdout.readline().strip()
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(channel='msedge',headless=True)
+            browser=launch(pw, headless=True)
             page=browser.new_page(viewport={'width':1440,'height':900})
             errors, calls = [], []
             page.on('pageerror',lambda e:errors.append(str(e)))
@@ -233,6 +233,7 @@ def browser_check(root):
             page.wait_for_function('active?.ready && active.mode==="bsl"')
             assert page.evaluate('editor.getOption(monaco.editor.EditorOption.readOnly)')
             # Startup probes the project even when the first module is locked.
+            page.evaluate("() => bslContext.ensureStarted()")
             assert all(r["action"] == "status" and r["path"] == "Configuration.xml" for r in calls), calls
             calls.clear()
             expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule0 .padlock')).to_be_visible()
@@ -326,7 +327,7 @@ def browser_check(root):
             expect(page.locator('#save')).to_be_disabled()
             assert (root/(base+'.xml')).read_bytes()==before
             assert page.evaluate('p=>walkTree(card.n.children,n=>n.path===p).support===1',form+'.xml')
-            assert not calls
+            assert not calls, calls
             open_support(page)
             page.wait_for_selector('#supportRows select')
             expect(page.locator('#supportSave')).to_be_disabled()
@@ -385,13 +386,15 @@ def browser_check(root):
             assert (root/rules).read_bytes()==closed_delivery()
             page.evaluate('window.ask=async()=>"0"')
             page.click('#supportEnable')
-            expect(page.locator('#supportNote')).to_contain_text('поставк',timeout=15000)
+            versions = page.request.get(url.rstrip("/") + "/api/workspace").json()["versions"]
+            expected = "поставк" if versions else "Выберите установленную версию"
+            expect(page.locator('#supportNote')).to_contain_text(expected, timeout=15000)
             expect(page.locator('#supportEnable')).to_be_enabled()
             assert (root/rules).read_bytes()==closed_delivery()
             page.click('#supportCancel')
             page.click('#toggleProblems')
             expect(page.locator('#checkProject')).to_be_disabled()
-            assert not calls
+            assert not calls, calls
             assert not errors,errors
             browser.close()
     finally:
@@ -426,7 +429,7 @@ def platform_check(tmp):
                           stdout=subprocess.PIPE,text=True)
     try:
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(channel='msedge',headless=True)
+            browser=launch(pw, headless=True)
             page=browser.new_page(viewport={'width':1090,'height':890})
             page.goto(proc.stdout.readline().strip())
             open_support(page)
