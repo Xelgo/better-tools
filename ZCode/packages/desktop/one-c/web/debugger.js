@@ -41,7 +41,8 @@ window.debugTools = (() => {
       "WebSocketFileMode",
       "OData",
     ]),
-    steps = { dbgContinue: "Continue", dbgStep: "Step", dbgIn: "StepIn", dbgOut: "StepOut" };
+    steps = { dbgContinue: "Continue", dbgStep: "Step", dbgIn: "StepIn", dbgOut: "StepOut", dbgCursor: "RunToCursor" };
+  const pointButtons = [...document.querySelectorAll("[data-points-command]")];
   let settings = {
     types: ["ManagedClient", "ServerEmulation", "Server"],
     users: [],
@@ -52,7 +53,7 @@ window.debugTools = (() => {
   let state = {},
     target = "",
     frame = 0,
-    menuState;
+    menuState, paused;
   let generation = 0, timer, pending = Promise.resolve();
   let saving = Promise.resolve(),
     loaded, // Without the stored points nothing may overwrite them.
@@ -186,16 +187,22 @@ window.debugTools = (() => {
     status(message, true);
   }
 
+  function updateMenu() {
+    const flags = [!!state.session, !!stop(), !!state.recording, !!state.canTerminate,
+      !$("dbgDisableAll").disabled, !$("dbgEnableAll").disabled];
+    if (menuState !== flags.join()) {
+      menuState = flags.join();
+      window.oneCDebugMenu?.update(...flags);
+    }
+  }
+
   function toolbar() {
     const connected = !!state.session;
     for (const id of Object.keys(steps)) $(id).disabled = !stop();
     $("dbgStart").disabled = $("dbgCustom").disabled = connected;
     $("dbgTerminate").disabled = !state.canTerminate;
-    const flags = [connected, !!stop(), !!state.recording, !!state.canTerminate];
-    if (menuState !== flags.join()) {
-      menuState = flags.join();
-      window.oneCDebugMenu?.update(...flags);
-    }
+    paused?.set(!!stop());
+    updateMenu();
     $("dbgDisconnect").disabled = $("dbgMeasure").disabled = !connected;
     $("dbgMeasure").children[1].textContent = state.recording ? "Завершить замер" : "Начать замер";
     $("wsDebug").disabled = connected || $("wsLaunch").disabled;
@@ -238,6 +245,7 @@ window.debugTools = (() => {
         JSON.stringify(state.targets) !== JSON.stringify(next.targets) ||
         JSON.stringify(state.stops) !== JSON.stringify(next.stops);
       state = next;
+      if (JSON.stringify(previous.cursor) !== JSON.stringify(next.cursor)) render("points");
       if (priorSession !== state.session)
         panelDock.switchTo(state.session ? "debug" : "development");
       if (next.settings) {
@@ -426,6 +434,38 @@ window.debugTools = (() => {
     sendPoints();
   }
 
+  function pointCommands() {
+    const all = tracker.all();
+    $("dbgRemoveAll").disabled = !state.cursor && !all.length;
+    $("dbgDisableAll").disabled = !state.cursor && !all.some((p) => p.enabled);
+    $("dbgEnableAll").disabled = !all.some((p) => !p.enabled);
+    for (const button of pointButtons) button.disabled = $(button.dataset.pointsCommand).disabled;
+    updateMenu();
+  }
+
+  function cancelCursor() {
+    if (state.cursor) send("cancelCursor").catch(() => {});
+  }
+
+  const visible = (p) => tracker.available(p) || tracker.missing(p);
+
+  async function changeAll(id) {
+    const all = tracker.all();
+    if (!all.length) return cancelCursor();
+    if (id === "dbgRemoveAll") {
+      const shown = points.filter(visible).length;
+      const count = shown === all.length ? shown : `в списке ${shown}, вне списка ${all.length - shown}`;
+      if (!await ask(`Убрать все точки останова (${count})?`,
+        { title: "Точки останова", yes: "Убрать", danger: true })) return;
+      // Another window can add points while the question is open.
+      all.forEach(tracker.remove);
+    } else {
+      for (const point of all) point.enabled = id === "dbgEnableAll";
+    }
+    if (id !== "dbgEnableAll") cancelCursor();
+    pointsChanged();
+  }
+
   function setCondition(point, condition, field) {
     if (condition === point.condition) return;
     point.condition = condition;
@@ -467,6 +507,7 @@ window.debugTools = (() => {
       // A module saved after the end of the update is newer than the base.
       if (["running", "question"].includes(item.state)) updating.set(item.chainId, tracker.texts());
       else if (texts && item.state === "done" && item.updated && state.session && item.base === state.application) {
+        cancelCursor();
         tracker.begin(texts, (path) => item.updated.includes(projects.forPath(path)?.workspaceId));
         sendPoints();
       }
@@ -520,6 +561,14 @@ window.debugTools = (() => {
       contextMenuGroupId: "debug",
       run: addSelection,
     });
+    paused = editor.createContextKey("debugPaused", !!stop());
+    editor.addAction({
+      id: "debug.cursor",
+      label: "Идти до курсора",
+      precondition: "debugPaused && editorLangId == bsl",
+      contextMenuGroupId: "debug",
+      run: () => $("dbgCursor").click(),
+    });
     decorate();
   }
 
@@ -568,15 +617,18 @@ window.debugTools = (() => {
                 : "Запустите приложение с отладкой или подключитесь к серверу 1С.",
             ));
     } else if (tab === "points") {
+      pointCommands();
       if (typing) {
         typing.refresh = true;
         return;
       }
       shownPoints = [...points];
-      const visible = (p) => tracker.available(p) || tracker.missing(p);
+      const cursor = state.cursor;
+      const progress = cursor ? `<div class="dbgInfo"><span>Выполняется до курсора · ${esc(places.place(cursor.path))}, строка ${cursor.line}</span>
+        <button data-cancel-cursor>Отменить</button></div>` : "";
       const controls = () => [...body.querySelectorAll("button, [type=checkbox]")];
       const focused = controls().indexOf(document.activeElement);
-      body.innerHTML = table(
+      body.innerHTML = progress + table(
         ["Вкл.", "Место остановки", "Условие срабатывания", ""],
         debugErrors.rows() + points.map((p, i) => (visible(p) ? places.row(p, i) : "")).join(""),
       ) + (points.some(visible) ? "" : empty("Щелчок слева от номера строки · Shift + щелчок для условия"));
@@ -612,6 +664,7 @@ window.debugTools = (() => {
     const button = e.target.closest("button");
     if (!button) return;
     const d = button.dataset;
+    if ("cancelCursor" in d) cancelCursor();
     if ("go" in d) navigate(shownPoints[d.go]).catch(fail);
     if ("remove" in d) {
       tracker.remove(shownPoints[d.remove]);
@@ -653,6 +706,23 @@ window.debugTools = (() => {
   }
 
   const moduleReady = () => active?.mode === "bsl" && !!active.ready && active.model === editor.getModel();
+
+  function step(action) {
+    const fields = {};
+    if (action === "RunToCursor") {
+      if (!moduleReady() || !$("gitDiff").hidden) return status("Откройте модуль", true);
+      const line = editor.getPosition().lineNumber;
+      const code = active.model.getLineContent(line).trim();
+      if (!code || /^(\/\/|#|&|\|)/.test(code)) return status("Выберите строку с кодом", true);
+      fields.path = active.path;
+      fields.line = tracker.baseLine({ path: active.path, line });
+      if (!fields.line) return status("Этой строки ещё нет в базе", true);
+    }
+    pressed = $("toolbar").contains(document.activeElement) ? document.activeElement : null;
+    ++generation;
+    debuggerValues.invalidate();
+    send(action, fields).catch(() => {});
+  }
 
   function editorCommand(id) {
     if (!moduleReady()) return;
@@ -703,13 +773,11 @@ window.debugTools = (() => {
       const readRules = debugErrors.bind();
     };
     debugErrors.init();
-    for (const [id, action] of Object.entries(steps))
-      $(id).onclick = () => {
-        pressed = $("toolbar").contains(document.activeElement) ? document.activeElement : null;
-        ++generation;
-        debuggerValues.invalidate();
-        send(action).catch(() => {});
-      };
+    for (const [id, action] of Object.entries(steps)) $(id).onclick = () => step(action);
+    for (const button of pointButtons) {
+      const id = button.dataset.pointsCommand;
+      button.onclick = $(id).onclick = () => changeAll(id);
+    }
     $("dbgDisconnect").onclick = () => send("disconnect").catch(() => {});
     $("dbgTerminate").onclick = async () => {
       const { session } = state;
@@ -735,11 +803,13 @@ window.debugTools = (() => {
       if (name !== "watch" && name !== "locals" && name !== "collections") render(name);
     }
     bodies.points.oncontextmenu = (e) => {
+      if (e.defaultPrevented) return;
       const field = e.target.closest("tr")?.querySelector("[data-condition]");
       const point = field && shownPoints[field.dataset.condition];
-      if (!point) return;
       projects.menuAt(e, [
-        ["Редактировать условие", "pencil", () => openCondition(point)],
+        ...(point ? [["Редактировать условие", "pencil", () => openCondition(point)], null] : []),
+        ...pointButtons.map((b) => [b.getAttribute("aria-label"), b.dataset.icon, () => b.click(),
+          b.disabled, ideSettings.hint(b.dataset.pointsCommand)]),
       ]);
     };
     bodies.points.addEventListener("focusin", focusCondition);

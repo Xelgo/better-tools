@@ -51,6 +51,10 @@ window.ideSettings = (() => {
     ["dbgStep", "Шаг через", "F10"],
     ["dbgIn", "Шаг в", "F11"],
     ["dbgOut", "Шаг из", "Shift+F11"],
+    ["dbgCursor", "Идти до курсора", ""],
+    ["dbgDisableAll", "Отключить все точки останова", ""],
+    ["dbgEnableAll", "Включить все точки останова", ""],
+    ["dbgRemoveAll", "Убрать все точки останова", ""],
     ["point", "Установить или снять точку останова", "F9"],
     ["watch", "Добавить выражение в табло", "Shift+F9"],
     ["definition", "Перейти к определению в модуле", "F12"],
@@ -243,6 +247,10 @@ window.ideSettings = (() => {
       button.append(kbd);
     }
     window.oneCDebugMenu?.look({ keys });
+    for (const button of document.querySelectorAll("[data-points-command]")) {
+      const key = displayKey(bindings[button.dataset.pointsCommand]);
+      button.title = button.getAttribute("aria-label") + (key ? " (" + key + ")" : "");
+    }
     buttonBar.keysChanged();
   }
 
