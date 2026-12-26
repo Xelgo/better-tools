@@ -637,13 +637,14 @@ class VersionIndex:
                     continue
                 yield path, (form, item.rpartition("/")[2], hashes[path])
 
-        if added and removed:
+        if removed:
             destinations = {}
             for path, key in keys(added, current):
                 destinations.setdefault(key, []).append(path)
             for path, key in keys(removed, previous):
+                # 1С получает оставшиеся картинки формы и при замене без переноса.
+                removed.remove(path)
                 if destinations.get(key):
-                    removed.remove(path)
                     added.remove(destinations[key].pop())
 
     def plan(self, root, previous, current) -> PartialPlan | FullPlan:
@@ -663,6 +664,7 @@ class VersionIndex:
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
+        # 1С читает и другие свойства, например HeaderPicture поля.
         if forms:
             for item in current:
                 prefix, sep, _ = item.partition("/Ext/Form/Items/")

@@ -1,26 +1,15 @@
 """Rename a placed form control and review references in the form's own module."""
 
 import re
-from contextlib import contextmanager
+from collections import Counter
 
 import extension_forms
 import form_commands
 import form_controls
-from form_resources import picture_path, safe_file
 from metadata import validate_name, xml
 from module_methods import TOKEN, line_end, line_number, line_start
-from properties import _ITEM_REFERENCES, _spans, inspect_xml
-from storage import checked, move_verified
+from properties import _ITEM_REFERENCES, _spans, inspect_xml, item_links
 
-KEYWORDS = set("""
-если тогда иначеесли иначе конецесли для каждого из по цикл конеццикла пока прервать продолжить
-процедура конецпроцедуры функция конецфункции перем экспорт знач возврат попытка исключение
-конецпопытки вызватьисключение выполнить перейти новый добавитьобработчик удалитьобработчик
-и или не истина ложь неопределено null
-if then elsif else endif for each in to do enddo while break continue procedure endprocedure
-function endfunction var export val return try except endtry raise execute goto new addhandler
-removehandler and or not true false undefined
-""".split())
 PARTS = {tag for tag, _ in (*form_controls.TABLE, *form_controls.ADDITIONS.values())}
 PARTS.update(("SelectedItemsActionsPanel", "RowActionsPanel"))
 
@@ -71,11 +60,11 @@ def replacements(root, name, new, source):
     return changes
 
 
-def reference(parent, node, names):
+def reference(parent, node, names, links):
     value = (node.text or "").strip()
     if not value or len(node):
         return
-    if (parent.tag == "AdditionSource" and node.tag == "Item") or node.tag in _ITEM_REFERENCES:
+    if node in links or (parent.tag == "AdditionSource" and node.tag == "Item") or node.tag in _ITEM_REFERENCES:
         return names.get(value.casefold())
     parts = value.split(".")
     if node.tag == "CommandName" and parts[:2] == ["Form", "Item"]:
@@ -95,12 +84,11 @@ def rename(dump, rel, raw, spec, support, mode):
     if not isinstance(spec, dict) or spec.keys() - {"name", "newName", "moduleRevision", "selected"}:
         raise ValueError("Укажите элемент формы и новое имя")
     name, new = validate_name(spec.get("name")), validate_name(spec.get("newName"))
-    if new.casefold() in KEYWORDS:
-        raise ValueError("Укажите имя, которое не совпадает с ключевым словом 1С")
     root = xml(raw)
     source = extension_forms.original(dump, rel) if root.find("BaseForm") is not None else None
     changes = replacements(root, name, new, source)
     names = {node.get("name").casefold(): value for node, value in changes.items()}
+    fields = item_links(root)
     ids, links = {root: "0"}, {}
     for parent in root.iter():
         if parent not in ids:
@@ -109,7 +97,7 @@ def rename(dump, rel, raw, spec, support, mode):
             if node.tag == "BaseForm":
                 continue
             ids[node] = f"{ids[parent]}.{i}"
-            value = reference(parent, node, names)
+            value = reference(parent, node, names, fields)
             if value:
                 links[ids[node]] = value.encode()
     attrs = {ids[node]: value for node, value in changes.items()}
@@ -132,80 +120,74 @@ def rename(dump, rel, raw, spec, support, mode):
 
 def occurrences(text, names):
     """Only a direct access to this form's collection is checked by default."""
+    from usages import Code, SELF
+
+    code = Code(text.replace("\ufeff", " ", 1) if text.startswith("\ufeff") else text)
     tokens = [m for m in TOKEN.finditer(text) if not m.group().startswith(("//", "#"))]
     words = [m.group().casefold() for m in tokens]
 
-    def collection(i):
-        if i < 0 or words[i] not in ("items", "элементы"):
+    def direct(i):
+        if words[i] not in ("items", "элементы"):
             return False
         if i == 0 or words[i - 1] != ".":
-            return True
-        return (i >= 2 and words[i - 2] in ("этотобъект", "thisobject", "этаформа", "thisform")
-                and (i == 2 or words[i - 3] != "."))
+            return not code.shadowed(tokens[i].start(), words[i])
+        return i >= 2 and words[i - 2] in SELF and (i == 2 or words[i - 3] != ".")
 
     for i, token in enumerate(tokens):
         word = words[i]
-        if word in names and i >= 2 and words[i-1] == "." and collection(i-2) and words[i+1:i+2] != ["("]:
-            yield token.start(), token.end(), names[word], True
+        if (word in names and i >= 2 and words[i-1] == "." and words[i+1:i+2] != ["("]
+                and words[i-2] in ("items", "элементы", "childitems", "подчиненныеэлементы")):
+            yield token.start(), token.end(), names[word], direct(i-2)
         elif word.startswith(('"', '|')):
-            indexed = i >= 2 and words[i-1] == "[" and collection(i-2) and words[i+1:i+2] == ["]"]
+            indexed = i >= 2 and words[i-1] == "[" and direct(i-2) and words[i+1:i+2] == ["]"]
             for match in re.finditer(r"\w+", token.group()):
                 key = match.group().casefold()
                 if key in names:
                     yield token.start() + match.start(), token.start() + match.end(), names[key], indexed and word == f'"{key}"'
 
 
-def module_edits(dump, rel, steps, support, revision, preview):
+def review_keys(rows, revision):
+    # Ignore shifted line numbers. Don't guess which duplicate survived a deletion.
+    keys = [revision("\0".join((r["before"], r["name"], r["after"], str(r["certain"]))).encode()) for r in rows]
+    counts, seen = Counter(keys), Counter()
+    for row, key in zip(rows, keys):
+        seen[key] += 1
+        yield [row["line"], row["name"], f"{key}:{seen[key]}:{counts[key]}"]
+
+
+def module_edits(dump, rel, steps, support, revision, preview, skipped):
     address, path, old = form_commands.module(dump, rel)
     locked = not dump.permission(address, old, support)[0]
     updated = old
     for spec, changes in steps:
-        stamp = revision(updated) if updated is not None else "missing"
         text = (updated or b"").decode("utf-8")
         hits = list(occurrences(text, {name.casefold(): new for name, new in changes.items()}))
+        rows = [dict(line=line_number(text, a), before=text[line_start(text, a):a].lstrip("\ufeff \t"),
+                     name=text[a:b], after=text[b:line_end(text, b)], newName=new, certain=certain)
+                for a, b, new, certain in hits]
+        stamp = list(review_keys(rows, revision))
         if preview and spec is steps[-1][0] and "selected" not in spec:
-            rows = [dict(line=line_number(text, a), before=text[line_start(text, a):a].lstrip("\ufeff \t"),
-                         name=text[a:b], after=text[b:line_end(text, b)], newName=new, certain=certain)
-                    for a, b, new, certain in hits]
             return dict(rows=rows, locked=locked, revision=stamp)
-        if spec.get("moduleRevision") != stamp:
-            raise ValueError("Модуль изменился. Отмените переименование и повторите его.")
-        selected = spec.get("selected")
-        if not isinstance(selected, list) or any(type(i) is not int or not 0 <= i < len(hits) for i in selected):
+        selected, original = spec.get("selected"), spec.get("moduleRevision")
+        if (not isinstance(original, list) or not isinstance(selected, list)
+                or any(type(i) is not int or not 0 <= i < len(original) for i in selected)):
             raise ValueError("Проверьте выбранные места в модуле")
-        if selected:
+        positions = {key: i for i, (_, _, key) in enumerate(stamp)}
+        found = set()
+        for i in sorted(set(selected)):
+            row = original[i]
+            if not isinstance(row, list) or len(row) != 3 or not isinstance(row[2], str):
+                raise ValueError("Проверьте выбранные места в модуле")
+            line, name, key = row
+            if key in positions:
+                found.add(positions[key])
+            else:
+                skipped.append(f'"{name}" (строка {line})')
+        if found:
             if locked:
                 raise ValueError("Модуль формы заблокирован правилами поддержки")
-            for i in sorted(set(selected), reverse=True):
+            for i in sorted(found, reverse=True):
                 a, b, new, _ = hits[i]
                 text = text[:a] + new + text[b:]
             updated = text.encode()
     return address, path, old, updated
-
-
-def move_folder(old, new):
-    if new.exists() and old.name.casefold() == new.name.casefold() and old.samefile(new):
-        old.rename(new)
-    else:
-        move_verified(old, new)
-
-
-@contextmanager
-def pictures(root, rel, steps):
-    moved = []
-    try:
-        for _, changes in steps:
-            for name, new in changes.items():
-                old = checked(root / picture_path(rel, name, "Picture.png")).parent
-                if not old.exists():
-                    continue
-                target = checked(root / picture_path(rel, new, "Picture.png")).parent
-                for file in old.iterdir():
-                    safe_file(root, picture_path(rel, name, file.name))
-                move_folder(old, target)
-                moved.append((target, old))
-        yield
-    except BaseException:
-        for current, previous in reversed(moved):
-            move_folder(current, previous)
-        raise

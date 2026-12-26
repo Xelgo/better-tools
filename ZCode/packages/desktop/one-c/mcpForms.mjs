@@ -141,9 +141,11 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       for (const { name, value } of changes) {
         const prop = common.find((p) => p.key === name);
         if (!prop || Array.isArray(value)) throw Error("Недоступное общее свойство " + name);
+        if (project.extension && prop.kind === "picture" && String(value).startsWith("CommonPicture."))
+          await resolve(await api("metadata"), fqn.parse(value), project);
         for (const id of prop.ids) patch[id] = String(value);
       }
-      const saved = await api("save", file, { revision, changes: patch });
+      const saved = await api("save", file, { revision, changes: patch, pictureStamps: doc.pictureStamps });
       return { revision: saved.revision, updated: selected.length };
     },
     changedProject,
@@ -196,9 +198,12 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     async ({ formPath, refs, revision }, project) => {
       const { api } = project;
       const file = await formFile(project, formPath);
-      if (!(await api("document", file)).canRemoveFormItems)
+      const doc = await api("document", file);
+      if (!doc.canRemoveFormItems)
         throw Error("Перезапустите Better Tools для удаления элементов формы");
-      const saved = await api("save", file, { revision, changes: {}, removeFormItems: refs });
+      const saved = await api("save", file, {
+        revision, changes: {}, removeFormItems: refs, pictureStamps: doc.pictureStamps,
+      });
       return { revision: saved.revision, removed: refs.length };
     },
     changedProject,

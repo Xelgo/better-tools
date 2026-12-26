@@ -15,6 +15,7 @@ from app import Conflict, commit, revision, save
 from form_rename import rename
 from incremental import VersionIndex, zip_steps
 from metadata import Dump, xml
+from properties import inspect_xml, patch_xml
 from storage import runtime, workspace_scope
 from test_form_elements import OUTSIDE, TABLE
 
@@ -73,6 +74,28 @@ class RenameItem(unittest.TestCase):
         self.assertEqual(result, expected.encode())
         self.assertEqual(xml(result).findtext(".//CurrentRowUse"), "Use")
 
+    def test_mobile_bar_and_conditional_appearance(self):
+        raw = """<Form xmlns:xr="xr" xmlns:xsi="xsi" xmlns:dcsset="settings">
+            <MobileDeviceCommandBarContent><xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>
+            <xr:Value xsi:type="xs:string">Печать</xr:Value></xr:Item></MobileDeviceCommandBarContent>
+            <ChildItems><Button name="Печать" id="27"><CommandName>Form.Command.Вывести</CommandName></Button>
+            <InputField name="Код" id="4"/></ChildItems>
+            <Attributes><ConditionalAppearance><dcsset:item><dcsset:selection>
+            <dcsset:item><dcsset:field>Код</dcsset:field></dcsset:item>
+            <dcsset:item><dcsset:field>КодТовара</dcsset:field></dcsset:item></dcsset:selection>
+            <dcsset:filter><dcsset:item><dcsset:field>Код</dcsset:field></dcsset:item></dcsset:filter>
+            </dcsset:item></ConditionalAppearance></Attributes></Form>""".encode("utf-8-sig")
+        for name, new in (("Печать", "Выполнить"), ("Код", "Новый")):
+            raw, _ = rename(self.dump, self.rel, raw, dict(name=name, newName=new), self.dump.support, 1)
+        root = xml(raw)
+        self.assertEqual(root.findtext("MobileDeviceCommandBarContent/Item/Value"), "Выполнить")
+        self.assertEqual([f.text for f in root.iter("field")], ["Новый", "КодТовара", "Код"])
+        refs = [n["id"] for n in inspect_xml(raw)["nodes"] if n.get("orderGroup")]
+        result = xml(patch_xml(raw, {}, remove_items=refs))
+        self.assertIsNone(result.find("MobileDeviceCommandBarContent/Item"))
+        self.assertEqual(len(result.findall(".//selection/item")), 1)
+        self.assertEqual([f.text for f in result.iter("field")], ["КодТовара", "Код"])
+
     def test_validation_and_extension(self):
         base = '<ChildItems><UsualGroup name="Основа" id="1"/></ChildItems>'
         raw = ('<Form>' + base.replace("</ChildItems>", '<Page name="Своя" id="2"/></ChildItems>') +
@@ -82,7 +105,7 @@ class RenameItem(unittest.TestCase):
             return rename(self.dump, self.rel, raw, dict(name=name, newName=new), self.dump.support, 1)[0]
         with self.assertRaisesRegex(ValueError, "основной форме"):
             change("Основа", "Новое")
-        for bad in ("основа", "EndIf", "Функция", "1Номер", "а-б", "а" * 81, "../Имя"):
+        for bad in ("основа", "1Номер", "а-б", "а" * 81, "../Имя"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 change("Своя", bad)
         self.assertEqual(change("Своя", "Своя_2"), raw.replace("Своя".encode(), "Своя_2".encode()))
@@ -94,7 +117,7 @@ class RenameItem(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "занято"):
             change("Строки", "Новая")
 
-    def test_locked_module_and_stale_preview(self):
+    def test_locked_module(self):
         real = self.dump.permission
         original = self.file.read_bytes()
         with patch.object(self.dump, "permission", side_effect=lambda rel, *a: (0, "") if rel.endswith(".bsl") else real(rel, *a)):
@@ -108,12 +131,35 @@ class RenameItem(unittest.TestCase):
             spec["selected"] = []
             save(self.dump, self.body)
             self.assertIn("Элементы.Строки", self.module.read_text("utf-8-sig"))
-        self.steps.clear()
-        self.body["revision"] = revision(self.file.read_bytes())
-        self.review("Состав", "Части")
-        self.module.write_bytes(b"// changed")
-        with self.assertRaisesRegex(ValueError, "Модуль изменился"):
-            save(self.dump, self.body)
+
+    def test_module_changed_after_review(self):
+        spec, _ = self.review("Строки", "Состав")
+        spec["selected"] = [0, 1, 3]
+        text = CODE.replace('    Элементы["Строки"].Доступность = Ложь;\n', '')
+        text = text.replace("    Элементы.", "    Элементы.Строки.Обновить();\n    Элементы.")
+        text = ("// правка\n" + text).replace("\n", "\r\n")
+        self.module.write_bytes(text.encode("utf-8-sig"))
+        self.review("Знак", "Логотип")
+        saved = save(self.dump, self.body)
+        self.assertEqual(saved["skippedReferences"], ['"Строки" (строка 3)'])
+        expected = text.replace("Строки.Видимость", "Состав.Видимость").replace(".строки.", ".Состав.")
+        self.assertEqual(self.module.read_bytes(), expected.encode("utf-8-sig"))
+        self.assertIsNotNone(xml(self.file).find('ChildItems/Table[@name="Состав"]'))
+
+    def test_possible_references(self):
+        text = """Процедура Проверить(Элементы)
+    Элементы.Строки.Обновить();
+    ЭтаФорма.Элементы.Строки.Обновить();
+КонецПроцедуры
+Процедура Обновить()
+    Перем Items;
+    Items["Строки"].Refresh();
+    Форма.Элементы.Строки.Обновить();
+    Элементы.Группа.ПодчиненныеЭлементы.Строки.Обновить();
+КонецПроцедуры"""
+        self.module.write_bytes(text.encode("utf-8-sig"))
+        _, review = self.review("Строки", "Состав")
+        self.assertEqual([r["certain"] for r in review["rows"]], [False, True, False, False, False])
 
     def test_sequential_edits_and_strings(self):
         text = ('// Элементы.Строки\nДругая.Элементы.Строки = Items . Строки;\r\n'
@@ -121,8 +167,8 @@ class RenameItem(unittest.TestCase):
                 'Элементы.Строки2; Items [ "Строки" ];')
         self.module.write_bytes(text.encode("utf-8-sig"))
         step, review = self.review("Строки", "Состав")
-        self.assertEqual([r["certain"] for r in review["rows"]], [True, True, False, False, True])
-        step["selected"] = [0, 1, 3, 4]
+        self.assertEqual([r["certain"] for r in review["rows"]], [False, True, True, False, False, True])
+        step["selected"] = [1, 2, 4, 5]
         second, review = self.review("Состав", "Данные")
         self.assertEqual(len(review["rows"]), 4)
         second["selected"] = [0, 3]
@@ -133,19 +179,18 @@ class RenameItem(unittest.TestCase):
 
     def test_picture_and_module_rollback(self):
         workspace = self.root.parent / "РабочаяОбласть"
-        self.enterContext(workspace_scope(SimpleNamespace(runtime=runtime(workspace))))
+        self.enterContext(workspace_scope(SimpleNamespace(runtime=runtime(workspace), state={"projects": []})))
         folder = self.module.parent / "Items" / "Знак"
         folder.mkdir(parents=True)
         picture = folder / "Picture.png"
         picture.write_bytes(b"image")
+        (folder / ".DS_Store").write_bytes(b"extra")
         self.module.write_bytes("Элементы.Знак".encode())
         spec, _ = self.review("Знак", "Логотип")
         spec["selected"] = [0]
         target = folder.with_name("Логотип")
         target.mkdir()
-        with self.assertRaises(FileExistsError):
-            save(self.dump, self.body)
-        target.rename(folder.with_name("Другая"))
+        (target / picture.name).write_bytes(b"old")
 
         def fail_form(dump, rel, *args):
             if rel == self.rel:
@@ -156,9 +201,13 @@ class RenameItem(unittest.TestCase):
             save(self.dump, self.body)
         self.assertEqual(self.module.read_text("utf8"), "Элементы.Знак")
         self.assertEqual(picture.read_bytes(), b"image")
-        self.assertFalse(target.exists())
-        save(self.dump, self.body)
+        self.assertEqual((target / picture.name).read_bytes(), b"old")
+        saved = save(self.dump, self.body)
+        self.assertEqual(list(saved["pictureStamps"]), [(target / picture.name).relative_to(self.root).as_posix()])
         self.assertEqual((target / picture.name).read_bytes(), b"image")
+        self.assertEqual((target / ".DS_Store").read_bytes(), b"extra")
+        archived, = runtime(workspace).glob("projects/**/Removed/**/Логотип/Picture.png")
+        self.assertEqual(archived.read_bytes(), b"old")
         self.assertFalse(folder.exists())
         self.assertFalse((self.root / ".metadata").exists())
         self.assertEqual(self.module.read_text("utf8"), "Элементы.Логотип")
@@ -234,9 +283,24 @@ class RenameItem(unittest.TestCase):
         page.fill("#formItemName", "Вставить")
         page.click("#wsApply")
         expect(part("Вставить")).to_be_visible()
+        page.click("#formModule")
+        page.wait_for_function("active?.ready && active.mode === 'bsl'")
+        edited = "// правка\n" + CODE.replace("    ThisObject.Items.Строки.SetFocus();\n", "")
+        page.evaluate("text => active.model.setValue(text)", edited)
+        page.wait_for_function("active.dirty")
+        page.click("#formDesign")
+        expect(part("Вставить")).to_be_visible()
+        page.evaluate("saveActive()")
+        expect(page.locator("#status")).to_contain_text("Сначала сохраните модуль формы")
+        page.click("#formModule")
+        page.wait_for_function("active?.ready && active.mode === 'bsl'")
+        page.evaluate("saveActive()")
+        page.click("#formDesign")
+        expect(part("Вставить")).to_be_visible()
         page.evaluate("saveActive()")
         page.wait_for_function("!active.dirty && !active.saving")
+        expect(page.locator("#status")).to_contain_text('"Строки" (строка 4)')
         self.assertEqual(xml(self.file.read_bytes()).findtext('ChildItems/Button[@name="Вставить"]/CommandName'),
                          "Form.Item.Состав.StandardCommand.Add")
-        expected = CODE.replace(".Строки.", ".Состав.").replace(".строки.", ".Состав.")
+        expected = edited.replace(".Строки.", ".Состав.").replace(".строки.", ".Состав.")
         self.assertEqual(self.module.read_text("utf-8-sig"), expected)

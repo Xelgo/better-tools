@@ -452,10 +452,17 @@ class McpExtension(McpArea):
         button = ('<Button name="Рисунок" id="900"><Picture><xr:Abs xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">Picture.png'
                   '</xr:Abs></Picture></Button>')
         self.assertIn("<ChildItems>", text)
-        write(self.main, body, text.replace("<ChildItems>", "<ChildItems>" + button, 1))
+        header = image.replace("Рисунок/Picture", "Поле/HeaderPicture")
+        field = ('<InputField name="Поле" id="901"><HeaderPicture>'
+                 '<xr:Abs xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">HeaderPicture.png</xr:Abs>'
+                 '<xr:LoadTransparent xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">false</xr:LoadTransparent>'
+                 '</HeaderPicture></InputField>')
+        write(self.main, body, text.replace("<ChildItems>", "<ChildItems>" + button + field, 1))
+        write(self.main, header, "header")
         write(self.main, image, "png")
         form = dict(fqn="Catalog.Товары.Form.Карточка")
         self.assertIn(image, self.borrow(**form)["files"])
+        self.assertEqual((self.extension / header).read_bytes(), (self.main / header).read_bytes())
         (self.extension / image).rename(self.folder / "Picture.png")
         support(self.extension, descriptor_path, 0)
         self.refused("правилами поддержки", "borrow_metadata", **form)

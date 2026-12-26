@@ -37,6 +37,7 @@ import form_commands
 import form_controls
 import form_elements
 import form_rename
+import form_resources
 import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
@@ -276,7 +277,7 @@ def read_layout(workspace):
         return None
 
 
-def document(dump, rel, raw):
+def document(dump, rel, raw, *, renames=()):
     data=dump.support
     mode,uid=dump.permission(rel,raw,data)
     doc = dict(revision=revision(raw),support=mode,supportId=uid)
@@ -313,7 +314,9 @@ def document(dump, rel, raw):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
-            doc['layout'] = dump.form(rel, raw, source=source)
+            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames))
+            if b"Abs>" in raw and form_resources.valid_form(rel):
+                doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
             if not dump.external:
                 doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
@@ -559,15 +562,16 @@ def save(dump, body, preview=False):
         return result
     added_name = method_lines = None
     renames = []
+    skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
         if "formFields" in body:
             raise ValueError("Сначала сохраните изменения формы")
         projected, added_name, available = form_elements.project(
             dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames)
         if renames:
-            module = form_rename.module_edits(dump, rel, renames, data, revision, preview)
+            module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped)
         if preview:
-            result = document(dump, rel, projected)
+            result = document(dump, rel, projected, renames=renames)
             if renames and isinstance(module, dict):
                 result["renameReview"] = module
             result.update(revision=revision(raw), previewRevision=result["revision"],
@@ -612,7 +616,9 @@ def save(dump, body, preview=False):
     if path.suffix.lower() == '.xml':
         creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
-    result = document(dump, rel, updated)
+    result = document(dump, rel, updated, renames=renames)
+    if skipped:
+        result["skippedReferences"] = skipped
     if method_lines:
         result["method"] = method_lines
     if added_name:
@@ -625,14 +631,19 @@ def save(dump, body, preview=False):
         result["children"] = dump.children(rel, updated)
     elif 'picture' in body:
         result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
-    elif renames:
-        with form_rename.pictures(dump.root, rel, renames):
-            form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
-        if "bindingInfo" in result and module[3] is not None:
-            result["bindingInfo"]["moduleRevision"] = revision(module[3])
-        result["stamp"] = metadata_stamp(dump, rel)
     else:
-        commit(dump, rel, path, raw, updated, data, conflict)
+        resources = nullcontext()
+        if renames or ("layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel)):
+            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict, renames)
+        with resources:
+            if renames:
+                if "pictureStamps" in result:
+                    result["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, updated)
+                form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
+                if "bindingInfo" in result and module[3] is not None:
+                    result["bindingInfo"]["moduleRevision"] = revision(module[3])
+            else:
+                commit(dump, rel, path, raw, updated, data, conflict)
         if "layout" in result:
             # document() 在提交前验证 XML，提交后文件标识已经改变。
             result["stamp"] = metadata_stamp(dump, rel)

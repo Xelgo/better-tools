@@ -1,11 +1,13 @@
-"""Local 1C form pictures are stored under Ext/Form/Items/<control>/Picture.*."""
+"""Form commands share Ext/Form/Items/Picture.*, controls have their own folders."""
 
 import os
 import re
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from uuid import uuid4
 from xml.etree import ElementTree as ET
 
-from storage import checked
+from storage import checked, move_verified, project_data
 
 
 _FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|\w+/Forms|CommonForms)/\w+/Ext/Form\.xml")
@@ -20,22 +22,43 @@ def valid_form(rel):
     return _FORM.fullmatch(rel) and all(valid_part(part) for part in rel.split("/")[:-1])
 
 
+def picture_folder(node):
+    return "" if node.tag.rpartition("}")[2] == "Command" else node.get("name") or None
+
+
+def local_picture(name, filename):
+    if _IMAGE.fullmatch(filename or ""):
+        if name == "":
+            return f"Items/{filename}"
+        if valid_part(name):
+            return f"Items/{name}/{filename}"
+
+
 def picture_path(rel, name, filename):
-    if not valid_form(rel) or not valid_part(name) or not _IMAGE.fullmatch(filename or ""):
+    item = local_picture(name, filename)
+    if not valid_form(rel) or not item:
         raise ValueError(f"Недопустимая ссылка на картинку формы · {rel} · {name} · {filename}")
-    return f"{rel[:-4]}/Items/{name}/{filename}"
+    return f"{rel[:-4]}/{item}"
 
 
 def safe_file(root, rel):
     if not valid_form(rel):
         body, sep, item = rel.partition("/Ext/Form/Items/")
-        name, _, filename = item.partition("/")
+        name, _, filename = item.rpartition("/")
         if not sep or picture_path(body + "/Ext/Form.xml", name, filename) != rel:
             raise ValueError("Недопустимый путь ресурса формы · " + rel)
     path = checked(Path(root) / rel)
     if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
         raise ValueError("Недопустимый файл ресурса формы · " + rel)
     return path
+
+
+def picture_links(form):
+    for node in form.iter():
+        for prop in node:
+            if prop.tag.rpartition("}")[2].endswith("Picture"):
+                for link in prop.iterfind("{*}Abs"):
+                    yield picture_folder(node), link.text
 
 
 def picture_paths(raw, rel, *, borrowed_only=False):
@@ -47,11 +70,92 @@ def picture_paths(raw, rel, *, borrowed_only=False):
         raise ValueError("Ошибка чтения XML формы · " + rel) from error
     if borrowed_only and root.find("{*}BaseForm") is None:
         return set()
-    paths = {picture_path(rel, item.get("name"), link.text)
-             for item in root.iter() for link in item.findall("{*}Picture/{*}Abs")}
+    paths = {picture_path(rel, folder, name) for folder, name in picture_links(root)}
     if len({os.path.normcase(item) for item in paths}) != len(paths):
         raise ValueError("Различается регистр имён ресурсов формы · " + rel)
     return paths
+
+
+def _stamp(path):
+    stat = path.stat()
+    return f"{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_size}"
+
+
+def picture_sources(renames):
+    sources = {}
+    for _, changes in renames:
+        for old, new in changes.items():
+            sources[new] = sources.pop(old, old)
+    return sources
+
+
+def _editor_pictures(rel, form, sources):
+    # Неизвестная разметка не должна мешать открывать форму и менять другие свойства.
+    return {f"{rel[:-4]}/{item}"
+            for folder, filename in picture_links(form)
+            if (item := local_picture(sources.get(folder, folder), filename))}
+
+
+def picture_stamps(root, rel, raw):
+    stamps = {}
+    for item in _editor_pictures(rel, ET.fromstring(raw), {}):
+        try:
+            stamps[item] = _stamp(safe_file(root, item))
+        except (OSError, ValueError):
+            continue
+    return stamps
+
+
+def move_resource(old, new):
+    if new.exists() and old.name.casefold() == new.name.casefold() and old.samefile(new):
+        old.rename(new)
+    else:
+        move_verified(old, new)
+
+
+@contextmanager
+def replace_pictures(root, rel, raw, updated, stamps, conflict, renames=()):
+    # Файлы, на которые по-прежнему ссылается BaseForm или команда, остаются в проекте.
+    sources = picture_sources(renames)
+    retained = {item.casefold() for item in _editor_pictures(rel, ET.fromstring(updated), sources)}
+    backup = project_data(root) / "Removed" / uuid4().hex
+    moved = []
+    cleanup = set()
+    try:
+        for item in _editor_pictures(rel, ET.fromstring(raw), {}):
+            if item.casefold() in retained:
+                continue
+            path = safe_file(root, item)
+            if not path.exists():
+                continue
+            if not isinstance(stamps, dict) or stamps.get(item) != _stamp(path):
+                raise conflict("Картинка изменилась на диске. Откройте форму заново · " + item)
+            move_verified(path, backup / item)
+            moved.append((path, backup / item))
+            cleanup.add(path.parent)
+        for _, changes in renames:
+            for name, new in changes.items():
+                old = checked(root / picture_path(rel, name, "Picture.png")).parent
+                if not old.is_dir():
+                    continue
+                target = checked(root / picture_path(rel, new, "Picture.png")).parent
+                if target.is_dir() and not old.samefile(target):
+                    # Имя свободно, но от удалённого элемента могла остаться папка.
+                    saved = backup / "folders" / str(len(moved)) / target.relative_to(root)
+                    move_verified(target, saved)
+                    moved.append((target, saved))
+                move_resource(old, target)
+                moved.append((old, target))
+                if old in cleanup:
+                    cleanup.add(target)
+        yield
+    except BaseException:
+        for path, saved in reversed(moved):
+            move_resource(saved, path)
+        raise
+    for folder in cleanup:
+        with suppress(OSError, ValueError):
+            checked(folder).rmdir()
 
 
 def missing_pictures(root, rel, raw=None):
