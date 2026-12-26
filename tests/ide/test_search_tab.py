@@ -10,7 +10,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, reader, sync_playwright, write
-from test_module_panel import Browser, COMMON, MANAGER, open_module
+from test_module_panel import Browser, COMMON, DOCUMENT, FORM, MANAGER, open_module
 from test_git_tree import git, start
 from test_questions import supported
 from test_tab_signs import connect
@@ -201,6 +201,19 @@ class ModuleSearch(Browser):
         expect(page.locator("#searchStop")).to_be_hidden(timeout=20000)
         expect(page.locator("#searchProgress")).to_contain_text("Проверено модулей")
         return page.locator("#wsHits button")
+
+    def test_open_modules_include_restored_form(self):
+        path = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl"
+        with self.session() as page:
+            open_module(page, path)
+            open_module(page, MANAGER)
+            page.evaluate("flushTabs()")
+            page.reload()
+            page.wait_for_function("p => active?.ready && active.path === p", arg=MANAGER)
+            hits = self.search(page, "ПриОткрытии", "open")
+            expect(hits.locator("mark")).to_have_text(["ПриОткрытии"])
+            hits.click()
+            page.wait_for_function("p => active?.ready && active.path === p", arg=path)
 
     def test_match_selection_keys_history_and_edits(self):
         write(self.root, MANAGER, "// ЕщёКод Код_1\n// 🍏 Код код\n// Код\n")
