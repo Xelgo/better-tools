@@ -1028,6 +1028,21 @@ class Window(Debugger):
                 self.both(page, *[(3 + i, f"А = {number - i}", True) for i in range(number + 1)],
                           (4 + number, "Текст = 1", False))
 
+    def test_remove_all_counts_points_outside_the_draft(self):
+        self.points("set", 3)
+        self.points("set", 7)
+        page = self.page()
+        open_module(page, COMMON)
+        self.both(page, (3, "", True), (7, "", True))
+        page.evaluate("jumpLine(3)")
+        page.keyboard.press("ControlOrMeta+Shift+k")
+        self.wait_rows(page, (6, "", True))
+        page.evaluate("panelDock.show('dbgPoints')")
+        page.click('#dbgPoints [aria-label="Убрать все точки останова"]')
+        expect(page.locator("#questionText")).to_contain_text("в списке 1, вне списка 1")
+        page.click("dialog.question .yes")
+        self.both(page)
+
     def test_a_point_whose_line_is_deleted_in_the_draft(self):
         self.ws.start_guard()
         page = self.page()
@@ -1038,11 +1053,6 @@ class Window(Debugger):
         delete = lambda line: (page.evaluate("line => jumpLine(line)", line), page.keyboard.press("ControlOrMeta+Shift+k"))
         delete(3)
         self.wait_rows(page, (6, "Истина", True))
-        page.evaluate("panelDock.show('dbgPoints')")
-        page.click('#dbgPoints [aria-label="Убрать все точки останова"]')
-        expect(page.locator("#questionText")).to_contain_text("в списке 1, вне списка 1")
-        page.keyboard.press("Escape")
-        page.evaluate("editor.focus()")
         self.hide(page, True)
         self.points("remove", 3)
         self.points("set", 2, condition="А = 1")
