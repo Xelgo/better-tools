@@ -98,7 +98,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     }
     if (redraw) refresh();
   }
-  function forget(id) {
+  function forgetProject(id) {
     if (job?.project.workspaceId === id) job.controller.abort();
     for (const [key, report] of results)
       if (report.project.workspaceId === id) results.delete(key);
@@ -216,5 +216,5 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       el.querySelector("input,select,textarea,button")?.focus();
     }
   }
-  return {available, run, title, results, navigate, changed, draftChanged, forget};
+  return {available, run, title, results, navigate, changed, draftChanged, forgetProject};
 };

@@ -187,8 +187,7 @@ window.projects = (() => {
   }
   function forgetProject(id, reopening = false) {
     ++treeRequest;
-    window.bslDiagnostics?.forgetProject(id);
-    window.objectCheck?.forget(id);
+    for (const check of [window.bslDiagnostics, window.objectCheck]) check?.forgetProject(id);
     tabBar.forgetProject(id, reopening);
   }
   async function change(body, chooseFolder) {
