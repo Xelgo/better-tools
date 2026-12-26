@@ -2,7 +2,7 @@
 import hashlib
 import re
 from pathlib import Path
-from uuid import uuid4, uuid5
+from uuid import uuid5
 
 from metadata import indexed, object_path, validate_name, xml
 from properties import _apply_order, _spans
@@ -41,14 +41,16 @@ def _rename(raw, ref, obj, name):
 
 def _identifiers(obj, seed, ids):
     for el in obj.iter():
-        if el.tag in ("TypeId", "ValueId") and el.text:
+        if el.tag in ("TypeId", "ValueId", "ThisNode") and el.text:
             old = el.text
-        elif el.tag == "AdditionalIndex" and el.get("id"):
+        elif el.get("id") and _UUID.fullmatch(el.get("id").encode()):
             old = el.get("id")
         elif el.get("uuid"):
             old = el.get("uuid")
         else:
             continue
+        if not _UUID.fullmatch(old.encode()):
+            raise ValueError("Недопустимый идентификатор в XML объекта.")
         ids[old.lower()] = str(uuid5(seed, old.lower()))
 
 
@@ -75,48 +77,26 @@ def clone_member(raw, source, ref, name, seed):
 
 
 def clone_object(dump, cfg, body):
-    kind = body["kind"]
-    old = validate_name(body.get("copyFrom"))
-    if kind not in ("Document", "Catalog") or not any(el.text == old for el in cfg.findall("ChildObjects/" + kind)):
-        raise ValueError("Исходный объект отсутствует в конфигурации")
+    """The original create API accepts the same objects as the navigator."""
+    from object_clipboard import CONFIG, collect, prepare
+
+    kind, old = body["kind"], validate_name(body.get("copyFrom"))
+    source = [dict(kind=kind, name=old)]
+    data = collect(dump, CONFIG, source)
     path = checked(dump.root / object_path(kind, old))
-    raw = path.read_bytes()
-    obj = xml(raw)[0]
-    if (obj.tag != kind or obj.findtext("Properties/Name") != old or path.stat().st_nlink != 1
-            or obj.findtext("Properties/ObjectBelonging") == "Adopted"
-            or hashlib.sha256(raw).hexdigest() != body.get("sourceRevision")):
-        raise ValueError("Проверьте версию и принадлежность исходного объекта")
-    folder = checked(path.with_suffix(""))
-    entries = inventory(folder, full_copy=True) if folder.exists() else {}
-    if sum(info[0] for info in entries.values()) > 128 * 1024 * 1024:
-        raise ValueError("Объём вложенных файлов превышает 128 МБ")
-    seed, ids = uuid4(), {}
-    _identifiers(obj, seed, ids)
-    extra = {}
-    for rel in entries:
-        file = checked(folder / rel)
-        if file.stat().st_nlink != 1 or not file.is_relative_to(folder):
-            raise ValueError("В составе объекта обнаружена ссылка")
-        content = extra[Path(rel)] = file.read_bytes()
-        if file.suffix.lower() == ".xml" and file.parent.name in ("Forms", "Templates"):
-            _identifiers(xml(content)[0], seed, ids)
-        elif file == folder / "Ext" / "AdditionalIndexes.xml":
-            _identifiers(xml(content), seed, ids)
-    pattern = re.compile(r"(?<!\w)(" + kind + r"(?:Ref|Object|List|Manager|Selection|TabularSection(?:Row)?)?\.)"
-                         + re.escape(old) + r"(?!\w)", re.I)
-
-    def rewrite(content):
-        return pattern.sub(lambda m: m[1] + body["name"], _remap(content, ids).decode()).encode()
-
-    for rel, content in extra.items():
-        if rel.suffix.lower() == ".xml":
-            extra[rel] = rewrite(content)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != body.get("sourceRevision"):
+        raise ValueError("Проверьте версию исходного объекта")
+    writes, view = prepare(dump, data, CONFIG, body["name"])
+    if view["missing"] or view["blocked"]:
+        raise ValueError("Проверьте ссылки объекта: " + ", ".join(view["missing"] + view["blocked"]))
+    file = object_path(kind, body["name"])
+    extra = {Path(rel[len(file) - 3:]): value for rel, (_, value) in writes.items() if rel not in (file, CONFIG)}
 
     def verify():
-        if path.read_bytes() != raw or (inventory(folder, full_copy=True) if folder.exists() else {}) != entries:
+        if collect(dump, CONFIG, source) != data:
             raise ValueError("Исходный объект изменился во время копирования")
 
-    return rewrite(_rename(raw, "0.0", obj, body["name"])), extra, verify
+    return writes[file][1], extra, verify
 
 
 def links(dump, rel, ref):

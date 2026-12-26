@@ -224,7 +224,7 @@ def stage_name(token, index):
 
 
 def commit(writes, token, activity=None, update_identities=None, identities=None, source=None,
-           *, title="", parent=None, modes=None, guard=None, remove=(), held=False, scope=None):
+           *, title="", parent=None, modes=None, guard=None, remove=(), held=False, scope=None, paste=False):
     """One manifest and one append-only progress file, including for a configuration with extensions."""
     roots, paths = split(writes, source)
     if not roots:
@@ -279,7 +279,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
         if not held:
             locks.enter_context(locked(roots))
         parents, files = prepare(roots, paths, writes, folder, step,
-                                  dict(title=title, parent=parent, registry=bool(identities), scope=scope))
+                                  dict(title=title, parent=parent, registry=bool(identities), scope=scope, paste=paste))
         completed, created = [], []
         registered = False
         try:
@@ -361,7 +361,12 @@ def manifest(workspace, project, folder, name):
                 and all(valid_hash(value) for value in guards.values()))
         require(len({os.path.normcase(rel) for rel in group}) == len(group))
     parent = data["parent"]
-    if parent is not None:
+    if data.get("paste"):
+        require(len(roots) == 1 and parent in names[0] and data["scope"] is None)
+        base = "" if parent == CONFIG else parent[:-4] + "/"
+        for _, rel, old, new, _ in data["files"]:
+            require(new is not None and (old is not None if rel == parent else old is None and rel.startswith(base)))
+    elif parent is not None:
         file, members = data["scope"]
         require(isinstance(file, str) and accepted(file) and isinstance(members, dict) and len(roots) == 1)
         descriptor, directory, _, _ = unit(file)
@@ -473,7 +478,7 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
     return writes, modes
 
 
-def recover(workspace, project, folder, *, preview=False, undo=False):
+def recover(workspace, project, folder, *, preview=False, undo=False, paste=False):
     from git_restore import publication_guard
     name = WRITTEN if undo else JOURNAL
     data, roots = manifest(workspace, project, folder, name)
@@ -483,7 +488,7 @@ def recover(workspace, project, folder, *, preview=False, undo=False):
             raise ProjectBusy("Дождитесь завершения операции платформы 1С.")
         done, dirs, complete, pending = progress(folder, roots, data["files"])
         if undo:
-            require(complete and data["parent"] is not None)
+            require(complete and data["parent"] is not None and data.get("paste", False) is paste)
         elif complete:
             replace_checked(folder / JOURNAL, folder / WRITTEN, lambda: None)
             return None

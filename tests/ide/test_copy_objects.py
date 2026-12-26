@@ -1,0 +1,367 @@
+"""Designer clipboard, including independent reader processes and journalled changes."""
+from concurrent.futures import ThreadPoolExecutor
+import base64
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
+import clipboard_data
+import creation
+from designer_xml import namespaces
+from metadata import Dump, object_path, xml
+import object_check
+from object_clipboard import CONFIG, execute
+from projects import Workspace, prefix
+import project_writes
+import storage
+from test_copy_attributes import field, link
+from test_mcp_extension import support
+
+CAT = "Catalogs/Товары.xml"
+MOD = "CommonModules/Обмен/Ext/Module.bsl"
+FORM = "Catalogs/Товары/Forms/Карточка/Ext/Form.xml"
+COMMAND = "Catalogs/Товары/Commands/Печать/Ext/CommandModule.bsl"
+PICTURE = FORM[:-4] + "/Items/Знак/Picture.png"
+PREDEFINED = "Catalogs/Товары/Ext/Predefined.xml"
+TEMPLATE = "Catalogs/Товары/Templates/Бланк/Ext/Template.bin"
+ITEMS = [dict(kind="CommonModule", name="Обмен"), dict(kind="Catalog", name="Товары")]
+
+
+def configuration(root, entries=(), props="", version="2.20"):
+    text = descriptor("Configuration", "Учёт", "".join(f"<{k}>{n}</{k}>" for k, n in entries), props)
+    spaces = namespaces("app cfg cmi ent lf style sys v8 v8ui web win xr xs xsi pal", version)
+    write(root, CONFIG, f'<MetaDataObject version="{version}"{spaces}>' + text.partition(">")[2])
+    return Dump(root)
+
+
+def sample(root, extra="", types=""):
+    dump = configuration(root, [(i["kind"], i["name"]) for i in ITEMS] + [("Catalog", "Заказы")])
+    write(root, "CommonModules/Обмен.xml", descriptor("CommonModule", "Обмен"))
+    write(root, MOD, "// Catalog.Товары")
+    write(root, "Catalogs/Заказы.xml", descriptor("Catalog", "Заказы"))
+    ref = "<v8:Type>cfg:CatalogRef.Товары</v8:Type>"
+    command = f'<Command uuid="{uuid4()}"><Properties><Name>Печать</Name></Properties></Command>'
+    parts = field("Копия", ref + types, link("Catalog.Товары.Attribute.Копия"))
+    parts += "<Form>Карточка</Form><Template>Бланк</Template>" + command
+    write(root, CAT, descriptor("Catalog", "Товары", parts,
+          "<DefaultObjectForm>Catalog.Товары.Form.Карточка</DefaultObjectForm>" + extra))
+    write(root, FORM.split("/Ext/")[0] + ".xml", descriptor("Form", "Карточка"))
+    write(root, FORM, '<Form xmlns:xr="xr" version="2.20"><ChildItems><PictureDecoration name="Знак" id="1">'
+          '<Picture><xr:Abs>Picture.png</xr:Abs></Picture></PictureDecoration></ChildItems>'
+          '<Attributes><Attribute name="Объект" id="1"><Type><Type>cfg:CatalogObject.Товары</Type></Type>'
+          '<MainAttribute>true</MainAttribute></Attribute></Attributes></Form>')
+    write(root, COMMAND, "// Печать")
+    write(root, PICTURE, "picture")
+    write(root, TEMPLATE.split("/Ext/")[0] + ".xml", descriptor("Template", "Бланк"))
+    write(root, TEMPLATE, "template")
+    write(root, PREDEFINED, f'<CatalogPredefinedItems><Item id="{uuid4()}"><Name>Набор</Name></Item></CatalogPredefinedItems>')
+    return dump
+
+
+def post(url, route, **body):
+    headers = {"Content-Type": "application/json", "Origin": url, "X-1C-Editor": "1"}
+    with urlopen(Request(url + "/api/" + route, data=json.dumps(body).encode(), headers=headers), timeout=20) as result:
+        return json.load(result)
+
+
+class Objects(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
+        self.src, self.dst = self.folder / "Источник", self.folder / "Цель"
+
+    def area(self, dump):
+        workspace = Workspace(dump)
+        self.addCleanup(workspace.close)
+        return workspace
+
+    def copy(self, ws, items=ITEMS, path=CONFIG):
+        return execute(ws, dict(op="copy", path=path, items=items))["paste"]
+
+    def paste(self, ws, data, path=CONFIG, **extra):
+        body = dict(paste=data, path=path, **extra)
+        view = execute(ws, dict(body, op="preview"))
+        self.assertEqual(view["blocked"], [])
+        return execute(ws, dict(body, op="paste", digest=view["digest"]))
+
+    def test_all_wizard_kinds(self):
+        source = configuration(self.src, version="2.21")
+        items = [dict(kind=k, name="Тест" + k) for k in creation.KINDS]
+        for item in items:
+            creation.create(source, dict(item, revision=project_writes.digest((self.src / CONFIG).read_bytes())), ValueError)
+        ws = self.area(source)
+        data = self.copy(ws, items)
+        for dest, suffix in ((source, "1"), (configuration(self.dst, version="2.21"), "")):
+            target = ws if suffix else self.area(dest)
+            result = self.paste(target, data)
+            self.assertFalse(result["missing"])
+            for item in items:
+                kind, name = item["kind"], item["name"]
+                with self.subTest(kind=kind, suffix=suffix):
+                    old = xml(self.src / object_path(kind, name))[0]
+                    new = xml(dest.root / object_path(kind, name + suffix))[0]
+                    self.assertNotEqual(old.get("uuid"), new.get("uuid"))
+                    for tag in ("TypeId", "ValueId", "ThisNode"):
+                        self.assertFalse({e.text for e in old.iter(tag)} & {e.text for e in new.iter(tag)})
+                    result = object_check.check(dest, {"fqn": kind + "." + name + suffix})
+                    self.assertEqual(result["errors"], 0, result["findings"])
+
+    def test_whole_and_parts(self):
+        ws = self.area(sample(self.src))
+        data = self.copy(ws)
+        result = self.paste(ws, data)
+        self.assertEqual(result["names"], ["Обмен1", "Товары1"])
+        for rel in (COMMAND, PICTURE, TEMPLATE):
+            self.assertEqual((self.src / rel).read_bytes(), (self.src / rel.replace("Товары", "Товары1")).read_bytes())
+        self.assertEqual((self.src / MOD.replace("Обмен", "Обмен1")).read_bytes(), (self.src / MOD).read_bytes())
+        new = xml(self.src / "Catalogs/Товары1.xml")
+        self.assertEqual(new.findtext(".//DefaultObjectForm"), "Catalog.Товары1.Form.Карточка")
+        self.assertEqual(new.findtext(".//Type/Type"), "cfg:CatalogRef.Товары1")
+        self.assertEqual(new.findtext(".//DataPath"), "Catalog.Товары1.Attribute.Копия")
+        fresh = xml(self.src / PREDEFINED.replace("Товары", "Товары1"))[0]
+        self.assertNotEqual(fresh.get("id"), xml(self.src / PREDEFINED)[0].get("id"))
+        self.assertEqual(fresh.findtext("Name"), "Набор")
+        execute(ws, dict(op="undo", path=CONFIG, token=result["token"]))
+        self.assertFalse((self.src / "Catalogs/Товары1").exists())
+        parts = [dict(kind=k, name=n) for k, n in (("Form", "Карточка"), ("Template", "Бланк"), ("Command", "Печать"))]
+        target = "Catalogs/Заказы.xml"
+        before = (self.src / target).read_bytes()
+        data = self.copy(ws, parts, CAT)
+        with self.assertRaises(ValueError):
+            execute(ws, dict(op="preview", path="CommonModules/Обмен.xml", paste=data))
+        result = self.paste(ws, data, target)
+        self.assertEqual(xml(self.src / FORM.replace("Товары", "Заказы")).findtext(".//Type/Type"), "cfg:CatalogObject.Заказы")
+        self.assertTrue((self.src / COMMAND.replace("Товары", "Заказы")).is_file())
+        self.assertEqual(xml(self.src / target).findtext(".//Command/Properties/Name"), "Печать")
+        execute(ws, dict(op="undo", path=target, token=result["token"]))
+        self.assertEqual((self.src / target).read_bytes(), before)
+
+    def test_extension_and_workspace(self):
+        source = self.area(sample(self.src))
+        data = self.copy(source)
+        area = self.folder / "Область"
+        area.mkdir()
+        ws = self.area(Dump(area))
+        configuration(self.dst, props="<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>")
+        ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", path=str(self.dst)))
+        path = prefix(ws.state["projects"][-1]["id"]) + CONFIG
+        result = self.paste(ws, data, path)
+        self.assertIsNone(xml(self.dst / CAT).find(".//ObjectBelonging"))
+        self.assertFalse((self.dst / ".metadata").exists())
+        self.assertTrue(list(ws.runtime.rglob("written.json")))
+        write(self.dst, MOD, "// changed")
+        with self.assertRaises(ValueError):
+            execute(ws, dict(op="undo", path=path, token=result["token"]))
+        self.assertTrue((self.dst / CAT).exists())
+
+    def test_missing_and_required(self):
+        extra = ("<BasedOn><xr:Item>Document.Заказ</xr:Item></BasedOn>"
+                 "<Picture><xr:Ref>CommonPicture.Значок</xr:Ref></Picture>"
+                 "<FunctionalOptions><xr:Item>FunctionalOption.Цвет</xr:Item></FunctionalOptions>")
+        ws = self.area(sample(self.src, extra, "<v8:Type>cfg:CatalogRef.Города</v8:Type>"))
+        target = self.area(configuration(self.dst))
+        data = self.copy(ws)
+        request = dict(path=CONFIG, paste=data)
+        plan = execute(target, dict(request, op="preview"))
+        self.assertCountEqual(plan["missing"], ["CommonPicture.Значок", "Document.Заказ",
+                                                 "FunctionalOption.Цвет", "CatalogRef.Города"])
+        self.assertFalse((self.dst / CAT).exists())
+        with self.assertRaises(ValueError):
+            execute(target, dict(request, op="paste", digest="stale"))
+        self.paste(target, data)
+        self.assertEqual([t.text for t in xml(self.dst / CAT).findall(".//Type/Type")], ["cfg:CatalogRef.Товары"])
+        self.assertIsNone(xml(self.dst / CAT).find(".//Picture/Ref"))
+        write(self.src, CAT, (self.src / CAT).read_text("utf-8-sig").replace("<v8:Type>cfg:CatalogRef.Товары</v8:Type>", ""))
+        request.update(paste=self.copy(ws, ITEMS[1:]))
+        plan = execute(target, dict(request, op="preview"))
+        self.assertIn("CatalogRef.Города", plan["blocked"])
+        with self.assertRaisesRegex(ValueError, "Города"):
+            execute(target, dict(request, op="paste", digest=plan["digest"]))
+
+    def test_linked_files(self):
+        entries = [("Role", "Чтение"), ("ExchangePlan", "Узлы"), ("ScheduledJob", "Задание"),
+                   ("CommonModule", "Обмен"), ("Queue", "Почта")]
+        ws = self.area(configuration(self.src, entries))
+        for kind, name in entries:
+            props = "<MethodName>CommonModule.Обмен.Запуск</MethodName>" if kind == "ScheduledJob" else ""
+            write(self.src, object_path(kind, name), descriptor(kind, name, properties=props))
+        rights = "Roles/Чтение/Ext/Rights.xml"
+        content = "ExchangePlans/Узлы/Ext/Content.xml"
+        schedule = "ScheduledJobs/Задание/Ext/Schedule.xml"
+        write(self.src, rights, "<Rights><object><name>Catalog.Товары</name></object>"
+              "<object><name>CommonModule.Обмен</name></object></Rights>")
+        write(self.src, content, "<ExchangePlanContent><Item><Metadata>Document.Заказ</Metadata></Item></ExchangePlanContent>")
+        write(self.src, schedule, "<Schedule><RepeatPeriodInDay>1</RepeatPeriodInDay></Schedule>")
+        write(self.src, "CommonModules/Обмен/Ext/Help.xml", "<Help><Page>ru</Page></Help>")
+        page = "CommonModules/Обмен/Ext/Help/ru.html"
+        write(self.src, page, "<html>CommonModule.Обмен</html>")
+        write(self.src, MOD, "// CommonModule.Обмен")
+        data = self.copy(ws, [dict(kind=k, name=n) for k, n in entries])
+        result = self.paste(ws, data)
+        self.assertCountEqual(result["missing"], ["Catalog.Товары", "Document.Заказ"])
+        self.assertEqual([e.text for e in xml(self.src / rights.replace("Чтение", "Чтение1")).iter("name")],
+                         ["CommonModule.Обмен1"])
+        self.assertEqual(len(xml(self.src / content.replace("Узлы", "Узлы1"))), 0)
+        self.assertEqual(xml(self.src / "ScheduledJobs/Задание1.xml").findtext(".//MethodName"), "CommonModule.Обмен1.Запуск")
+        for path, name in ((schedule, "Задание"), (page, "Обмен"), (MOD, "Обмен")):
+            self.assertEqual((self.src / path).read_bytes(), (self.src / path.replace(name, name + "1")).read_bytes())
+
+    def test_settings_and_read_only(self):
+        mode = "<CompatibilityMode>Version8_3_27</CompatibilityMode>"
+        ws = self.area(configuration(self.src, [("Catalog", "Товары")], mode))
+        write(self.src, CAT, descriptor("Catalog", "Товары", properties="<Comment>Catalog.Товары</Comment>"))
+        data = self.copy(ws, ITEMS[1:])
+        self.paste(ws, data)
+        self.assertIn("<Comment>Catalog.Товары</Comment>", (self.src / "Catalogs/Товары1.xml").read_text("utf-8-sig"))
+        target = self.area(configuration(self.dst, version="2.21"))
+        request = dict(op="preview", path=CONFIG, paste=data)
+        with self.assertRaisesRegex(ValueError, "XML"):
+            execute(target, request)
+        configuration(self.dst, props=mode.replace("_27", "_26"))
+        with self.assertRaisesRegex(ValueError, "совместимости"):
+            execute(target, request)
+        configuration(self.dst, props=mode)
+        config = self.dst / CONFIG
+        config.chmod(0o444)
+        try:
+            with self.assertRaisesRegex(ValueError, "чтения"):
+                execute(target, request)
+        finally:
+            config.chmod(0o644)
+
+    def test_refusals_and_rollback(self):
+        ws = self.area(sample(self.src))
+        target = self.area(configuration(self.dst))
+        data = self.copy(ws)
+        original = (self.dst / CONFIG).read_bytes()
+        for value in (data + ".", data):
+            if value == data:
+                write(self.dst, CONFIG, descriptor("Configuration", "Проверка", properties="<ScriptVariant>English</ScriptVariant>"))
+            with self.assertRaises(ValueError):
+                execute(target, dict(path=CONFIG, op="preview", paste=value))
+        (self.dst / CONFIG).write_bytes(original)
+        for key, bad in (("../oops", b"x"), ("CommonModules/Обмен.xml", b"<!DOCTYPE a><a/>"),
+                         ("CommonModules/Обмен/Ext/../bad", b"x")):
+            obj = clipboard_data.unpack("objects", data)
+            obj["items"][0]["files"][key] = base64.b64encode(bad).decode()
+            with self.assertRaises(ValueError):
+                execute(target, dict(op="preview", path=CONFIG, paste=clipboard_data.pack("objects", obj)))
+        write(self.src, MOD.replace(".bsl", ".bin"), "binary")
+        write(self.src, "CommonModules/Обмен/Ext/ManagerModule.bin", "binary")
+        with self.assertRaisesRegex(ValueError, "Обмен.*ManagerModule.bin"):
+            execute(target, dict(op="preview", path=CONFIG, paste=self.copy(ws)))
+        original_put = project_writes.put
+
+        def fail(path, old, new, **opts):
+            if path.name == CONFIG:
+                raise OSError("interrupted")
+            original_put(path, old, new, **opts)
+
+        with patch.object(project_writes, "put", fail), self.assertRaises(OSError):
+            self.paste(target, data)
+        self.assertEqual((self.dst / CONFIG).read_bytes(), original)
+        self.assertFalse((self.dst / CAT).exists())
+        self.assertFalse((self.dst / MOD).exists())
+        support(self.src, CAT, 0)
+        with self.assertRaisesRegex(ValueError, "поддержки"):
+            execute(ws, dict(op="preview", path=CAT, paste=self.copy(ws, [dict(kind="Form", name="Карточка")], CAT)))
+
+    def test_profile(self):
+        with ThreadPoolExecutor(8) as pool:
+            values = list(pool.map(lambda _: clipboard_data.pack("objects", {}), range(24)))
+        self.assertEqual(len(set(values)), 1)
+        if os.name != "nt":
+            self.assertEqual((storage.profile() / "clipboard.key").stat().st_mode & 0o777, 0o600)
+        with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "other")), self.assertRaisesRegex(ValueError, "профиле"):
+            clipboard_data.unpack("objects", values[0])
+        with patch.object(clipboard_data, "LIMIT", 2), self.assertRaises(ValueError):
+            clipboard_data.unpack("objects", values[0])
+
+    def test_two_servers(self):
+        controls = '<PictureDecoration name="Знак" id="1"><Picture><xr:Abs>Picture.png</xr:Abs></Picture></PictureDecoration>'
+        left, right = project(self.src, controls), project(self.dst)
+        origin = left["path"] + "/Ext/Form.xml"
+        form = right["path"] + "/Ext/Form.xml"
+        picture = "/Items/Знак/Picture.png"
+        write(self.src, origin[:-4] + picture, "picture")
+        old, new = (f'Documents/{case["doc"]}.xml' for case in (left, right))
+        with reader(self.dst) as url:
+            with reader(self.src) as source:
+                def snapshot(rel, **args):
+                    return post(source, "preview", path=rel, changes={}, revision=project_writes.digest(
+                        (self.src / rel).read_bytes()), **args)
+                items = snapshot(old, copyMembers=["0.0.1.0"])["items"]
+                control = snapshot(origin, copyItems=["Знак"])["paste"]
+                data = post(source, "objects", op="copy", path=CONFIG, items=[dict(kind="Document", name=left["doc"])])
+            rev = lambda rel: project_writes.digest((self.dst / rel).read_bytes())
+            post(url, "save", path=new, revision=rev(new), changes={}, structure=dict(
+                add=[dict(items[0], parent="0.0", token=str(uuid4()))]))
+            self.assertIn(left["attr"], (self.dst / new).read_text("utf-8-sig"))
+            post(url, "save", path=form, revision=rev(form), changes={},
+                 structure=dict(formSteps=[dict(element=dict(paste=control))]))
+            self.assertTrue((self.dst / (form[:-4] + picture)).is_file())
+        with reader(self.dst) as restarted:
+            request = dict(path=CONFIG, paste=data["paste"])
+            view = post(restarted, "objects", op="preview", **request)
+            post(restarted, "objects", op="paste", digest=view["digest"], **request)
+        self.assertEqual((self.src / (origin[:-4] + picture)).read_bytes(), (self.dst / (origin[:-4] + picture)).read_bytes())
+
+    def test_navigator(self):
+        sample(self.src, "<BasedOn><xr:Item>Document.Заказ</xr:Item></BasedOn>")
+        url = self.enterContext(reader(self.src))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport=dict(width=1320, height=830), permissions=["clipboard-read", "clipboard-write"])
+        page.goto(url)
+        tree = page.locator("#tree")
+
+        def select(name):
+            page.fill("#filter", name)
+            tree.get_by_text(name, exact=True).first.click()
+            page.click("#locate")
+            tree.focus()
+
+        select("Товары")
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#wsApply")).to_have_text("Вставить без них")
+        expect(page.locator("#wsFields")).to_contain_text("Document.Заказ")
+        if shots := os.getenv("BT_COPY_SHOTS"):
+            for theme in ("light", "dark"):
+                page.evaluate("theme => ideTheme.set(theme)", theme)
+                page.screenshot(path=Path(shots) / (theme + ".png"))
+        page.click("#wsCancel")
+        self.assertFalse((self.src / "Catalogs/Товары1.xml").exists())
+        tree.get_by_text("Товары", exact=True).first.click(button="right")
+        page.locator("#context").get_by_role("menuitem", name="Вставить", exact=True).click()
+        page.click("#wsApply")
+        expect(tree.get_by_text("Товары1", exact=True)).to_be_visible()
+        tree.get_by_text("Товары1", exact=True).click(button="right")
+        page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
+        expect(tree.get_by_text("Товары1", exact=True)).to_have_count(0)
+        select("Обмен")
+        page.keyboard.press("F9")
+        page.fill("#treeCopyName", "ОбменДанными")
+        page.click("#wsApply")
+        expect(tree.get_by_text("ОбменДанными", exact=True)).to_be_visible()
+        select("Товары")
+        tree.get_by_text("Заказы", exact=True).first.click(modifiers=["ControlOrMeta"])
+        tree.focus()
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 2")
+        tree.get_by_text("Справочники", exact=True).first.click(button="right")
+        page.locator("#context").get_by_role("menuitem", name="Вставить", exact=True).click()
+        expect(page.locator("#wsFields")).to_contain_text("Заказы1")
+        page.click("#wsApply")
+        expect(tree.get_by_text("Заказы1", exact=True)).to_be_visible()
+        expect(tree.get_by_text("Товары1", exact=True)).to_be_visible()

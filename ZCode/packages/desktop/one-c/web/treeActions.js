@@ -15,7 +15,8 @@ window.installTreeActions = function installTreeActions() {
     projects.focus(n);
     window.bslDiagnostics?.selectionChanged();
     if (n.project) return projects.menu(n,e);
-    if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length) return;
+    if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length &&
+        !objectClipboard.actions(n).length) return;
     const request = ++treeRequest;
     if (!memberClipboard.picked(n)) memberClipboard.pick(e,n);
     selected = n;
@@ -78,8 +79,15 @@ window.installTreeActions = function installTreeActions() {
   tree.onclick = (e) => {
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);
-    if (row)
-      choose(memberClipboard.pick(e, rows[+row.dataset.i].n), !!e.target.closest(".arrow"), !!e.target.closest(".source"));
+    if (!row) return;
+    const n = memberClipboard.pick(e, rows[+row.dataset.i].n);
+    if (objectClipboard.container(n) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      ++treeRequest;
+      selected = n;
+      projects.focus(n);
+      paint();
+      tree.focus({preventScroll:true});
+    } else choose(n, !!e.target.closest(".arrow"), !!e.target.closest(".source"));
   };
   tree.onkeydown = (e) => {
     if (!rows.length || e.target.closest("button")) return;
@@ -208,8 +216,10 @@ function treeMenu(n) {
     action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
   for (const [label,glyph,run,disabled,shortcut] of memberClipboard.actions(n))
     items.push({...command(label, glyph, run, null, disabled), shortcut});
-  if (classic) action("Создать копию…", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
-    !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
+  const container = objectClipboard.container(n);
+  if (container || member) action("Создать копию…", "copy-plus",
+    () => container ? objectClipboard.duplicate(n) : treeOperations.copy(n, owner), "treeCopy",
+    !(container || (table ? owner : n.parent.parent)).support || n.extensionOrigin === "borrowed");
   const remove = attributeRemoval.formAction(n);
   const canRemove = attributeRemoval.object(n) || attributeRemoval.available(n) || remove ||
     (table && n.support && !walkTree(n.children || [], c => c.support === 0));

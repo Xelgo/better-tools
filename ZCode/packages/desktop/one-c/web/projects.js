@@ -240,6 +240,7 @@ window.projects = (() => {
     menuAt(e, [
       ["Открыть свойства", "settings-2", () => show(n.cfg, "object"), !!n.error],
       ["Создать объект…", "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
+      ...objectClipboard.actions(n),
       ...(p.gitRoot ? [
         ["Открыть в Гит", "git-compare", () => gitTools.select(p.id)],
         ["Групповая разработка", "git-compare", async () => {

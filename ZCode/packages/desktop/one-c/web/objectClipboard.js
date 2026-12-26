@@ -1,0 +1,118 @@
+// The navigator and F9 share a preview of the complete write, including the owner.
+window.objectClipboard = (() => {
+  const mime = "web application/x-bettertools-objects";
+  const mod = /Mac/.test(navigator.platform) ? "Cmd+" : "Ctrl+";
+  const part = n => ["Form","Template","Command"].includes(n?.kind);
+  const top = n => !!(n?.top && n.path?.endsWith(".xml") && n.kind !== "group");
+  const parent = n => n.parent?.parent;
+  const container = n => top(n) ? pathOf(n)[0].cfg : part(n) ? parent(n) : null;
+  const post = body => metadataTools.post("objects", body);
+  const undo = new Map();
+  const note = "<p>Подсистемы, права ролей и планы обмена останутся без изменений.</p>";
+
+  function saved(paths) {
+    if (tabs.some(t => (t.dirty || t.saving || t.previewing) && paths.some(p =>
+      t.path === p || t.path?.startsWith(p.slice(0,-4) + "/"))))
+      throw Error("Сначала сохраните изменения объекта и его файлов.");
+  }
+
+  async function snapshot(n, selection) {
+    const owner = container(n);
+    const list = [];
+    walkTree(top(n) ? pathOf(n)[0].children : owner.children, item => {
+      if (selection ? selection.has(item) : n === item) list.push(item);
+    });
+    if (list.length !== (selection?.size || 1)) throw Error("Выберите объекты заново.");
+    saved([owner.path, ...list.map(item => item.path || item.owner)]);
+    const items = list.map(({kind, label}) => ({kind, name:label}));
+    const {text, paste} = await post({op:"copy", path:owner.path, items});
+    return {text, data:paste, count:items.length};
+  }
+
+  async function revert(project) {
+    const {token, path, paths} = undo.get(project);
+    saved(paths);
+    await post({op:"undo", path, token});
+    undo.delete(project);
+    const closed = tabs.filter(t => t.path !== path && paths.includes(t.path) && !t.dirty && !t.saving).map(ownerTab);
+    if (closed.length) closeOwners(closed);
+    await window.refreshBorrowedMetadata(project, [path]);
+    locate(project.byPath.get(path) || project);
+    status("Вставка отменена");
+  }
+
+  function target(n, project) {
+    if (n.project || n.kind === "Configuration") return project.cfg;
+    if (part(n)) return parent(n);
+    if (n.kind === "group") return n.parent?.path ? n.parent : project.cfg;
+    return n;
+  }
+
+  async function preview(n, paste, duplicate = false) {
+    const project = pathOf(n)[0];
+    const path = duplicate ? container(n).path : target(n, project).path;
+    const group = n.kind === "group" && !n.project && n.type !== "General" ? n.type : undefined;
+    const request = {path, paste, group};
+    const plan = await post({...request, op:"preview"});
+    saved([plan.path]);
+    const field = duplicate ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
+      esc(plan.names[0]) + '"></label>' : '<div style="overflow-wrap:anywhere"><b>' + esc(plan.names.join(", ")) + "</b></div>";
+    const missing = [...new Set([...plan.missing, ...plan.blocked])];
+    const warning = plan.blocked.length ? "Нельзя удалить обязательные ссылки или перенести поля формы." :
+      "В проекте нет этих объектов. При вставке IDE уберёт ссылки на них.";
+    const details = missing.length ? '<p class="warning">' + warning + '</p><ul class="wsUnsaved">' +
+      missing.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
+    const button = missing.length ? "Вставить без них" : duplicate ? "Скопировать" : "Вставить";
+    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + details + note,
+      plan.blocked.length ? "" : button, async () => {
+        if (plan.blocked.length) return false;
+        if (duplicate) request.name = $("treeCopyName").value.trim();
+        let {digest} = plan;
+        if (duplicate && request.name !== plan.names[0]) {
+          const next = await post({...request, op:"preview"});
+          if (next.blocked.length || JSON.stringify(next.missing) !== JSON.stringify(plan.missing))
+            throw Error("Ссылки изменились. Повторите копирование.");
+          digest = next.digest;
+        }
+        saved([plan.path]);
+        const result = await post({...request, op:"paste", digest});
+        undo.set(project, result);
+        $("wsDialog").close();
+        await window.refreshBorrowedMetadata(project, [result.path]);
+        const owner = project.byPath.get(result.path);
+        if (owner && owner !== project.cfg && !owner.children) await expand(owner);
+        const node = walkTree(owner === project.cfg ? project.children : owner?.children || [], item =>
+          item.label === result.names[0] && (result.paths.includes(item.path) ||
+          item.kind === "Command" && item.owner === result.path));
+        if (node) { locate(node); reveal(); }
+        status("Вставлено объектов — " + result.names.length + ". Отменить вставку можно в меню проекта.");
+      });
+    if (duplicate) $("treeCopyName").select();
+  }
+
+  async function paste(n, fallback) {
+    const request = treeRequest;
+    const data = await ideClipboard.read(mime, fallback ? null : "Скопируйте объект в IDE.");
+    if (request !== treeRequest) return;
+    if (data === undefined && fallback) return fallback();
+    return preview(n, data);
+  }
+
+  function actions(n, selection, fallback) {
+    const project = pathOf(n)[0];
+    if (!project?.cfg || project.project?.kind === "external") return [];
+    const group = n.kind === "group" && (n.project || project.schema.kinds[n.type] || ["Form","Template","Command","General","Queue"].includes(n.type));
+    if (!group && !container(n) && n.kind !== "Configuration" && !["Table","Cube","DimensionTable"].includes(n.kind)) return [];
+    const items = [];
+    if (container(n))
+      items.push(["Копировать","copy",() => ideClipboard.copy(mime,snapshot(n,selection)),false,mod+"C"]);
+    items.push(["Вставить","clipboard-paste",() => paste(n,fallback),false,mod+"V"]);
+    if (undo.has(project)) items.push(["Отменить вставку","undo-2",() => revert(project)]);
+    return items;
+  }
+
+  async function duplicate(n) {
+    return preview(n, (await snapshot(n)).data, true);
+  }
+  return {actions, container, duplicate};
+})();
