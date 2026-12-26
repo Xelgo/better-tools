@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from metadata import Dump
-from metadata_merge import Comparison
+from metadata_merge import Comparison, line_endings
 from projects import Workspace
 
 LF, CRLF = "\n", "\r\n"
@@ -191,7 +191,9 @@ class MergeNewlines(unittest.TestCase):
                 self.addCleanup(review.close)
                 project = dict(id="main", label="Дополнение", path=str(root), kind="extension")
                 review.compare(project, other, database=True)
-                review.apply([row["id"] for row in review.rows])
+                with patch("metadata_merge.line_endings", wraps=line_endings) as endings:
+                    review.apply([row["id"] for row in review.rows])
+                endings.assert_called_once()
                 self.assertEqual((root / CONFIG).read_bytes(), transferred(new, line, incoming_line).encode())
                 self.assertEqual((root / "Catalogs/Новый.xml").read_bytes(), added)
 

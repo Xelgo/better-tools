@@ -14,7 +14,7 @@ from xml.parsers import expat
 
 from creation import GENERATED
 from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribute_source
-from extension_forms import borrowed_items
+from extension_forms import borrowed_items, original
 from form_events import CATALOG, definitions, form_types, table_source
 from metadata import EXTERNAL_FORMATS
 from module_methods import ENDINGS, Module, line_number
@@ -812,7 +812,8 @@ class FormCheck:
         module = self.rel[:-4] + "/Module.bsl"
         found = self.check.module(module, self.rel, self.label)
         assigned = ACTION.search(self.check.texts.get(module, ""))
-        owner, types, paths = form_types(self.root, None)
+        source = original(self.check.dump, self.rel) if self.borrowed else None
+        owner, types, paths = form_types(self.root, source)
         events = {}
         for node in [self.root, *nodes]:
             label = "Form" if node is self.root else self.name(node)

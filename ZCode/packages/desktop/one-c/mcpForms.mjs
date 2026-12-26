@@ -127,8 +127,9 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       if (!changes?.length)
         return {
           revision,
-          properties: common.map(({ key, label, kind, value, mixed, choices, max }) => ({
+          properties: common.map(({ key, language, label, kind, value, mixed, choices, max }) => ({
             key,
+            language,
             label,
             kind,
             value: mixed ? null : value,
@@ -139,7 +140,9 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         };
       const patch = {};
       for (const { name, value } of changes) {
-        const prop = common.find((p) => p.key === name);
+        const prop = common.find((p) => p.key === name && p.language === undefined);
+        if (!prop && common.some((p) => p.key === name))
+          throw Error("У свойства " + name + " нет русского перевода, общего для всех элементов.");
         if (!prop || Array.isArray(value)) throw Error("Недоступное общее свойство " + name);
         if (project.extension && prop.kind === "picture" && String(value).startsWith("CommonPicture."))
           await resolve(await api("metadata"), fqn.parse(value), project);

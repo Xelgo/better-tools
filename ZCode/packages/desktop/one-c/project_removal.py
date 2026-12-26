@@ -3,8 +3,9 @@
 import os
 from pathlib import Path
 import stat
+from xml.etree import ElementTree as ET
 
-from sources import METADATA_DIRS, linked
+from sources import METADATA_DIRS, external_descriptor, identify, linked
 from storage import load_registry
 
 
@@ -45,6 +46,9 @@ def source_paths(project, workspace):
             if folder.resolve() != folder or folder.is_symlink():
                 raise ValueError("Нельзя удалять исходники по ссылке")
             entries = list(folder.iterdir())
+            # 同名配置的 Ext 目录不能当作外部对象的文件删除。
+            if (folder / "Configuration.xml").is_file():
+                raise ValueError("В одноимённой папке есть Configuration.xml. Удалите проект только из рабочей области.")
             parts = [p for p in entries if p.is_dir() and p.name.lower() in {"ext", "forms", "templates", "commands"}]
             if len(entries) == len(parts) and folder != workspace:
                 targets.append(folder)
@@ -53,6 +57,14 @@ def source_paths(project, workspace):
     else:
         if not (path / "Configuration.xml").is_file():
             raise ValueError("Не найден каталог выгрузки конфигурации")
+        # 同名外部处理或报表也使用此目录中的模块和表单。
+        try:
+            external_descriptor(path.with_name(path.name + ".xml"))
+        except (ValueError, ET.ParseError, LookupError):
+            pass
+        else:
+            raise ValueError("В этой папке есть файлы внешней обработки или отчёта. "
+                             "Удалите проект только из рабочей области.")
         entries = list(path.iterdir())
         targets = [p for p in entries if (p.is_dir() and p.name.lower() in METADATA_DIRS)
                    or (p.is_file() and p.name.lower() in ("configuration.xml", "configdumpinfo.xml"))]
@@ -74,6 +86,14 @@ def removal_targets(state, project, registry):
         if target.resolve(strict=True) != target or target.is_symlink():
             raise ValueError("Нельзя удалять исходники по ссылке")
         targets.append((target, target.lstat(), target == root))
+    # 注册后，同一路径下的项目可能已被替换。
+    if project.get("sourceUuid"):
+        try:
+            current = identify(root.parent, root)["uuid"]
+        except ET.ParseError:
+            raise ValueError("Не удалось прочитать UUID проекта. Удалите проект только из рабочей области.") from None
+        if project["sourceUuid"] != current:
+            raise ValueError("UUID проекта изменился. Удалите проект только из рабочей области.")
     return targets
 
 

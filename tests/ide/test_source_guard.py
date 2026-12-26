@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/des
 import sync_hashes
 from infobase_sync import Update
 from process_log import ProcessLog
-from source_guard import SOURCE_WATCH, SourceGuard, watcher_command
+from source_guard import SOURCE_WATCH, ProjectIndex, SourceGuard, watcher_command
 from storage import root_key
 
 
@@ -134,6 +134,61 @@ class GuardTest(unittest.TestCase):
             os.utime(self.module, ns=(original.st_atime_ns, original.st_mtime_ns))
             self.assertEqual(self.guard.snapshot(self.project)[self.rel], sha256(b"new").hexdigest())
             self.assertEqual(scan.call_count, 1)
+
+    def test_overflow_after_dequeue_forces_full_scan(self):
+        guard = SourceGuard([], self.folder / "sync", None)
+        index = guard.projects["main"] = ProjectIndex(self.project, guard.stopped)
+        index.hashes = {self.rel: "stale"}
+        guard.enqueue("main", {"Configuration.xml"})
+        guard.work.put(None)
+        batch = guard.pending["main"]
+        # The watcher reports an overflow just before the worker takes the lock.
+        with patch.object(guard, "lock") as lock:
+            lock.__enter__.side_effect = lambda: setattr(batch, "paths", None)
+            guard.run()
+        self.assertEqual(index.hashes[self.rel], sha256(b"old").hexdigest())
+
+    def test_deleted_file_needs_no_subtree_search(self):
+        class Hashes(dict):
+            def __iter__(self):
+                raise AssertionError("scanned the entire index")
+
+        index = ProjectIndex(self.project, threading.Event())
+        index.hashes = Hashes({self.rel: "old", "Configuration.xml": "keep"})
+        self.module.unlink()
+        index.update({self.rel}, ProcessLog(lambda _: None, "test", 1), 1)
+        self.assertEqual(index.hashes, {"Configuration.xml": "keep"})
+
+    def test_deleted_folders_need_one_search(self):
+        searches = []
+
+        class Hashes(dict):
+            def __iter__(self):
+                searches.append(1)
+                return super().__iter__()
+
+        names = ["Catalogs/Нет1", "Catalogs/Нет1/Ext", "Catalogs/Нет2", "Catalogs/Нет2/Ext"]
+        index = ProjectIndex(self.project, threading.Event())
+        index.hashes = Hashes({name + "/Ext/ObjectModule.bsl": "old" for name in names[::2]})
+        index.hashes["Catalogs/Нет10.xml"] = "keep"
+        index.update(set(names), ProcessLog(lambda _: None, "test", 1), 1)
+        self.assertEqual(dict(index.hashes.items()), {"Catalogs/Нет10.xml": "keep"})
+        self.assertEqual(len(searches), 1)
+
+    def test_file_replaces_indexed_directory(self):
+        index = ProjectIndex(self.project, threading.Event())
+        index.hashes = {self.rel + "/Old.xml": "old"}
+        index.update({self.rel}, ProcessLog(lambda _: None, "test", 1), 1)
+        self.assertEqual(index.hashes, {self.rel: sha256(b"old").hexdigest()})
+
+    def test_directory_replaces_indexed_file(self):
+        index = ProjectIndex(self.project, threading.Event())
+        index.hashes = {self.rel: "old"}
+        self.module.unlink()
+        self.module.mkdir()
+        (self.module / "New.xml").write_bytes(b"new")
+        index.update({self.rel}, ProcessLog(lambda _: None, "test", 1), 1)
+        self.assertEqual(index.hashes, {self.rel + "/New.xml": sha256(b"new").hexdigest()})
 
     def test_overflows_during_scan_require_one_followup_per_project(self):
         other = self.folder / "other"
