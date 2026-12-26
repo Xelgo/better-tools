@@ -718,9 +718,11 @@ def _project(raw, changes=()):
                     editable[ids[field]] = (ids[field], key, packages, False)
                     continue
             if metadata_settings and el.tag == "EventSubscription" and key == "Source":
-                if not field.attrib and all(not len(item) and not item.attrib and
-                                            item.tag == source_tag(item.text or "") for item in field):
-                    value = "\n".join(item.text for item in field)
+                if not field.attrib and not (field.text or "").strip() and all(
+                        item.tag in {"Type", "TypeSet"} and not len(item) and not item.attrib
+                        and re.fullmatch(r"\S+", (item.text or "").strip())
+                        and not (item.tail or "").strip() for item in field):
+                    value = "\n".join(item.text.strip() for item in field)
                     add(field, key, value, "multiline")
                     editable[ids[field]] = (ids[field], "Source", value, False)
                     continue
@@ -1161,9 +1163,15 @@ def _apply_values(raw, editable, changes, sparse):
             continue
         if kind == "Source":
             items = [s.strip() for s in value.splitlines() if s.strip()]
-            if len(set(items)) != len(items) or not all(map(source_tag, items)):
+            original = {ref: f"{path}.{i}" for i, ref in enumerate(before.splitlines())}
+            if len(set(items)) != len(items) or any(s not in original and not source_tag(s) for s in items):
                 raise ValueError("Укажите уникальные типы источников подписки")
-            content = _children_xml(raw, path, [f"<v8:{source_tag(s)}>{s}</v8:{source_tag(s)}>" for s in items])
+            retained = {original[s]: s for s in items if s in original}
+            # 未知的来源可能来自其他平台版本，保留用户没有移除的原始 XML 元素。
+            saved = {retained[key]: raw[start:stop].decode("utf8")
+                     for key, (start, stop) in _spans(raw, retained, whole=True).items()} if retained else {}
+            content = _children_xml(raw, path, [saved[s] if s in saved else f"<v8:{source_tag(s)}>{s}</v8:{source_tag(s)}>"
+                                                for s in items])
             collections[path] = f"<Source>{content}</Source>".encode() if items else b"<Source/>"
             continue
         if kind == "Value" and insert_locale in configuration.VALUES:
