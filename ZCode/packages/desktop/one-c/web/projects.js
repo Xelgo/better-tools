@@ -135,6 +135,7 @@ window.projects = (() => {
     }
     paint();
     if (tabs.length || !$("tabList").hidden) drawTabs();
+    gitTools.projectsChanged();
     // The Git commands depend on the repositories. The first time initPanels does it.
     if (panelDock.refresh) buttonBar.refresh();
   }
@@ -173,11 +174,12 @@ window.projects = (() => {
     const names = new Set(own.map((n) => n.label.toLowerCase()));
     return [...own, ...inherited.filter((n) => !names.has(n.label.toLowerCase()))];
   }
-  async function post(body, route = "workspace") {
+  async function post(body, route = "workspace", signal) {
     const r = await fetch("/api/" + route, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify({ revision: data.revision, ...body }),
+      signal,
     });
     const result = await r.json();
     if (!r.ok) throw Error(result.error);

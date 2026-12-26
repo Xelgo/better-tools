@@ -255,6 +255,10 @@ function treeMenu(n) {
   const extra = [];
   if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
     extra.push(command("Исходный XML", {kind:"xml"}, () => show(n, "xml")));
+  const source = n.owner || n.path, project = source && projects.forPath(source)?.project;
+  if (project?.gitRoot)
+    extra.push(command("Показать историю", "history", () =>
+      gitTools.showHistory(project.id, source.slice(project.prefix.length), !n.owner)));
   if (n.path && !n.owner && projects.forPath(n.path)?.project?.gitRoot)
     extra.push(command("Сравнить или заменить из Git…", "git-compare", () => gitTools.select(n.workspaceId, n.path)));
   if (code && projects.forPath(code.path)?.project?.gitRoot)

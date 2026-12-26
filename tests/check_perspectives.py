@@ -62,6 +62,8 @@ def check(root, pw):
         page.click("#gitHistory .gitClose")
         page.click("#gitShowHistory")
         page.click("#gitCommits [data-hash]")
+        expect(page.locator("#gitCommitInfo h3")).to_have_text("initial")
+        page.click("#gitCommitInfo [data-patch]")
         expect(page.locator("#gitPatch")).to_contain_text("initial")
         expect(page.locator("#gitHint")).to_be_hidden()
         page.get_by_role("button", name="Текст.txt", exact=True).first.click()

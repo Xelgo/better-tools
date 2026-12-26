@@ -1,20 +1,20 @@
 """The comparison of Git: a wrong path, names for the path field and the list of the history."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+import os
 import subprocess
 import unittest
 
 from test_module_panel import Browser, COMMON, MANAGER, expect
 
 SUBJECT = "Очень длинное сообщение коммита " * 10
-MOMENT = int(datetime(2026, 12, 25, 12, tzinfo=timezone.utc).timestamp() * 1000)
-# The list and the changes come from the Git module of the desktop, which tests do not build.
+MOMENT = "2026-12-25T12:00:00Z"
+# The changes come from the Git module of the desktop, which tests do not build.
 SNAPSHOT = dict(
     summary=dict(repoRoot="/repo", branchName="main", ahead=0, behind=0, trackingBranchName=""),
     branches=[dict(name="main", isCurrent=True)], refs=[], remotes=[], stashes=[], stagedChanges=[],
     unstagedChanges=[],
-    commits=[dict(hash="a" * 40, subject=SUBJECT, authorName="Автор", authoredAtMs=MOMENT)])
+    commits=[dict(hash="a" * 40, subject=SUBJECT, authorName="Автор", authoredAtMs=0)])
 
 
 class GitWindow(Browser):
@@ -22,10 +22,11 @@ class GitWindow(Browser):
         super().setUp()
         self.git("init", "-q")
         self.git("add", ".")
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "Начало")
+        self.git("-c", "user.name=Автор", "-c", "user.email=test@example.org", "commit", "-qm", SUBJECT)
 
     def git(self, *args):
-        subprocess.run(["git", "-C", str(self.root), *args], check=True)
+        subprocess.run(["git", "-C", str(self.root), *args], check=True,
+                       env=dict(os.environ, GIT_AUTHOR_DATE=MOMENT, GIT_COMMITTER_DATE=MOMENT))
 
     @contextmanager
     def window(self):
@@ -43,7 +44,7 @@ class GitWindow(Browser):
             page.route("**/api/git", answer)
             page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
             page.click("#perspective button[value=git]")
-            expect(page.locator("#gitCommits button")).to_have_count(1)
+            expect(page.locator("#gitCommits [data-hash]")).to_have_count(1)
             page.click("#gitDiffTab")
             yield page, asked
 
@@ -75,6 +76,50 @@ class GitWindow(Browser):
             compare(MANAGER)
             expect(result).to_contain_text("deleted file")
 
+    def test_disconnected_project_is_not_read(self):
+        with self.window() as (page, _):
+            read = []
+            page.on("request", lambda request: read.append(request.url) if "git-history" in request.url else None)
+            page.select_option("#gitAction", "disconnect")
+            rows, note = page.locator("#gitCommits [data-hash]"), page.locator("#gitHistoryStatus")
+            text = 'Git отключён. Нажмите "Обновить", чтобы подключить.'
+            expect(rows).to_have_count(0)
+            expect(note).to_have_text(text)
+            self.assertEqual(page.evaluate("gitHistory.watched()"), "")
+            page.click("#perspective button[value=development]")
+            page.click("#perspective button[value=git]")
+            page.fill("#gitAuthor", "Автор")
+            page.wait_for_timeout(600)
+            expect(note).to_have_text(text)
+            self.assertEqual(read, [])
+            page.click("#gitRefresh")
+            expect(rows).to_have_count(1)
+
+    def test_whole_patch(self):
+        with self.window() as (page, _):
+            page.locator("#gitCommits [data-hash]").click()
+            page.click("#gitCommitInfo [data-patch]")
+            expect(page.locator("#gitPatch")).to_contain_text("new file mode")
+
+    def test_height_of_the_panel_is_kept(self):
+        with self.session() as page:
+            # The page saves the layout after the first change of it.
+            page.evaluate("panelDock.rememberInspector(!panelDock.bslInspector())")
+            for _ in range(300):
+                layout = self.layout(page)
+                if layout and "git" in layout.get("perspectives", {}):
+                    break
+                page.wait_for_timeout(50)
+            # From now on only the test writes the layout, not the page.
+            page.route("**/api/layout", lambda route: route.fulfill(json={"saved": True}))
+            layout["perspectives"]["git"]["sizes"]["bottom"] = 230
+            self.assertTrue(self.layout(page, **layout).ok)
+        with self.session() as page:
+            page.click("#perspective button[value=git]")
+            height = page.locator("#gitHistory").evaluate(
+                "e => e.closest('[data-dock-edge]').style.getPropertyValue('--size')")
+            self.assertEqual(height, "230px")
+
     def test_comparison_covers_the_middle(self):
         shown = """() => [...document.querySelector("#middle > section").children]
             .filter(e => getComputedStyle(e).display !== "none").map(e => e.id)"""
@@ -97,22 +142,28 @@ class GitWindow(Browser):
 
     def test_history_shows_date_and_author(self):
         with self.window() as (page, _):
-            row = page.locator("#gitCommits button")
-            expect(row.locator("small")).to_have_text("25.12.2026 · Автор")
-            for width, dark in ((1500, False), (800, True)):
+            row = page.locator("#gitCommits [data-hash]")
+            expect(row.locator(".gitAuthorName")).to_have_text("Автор")
+            expect(row.locator(".gitDate")).to_contain_text("25.12.2026")
+            # In a narrow panel the author and the date take the second line.
+            for width, dark, wide in ((1500, False, True), (800, True, False)):
                 with self.subTest(width=width):
                     page.set_viewport_size(dict(width=width, height=900))
                     page.evaluate("dark => document.body.classList.toggle('dark', dark)", dark)
-                    look = row.evaluate("""e => {
-                        const [text, meta] = e.querySelectorAll("span, small");
+                    expect(page.locator("#gitHistoryPanes.narrow")).to_have_count(0 if wide else 1)
+                    look = row.evaluate("""(e, wide) => {
+                        const [text, author, date] = [".gitSubject > span:last-child", ".gitAuthorName", ".gitDate"]
+                            .map(name => e.querySelector(name));
+                        const [a, b, c] = [text, author, date].map(part => part.getBoundingClientRect());
                         return {
-                            oneLine: e.getBoundingClientRect().height < 40,
+                            height: e.getBoundingClientRect().height === (wide ? 24 : 40),
                             cut: getComputedStyle(text).textOverflow === "ellipsis" && text.scrollWidth > text.clientWidth,
-                            beside: meta.getBoundingClientRect().left >= text.getBoundingClientRect().right,
-                            inside: meta.getBoundingClientRect().right <= e.getBoundingClientRect().right,
-                            muted: getComputedStyle(meta).color !== getComputedStyle(text).color,
+                            placed: wide ? b.left >= a.right : b.top >= a.bottom - 1,
+                            inOrder: c.left >= b.right,
+                            inside: c.right <= e.getBoundingClientRect().right,
+                            muted: getComputedStyle(author).color !== getComputedStyle(text).color,
                         };
-                    }""")
+                    }""", wide)
                     self.assertEqual(look, dict.fromkeys(look, True))
 
 
