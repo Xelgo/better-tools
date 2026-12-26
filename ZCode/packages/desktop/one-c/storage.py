@@ -463,16 +463,20 @@ def migrate_folder(old, dest):
     old.rmdir()
 
 
+def prepare_external_ignores(root):
+    # 既有仓库可能整体忽略 .BetterTools。只放行可移植标记，保留其余规则。
+    add_ignore_rules(root / ".gitignore", [b"/bin/"])
+    add_ignore_rules(root / ".gitignore",
+                     [b"!/.BetterTools/", b"/.BetterTools/*", b"!/.BetterTools/external-folder.json"])
+    add_ignore_rules(local_dir(root) / ".gitignore", [b"!/external-folder.json"])
+
+
 def prepare_source(root, workspace, projects=None):
     if is_service_path(root):
         raise ValueError("Выберите папку вне служебных каталогов IDE")
     folder = prepare_private_dir(local_dir(root))
     if checked(root / EXTERNAL_FOLDER_MARKER).is_file():
-        # 既有仓库可能整体忽略 .BetterTools。只放行可移植标记，保留其余规则。
-        add_ignore_rules(root / ".gitignore", [b"/bin/"])
-        add_ignore_rules(root / ".gitignore",
-                         [b"!/.BetterTools/", b"/.BetterTools/*", b"!/.BetterTools/external-folder.json"])
-        add_ignore_rules(folder / ".gitignore", [b"!/external-folder.json"])
+        prepare_external_ignores(root)
     legacy = checked(root / ".build" / "BetterTools")
     artifacts = project_data(root, workspace, projects)
     if legacy.is_dir():

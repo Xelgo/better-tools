@@ -210,7 +210,7 @@ def reader(root):
 
 
 class MCP:
-    def __init__(self, proc):
+    def __init__(self, proc, *, select_project=True):
         self.proc, self.seq = proc, 0
         self.request(
             "initialize",
@@ -222,7 +222,8 @@ class MCP:
         )
         self.request("notifications/initialized", {}, True)
         self.tools = {t["name"] for t in self.request("tools/list", {})["tools"]}
-        self.project = self.call("list_projects")["projects"][0]["name"]
+        if select_project:
+            self.project = self.call("list_projects")["projects"][0]["name"]
 
     def request(self, method, params, notify=False):
         self.seq += 1

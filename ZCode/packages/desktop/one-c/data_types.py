@@ -42,6 +42,12 @@ QUALIFIERS = {
 }
 
 
+class MissingTypeReference(ValueError):
+    def __init__(self, kind, name):
+        super().__init__("Выберите существующий объект для ссылки")
+        self.fqn = f"{kind}.{name}"
+
+
 def read_types(field, form=False):
     """Return None for a description the editor cannot round-trip safely."""
     result = []
@@ -202,8 +208,10 @@ def description(spec, cfg, numeric=False, *, form=False):
         elif kind in groups and name:
             if known is None:
                 known = {(obj.tag, obj.text) for obj in cfg.findall("ChildObjects/*")} if cfg is not None else set()
-            if (groups[kind], name) not in known or not name.isidentifier():
+            if not name.isidentifier():
                 raise ValueError("Выберите существующий объект для ссылки")
+            if (groups[kind], name) not in known:
+                raise MissingTypeReference(groups[kind], name)
             target = sets if kind in ("DefinedType", "Characteristic") else simple
             target.append(f"cfg:{kind}.{name}")
         elif kind in REFS or kind == "AnyIBRef":

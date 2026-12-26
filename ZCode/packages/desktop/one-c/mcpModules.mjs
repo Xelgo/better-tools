@@ -1,5 +1,5 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
-import { findProject } from "./mcpCheck.mjs";
+import { findProject, findProjectByName } from "./mcpCheck.mjs";
 
 /** The main configuration. With projectName it also checks that the caller means this project. */
 export async function mainProject(api, projectName) {
@@ -16,16 +16,19 @@ export async function mainProject(api, projectName) {
 }
 
 /** A configuration or an extension for the metadata tools. Its requests and answers use paths without a prefix. */
-export async function metadataProject(api, projectName, change = false) {
+export async function metadataProject(api, projectName, change = false, allowExternal = false) {
   const project = await findProject(api, projectName, change);
-  if (project.kind === "external")
-    throw Error("Метаданные внешних отчётов и обработок через MCP не меняются, доступны их модули и СКД.");
+  if (project.kind === "external") {
+    if (!allowExternal) throw Error("Инструмент недоступен для внешнего отчёта или обработки.");
+    return { ...scope(api, project), external: true };
+  }
   if (project.kind !== "extension") return scope(api, project);
-  const { projects } = await api("workspace");
+  const { projects, revision } = await api("workspace");
   const source = projects.find((p) => p.id === project.owner);
   return {
     ...scope(api, project),
     extension: true,
+    workspaceRevision: revision,
     source: source && scope(api, source),
     // The command "Перейти к оригиналу" of the IDE. It finds the original by UUID.
     original: async ({ path, node, kind }) => {
@@ -40,11 +43,50 @@ export async function metadataProject(api, projectName, change = false) {
 
 /** The same for the tools that change metadata. */
 export const changedProject = (api, projectName) => metadataProject(api, projectName, true);
+export const objectProject = (api, projectName) => metadataProject(api, projectName, false, true);
+export const changedObjectProject = (api, projectName) => metadataProject(api, projectName, true, true);
 
-const scope = (api, { prefix }) => ({
+const scope = (api, { prefix, id, label, path }) => ({
+  id,
+  name: label,
+  projectPath: path,
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
   local: (path) => path.slice(prefix.length),
 });
+
+async function borrowObject(source, resolve, fqn, mainAttribute) {
+  const { path, kind, node, revision } = await resolve(await source.api("metadata"), fqn, source);
+  const form = ["Form", "CommonForm"].includes(kind);
+  return {
+    path,
+    form,
+    // ref is a position in the XML, so it is valid only for the revision that has been read.
+    item: {
+      kind,
+      name: node.name,
+      ref: node.parent ? node.id : "",
+      sourceRevision: revision,
+      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
+    },
+  };
+}
+
+export async function borrowReferenceHint(resolve, project, fqn) {
+  const { source } = project;
+  if (!source || !fqn) return;
+  const { path, item } = await borrowObject(source, resolve, fqn);
+  // 只验证借用计划，原始写入失败后不自动修改扩展。
+  const result = await source.api("workspace", path, {
+    op: "previewBorrow",
+    revision: project.workspaceRevision,
+    id: project.id,
+    ...item,
+  });
+  if (result.created) {
+    const args = JSON.stringify({ projectName: project.name, fqn });
+    return `${fqn} доступен для заимствования из связанной конфигурации ${JSON.stringify(source.name)}. Вызовите borrow_metadata(${args}) и повторите исходную операцию.`;
+  }
+}
 
 /** Runs the command "Добавить в расширение" of the IDE. All its rules are in extension_borrow.py. */
 export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath, mainAttribute }) {
@@ -60,19 +102,7 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   let path = modulePath;
   let item = { kind: "bsl", mainAttribute };
   let form = false;
-  if (fqn) {
-    const found = await resolve(await source.api("metadata"), fqn, source);
-    path = found.path;
-    form = ["Form", "CommonForm"].includes(found.kind);
-    // ref is a position in the XML, so it is valid only for the revision that has been read.
-    item = {
-      kind: found.kind,
-      name: found.node.name,
-      ref: found.node.parent ? found.node.id : "",
-      sourceRevision: found.revision,
-      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
-    };
-  }
+  if (fqn) ({ path, item, form } = await borrowObject(source, resolve, fqn, mainAttribute));
   if (mainAttribute === "Layout") {
     if (!form) throw Error("Для Layout укажите fqn формы.");
     item.mainAttribute = "";
@@ -91,6 +121,17 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   };
 }
 
+export function externalFolderProject(project, projects, apps) {
+  const owner = projects.find((p) => p.id === project.owner);
+  const id = project.buildApplicationId;
+  const app = apps.find((a) => a.id === id && a.owner === owner?.id);
+  return {
+    id: project.id, name: project.label, kind: project.kind, path: project.path,
+    configurationId: owner?.id ?? null, configuration: owner?.label ?? null,
+    buildApplication: id ? { id, name: app?.base.name ?? null } : null,
+  };
+}
+
 export async function listProjects(api) {
   const { projects, apps, defaults } = await api("workspace");
   const label = (id) => projects.find((p) => p.id === id)?.label;
@@ -100,10 +141,12 @@ export async function listProjects(api) {
     projects: [...projects]
       .sort((a, b) => order(a) - order(b))
       .map((p) => ({
-        id: p.id,
-        name: p.label,
-        kind: p.kind,
-        ...(p.kind !== "configuration" && { configuration: label(p.owner) ?? null }),
+        ...(p.kind === "externalFolder" ? externalFolderProject(p, projects, apps) : {
+          id: p.id,
+          name: p.label,
+          kind: p.kind,
+          ...(p.kind !== "configuration" && { configuration: label(p.owner) ?? null }),
+        }),
         applications: apps
           .filter((app) => app.owner === p.id)
           .map((app) => ({
@@ -113,6 +156,29 @@ export async function listProjects(api) {
             updates: app.updates.map(label),
           })),
       })),
+  };
+}
+
+export async function createExternalMember(api, { projectName, kind, name }) {
+  const { projects, revision } = await api("workspace");
+  const folder = findProjectByName(projects, projectName, true);
+  if (folder.kind !== "externalFolder")
+    throw Error("Укажите в projectName общую папку внешних объектов из list_projects (kind=externalFolder).");
+  // 从同一个工作区快照读取目标和版本，交给 IDE 已有的创建操作。
+  const { projects: updated } = await api("workspace", "Configuration.xml", {
+    op: "newExternalMember",
+    revision,
+    id: folder.id,
+    kind,
+    name,
+  });
+  const member = updated.find((p) => p.externalFolder === folder.id && p.label === name);
+  return {
+    projectId: member.id,
+    projectName: member.label,
+    configuration: updated.find((p) => p.id === member.owner)?.label ?? null,
+    path: `${member.label}/${member.entry}`,
+    modulePath: `${member.label}/Ext/ObjectModule.bsl`,
   };
 }
 
@@ -144,7 +210,8 @@ async function save(api, { projectName, modulePath, revision }, change) {
   const { prefix, kind } = await findProject(api, projectName);
   await moduleDocument(api, prefix, modulePath);
   const saved = await api("save", prefix + modulePath, { revision, ...change });
-  return { modulePath, project: kind, revision: saved.revision, ...saved.method };
+  return { modulePath, project: kind, revision: saved.revision, ...saved.method,
+    ...(saved.externalBuild && { build: saved.externalBuild }) };
 }
 
 export const writeModule = (api, { source, ...args }) => save(api, args, { text: source });

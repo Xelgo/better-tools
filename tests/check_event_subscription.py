@@ -147,12 +147,12 @@ def exercise(root):
         browser.close()
 
 
-def linked_project(base):
+def linked_project(base, source_type):
     workspace, root = base / "workspace", base / "linked"
-    doc, foreign_doc, sub, old_type, old_name, handler = (name() for _ in range(6))
+    doc, foreign_doc, sub, old_name, handler = (name() for _ in range(5))
     descriptor_path = f"EventSubscriptions/{sub}.xml"
     file = root / descriptor_path
-    unknown = f"cfg:{old_type}.{old_name}"
+    unknown = f"{source_type}.{old_name}"
     old_entry = f"<v8:TypeSet>{unknown}</v8:TypeSet>"
     known = f"cfg:DocumentObject.{doc}"
     write(workspace, "Configuration.xml", descriptor("Configuration", name(), f"<Document>{foreign_doc}</Document>"))
@@ -161,8 +161,9 @@ def linked_project(base):
           f"<Document>{doc}</Document><EventSubscription>{sub}</EventSubscription>"))
     write(root, f"Documents/{doc}.xml", descriptor("Document", doc))
     write(root, descriptor_path, descriptor("EventSubscription", sub,
-          properties=f"<Source><v8:Type>{known}</v8:Type>{old_entry}</Source>"
-                     f"<Event>OnWrite</Event><Handler>CommonModule.{handler}.{sub}</Handler>"))
+          properties=f"<Source>{old_entry}</Source>"
+                     f"<Event>OnWrite</Event><Handler>CommonModule.{handler}.{sub}</Handler>")
+          .replace('xmlns:v8=', 'xmlns:foreign="urn:synthetic-source" xmlns:v8=', 1))
     original = file.read_bytes()
 
     with reader(workspace) as url, sync_playwright() as pw:
@@ -178,6 +179,7 @@ def linked_project(base):
         expect(page.locator("#tree .projectRow")).to_have_count(2)
 
         source = page.locator('#palette [data-key="Source"] select')
+        raw_event = page.locator('#palette [data-key="Event"] input')
         edit = page.locator('#palette [title="Выбрать источники"]')
         dialog = page.locator("#metadataDialog")
         document = dialog.get_by_role("checkbox", name="ДокументОбъект." + doc, exact=True)
@@ -194,19 +196,17 @@ def linked_project(base):
             page.wait_for_function("!active.saving && !active.dirty")
 
         open_sub()
-        expect(source).to_have_value(known + "\n" + unknown)
+        expect(source).to_have_value(unknown)
+        expect(raw_event).to_have_value("OnWrite")
         edit.click()
-        expect(document).to_be_checked()
         expect(missing).to_be_checked()
         page.fill("#metadataSearch", foreign_doc)
         expect(dialog.get_by_role("checkbox")).to_have_count(0)
         page.fill("#metadataSearch", "")
-        document.uncheck()
         missing.uncheck()
         page.click("#metadataCancel")
-        expect(source).to_have_value(known + "\n" + unknown)
+        expect(source).to_have_value(unknown)
         edit.click()
-        expect(document).to_be_checked()
         expect(missing).to_be_checked()
         catalog.check()
         page.keyboard.press("Escape")
@@ -217,26 +217,29 @@ def linked_project(base):
         assert page.evaluate("!active.dirty") and file.read_bytes() == original
 
         edit.click()
-        catalog.check()
+        page.fill("#metadataSearch", doc)
+        document.check()
         page.click("#metadataDone")
-        expect(source).to_have_value(known + "\n" + unknown + "\ncfg:CatalogObject")
+        expect(source).to_have_value(unknown + "\n" + known)
+        expect(raw_event).to_have_value("OnWrite")
         assert file.read_bytes() == original
         save()
         assert old_entry in file.read_text("utf-8-sig")
-        assert [(item.tag, item.text) for item in xml(file)[0].find("Properties/Source")] == [
-            ("Type", known), ("TypeSet", unknown), ("TypeSet", "cfg:CatalogObject")]
+        props = xml(file)[0].find("Properties")
+        assert [(item.tag, item.text) for item in props.find("Source")] == [("TypeSet", unknown), ("Type", known)]
+        assert props.findtext("Event") == "OnWrite"
 
         page.reload()
         open_sub()
+        expect(raw_event).to_have_value("OnWrite")
         edit.click()
         expect(document).to_be_checked()
         expect(missing).to_be_checked()
-        expect(catalog).to_be_checked()
         missing.uncheck()
-        catalog.uncheck()
         page.click("#metadataDone")
         expect(source).to_have_value(known)
         event = page.locator('#palette [data-key="Event"] select')
+        expect(event).to_have_value("OnWrite")
         event.select_option("Posting")
         save()
 
@@ -315,6 +318,7 @@ if __name__ == "__main__":
             platform(Path(base), binary)
     with TemporaryDirectory() as base:
         exercise(Path(base) / "src")
-    with TemporaryDirectory() as base:
-        linked_project(Path(base))
+    for source_type in ("cfg:DefinedType", "foreign:DocumentObject"):
+        with TemporaryDirectory() as base:
+            linked_project(Path(base), source_type)
     print("Event subscription OK")

@@ -17,10 +17,14 @@ def binding(state, body):
             "Укажите однозначный проект конфигурации из list_projects (projectName и projectId)."
         )
     project = projects[0]
+    return project, bound_application(state, project["id"], body)
+
+
+def bound_application(state, project_id, body):
     apps = [
         a
         for a in state["apps"]
-        if a["owner"] == project["id"] and body.get("applicationId", a["id"]) == a["id"]
+        if a["owner"] == project_id and body.get("applicationId", a["id"]) == a["id"]
     ]
     if not apps:
         raise ValueError("К проекту не привязана такая база. Проверьте list_projects.")
@@ -28,7 +32,7 @@ def binding(state, body):
         raise ValueError(
             "Привязано несколько баз. Передайте applicationId из list_projects."
         )
-    return project, apps[0]
+    return apps[0]
 
 
 OTHER = (' Получить её целиком можно в IDE, в меню базы: "Выгрузить конфигурацию/расширение в XML…" или '

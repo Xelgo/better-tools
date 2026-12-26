@@ -9,21 +9,21 @@ window.subscriptions = (() => {
   const collator = new Intl.Collator("ru");
 
   function events(t, value) {
-    const groups = sources(value).map(ref => t.doc.subscriptionTypes[typeKey(ref)]?.events || []);
+    const groups = sources(value).map(ref => t.doc.subscriptionTypes[typeKey(ref)]?.events);
+    // 存在未识别的来源时，无法判断现有事件是否兼容。
+    if (groups.includes(undefined)) return null;
     return (groups[0] || []).filter(event => groups.every(group =>
       group.some(other => other.alias === event.alias && other.args === event.args)));
   }
 
   function selected(t, node) {
     const alias = read(t, node, "Event");
-    return events(t, read(t, node, "Source")).find(e => e.alias === alias);
+    return events(t, read(t, node, "Source"))?.find(e => e.alias === alias);
   }
 
   function eventField(t, node, p) {
-    const source = read(t, node, "Source");
-    const items = events(t, source);
-    // 未识别的外部类型仍允许沿用原来的文本编辑方式。
-    if (sources(source).some(ref => !Object.hasOwn(t.doc.subscriptionTypes, typeKey(ref)))) return p;
+    const items = events(t, read(t, node, "Source"));
+    if (!items) return p;
     const choices = { "": "" };
     for (const e of items) choices[e.alias] = e.name;
     const current = valueOfProp(t, p);
@@ -37,7 +37,8 @@ window.subscriptions = (() => {
     const values = [{ id: p.id, before, after }];
     const event = prop(node, "Event");
     const current = event && valueOfProp(t, event);
-    if (current && !events(t, after).some(e => e.alias === current)) {
+    const available = events(t, after);
+    if (current && available && !available.some(e => e.alias === current)) {
       values.push({ id: event.id, before: current, after: "" });
     }
     t.history.push({ ref: node.id, page: t.objectPage, values });
