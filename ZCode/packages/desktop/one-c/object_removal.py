@@ -97,6 +97,12 @@ class ObjectTarget(Target):
             if not search and key.startswith(self.fqn+".") and not data.mode(uid):
                 raise ValueError("Недоступно удаление вложенного объекта " + key)
         self.assets = b"" if search else asset_digest(self.folder)
+        # 导出可能没有 ConfigDumpInfo，独立描述文件中的 UUID 仍受供应商规则约束。
+        if not search and data.rules:
+            for path in self.folder.rglob("*.xml"):
+                child = path.relative_to(dump.root).as_posix()
+                if "Ext" not in path.relative_to(self.folder).parts and not data.mode(dump.owner_id(child)):
+                    raise ValueError("Недоступно удаление вложенного объекта " + child)
         self.key = (str(dump.root) + "\0" + rel + "\0").encode() + sha256(raw).digest() + sha256(self.raw).digest() + self.assets
         self.generated = {e.get("name", "").casefold() for e in obj.findall("InternalInfo/GeneratedType")}
         self.generated.update((kind + suffix + "." + name).casefold() for suffix in ("Ref", "Object", "List", "Manager"))

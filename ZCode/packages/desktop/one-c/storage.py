@@ -332,14 +332,29 @@ def move_verified(source, target, *, on_verified=None):
         shutil.copystat(path, dest)
         if on_verified:
             on_verified(dest)
-    for path in reversed(entries):
-        if path in files:
-            now, old = checked(path).lstat(), files[path]
-            if not os.path.samestat(now, old) or (now.st_size, now.st_mtime_ns) != (old.st_size, old.st_mtime_ns):
-                raise ValueError(f"Файл изменился при переносе · {path}")
-            path.unlink()
-        else:
-            checked(path).rmdir()
+    removed = []
+    try:
+        for path in reversed(entries):
+            if path in files:
+                now, old = checked(path).lstat(), files[path]
+                if not os.path.samestat(now, old) or (now.st_size, now.st_mtime_ns) != (old.st_size, old.st_mtime_ns):
+                    raise ValueError(f"Файл изменился при переносе · {path}")
+                path.unlink()
+            else:
+                checked(path).rmdir()
+            removed.append(path)
+    except BaseException:
+        # 文件占用可能中断删除。先恢复父目录，不覆盖期间新建的文件。
+        for path in reversed(removed):
+            if checked(path).exists():
+                continue
+            if path in files:
+                saved = checked(target / path.relative_to(source))
+                publish_base(saved, path)
+                shutil.copystat(saved, path)
+            else:
+                path.mkdir()
+        raise
 
 
 def atomic_write(path, content):

@@ -82,12 +82,12 @@ class RemovalSafety(unittest.TestCase):
                 return os.stat_result((*info[:2], info.st_dev + 1, *info[3:]))
             return info
 
-        def remove(path):
+        def remove(path, **kwargs):
             if path == held:
                 self.assertFalse((source / nested.parent).exists())
                 if os.name != "nt":
                     raise PermissionError("busy")
-            unlink(path)
+            unlink(path, **kwargs)
 
         if archive.stat().st_dev == source.stat().st_dev:
             self.enterContext(patch.object(Path, "stat", other_volume))

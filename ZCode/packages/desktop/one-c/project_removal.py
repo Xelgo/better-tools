@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import stat
 
-from sources import METADATA_DIRS, linked
+from sources import METADATA_DIRS, identify, linked
 from storage import load_registry
 
 
@@ -45,6 +45,9 @@ def source_paths(project, workspace):
             if folder.resolve() != folder or folder.is_symlink():
                 raise ValueError("Нельзя удалять исходники по ссылке")
             entries = list(folder.iterdir())
+            # 同名配置的 Ext 目录不能当作外部对象的文件删除。
+            if (folder / "Configuration.xml").is_file():
+                raise ValueError("В одноимённой папке есть Configuration.xml. Удалите проект только из рабочей области.")
             parts = [p for p in entries if p.is_dir() and p.name.lower() in {"ext", "forms", "templates", "commands"}]
             if len(entries) == len(parts) and folder != workspace:
                 targets.append(folder)
@@ -74,6 +77,9 @@ def removal_targets(state, project, registry):
         if target.resolve(strict=True) != target or target.is_symlink():
             raise ValueError("Нельзя удалять исходники по ссылке")
         targets.append((target, target.lstat(), target == root))
+    # 注册后，同一路径下的项目可能已被替换。
+    if project.get("sourceUuid") and project["sourceUuid"] != identify(root.parent, root)["uuid"]:
+        raise ValueError("UUID проекта изменился. Удалите проект только из рабочей области.")
     return targets
 
 
