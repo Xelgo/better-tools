@@ -1,0 +1,330 @@
+"""A control, its pictures and selected module references share one form draft."""
+
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from check_forms import expect, project, reader, sync_playwright
+from app import Conflict, commit, revision, save
+from form_rename import rename
+from incremental import VersionIndex, zip_steps
+from metadata import Dump, xml
+from properties import inspect_xml, patch_xml
+from storage import runtime, workspace_scope
+from test_form_elements import OUTSIDE, TABLE
+
+ITEMS = TABLE.format(path="Объект.Строки").replace(
+    "</SearchStringAddition>", '<ContextMenu name="СтрокиСтрокаПоискаКонтекстноеМеню" id="60"/></SearchStringAddition>'
+) + OUTSIDE + """
+<PictureDecoration name="Знак" id="61"><Picture><xr:Abs>Picture.png</xr:Abs></Picture>
+<ExtendedTooltip name="ЗнакРасширеннаяПодсказка" id="62"/></PictureDecoration>"""
+CODE = """Процедура СтрокиПриИзменении(Элемент)
+    Элементы.Строки.Видимость = Истина;
+    Элементы["Строки"].Доступность = Ложь;
+    ThisObject.Items.Строки.SetFocus();
+    ЭтотОбъект.Элементы.строки.Обновить();
+    Сообщить("Строки");
+    // Элементы.Строки
+КонецПроцедуры
+"""
+
+
+class RenameItem(unittest.TestCase):
+    def setUp(self):
+        temp = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.root = temp / "Проект"
+        self.form = project(self.root, ITEMS)["path"]
+        self.rel = self.form + "/Ext/Form.xml"
+        self.file = self.root / self.rel
+        self.module = self.file.with_suffix("") / "Module.bsl"
+        self.module.write_bytes(CODE.replace("\n", "\r\n").encode("utf-8-sig"))
+        self.dump = Dump(self.root)
+        self.steps = []
+        self.body = dict(path=self.rel, revision=revision(self.file.read_bytes()),
+                         changes={}, structure=dict(formSteps=self.steps))
+
+    def review(self, name, new):
+        spec = dict(name=name, newName=new)
+        self.steps.append(dict(renameItem=spec))
+        doc = save(self.dump, self.body, True)
+        review = doc["renameReview"]
+        spec.update(moduleRevision=review["revision"], selected=[])
+        return spec, review
+
+    def test_links_and_companions(self):
+        raw = (f'<Form xmlns="urn:form" xmlns:xr="urn:xr"><ChildItems>{ITEMS}'
+               '<InputField name="Ячейка" id="63"><DataPath>Items.Строки.CurrentData.Цена</DataPath>'
+               '<ChoiceParameterLinks><Link><DataPath>Элементы.строки.ТекущиеДанные.Цена</DataPath></Link></ChoiceParameterLinks>'
+               '<Events><Event name="OnChange">Строки</Event></Events></InputField></ChildItems>'
+               '<Commands><Command name="Строки" id="1"><CurrentRowUse>Use</CurrentRowUse>'
+               '<AssociatedTableElementId>Строки</AssociatedTableElementId></Command></Commands>'
+               '<Attributes><Attribute name="Строки" id="1"><Settings><UserSettingsGroup>Строки</UserSettingsGroup>'
+               '<CustomSettingsFolder>Строки</CustomSettingsFolder><GroupList>Строки</GroupList></Settings></Attribute></Attributes>'
+               '</Form>').encode("utf-8-sig")
+        result, _ = rename(self.dump, self.rel, raw, dict(name="Строки", newName="Состав"), self.dump.support, 1)
+        expected = raw.decode().replace("Строки", "Состав").replace("строки", "Состав")
+        for keep in ('Объект.Строки', '>Строки</Event>', 'Command name="Строки"', 'Attribute name="Строки"'):
+            expected = expected.replace(keep.replace("Строки", "Состав"), keep)
+        self.assertEqual(result, expected.encode())
+        self.assertEqual(xml(result).findtext(".//CurrentRowUse"), "Use")
+
+    def test_mobile_bar_and_conditional_appearance(self):
+        raw = """<Form xmlns:xr="xr" xmlns:xsi="xsi" xmlns:dcsset="settings">
+            <MobileDeviceCommandBarContent><xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>
+            <xr:Value xsi:type="xs:string">Печать</xr:Value></xr:Item></MobileDeviceCommandBarContent>
+            <ChildItems><Button name="Печать" id="27"><CommandName>Form.Command.Вывести</CommandName></Button>
+            <InputField name="Код" id="4"/></ChildItems>
+            <Attributes><ConditionalAppearance><dcsset:item><dcsset:selection>
+            <dcsset:item><dcsset:field>Код</dcsset:field></dcsset:item>
+            <dcsset:item><dcsset:field>КодТовара</dcsset:field></dcsset:item></dcsset:selection>
+            <dcsset:filter><dcsset:item><dcsset:field>Код</dcsset:field></dcsset:item></dcsset:filter>
+            </dcsset:item></ConditionalAppearance></Attributes></Form>""".encode("utf-8-sig")
+        for name, new in (("Печать", "Выполнить"), ("Код", "Новый")):
+            raw, _ = rename(self.dump, self.rel, raw, dict(name=name, newName=new), self.dump.support, 1)
+        root = xml(raw)
+        self.assertEqual(root.findtext("MobileDeviceCommandBarContent/Item/Value"), "Выполнить")
+        self.assertEqual([f.text for f in root.iter("field")], ["Новый", "КодТовара", "Код"])
+        refs = [n["id"] for n in inspect_xml(raw)["nodes"] if n.get("orderGroup")]
+        result = xml(patch_xml(raw, {}, remove_items=refs))
+        self.assertIsNone(result.find("MobileDeviceCommandBarContent"))
+        self.assertEqual(len(result.findall(".//selection/item")), 1)
+        self.assertEqual([f.text for f in result.iter("field")], ["КодТовара", "Код"])
+        # Without fields the rule would paint the whole form.
+        single = raw.replace("КодТовара".encode(), "Новый".encode())
+        self.assertIsNone(xml(patch_xml(single, {}, remove_items=refs)).find("Attributes/ConditionalAppearance"))
+        rule = "<dcsset:item><dcsset:selection/></dcsset:item></ConditionalAppearance>"
+        both = xml(patch_xml(single.replace(b"</ConditionalAppearance>", rule.encode()), {}, remove_items=refs))
+        self.assertEqual(len(both.findall("Attributes/ConditionalAppearance/item")), 1)
+
+    def test_validation_and_extension(self):
+        base = '<ChildItems><UsualGroup name="Основа" id="1"/></ChildItems>'
+        raw = ('<Form>' + base.replace("</ChildItems>", '<Page name="Своя" id="2"/></ChildItems>') +
+               '<BaseForm>' + base + '</BaseForm></Form>').encode()
+
+        def change(name, new):
+            return rename(self.dump, self.rel, raw, dict(name=name, newName=new), self.dump.support, 1)[0]
+        with self.assertRaisesRegex(ValueError, "основной форме"):
+            change("Основа", "Новое")
+        for bad in ("основа", "1Номер", "а-б", "а" * 81, "../Имя"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                change("Своя", bad)
+        self.assertEqual(change("Своя", "Своя_2"), raw.replace("Своя".encode(), "Своя_2".encode()))
+        raw = self.file.read_bytes()
+        for bad in ("знакрасширеннаяподсказка", "поле", "СтрокиСтрокаПоиска"):
+            with self.assertRaisesRegex(ValueError, "занято"):
+                change("Добавить", bad)
+        raw = raw.replace("Поле".encode(), "НоваяСтрокаПоискаКонтекстноеМеню".encode())
+        with self.assertRaisesRegex(ValueError, "занято"):
+            change("Строки", "Новая")
+
+    def test_locked_module(self):
+        real = self.dump.permission
+        original = self.file.read_bytes()
+        with patch.object(self.dump, "permission", side_effect=lambda rel, *a: (0, "") if rel.endswith(".bsl") else real(rel, *a)):
+            spec, review = self.review("Строки", "Состав")
+            self.assertTrue(review["locked"])
+            self.assertEqual(len(review["rows"]), 5)
+            spec["selected"] = [0]
+            with self.assertRaisesRegex(ValueError, "заблокирован"):
+                save(self.dump, self.body)
+            self.assertEqual(self.file.read_bytes(), original)
+            spec["selected"] = []
+            save(self.dump, self.body)
+            self.assertIn("Элементы.Строки", self.module.read_text("utf-8-sig"))
+
+    def test_module_changed_after_review(self):
+        spec, _ = self.review("Строки", "Состав")
+        spec["selected"] = [0, 1, 3]
+        text = CODE.replace('    Элементы["Строки"].Доступность = Ложь;\n', '')
+        text = text.replace("    Элементы.", "    Элементы.Строки.Обновить();\n    Элементы.")
+        text = ("// правка\n" + text).replace("\n", "\r\n")
+        self.module.write_bytes(text.encode("utf-8-sig"))
+        self.review("Знак", "Логотип")
+        saved = save(self.dump, self.body)
+        self.assertEqual(saved["skippedReferences"], ['"Строки" (строка 3)'])
+        expected = text.replace("Строки.Видимость", "Состав.Видимость").replace(".строки.", ".Состав.")
+        self.assertEqual(self.module.read_bytes(), expected.encode("utf-8-sig"))
+        self.assertIsNotNone(xml(self.file).find('ChildItems/Table[@name="Состав"]'))
+
+    def test_changed_number_of_identical_lines(self):
+        line = "Элементы.Строки.Обновить();\r\n"
+        self.module.write_bytes((line * 2).encode("utf-8-sig"))
+        spec, _ = self.review("Строки", "Состав")
+        spec["selected"] = [0]
+        self.module.write_bytes(line.encode("utf-8-sig"))
+        saved = save(self.dump, self.body)
+        self.assertEqual(saved["skippedReferences"], ['"Строки" (строка 1)'])
+        self.assertEqual(self.module.read_bytes(), line.encode("utf-8-sig"))
+
+    def test_possible_references(self):
+        text = """Процедура Проверить(Элементы)
+    Элементы.Строки.Обновить();
+    ЭтаФорма.Элементы.Строки.Обновить();
+КонецПроцедуры
+Процедура Обновить()
+    Перем Items;
+    Items["Строки"].Refresh();
+    Форма.Элементы.Строки.Обновить();
+    Элементы.Группа.ПодчиненныеЭлементы.Строки.Обновить();
+КонецПроцедуры"""
+        self.module.write_bytes(text.encode("utf-8-sig"))
+        _, review = self.review("Строки", "Состав")
+        self.assertEqual([r["certain"] for r in review["rows"]], [False, True, False, False, False])
+
+    def test_sequential_edits_and_strings(self):
+        text = ('// Элементы.Строки\nДругая.Элементы.Строки = Items . Строки;\r\n'
+                'Элементы.СтрокиСтрокаПоиска; Сообщить("Строки и ""Строки""");\n'
+                'Элементы.Строки2; Items [ "Строки" ];')
+        self.module.write_bytes(text.encode("utf-8-sig"))
+        step, review = self.review("Строки", "Состав")
+        self.assertEqual([r["certain"] for r in review["rows"]], [False, True, True, False, False, True])
+        step["selected"] = [1, 2, 4, 5]
+        second, review = self.review("Состав", "Данные")
+        self.assertEqual(len(review["rows"]), 4)
+        second["selected"] = [0, 3]
+        save(self.dump, self.body)
+        expected = (text.replace("Items . Строки", "Items . Данные").replace("СтрокиСтрока", "СоставСтрока")
+                    .replace('""Строки""', '""Состав""').replace('[ "Строки"', '[ "Данные"'))
+        self.assertEqual(self.module.read_bytes(), expected.encode("utf-8-sig"))
+
+    def test_picture_and_module_rollback(self):
+        workspace = self.root.parent / "РабочаяОбласть"
+        self.enterContext(workspace_scope(SimpleNamespace(runtime=runtime(workspace), state={"projects": []})))
+        folder = self.module.parent / "Items" / "Знак"
+        folder.mkdir(parents=True)
+        picture = folder / "Picture.png"
+        picture.write_bytes(b"image")
+        (folder / ".DS_Store").write_bytes(b"extra")
+        self.module.write_bytes("Элементы.Знак".encode())
+        spec, _ = self.review("Знак", "Логотип")
+        spec["selected"] = [0]
+        target = folder.with_name("Логотип")
+        target.mkdir()
+        (target / picture.name).write_bytes(b"old")
+
+        def fail_form(dump, rel, *args):
+            if rel == self.rel:
+                raise Conflict("Изменение формы")
+            commit(dump, rel, *args)
+
+        with patch("app.commit", side_effect=fail_form), self.assertRaises(Conflict):
+            save(self.dump, self.body)
+        self.assertEqual(self.module.read_text("utf8"), "Элементы.Знак")
+        self.assertEqual(picture.read_bytes(), b"image")
+        self.assertEqual((target / picture.name).read_bytes(), b"old")
+        saved = save(self.dump, self.body)
+        self.assertEqual(list(saved["pictureStamps"]), [(target / picture.name).relative_to(self.root).as_posix()])
+        self.assertEqual((target / picture.name).read_bytes(), b"image")
+        self.assertEqual((target / ".DS_Store").read_bytes(), b"extra")
+        archived, = runtime(workspace).glob("projects/**/Removed/**/Логотип/Picture.png")
+        self.assertEqual(archived.read_bytes(), b"old")
+        self.assertFalse(folder.exists())
+        self.assertFalse((self.root / ".metadata").exists())
+        self.assertEqual(self.module.read_text("utf8"), "Элементы.Логотип")
+
+    def test_partial_load(self):
+        descriptor = self.form + ".xml"
+        uid = xml(self.root / descriptor)[0].get("uuid")
+        _, doc, _, form = self.form.split("/")
+        name = f"Document.{doc}.Form.{form}"
+        index = VersionIndex('<ConfigDumpInfo><ConfigVersions>'
+                             f'<Metadata name="{name}" id="{uid}" configVersion="1"/>'
+                             f'<Metadata name="{name}.Form" id="layout" configVersion="1"/>'
+                             '</ConfigVersions></ConfigDumpInfo>')
+        folder = self.module.parent / "Items"
+        for path in ("Знак/Picture.png", "Поле/HeaderPicture.png", "Колонка/FooterPicture.png"):
+            file = folder / path
+            file.parent.mkdir(parents=True)
+            file.write_bytes(path.encode())
+
+        def snapshot():
+            return {file.relative_to(self.root).as_posix(): revision(file.read_bytes())
+                    for file in [self.root / descriptor, self.file, self.module, *folder.glob("*/*.png")]}
+
+        previous = snapshot()
+        self.review("Знак", "Значок")
+        self.review("Поле", "Поле2")
+        save(self.dump, self.body)
+        current = snapshot()
+        plan = index.plan(self.root, previous, current)
+        self.assertEqual(set(plan.files), {descriptor, self.rel, self.rel[:-4] + "/Module.bsl"})
+        self.assertEqual(plan.dependencies, current.keys() - set(plan.files))
+        archive = runtime(self.root) / "tmp" / "partial.zip"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        zip_steps(self.root, "", doc, plan, current, True, archive, Mock())
+        with ZipFile(archive) as packed:
+            self.assertEqual(set(packed.namelist()), set(current))
+            for old, new in (("Знак/Picture.png", "Значок/Picture.png"), ("Поле/HeaderPicture.png", "Поле2/HeaderPicture.png")):
+                self.assertEqual(packed.read(self.rel[:-4] + "/Items/" + new), old.encode())
+
+    def test_editor(self):
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1500, "height": 950})
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", self.form + ".xml")
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        part("Строки").click()
+        page.keyboard.press("F2")
+        page.fill("#formItemName", "Состав")
+        page.click("#wsApply")
+        uses = page.locator("#formItemUses input")
+        expect(uses).to_have_count(5)
+        self.assertEqual([u.is_checked() for u in uses.all()], [True] * 4 + [False])
+        expect(page.locator("#formItemUses")).to_contain_text("возможно")
+        uses.nth(1).uncheck()
+        page.click("#wsApply")
+        expect(part("Состав")).to_be_visible()
+        page.click("#undoDraft")
+        expect(part("Строки")).to_be_visible()
+        self.assertFalse(page.evaluate("active.dirty"))
+        self.assertEqual(self.module.read_text("utf-8-sig"), CODE)
+        page.click("#redoDraft")
+        expect(part("Состав")).to_be_visible()
+        part("Добавить").click()
+        if not page.locator("#palette").is_visible():
+            page.dispatch_event("#panelToggle", "click")
+        page.locator('button[title="Переименовать"]').filter(has_text="Добавить").click()
+        page.fill("#formItemName", "Вставить")
+        page.click("#wsApply")
+        expect(part("Вставить")).to_be_visible()
+        page.click("#formModule")
+        page.wait_for_function("active?.ready && active.mode === 'bsl'")
+        edited = "// правка\n" + CODE.replace("    ThisObject.Items.Строки.SetFocus();\n", "")
+        page.evaluate("text => active.model.setValue(text)", edited)
+        page.wait_for_function("active.dirty")
+        page.click("#formDesign")
+        expect(part("Вставить")).to_be_visible()
+        page.evaluate("saveActive()")
+        expect(page.locator("#status")).to_contain_text("Сначала сохраните модуль формы")
+        page.click("#formModule")
+        page.wait_for_function("active?.ready && active.mode === 'bsl'")
+        page.evaluate("saveActive()")
+        page.click("#formDesign")
+        expect(part("Вставить")).to_be_visible()
+        # An external form can return build progress alongside the skipped references.
+        progress = page.evaluate('api("progress")')
+
+        def with_progress(route):
+            response = route.fetch()
+            route.fulfill(response=response, json={**response.json(), "build": progress})
+
+        page.route("**/api/save", with_progress, times=1)
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        expect(page.locator("#status")).to_contain_text('"Строки" (строка 4)')
+        self.assertEqual(xml(self.file.read_bytes()).findtext('ChildItems/Button[@name="Вставить"]/CommandName'),
+                         "Form.Item.Состав.StandardCommand.Add")
+        expected = edited.replace(".Строки.", ".Состав.").replace(".строки.", ".Состав.")
+        self.assertEqual(self.module.read_text("utf-8-sig"), expected)

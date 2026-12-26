@@ -6,7 +6,7 @@
   display:flex; align-items:center; gap:3px; padding:4px 7px;
   border-bottom:1px solid var(--line); flex-wrap:wrap;
 }
-.sheetBar :is(input,select,textarea),#sheetDialog input {
+.sheetBar :is(input,select,textarea),#sheetDialog input,#sheetLine {
   font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line);
   padding:3px 6px; border-radius:4px; height:27px;
 }
@@ -60,8 +60,15 @@
 .mxTitle {height:20px}
 .mxEdge {border-top:1px solid #ed4646;z-index:2;pointer-events:none}
 .mxEdge.vert {border:0;border-left:1px solid #ed4646}
-#sheetDialog {border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);padding:18px}
-#sheetDialog::backdrop {background:#17233755}
+#sheetDialog,#sheetBorderDialog {border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);padding:18px}
+#sheetDialog::backdrop,#sheetBorderDialog::backdrop {background:#17233755}
+#sheetBorderDialog[open] {display:grid;gap:12px}
+#sheetBorderDialog label {display:flex;align-items:center;justify-content:space-between}
+#sheetBorderDialog div {display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#sheetBorderDialog div button {border:1px solid var(--line);justify-content:center}
+#sheetBorderDialog form {justify-self:end}
+#sheetWarning {max-width:34ch;color:var(--muted)}
+#sheetAssign,#sheetRemove,.mxNum,.mxCol {cursor:pointer}
 #sheetProperties {display:grid;gap:14px}
 #sheetProperties label {display:grid;grid-template-columns:1fr 180px;align-items:center;gap:15px}
 #sheetProperties>div {display:flex;gap:12px;justify-content:flex-end}

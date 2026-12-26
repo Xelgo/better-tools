@@ -9,8 +9,13 @@ window.sheetEditor = (() => {
   const row=(t,r)=>t.sheet.rows[r] || {grid:"",cells:{}};
   const columns=(t,r)=>t.sheet.grids[row(t,r).grid] || t.sheet.grids[""];
   const colKey=(r,c)=>"col:"+r+":"+c;
-  const name=(t,a)=>t.changes["area:"+a.index]?.name ?? a.name;
-  const readOnly=t=>!t.support || t.saving;
+  function areas(t) {
+    const items=t.sheet.areas.map(a=>({...a,...t.changes["area:"+a.index]})).filter(a=>!a.remove);
+    for (const [id,v] of Object.entries(t.changes))
+      if (id.startsWith("area:new")) items.push({index:id.slice(5),...v});
+    return items;
+  }
+  const readOnly=t=>!t.support || !t.sheet.writable || t.saving;
   const address=(r,c)=>"R"+(r+1)+"C"+(c+1);
   const canvas=document.createElement("canvas").getContext("2d");
   const valid=t=>t?.mode==="sheet" && t.ready && active===t;
@@ -22,6 +27,8 @@ window.sheetEditor = (() => {
     t.changes={};
     t.history=[];
     t.redo=[];
+    t.areaIndex=t.band=t.end=null;
+    t.nextArea=0;
     t.selection ??= {r:0,c:0};
     t.scale ??= "fit";
     t.scroll ??= [0,0];
@@ -32,9 +39,18 @@ window.sheetEditor = (() => {
     t.scroll=[viewport.scrollLeft/z,viewport.scrollTop/z];
     t.sheetQuery=search.value;
   }
-  function format(t,r,c) {
+  function format(t,r,c,saved=false) {
     const s=t.sheet, rec=row(t,r), cell=rec.cells[c], grid=columns(t,r);
-    return Object.assign({},s.formats[s.default],s.formats[grid.cols[c]],s.formats[rec.f],s.formats[cell?.f]);
+    const fmt={};
+    for (const i of [s.default,grid.cols[c],rec.f,cell?.f]) {
+      const layer=s.formats[i];
+      if (layer?.border!==undefined) for (const edge of edges) delete fmt[edge+"Border"];
+      Object.assign(fmt,layer);
+    }
+    if (saved) return fmt;
+    for (const [prop,kind] of Object.entries(t.changes[key(r,c)]?.borders || {}))
+      fmt[prop]=s.lineKinds[kind];
+    return fmt;
   }
   function model(t,r,c) {
     const fmt=format(t,r,c);
@@ -137,13 +153,14 @@ window.sheetEditor = (() => {
     return el;
   }
   const color = (t, ref) => window.oneCColors.css(ref, t.sheet.styleColors);
+  const edges=["left","top","right","bottom"];
   function borders(t,el,m,r,c,span) {
     for (const edge of ["Left","Top","Right","Bottom"]) {
       const outer=span && (edge==="Right" && span.w || edge==="Bottom" && span.h)
         ? format(t,r+(edge==="Bottom"?span.h:0),c+(edge==="Right"?span.w:0)) : m.fmt;
       const prop=edge.toLowerCase()+"Border";
       const ref=outer[prop] ?? outer.border ?? m.fmt[prop] ?? m.fmt.border;
-      const line=t.sheet.lines[ref];
+      const line=typeof ref==="object"?ref:t.sheet.lines[ref];
       if (!line || line.style==="None") continue;
       const style=/Double/.test(line.style)?"double":/Dash/.test(line.style)?"dashed":/Dot/.test(line.style)?"dotted":"solid";
       const stroke = color(t, outer.borderColor ?? m.fmt.borderColor) || "#111";
@@ -237,12 +254,12 @@ window.sheetEditor = (() => {
       num.dataset.row=r;
       for (let c=0;c<xs.length-1;c++) paintCell(t,frag,r,c,xs);
     }
-    areaPicker.replaceChildren(new Option("Области · "+s.areas.length,""));
-    const sorted=s.areas.slice().sort((a,b)=>a.r-b.r || a.c-b.c);
+    const sorted=areas(t).sort((a,b)=>a.r-b.r || a.c-b.c);
+    areaPicker.replaceChildren(new Option("Области · "+sorted.length,""));
     for (const a of sorted) {
-      const title=name(t,a);
+      const title=a.name;
       areaPicker.add(new Option(title,String(a.index)));
-      if (a.r>=0 && a.end>=a.r && a.end<s.height && a.c<0) {
+      if (a.r>=0 && a.end>=a.r && a.end<s.viewHeight && a.c<0) {
         const y=tops[a.r], h=tops[a.end+1]-y;
         const tag=box(element(nums,"mxArea",title),0,y-heading,rail,h);
         tag.title=title+" · "+(a.r+1)+"–"+(a.end+1);
@@ -250,7 +267,8 @@ window.sheetEditor = (() => {
         for (const edge of [y,y+h])
           box(element(frag,"mxEdge"),0,edge-1,maxWidth,0);
       } else if (a.c>=0) {
-        const xs=sizes.get(row(t,Math.max(0,a.r)).grid);
+        const xs=sizes.get(a.grid || row(t,Math.max(0,a.r)).grid);
+        if (!xs) continue;
         const left=xs[a.c],right=xs[a.right+1];
         const y=tops[Math.max(0,a.r)],b=a.end<0?tops.at(-1):tops[a.end+1];
         if (left!==undefined && right!==undefined) {
@@ -270,12 +288,54 @@ window.sheetEditor = (() => {
   }
   function selectedArea(t) {
     const {r,c}=t.selection;
-    return t.sheet.areas.find(a=>(a.r<0 || (a.r<=r && r<=a.end)) &&
+    const items=areas(t);
+    return items.find(a=>a.index===t.areaIndex) || items.find(a=>(a.r<0 || (a.r<=r && r<=a.end)) &&
+      (!a.grid || a.grid===row(t,r).grid) &&
       (a.c<0 || (a.c<=c && c<=a.right)));
   }
   function range(t) {
     const {r,c}=t.selection, end=t.end || t.selection;
     return {r:Math.min(r,end.r),c:Math.min(c,end.c),h:Math.abs(end.r-r),w:Math.abs(end.c-c)};
+  }
+  function selection(t) {
+    const a=range(t), gid=row(t,a.r).grid;
+    if (t.band) {
+      const {axis,start,end}=t.band, lo=Math.min(start,end), hi=Math.max(start,end);
+      return axis==="row" ? {r:lo,end:hi,c:-1,right:-1,grid:""} : {r:-1,end:-1,c:lo,right:hi,grid:gid};
+    }
+    const rect={r:a.r,c:a.c,end:a.r+a.h,right:a.c+a.w,grid:gid};
+    for (const cell of [t.selection,t.end]) {
+      if (!cell) continue;
+      const m=t.geometry.merged.get(key(cell.r,cell.c));
+      if (m) {
+        rect.end=Math.max(rect.end,m.r+m.h);
+        rect.right=Math.max(rect.right,m.c+m.w);
+      }
+    }
+    return rect;
+  }
+  // Include edited spare cells on the other axis, even before the first save.
+  function extent(t) {
+    const widths=new Map(Object.entries(t.sheet.grids).map(([k,g])=>[k,g.declaredSize ?? g.size]));
+    let height=t.sheet.height;
+    if (t.band) for (const [id,v] of Object.entries(t.changes)) {
+      const m=/^(?:(row|col|merge):)?(\d+)(?::(\d+))?$/.exec(id);
+      if (!m) continue;
+      const gid=row(t,m[2]).grid;
+      if (m[1]!=="col") height=Math.max(height,+m[2]+(v.h||0)+1);
+      if (m[3]) widths.set(gid,Math.max(widths.get(gid),+m[3]+(v.w||0)+1));
+    }
+    return {height,widths};
+  }
+  function checkSelection(t,a) {
+    if (a.r<0 || a.c<0) return true;
+    for (let y=a.r;y<=a.end;y++) {
+      if (row(t,y).grid!==a.grid) {
+        status("Выбраны разные сетки колонок",true);
+        return false;
+      }
+    }
+    return true;
   }
   function sync(t) {
     if (!valid(t)) return;
@@ -283,12 +343,15 @@ window.sheetEditor = (() => {
     const blocked=readOnly(t), locked=blocked||m.special;
     const area=selectedArea(t);
     areaPicker.value=area ? String(area.index) : "";
-    $("sheetRename").disabled=blocked || !area;
+    $("sheetRename").disabled=$("sheetRemove").disabled=blocked || !area;
+    $("sheetAssign").disabled=!!blocked;
+    $("sheetBorders").disabled=!!locked;
     $("sheetAddress").textContent=address(r,c);
     $("sheetType").value=m.type;
     $("sheetSize").value=m.size;
-    $("sheetLock").hidden=!!t.support && !m.special;
+    $("sheetLock").hidden=!!t.support && t.sheet.writable && !m.special;
     $("sheetLock").innerHTML=icon("lock")+" Только чтение";
+    $("sheetLock").title=t.sheet.writable?"":"Этот вид XML редактор не записывает";
     field.value=m.value;
     field.disabled=$("sheetType").disabled=$("sheetSize").disabled=!!locked;
     for (const [suffix,prop] of Object.entries(buttonProps)) {
@@ -309,17 +372,25 @@ window.sheetEditor = (() => {
     grid.querySelectorAll(".picked,.inRange,.mxNum.sel").forEach(e=>e.classList.remove("picked","inRange","sel"));
     grid.querySelector('[data-cell="'+id+'"]')?.classList.add("picked");
     grid.querySelector('[data-row="'+r+'"]')?.classList.add("sel");
-    if (t.end) {
-      const a=range(t);
+    if (t.end || t.band) {
+      const a=selection(t), used=extent(t);
+      if (t.band) {
+        const {axis,start,end}=t.band;
+        for (const el of grid.querySelectorAll("[data-"+axis+"]"))
+          el.classList.toggle("sel",+el.dataset[axis]>=Math.min(start,end) && +el.dataset[axis]<=Math.max(start,end));
+      }
       for (const el of grid.querySelectorAll(".mxCell")) {
         const [y,x]=el.dataset.cell.split(":").map(Number);
-        if (a.r<=y && y<=a.r+a.h && a.c<=x && x<=a.c+a.w) el.classList.add("inRange");
+        if ((a.r<0 ? y<used.height && row(t,y).grid===a.grid : a.r<=y && y<=a.end) &&
+            (a.c<0 ? x<used.widths.get(row(t,y).grid) : a.c<=x && x<=a.right)) el.classList.add("inRange");
       }
     }
     $("position").textContent=address(r,c)+" · "+t.sheet.viewHeight+" стр.";
   }
-  function select(t,r,c,extend=false,jump="none") {
+  function select(t,r,c,extend=false,jump="none",band=null,areaIndex=null) {
     if (!valid(t)) return;
+    t.band=band;
+    t.areaIndex=areaIndex;
     r=Math.max(0,Math.min(t.sheet.viewHeight-1,r));
     c=Math.max(0,Math.min(columns(t,r).viewSize-1,c));
     const base=t.geometry.covered.get(key(r,c));
@@ -338,19 +409,19 @@ window.sheetEditor = (() => {
     }
     viewport.focus({preventScroll:true});
   }
-  function change(t,updates,session) {
+  function change(t,updates,session,keepSelection=false) {
     if (!valid(t) || readOnly(t)) return;
     const prev=t.history.at(-1);
     const h={before:t.changes,after:{...t.changes},selection:t.selection,session};
     for (const [id,patch] of Object.entries(updates)) {
       if (patch===null) delete h.after[id];
-      else h.after[id]={...t.changes[id],...patch};
+      else h.after[id]=patch.remove?patch:{...t.changes[id],...patch};
     }
     if (session && prev?.session===session && !t.redo.length) prev.after=h.after;
     else t.history.push(h);
     t.changes=h.after;
     t.redo=[];
-    t.end=null;
+    if (!keepSelection) t.end=t.band=null;
     remember(t);
     if (session) {
       // 输入时只替换当前单元格，保留输入法和光标，避免每个字符都重绘整个表格。
@@ -368,7 +439,7 @@ window.sheetEditor = (() => {
     (redo?t.history:t.redo).push(h);
     t.changes=redo?h.after:h.before;
     t.selection=h.selection;
-    t.end=null;
+    t.end=t.band=t.areaIndex=null;
     remember(t);
     render(t);
     mark(t);
@@ -384,8 +455,10 @@ window.sheetEditor = (() => {
     change(t,{[id]:patch},session);
   }
   function moveArea(i) {
-    const t=active, area=t.sheet.areas.find(a=>String(a.index)===i);
-    if (area) select(t,area.r,area.c,false,"area");
+    const t=active, area=areas(t).find(a=>String(a.index)===i);
+    if (!area) return;
+    const first=area.r<0 && area.grid ? Object.keys(t.sheet.rows).find(r=>row(t,r).grid===area.grid) : area.r;
+    select(t,Number(first??0),area.c,false,"area",null,area.index);
   }
   let drag;
   grid.onpointerdown=e=>{
@@ -408,8 +481,10 @@ window.sheetEditor = (() => {
     const d=e.target.closest("[data-cell],[data-area],[data-row],[data-col]")?.dataset;
     if (!d || !valid(active)) return;
     if (d.area!==undefined) return moveArea(d.area);
-    const [r,c]=d.cell?d.cell.split(":").map(Number):[+(d.row??active.selection.r),+(d.col??active.selection.c)];
-    select(active,r,c,e.shiftKey);
+    if (d.cell) return select(active,...d.cell.split(":").map(Number),e.shiftKey);
+    const axis=d.row===undefined?"col":"row", end=+d[axis];
+    const start=e.shiftKey && active.band?.axis===axis ? active.band.start : end;
+    select(active,+(d.row??active.selection.r),+(d.col??0),false,"none",{axis,start,end});
   };
   grid.ondblclick=e=>{
     if (e.target.closest(".mxCell") && !field.disabled) {field.focus();field.select();}
@@ -482,23 +557,96 @@ window.sheetEditor = (() => {
     const t=active,{r,c}=t.selection;
     change(t,{["merge:"+key(r,c)]:{w:0,h:0}});
   };
-  function properties(rename) {
+  function applyBorders(t,side) {
+    const a=selection(t), updates={}, kind=side==="none"?"none":$("sheetLine").value;
+    if (!checkSelection(t,a)) return;
+    const rows=[], used=extent(t);
+    const columnMerges=t.sheet.merges.filter(m=>m.r===-1);
+    for (let r=Math.max(0,a.r);r<=(a.r<0?used.height-1:a.end);r++)
+      if (a.r>=0 || row(t,r).grid===a.grid) rows.push(r);
+    for (const r of rows) {
+      const left=Math.max(0,a.c), right=a.c<0?used.widths.get(row(t,r).grid)-1:a.right;
+      if (columnMerges.some(m=>m.grid===row(t,r).grid && m.c<=right && m.c+m.w>=left))
+        return status("Нельзя менять границы в объединённых колонках",true);
+      for (let c=left;c<=right;c++) {
+        const id=key(r,c), m=t.geometry.covered.get(id) || t.geometry.merged.get(id);
+        if (m && (m.r<rows[0] || m.r+m.h>rows.at(-1) || m.c<left || m.c+m.w>right))
+          return status("Выделите объединённую ячейку целиком",true);
+        const outer={left:c===left,right:c===right,top:r===rows[0],bottom:r===rows.at(-1)};
+        const visible=m && {left:c===m.c,right:c===m.c+m.w,top:r===m.r,bottom:r===m.r+m.h};
+        const patch={};
+        for (const edge of edges) {
+          const selected=side==="all" || (outer[edge] ? side==="outside" || side===edge : side==="inside");
+          if (side==="none" || (selected && (!m || visible[edge])))
+            patch[edge+"Border"]=kind;
+        }
+        if (!Object.keys(patch).length) continue;
+        if (row(t,r).cells[c]?.special) return status("В выделении есть ячейка только для чтения",true);
+        if (side==="none") {
+          const fmt=format(t,r,c,true);
+          if (fmt.border===undefined && !edges.some(edge=>fmt[edge+"Border"]!==undefined)) {
+            if (!t.changes[id]?.borders) continue;
+            if (Object.keys(t.changes[id]).length===1) {
+              updates[id]=null;
+              continue;
+            }
+          }
+        }
+        updates[id]={borders:{...t.changes[id]?.borders,...patch}};
+      }
+    }
+    if (Object.keys(updates).length) change(t,updates,null,true);
+  }
+  $("sheetBorders").onclick=()=>{
+    const t=active, dialog=$("sheetBorderDialog");
+    dialog.onclick=e=>{
+      if (!e.target.dataset.border) return;
+      dialog.close();
+      applyBorders(t,e.target.dataset.border);
+    };
+    dialog.showModal();
+  };
+  function properties(action) {
     const t=active,{r,c}=t.selection,a=selectedArea(t);
+    const assign=action==="assign", rename=action==="rename", remove=action==="remove";
+    if (assign && !checkSelection(t,selection(t))) return;
     const dialog=$("sheetDialog"), form=$("sheetProperties");
     const rk=rowKey(r), ck=colKey(r,c);
-    const inputs={sheetName:a?name(t,a):"",sheetHeight:t.changes[rk]?.height ?? t.sheet.formats[row(t,r).f]?.height,
+    const inputs={sheetName:rename?a.name:"",sheetHeight:t.changes[rk]?.height ?? t.sheet.formats[row(t,r).f]?.height,
       sheetWidth:t.geometry.overrides.get(row(t,r).grid+":"+c) ?? width(t,r,c),sheetDetail:model(t,r,c).detail};
-    $("sheetHeading").textContent=rename?"Переименовать область":"Свойства · "+address(r,c);
+    $("sheetHeading").textContent=({assign:"Назначить имя",rename:"Переименовать область",
+      remove:'Удалить имя "'+a?.name+'"?'}[action] || "Свойства · "+address(r,c));
+    $("sheetWarning").hidden = !(rename || remove);
+    form.querySelector("button[type=submit]").textContent=remove?"Удалить":"Применить";
+    const inputName=$("sheetName");
+    inputName.setCustomValidity("");
+    inputName.oninput=()=>inputName.setCustomValidity("");
     for (const [id,v] of Object.entries(inputs)) {
       const input=$(id);
-      input.parentElement.hidden=input.disabled=(id==="sheetName")!==rename;
+      input.parentElement.hidden=input.disabled=remove || (id==="sheetName")!==(rename || assign);
       input.value=id==="sheetHeight" && !(v>0)?"":v;
     }
     form.onsubmit=e=>{
       e.preventDefault();
       const patch={};
-      if (rename) patch["area:"+a.index]={name:$("sheetName").value};
-      else {
+      if (assign || rename) {
+        const name=inputName.value, same=n=>n.toLowerCase()===name.toLowerCase();
+        if (/^(?:R\d+(?:C\d+)?|C\d+)$/i.test(name)) {
+          inputName.setCustomValidity("Имя области не должно совпадать с адресом");
+          inputName.reportValidity();
+          return;
+        }
+        if (t.sheet.otherNames.some(same) || areas(t).some(b=>(assign || b.index!==a.index) && same(b.name))) {
+          inputName.setCustomValidity("Такое имя уже есть в макете");
+          inputName.reportValidity();
+          return;
+        }
+        t.areaIndex=assign?"new"+(++t.nextArea):a.index;
+        patch["area:"+t.areaIndex]=assign?{name,...selection(t)}:{name};
+      } else if (remove) {
+        patch["area:"+a.index]=typeof a.index==="string"?null:{remove:true};
+        t.areaIndex=null;
+      } else {
         if ($("sheetHeight").value && +$("sheetHeight").value!==+inputs.sheetHeight)
           patch[rk]={height:+$("sheetHeight").value};
         if ($("sheetWidth").value && +$("sheetWidth").value!==+inputs.sheetWidth) {
@@ -513,8 +661,10 @@ window.sheetEditor = (() => {
     };
     dialog.showModal();
   }
-  $("sheetProps").onclick=()=>properties(false);
-  $("sheetRename").onclick=()=>properties(true);
+  $("sheetProps").onclick=()=>properties("cell");
+  $("sheetAssign").onclick=()=>properties("assign");
+  $("sheetRename").onclick=()=>properties("rename");
+  $("sheetRemove").onclick=()=>properties("remove");
   $("sheetCancel").onclick=()=>$("sheetDialog").close();
   areaPicker.onchange=()=>moveArea(areaPicker.value);
   function rescale(t) {

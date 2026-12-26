@@ -227,12 +227,13 @@ updates.onclose = () => {
 function displayPython({ state = "", status = "Проверяем…", note = "", install } = {}) {
   const row = $("#python");
   row.dataset.state = state;
-  row.replaceChildren(...packageRow("Python для IDE", status, install && "install", "Установить…").childNodes);
+  const update = state === "installed";
+  row.replaceChildren(...packageRow("Python для IDE", status, install && "install", update ? "Обновить…" : "Установить…").childNodes);
   if (install) {
     const button = row.querySelector("button");
     // The answer can come during another command, which enables all buttons at its end.
     button.disabled = manager.ariaBusy === "true";
-    button.onclick = () => askPython({ status, install });
+    button.onclick = () => askPython({ status, install, update });
   }
   $("#pythonNote").textContent = note;
 }
@@ -422,11 +423,11 @@ window.starter.onProgress(event => {
 let pythonArea;
 
 // With an area the IDE opens right after the installation.
-function askPython({ status, install }, area) {
+function askPython({ status, install, update }, area) {
   if (pending && !area) return;
   pythonArea = area;
-  $("#pythonTitle").textContent = "Установить Python " + install.version + "?";
-  $("#pythonReason").textContent = status;
+  $("#pythonTitle").textContent = (update ? "Обновить Python до " : "Установить Python ") + install.version + "?";
+  $("#pythonReason").textContent = update ? "Копия Python " + status + " в профиле будет заменена." : status;
   $("#pythonSize").textContent = Math.round(install.size / 1048576);
   $("#pythonNext").hidden = !area;
   pythonSetup.querySelector(".error").textContent = "";
@@ -447,10 +448,10 @@ async function installPython() {
   const [button, cancel, error] = ["#pythonInstall", "#pythonCancel", ".error"].map(s => pythonSetup.querySelector(s));
   let ready = false, outcome = "";
   error.textContent = "";
-  $("#pythonStep").textContent = "Соединяемся с python.org…";
+  $("#pythonStep").textContent = "Соединяемся с GitHub…";
   button.disabled = true;
   try {
-    const result = await window.starter.command("pythonInstall");
+    const result = await window.starter.command("pythonInstall", { path: pythonArea });
     if (result.cancelled) {
       outcome = result.error;
       return;

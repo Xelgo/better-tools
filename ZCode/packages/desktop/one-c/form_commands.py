@@ -313,6 +313,14 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
     projected = bind(raw, button, command, handler, title, event, binding.get("before"), event_ref,
                      call_type, source)
     result = document(dump, rel, projected)
+    commit_pair(dump, rel, raw, projected, (address, path, old, updated), data, commit, conflict)
+    result["bindingInfo"]["moduleRevision"] = revision(updated) if updated is not None else "missing"
+    result["bindingInfo"].update(signatures(updated))
+    return result
+
+
+def commit_pair(dump, rel, raw, projected, changes, data, commit, conflict):
+    address, path, old, updated = changes
     commit(dump, address, path, old, updated, data, conflict)
     try:
         if (path.read_bytes() if path.exists() else None) != updated:
@@ -325,7 +333,3 @@ def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
             else:
                 commit(dump, address, path, updated, old, data, conflict)
         raise
-    result["bindingInfo"]["moduleRevision"] = revision(updated) if updated is not None else "missing"
-    result["bindingInfo"].update(signatures(updated))
-    return result
-

@@ -6,10 +6,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
@@ -24,12 +24,12 @@ const starterFolder = join(base, "Стартер");
 const profile = join(base, "profile");
 const project = join(base, "Проект");
 // The PATH of a program opened from Finder, or of a plain Linux session.
-const PATH = win ? `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`
+const PATH = win ? `${process.env.SystemRoot}\\System32`
   : mac ? "/usr/bin:/bin:/usr/sbin:/sbin" : "/usr/local/bin:/usr/bin:/bin";
 const env = { ...process.env, PATH, ZCODE_DATA_BASE_DIR: profile };
 for (const name of ["ZCODE_1C_ROOT", "ONEC_PYTHON", "ONEC_NODE", "CI"]) delete env[name];
 if (mac) for (const name of ["LANG", "LC_ALL"]) delete env[name];
-const python = findPython({ PATH });
+let python;
 const own = new Set();
 mkdirSync(report, { recursive: true });
 
@@ -197,7 +197,7 @@ async function openIde(exe) {
 
 async function main() {
   mkdirSync(starterFolder);
-  const files = JSON.parse(run(python, ["-c", "import json,os,sys; print(json.dumps(os.listdir(sys.argv[1])))", packages]));
+  const files = readdirSync(packages);
   const zip = files.find((name) => /^better-tools-starter-.*\.zip$/.test(name));
   assert(zip, "No starter package");
   if (mac) run("ditto", ["-x", "-k", join(packages, zip), starterFolder]);
@@ -205,6 +205,32 @@ async function main() {
   else run("unzip", ["-q", join(packages, zip), "-d", starterFolder]);
   signature(starter);
   assert.deepEqual(readdirSync(starterFolder, { recursive: true }).filter((name) => /\.pyw?$/.test(name)), []);
+
+  // Even on a build machine the installer sees only curl. Linux runs in a clean container.
+  const bin = join(base, "bin");
+  mkdirSync(bin);
+  if (!win) symlinkSync("/usr/bin/curl", join(bin, "curl"));
+  const clean = { ...env, PATH: bin };
+  const setup = (...args) => JSON.parse(run(starter, ["--cli", ...args, base], { env: clean }));
+  const offer = setup("python");
+  assert.equal(offer.state, "error");
+  assert.ok(offer.install.size > 0);
+  const installed = setup("pythonInstall");
+  assert.equal(installed.state, "installed");
+  assert.equal(installed.status, offer.install.version);
+  assert.deepEqual(setup("python"), installed);
+  python = installed.note;
+  assert.ok(python.startsWith(join(profile, "one-c/tools/python") + sep), python);
+  console.log("Installed profile Python", python);
+  console.log(run(python, ["-I", "-c", "import ctypes, sqlite3, ssl, tkinter; print('Tcl', tkinter.Tcl().eval('info patchlevel'))"]));
+  if (mac) {
+    run("codesign", ["--verify", "--strict", realpathSync(python)]);
+    assert.doesNotMatch(run("xattr", [realpathSync(python)]), /com.apple.quarantine/);
+    // Finder also finds Homebrew outside PATH. Exercise the downloaded interpreter in the real IDE.
+    env.ONEC_PYTHON = python;
+  } else {
+    assert.equal(findPython(env), python);
+  }
 
   // Without an IDE the starter opens its settings by itself. The line about Python comes a little later.
   const before = manage("analyzer");
@@ -241,16 +267,14 @@ async function main() {
 
   if (!mac && !win) {
     // The search for Python comes first here, the sandbox is checked below.
-    for (const [name, file] of [["starter", starter], ["IDE", exe]]) {
-      const child = start(file, ["--no-sandbox"], { PATH: join(base, "empty"), ZCODE_1C_ROOT: project });
-      await said(child, "Не найден Python 3.11");
-      await stop(child);
-      console.log(`The ${name} explains that Python is missing`);
-    }
-    const list = start(starter, [], { PATH: join(base, "empty") });
+    const empty = { PATH: join(base, "empty"), ZCODE_DATA_BASE_DIR: join(base, "empty-profile") };
+    const direct = start(exe, ["--no-sandbox"], { ...empty, ZCODE_1C_ROOT: project });
+    await said(direct, "Не найден Python 3.11");
+    await stop(direct);
+    const list = start(starter, [], empty);
     await until("starter window without Python", () => windows("starter"));
     await stop(list);
-    console.log("The starter shows its window without Python");
+    console.log("The IDE explains that Python is missing, the starter opens without Python");
     const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
     if (existsSync(setting) && readFileSync(setting, "utf8").trim() === "1") {
       const child = start(starter, [project]);

@@ -1,0 +1,291 @@
+"""Dynamic list settings in managed forms. Edit scalar children, never reserialize ListSettings."""
+
+import re
+from xml.sax.saxutils import escape
+
+import creation
+import extension_forms
+from extension_fields import standards
+from metadata import NAME, TYPE_NAMES, localized, type_summary
+from properties import _spans
+from standard_attributes import DEFAULTS
+
+ORDER = ("ManualQuery", "DynamicDataRead", "QueryText", "Field", "CalculatedField", "Parameter", "KeyType", "KeyField",
+         "MainTable", "AutoSaveUserSettings", "GetInvisibleFieldPresentations", "ListSettings")
+KEYS = {"", "RowNumber", "FieldValue", "RowKey"}
+TABLES = {kind.casefold(): kind for kind in DEFAULTS if kind != "TabularSection"}
+for kind in tuple(TABLES.values()):
+    label = TYPE_NAMES.get(kind + "Ref") or TYPE_NAMES.get(kind + "RecordSet")
+    if label:
+        TABLES[label.removesuffix("Ссылка").removesuffix("НаборЗаписей").replace("ё", "е").casefold()] = kind
+TABLES["журналдокументов"] = "DocumentJournal"
+
+
+def settings(attr):
+    return dict(manual=attr.findtext("Settings/ManualQuery") == "true",
+                read=attr.findtext("Settings/DynamicDataRead") != "false",
+                query=attr.findtext("Settings/QueryText", ""), table=attr.findtext("Settings/MainTable", ""),
+                keyType=attr.findtext("Settings/KeyType", ""), keys=[e.text or "" for e in attr.findall("Settings/KeyField")])
+
+
+def source(dump, table):
+    kind, _, name = table.partition(".")
+    if not dump or kind not in TABLES.values() or not NAME.fullmatch(name):
+        return None
+    if getattr(dump, "base_dump", None):
+        dump = extension_forms.Objects(dump, dump.base_dump)
+    obj = dump.preview_object(name, kind)
+    if obj is not None and obj.findtext("Properties/Name") == name:
+        return obj
+    return None
+
+
+def values(spec, old, dump):
+    if (not isinstance(spec, dict) or spec.keys() != old.keys()
+            or not all(isinstance(spec[k], type(v)) for k, v in old.items())):
+        raise ValueError("Проверьте настройки динамического списка")
+    table, query = spec["table"], spec["query"].replace("\r\n", "\n").replace("\r", "\n")
+    if table and table != old["table"] and source(dump, table) is None:
+        raise ValueError("Основная таблица не найдена в конфигурации")
+    if not table and not spec["manual"]:
+        raise ValueError("Выберите основную таблицу")
+    if not spec["manual"] and (old["manual"] or query != old["query"]):
+        query = ""
+    if spec["manual"] and not query.strip():
+        raise ValueError("Введите текст запроса")
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", query):
+        raise ValueError("Недопустимый символ в тексте запроса")
+    key, fields = spec["keyType"], spec["keys"]
+    if (key not in KEYS or any(not isinstance(f, str) or not NAME.fullmatch(f) for f in fields)
+            or len({f.casefold() for f in fields}) != len(fields)
+            or table and (key or fields) or key == "RowNumber" and fields):
+        raise ValueError("Проверьте тип и поля ключа")
+    if key == "FieldValue" and len(fields) != 1:
+        raise ValueError("Для ключа по значению выберите одно поле")
+    if key == "RowKey" and not fields:
+        raise ValueError("Укажите поля ключа строки")
+    return dict(ManualQuery=[str(spec["manual"]).lower()], DynamicDataRead=[str(spec["read"]).lower()],
+                QueryText=[query] if query else [], MainTable=[table] if table else [],
+                KeyType=[key] if key else [], KeyField=fields)
+
+
+def update(raw, root, node, spec, dump):
+    attr = root
+    for index in node["id"].split(".")[1:]:
+        attr = attr[int(index)]
+    types = [e.text for e in attr.findall("Type/*") if e.tag in ("Type", "TypeSet", "TypeId")]
+    box = attr.find("Settings")
+    if (len(types) != 1 or (types[0] or "").split(":")[-1] != "DynamicList" or len(attr.findall("Settings")) > 1
+            or box is not None and box.get("{http://www.w3.org/2001/XMLSchema-instance}type", "DynamicList").split(":")[-1] != "DynamicList"):
+        raise ValueError("Выберите реквизит типа ДинамическийСписок")
+    parts = values(spec, settings(attr), dump)
+    if box is None:
+        body = "".join(f"<{tag}>{escape(v)}</{tag}>" for tag in ORDER for v in parts.get(tag, ()))
+        content = ('<Settings xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="DynamicList">'
+                   + body + "<ListSettings/></Settings>")
+        return creation.insert(raw, node["id"], creation.formatted(content, 3), container="Attribute", preserve_lf=True)
+
+    # Insert from the end. The positions of earlier children remain valid even if several keys disappear.
+    ref = node["id"] + "." + str(list(attr).index(box))
+    tags = [e.tag for e in box]
+    for tag in reversed(ORDER):
+        if tag not in parts:
+            continue
+        found = box.findall(tag)
+        if [e.text or "" for e in found] == parts[tag]:
+            continue
+        if any(len(e) or e.attrib for e in found) or len(found) > 1 and tag != "KeyField":
+            raise ValueError("Сложное свойство списка доступно только для чтения")
+        if found:
+            index = tags.index(tag)
+            if tag == "QueryText" and parts[tag]:
+                path = f"{ref}.{index}"
+                start, end, left, right = _spans(raw, {path})[path]
+                raw = raw[:start] + left + escape(parts[tag][0]).encode() + right + raw[end:]
+                continue
+            refs = {f"{ref}.{i}" for i, key in enumerate(tags) if key == tag}
+            for start, end in sorted(_spans(raw, refs, whole=True).values(), reverse=True):
+                raw = raw[:start].rstrip() + raw[end:]
+            tags = [key for key in tags if key != tag]
+        else:
+            later = ORDER[ORDER.index(tag) + 1:]
+            index = next((i for i, key in enumerate(tags) if key in later), len(tags))
+        if parts[tag]:
+            text = "\n\t\t\t\t".join(f"<{tag}>{escape(v)}</{tag}>" for v in parts[tag])
+            raw = creation.insert(raw, ref, text, index if index < len(tags) else None, container="Settings",
+                                  preserve_lf=tag == "QueryText")
+            tags[index:index] = [tag] * len(parts[tag])
+    return raw
+
+
+def projection(query):
+    """Read the outer SELECT. Never guess the name of an expression."""
+    depth, fields = 0, [[]]
+    for word in re.findall(r"\w+|\S", query):
+        if word in ("(", "{"):
+            if not depth and word == "(":
+                fields[-1].append("()")
+            depth += 1
+        elif word in (")", "}"):
+            depth -= 1
+        elif not depth:
+            if word.upper() in ("ИЗ", "FROM", "ОБЪЕДИНИТЬ", "UNION", "ПОМЕСТИТЬ", "INTO"):
+                break
+            if word == ",":
+                fields.append([])
+            else:
+                fields[-1].append(word)
+    for field in fields:
+        alias = ""
+        if len(field) > 2 and field[-2].upper() in ("КАК", "AS"):
+            alias = field[-1]
+            field = field[:-2]
+        if len(field) == 3 and field[1] == ".":
+            yield alias, field[2], field[0].casefold()
+        else:
+            yield alias, field[0] if len(field) == 1 else "", ""
+
+
+def table_fields(obj):
+    source_fields = {}
+    if obj is not None:
+        for item in standards(obj, ""):
+            source_fields[item["dataName"]] = (item["label"], item["synonym"], item["dataType"])
+        for child in obj.findall("ChildObjects/*"):
+            if child.tag in ("Attribute", "Dimension", "Resource", "AddressingAttribute", "Column"):
+                props = child.find("Properties")
+                if props is not None and (name := props.findtext("Name")):
+                    source_fields[name] = (name, localized(props, "Synonym") or name, type_summary(props))
+    return source_fields
+
+
+def sections(obj):
+    if obj is None:
+        return set()
+    return {e.text.casefold() for e in obj.findall("ChildObjects/TabularSection/Properties/Name") if e.text}
+
+
+def selection(attr, obj, dump, implicit):
+    """Return known columns and whether the selection is complete enough to reject other paths."""
+    main = table_fields(obj)
+    if attr.findtext("Settings/ManualQuery") != "true":
+        implicit.update(sections(obj))
+        return main, bool(main)
+    main_name = attr.findtext("Settings/MainTable", "").casefold()
+    # Mask literals before splitting the batch. Keep a token for an unnamed string expression.
+    text = re.sub(r'//[^\r\n]*|"[^"]*"', lambda m: " " if m[0].startswith("//") else "?",
+                  attr.findtext("Settings/QueryText", ""))
+    if '"' in text:
+        return {}, False
+    query = next((part.strip() for part in reversed(text.split(";")) if part.strip()), "")
+    start = re.match(r"(?:ВЫБРАТЬ|SELECT)\b\s*(?:(?:РАЗЛИЧНЫЕ|DISTINCT|РАЗРЕШЕННЫЕ|ALLOWED|"
+                     r"(?:ПЕРВЫЕ|TOP)\s+\d+)\b\s*)*", query, re.I)
+    if not start or re.search(r"\b(?:ПОМЕСТИТЬ|INTO)\b", query, re.I):
+        return {}, False
+    query = re.split(r"\b(?:ОБЪЕДИНИТЬ|UNION)\b", query[start.end():], maxsplit=1, flags=re.I)[0]
+    complete = not re.search(r"\b(?:ВЫБРАТЬ|SELECT)\b", query, re.I) and query.count("(") == query.count(")")
+    # The prefix of a virtual table or a tabular section is not its source.
+    sources = re.search(r"\b(?:ИЗ|FROM)\b(.*?)(?:\b(?:ГДЕ|WHERE|СГРУППИРОВАТЬ|GROUP|УПОРЯДОЧИТЬ|ORDER)\b|$)", query, re.I | re.S)
+    if (sources and "," in sources[1]) or re.search(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+\w+\s*\.\s*\w+\s*\.", query, re.I):
+        complete = False
+    tables = {}
+    for prefix, name, alias in re.findall(
+            r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(\w+)\s*\.\s*(\w+)(?:\s+(?:КАК|AS)\s+(\w+))?", query, re.I):
+        kind = TABLES.get(prefix.casefold().replace("ё", "е"))
+        if kind:
+            table = kind + "." + name
+            target = obj if table.casefold() == main_name else source(dump, table)
+            tables[(alias or name).casefold()] = (target, main if target is obj else table_fields(target))
+    # 1C supplies these fields only when the query does not select them from the main table.
+    automatic = set()
+    if obj is not None:
+        automatic = {"Ref", "DeletionMark", "IsFolder", "Date", "Posted", "Period", "Recorder", "LineNumber"}.intersection(DEFAULTS.get(obj.tag, ()))
+        automatic.update(e.text for e in obj.findall("ChildObjects/Dimension/Properties/Name"))
+    elif main_name:
+        complete = False
+    result = {}
+    used = set()
+
+    def add(key, info):
+        number = 0
+        suffix = ""
+        while (key + suffix).casefold() in used or (info[0] + suffix).casefold() in used:
+            number += 1
+            suffix = str(number)
+        result[key + suffix] = (info[0] + suffix, info[1], info[2])
+        used.update(((key + suffix).casefold(), (info[0] + suffix).casefold()))
+
+    single = next(iter(tables.values())) if len(tables) == 1 else (None, {})
+    for alias, field, owner in projection(query):
+        target, fields = tables.get(owner, (None, {})) if owner else single
+        if field == "*":
+            # An unqualified star may also include temporary tables, which have no metadata.
+            if not owner and len(tables) != len(re.findall(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\b", query, re.I)):
+                complete = False
+            groups = [(target, fields)] if owner else tables.values()
+            if not groups or not all(group for _, group in groups) or not complete:
+                complete = False
+                continue
+            for table_obj, group in groups:
+                implicit.update(sections(table_obj))
+                if group is main:
+                    automatic.clear()
+                for key, info in group.items():
+                    add(key, info)
+            continue
+        key, info = next(((key, info) for key, info in fields.items()
+                          if field.casefold() in (key.casefold(), info[0].casefold())), (field, None))
+        if fields is main:
+            automatic.discard(key)
+        if fields and not info:
+            for standard, label in (("DataVersion", "ВерсияДанных"), ("PointInTime", "МоментВремени")):
+                if field.casefold() in (standard.casefold(), label.casefold()):
+                    key, info = standard, (label, label, "")
+        if alias and NAME.fullmatch(alias):
+            if alias.casefold() in used:
+                complete = False
+            add(alias, (alias, info[1] if info and alias == info[0] else alias, info[2] if info else ""))
+        elif info:
+            add(key, info)
+        else:
+            complete = False
+            if NAME.fullmatch(field):
+                result[field] = (field, field, "")
+    for key in automatic.intersection(main):
+        implicit.update((key.casefold(), main[key][0].casefold()))
+    return result, complete and bool(result)
+
+
+def columns(attr, obj, dump):
+    implicit = {"defaultpicture", "settingscomposer", "filter", "order"}
+    result, complete = selection(attr, obj, dump, implicit)
+    for field in attr.findall("Settings/CalculatedField"):
+        name = field.findtext("dataPath", "")
+        if NAME.fullmatch(name):
+            result[name] = (name, localized(field, "title") or name, "")
+        else:
+            complete = False
+    return result, complete, implicit
+
+
+def bindings(root, attr, fields, complete, implicit, dump):
+    """Only the first field belongs to the selection. A reference may have further members."""
+    name = attr.get("name").casefold()
+    known = {value.casefold() for key, info in fields.items() for value in (key, info[0])}
+    always = [e.text for e in attr.findall("UseAlways/Field") if e.text]
+
+    def missing(path):
+        parts = path.strip().casefold().split(".")
+        return len(parts) > 1 and parts[0] == name and parts[1] not in known and parts[1] not in implicit
+
+    if complete and dump and (attr.findtext("Settings/ManualQuery") != "true" or "*" in attr.findtext("Settings/QueryText", "")):
+        # Common attributes live outside ChildObjects. Check only names actually used on this form.
+        paths = always + [e.text for e in root.findall("ChildItems//*") if e.tag.endswith("DataPath") and e.text]
+        for path in filter(missing, paths):
+            field = path.strip().split(".")[1]
+            if any(reader and reader.preview_object(field, "CommonAttribute") is not None
+                   for reader in (dump, getattr(dump, "base_dump", None))):
+                implicit.add(field.casefold())
+    return dict(unchecked=not complete, implicitFields=sorted(implicit),
+                lostAlways=list(filter(missing, always)) if complete else [],
+                calculated=[e.text for e in attr.findall("Settings/CalculatedField/dataPath")])

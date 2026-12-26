@@ -172,7 +172,7 @@ class Look(starter.Window):
         self.page.click("#python .install")
         self.shot("python")
         self.page.click("#pythonInstall")
-        self.reply(0, progress=dict(step="Скачиваем Python…", done=9 << 20, total=33_396_784))
+        self.reply(0, progress=dict(step="Скачиваем Python…", done=9 << 20, total=starter.Dialog.OFFER["install"]["size"]))
         self.shot("python-load")
         self.reply(self.request("pythonInstall"), python=dict(state="installed", status="3.14.11", note="C:/Python"))
         self.page.click("#proxyOpen")

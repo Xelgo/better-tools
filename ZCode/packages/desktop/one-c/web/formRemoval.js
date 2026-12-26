@@ -126,8 +126,9 @@ window.formRemoval = (() => {
         host.focus({ preventScroll: true });
     });
     host.addEventListener("keydown", (e) => {
+      const rename = id === "outline" && e.key === "F2" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
       if (
-        e.key !== "Delete" ||
+        (!rename && e.key !== "Delete") ||
         e.repeat ||
         active?.mode !== "form" ||
         e.target.closest("input,textarea,select,[contenteditable]") ||
@@ -136,7 +137,8 @@ window.formRemoval = (() => {
         return;
       e.preventDefault();
       $("context").hidden = true;
-      remove(active);
+      if (rename) formElementsDraft.renameItem(active);
+      else remove(active);
     });
   }
   return { history, toolbar, showMenu };

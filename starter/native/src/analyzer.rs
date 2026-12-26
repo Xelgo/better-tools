@@ -36,10 +36,30 @@ fn release() -> Value {
     serde_json::from_str(text).expect("bsl_analyzer.json")
 }
 
+/// Windows on ARM tells a program for x64 that the processor is x64 too.
+#[cfg(windows)]
+fn processor() -> Option<String> {
+    use crate::winhttp::wide;
+    use windows_sys::Win32::System::Registry::*;
+    let key = wide(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+    let name = wide("PROCESSOR_ARCHITECTURE");
+    let mut data = [0u16; 64];
+    let mut size = size_of_val(&data) as u32;
+    // The system writes no more than `size` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ,
+            std::ptr::null_mut(), data.as_mut_ptr().cast(), &mut size,
+        )
+    };
+    let end = data.iter().position(|c| *c == 0)?;
+    (status == 0).then(|| String::from_utf16_lossy(&data[..end]))
+}
+
 /// The IDE takes the build for the processor, and Windows on ARM also runs this program for x64.
 fn cpu() -> String {
     #[cfg(windows)]
-    if let Some(name) = crate::setup::processor() {
+    if let Some(name) = processor() {
         return name.to_lowercase();
     }
     match ARCH {

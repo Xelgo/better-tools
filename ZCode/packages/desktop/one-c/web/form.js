@@ -742,7 +742,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     if (!el) return;
     if (x.font && ((!modern && kind === "Button") || kind === "LabelDecoration" || kind === "LabelField")) {
       const font = x.font;
-      if (modern && font.style) el.dataset.font = font.style;
+      if (font.style) el.dataset.font = font.style;
       if (font.faceName) el.style.fontFamily = font.faceName;
       if (Number(font.height) > 0) el.style.fontSize = Number(font.height) + "pt";
       if (font.bold === "true") el.style.fontWeight = "bold";

@@ -270,7 +270,6 @@ class PythonForIde(Native):
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PY", "ONEC_"))}
         return subprocess.run([EXE, "--cli", *args], capture_output=True, encoding="utf8", timeout=180, env={
             **clean, "ZCODE_DATA_BASE_DIR": str(self.home.parent), "PATH": str(path or self.folder),
-            # The starter would not install a line of Python that this computer has.
             "BT_TEST_PYTHON": "9.9.9 1 -", **env})
 
     def python(self, **options):
@@ -289,17 +288,21 @@ class PythonForIde(Native):
         if sys.platform == "darwin" and file != self.file:
             return
         code = """import(process.argv[1]).then(m => {
-  const env = { PATH: process.argv[2] };
+  const env = { PATH: process.argv[2], ZCODE_DATA_BASE_DIR: process.argv[3] };
   const show = "import sys; sys.stdout.buffer.write(sys.executable.encode())";
   require("child_process").spawnSync(m.findPython(env), ["-I", "-c", show], { env, stdio: "inherit" });
 })"""
         script = BASE / "ZCode/packages/desktop/one-c/python.mjs"
-        result = subprocess.run([shutil.which("node"), "-e", code, script.as_uri(), self.folder], capture_output=True,
-                                encoding="utf8", timeout=180)
+        result = subprocess.run([shutil.which("node"), "-e", code, script.as_uri(), self.folder, self.home.parent],
+                                capture_output=True, encoding="utf8", timeout=180)
         self.assertEqual(result.stdout, str(file or ""), result.stderr)
 
     def test_real(self):
-        state = self.python(path=os.environ["PATH"])
+        # On a busy machine of CI the first start of a real Python can exceed the limit of the starter.
+        for _ in range(3):
+            state = self.python(path=os.environ["PATH"])
+            if "не ответил" not in state["status"]:
+                break
         self.assertEqual(state["state"], "installed", state)
         version = subprocess.run([state["note"], "-V"], capture_output=True, encoding="utf8", timeout=180).stdout
         self.assertEqual(version.split()[1], state["status"])
@@ -309,25 +312,77 @@ class PythonForIde(Native):
         self.assertEqual(self.python(), dict(state="installed", status="3.11.0", note=str(self.file)))
         self.assert_ide(self.file)
 
+    @unittest.skipUnless(os.name == "nt", "Windows without py")
+    def test_without_launcher(self):
+        alias = fake_python(self.folder / "WindowsApps/python.exe", (3, 12, 1))
+        self.assertEqual(self.python(path=alias.parent)["state"], "error")
+        python = fake_python(self.folder / "python.exe", (3, 12, 1))
+        self.assertEqual(self.python()["note"], str(python))
+        self.assert_ide(python)
+
+    def profile_python(self):
+        folder = self.home / "tools/python" / packages.TARGET
+        name = "3.14.11-20261215-abc123"
+        program = "python/python.exe" if os.name == "nt" else "python/bin/python3"
+        python = fake_python(folder / name / program, (3, 14, 11))
+        current = folder / "current"
+        current.write_text(name)
+        return python, current, folder, name
+
+    def test_profile(self):
+        python, current, folder, name = self.profile_python()
+        self.assertEqual(self.python()["note"], str(python))
+        self.assert_ide(python)
+        fake_python(self.file, (3, 11, 0))
+        self.assertEqual(self.python()["note"], str(self.file))
+        self.assert_ide(self.file)
+        self.file.unlink()
+        current.write_text("../" + folder.name + "/" + name)
+        self.assertEqual(self.python()["state"], "error")
+        self.assert_ide(None)
+        current.write_text(name)
+        outside = self.root / "outside"
+        (folder / name).rename(outside)
+        link(folder / name, outside)
+        self.assertEqual(self.python()["state"], "error")
+        self.assert_ide(None)
+
     def test_missing(self):
-        advice = {"nt": "https://www.python.org"}.get(os.name) or (
-            "brew install python" if sys.platform == "darwin" else "sudo apt install python3")
-        self.assert_error("Не найден Python 3.11", advice)
+        self.assert_error("Не найден Python 3.11", "без прав администратора")
         self.assert_ide(None)
 
     def test_old(self):
         fake_python(self.file, (3, 10, 12))
-        self.assert_error("Найден Python 3.10.12, нужен 3.11", "python.org" if os.name == "nt" else "install")
+        self.assert_error("Найден Python 3.10.12, нужен 3.11", "без прав администратора")
         self.assert_ide(None)
         if os.name != "nt":
             file = fake_python(self.folder / "python3.12", (3, 12, 1))
             self.assertEqual(self.python()["note"], str(file))
             self.assert_ide(file)
 
+    def test_python2_in_path(self):
+        # Python 2.7 exits before running the probe because it does not understand -I.
+        file = self.folder / ("python.exe" if os.name == "nt" else "python3")
+        program(file, "import sys\nif '-I' in sys.argv: sys.exit(2)\nprint('Python 2.7.18')")
+        self.assertIn("install", self.python())
+        if os.name != "nt":
+            self.assertNotIn("install", self.python(ONEC_PYTHON=str(file)))
+        python, *_ = self.profile_python()
+        self.assertEqual(self.python()["note"], str(python))
+
+    def test_incompatible_python(self):
+        file = self.folder / ("python.exe" if os.name == "nt" else "python3")
+        for change in ("sys.maxsize = 2**31 - 1",
+                       "sysconfig.get_platform = lambda: 'other'\nos.uname = lambda: type('U', (), dict(machine='other'))"):
+            with self.subTest(change):
+                program(file, f"import os, sys, sysconfig\n{change}\nexec(sys.argv[-1])")
+                self.assert_error("Архитектура Python", "без прав администратора")
+                self.assert_ide(None)
+
     @unittest.skipUnless(os.name == "nt", "The command py exists only in Windows")
     def test_old_launcher(self):
         old_launcher(self.file, "3.9.13")
-        self.assert_error("Найден Python 3.9.13", "python.org")
+        self.assert_error("Найден Python 3.9.13", "без прав администратора")
         self.assertIn("install", self.python())
         self.assert_ide(None)
         for default in ("", "3.9", "3.8"):
@@ -347,13 +402,10 @@ class PythonForIde(Native):
                "sys.version_info = {}\nexec(sys.argv[sys.argv.index('-c') + 1])"
         lost = ("_sqlite3", "_tkinter")
         program(self.file, code.format(lost, (3, 12, 1)))
-        self.assert_error("В Python 3.12.1 не хватает модулей: sqlite3.", "python.org" if os.name == "nt" else "install")
+        self.assert_error("В Python 3.12.1 не хватает модулей: sqlite3.", "без прав администратора")
         self.assert_ide(None)
-        if os.name == "nt":  # Another Python of the same line would replace this one.
-            program(self.file, code.format(lost, (9, 9, 1)))
-            self.assert_error("sqlite3", "со всеми компонентами")
-            self.assertNotIn("install", self.python())
-        else:
+        self.assertIn("install", self.python())
+        if os.name != "nt":
             file = fake_python(self.folder / "python3.13", (3, 13, 1))
             self.assertEqual(self.python()["note"], str(file))
             self.assert_ide(file)
@@ -389,7 +441,7 @@ class PythonForIde(Native):
                 # The install manager downloads Python unless this variable forbids it.
                 program(self.file, f"import os, sys\nif os.environ.get('PYTHON_MANAGER_AUTOMATIC_INSTALL') != 'false' or "
                                    f"'PYLAUNCHER_ALLOW_INSTALL' in os.environ: sys.exit(1)\nsys.exit({code})")
-                self.assert_error("Команда py есть", "https://www.python.org", PYLAUNCHER_ALLOW_INSTALL="1")
+                self.assert_error("Команда py есть", "без прав администратора", PYLAUNCHER_ALLOW_INSTALL="1")
 
     def test_chosen_by_variable(self):
         fake_python(self.file, (3, 12, 1))
@@ -398,8 +450,29 @@ class PythonForIde(Native):
             self.assertEqual(self.python(ONEC_PYTHON=str(other))["status"], "3.12.1")
         else:
             self.assert_error("3.10.1", "ONEC_PYTHON", ONEC_PYTHON=str(other))
+            self.assertNotIn("install", self.python(ONEC_PYTHON=str(other)))
             fake_python(other, (3, 13, 1))
             self.assertEqual(self.python(ONEC_PYTHON=str(other))["note"], str(other))
+
+    def test_profile_launch(self):
+        root = install(self.parent)
+        exe, mark = root / packages.executable("ide"), self.root / "started"
+        program(exe, f"import os\nopen({str(mark)!r}, 'wb').write(os.environ.get('ONEC_PYTHON', '').encode())")
+        (self.home / "applications.json").write_text(
+            json.dumps(dict(directory=str(self.parent), ide={"1.2.3": str(self.parent)})), "utf8")
+        python, *_ = self.profile_python()
+        if os.name == "nt":
+            for source in ("profile", "path"):
+                with self.subTest(source):
+                    if source == "path":
+                        fake_python(self.folder / "python.exe", (3, 11, 0))
+                    result = self.run_starter("open", self.root)
+                    self.assertIn("Обновите IDE", result.stderr)
+                    self.assertFalse(mark.exists())
+            (root / packages.resources("ide") / "package.json").write_text('{"profilePython": true}')
+        result = self.run_starter("launch", self.root, path=self.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_started(exe, mark, "" if os.name == "nt" else str(python))
 
     def test_launch(self):
         root = install(self.parent)
@@ -418,25 +491,29 @@ class PythonForIde(Native):
         self.assertFalse((self.home / "launcher.json").exists())
         # The window offers the installation instead of the error, also when the starter is opened with a path.
         result = self.run_starter("open", project)
+        state = json.loads(result.stdout)
+        self.assertEqual(state["offer"]["status"], "Найден Python 3.10.1, нужен 3.11 или новее.")
+        self.assertEqual(state["offer"]["install"], dict(version="9.9.9", size=1))
+        self.assertEqual([state["selected"]], [row["path"] for row in state["entries"]])
+        self.assertTrue((self.home / "launcher.json").exists())
+        program(self.file, "raise SystemExit(1)")
+        offer = json.loads(self.run_starter("open", project).stdout)["offer"]
+        self.assertIn("не запускается", offer["status"])
+        self.assertIn("install", offer)
         if os.name == "nt":
-            state = json.loads(result.stdout)
-            self.assertEqual(state["offer"]["status"], "Найден Python 3.10.1, нужен 3.11 или новее.")
-            self.assertEqual(state["offer"]["install"], dict(version="9.9.9", size=1))
-            self.assertEqual([state["selected"]], [row["path"] for row in state["entries"]])
-            self.assertTrue((self.home / "launcher.json").exists())
-            program(self.file, "raise SystemExit(1)")  # A new Python would not help here.
-            self.assertIn("не запускается", self.run_starter("open", project).stderr)
             old_launcher(self.file, "3.9.13", "3.14.1")
         else:
-            self.assertIn("Найден Python 3.10.1", result.stderr)
             fake_python(self.file, (3, 11, 0))
         self.assertFalse(mark.exists())
         result = self.run_starter("launch", project)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_started(exe, mark, "3.14" if os.name == "nt" else "")
+
+    def assert_started(self, exe, mark, expected):
         end = time.monotonic() + 30
         while True:  # Windows does not delete a running program.
             try:
-                self.assertEqual(mark.read_text(), "3.14" if os.name == "nt" else "")
+                self.assertEqual(mark.read_text("utf8"), expected)
                 exe.unlink()
                 break
             except (AssertionError, FileNotFoundError, PermissionError):
