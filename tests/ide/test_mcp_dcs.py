@@ -727,6 +727,13 @@ class McpDcs(unittest.TestCase):
                   dict(op="set", id=node + "|selection", prop="userSetting", value=dict(viewMode="Auto")))
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count(auto.strip()), 2)
 
+    def test_query_from_another_set(self):
+        self.serve()
+        query = "ВЫБРАТЬ\n(П.Товар КАК Товар ИЗ"
+        self.edit(dict(op="set", id="set:Все/Часть", prop="query", value=query))
+        answer = self.edit(dict(op="set", id="set:Продажи", prop="query", value=query))
+        self.assertEqual([(q["id"], q["syntax"]) for q in answer.get("queries", [])], [("set:Продажи", "error")])
+
     def test_query_syntax(self):
         self.serve()
         answer = self.edit(dict(op="set", id="set:Продажи", prop="query", value="ВЫБРАТЬ\n(П.Товар КАК Товар ИЗ"))
