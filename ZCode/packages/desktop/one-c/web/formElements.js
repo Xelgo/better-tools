@@ -102,7 +102,7 @@ window.formElementsDraft = (() => {
       const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
       selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
         : removeAttribute && !root ? doc.nodes[0] : root];
-    } else selected = [purpose ? doc.nodes[0] : controls.get(doc.addedElement)];
+    } else selected = [purpose || operation.appearance ? doc.nodes[0] : controls.get(doc.addedElement)];
     if (selected.some(n => !n)) throw Error("Элемент не найден в предпросмотре");
     const node = selected[0];
     if (operation.element?.kind === "PictureDecoration")
@@ -152,6 +152,7 @@ window.formElementsDraft = (() => {
     else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — " + ideSettings.commandKey("Ctrl+Z"));
+    else if (operation.appearance) status("Условное оформление изменено · " + ideSettings.saveHint());
     else if (dynamicList) {
       const warning = formList.warning(t, node.name);
       if (warning.error) window.eventLog?.report("error", warning.text);
@@ -496,6 +497,7 @@ window.formElementsDraft = (() => {
     placement, paste: (t, element) => change(t, {element}),
     ownerDraft: t => tabs.find(tab => tab.mode === "object" && tab.n === owner(t))?.structure,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
+    changeAppearance: (t, appearance) => change(t, { appearance }),
     changeList: (t, dynamicList) => change(t, { dynamicList }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

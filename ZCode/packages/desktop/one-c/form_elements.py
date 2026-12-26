@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 import creation
 import dynamic_list
 import extension_forms
+import form_appearance
 import form_clipboard
 import form_controls
 import form_rename
@@ -498,7 +499,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                                              any(p["id"] in changes for p in n["props"])):
                         raise ValueError("Изменение запрещено правилами поддержки")
             raw = patch_xml(raw, changes, orders, removed)
-        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "renameItem", "element"}) != 1:
+        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "appearance", "renameItem", "element"}) != 1:
             raise ValueError("За один шаг можно выполнить только одну операцию формы")
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -519,6 +520,10 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 # The IDE does not know all fields of a type: with the same type they all stay.
                 if value_types(before, table, name) != value_types(raw, table, name):
                     raw = drop_lost_fields(raw, table, name, available)
+        elif "appearance" in step:
+            source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
+            raw = form_appearance.update(raw, step["appearance"], support, mode, source)
+            name = None
         elif "dynamicList" in step:
             spec = step["dynamicList"]
             if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:

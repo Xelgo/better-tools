@@ -38,6 +38,7 @@ from data_types import MissingTypeReference
 import member_clipboard
 import xml_conversion
 import managed_forms
+import form_appearance
 import form_clipboard
 import form_commands
 import form_controls
@@ -329,6 +330,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
+            doc['appearanceRules'] = form_appearance.describe(raw, source)
             doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
                                       copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False))
             if b"Abs>" in raw and form_resources.valid_form(rel):
