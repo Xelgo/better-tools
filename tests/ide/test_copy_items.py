@@ -322,10 +322,11 @@ class CopyItems(unittest.TestCase):
 
     def test_command_source_of_the_same_form(self):
         # A typical configuration has a panel with the commands of a group.
-        raw = """<Form><ChildItems><UsualGroup name="Условия" id="1"/><ButtonGroup name="Панель" id="2">
-            <CommandSource>Item.Условия</CommandSource></ButtonGroup></ChildItems></Form>"""
+        raw = """<Form><ChildItems><UsualGroup name="Условия" id="1"/><CommandBar name="Команды" id="3"><ChildItems>
+            <ButtonGroup name="Панель" id="2">
+            <CommandSource>Item.Условия</CommandSource></ButtonGroup></ChildItems></CommandBar></ChildItems></Form>"""
         self.file.write_bytes(raw.encode())
-        result = save(self.dump, paste(self.dump, self.rel, self.copy("Панель")))
+        result = save(self.dump, paste(self.dump, self.rel, self.copy("Панель"), parent="Команды"))
         self.assertEqual(result["addedElement"]["cleared"], [])
         self.assertEqual(xml(self.file).findtext('.//ButtonGroup[@name="Панель1"]/CommandSource'), "Item.Условия")
 
