@@ -1042,10 +1042,13 @@ def _validate_types(nodes, changes):
     # Compare the proposed values of both numeric qualifiers, regardless of
     # the order in which the user edited them or submitted a partial draft.
     for node in nodes:
+        changed = {p["key"] for p in node["props"] if p["id"] in changes}
         for prop in node["props"]:
-            if prop["id"] not in changes:
+            type_changed = (prop["key"] in ("CodeLength", "NumberLength")
+                            and prop["key"].removesuffix("Length") + "Type" in changed)
+            if prop["id"] not in changes and not type_changed:
                 continue
-            value = changes[prop["id"]]
+            value = changes.get(prop["id"], prop["value"])
             if node["kind"] == "Configuration":
                 if prop["key"] in ("Name", "NamePrefix"):
                     validate_name(value)

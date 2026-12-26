@@ -168,10 +168,25 @@ class Cards(unittest.TestCase):
                 patch_xml(numeric, {size: "39"})
             self.assertIn(b">50<", patch_xml(numeric, {size: "50", datatype: "String"}))
 
+    def test_length_when_only_type_changes(self):
+        for kind, key, length in (("Catalog", "Code", 50), ("Document", "Number", 50),
+                                  ("Task", "Number", 634), ("ChartOfCalculationTypes", "Code", 40)):
+            with self.subTest(kind=kind):
+                props = f"<{key}Length>{length}</{key}Length><{key}Type>String</{key}Type>"
+                raw = descriptor(kind, "Пример", properties=props).encode()
+                ids = {p["key"]: p["id"] for p in inspect_xml(raw)["nodes"][0]["props"]}
+                changes = {ids[key + "Type"]: "Number"}
+                with self.assertRaisesRegex(ValueError, "38"):
+                    patch_xml(raw, changes)
+                changes[ids[key + "Length"]] = str(length)
+                with self.assertRaisesRegex(ValueError, "38"):
+                    patch_xml(raw, changes)
+
     def test_implicit_numerator_type(self):
         raw = descriptor("DocumentNumerator", "Серия").encode()
         ids = {p["key"]: p["id"] for p in inspect_xml(raw)["nodes"][0]["props"]}
-        with self.assertRaises(ValueError):
+        self.assertIn(b">38<", patch_xml(raw, {ids["NumberType"]: "Number", ids["NumberLength"]: "38"}))
+        with self.assertRaisesRegex(ValueError, "38"):
             patch_xml(raw, {ids["NumberType"]: "Number", ids["NumberLength"]: "39"})
 
     def test_unchanged_length_and_long_comment(self):
