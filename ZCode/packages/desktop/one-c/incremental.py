@@ -624,12 +624,35 @@ class VersionIndex:
         result = self.plan(root, previous, current)
         return result if isinstance(result, PartialPlan) else None
 
+    def moved_pictures(self, root, previous, current, added, changed, removed):
+        """Match unchanged pictures moved between controls of the same changed form."""
+        def keys(paths, hashes):
+            for path in paths.copy():
+                form, sep, item = path.partition("/Ext/Form/Items/")
+                if not sep or form not in self.forms or form + "/Ext/Form.xml" not in changed:
+                    continue
+                try:
+                    safe_file(root, path)
+                except ValueError:
+                    continue
+                yield path, (form, item.rpartition("/")[2], hashes[path])
+
+        if added and removed:
+            destinations = {}
+            for path, key in keys(added, current):
+                destinations.setdefault(key, []).append(path)
+            for path, key in keys(removed, previous):
+                if destinations.get(key):
+                    removed.remove(path)
+                    added.remove(destinations[key].pop())
+
     def plan(self, root, previous, current) -> PartialPlan | FullPlan:
         removed = previous.keys() - current.keys()
         added = current.keys() - previous.keys()
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
+        self.moved_pictures(root, previous, current, added, changed, removed)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:
@@ -640,6 +663,11 @@ class VersionIndex:
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
         if isinstance(forms, FullPlan):
             return forms
+        if forms:
+            for item in current:
+                prefix, sep, _ = item.partition("/Ext/Form/Items/")
+                if sep and prefix + "/Ext/Form.xml" in forms:
+                    plan.dependencies.add(item)
         selected = added | changed | forms
         if RULES in changed:
             # 1С 按旧锁检查单独的对象。把根和规则放在同一份清单中，供应商 CF 只作为依赖。

@@ -5,13 +5,15 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from check_forms import expect, project, reader, sync_playwright
 from app import Conflict, commit, revision, save
 from form_rename import rename
+from incremental import VersionIndex, zip_steps
 from metadata import Dump, xml
 from storage import runtime, workspace_scope
 from test_form_elements import OUTSIDE, TABLE
@@ -161,6 +163,41 @@ class RenameItem(unittest.TestCase):
         self.assertFalse((self.root / ".metadata").exists())
         self.assertEqual(self.module.read_text("utf8"), "Элементы.Логотип")
 
+    def test_partial_load(self):
+        descriptor = self.form + ".xml"
+        uid = xml(self.root / descriptor)[0].get("uuid")
+        _, doc, _, form = self.form.split("/")
+        name = f"Document.{doc}.Form.{form}"
+        index = VersionIndex('<ConfigDumpInfo><ConfigVersions>'
+                             f'<Metadata name="{name}" id="{uid}" configVersion="1"/>'
+                             f'<Metadata name="{name}.Form" id="layout" configVersion="1"/>'
+                             '</ConfigVersions></ConfigDumpInfo>')
+        folder = self.module.parent / "Items"
+        for path in ("Знак/Picture.png", "Поле/HeaderPicture.png", "Колонка/FooterPicture.png"):
+            file = folder / path
+            file.parent.mkdir(parents=True)
+            file.write_bytes(path.encode())
+
+        def snapshot():
+            return {file.relative_to(self.root).as_posix(): revision(file.read_bytes())
+                    for file in [self.root / descriptor, self.file, self.module, *folder.glob("*/*.png")]}
+
+        previous = snapshot()
+        self.review("Знак", "Значок")
+        self.review("Поле", "Поле2")
+        save(self.dump, self.body)
+        current = snapshot()
+        plan = index.plan(self.root, previous, current)
+        self.assertEqual(set(plan.files), {descriptor, self.rel, self.rel[:-4] + "/Module.bsl"})
+        self.assertEqual(plan.dependencies, current.keys() - set(plan.files))
+        archive = runtime(self.root) / "tmp" / "partial.zip"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        zip_steps(self.root, "", doc, plan, current, True, archive, Mock())
+        with ZipFile(archive) as packed:
+            self.assertEqual(set(packed.namelist()), set(current))
+            for old, new in (("Знак/Picture.png", "Значок/Picture.png"), ("Поле/HeaderPicture.png", "Поле2/HeaderPicture.png")):
+                self.assertEqual(packed.read(self.rel[:-4] + "/Items/" + new), old.encode())
+
     def test_editor(self):
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
@@ -191,6 +228,8 @@ class RenameItem(unittest.TestCase):
         page.click("#redoDraft")
         expect(part("Состав")).to_be_visible()
         part("Добавить").click()
+        if not page.locator("#palette").is_visible():
+            page.dispatch_event("#panelToggle", "click")
         page.locator('button[title="Переименовать"]').filter(has_text="Добавить").click()
         page.fill("#formItemName", "Вставить")
         page.click("#wsApply")

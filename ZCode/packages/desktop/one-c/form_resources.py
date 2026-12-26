@@ -9,7 +9,7 @@ from storage import checked
 
 
 _FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|\w+/Forms|CommonForms)/\w+/Ext/Form\.xml")
-_IMAGE = re.compile(r"Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I | re.ASCII)
+_IMAGE = re.compile(r"(?:Header|Footer|Rows|Values|MultipleValues|ChoiceButton)?Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I | re.ASCII)
 
 
 def valid_part(name):
