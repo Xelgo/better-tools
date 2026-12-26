@@ -1,6 +1,6 @@
 """How often the editor reads an open form."""
 
-from test_module_panel import Browser, COMMON, DOCUMENT, FORM, descriptor, open_module, write
+from test_module_panel import Browser, COMMON, DOCUMENT, FORM, descriptor, expect, open_module, write
 from test_session_tabs import reads
 
 BASE = f"Documents/{DOCUMENT}/Forms/{FORM}"
@@ -27,16 +27,80 @@ class FormReads(Browser):
             open_module(page, MODULE)
             paths = reads(page)
             results = page.evaluate("""async () => {
-                const suggest = async () => {
+                window.suggest = async (name = "Объект") => {
                     const result = await bslContext.complete(active.model, {lineNumber: 1, column: 1}, {}, {});
-                    return result.suggestions.some(s => s.label === "Объект");
+                    return result.suggestions.some(s => s.label === name);
                 };
                 return [...await Promise.all([suggest(), suggest()]), await suggest()];
             }""")
             self.assertEqual(results, [True] * 3)
+            self.assertEqual(paths.count(XML), 1)
+            xml = (self.root / XML).read_text("utf-8-sig")
+            write(self.root, XML, xml.replace("</Attributes>", '<Attribute name="НовыйРеквизит" id="2"/></Attributes>'))
+            page.wait_for_function("() => suggest('НовыйРеквизит')", polling=100, timeout=8000)
             page.click("#formDesign")
             page.wait_for_function("active?.mode === 'form' && active.ready")
-            self.assertEqual(paths.count(XML), 1)
+            self.assertEqual(paths.count(XML), 2)
+
+    def delay_form(self, page):
+        open_module(page, MODULE)
+        page.evaluate("""xml => {
+            const read = api;
+            api = async (op, path) => {
+                const answer = await read(op, path);
+                if (op === "document" && path === xml && !window.finish)
+                    await new Promise((resolve, reject) => {
+                        window.finish = ok => ok ? resolve() : reject(Error("Ошибка чтения"));
+                    });
+                return answer;
+            };
+            window.completion = bslContext.complete(active.model, {lineNumber: 1, column: 1}, {}, {});
+        }""", XML)
+        page.wait_for_function("!!window.finish")
+
+    def notify_once(self, page, path):
+        events = [path]
+
+        def changes(route):
+            response = route.fetch()
+            data = response.json()
+            data.update(paths=events[:], roots=[], reset=False, polling=False)
+            events.clear()
+            route.fulfill(response=response, json=data)
+
+        page.route("**/api/source-changes?*", changes)
+        # The next poll starts only after the notification has been processed.
+        with page.expect_request(lambda r: "/api/source-changes?" in r.url and not events):
+            pass
+
+    def test_owner_changed_during_first_hint(self):
+        with self.session() as page:
+            self.delay_form(page)
+            owner = f"Documents/{DOCUMENT}.xml"
+            xml = (self.root / owner).read_text("utf-8-sig")
+            name = "<Name>Комментарий</Name>"
+            write(self.root, owner, xml.replace(name, name + "<Synonym><v8:item><v8:lang>ru</v8:lang>"
+                                                "<v8:content>Особое примечание</v8:content></v8:item></Synonym>"))
+            self.notify_once(page, owner)
+            page.evaluate("finish(true)")
+            page.click("#formDesign")
+            expect(page.locator("#preview")).to_contain_text("Особое примечание", timeout=8000)
+
+    def test_failed_first_hint_skips_idle_refresh(self):
+        with self.session() as page:
+            self.delay_form(page)
+            self.notify_once(page, XML)
+            page.evaluate("""async () => {
+                finish(false);
+                await completion;
+                window.passes = 0;
+                thumbnails.refresh = () => { passes++; };
+            }""")
+            self.assertFalse(page.evaluate("!!active.formTab.ready"))
+            for _ in range(2):
+                with page.expect_request("**/api/source-changes?*"):
+                    pass
+            self.assertEqual(page.evaluate("passes"), 0)
 
     def test_expression_without_module_tab(self):
         with self.session() as page:
