@@ -11,7 +11,7 @@ window.projects = (() => {
   const projectNode = key => ({
     kind: key === "report" ? "ExternalReport" : kinds[key === "processor" ? "external" : key][1],
   });
-  const nodes = [], roots = [],
+  const nodes = [], roots = [], gitNodes = [],
     byId = new Map();
   const popup = $("wsMenu"),
     dialog = $("wsDialog"),
@@ -113,6 +113,7 @@ window.projects = (() => {
         e.project.owner === n.workspaceId));
     }
     nodes.push(...roots.flatMap(n => n.project.kind === "externalFolder" ? n.children : [n]));
+    gitNodes.splice(0, gitNodes.length, ...roots.flatMap(n => n.project.kind === "externalFolder" ? [n, ...n.children] : [n]));
     const nextCurrent = byId.get(current?.workspaceId);
     const available = nextCurrent && !nextCurrent.error ? nextCurrent : roots.find((n) => !n.error);
     for (const id of ["createObject", "config", "subsystems", "toggleProblems", "filter"])
@@ -262,6 +263,7 @@ window.projects = (() => {
       menuAt(e, [
         ["Создать обработку или отчёт…", "plus", () => assistant.externalMember(p), busy()],
         ["Подключить XML, EPF или ERF…", "files", () => assistant.externalMember(p, true), busy()],
+        ...(p.gitRoot ? [["Открыть в Гит", "git-compare", () => gitTools.select(p.id)]] : []),
         null,
         ["Настроить папку…", "settings", () => settings(n)],
         ["Удалить проект…", "trash-2", () => assistant.detach(n)],
@@ -750,7 +752,7 @@ window.projects = (() => {
     processStarted() { if (job && !job.chains?.some(running)) void refreshProgress(); },
     // 新项目属于工作区，只有树的空白处显示创建和导入菜单。
     addMenu: (e) => menuAt(e, assistant.menuItems),
-    nodes, roots,
+    nodes, roots, gitNodes,
     menu,
     menuAt,
     connectGit,

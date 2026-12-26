@@ -7,11 +7,11 @@ import re
 from base_changes import ORDER, ROOT, part
 from git_command import matches_pointer, read_settings
 from git_connection import project_folder
-from sources import EXTERNAL_FOLDER, external_bin
+from sources import git_excluded
 from git_workspace import LIMIT, STATUS_LIMIT, file_path, file_stamps, run
 from metadata import EXTRAS, MODULES
 from object_kinds import KINDS, LABELS, plural
-from storage import is_service_path, workspace_method
+from storage import workspace_method
 
 WORK = "work"  # The working copy as a side of a comparison.
 HASH = re.compile("[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -142,8 +142,6 @@ class History:
     def __init__(self, workspace, body, gone):
         with workspace.guard:
             self.project = dict(workspace.require(workspace.state["projects"], body["project"]))
-        if self.project["kind"] == EXTERNAL_FOLDER:
-            raise ValueError("Выберите обработку или отчёт внутри папки")
         self.workspace, self.gone = workspace, gone
         self.folder = project_folder(self.project)
         if self.folder.resolve(strict=True) != self.folder:
@@ -282,7 +280,7 @@ class History:
         return dict(info, parent=chosen, cut=cut, **self.listing(rows))
 
     def listing(self, rows):
-        rows = [row for row in rows if not is_service_path(Path(row[1])) and not external_bin(self.top / row[1])]
+        rows = [row for row in rows if not git_excluded(self.top / row[1])]
         files = rows[:MAX_FILES]
         result = composition(files, self.prefix, self.external)
         for item in result["objects"]:

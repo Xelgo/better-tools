@@ -418,6 +418,21 @@ def prepare_private_dir(folder):
     return folder
 
 
+EXTERNAL_FOLDER_MARKER = Path(".BetterTools/external-folder.json")
+
+
+def add_ignore_rules(path, rules):
+    with checked(path).open("a+b") as ignore:
+        ignore.seek(0)
+        raw = ignore.read()
+        lines = raw.splitlines()
+        if any(lines[i:i + len(rules)] == rules for i in range(len(lines))):
+            return
+        eol = b"\r\n" if b"\r\n" in raw else b"\n"
+        block = eol.join(rules) + eol
+        ignore.write((eol if raw and not raw.endswith(b"\n") else b"") + block)
+
+
 def remove_empty_service(directory):
     if not directory.is_dir():
         return
@@ -452,6 +467,12 @@ def prepare_source(root, workspace, projects=None):
     if is_service_path(root):
         raise ValueError("Выберите папку вне служебных каталогов IDE")
     folder = prepare_private_dir(local_dir(root))
+    if checked(root / EXTERNAL_FOLDER_MARKER).is_file():
+        # 既有仓库可能整体忽略 .BetterTools。只放行可移植标记，保留其余规则。
+        add_ignore_rules(root / ".gitignore", [b"/bin/"])
+        add_ignore_rules(root / ".gitignore",
+                         [b"!/.BetterTools/", b"/.BetterTools/*", b"!/.BetterTools/external-folder.json"])
+        add_ignore_rules(folder / ".gitignore", [b"!/external-folder.json"])
     legacy = checked(root / ".build" / "BetterTools")
     artifacts = project_data(root, workspace, projects)
     if legacy.is_dir():

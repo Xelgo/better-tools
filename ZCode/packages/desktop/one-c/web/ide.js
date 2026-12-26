@@ -119,6 +119,8 @@ function renderTreeRows(force = false, scrollTop) {
     const support = projects.isConfiguration(n) ? n.support : undefined;
     const version = n.kind === "Configuration" && n.parent.data.version;
     const git = n.git?.branch && n.git.root === n.project.gitRoot && n.git;
+    const sharedFolder = n.project?.kind === "externalFolder";
+    const branchLabel = git && !n.collection && (sharedFolder ? git.branch : `[${git.folder} ${git.branch}]`);
     const info = git ? "\nGit · " + git.root + "\nВетка · " + git.branch + "\nИзменено файлов · " + git.count : "";
     return (
       '<div role="treeitem" aria-level="' +
@@ -130,6 +132,8 @@ function renderTreeRows(force = false, scrollTop) {
       '" class="row ' +
       (treeSelection() === n || memberClipboard.picked(n) ? "selected " : "") +
       (depth === 0 ? "root projectRow" : depth===1 && group ? "projectSection" : "") +
+      (n.collection || sharedFolder ? " externalProjectRow" : "") +
+      (n.collection ? " externalMemberRow" : "") +
       '" style="--depth:' +
       depth +
       '" title="' +
@@ -142,7 +146,7 @@ function renderTreeRows(force = false, scrollTop) {
       (gitTree.changed(n) ? '<span class="label gitChanged">' : '<span class="label">') +
       treeSearch.labelHtml(n) +
       "</span>" +
-      (git ? '<small class="gitBranch">[' + esc(git.folder) + " " + esc(git.branch) + "]</small>" : "") +
+      (branchLabel ? '<small class="gitBranch">' + esc(branchLabel) + "</small>" : "") +
       (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + (count ?? groupCount(n)) + "</small>"

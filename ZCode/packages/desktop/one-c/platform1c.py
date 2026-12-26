@@ -20,7 +20,7 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # The isolated native path picker runs this file without sibling imports.
 if __name__ != "__main__":
     from storage import (atomic_write, checked, external_build_records, in_workspace, move_verified, process_env, project_data, project_lock,
-                         publish_new, replace_file, temporary_directory, write_json)
+                         publish_base, replace_file, temporary_directory, write_json)
     from platform_paths import installed, available, bases_file, program
     import client_auth
     from ide_settings import validate_profile
@@ -986,7 +986,7 @@ class Platform:
                     raise ValueError(f"Файл {destination.name} изменился во время публикации")
                 replace_file(output, destination)
             else:
-                publish_new(output, destination)
+                publish_base(output, destination)
         except BaseException:
             try:
                 if saved is None:

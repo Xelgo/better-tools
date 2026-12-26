@@ -566,9 +566,6 @@ class Workspace:
         roots = {}
         for p in data["projects"]:
             p["prefix"] = prefix(p["id"])
-            if p["kind"] == EXTERNAL_FOLDER:
-                p.update(entry="", gitRoot="")
-                continue
             folder = project_folder(p)
             try:
                 if folder not in roots:
@@ -576,7 +573,8 @@ class Workspace:
                 p["gitRoot"] = str(roots[folder][0] or "")
             except (OSError, ValueError):
                 p["gitRoot"] = ""
-            p["entry"] = Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml"
+            p["entry"] = ("" if p["kind"] == EXTERNAL_FOLDER else
+                          Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml")
         with self.guard:
             if self.state["revision"] == data["revision"]:
                 self.git_paths = roots

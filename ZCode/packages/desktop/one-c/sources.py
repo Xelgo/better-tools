@@ -11,11 +11,10 @@ from xml.etree import ElementTree as ET
 from metadata import EXTERNAL_FORMATS, LABELS, existing_name, external_object, plural, xml
 from source_git import clone
 from reader_core import core
-from storage import checked, is_service_path
+from storage import EXTERNAL_FOLDER_MARKER, checked, is_service_path
 
 
 EXTERNAL_FOLDER = "externalFolder"
-EXTERNAL_FOLDER_MARKER = Path(".BetterTools/external-folder.json")
 
 
 def external_folder(root):
@@ -30,6 +29,13 @@ def external_folder(root):
 def external_bin(path):
     return any(p.name.casefold() == "bin" and (p.parent / EXTERNAL_FOLDER_MARKER).is_file()
                for p in (path, *path.parents))
+
+
+def git_excluded(path):
+    """The portable folder marker is the only source configuration under .BetterTools."""
+    if path.name == EXTERNAL_FOLDER_MARKER.name and path.parent.name == EXTERNAL_FOLDER_MARKER.parent.name:
+        return is_service_path(path.parent.parent) or external_bin(path)
+    return is_service_path(path) or external_bin(path)
 
 
 def external_member_name(name):
