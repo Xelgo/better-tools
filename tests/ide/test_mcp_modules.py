@@ -186,6 +186,11 @@ class McpModules(McpArea):
         with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
             for project in ("Учёт", "Дополнение"):
                 self.assertEqual(self.ask("read_module_source", project, modulePath=COMMON)["error"], "Модуль недоступен")
+            found = self.ask("search_in_code", query="свой")
+            self.assertEqual(found, dict(project="extension", truncated=False, results=[
+                dict(modulePath=COMMON, line=1, text="Процедура Свой() Экспорт", readOnly=True)]))
+        writable = self.ask("search_in_code", query="свой")
+        self.assertEqual(writable["results"], [dict(modulePath=COMMON, line=1, text="Процедура Свой() Экспорт")])
 
     def test_external_object(self):
         root = self.external()

@@ -128,15 +128,15 @@ class UsagePanel(Browser):
             expect(status).to_contain_text("Метод вызывает платформа")
             expect(status).not_to_contain_text("Использований не найдено")
             page.evaluate(r"""() => editor.getModel().setValue("Процедура Черновик()\nКонецПроцедуры")""")
-            expect(status).to_contain_text("Несохранённые правки не учтены")
+            expect(page.locator("#usageDraft")).to_be_visible()
             self.at(page, 1, "Черновик")
             page.keyboard.press("Shift+F12")
             expect(status).to_contain_text("Метода нет в сохранённом файле")
-            expect(status).to_contain_text("Несохранённые правки не учтены")
+            expect(page.locator("#usageDraft")).to_be_visible()
             expect(status).not_to_contain_text("Использований не найдено")
             page.click("#save")
-            expect(status).to_contain_text("Результаты устарели")
-            expect(status).not_to_contain_text("Несохранённые правки не учтены")
+            expect(page.locator("#usageStale")).to_be_visible()
+            expect(page.locator("#usageDraft")).to_be_hidden()
             page.click("#usageRepeat")
             expect(status).to_contain_text("Использований не найдено")
             expect(status).to_contain_text("сохранённых файлов BSL и XML")
@@ -151,7 +151,7 @@ class UsagePanel(Browser):
             page.keyboard.press("Shift+F12")
             results = page.locator("#usageList button")
             expect(results).to_have_count(2)
-            expect(page.locator("#usageList summary")).to_have_text(["Код · 1", "Возможно · 1"])
+            expect(page.locator("#usageList > details > summary")).to_have_text(["Код · 1", "Возможно · 1"])
             expect(results.last).to_contain_text("неизвестен тип значения")
             call = results.filter(has_text="Заполнить")
             expect(call).to_contain_text("СообщитьПользователю")
@@ -159,13 +159,56 @@ class UsagePanel(Browser):
             page.wait_for_function("editor.hasTextFocus() && editor.getPosition().lineNumber === 2")
             expect(page.locator("#usages")).to_be_visible()
             write(self.root, CALLER, SOURCE.replace("ОбщегоНазначения.СообщитьПользователю", "Сообщить"))
-            expect(page.locator("#usageStatus")).to_contain_text("Результаты устарели", timeout=15000)
+            expect(page.locator("#usageStale")).to_be_visible(timeout=15000)
             page.click("#usageRepeat")
             expect(page.locator("#usageStatus")).to_contain_text("Использований не найдено")
             open_module(page, COMMON)
             self.at(page, 2, "СообщитьПользователю")
             page.keyboard.press("Shift+F12")
             expect(page.locator("#usageTarget")).to_have_text("СообщитьПользователю")
+
+    def test_active_panel_and_selection(self):
+        with self.session() as page:
+            open_module(page, CALLER)
+            self.at(page, 2, "СообщитьПользователю")
+            page.keyboard.press("Shift+F12")
+            hits = page.locator("#usageList button")
+            expect(hits).to_have_count(2)
+            headings = page.locator("#usageList > details").first.locator("summary")
+            expect(headings).to_have_count(4)
+            expect(headings.nth(2)).to_contain_text("ЗаполнениеДокументов")
+            headings.last.press("ArrowDown")
+            expect(hits.first).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(headings.last).to_be_focused()
+            page.keyboard.press("F8")
+            expect(hits.first).to_have_attribute("aria-current", "true")
+            page.wait_for_function("""editor.hasTextFocus() &&
+                editor.getModel().getValueInRange(editor.getSelection()) === 'СообщитьПользователю'""")
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            page.fill("#wsQuery", "ЭтоЦифра")
+            page.press("#wsQuery", "Enter")
+            match = page.locator("#wsHits button")
+            expect(match).to_have_count(1)
+            page.keyboard.press("Shift+F8")
+            expect(match).to_have_attribute("aria-current", "true")
+            page.wait_for_function("editor.getModel()?.getValueInRange(editor.getSelection()) === 'ЭтоЦифра'")
+            page.click('.dockTab[data-panel="usages"]')
+            page.keyboard.press("F8")
+            expect(hits.last).to_have_attribute("aria-current", "true")
+            page.wait_for_function("editor.hasTextFocus() && editor.getSelection()?.startLineNumber === 14")
+            page.keyboard.insert_text("ДругойМетод")
+            expect(page.locator("#usageDraft")).to_be_visible()
+            page.click("#usagePrevious")
+            page.wait_for_function("editor.getSelection().startLineNumber === 2")
+            page.click("#usageNext")
+            page.wait_for_function("editor.getPosition().lineNumber === 14 && editor.getSelection().isEmpty()")
+            expect(page.locator("#usageStale")).to_be_hidden()
+            page.evaluate("saveActive()")
+            expect(page.locator("#usageStale")).to_be_visible()
+            page.click('.dockTab[data-panel="searchPanel"]')
+            expect(match).to_have_attribute("aria-current", "true")
+            expect(page.locator("#searchStale")).to_be_visible()
 
     def test_tree_and_places(self):
         with self.session() as page:
@@ -175,7 +218,7 @@ class UsagePanel(Browser):
             self.card(page, DOC + ".xml")
             page.focus("#tree")
             page.keyboard.press("Shift+F12")
-            expect(page.locator("#usageList summary").filter(has_text="Формы")).to_be_visible()
+            expect(page.locator("#usageList > details > summary").filter(has_text="Формы")).to_be_visible()
             for name in ("Комментарий", FORM):
                 page.evaluate("""async name => {
                     const owner = await resolveFileNode(active.path);
@@ -191,6 +234,7 @@ class UsagePanel(Browser):
             page.locator("#usageList button").filter(has_text="DefaultObjectForm").click()
             page.wait_for_function("active.mode === 'xml' && editor.hasTextFocus()")
             expect(page.locator("#usages")).to_be_visible()
+            self.assertEqual(page.evaluate("editor.getModel().getValueInRange(editor.getSelection())"), FORM)
             expect(page.locator("#usageList")).to_contain_text("ОткрытьФорму")
             page.click("#usageClose")
             expect(page.locator("#usages")).to_be_hidden()
@@ -215,7 +259,8 @@ class UsagePanel(Browser):
             self.card(page, CATALOG)
             page.focus("#tree")
             page.keyboard.press("Shift+F12")
-            page.locator("#usageList button").filter(has_text="Дополнение").click()
+            project = page.locator("#usageList > details > details").filter(has_text="Дополнение")
+            project.locator("button").click()
             page.wait_for_function("path => active.path === path && active.ready && editor.getPosition()?.lineNumber === 2",
                                    arg=prefix + module)
             expect(page.locator("#usages")).to_be_visible()
@@ -226,11 +271,15 @@ class UsagePanel(Browser):
             open_module(page, COMMON)
             self.at(page, 2, "СообщитьПользователю")
             page.keyboard.press("Shift+F12")
-            expect(page.locator("#usageList summary")).to_have_text("Код · 1001")
+            expect(page.locator("#usageList > details > summary")).to_have_text("Код · 1001")
             expect(page.locator("#usageStatus")).to_contain_text("Показаны первые 1000 из 1001")
+            page.keyboard.press("Shift+F8")
+            page.wait_for_function("editor.getSelection()?.startLineNumber === 1000")
             page.get_by_role("button", name="Показать ещё", exact=True).click()
             expect(page.locator("#usageList details button")).to_have_count(1001)
             expect(page.locator("#usageStatus")).to_contain_text("Найдено мест — 1001")
+            page.keyboard.press("F8")
+            page.wait_for_function("editor.getSelection()?.startLineNumber === 1001")
 
     def test_stop_before_registration(self):
         with self.session() as page:
@@ -252,11 +301,12 @@ class UsagePanel(Browser):
             with page.expect_request(lambda r: r.url.endswith("/api/usages") and r.post_data_json.get("stop")) as stop:
                 held[0].fulfill(json=dict(state="running", scanned=0, files=10))
             self.assertEqual(stop.value.post_data_json["searchId"], held[0].request.post_data_json["searchId"])
-            expect(page.locator("#usageStatus")).to_have_text("Поиск остановлен")
+            expect(page.locator("#usageProgress")).to_have_text("Поиск остановлен")
 
     def test_menu_shortcuts_progress_and_stop(self):
         with self.session() as page:
-            page.evaluate("""() => projects.post({settings:{bindings:{definition:"F6", findUsages:"Shift+F6"},
+            page.evaluate("""() => projects.post({settings:{bindings:{definition:"F6", findUsages:"Shift+F6",
+                searchNext:"Shift+F7", formatBlock:"Ctrl+Alt+J", togglePipe:"Ctrl+Alt+U"},
                 profiles:[], selected:0}}, "ide-settings")""")
             page.reload()
             wait_for_ide(page)
@@ -267,10 +317,13 @@ class UsagePanel(Browser):
             expect(page.locator("#propHelp")).to_contain_text("F6")
             page.keyboard.press("F12")
             page.keyboard.press("Shift+F6")
-            expect(page.locator("#usageList summary")).to_have_count(5)
-            self.assertEqual({s.split(" · ")[0] for s in page.locator("#usageList summary").all_text_contents()},
+            expect(page.locator("#usageList > details > summary")).to_have_count(5)
+            self.assertEqual({s.split(" · ")[0] for s in page.locator("#usageList > details > summary").all_text_contents()},
                              {"Код", "Права", "Метаданные", "Запросы", "Возможно"})
-            page.evaluate("editor.focus()")
+            page.keyboard.press("Shift+F7")
+            expect(page.locator("#usageList button").first).to_have_attribute("aria-current", "true")
+            page.wait_for_function("editor.hasTextFocus() && editor.getSelection()?.startLineNumber === 3")
+            self.at(page, 3, "Валюты")
             page.keyboard.press("F6")
             self.card(page, CATALOG)
             open_module(page, CALLER)
@@ -297,12 +350,12 @@ class UsagePanel(Browser):
             expect(page.locator("#usageStatus")).to_contain_text("7 из 10")
             with page.expect_request(lambda r: r.url.endswith("/api/usages") and r.post_data_json.get("stop")):
                 page.click("#usageStop")
-            expect(page.locator("#usageStatus")).to_have_text("Поиск остановлен")
+            expect(page.locator("#usageProgress")).to_have_text("Поиск остановлен")
             for route in held:
                 route.fulfill(json=dict(state="done", results=[], total=0, files=10))
             page.unroute("**/api/usages")
             page.route("**/api/usages", lambda route: route.fulfill(json=dict(
-                state="done", total=1234, results=[dict(path=CALLER, line=3, text="Валюты", kind="код", group="Код")],
+                state="done", total=1234, results=[dict(path=CALLER, line=3, column=17, match="Валюты", text="Валюты", kind="код", group="Код")],
                 groups={"Код": 1234}, hasMore=True, nextOffset=1, files=10, unreadTotal=2)))
             page.click("#usageRepeat")
             expect(page.locator("#usageStatus")).to_contain_text("Показаны первые 1 из 1234")

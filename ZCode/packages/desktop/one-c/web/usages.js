@@ -1,7 +1,8 @@
 window.usageSearch = (() => {
-  const list = $("usageList"), message = $("usageStatus"), stop = $("usageStop"), repeat = $("usageRepeat");
-  let pending, last, summary, stale, git = {};
-  const scope = new Set(), groups = new Map();
+  const list = $("usageList"), message = $("usageProgress"), stop = $("usageStop"), repeat = $("usageRepeat");
+  const results = searchResults.create($("usages"), list, "usage", path => /\.(bsl|xml)$/i.test(path));
+  const groups = new Map();
+  let pending, last;
 
   function target(node) {
     if (!node) return;
@@ -18,31 +19,6 @@ window.usageSearch = (() => {
       return {...body, member:node.label, ref:node.ref};
   }
 
-  function included(path) {
-    return /\.(bsl|xml)$/i.test(path) && scope.has(projects.forPath(path));
-  }
-  function drafts() {
-    if (!summary) return;
-    message.textContent = [stale && "Результаты устарели", tabs.some(t => t.dirty && included(t.path)) &&
-      "Несохранённые правки не учтены", summary].filter(Boolean).join(" · ");
-  }
-  function changed(path) {
-    if (path && !included(path)) return;
-    stale = true;
-    drafts();
-  }
-  function sync(changes) {
-    const before = git;
-    git = changes.git;
-    if (!last || stale) return;
-    if (changes.reset || changes.paths.some(included)) return changed();
-    for (const p of scope) {
-      const root = p.project.gitRoot;
-      if (changes.roots.includes(p.workspaceId) || (root && before[root] && git[root] &&
-          before[root].split(" ")[0] !== git[root].split(" ")[0])) return changed();
-    }
-  }
-
   function render(report, searchId, offset) {
     for (const name of ["Код", "Запросы", "Формы", "Метаданные", "Права", "Возможно"]) {
       if (!report.groups[name] || groups.has(name)) continue;
@@ -55,21 +31,10 @@ window.usageSearch = (() => {
       list.append(group);
     }
     for (const row of report.results) {
-      const item = document.createElement("button");
-      const path = projects.displayPath(row.path);
       const kind = (row.note || row.kind) + (row.mentions ? " × " + row.mentions : "");
-      for (const value of [path, row.method || row.element || "", row.line, kind, row.text]) {
-        const cell = document.createElement("span");
-        cell.textContent = value;
-        item.append(cell);
-      }
-      item.title = [path, row.note, row.text].filter(Boolean).join("\n");
-      item.onclick = () => {
-        list.querySelector(".current")?.classList.remove("current");
-        item.classList.add("current");
-        return attributeRemoval.visit(row);
-      };
-      groups.get(row.group).append(item);
+      const context = [row.method || row.element, kind].filter(Boolean).join(" · ");
+      results.append({ ...row, modulePath: row.path },
+        "<span>" + esc(context) + "</span><span>" + esc(row.text) + "</span>", groups.get(row.group));
     }
     if (report.hasMore) {
       const more = document.createElement("button");
@@ -84,11 +49,10 @@ window.usageSearch = (() => {
       report.total ? "Найдено мест — " + report.total : "";
     const method = report.declared === false ? "Метода нет в сохранённом файле" :
       report.platformEvent ? "Метод вызывает платформа" : "";
-    summary = [method, count || (!method && "Использований не найдено"),
+    message.textContent = [method, count || (!method && "Использований не найдено"),
       "Проверено сохранённых файлов BSL и XML — " + report.files,
       report.unreadTotal && "Не удалось прочитать — " + report.unreadTotal, !report.total && report.excluded]
       .filter(Boolean).join(" · ");
-    drafts();
     message.title = (report.unread || []).join("\n");
   }
 
@@ -99,7 +63,6 @@ window.usageSearch = (() => {
     if (!pending) return;
     const searchId = pending;
     pending = null;
-    summary = "";
     stop.hidden = true;
     repeat.disabled = false;
     message.textContent = "Поиск остановлен";
@@ -109,14 +72,11 @@ window.usageSearch = (() => {
     cancel();
     pending = searchId;
     last = body;
-    summary = "";
     if (!offset) {
-      stale = false;
       groups.clear();
-      list.replaceChildren();
-      scope.clear();
       const owner = projects.nodes.find(p => p.workspaceId === body.projectId)?.project.owner || body.projectId;
-      for (const p of projects.nodes) if ((p.project.owner || p.workspaceId) === owner) scope.add(p);
+      const scope = projects.nodes.filter(p => p.cfg && (p.project.owner || p.workspaceId) === owner);
+      results.reset(scope.map(p => p.cfg.path));
     }
     $("usageTarget").textContent = body.method || [body.fqn, body.member].filter(Boolean).join(".");
     message.textContent = "Поиск в сохранённых файлах…";
@@ -160,5 +120,6 @@ window.usageSearch = (() => {
     cancel();
     panelDock.show("usages", false);
   };
-  return {start, target, drafts, changed, sync};
+  const { changed, drafts, sync } = results;
+  return { start, target, drafts, changed, sync };
 })();

@@ -69,8 +69,8 @@ window.ideSettings = (() => {
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
     ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
-    ["searchNext", "Следующее совпадение в модулях", "F8", "searchNext"],
-    ["searchPrevious", "Предыдущее совпадение в модулях", "Shift+F8", "searchPrevious"],
+    ["searchNext", "Следующее совпадение", "F8", "searchNext"],
+    ["searchPrevious", "Предыдущее совпадение", "Shift+F8", "searchPrevious"],
     ["locate", "Показать в дереве", "Ctrl+T", "locate"],
     ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
     ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
@@ -165,8 +165,9 @@ window.ideSettings = (() => {
     if ((id === "definition" || id === "findUsages" && !navigator) && !module) return;
     if (editorOnly(id) && id !== "definition" && !(editorAction(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
     // Leave Monaco's diagnostics keys alone outside the search results.
-    if (["searchNext", "searchPrevious"].includes(id) &&
-        ($(id).disabled || !panelDock.isActive($("searchPanel")))) return;
+    const navigation = id === "searchNext" || id === "searchPrevious";
+    const control = navigation && searchResults.control(id);
+    if (navigation && (!control || control.disabled)) return;
     altUsed = e.altKey;
     if (inTree(id) || navigator && id === "findUsages") {
       if (!e.repeat) window.runTreeCommand(id);
@@ -176,7 +177,10 @@ window.ideSettings = (() => {
     }
     e.preventDefault();
     e.stopPropagation();
-    if (!e.repeat) run(id);
+    if (!e.repeat) {
+      if (control) control.click();
+      else run(id);
+    }
   }
 
   /** Runs a command for its key or its button. Without a function of its own it clicks the control with this id. */
@@ -220,6 +224,7 @@ window.ideSettings = (() => {
     }
     for (const [id, title, , button] of commands) {
       if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
+      if (id === "searchNext" || id === "searchPrevious") $(id.replace("search", "usage")).title = $(id).title;
     }
     $("closeProblems").title = "Закрыть" + (bindings.toggleProblems ? " (" + displayKey(bindings.toggleProblems) + ")" : "");
     const keys = {};

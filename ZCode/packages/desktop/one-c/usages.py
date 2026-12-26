@@ -853,6 +853,7 @@ class Search:
                 right = min(line_end(text, pos), left + TEXT)
                 source = text[left:right].strip()
                 row = dict(kind=kind, group=category(kind, rel), path=self.scopes.get(dump, "") + rel, line=line,
+                           match=match.group(),
                            column=len(text[start:pos].encode("utf-16-le")) // 2 + 1,
                            text="…" * (left > start) + source + "…" * (right < line_end(text, pos)))
                 if project:

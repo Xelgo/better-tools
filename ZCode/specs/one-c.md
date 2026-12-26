@@ -769,6 +769,8 @@ Shift+F12 and "Найти использования" in the editor and navigato
 
 Show progress and pages of 1000 matches. Distinguish platform events and missing declarations from empty results. Report unread files and explain the limits of an empty search (drafts, protected modules without text, Form.bin and assembled names). Mark results stale after source changes or checkout. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
 
+Keep separate results and selections for "Поиск" and "Использования". Within each usage group, show the same project, object and file hierarchy as in module search. Up and Down move focus. F8 and Shift+F8 follow matches in the active panel, skipping "Показать ещё". Select the original match only if the text at its saved position still agrees. Both panels warn about drafts and stale results within their own scope.
+
     hover → Monaco definition provider → current draft or local reader → link only
     click / F12 → same provider → activate existing or new tab → reveal declaration
 
@@ -2015,7 +2017,7 @@ Ctrl+Shift+F открывает панель "Поиск". В IDE /api/search п
 о черновиках отдельно. После изменения модуля на диске, массового изменения,
 сброса наблюдения или смены ветки Git отмечать результаты как устаревшие.
 Повторять поиск только по команде, в том числе из истории запросов.
-Для MCP сохранять ответ по строкам одного проекта.
+Для MCP сохранять ответ по строкам одного проекта. В `search_in_code` включать модули на поддержке и отмечать совпадения в закрытых для правки модулях полем `readOnly: true`.
 
 При поиске использований отбор кандидатов по имени и UUID сохраняет таблицу
 преобразования байтов reader. UTF-16, черновики и классификация ссылок остаются

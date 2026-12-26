@@ -108,7 +108,7 @@ def project_files(dump, *, include_form_slots=False, skip=()):
             yield rel
 
 
-def _panel_files(dump, skip, panel, scope, folder, opened):
+def _search_files(dump, skip, panel, scope, folder, opened):
     # Narrow the walk without trusting paths from the browser or bypassing directory exclusions.
     root = dump.source_root
     if not root.is_dir() or root.resolve() != root:
@@ -122,7 +122,8 @@ def _panel_files(dump, skip, panel, scope, folder, opened):
 
     restrict = descend if folder or opened is not None else None
     for candidate in _candidates(root, set(skip), False, panel, restrict):
-        panel()
+        if panel:
+            panel()
         module = Path(candidate).relative_to(dump.root)
         binary = module.suffix.lower() == ".bin"
         rel = (module.with_suffix(".bsl") if binary else module).as_posix()
@@ -168,7 +169,10 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
             literal += r"(?!\w)"
     pattern = re.compile(literal)
     matches = []
-    files = _panel_files(dump, skip, panel, scope, folder, opened) if panel else sorted(project_files(dump, skip=skip))
+    files = _search_files(dump, skip, panel, scope, folder, opened)
+    if not panel:
+        files = sorted(files)
+        support = dump.support
     for rel in files:
         path = scope + rel
         try:
@@ -185,12 +189,17 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
         else:
             rows = source.split("\n") if panel else source.splitlines()
             lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
+        read_only = None
         for number, line in lines:
+            if not panel and read_only is None:
+                read_only = not dump.permission(rel, support=support)[0]
             positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
             for position in positions:
                 if len(matches) == limit:
                     return dict(results=matches, truncated=True)
                 hit = dict(modulePath=path, line=number, **position)
+                if read_only:
+                    hit["readOnly"] = True
                 matches.append(hit)
                 if panel:
                     panel(hit)
