@@ -180,9 +180,9 @@ window.gitTools = (() => {
     $("gitConnect").disabled = !!current?.error || writing;
     for (const option of $("gitAction").options) {
       const op = option.value;
-      option.disabled = !ready || (!!snapshot.pending && !["sync", "patch"].includes(op)) ||
-        (["fetch", "pull"].includes(op) && !snapshot.remotes.length) ||
-        (["stashDrop", "stashApply"].includes(op) && !snapshot.stashes.length) ||
+      option.title = historyOps.unavailable(op, snapshot);
+      option.disabled = !ready || !!option.title || (!!snapshot.pending && !["sync", "patch"].includes(op)) ||
+        (op === "pull" && !snapshot.remotes.length) ||
         (op === "apply" && current?.project.kind === "external") ||
         (op === "deleteBranch" && !snapshot.branches.some((branch) => !branch.isCurrent));
     }
@@ -552,7 +552,8 @@ window.gitTools = (() => {
       return target.gitRoot ? "" : 'Проект "' + target.label + '" не подключён к Git';
     }
     if (!snapshot) return $("gitStatus").textContent;
-    return id === "gitCommit" ? "В индексе нет изменений" : "Нет удалённого репозитория";
+    return historyOps.unavailable(exchange[id], snapshot) ||
+      (id === "gitCommit" ? "В индексе нет изменений" : "Нет удалённого репозитория");
   }
 
   function run(id) {

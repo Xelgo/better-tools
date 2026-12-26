@@ -392,6 +392,9 @@ def execute(workspace, body, *, gone=None):
 
     if op in git_ops.OPS:
         return git_ops.Operations(workspace, git, in_project).execute(body)
+    if op not in READ and op not in ("ours", "theirs", "stage", "stageProject", "unstage", "unstageProject"):
+        if getattr(workspace, "git_pending", None) and op != "connect" and git_ops.Operations(workspace, git, in_project).pending():
+            raise ValueError(git_ops.BUSY)
     if op == "blame":
         path = scoped_file(body.get("path"), literal=True)
         return blame(git, root / path, path, body, gone)

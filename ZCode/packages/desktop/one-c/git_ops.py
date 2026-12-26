@@ -79,6 +79,20 @@ class Operations:
             raise ValueError(STALE)
         return matches
 
+    def overwrite_reason(self, command, *revisions):
+        # Ignored files do not make status dirty. A merge can still overwrite them.
+        paths = self.git(command, "--no-renames", "--name-only", "-z", *revisions, "--", errors="strict").split("\0")
+        ignored = self.git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
+                           errors="strict")
+        protected = {Path(name) for name in ignored.split("\0") if name}
+        for name in paths:
+            if not name:
+                continue
+            path = Path(name)
+            if is_service_path(path) or path in protected or not protected.isdisjoint(path.parents):
+                return "Изменения затрагивают служебные или игнорируемые файлы"
+        return ""
+
     def options(self, body):
         from git_history import commit_hash
 
@@ -104,9 +118,14 @@ class Operations:
         shallow = self.git("rev-parse", "--is-shallow-repository").strip() == "true"
         if shallow and not parents:
             single = single or "Нужна полная история"
+        switch = clean or ref_reason or ("" if branch else "Выберите ветку")
+        if not switch and self.head:
+            switch = self.overwrite_reason("diff", self.head, value)
+        if not single:
+            single = self.overwrite_reason("diff-tree", "--root", "--no-commit-id", "-r", value)
         amend = busy or attached or self.amend_reason(value, shallow)
-        reasons = dict(branch=clean, tag=clean, switch=clean or ref_reason or ("" if branch else "Выберите ветку"),
-                       delete=clean or ref_reason or ("" if included else "Коммит ещё не в текущей ветке"),
+        reasons = dict(branch=clean, tag=clean, switch=switch,
+                       delete=clean or attached or ref_reason or ("" if included else "Коммит ещё не в текущей ветке"),
                        pick=single or ("Коммит уже в текущей ветке" if included else ""),
                        revert=single or ("" if included else "Коммита нет в текущей ветке"), amend=amend)
         index = self.git("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z") if not amend else ""
@@ -138,6 +157,10 @@ class Operations:
             raise ValueError(STALE)
         value = body["hash"]
         name = options["ref"].split("/", 2)[-1]
+        if action in ("switch", "delete"):
+            self.git("check-ref-format", options["ref"])
+            if name.startswith("-"):
+                raise ValueError("Проверьте имя ветки или метки.")
         if action in ("branch", "tag"):
             name = body.get("name")
             if not isinstance(name, str) or not name.isprintable() or name.startswith("-") or name == "HEAD":
@@ -166,8 +189,9 @@ class Operations:
 
     def stash(self, body):
         op = body["op"]
-        if self.blocked() or not self.head:
-            raise ValueError(self.blocked() or "Сначала создайте коммит.")
+        reason = self.blocked()
+        if reason or not self.head:
+            raise ValueError(reason or "Сначала создайте коммит.")
         if op == "stash":
             if not self.changes or any(self.outside(p) for p in self.changes):
                 raise ValueError("Нужны изменения только в выбранном проекте.")
@@ -188,13 +212,16 @@ class Operations:
             return {}
         if self.changes:
             raise ValueError(DIRTY)
+        reason = self.overwrite_reason("diff", value + "^1", value)
+        if reason:
+            raise ValueError(reason)
         return self.attempt("stash", "stash", "apply", value)
 
     def fingerprint(self, changes):
         from git_workspace import file_stamps
 
         stamps = file_stamps(self.top / name for name in changes)
-        index = self.git("ls-files", "--stage", "-z", "--", *changes) if changes else ""
+        index = self.git("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
         return sha256(repr((changes, stamps, index)).encode()).hexdigest()
 
     def attempt(self, action, *args):
@@ -202,21 +229,30 @@ class Operations:
             self.git(*args)
             return {}
         except ValueError:
-            conflicts = self.git("diff", "--name-only", "--diff-filter=U", "-z").split("\0")
-            if not conflicts[0] and not (self.directory / "CHERRY_PICK_HEAD").exists():
+            conflicts = self.conflicts()
+            if not conflicts and not (self.directory / "CHERRY_PICK_HEAD").exists():
                 raise
             changes = self.status()
             path = next((p[len(self.prefix):] for p in conflicts if p and not self.outside(p)), "")
-            pending = dict(action=action, id=uuid4().hex, path=path, files=[p for p in conflicts if p])
+            pending = dict(action=action, id=uuid4().hex, path=path, files=conflicts)
             self.workspace.git_pending = getattr(self.workspace, "git_pending", {})
             self.workspace.git_pending[self.top] = (self.head, self.branch, pending, self.fingerprint(changes))
             return dict(pending=pending)
 
+    def conflicts(self):
+        return [p for p in self.git("diff", "--name-only", "--diff-filter=U", "-z").split("\0") if p]
+
     def pending(self):
         record = getattr(self.workspace, "git_pending", {}).get(self.top)
-        if record and record[:2] == (self.head, self.branch):
-            return record[2]
-        return None
+        if not record:
+            return None
+        pending = record[2]
+        marker = {"pick": "CHERRY_PICK_HEAD", "revert": "REVERT_HEAD"}.get(pending["action"])
+        if record[:2] != (self.head, self.branch) or (marker and not (self.directory / marker).exists()):
+            del self.workspace.git_pending[self.top]
+            return None
+        changed = self.fingerprint(self.changes) != record[3]
+        return dict(pending, files=self.conflicts(), abortReason="После конфликта файлы изменились" if changed else "")
 
     def finish(self, body):
         pending = self.pending()
@@ -224,18 +260,20 @@ class Operations:
             raise ValueError(STALE)
         action = pending["action"]
         abort = body["op"] == "abortHistory"
-        if abort and self.fingerprint(self.changes) != self.workspace.git_pending[self.top][3]:
-            raise ValueError("После конфликта файлы изменились. Git не будет затирать правки.")
-        if not abort and self.git("ls-files", "-u"):
+        if abort and pending["abortReason"]:
+            raise ValueError(pending["abortReason"])
+        if not abort and pending["files"]:
             raise ValueError("Разрешите конфликты и добавьте файлы в индекс.")
         if action != "stash":
             self.git(COMMANDS[action], "--abort" if abort else "--continue")
         elif abort:
             # Stash has no --abort. The tree was clean and the exact conflict snapshot still matches.
             new = [name for name, code in self.changes.items() if code == "??"]
+            paths = ("--pathspec-from-file=-", "--pathspec-file-nul")
             if new:
-                self.git("add", "-N", "--", *new)
-            self.git("restore", "--source=HEAD", "--staged", "--worktree", "--", *self.changes)
+                self.git("add", "-N", *paths, data="\0".join(new).encode())
+            self.git("restore", "--source=HEAD", "--staged", "--worktree", *paths,
+                     data="\0".join(self.changes).encode())
         del self.workspace.git_pending[self.top]
         return {}
 

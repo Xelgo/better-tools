@@ -42,6 +42,9 @@ window.createGitOps = ({ current, request, mutate, message }) => {
   }
 
   let serial = 0;
+  // A click elsewhere can close the menu before Git has finished reading the references.
+  document.addEventListener("pointerdown", () => { serial++; });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") serial++; });
   async function menu(event, target) {
     event.preventDefault();
     const snapshot = current(), id = ++serial;
@@ -70,9 +73,9 @@ window.createGitOps = ({ current, request, mutate, message }) => {
     const names = { pick: "Перенос коммита", revert: "Отмена коммита", stash: "Спрятанные изменения" };
     $("gitPendingText").textContent = names[pending.action] + (pending.files.length ? " · " + pending.files.join(", ") : "");
     const reason = unsaved() || (!ready ? "Выполняется операция Git" : "");
-    $("gitAbort").title = reason;
-    $("gitAbort").disabled = !!reason;
-    $("gitContinue").title = reason || (snapshot.unstagedChanges.some(c => c.isConflicted)
+    $("gitAbort").title = reason || pending.abortReason || "";
+    $("gitAbort").disabled = !!$("gitAbort").title;
+    $("gitContinue").title = reason || (pending.files.length
       ? "Разрешите конфликты и добавьте файлы в индекс" : "");
     $("gitContinue").disabled = !!$("gitContinue").title;
     $("gitContinue").textContent = pending.action === "stash" ? "Готово" : "Продолжить";
@@ -89,5 +92,15 @@ window.createGitOps = ({ current, request, mutate, message }) => {
   }
   $("gitAbort").onclick = () => finish(true);
   $("gitContinue").onclick = () => finish(false);
-  return { menu, controls, unsaved };
+  function unavailable(op, snapshot) {
+    if (!snapshot || !["stash", "stashApply", "stashDrop", "fetch"].includes(op)) return "";
+    if (snapshot.pending) return "Сначала завершите текущую операцию Git";
+    if (op === "fetch") return snapshot.remotes.length ? "" : "Нет удалённого репозитория";
+    if (op !== "stash" && !snapshot.stashes.length) return "Нет спрятанных изменений";
+    const dirty = snapshot.stagedChanges.length || snapshot.unstagedChanges.length;
+    if (op === "stash" && !dirty) return "Нет изменений в проекте";
+    if (op === "stashApply" && dirty) return "Сначала зафиксируйте или спрячьте изменения";
+    return "";
+  }
+  return { menu, controls, unsaved, unavailable };
 };

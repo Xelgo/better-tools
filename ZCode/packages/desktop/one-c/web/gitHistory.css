@@ -143,6 +143,20 @@ body.dark {
   width: 100%;
   resize: vertical;
 }
+#wsMenu button:disabled[aria-description] {
+  opacity: 1;
+  color: var(--muted);
+}
+#wsMenu button:disabled[aria-description] small {
+  color: var(--fg);
+  white-space: normal;
+}
+#wsMenu:has([aria-description]) {
+  max-width: calc(100vw - 12px);
+}
+#gitPendingText {
+  overflow-wrap: anywhere;
+}
 #gitRefList button:hover,
 .gitCommitRow:hover,
 .gitItem:hover {

@@ -101,6 +101,48 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.action("revert", git(self.repo, "rev-parse", "HEAD"))
 
+    def test_ignored_file_and_detached_head(self):
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Из ветки")
+        git(self.repo, "switch", "-q", "main")
+        write(self.repo, ".git/info/exclude", "note.txt\n")
+        self.file.write_text("keep")
+        for action in ("switch", "pick"):
+            with self.assertRaises(ValueError):
+                self.action(action, other, "refs/heads/topic")
+            self.assertEqual(self.file.read_text(), "keep")
+        git(self.repo, "switch", "--detach", "-q", self.base)
+        with self.assertRaises(ValueError):
+            self.action("amend", message="Изменить")
+        with self.assertRaises(ValueError):
+            self.action("revert")
+
+    def test_confirmation_and_worktree(self):
+        with self.assertRaises(ValueError):
+            git_workspace.execute(self.workspace, dict(project="main", op="historyAction", action="branch"))
+        git(self.repo, "worktree", "add", "-qb", "busy", str(self.folder / "busy"))
+        for action in ("switch", "delete"):
+            with self.assertRaises(ValueError):
+                self.action(action, ref="refs/heads/busy")
+        self.workspace.busy = lambda: True
+        with self.assertRaises(ValueError):
+            self.action("branch", name="new")
+        self.assertFalse(git(self.repo, "branch", "--list", "new"))
+
+    def test_no_operation_after_external_abort(self):
+        self.change("Один")
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Два")
+        git(self.repo, "switch", "-q", "main")
+        self.change("Три")
+        pending = self.action("pick", other)
+        with self.assertRaises(ValueError):
+            self.call("deleteBranch", branch="topic")
+        git(self.repo, "cherry-pick", "--abort")
+        with self.assertRaises(ValueError):
+            self.finish("abortHistory", pending)
+        self.action("tag", name="ready")
+
     def finish(self, op, result):
         self.call(op, pendingId=result["pending"]["id"])
 
@@ -122,6 +164,10 @@ class Operations(Repository):
             self.assertEqual(git(self.repo, "status", "--porcelain"), "")
             self.assertEqual(self.file.read_text(encoding="utf8"), "Три\n")
         result = self.action("pick", other)
+        self.file.write_text("resolution")
+        with self.assertRaises(ValueError):
+            self.finish("abortHistory", result)
+        self.assertEqual(self.file.read_text(), "resolution")
         self.call("theirs", path="note.txt")
         self.call("stage", paths=["note.txt"])
         self.finish("finishHistory", result)
@@ -202,8 +248,62 @@ class Operations(Repository):
         self.call("stashDrop", ref="stash@{0}", stashHash=saved)
         self.assertEqual(git(self.repo, "stash", "list"), "")
 
+    def test_invalid_stash_and_empty_message(self):
+        for op in ("stash", "stashApply", "stashDrop"):
+            with self.assertRaises(ValueError):
+                self.call(op, ref="HEAD")
+        with self.assertRaises(ValueError):
+            self.action("amend", message="  ")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+
 
 class Menu(Browser):
+    def test_conflict_window_and_abort(self):
+        git(self.root, "init", "-qb", "main")
+        configure(self.root)
+        write(self.root, "note.txt", "one")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "База")
+        git(self.root, "switch", "-qc", "topic")
+        write(self.root, "note.txt", "two")
+        git(self.root, "commit", "-qam", "Перенос")
+        git(self.root, "switch", "-q", "main")
+        write(self.root, "note.txt", "three")
+        git(self.root, "commit", "-qam", "Моя правка")
+        snapshot = dict(SNAPSHOT)
+
+        def status(route):
+            # Only the desktop status worker is missing in browser CI.
+            op = route.request.post_data_json["op"]
+            if op == "status":
+                route.fulfill(json=snapshot)
+            elif op in ("historyAction", "abortHistory"):
+                response = route.fetch()
+                pending = response.json().get("pending")
+                change = dict(workspaceRelativePath="note.txt", isConflicted=True, added=0, removed=0)
+                snapshot.update(pending=pending, unstagedChanges=[change] if pending else [])
+                route.fulfill(response=response)
+            else:
+                route.continue_()
+
+        with self.session() as page:
+            page.route("**/api/git", status)
+            page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
+            page.click("#perspective button[value=git]")
+            expect(page.locator("#gitBranch")).to_be_enabled()
+            page.locator('[data-ref="refs/heads/topic"]').click(button="right")
+            page.locator("#wsMenu").get_by_text("Перенести в текущую ветку").click()
+            page.click("#wsApply")
+            expect(page.locator("#gitConflict")).to_be_visible()
+            expect(page.locator("#gitContinue")).to_be_disabled()
+            expect(page.locator("#gitAbort")).to_be_enabled()
+            page.click("#gitAbort")
+            page.click("dialog.question .yes")
+            expect(page.locator("#gitPending")).to_be_hidden()
+            expect(page.locator("#gitBranch")).to_be_enabled()
+            self.assertEqual((self.root / "note.txt").read_text(encoding="utf-8-sig"), "three")
+            self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
     def test_history_actions(self):
         git(self.root, "init", "-qb", "main")
         configure(self.root)
@@ -216,6 +316,7 @@ class Menu(Browser):
             page.click("#perspective button[value=git]")
             expect(page.locator("#gitBranch")).to_be_enabled()
             row = page.locator("#gitCommits [data-hash]").first
+            expect(page.locator('#gitAction option[value="stash"]')).to_be_disabled()
             row.click()
             expect(page.locator("#gitCommitInfo h3")).to_have_text("Начало работы")
             row.click(button="right")
