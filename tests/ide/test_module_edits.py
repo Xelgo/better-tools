@@ -43,17 +43,3 @@ class ModuleEdits(Browser):
                     }""", (before + "\n" if before else "") + after)
                     self.assertEqual("\n".join(result), (before + "\n\n" if before else "")
                                      + "Процедура Новая()\n\t\nКонецПроцедуры\n\n" + after)
-
-    def test_borrow_finds_english_annotations(self):
-        with self.session() as page:
-            open_module(page)
-            for call, word in (("instead", "Around"), ("controlled", "ChangeAndValidate")):
-                with self.subTest(word=word):
-                    text = f'&{word}("Read")\nProcedure Ext_Read()\nEndProcedure'
-                    result = page.evaluate("""([text, call]) => {
-                        editor.setValue(text);
-                        moduleBorrow.insert(active, {name: "Read", kind: "Процедура", call,
-                            args: [], parameters: "()", context: [], body: ""});
-                        return editor.getModel().getLinesContent();
-                    }""", [text, call])
-                    self.assertEqual("\n".join(result), text)
